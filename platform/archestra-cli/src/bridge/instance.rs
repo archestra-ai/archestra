@@ -177,6 +177,9 @@ fn ask_to_stop(_pid: u32) -> io::Result<()> {
 
 #[cfg(windows)]
 pub use windows::StopRequests;
+/// The tray icon ends a tray icon that does not answer in the same way.
+#[cfg(windows)]
+pub(crate) use windows::terminate;
 
 #[cfg(windows)]
 mod windows {
@@ -247,7 +250,7 @@ mod windows {
 
     /// Ends the process at once. Its job objects close, so its MCP servers
     /// end as well.
-    pub(super) fn terminate(pid: u32) -> io::Result<()> {
+    pub(crate) fn terminate(pid: u32) -> io::Result<()> {
         // SAFETY: plain call; a null handle is the failure.
         let process = owned_handle(unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) })?;
         // SAFETY: the handle is a valid process handle with PROCESS_TERMINATE.

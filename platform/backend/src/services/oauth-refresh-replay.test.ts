@@ -8,6 +8,7 @@ import {
   OAuthRefreshTokenModel,
 } from "@/models";
 import {
+  dropRevokedRefreshToken,
   refreshTokenReuseGraceMs,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
@@ -359,5 +360,66 @@ describe("shieldRevocationRequest", () => {
 
     const outcome = await shieldRevocationRequest({ token: grant.accessToken });
     expect(outcome).toEqual({ action: "forward" });
+  });
+});
+
+describe("dropRevokedRefreshToken", () => {
+  test("removes a refresh token its client revoked, with its access tokens, and no other grant", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    // What better-auth leaves after a revocation: the row marked revoked.
+    const revoked = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      referenceId: "mcp-resource:profile-1",
+      revoked: true,
+    });
+    // The same person, client and gateway on another computer.
+    const sibling = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+      referenceId: "mcp-resource:profile-1",
+    });
+
+    await dropRevokedRefreshToken({ token: revoked.refreshToken });
+
+    expect(await grantStillExists(revoked.refreshToken)).toBe(false);
+    expect(
+      await OAuthAccessTokenModel.getByTokenHash(
+        OAuthAccessTokenModel.hashTokenForLookup(revoked.accessToken),
+      ),
+    ).toBeFalsy();
+    expect(await grantStillExists(sibling.refreshToken)).toBe(true);
+    // The grace window for rotated tokens no longer applies to it.
+    expect(
+      await shieldRefreshTokenGrant({
+        refreshToken: revoked.refreshToken,
+        clientId: CIMD_CLIENT_ID,
+      }),
+    ).toEqual({ action: "forward" });
+  });
+
+  test("leaves a refresh token that was not revoked, and an access token", async ({
+    makeUser,
+  }) => {
+    const user = await makeUser();
+    await makePublicClient(CIMD_CLIENT_ID);
+    const grant = await seedGrant({
+      clientId: CIMD_CLIENT_ID,
+      userId: user.id,
+    });
+
+    await dropRevokedRefreshToken({ token: grant.refreshToken });
+    await dropRevokedRefreshToken({ token: grant.accessToken });
+    await dropRevokedRefreshToken({ token: undefined });
+
+    expect(await grantStillExists(grant.refreshToken)).toBe(true);
+    expect(
+      await OAuthAccessTokenModel.getByTokenHash(
+        OAuthAccessTokenModel.hashTokenForLookup(grant.accessToken),
+      ),
+    ).toBeTruthy();
   });
 });

@@ -5,6 +5,7 @@ import { LoadingState } from "@/components/loading";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { useDefaultMcpGateway } from "@/lib/agent.query";
+import { useClientConnection } from "@/lib/client-connection.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
@@ -14,14 +15,36 @@ import { useDocumentSeedFresh } from "@/lib/shell-deferral";
 import { CONNECT_CLIENTS } from "./clients";
 import { ConnectionFlow } from "./connection-flow";
 import { getConnectableProviders } from "./connection-flow.utils";
+import { ProgramRequestFlow } from "./program-request-flow";
+import { shownRequestApps } from "./program-request.utils";
 
 export function ConnectionConsent() {
   const appName = useAppName();
   const searchParams = useSearchParams();
-  const requestedClient = CONNECT_CLIENTS.find(
-    (client) => client.id === searchParams.get("clientId"),
-  );
-  const approvalDocumentTitle = `Connect ${requestedClient?.label ?? "your app"}`;
+  const urlClientId = searchParams.get("clientId");
+  const connectRequest = searchParams.get("connectRequest");
+  // A request of the `archestra` program names its apps itself; its link
+  // carries no app. Until the request says which kind it is, a link without
+  // an app is taken for one.
+  const request = useClientConnection(connectRequest ?? "");
+  const programRequest =
+    !!connectRequest &&
+    (request.data ? request.data.kind === "batch" : !urlClientId);
+  const programApps = programRequest
+    ? shownRequestApps(request.data?.clients ?? []).flatMap((app) => {
+        const client = CONNECT_CLIENTS.find((c) => c.id === app.clientId);
+        return client ? [client] : [];
+      })
+    : [];
+  const requestedClient = programRequest
+    ? programApps.length === 1
+      ? programApps[0]
+      : undefined
+    : CONNECT_CLIENTS.find((client) => client.id === urlClientId);
+  const appsLabel =
+    requestedClient?.label ??
+    (programApps.length > 1 ? "your apps" : "your app");
+  const approvalDocumentTitle = `Connect ${appsLabel}`;
   usePageTitle(approvalDocumentTitle);
   const { data: defaultMcpGateway } = useDefaultMcpGateway();
   const organizationQuery = useOrganization(true, { fresh: true });
@@ -68,7 +91,7 @@ export function ConnectionConsent() {
     <PageLayout
       title={
         <span className="text-lg sm:text-2xl">
-          {`Connect ${requestedClient?.label ?? "your app"} to ${appName}`}
+          {`Connect ${appsLabel} to ${appName}`}
         </span>
       }
       documentTitle={approvalDocumentTitle}
@@ -84,7 +107,23 @@ export function ConnectionConsent() {
           onRetry={() => void organizationQuery.refetch()}
         />
       ) : null}
-      {organization && (
+      {organization && connectRequest && programRequest && (
+        <div aria-busy={organizationQuery.isFetching}>
+          <ProgramRequestFlow
+            requestId={connectRequest}
+            isRevalidating={organizationQuery.isFetching}
+            defaultMcpGatewayId={defaultMcpGateway?.id}
+            llmProxyId={llmProxyEnabled ? llmProxy?.id : undefined}
+            adminDefaultMcpGatewayId={adminDefaultMcpGatewayId}
+            shownProviders={getConnectableProviders(organization)}
+            connectionBaseUrls={organization.connectionBaseUrls ?? null}
+            skillsEnabled={skillsEnabled}
+            llmProxyEnabled={llmProxyEnabled}
+            pluginsEnabled={pluginsEnabled}
+          />
+        </div>
+      )}
+      {organization && !programRequest && (
         <div aria-busy={organizationQuery.isFetching}>
           <ConnectionFlow
             isRevalidating={organizationQuery.isFetching}

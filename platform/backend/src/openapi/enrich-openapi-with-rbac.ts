@@ -465,4 +465,16 @@ const PUBLIC_UNAUTHENTICATED_ROUTE_IDS = new Set<RouteId>([
   RouteId.GetPublicIdentityProviders,
   RouteId.GetAppearanceSettings,
   RouteId.GetConnectionHealth,
+  // `archestra connect`: the program sends a ticket or revoke token in the body, never a session.
+  RouteId.GetClientConnectionPlan,
+  RouteId.RefreshClientConnectionPlan,
+  RouteId.ReissueClientConnectionTicket,
+  RouteId.ReportClientConnectionResult,
+  RouteId.RevokeClientConnectionSetup,
+  // The program takes the Connect page's connect run by its id alone.
+  RouteId.TakeClientConnectionRun,
+  RouteId.GetArchestraCliConnectManifest,
+  RouteId.CheckArchestraCliKnownOrigins,
+  RouteId.GetArchestraCliContext,
+  RouteId.GetArchestraCliIcon,
 ]);

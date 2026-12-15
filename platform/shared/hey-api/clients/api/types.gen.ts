@@ -34887,6 +34887,353 @@ export type GetArchestraCliPowershellInstallScriptResponses = {
     200: unknown;
 };
 
+export type GetArchestraCliConnectManifestData = {
+    body?: never;
+    path?: never;
+    query: {
+        platform: 'macos' | 'linux' | 'windows';
+        target?: string;
+    };
+    url: '/api/archestra-cli/connect-manifest';
+};
+
+export type GetArchestraCliConnectManifestErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetArchestraCliConnectManifestError = GetArchestraCliConnectManifestErrors[keyof GetArchestraCliConnectManifestErrors];
+
+export type GetArchestraCliConnectManifestResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        format: 1;
+        deploymentId: string | null;
+        appName: string;
+        programVersion: string | null;
+        programSha256: string | null;
+        appTargets: Array<'darwin-arm64' | 'darwin-x86_64'>;
+        platformVersion: string | null;
+        minProgramVersion: string;
+        mcpToolPrefix: string;
+        resultFields: Array<'parts' | 'signIn'>;
+        setupRefresh: boolean;
+        icon: {
+            sha256: string;
+            darkSha256: string | null;
+        } | null;
+        apps: Array<{
+            id: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            label: string;
+            enabled: boolean;
+            hasPlan: boolean;
+            revision: number;
+            minProgramVersion: string | null;
+            command: string | null;
+            detect: Array<{
+                kind: 'command';
+                name: string;
+            } | {
+                kind: 'path';
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                os?: Array<'macos' | 'linux' | 'windows'>;
+            }>;
+            footprint: Array<{
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                folder?: boolean;
+                writers: Array<{
+                    who: string;
+                    keeps: 'ownLock' | 'closedFirst' | 'readsOnly' | 'rereads';
+                }>;
+            }>;
+            quitsApp: boolean;
+        }>;
+    };
+};
+
+export type GetArchestraCliConnectManifestResponse = GetArchestraCliConnectManifestResponses[keyof GetArchestraCliConnectManifestResponses];
+
+export type CheckArchestraCliKnownOriginsData = {
+    body: {
+        origins: Array<string>;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/archestra-cli/known-origins';
+};
+
+export type CheckArchestraCliKnownOriginsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type CheckArchestraCliKnownOriginsError = CheckArchestraCliKnownOriginsErrors[keyof CheckArchestraCliKnownOriginsErrors];
+
+export type CheckArchestraCliKnownOriginsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        known: Array<string>;
+    };
+};
+
+export type CheckArchestraCliKnownOriginsResponse = CheckArchestraCliKnownOriginsResponses[keyof CheckArchestraCliKnownOriginsResponses];
+
+export type GetArchestraCliContextData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/archestra-cli/context';
+};
+
+export type GetArchestraCliContextErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetArchestraCliContextError = GetArchestraCliContextErrors[keyof GetArchestraCliContextErrors];
+
+export type GetArchestraCliContextResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        format: 1;
+        kind: 'archestra-context';
+        baseUrl: string;
+        appName: string;
+        deploymentId: string | null;
+    };
+};
+
+export type GetArchestraCliContextResponse = GetArchestraCliContextResponses[keyof GetArchestraCliContextResponses];
+
+export type GetArchestraCliIconData = {
+    body?: never;
+    path?: never;
+    query?: {
+        theme?: 'light' | 'dark';
+    };
+    url: '/api/archestra-cli/icon';
+};
+
+export type GetArchestraCliIconResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
+export type DownloadArchestraCliAppData = {
+    body?: never;
+    path: {
+        target: string;
+    };
+    query?: {
+        run?: string;
+    };
+    url: '/api/archestra-cli/{target}/app';
+};
+
+export type DownloadArchestraCliAppResponses = {
+    /**
+     * Default Response
+     */
+    200: unknown;
+};
+
 export type GetArchestraCliInfoData = {
     body?: never;
     path: {
@@ -34914,7 +35261,9 @@ export type DownloadArchestraCliData = {
     path: {
         target: string;
     };
-    query?: never;
+    query?: {
+        run?: string;
+    };
     url: '/api/archestra-cli/{target}';
 };
 
@@ -55709,6 +56058,16 @@ export type StartClientConnectionData = {
         gateway?: string;
         plugins?: Array<string>;
         deviceName?: string;
+    } | {
+        clients: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            mode: 'new' | 'update' | 'current';
+            previousSetupId?: string;
+        }>;
+        platform: 'macos' | 'linux' | 'windows';
+        deviceName?: string;
+        programVersion?: string;
+        run?: string;
     };
     path?: never;
     query?: never;
@@ -55882,10 +56241,767 @@ export type PollClientConnectionResponses = {
      */
     200: {
         status: 'pending' | 'approved' | 'denied' | 'expired';
+        clients?: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            expiresAt: string;
+        }>;
     };
 };
 
 export type PollClientConnectionResponse = PollClientConnectionResponses[keyof PollClientConnectionResponses];
+
+export type GetClientConnectionPlanData = {
+    body: {
+        ticket: string;
+        programVersion?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/plan';
+};
+
+export type GetClientConnectionPlanErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetClientConnectionPlanError = GetClientConnectionPlanErrors[keyof GetClientConnectionPlanErrors];
+
+export type GetClientConnectionPlanResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        plan: {
+            format: 1;
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            setupId: string;
+            revision: number;
+            baseUrl: string;
+            deploymentId: string | null;
+            needsGit: boolean;
+            steps: Array<{
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'fileWrite';
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                content: string;
+                mode?: 'private' | 'readable' | 'executable';
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonSet';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                value: unknown;
+                ifAbsent?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonRemove';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string | {
+                    anyKey: true;
+                }>;
+                when?: {
+                    stringStartsWith?: Array<string>;
+                };
+                owned?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonListAdd';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                values: Array<string>;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonStringLines';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                dropNames: Array<string>;
+                lines: Array<string>;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'command';
+                argv: Array<string>;
+                redact?: Array<string>;
+                onFailure?: {
+                    warn: string;
+                };
+                undo: {
+                    argv?: Array<string>;
+                    cleanup?: Array<{
+                        type: 'jsonRemove';
+                        file: {
+                            base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                            rel: string;
+                        };
+                        at: Array<string | {
+                            anyKey: true;
+                        }>;
+                        when?: {
+                            stringStartsWith?: Array<string>;
+                        };
+                    }>;
+                };
+                present?: {
+                    file: {
+                        base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                        rel: string;
+                    };
+                    at: Array<string>;
+                };
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'profileBlock';
+                block: string;
+                shells: {
+                    bash?: string;
+                    zsh?: string;
+                    powershell?: string;
+                };
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'claudeCodeMarketplace';
+                name: string;
+                cloneUrl: string;
+                autoUpdate: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'note';
+                level: 'ok' | 'warn' | 'info';
+                text: string;
+            }>;
+            ending: {
+                parts: Array<{
+                    name: string;
+                    detail: string;
+                }>;
+                signIn: {
+                    argv: Array<string> | null;
+                    howTo: string;
+                    check?: {
+                        argv: Array<string>;
+                        prefix: string;
+                        signedIn: Array<string>;
+                        signedOut: Array<string>;
+                    };
+                    terminal?: boolean;
+                    signOut?: Array<string>;
+                } | null;
+                launch: Array<string> | null;
+                notes: Array<string>;
+            };
+            revokeToken: string;
+        };
+    };
+};
+
+export type GetClientConnectionPlanResponse = GetClientConnectionPlanResponses[keyof GetClientConnectionPlanResponses];
+
+export type RefreshClientConnectionPlanData = {
+    body: {
+        token: string;
+        run?: string;
+        programVersion?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/refresh';
+};
+
+export type RefreshClientConnectionPlanErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RefreshClientConnectionPlanError = RefreshClientConnectionPlanErrors[keyof RefreshClientConnectionPlanErrors];
+
+export type RefreshClientConnectionPlanResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        plan: {
+            format: 1;
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            setupId: string;
+            revision: number;
+            baseUrl: string;
+            deploymentId: string | null;
+            needsGit: boolean;
+            steps: Array<{
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'fileWrite';
+                path: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                content: string;
+                mode?: 'private' | 'readable' | 'executable';
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonSet';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                value: unknown;
+                ifAbsent?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonRemove';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string | {
+                    anyKey: true;
+                }>;
+                when?: {
+                    stringStartsWith?: Array<string>;
+                };
+                owned?: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonListAdd';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                values: Array<string>;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'jsonStringLines';
+                file: {
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    rel: string;
+                };
+                at: Array<string>;
+                dropNames: Array<string>;
+                lines: Array<string>;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'command';
+                argv: Array<string>;
+                redact?: Array<string>;
+                onFailure?: {
+                    warn: string;
+                };
+                undo: {
+                    argv?: Array<string>;
+                    cleanup?: Array<{
+                        type: 'jsonRemove';
+                        file: {
+                            base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                            rel: string;
+                        };
+                        at: Array<string | {
+                            anyKey: true;
+                        }>;
+                        when?: {
+                            stringStartsWith?: Array<string>;
+                        };
+                    }>;
+                };
+                present?: {
+                    file: {
+                        base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                        rel: string;
+                    };
+                    at: Array<string>;
+                };
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'profileBlock';
+                block: string;
+                shells: {
+                    bash?: string;
+                    zsh?: string;
+                    powershell?: string;
+                };
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'claudeCodeMarketplace';
+                name: string;
+                cloneUrl: string;
+                autoUpdate: boolean;
+            } | {
+                id: string;
+                say?: string;
+                part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                type: 'note';
+                level: 'ok' | 'warn' | 'info';
+                text: string;
+            }>;
+            ending: {
+                parts: Array<{
+                    name: string;
+                    detail: string;
+                }>;
+                signIn: {
+                    argv: Array<string> | null;
+                    howTo: string;
+                    check?: {
+                        argv: Array<string>;
+                        prefix: string;
+                        signedIn: Array<string>;
+                        signedOut: Array<string>;
+                    };
+                    terminal?: boolean;
+                    signOut?: Array<string>;
+                } | null;
+                launch: Array<string> | null;
+                notes: Array<string>;
+            };
+            revokeToken: string;
+        };
+    };
+};
+
+export type RefreshClientConnectionPlanResponse = RefreshClientConnectionPlanResponses[keyof RefreshClientConnectionPlanResponses];
+
+export type ReissueClientConnectionTicketData = {
+    body: {
+        deviceCode: string;
+        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/reissue';
+};
+
+export type ReissueClientConnectionTicketErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type ReissueClientConnectionTicketError = ReissueClientConnectionTicketErrors[keyof ReissueClientConnectionTicketErrors];
+
+export type ReissueClientConnectionTicketResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        expiresAt: string;
+    };
+};
+
+export type ReissueClientConnectionTicketResponse = ReissueClientConnectionTicketResponses[keyof ReissueClientConnectionTicketResponses];
+
+export type ReportClientConnectionResultData = {
+    body: {
+        parts?: Array<{
+            part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+            label: string;
+            state: 'done' | 'needs_step';
+            detail?: string;
+        }>;
+        signIn?: {
+            state: 'done' | 'needed' | 'failed';
+            at?: string;
+        };
+        token: string;
+        outcome: 'applied' | 'failed' | 'disconnected';
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/result';
+};
+
+export type ReportClientConnectionResultErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type ReportClientConnectionResultError = ReportClientConnectionResultErrors[keyof ReportClientConnectionResultErrors];
+
+export type ReportClientConnectionResultResponses = {
+    /**
+     * Default Response
+     */
+    204: void;
+};
+
+export type ReportClientConnectionResultResponse = ReportClientConnectionResultResponses[keyof ReportClientConnectionResultResponses];
+
+export type RevokeClientConnectionSetupData = {
+    body: {
+        token: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/revoke';
+};
+
+export type RevokeClientConnectionSetupErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RevokeClientConnectionSetupError = RevokeClientConnectionSetupErrors[keyof RevokeClientConnectionSetupErrors];
+
+export type RevokeClientConnectionSetupResponses = {
+    /**
+     * Default Response
+     */
+    204: void;
+};
+
+export type RevokeClientConnectionSetupResponse = RevokeClientConnectionSetupResponses[keyof RevokeClientConnectionSetupResponses];
 
 export type GetClientConnectionData = {
     body?: never;
@@ -55969,6 +57085,7 @@ export type GetClientConnectionResponses = {
      * Default Response
      */
     200: {
+        id: string;
         clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
         platform: 'macos' | 'linux' | 'windows';
         exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
@@ -55977,6 +57094,24 @@ export type GetClientConnectionResponses = {
         deviceName: string | null;
         userCode: string;
         expiresAt: string;
+        kind: 'single' | 'batch';
+        clients: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            mode: 'new' | 'update' | 'current';
+            previous: {
+                setupId: string;
+                source: 'receipt' | 'latest';
+                mcpGatewayId: string | null;
+                provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
+                proxyAuth: 'native-session' | 'provider-key' | 'virtual-key' | 'primary-providers';
+                model: string | null;
+                baseUrl: string;
+                includeSkills: boolean;
+                skillIds: Array<string> | null;
+                pluginIds: Array<string> | null;
+            } | null;
+            revokedInArchestra: boolean;
+        }>;
     };
 };
 
@@ -55986,6 +57121,12 @@ export type DecideClientConnectionData = {
     body: {
         decision: 'approve';
         setupId: string;
+    } | {
+        decision: 'approve';
+        setups: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            setupId: string;
+        }>;
     } | {
         decision: 'deny';
     };
@@ -56072,10 +57213,307 @@ export type DecideClientConnectionResponses = {
         status: 'approved' | 'denied';
         clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
         platform: 'macos' | 'linux' | 'windows';
+        clientIds?: Array<'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build'>;
     };
 };
 
 export type DecideClientConnectionResponse = DecideClientConnectionResponses[keyof DecideClientConnectionResponses];
+
+export type StartClientConnectionRunData = {
+    body: {
+        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+        platform: 'macos' | 'linux' | 'windows';
+        gateway?: string;
+        plugins?: Array<string>;
+        exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/runs';
+};
+
+export type StartClientConnectionRunErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type StartClientConnectionRunError = StartClientConnectionRunErrors[keyof StartClientConnectionRunErrors];
+
+export type StartClientConnectionRunResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        id: string;
+        expiresAt: string;
+    };
+};
+
+export type StartClientConnectionRunResponse = StartClientConnectionRunResponses[keyof StartClientConnectionRunResponses];
+
+export type TakeClientConnectionRunData = {
+    body: {
+        run: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/runs/take';
+};
+
+export type TakeClientConnectionRunErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type TakeClientConnectionRunError = TakeClientConnectionRunErrors[keyof TakeClientConnectionRunErrors];
+
+export type TakeClientConnectionRunResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+    };
+};
+
+export type TakeClientConnectionRunResponse = TakeClientConnectionRunResponses[keyof TakeClientConnectionRunResponses];
+
+export type GetClientConnectionRunData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/client-connections/runs/{id}';
+};
+
+export type GetClientConnectionRunErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetClientConnectionRunError = GetClientConnectionRunErrors[keyof GetClientConnectionRunErrors];
+
+export type GetClientConnectionRunResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        state: 'waiting' | 'taken' | 'approval' | 'working' | 'done' | 'failed' | 'declined' | 'expired';
+        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+        expiresAt: string;
+        approval?: {
+            expiresAt: string;
+        };
+        approvedByAnotherAccount?: true;
+        reconnect?: true;
+        plan?: {
+            signIn: {
+                howTo: string;
+            } | null;
+        };
+        result?: {
+            parts?: Array<{
+                part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                label: string;
+                state: 'done' | 'needs_step';
+                detail?: string;
+            }>;
+            signIn?: {
+                state: 'done' | 'needed' | 'failed';
+                at?: string;
+            };
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            outcome: 'applied' | 'failed';
+            reportedAt: string;
+        };
+    };
+};
+
+export type GetClientConnectionRunResponse = GetClientConnectionRunResponses[keyof GetClientConnectionRunResponses];
 
 export type CohereChatWithDefaultAgentData = {
     body: CohereChatRequestInput;
@@ -56487,6 +57925,19 @@ export type GetConnectedClientsResponses = {
         lastConnectedAt: string;
         deviceNames: Array<string>;
         lastSeenAt: string | null;
+        parts?: Array<{
+            part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+            label: string;
+            state: 'done' | 'needs_step';
+            detail?: string;
+        }>;
+        signIn?: {
+            state: 'done' | 'needed' | 'failed';
+            at?: string;
+            howTo?: string;
+        };
+        reportedAt?: string;
+        disconnectedAt?: string;
     }>;
 };
 
@@ -57175,6 +58626,8 @@ export type CreateConnectionSetupData = {
             ttlDays: number | null;
         };
         pluginIds?: Array<string>;
+        skillsDefault?: boolean;
+        pluginsDefault?: boolean;
     };
     path?: never;
     query?: never;
@@ -122723,6 +124176,8 @@ export type GetWellKnownOauthAuthorizationServerResponses = {
         issuer: string;
         authorization_endpoint: string;
         token_endpoint: string;
+        revocation_endpoint: string;
+        revocation_endpoint_auth_methods_supported: Array<string>;
         registration_endpoint?: string;
         jwks_uri: string;
         response_types_supported: Array<string>;

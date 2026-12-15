@@ -25,7 +25,13 @@ type OutboundUrlValidation =
   | { ok: false; reason: OutboundUrlRejection };
 
 type PinnedOutboundDispatcher =
-  | { ok: true; dispatcher: UndiciAgent }
+  | {
+      ok: true;
+      dispatcher: UndiciAgent;
+      /** The answer that passed the check, which the dispatcher dials. */
+      address: string;
+      family: number;
+    }
   | { ok: false; reason: "unresolved_host" | "private_or_loopback_host" };
 
 /**
@@ -120,6 +126,8 @@ export async function createPinnedOutboundDispatcher(params: {
   const pinned = addresses[0];
   return {
     ok: true,
+    address: pinned.address,
+    family: pinned.family,
     dispatcher: new UndiciAgent({
       connect: {
         lookup: (_hostname, options, callback) => {

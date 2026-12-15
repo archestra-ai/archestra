@@ -21,11 +21,21 @@ const connectedClientKeys = {
 
 /**
  * The signed-in user's connected agents, most recently connected first, each
- * with when its gateway or LLM proxy traffic was last seen.
+ * with when its gateway or LLM proxy traffic was last seen, and what the
+ * `archestra` program reported of its newest setup. `refetchInterval` reads
+ * the list again while a caller waits for a report.
  */
-export function useConnectedClients() {
+export function useConnectedClients(
+  params: {
+    refetchInterval?: (data: ConnectedClient[] | undefined) => number | false;
+  } = {},
+) {
+  const { refetchInterval } = params;
   return useQuery({
     queryKey: connectedClientKeys.mine(),
+    refetchInterval: refetchInterval
+      ? (query) => refetchInterval(query.state.data)
+      : undefined,
     queryFn: async () => {
       const response = await getConnectedClients();
       throwOnApiError(response.error, { toastOnError: false });
@@ -61,9 +71,11 @@ export function useDisconnectReference() {
 
 /**
  * Disconnect one of the signed-in user's agents on the server. Its local
- * config stays until the user runs the cleanup prompt.
+ * config stays until the user runs the cleanup prompt. `quiet`: no word on
+ * success, for an agent the list already shows as disconnected.
  */
-export function useDisconnectConnectedClient() {
+export function useDisconnectConnectedClient(params: { quiet?: boolean } = {}) {
+  const { quiet } = params;
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (clientId: ConnectedClient["clientId"]) => {
@@ -77,7 +89,7 @@ export function useDisconnectConnectedClient() {
       return data;
     },
     onSuccess: () => {
-      toast.success("Disconnected.");
+      if (!quiet) toast.success("Disconnected.");
       queryClient.invalidateQueries({ queryKey: connectedClientKeys.all });
     },
   });

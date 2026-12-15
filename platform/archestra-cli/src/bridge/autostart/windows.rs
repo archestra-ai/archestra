@@ -37,8 +37,9 @@ pub enum WindowsError {
 }
 
 /// The values of the `Run` key of the user. [`SystemRunKey`] is the real
-/// key; a test gives a recorder.
-trait RunKey {
+/// key; a test gives a recorder. The tray icon writes its own value through
+/// it.
+pub(crate) trait RunKey {
     fn contains(&mut self, name: &str) -> io::Result<bool>;
     fn set(&mut self, name: &str, value: &str) -> io::Result<()>;
     /// `false`: there was no such value.
@@ -188,7 +189,7 @@ fn stop_and_remove(
 /// A word of letters, digits and `-` stays as it is. Each other argument (the
 /// two paths) is in double quotes: a path can have spaces, and a Windows path
 /// cannot have a `"`.
-fn run_value(command: &[&str]) -> String {
+pub(crate) fn run_value(command: &[&str]) -> String {
     let quoted: Vec<String> = command
         .iter()
         .map(|argument| {
@@ -208,7 +209,7 @@ fn run_value(command: &[&str]) -> String {
 
 /// The `Run` key of the user who runs the program, through the registry API.
 #[cfg(windows)]
-struct SystemRunKey;
+pub(crate) struct SystemRunKey;
 
 #[cfg(windows)]
 impl SystemRunKey {
@@ -246,33 +247,9 @@ impl RunKey for SystemRunKey {
     }
 
     fn set(&mut self, name: &str, value: &str) -> io::Result<()> {
-        use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-        use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
+        use windows_sys::Win32::System::Registry::REG_SZ;
 
-        use crate::bridge::win32::wide;
-
-        let subkey = wide(Self::SUBKEY);
-        let name = wide(name);
-        let data = wide(value);
-        let size = u32::try_from(data.len() * size_of::<u16>())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the value is too long"))?;
-        // SAFETY: the strings are NUL-terminated UTF-16 that live for the
-        // call; a REG_SZ value is its UTF-16 text with the NUL, and `size` is
-        // its length in bytes. The key is created when it is missing.
-        let status = unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                subkey.as_ptr(),
-                name.as_ptr(),
-                REG_SZ,
-                data.as_ptr().cast(),
-                size,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(io::Error::from_raw_os_error(status as i32));
-        }
-        Ok(())
+        crate::bridge::win32::set_registry_value(Self::SUBKEY, name, REG_SZ, value)
     }
 
     fn delete(&mut self, name: &str) -> io::Result<bool> {
@@ -295,35 +272,36 @@ impl RunKey for SystemRunKey {
     }
 }
 
+/// A `Run` key in memory, for the tests here and those of the tray icon.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub(crate) struct MemoryRunKey {
+    pub(crate) values: std::collections::BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+impl RunKey for MemoryRunKey {
+    fn contains(&mut self, name: &str) -> io::Result<bool> {
+        Ok(self.values.contains_key(name))
+    }
+
+    fn set(&mut self, name: &str, value: &str) -> io::Result<()> {
+        self.values.insert(name.to_owned(), value.to_owned());
+        Ok(())
+    }
+
+    fn delete(&mut self, name: &str) -> io::Result<bool> {
+        Ok(self.values.remove(name).is_some())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::ffi::OsString;
     use std::fs;
 
     use super::*;
     use crate::layout;
-
-    /// A `Run` key in memory.
-    #[derive(Default)]
-    struct MemoryRunKey {
-        values: BTreeMap<String, String>,
-    }
-
-    impl RunKey for MemoryRunKey {
-        fn contains(&mut self, name: &str) -> io::Result<bool> {
-            Ok(self.values.contains_key(name))
-        }
-
-        fn set(&mut self, name: &str, value: &str) -> io::Result<()> {
-            self.values.insert(name.to_owned(), value.to_owned());
-            Ok(())
-        }
-
-        fn delete(&mut self, name: &str) -> io::Result<bool> {
-            Ok(self.values.remove(name).is_some())
-        }
-    }
 
     /// Records the calls; `running` says if an MCP bridge runs.
     #[derive(Default)]

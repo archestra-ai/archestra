@@ -16,6 +16,7 @@ describe("isPublicOAuthCorsPath", () => {
     "/.well-known/oauth-authorization-server",
     "/api/auth/oauth2/token",
     "/api/auth/oauth2/token?grant_type=authorization_code",
+    "/api/auth/oauth2/revoke",
     "/api/auth/oauth2/register",
     "/api/auth/jwks",
   ])("treats %s as a public OAuth endpoint", (url) => {

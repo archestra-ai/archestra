@@ -137,6 +137,37 @@ describe("POST /api/connection-setups", () => {
     expect(response.json().error.message).toContain("at least one");
   });
 
+  test("stores whether the skill and plugin lists were left on their defaults", async ({
+    makeSkill,
+  }) => {
+    const skill = await makeSkill(organizationId, {
+      authorId: user.id,
+      access: "org",
+    });
+    const create = async (payload: Record<string, unknown>) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/connection-setups",
+        payload: {
+          clientId: "claude-code",
+          baseUrl: "http://localhost:9000/v1",
+          skills: { skillIds: [skill.id], ttlDays: null },
+          ...payload,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return ConnectionSetupModel.findById(response.json().id);
+    };
+    expect(await create({ skillsDefault: true })).toMatchObject({
+      skillsDefault: true,
+      pluginsDefault: false,
+    });
+    expect(await create({})).toMatchObject({
+      skillsDefault: false,
+      pluginsDefault: false,
+    });
+  });
+
   test("Grok defaults to native subscription without an organization provider key and requires platform attribution", async () => {
     const selection = {
       clientId: "grok-build",

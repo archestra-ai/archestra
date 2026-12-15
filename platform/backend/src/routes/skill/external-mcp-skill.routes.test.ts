@@ -3,6 +3,7 @@ import { MCP_SKILLS_EXTENSION_ID } from "@archestra/shared";
 import { vi } from "vitest";
 import mcpClient from "@/clients/mcp-client";
 import {
+  EnvironmentModel,
   ExternalMcpSkillUsageEventModel,
   McpCatalogSkillModel,
   McpServerModel,
@@ -118,6 +119,50 @@ describe("external MCP Skill routes", () => {
         0,
       ),
     ).toBe(2);
+  });
+
+  test("narrows to the Default environment when asked for `default`", async ({
+    makeInternalMcpCatalog,
+    makeMember,
+    makeMcpServer,
+  }) => {
+    await makeMember(ctx.user.id, ctx.organizationId);
+    const elsewhere = await EnvironmentModel.create({
+      organizationId: ctx.organizationId,
+      name: `elsewhere-${crypto.randomUUID().slice(0, 8)}`,
+    });
+    const servers = [];
+    for (const environmentId of [null, elsewhere.id]) {
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: ctx.organizationId,
+        environmentId,
+      });
+      servers.push(
+        await makeMcpServer({
+          catalogId: catalog.id,
+          serverType: "remote",
+          scope: "org",
+          ownerId: ctx.user.id,
+        }),
+      );
+      await McpCatalogSkillModel.syncCatalog({
+        catalogId: catalog.id,
+        generation: (await McpCatalogSkillModel.beginRefresh(catalog.id)) ?? 0,
+        skills: [metadata()],
+      });
+    }
+
+    const response = await ctx.app.inject({
+      method: "GET",
+      url: "/api/skills/external?environmentId=default",
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(
+      response
+        .json()
+        .map((skill: { mcpServerId: string }) => skill.mcpServerId),
+    ).toEqual([servers[0].id]);
   });
 
   test("usage statistics do not expose an inaccessible installation", async ({

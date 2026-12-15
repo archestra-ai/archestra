@@ -53,7 +53,7 @@ class CredentialBillingService {
       }
       throw new ApiError(
         403,
-        "Only cost managers and the team's admins can stop billing a team.",
+        "Only cost managers and people who manage the team can stop billing it.",
       );
     }
     const team = await getTeamForOrg({

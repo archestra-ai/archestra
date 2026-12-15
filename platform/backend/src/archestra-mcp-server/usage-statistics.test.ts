@@ -58,7 +58,7 @@ describe("usage statistics tools", () => {
       });
       const other = await makeTeam(organizationId, outsider.id);
       teams = { parent: parent.id, child: child.id, other: other.id };
-      await makeTeamMember(parent.id, lead.id, { role: "admin" });
+      await makeTeamMember(parent.id, lead.id, { manages: true });
       await makeTeamMember(child.id, childMember.id);
       await makeTeamMember(other.id, outsider.id);
 

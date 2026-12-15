@@ -1,5 +1,5 @@
 {
-  "id": "7d7329ce-8819-4470-9401-8ed0d3fd80c1",
+  "id": "f4ae6f56-247c-4c0c-9a20-3c5bf8a2db74",
   "prevId": "0abe1b3d-06e7-498f-be1d-23742cbc8565",
   "version": "7",
   "dialect": "postgresql",
@@ -2837,6 +2837,104 @@
         }
       },
       "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.agent_mcp_skills": {
+      "name": "agent_mcp_skills",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "agent_id": {
+          "name": "agent_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mcp_server_id": {
+          "name": "mcp_server_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "uri": {
+          "name": "uri",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "agent_mcp_skills_mcp_server_id_idx": {
+          "name": "agent_mcp_skills_mcp_server_id_idx",
+          "columns": [
+            {
+              "expression": "mcp_server_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "agent_mcp_skills_agent_id_agents_id_fk": {
+          "name": "agent_mcp_skills_agent_id_agents_id_fk",
+          "tableFrom": "agent_mcp_skills",
+          "tableTo": "agents",
+          "columnsFrom": [
+            "agent_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_mcp_skills_mcp_server_id_mcp_server_id_fk": {
+          "name": "agent_mcp_skills_mcp_server_id_mcp_server_id_fk",
+          "tableFrom": "agent_mcp_skills",
+          "tableTo": "mcp_server",
+          "columnsFrom": [
+            "mcp_server_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "agent_mcp_skills_agent_id_mcp_server_id_uri_unique": {
+          "name": "agent_mcp_skills_agent_id_mcp_server_id_uri_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "agent_id",
+            "mcp_server_id",
+            "uri"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
@@ -9263,20 +9361,6 @@
           "notNull": true,
           "default": false
         },
-        "skills_default": {
-          "name": "skills_default",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "plugins_default": {
-          "name": "plugins_default",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "skill_link_ttl_days": {
           "name": "skill_link_ttl_days",
           "type": "integer",
@@ -9331,18 +9415,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "revoke_token_hash": {
-          "name": "revoke_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "connect_result": {
-          "name": "connect_result",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -9357,21 +9429,6 @@
           "columns": [
             {
               "expression": "token_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "connection_setups_revoke_token_hash_idx": {
-          "name": "connection_setups_revoke_token_hash_idx",
-          "columns": [
-            {
-              "expression": "revoke_token_hash",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

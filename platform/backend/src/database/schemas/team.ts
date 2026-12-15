@@ -8,7 +8,6 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { TeamMemberRole } from "@/types/team-role";
 import organizationsTable from "./organization";
 import serviceAccountsTable from "./service-account";
 import usersTable from "./user";
@@ -56,7 +55,6 @@ export const teamMember = pgTable(
     userId: text("user_id")
       .notNull()
       .references(() => usersTable.id, { onDelete: "cascade" }),
-    role: text("role").$type<TeamMemberRole>().default("member").notNull(),
     /**
      * Indicates this membership was created via SSO team sync.
      * Synced members are automatically managed during SSO login.
@@ -64,10 +62,16 @@ export const teamMember = pgTable(
      */
     syncedFromSso: boolean("synced_from_sso").notNull().default(false),
     /**
-     * Set when Team Sync chose this member's current role. Sync demotes an
-     * Admin only when it made them one; a role changed by hand stays put.
+     * @deprecated Unused. Who may manage a team is a permission grant on the
+     * team, not a role of its members. The column stays, with its default,
+     * until the release after the one that stopped writing it, so a rolling
+     * upgrade never has a server writing a column that is gone.
      */
-    roleSyncedFromSso: boolean("role_synced_from_sso").notNull().default(false),
+    deprecatedRole: text("role").default("member").notNull(),
+    /** @deprecated Unused, like {@link deprecatedRole}. */
+    deprecatedRoleSyncedFromSso: boolean("role_synced_from_sso")
+      .notNull()
+      .default(false),
     createdAt: timestamp("created_at").notNull(),
   },
   (table) => [

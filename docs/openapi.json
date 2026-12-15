@@ -88356,6 +88356,71 @@
                       },
                       "description": "Skills explicitly assigned to the agent (Custom mode)"
                     },
+                    "mcpSkills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "mcpServerId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "description": "The MCP installation serving the skill"
+                          },
+                          "uri": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048,
+                            "description": "The upstream server's URI of the skill's SKILL.md"
+                          },
+                          "name": {
+                            "nullable": true,
+                            "description": "Null while the upstream's synced listing no longer carries it",
+                            "type": "string"
+                          },
+                          "description": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "description": "Null once the installation has been removed",
+                            "type": "string"
+                          },
+                          "catalogId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "scope": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "team",
+                              "org"
+                            ]
+                          },
+                          "published": {
+                            "type": "boolean",
+                            "description": "Whether the gateway serves this skill right now"
+                          }
+                        },
+                        "required": [
+                          "mcpServerId",
+                          "uri",
+                          "name",
+                          "description",
+                          "serverName",
+                          "catalogId",
+                          "scope",
+                          "published"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The upstream MCP skills the gateway republishes"
+                    },
                     "skills": {
                       "type": "array",
                       "items": {
@@ -88409,6 +88474,7 @@
                   "required": [
                     "accessAllSkills",
                     "skillIds",
+                    "mcpSkills",
                     "skills"
                   ],
                   "additionalProperties": false
@@ -88661,7 +88727,7 @@
         "tags": [
           "Agents"
         ],
-        "description": "Replace the skills this gateway publishes over MCP (full replace of the assigned set) and set Auto mode\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills",
+        "description": "Replace the skills this gateway publishes over MCP (full replace of the assigned set), set Auto mode, and optionally replace the upstream MCP skills it republishes\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`skill:read`](/docs/reference/permissions#skill:read): Open Skills",
         "requestBody": {
           "required": true,
           "content": {
@@ -88682,6 +88748,32 @@
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
                     "description": "Skills explicitly assigned to the agent (Custom mode)"
+                  },
+                  "mcpSkills": {
+                    "description": "Upstream MCP skills the gateway republishes (full replace). Always an explicit opt-in: Auto mode never publishes an upstream skill. Omit to leave the stored selection unchanged.",
+                    "maxItems": 1000,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "mcpServerId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                          "description": "The MCP installation serving the skill"
+                        },
+                        "uri": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2048,
+                          "description": "The upstream server's URI of the skill's SKILL.md"
+                        }
+                      },
+                      "required": [
+                        "mcpServerId",
+                        "uri"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -88725,6 +88817,71 @@
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
                       "description": "Skills explicitly assigned to the agent (Custom mode)"
+                    },
+                    "mcpSkills": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "mcpServerId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+                            "description": "The MCP installation serving the skill"
+                          },
+                          "uri": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 2048,
+                            "description": "The upstream server's URI of the skill's SKILL.md"
+                          },
+                          "name": {
+                            "nullable": true,
+                            "description": "Null while the upstream's synced listing no longer carries it",
+                            "type": "string"
+                          },
+                          "description": {
+                            "nullable": true,
+                            "type": "string"
+                          },
+                          "serverName": {
+                            "nullable": true,
+                            "description": "Null once the installation has been removed",
+                            "type": "string"
+                          },
+                          "catalogId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "scope": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": [
+                              "personal",
+                              "team",
+                              "org"
+                            ]
+                          },
+                          "published": {
+                            "type": "boolean",
+                            "description": "Whether the gateway serves this skill right now"
+                          }
+                        },
+                        "required": [
+                          "mcpServerId",
+                          "uri",
+                          "name",
+                          "description",
+                          "serverName",
+                          "catalogId",
+                          "scope",
+                          "published"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": "The upstream MCP skills the gateway republishes"
                     },
                     "skills": {
                       "type": "array",
@@ -88779,6 +88936,7 @@
                   "required": [
                     "accessAllSkills",
                     "skillIds",
+                    "mcpSkills",
                     "skills"
                   ],
                   "additionalProperties": false
@@ -173626,7 +173784,8 @@
                               "environment",
                               "agentRuntime",
                               "serviceAccount",
-                              "credential"
+                              "credential",
+                              "team"
                             ]
                           },
                           "scope": {
@@ -237946,13 +238105,24 @@
         "parameters": [
           {
             "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "default"
+                  ]
+                }
+              ]
             },
             "in": "query",
             "name": "environmentId",
-            "required": false
+            "required": false,
+            "description": "Restrict to installations in this environment. Use `default` for the Default environment; omit for every environment."
           }
         ],
         "responses": {
@@ -605303,13 +605473,7 @@
                                 "userId": {
                                   "type": "string"
                                 },
-                                "role": {
-                                  "type": "string"
-                                },
                                 "syncedFromSso": {
-                                  "type": "boolean"
-                                },
-                                "roleSyncedFromSso": {
                                   "type": "boolean"
                                 },
                                 "createdAt": {
@@ -605321,9 +605485,7 @@
                                 "id",
                                 "teamId",
                                 "userId",
-                                "role",
                                 "syncedFromSso",
-                                "roleSyncedFromSso",
                                 "createdAt"
                               ],
                               "additionalProperties": false
@@ -605359,13 +605521,6 @@
                               ],
                               "additionalProperties": false
                             }
-                          },
-                          "myRole": {
-                            "type": "string",
-                            "enum": [
-                              "admin",
-                              "member"
-                            ]
                           },
                           "descendantTeams": {
                             "type": "array",
@@ -605832,13 +605987,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -605850,9 +605999,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt"
                         ],
                         "additionalProperties": false
@@ -605888,13 +606035,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "myRole": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
                     },
                     "descendantTeams": {
                       "type": "array",
@@ -606180,7 +606320,7 @@
         "tags": [
           "Teams"
         ],
-        "description": "Get a team by ID, with the caller's role in it as myRole when they are a member\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:read`](/docs/reference/permissions#team:read): View teams and their members",
+        "description": "Get a team by ID\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:read`](/docs/reference/permissions#team:read): View teams and their members",
         "parameters": [
           {
             "schema": {
@@ -606263,13 +606403,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -606281,9 +606415,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt"
                         ],
                         "additionalProperties": false
@@ -606319,13 +606451,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "myRole": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
                     },
                     "descendantTeams": {
                       "type": "array",
@@ -606745,13 +606870,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -606763,9 +606882,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt"
                         ],
                         "additionalProperties": false
@@ -606801,13 +606918,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "myRole": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
                     },
                     "descendantTeams": {
                       "type": "array",
@@ -607090,7 +607200,7 @@
         "tags": [
           "Teams"
         ],
-        "description": "Delete a team\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:delete`](/docs/reference/permissions#team:delete): Delete teams",
+        "description": "Delete a team\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [
           {
             "schema": {
@@ -607355,10 +607465,9 @@
           }
         },
         "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "team:delete"
-          ]
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
         }
       }
     },
@@ -607734,13 +607843,7 @@
                       "userId": {
                         "type": "string"
                       },
-                      "role": {
-                        "type": "string"
-                      },
                       "syncedFromSso": {
-                        "type": "boolean"
-                      },
-                      "roleSyncedFromSso": {
                         "type": "boolean"
                       },
                       "createdAt": {
@@ -607763,9 +607866,7 @@
                       "id",
                       "teamId",
                       "userId",
-                      "role",
                       "syncedFromSso",
-                      "roleSyncedFromSso",
                       "createdAt",
                       "name",
                       "email",
@@ -608032,14 +608133,6 @@
                 "properties": {
                   "userId": {
                     "type": "string"
-                  },
-                  "role": {
-                    "default": "member",
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "member"
-                    ]
                   }
                 },
                 "required": [
@@ -608076,13 +608169,7 @@
                     "userId": {
                       "type": "string"
                     },
-                    "role": {
-                      "type": "string"
-                    },
                     "syncedFromSso": {
-                      "type": "boolean"
-                    },
-                    "roleSyncedFromSso": {
                       "type": "boolean"
                     },
                     "createdAt": {
@@ -608094,9 +608181,7 @@
                     "id",
                     "teamId",
                     "userId",
-                    "role",
                     "syncedFromSso",
-                    "roleSyncedFromSso",
                     "createdAt"
                   ],
                   "additionalProperties": false
@@ -608402,19 +608487,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "member"
-              ]
-            },
-            "in": "query",
-            "name": "role",
-            "required": false,
-            "description": "Return only members with this team role."
-          },
-          {
-            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -608444,13 +608516,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -608473,9 +608539,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt",
                           "name",
                           "email",
@@ -608776,337 +608840,6 @@
       }
     },
     "/api/teams/{id}/members/{userId}": {
-      "put": {
-        "operationId": "updateTeamMember",
-        "tags": [
-          "Teams"
-        ],
-        "description": "Update a team member role\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:read`](/docs/reference/permissions#team:read): View teams and their members",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "member"
-                    ]
-                  }
-                },
-                "required": [
-                  "role"
-                ]
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "userId",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "teamId": {
-                      "type": "string"
-                    },
-                    "userId": {
-                      "type": "string"
-                    },
-                    "role": {
-                      "type": "string"
-                    },
-                    "syncedFromSso": {
-                      "type": "boolean"
-                    },
-                    "roleSyncedFromSso": {
-                      "type": "boolean"
-                    },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "teamId",
-                    "userId",
-                    "role",
-                    "syncedFromSso",
-                    "roleSyncedFromSso",
-                    "createdAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "team:read"
-          ]
-        }
-      },
       "delete": {
         "operationId": "removeTeamMember",
         "tags": [
@@ -609967,13 +609700,6 @@
                         "nullable": true,
                         "type": "string"
                       },
-                      "role": {
-                        "type": "string",
-                        "enum": [
-                          "admin",
-                          "member"
-                        ]
-                      },
                       "createdAt": {
                         "type": "string",
                         "format": "date-time"
@@ -609984,7 +609710,6 @@
                       "teamId",
                       "groupIdentifier",
                       "identityProviderId",
-                      "role",
                       "createdAt"
                     ],
                     "additionalProperties": false
@@ -610255,15 +609980,6 @@
                     "nullable": true,
                     "type": "string",
                     "minLength": 1
-                  },
-                  "role": {
-                    "default": "member",
-                    "description": "The team role members of this group receive.",
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "member"
-                    ]
                   }
                 },
                 "required": [
@@ -610304,13 +610020,6 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "role": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
-                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -610321,7 +610030,6 @@
                     "teamId",
                     "groupIdentifier",
                     "identityProviderId",
-                    "role",
                     "createdAt"
                   ],
                   "additionalProperties": false
@@ -632835,7 +632543,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -633282,7 +632991,8 @@
                           "environment",
                           "agentRuntime",
                           "serviceAccount",
-                          "credential"
+                          "credential",
+                          "team"
                         ]
                       },
                       "scope": {
@@ -633625,7 +633335,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -634081,7 +633792,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -634140,7 +633852,8 @@
                         "environment",
                         "agentRuntime",
                         "serviceAccount",
-                        "credential"
+                        "credential",
+                        "team"
                       ]
                     },
                     "scope": {
@@ -635143,7 +634856,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -635202,7 +634916,8 @@
                         "environment",
                         "agentRuntime",
                         "serviceAccount",
-                        "credential"
+                        "credential",
+                        "team"
                       ]
                     },
                     "scope": {

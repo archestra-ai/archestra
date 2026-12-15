@@ -1023,12 +1023,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateTeam]: {
     team: ["create"],
   },
-  // The handler accepts organization team managers or this team's own admins.
+  // The handlers accept organization team managers, or whoever holds the
+  // matching permission on this one team.
   [RouteId.UpdateTeam]: {},
   [RouteId.BulkDeleteTeams]: { team: ["delete"] },
-  [RouteId.DeleteTeam]: {
-    team: ["delete"],
-  },
+  [RouteId.DeleteTeam]: {},
   [RouteId.GetTeamMembers]: {
     team: ["read"],
   },
@@ -1036,9 +1035,6 @@ export const requiredEndpointPermissionsMap: Partial<
     team: ["read"],
   },
   [RouteId.AddTeamMember]: {
-    team: ["read"],
-  },
-  [RouteId.UpdateTeamMember]: {
     team: ["read"],
   },
   [RouteId.RemoveTeamMember]: {

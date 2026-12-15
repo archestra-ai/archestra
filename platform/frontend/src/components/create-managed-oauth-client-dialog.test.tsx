@@ -17,13 +17,18 @@ import {
   it,
   vi,
 } from "vitest";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
 import { useModelsWithApiKeys } from "@/lib/llm-models.query";
 import { useCreateOauthClient } from "@/lib/oauth-clients.query";
 import {
   useAppearanceSettings,
   useOrganization,
 } from "@/lib/organization.query";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { CreateManagedOAuthClientDialog } from "./create-managed-oauth-client-dialog";
 import {
@@ -99,6 +104,9 @@ function renderDialog(
 }
 
 beforeEach(() => {
+  vi.mocked(useScopedCapabilities).mockReturnValue(
+    teamEditGrants("team-platform"),
+  );
   vi.clearAllMocks();
   vi.mocked(useOrganization).mockReturnValue({
     data: undefined,
@@ -119,7 +127,6 @@ beforeEach(() => {
     id: "team-platform",
     name: "Platform",
     memberCount: 1,
-    myRole: "admin",
   };
   vi.mocked(useMyTeams).mockReturnValue({
     data: [team],

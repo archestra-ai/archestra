@@ -2,6 +2,7 @@
 
 import { RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ConnectStep } from "@/components/connect-rail";
 import Link from "@/components/link";
 import { StandardDialog } from "@/components/standard-dialog";
 import { TerminalCard } from "@/components/terminal-surface";
@@ -14,7 +15,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
-import { WizardStep } from "@/components/wizard-step";
 import config from "@/lib/config/config";
 import {
   type CreateConnectionSetupResult,
@@ -187,7 +187,7 @@ export function PluginInstallDialog({
       bodyClassName="overflow-y-auto"
     >
       <div className="space-y-5">
-        <WizardStep n={1} title="Review the setup">
+        <ConnectStep variant="wizard" number={1} title="Review the setup">
           <ul className="grid gap-2">
             <SetupSummaryRow>
               Install{" "}
@@ -258,17 +258,27 @@ export function PluginInstallDialog({
               </SetupSummaryRow>
             )}
           </ul>
-        </WizardStep>
+        </ConnectStep>
 
         {pluginsOnConnectDisabled ? (
-          <WizardStep n={2} title="Plugin setup unavailable" last>
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Plugin setup unavailable"
+            last
+          >
             <div className="rounded-lg border border-dashed bg-muted/30 p-6 text-center text-sm text-muted-foreground">
               Plugins on Connect is disabled for this organization. Existing
               plugin installs keep working.
             </div>
-          </WizardStep>
+          </ConnectStep>
         ) : installsThroughConnect ? (
-          <WizardStep n={2} title="Set up Claude Desktop from Connect" last>
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Set up Claude Desktop from Connect"
+            last
+          >
             <div className="flex flex-col items-start gap-3 text-sm text-muted-foreground">
               <p className="max-w-2xl">
                 Desktop’s setup installs its approved plugins together with its
@@ -281,9 +291,14 @@ export function PluginInstallDialog({
                 </Link>
               </Button>
             </div>
-          </WizardStep>
+          </ConnectStep>
         ) : (
-          <WizardStep n={2} title="Run the setup script" last>
+          <ConnectStep
+            variant="wizard"
+            number={2}
+            title="Run the setup script"
+            last
+          >
             <div className="flex flex-col gap-3">
               <output className="sr-only" aria-live="polite">
                 {failed
@@ -323,7 +338,7 @@ export function PluginInstallDialog({
                 </UnstyledButton>
               </div>
             </div>
-          </WizardStep>
+          </ConnectStep>
         )}
       </div>
     </StandardDialog>

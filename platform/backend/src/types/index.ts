@@ -114,7 +114,6 @@ export * from "./spiffe-signing-key";
 export * from "./statistics";
 export * from "./task";
 export * from "./team";
-export * from "./team-role";
 export * from "./team-token";
 export * from "./tool";
 export * from "./tool-owner";

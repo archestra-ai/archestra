@@ -655,6 +655,12 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
       },
     },
     async ({ params, body, organizationId, user }) => {
+      await requireFileAction({
+        id: params.fileId,
+        organizationId,
+        userId: user.id,
+        action: "update",
+      });
       if (body.directoryId !== undefined) {
         await assertDirectoryInOrg({
           directoryId: body.directoryId,
@@ -740,7 +746,6 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
     },
     async (request, reply) => {
       const { organizationId } = request;
-      const viewer = await resolveViewer(request);
 
       const outcome = await runBulk({
         ids: request.body.ids,
@@ -751,16 +756,23 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         load: async (ids) =>
           new Map(
             (
-              await KbFileModel.findManyByIds({ ids, organizationId, viewer })
+              await KbFileModel.findMutationTargets({
+                ids,
+                organizationId,
+                userId: request.user.id,
+                action: "delete",
+              })
             ).map((file) => [file.id, file]),
           ),
         describe: (file) => file.filename,
-        authorize: (_file, id) =>
-          assertNotManaged({
+        authorize: (file, id) => {
+          assertFileActionAllowed(file, "delete");
+          return assertNotManaged({
             organizationId,
             kind: "knowledgeFile",
             ids: [id],
-          }),
+          });
+        },
         applyEach: async (_file, id) => {
           const deleted = await KbFileModel.delete({ id, organizationId });
           if (!deleted) throw new ApiError(404, "File not found");
@@ -793,7 +805,13 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
         response: constructResponseSchema(z.object({ success: z.boolean() })),
       },
     },
-    async ({ params, organizationId }) => {
+    async ({ params, organizationId, user }) => {
+      await requireFileAction({
+        id: params.fileId,
+        organizationId,
+        userId: user.id,
+        action: "delete",
+      });
       await assertNotManaged({
         organizationId,
         kind: "knowledgeFile",
@@ -1100,6 +1118,32 @@ const knowledgeFileRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
 // ===== Internal =====
 
+async function requireFileAction(params: {
+  id: string;
+  organizationId: string;
+  userId: string;
+  action: "update" | "delete";
+}) {
+  const [file] = await KbFileModel.findMutationTargets({
+    ...params,
+    ids: [params.id],
+  });
+  if (!file) throw new ApiError(404, "File not found");
+  assertFileActionAllowed(file, params.action);
+}
+
+function assertFileActionAllowed(
+  file: { allowed: boolean },
+  action: "update" | "delete",
+) {
+  if (!file.allowed) {
+    throw new ApiError(
+      403,
+      `You do not have permission to ${action} this file`,
+    );
+  }
+}
+
 async function resolveViewer(request: {
   user: { id: string };
   organizationId: string;
@@ -1113,7 +1157,7 @@ async function resolveViewer(request: {
     teamIds: teams.map((team) => team.id),
     // Deliberately false: repository listing is scoped by the file's own
     // audience for everyone, so an admin browsing does not silently widen what
-    // a shared screen shows. Deletion is gated by the route permission instead.
+    // a shared screen shows.
     canManageAll: false,
   };
 }

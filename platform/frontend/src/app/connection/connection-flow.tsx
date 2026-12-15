@@ -3,8 +3,8 @@
 import { isSupportedProvider, type SupportedProvider } from "@archestra/shared";
 import { type ReactNode, useMemo, useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
+import { ConnectStep } from "@/components/connect-rail";
 import Link from "@/components/link";
-import { WizardStep } from "@/components/wizard-step";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { CONNECTION_GATEWAY_FILTERS } from "@/lib/connection-approval-seed";
 import { useSearchParams } from "@/lib/navigation";
@@ -219,15 +219,16 @@ export function ConnectionFlow({
 
         {/* Steps 2..n (n8n / Any client) — manual instructions on the rail */}
         {manualSteps.map((s, i) => (
-          <WizardStep
+          <ConnectStep
+            variant="wizard"
             key={s.key}
-            n={i + 2}
+            number={i + 2}
             title={s.title}
-            actions={s.actions}
+            titleAction={s.actions}
             last={i === manualSteps.length - 1}
           >
             {s.content}
-          </WizardStep>
+          </ConnectStep>
         ))}
       </div>
     </div>

@@ -1,8 +1,8 @@
-import { ADMIN_ROLE_NAME } from "@archestra/shared";
+import type { ResourcePermissionAction } from "@archestra/shared";
 import { hasAnyAgentTypeAdminPermission } from "@/auth/agent-type-permissions";
 import { AgentToolModel, TeamModel } from "@/models";
+import { ResourcePermissions } from "@/services/resource-permissions";
 import type { Team } from "@/types";
-import type { TeamMemberRole } from "@/types/team-role";
 
 /**
  * Shared team authorization + invariant logic, consumed by both the REST
@@ -13,6 +13,9 @@ import type { TeamMemberRole } from "@/types/team-role";
  * primitives and return booleans / typed results rather than throwing
  * `ApiError` or returning an MCP `CallToolResult`. Each caller maps a denial to
  * its own error shape (REST → `ApiError`, MCP → `errorResult`).
+ *
+ * Who may read, change or delete one team is a permission grant on it
+ * (`holdsTeamGrant`), on top of the organization-wide role actions.
  *
  * In particular, "is this caller an org-level team manager?" is NOT resolved
  * here: the REST routes derive it from `hasPermission(headers)` (which honors
@@ -88,67 +91,66 @@ export async function validateTeamParent(params: {
 }
 
 /**
- * Whether the caller may manage a team's membership: an org-level team manager
- * may manage any team; otherwise the caller must be an admin of that specific
- * team.
+ * Whether the caller holds `action` on a team through a permission grant: one
+ * on the team itself, or one on every team. `ownOnly` counts the first kind
+ * alone, for a check that asks who was put in charge of this team.
  */
-export async function canManageTeamMembers(params: {
+export async function holdsTeamGrant(params: {
+  userId: string;
+  organizationId: string;
+  teamId: string;
+  action: ResourcePermissionAction;
+  ownOnly?: boolean;
+}): Promise<boolean> {
+  const grants = await ResourcePermissions.resolve({
+    userId: params.userId,
+    organizationId: params.organizationId,
+    resource: "team",
+    scope: params.teamId,
+  });
+  return grants.some(
+    (grant) =>
+      grant.action === params.action &&
+      (grant.scope === params.teamId ||
+        (!params.ownOnly && grant.scope === "*")),
+  );
+}
+
+/**
+ * Whether the caller may change a team — its details, its members and its
+ * synced groups: an org-level team manager may change any team; otherwise the
+ * caller must hold `update` on that team.
+ */
+export async function canManageTeam(params: {
   isOrgTeamManager: boolean;
   userId: string;
+  organizationId: string;
   teamId: string;
 }): Promise<boolean> {
   if (params.isOrgTeamManager) {
     return true;
   }
-  return TeamModel.isUserTeamAdmin(params.teamId, params.userId);
+  return holdsTeamGrant({ ...params, action: "update" });
 }
 
 /**
  * Whether the caller may read a team: an org-level team manager sees every
- * team; otherwise the caller must be a member of the team.
+ * team; otherwise the caller must be a member of the team or hold `read` on
+ * it.
  */
 export async function canReadTeam(params: {
   isOrgTeamManager: boolean;
   userId: string;
+  organizationId: string;
   teamId: string;
 }): Promise<boolean> {
   if (params.isOrgTeamManager) {
     return true;
   }
-  return TeamModel.isUserInTeam(params.teamId, params.userId);
-}
-
-type LastAdminCheck =
-  | { ok: true }
-  | { ok: false; reason: "member_not_found" | "last_admin" };
-
-/**
- * Enforce that a role change or removal does not strip a team of its final
- * admin. `nextRole` is the role the member would end up with (`null` when the
- * member is being removed entirely).
- */
-export async function checkLastAdminInvariant(params: {
-  teamId: string;
-  userId: string;
-  nextRole: TeamMemberRole | null;
-}): Promise<LastAdminCheck> {
-  const role = await TeamModel.getMemberRole(params.teamId, params.userId);
-
-  if (!role) {
-    return { ok: false, reason: "member_not_found" };
+  if (await TeamModel.isUserInTeam(params.teamId, params.userId)) {
+    return true;
   }
-
-  // Only a demotion/removal of a current admin can reduce the admin count.
-  if (role !== ADMIN_ROLE_NAME || params.nextRole === ADMIN_ROLE_NAME) {
-    return { ok: true };
-  }
-
-  const adminCount = await TeamModel.countAdmins(params.teamId);
-  if (adminCount <= 1) {
-    return { ok: false, reason: "last_admin" };
-  }
-
-  return { ok: true };
+  return holdsTeamGrant({ ...params, action: "read" });
 }
 
 /**

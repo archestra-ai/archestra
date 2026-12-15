@@ -135,8 +135,9 @@ function SubjectFilter({
           <span>{label}</span>
           {value.length > 0 && (
             <Badge
+              size="xs"
               variant="secondary"
-              className="h-4 min-w-4 rounded-full px-1 text-[10px] tabular-nums"
+              className="h-4 min-w-4 rounded-full px-1 tabular-nums"
             >
               {value.length}
             </Badge>

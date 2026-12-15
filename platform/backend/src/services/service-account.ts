@@ -13,7 +13,7 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import { validateServiceAccountTeamLink } from "@/services/role-assignment";
 // SPDX-SnippetEnd
 import { requireServiceAccountAccess } from "@/services/service-account-access";
-import { canManageTeamMembers } from "@/services/team-authorization";
+import { canManageTeam } from "@/services/team-authorization";
 import {
   ApiError,
   type CreateServiceAccountBodySchema,
@@ -306,15 +306,16 @@ async function validateTeamLinkOrThrow(params: {
     "update",
   );
   if (
-    !(await canManageTeamMembers({
+    !(await canManageTeam({
       isOrgTeamManager,
       userId: params.userId,
+      organizationId: params.organizationId,
       teamId: params.teamId,
     }))
   ) {
     throw new ApiError(
       403,
-      "You must be a team admin to link a service account to this team",
+      "You need edit access to this team to link a service account to it",
     );
   }
   if (params.teamId === params.linkedTeamId) return;

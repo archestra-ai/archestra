@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  ADMIN_ROLE_NAME,
   type archestraApiTypes,
   DocsPage,
   E2eTestId,
@@ -85,6 +84,7 @@ import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
 import { useDeleteMcpServer, useMcpServers } from "@/lib/mcp/mcp-server.query";
 import { useCanReauthenticate } from "@/lib/mcp/use-can-reauthenticate";
 import { useRouter } from "@/lib/navigation";
+import { useTeamAccess } from "@/lib/teams/team-access";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
@@ -227,6 +227,7 @@ export function ManageUsersContent({
 
   // Get user's teams and permissions for re-authentication checks
   const { data: userTeams } = useMyTeams();
+  const teamAccess = useTeamAccess();
   const { data: hasMcpServerCreatePermission } = useHasPermissions({
     mcpServerInstallation: ["create"],
   });
@@ -300,8 +301,7 @@ export function ManageUsersContent({
 
   const isCurrentUserTeamAdmin = (teamId: string | null | undefined) => {
     if (!teamId || !currentUserId) return false;
-    const team = userTeams?.find((team) => team.id === teamId);
-    return team?.myRole === ADMIN_ROLE_NAME;
+    return teamAccess.holds(teamId, "update");
   };
 
   // Get tooltip message for disabled revoke button

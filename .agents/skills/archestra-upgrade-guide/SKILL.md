@@ -5,7 +5,7 @@ description: Use when writing or updating an Archestra upgrade guide (docs/pages
 
 # Archestra Upgrade Guide
 
-Every new stable line `X.Y` ships one page: `docs/pages/admin/upgrade-vA-B-to-vX-Y.md`, where `A.B` is the previous stable line. It must be on `release/X.Y` before `X.Y.0` publishes; the `Release Freeze Check` on the release PR fails without it. The v1.4 → v1.5 page (`docs/pages/admin/upgrade-v1-4-to-v1-5.md`) is the model: copy its shape, length, and tone. It covers about 25 changes in under 1,200 words, commands included, because each change is one line.
+Every new stable line `X.Y` ships one page: `docs/pages/admin/upgrade-vA-B-to-vX-Y.md`, where `A.B` is the previous stable line. It must be on `release/X.Y` before `X.Y.0` publishes; the `Release Freeze Check` on the release PR fails without it. The v1.4 → v1.5 page (`docs/pages/admin/upgrade-v1-4-to-v1-5.md` on `release/1.5`) is the model: copy its shape, length, and tone. It covers about 25 changes in under 1,200 words, commands included, because each change is one line.
 
 Read `archestra-docs-writer` before writing. This skill adds what is specific to upgrade guides.
 
@@ -18,6 +18,8 @@ While `X.Y` is in development on `main`, its guide lives there as a draft: `docs
 - A rough item under the right heading is fine. It is a draft: you refine it when you finish the page.
 
 When you cut `release/X.Y`, finish the page from this skill and delete `draft: true`. The `Release Freeze Check` fails on a guide that is still a draft.
+
+Once `X.Y.0` publishes, delete the guide from `main`: it stays on `release/X.Y`, served at `/docs/vX.Y`. Add a redirect in `docs/redirects.json` from `/docs/admin/upgrade-vA-B-to-vX-Y` to `/docs/vX.Y/admin/upgrade-vA-B-to-vX-Y`.
 
 ## The Reader
 

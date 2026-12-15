@@ -80,7 +80,7 @@ test.describe("MCP environment validation rule", () => {
     // prod URL. The default environment forbids prod. Switching to Default must
     // surface the violation and disable Save.
     const item = makeCatalogItem({
-      id: "test-catalog-switch",
+      id: "12345678-1234-4234-8234-123456789070",
       name: "switch-test",
       serverType: "local",
       environmentId: "env-prod",
@@ -158,7 +158,7 @@ test.describe("MCP environment validation rule", () => {
     mswControl,
   }) => {
     const item = makeCatalogItem({
-      id: "test-catalog-envvar",
+      id: "12345678-1234-4234-8234-123456789071",
       name: "envvar-test",
       serverType: "local",
       localConfig: { command: "node", environment: [] },
@@ -222,7 +222,7 @@ test.describe("MCP environment validation rule", () => {
     // The just-created remote item carries a non-secret prompted field and is
     // bound to the default environment, whose rule forbids prod.
     const created = makeCatalogItem({
-      id: "test-catalog-install",
+      id: "12345678-1234-4234-8234-123456789072",
       name: "install-test",
       serverType: "remote",
       multitenant: true,
@@ -315,7 +315,7 @@ test.describe("MCP environment validation rule", () => {
     // environments. A "prod" value must be accepted (the feature is inert when
     // unconfigured).
     const item = makeCatalogItem({
-      id: "test-catalog-norule",
+      id: "12345678-1234-4234-8234-123456789073",
       name: "norule-test",
       serverType: "local",
       localConfig: { command: "node", environment: [] },
@@ -364,7 +364,7 @@ test.describe("MCP environment validation rule", () => {
     // Headers (a separate dialog from env vars) are edited on remote servers
     // and persist as userConfig defaults — so the same rule applies.
     const item = makeCatalogItem({
-      id: "test-catalog-header",
+      id: "12345678-1234-4234-8234-123456789074",
       name: "header-test",
       serverType: "remote",
       serverUrl: "https://example.test/mcp",

@@ -107,6 +107,10 @@ export function ReassignDialog({
       description={progress ? undefined : description}
       headerExtra={headerExtra}
       size={movingCount + blockedCount > 0 || progress ? "medium" : "small"}
+      // A run it follows closes from its own footer only, never by a stray
+      // click or key: what it shows could not be opened again.
+      preventCloseOnInteractOutside={!!progress}
+      preventCloseOnEscape={!!progress}
     >
       {progress ? (
         <>

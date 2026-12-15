@@ -543,6 +543,9 @@ describe("DeleteEnvironmentDialog", () => {
       removed.resolve(undefined);
       await screen.findByRole("dialog", { name: "Retiring deleted" });
       expect(dialog).toHaveTextContent("1 other object moved to Keep");
+      // What it followed closes from Done only, never by a stray key.
+      await user.keyboard("{Escape}");
+      expect(onClose).not.toHaveBeenCalled();
       await user.click(within(dialog).getByRole("button", { name: "Done" }));
       expect(onClose).toHaveBeenCalledOnce();
     });

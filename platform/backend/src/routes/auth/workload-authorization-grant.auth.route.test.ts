@@ -13,6 +13,7 @@ import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
+import AgentModel from "@/models/agent";
 import AuditLogModel from "@/models/audit-log";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
 import OAuthAccessTokenModel from "@/models/oauth-access-token";
@@ -275,6 +276,40 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     });
   });
 
+  test("spends a grant for every organization that trusts its issuer", async ({
+    makeOrganization,
+    makeUser,
+    makeAgent,
+  }) => {
+    const other = await makeOrganization();
+    const theirGateway = await makeAgent({
+      organizationId: other.id,
+      agentType: "mcp_gateway",
+    });
+    const theirs = await ManagedOauthClientModel.create({
+      organizationId: other.id,
+      name: "theirs",
+      scopes: ["mcp"],
+      allowedGatewayIds: [theirGateway.id],
+      authorId: (await makeUser()).id,
+    });
+    await trust({
+      oauthClientId: theirs.oauthClient.id,
+      organizationId: other.id,
+    });
+    const assertion = await grant();
+
+    const here = await exchange(assertion);
+    const there = await exchange(
+      assertion,
+      `${config.frontendBaseUrl}/v1/mcp/${theirGateway.id}`,
+    );
+
+    expect(here.statusCode, here.body).toBe(200);
+    expect(there.statusCode).toBe(400);
+    expect(there.json().error_description).toContain("already used");
+  });
+
   test("refuses a grant signed by a key the provider does not publish", async () => {
     const { privateKey } = await generateKeyPair("ES256");
 
@@ -282,8 +317,12 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       await grant({}, { key: privateKey as CryptoKey }),
     );
 
+    // Answered as an unknown issuer would be: a forged grant learns nothing.
     expect(result.statusCode).toBe(400);
-    expect(result.json().error).toBe("invalid_grant");
+    expect(result.json()).toEqual({
+      error: "invalid_grant",
+      error_description: UNTRUSTED,
+    });
     const [row] = await auditRows();
     expect(row).toMatchObject({ outcome: "failure" });
   });
@@ -397,11 +436,49 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
     });
   });
 
-  test("refuses a grant whose scope claim leaves out mcp", async () => {
-    const result = await exchange(await grant({ scope: "tickets:read" }));
+  test.each([
+    { name: "leaves out mcp", scope: "tickets:read" },
+    { name: "is not a string", scope: ["mcp"] },
+  ])("refuses a grant whose scope claim $name", async ({ scope }) => {
+    const result = await exchange(await grant({ scope }));
 
     expect(result.statusCode).toBe(400);
     expect(result.json().error).toBe("invalid_scope");
+  });
+
+  test("refuses every grant of a provider whose client lacks the mcp scope", async () => {
+    await OauthClientWorkloadIdentityProviderModel.delete({
+      id: providerId,
+      oauthClientId,
+      organizationId,
+    });
+    const proxyOnly = await ManagedOauthClientModel.create({
+      organizationId,
+      name: "proxy only",
+      scopes: ["llm:proxy"],
+      allowedGatewayIds: [gatewayId],
+      authorId,
+    });
+    await trust({ oauthClientId: proxyOnly.oauthClient.id });
+
+    const result = await exchange(await grant());
+
+    expect(result.statusCode).toBe(400);
+    expect(result.json().error).toBe("invalid_scope");
+  });
+
+  test("takes the gateway by its slug, as the gateway's own metadata names it", async () => {
+    const gateway = await AgentModel.findById(gatewayId);
+
+    const result = await exchange(
+      await grant(),
+      `${config.frontendBaseUrl}/v1/mcp/${gateway?.slug}`,
+    );
+
+    expect(result.statusCode, result.body).toBe(200);
+    expect(
+      (await storedToken(result.json().access_token))?.boundGatewayId,
+    ).toBe(gatewayId);
   });
 
   test("stops introducing agents at the provider's limit, and still serves the ones it knows", async () => {
@@ -471,7 +548,6 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       });
 
       expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
-      expect(await storedToken(accessToken)).toBeUndefined();
     });
 
     test("forgetting the agent revokes its tokens", async () => {
@@ -486,38 +562,33 @@ describe("POST /api/auth/oauth2/token with a Workload Authorization Grant", () =
       expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
     });
 
-    test("a token whose agent is gone is refused even if its row survived", async () => {
-      // The agent removed behind the model's back, as a cascade from a
-      // deleted provider row would.
-      await db.delete(schema.oauthClientWorkloadAgentsTable);
-
-      expect(await storedToken(accessToken)).toBeDefined();
-      expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
-    });
-
-    test("new keys revoke the tokens and keep the agents; a new issuer forgets the agents", async () => {
+    test("new keys, like a new issuer, revoke the tokens and forget the agents; a new limit does neither", async () => {
       const existing = await provider();
-      const { privateKey, publicKey } = await generateKeyPair("ES256");
-      void privateKey;
-      const rotated = await OauthClientWorkloadIdentityProviderModel.update({
+      const limited = await OauthClientWorkloadIdentityProviderModel.update({
         existing,
+        fields: { ...fieldsOf(existing), maxAgents: 5 },
+      });
+      expect(
+        await validateMCPGatewayToken(gatewayId, accessToken),
+      ).not.toBeNull();
+      expect(limited).toMatchObject({ ok: true, provider: { agentCount: 1 } });
+
+      const { publicKey } = await generateKeyPair("ES256");
+      const rotated = await OauthClientWorkloadIdentityProviderModel.update({
+        existing: await provider(),
         fields: {
           ...fieldsOf(existing),
           jwks: { keys: [{ ...(await exportJWK(publicKey)), kid: "k2" }] },
         },
       });
 
-      expect(await storedToken(accessToken)).toBeUndefined();
-      expect(rotated).toMatchObject({ ok: true, provider: { agentCount: 1 } });
-
-      const renamed = await OauthClientWorkloadIdentityProviderModel.update({
-        existing: await provider(),
-        fields: {
-          ...fieldsOf(existing),
-          issuer: "https://renamed.platform.example",
-        },
+      expect(await validateMCPGatewayToken(gatewayId, accessToken)).toBeNull();
+      expect(rotated).toMatchObject({ ok: true, provider: { agentCount: 0 } });
+      // A grant the old keys signed no longer says which issuers are trusted.
+      expect((await exchange(await grant())).json()).toEqual({
+        error: "invalid_grant",
+        error_description: UNTRUSTED,
       });
-      expect(renamed).toMatchObject({ ok: true, provider: { agentCount: 0 } });
     });
 
     async function provider() {

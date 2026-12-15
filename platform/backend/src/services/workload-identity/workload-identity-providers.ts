@@ -17,9 +17,9 @@ import { isPrivateOrLoopbackHostname } from "@/utils/network";
 import { validateOutboundUrl } from "@/utils/outbound-url";
 
 /*
- * Managing the Workload Identity Providers an OAuth client trusts. The REST
- * routes and the built-in tools both come through here, so the access check
- * and every rule about what may be saved are decided once.
+ * Managing the Workload Identity Providers an OAuth client trusts. The access
+ * check and every rule about what may be saved are decided here, not in the
+ * routes.
  */
 
 type Caller = { organizationId: string; userId: string };

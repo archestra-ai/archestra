@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 // SPDX-FileCopyrightText: 2026 Archestra Inc.
-import { and, asc, count, eq, inArray, ne, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, ne, sql } from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type {
   OauthClientWorkloadAgentResponse,
@@ -198,13 +198,14 @@ class OauthClientWorkloadIdentityProviderModel {
         .where(eq(table.id, existing.id))
         .returning();
 
-      const forgetAgents = identityChanged(existing, updated);
-      if (forgetAgents || keysChanged(existing, updated))
-        await revokeTokens(tx, eq(agentsTable.providerId, existing.id));
-      if (forgetAgents)
+      // Forgetting the agents revokes their tokens, also one that a sign-in
+      // under the old trust is still about to insert: the gateway refuses a
+      // token whose agent is gone.
+      if (trustChanged(existing, updated)) {
         await tx
           .delete(agentsTable)
           .where(eq(agentsTable.providerId, existing.id));
+      }
       const counts = await agentCounts(tx, [existing.id]);
       return {
         ok: true,
@@ -227,19 +228,11 @@ class OauthClientWorkloadIdentityProviderModel {
       eq(table.oauthClientId, params.oauthClientId),
       eq(table.organizationId, params.organizationId),
     );
-    return withDbTransaction(async (tx) => {
-      // Locked first, so tokens are revoked only for a provider that is this
-      // client's to delete.
-      const [provider] = await tx
-        .select({ id: table.id })
-        .from(table)
-        .where(isProvider)
-        .for("update");
-      if (!provider) return false;
-      await revokeTokens(tx, eq(agentsTable.providerId, provider.id));
-      await tx.delete(table).where(eq(table.id, provider.id));
-      return true;
-    });
+    const deleted = await db
+      .delete(table)
+      .where(isProvider)
+      .returning({ id: table.id });
+    return deleted.length > 0;
   }
 
   static async markUsed(id: string): Promise<void> {
@@ -273,23 +266,33 @@ class OauthClientWorkloadIdentityProviderModel {
    * limit, in which case the result is null.
    */
   static async recordAgent(params: {
-    providerId: string;
+    /** The provider as it was when the agent's grant was verified. */
+    provider: ProviderRow;
     subject: string;
     nickname: string | null;
-    maxAgents: number;
-  }): Promise<string | null> {
+  }): Promise<string | "limit_reached" | "trust_changed"> {
+    const providerId = params.provider.id;
     return withDbTransaction(async (tx) => {
+      // Held against an update of the provider: a grant verified under an
+      // issuer, claim or keys the provider no longer has records no agent.
+      const [current] = await tx
+        .select()
+        .from(table)
+        .where(eq(table.id, providerId))
+        .for("share");
+      if (!current || trustChanged(params.provider, current))
+        return "trust_changed";
       // One writer per provider, so two new agents cannot both take the last
       // place under the limit.
       await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtextextended(${`workload_agents:${params.providerId}`}, 0))`,
+        sql`select pg_advisory_xact_lock(hashtextextended(${`workload_agents:${providerId}`}, 0))`,
       );
       const [existing] = await tx
         .select({ id: agentsTable.id })
         .from(agentsTable)
         .where(
           and(
-            eq(agentsTable.providerId, params.providerId),
+            eq(agentsTable.providerId, providerId),
             eq(agentsTable.subject, params.subject),
           ),
         )
@@ -304,12 +307,12 @@ class OauthClientWorkloadIdentityProviderModel {
       const [known] = await tx
         .select({ value: count() })
         .from(agentsTable)
-        .where(eq(agentsTable.providerId, params.providerId));
-      if ((known?.value ?? 0) >= params.maxAgents) return null;
+        .where(eq(agentsTable.providerId, providerId));
+      if ((known?.value ?? 0) >= current.maxAgents) return "limit_reached";
       const [created] = await tx
         .insert(agentsTable)
         .values({
-          providerId: params.providerId,
+          providerId,
           subject: params.subject,
           nickname: params.nickname,
         })
@@ -318,7 +321,10 @@ class OauthClientWorkloadIdentityProviderModel {
     });
   }
 
-  /** Forgetting an agent revokes the tokens it holds. */
+  /**
+   * Forgetting an agent revokes the tokens it holds: a token is valid only
+   * while its agent is known. The rows are left to expire, within the hour.
+   */
   static async deleteAgent(params: {
     id: string;
     providerId: string;
@@ -327,19 +333,16 @@ class OauthClientWorkloadIdentityProviderModel {
       eq(agentsTable.id, params.id),
       eq(agentsTable.providerId, params.providerId),
     );
-    return withDbTransaction(async (tx) => {
-      await revokeTokens(tx, isAgent);
-      const deleted = await tx
-        .delete(agentsTable)
-        .where(isAgent)
-        .returning({ id: agentsTable.id });
-      return deleted.length > 0;
-    });
+    const deleted = await db
+      .delete(agentsTable)
+      .where(isAgent)
+      .returning({ id: agentsTable.id });
+    return deleted.length > 0;
   }
 
   /**
    * Whether an agent is still known. A token issued to an agent is valid
-   * only while it is, whatever else became of the token's row.
+   * only while it is.
    */
   static async agentExists(id: string): Promise<boolean> {
     const [row] = await db
@@ -396,21 +399,6 @@ async function issuerConflict(
   return null;
 }
 
-/** Deletes the access tokens held by the agents a condition selects. */
-async function revokeTokens(
-  tx: Transaction,
-  agents: SQL | undefined,
-): Promise<void> {
-  await tx
-    .delete(schema.oauthAccessTokensTable)
-    .where(
-      inArray(
-        schema.oauthAccessTokensTable.workloadAgentId,
-        tx.select({ id: agentsTable.id }).from(agentsTable).where(agents),
-      ),
-    );
-}
-
 async function agentCounts(
   database: Pick<Transaction, "select">,
   providerIds: string[],
@@ -447,16 +435,12 @@ function toResponse(
 }
 
 /** The provider now vouches for a different set of agents. */
-function identityChanged(before: ProviderRow, after: ProviderRow): boolean {
+/** Whether a grant one provider row trusts may be one the other does not. */
+function trustChanged(before: ProviderRow, after: ProviderRow): boolean {
   return (
     before.issuer !== after.issuer ||
     before.claimName !== after.claimName ||
-    before.claimValue !== after.claimValue
-  );
-}
-
-function keysChanged(before: ProviderRow, after: ProviderRow): boolean {
-  return (
+    before.claimValue !== after.claimValue ||
     before.keySource !== after.keySource ||
     before.jwksUrl !== after.jwksUrl ||
     JSON.stringify(before.jwks) !== JSON.stringify(after.jwks)

@@ -60,11 +60,17 @@ describe("DELETE /api/oauth-clients/:id/workload-identity-providers/:providerId 
       },
     });
     providerId = created.json().id;
-    const recorded = await OauthClientWorkloadIdentityProviderModel.recordAgent(
-      { providerId, subject: "agent/1", nickname: "Triage", maxAgents: 10 },
-    );
-    if (!recorded) throw new Error("agent not recorded");
-    agentId = recorded;
+    const provider = await OauthClientWorkloadIdentityProviderModel.findById({
+      id: providerId,
+      oauthClientId,
+      organizationId,
+    });
+    if (!provider) throw new Error("provider not found");
+    agentId = await OauthClientWorkloadIdentityProviderModel.recordAgent({
+      provider,
+      subject: "agent/1",
+      nickname: "Triage",
+    });
   });
 
   test("lists the agents a provider introduced", async () => {

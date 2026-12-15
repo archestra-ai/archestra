@@ -88,12 +88,19 @@ describe("PATCH /api/oauth-clients/:id/workload-identity-providers/:providerId",
 
   test("forgets the agents when the issuer changes, and keeps them when only the limit does", async () => {
     const providerId = await trust({ keySource: "inline_jwks", jwks: JWKS });
-    await OauthClientWorkloadIdentityProviderModel.recordAgent({
-      providerId,
-      subject: "agent/1",
-      nickname: null,
-      maxAgents: 10,
+    const provider = await OauthClientWorkloadIdentityProviderModel.findById({
+      id: providerId,
+      oauthClientId,
+      organizationId,
     });
+    if (!provider) throw new Error("provider not found");
+    const record = () =>
+      OauthClientWorkloadIdentityProviderModel.recordAgent({
+        provider,
+        subject: "agent/1",
+        nickname: null,
+      });
+    await record();
 
     const limit = await update(providerId, { maxAgents: 10 });
     const issuer = await update(providerId, {
@@ -102,6 +109,8 @@ describe("PATCH /api/oauth-clients/:id/workload-identity-providers/:providerId",
 
     expect(limit.json().agentCount).toBe(1);
     expect(issuer.json().agentCount).toBe(0);
+    // A sign-in whose grant was verified before the change records nothing.
+    expect(await record()).toBe("trust_changed");
   });
 
   test("refuses a claim that would make two providers match one grant", async () => {

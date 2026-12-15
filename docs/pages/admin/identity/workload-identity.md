@@ -198,7 +198,7 @@ What to know:
 - A grant is accepted once. It must be RS256 or ES256, of type `oauth-wag+jwt`, valid for an hour at most, with `iss`, `sub`, `aud`, `exp`, `iat`, and `jti`.
 - The tab lists each agent a provider signed in, by `sub` and `nickname`. Removing an agent revokes its tokens; it is listed again the next time it signs in. **Agent limit** caps how many different agents one provider may sign in.
 - An issuer is trusted once per organization, or once per claim value when providers set a **Required claim**.
-- Deleting a provider, or changing its issuer, claim, or keys, revokes the tokens it issued.
+- Deleting a provider, or changing its issuer, claim, or keys, forgets its agents and revokes their tokens.
 
 A refused grant answers `400`, and `error_description` says who must act:
 

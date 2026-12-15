@@ -178,7 +178,7 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
   const { claims } = verified;
   const evidence = { subject: claims.sub };
 
-  if (!(await claimGrantId({ providerId: provider.id, claims }))) {
+  if (!(await claimGrantId({ issuer: provider.issuer, claims }))) {
     await audit({
       outcome: "denied",
       details: { reason: "grant_replayed", ...evidence },
@@ -207,10 +207,13 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
     );
   }
 
+  // A scope claim that is not a string asserts nothing this server reads.
   const assertedScopes =
-    typeof claims.scope === "string"
-      ? claims.scope.split(" ").filter(Boolean)
-      : null;
+    claims.scope === undefined
+      ? null
+      : typeof claims.scope === "string"
+        ? claims.scope.split(" ").filter(Boolean)
+        : [];
   if (
     (assertedScopes && !assertedScopes.includes(MCP_GATEWAY_OAUTH_SCOPE)) ||
     !client.scopes.includes(MCP_GATEWAY_OAUTH_SCOPE)
@@ -227,17 +230,22 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
     );
   }
 
-  const workloadAgentId =
-    await OauthClientWorkloadIdentityProviderModel.recordAgent({
-      providerId: provider.id,
-      subject: claims.sub,
-      nickname:
-        typeof claims.nickname === "string"
-          ? claims.nickname.slice(0, MAX_NICKNAME_LENGTH)
-          : null,
-      maxAgents: provider.maxAgents,
+  const recorded = await OauthClientWorkloadIdentityProviderModel.recordAgent({
+    provider,
+    subject: claims.sub,
+    nickname:
+      typeof claims.nickname === "string"
+        ? claims.nickname.slice(0, MAX_NICKNAME_LENGTH)
+        : null,
+  });
+  if (recorded === "trust_changed") {
+    await audit({
+      outcome: "denied",
+      details: { reason: "provider_changed", ...evidence },
     });
-  if (!workloadAgentId) {
+    return refuse("invalid_grant", UNTRUSTED_MESSAGE);
+  }
+  if (recorded === "limit_reached") {
     await audit({
       outcome: "denied",
       details: { reason: "agent_limit_reached", ...evidence },
@@ -247,6 +255,7 @@ export async function exchangeWorkloadAuthorizationGrant(params: {
       "This workload identity provider has introduced as many agents as it is allowed. The administrator of this authorization server must raise the limit or remove agents.",
     );
   }
+  const workloadAgentId = recorded;
 
   const issued = await issueManagedOauthClientAccessToken({
     scope: MCP_GATEWAY_OAUTH_SCOPE,
@@ -343,6 +352,9 @@ type VerifiedGrantClaims = JWTPayload & {
  * reason, so a caller cannot map out which issuers an organization trusts
  * beyond "not this one". The audit log records the actual reason.
  */
+// Also what a caller reads until the grant's signature is verified: a forged
+// grant must not learn which issuers a gateway trusts. The audit log has the
+// reason.
 const UNTRUSTED_MESSAGE =
   "The grant's issuer is not a workload identity provider trusted for this MCP gateway. The administrator of this authorization server must add it.";
 const MALFORMED_MESSAGE = `The assertion is not a Workload Authorization Grant this server can read: a JWT of type ${WORKLOAD_AUTHORIZATION_GRANT.JwtType} signed with ${ALLOWED_ALGORITHMS.join(" or ")}. The platform must issue a valid grant.`;
@@ -425,8 +437,7 @@ async function verifyGrant(params: {
       return {
         ok: false,
         reason: `issuer_keys_unavailable: ${error.reason}`,
-        message:
-          "The workload identity provider's signing keys could not be read. Try again; if it persists, the administrator of this authorization server must check the provider's key source.",
+        message: UNTRUSTED_MESSAGE,
       };
     if (error instanceof joseErrors.JOSEError)
       return {
@@ -435,7 +446,10 @@ async function verifyGrant(params: {
         message:
           error instanceof joseErrors.JWTExpired
             ? "The grant has expired. The platform must issue a new one."
-            : INVALID_MESSAGE,
+            : error instanceof joseErrors.JWSSignatureVerificationFailed ||
+                error instanceof joseErrors.JWKSNoMatchingKey
+              ? UNTRUSTED_MESSAGE
+              : INVALID_MESSAGE,
       };
     throw error;
   }
@@ -498,11 +512,13 @@ async function providerKeys(
  * replayed in the window after the entry would otherwise have gone.
  */
 async function claimGrantId(params: {
-  providerId: string;
+  issuer: string;
   claims: VerifiedGrantClaims;
 }): Promise<boolean> {
+  // By issuer, not by provider: a grant is spent for every organization and
+  // provider that trusts its issuer.
   const digest = createHash("sha256")
-    .update(`${params.providerId}\n${params.claims.jti}`)
+    .update(`${params.issuer}\n${params.claims.jti}`)
     .digest("hex");
   const key = `${CacheKey.WorkloadAuthorizationGrantJti}-${digest}` as const;
   const ttl =

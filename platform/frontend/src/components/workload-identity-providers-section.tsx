@@ -350,7 +350,11 @@ function ProviderDialog({
           ? "Edit workload identity provider"
           : "Add workload identity provider"
       }
-      description="Agents whose grants this issuer signed are trusted to sign in as this client."
+      description={
+        provider
+          ? "Changing the issuer, keys, or claim revokes the tokens its agents hold."
+          : "Agents whose grants this issuer signed are trusted to sign in as this client."
+      }
       size="medium"
       isDirty={form.formState.isDirty}
     >
@@ -512,6 +516,7 @@ function AgentsDialog({
   const scope = { oauthClientId, providerId: provider?.id };
   const { data, isPending, isLoadingError, refetch } = useWorkloadAgents(scope);
   const remove = useDeleteWorkloadAgent(scope);
+  const [toRemove, setToRemove] = useState<WorkloadAgent | null>(null);
   const columns: ColumnDef<WorkloadAgent>[] = useMemo(
     () => [
       {
@@ -551,7 +556,7 @@ function AgentsDialog({
                     {
                       icon: <Trash2 className="h-4 w-4" />,
                       label: "Remove agent",
-                      onClick: () => remove.mutate(row.original.id),
+                      onClick: () => setToRemove(row.original),
                       variant: "destructive" as const,
                     },
                   ]}
@@ -561,7 +566,7 @@ function AgentsDialog({
           ]
         : []),
     ],
-    [canUpdate, remove],
+    [canUpdate],
   );
 
   return (
@@ -594,6 +599,20 @@ function AgentsDialog({
           />
         )}
       </DialogBody>
+      <DeleteConfirmDialog
+        open={!!toRemove}
+        onOpenChange={(open) => !open && setToRemove(null)}
+        title="Remove agent"
+        description="The tokens it holds stop working at once."
+        isPending={remove.isPending}
+        onConfirm={async () => {
+          if (!toRemove) return;
+          await remove.mutateAsync(toRemove.id);
+          setToRemove(null);
+        }}
+        confirmLabel="Remove"
+        pendingLabel="Removing..."
+      />
     </FormDialog>
   );
 }

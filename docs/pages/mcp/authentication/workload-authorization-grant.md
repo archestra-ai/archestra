@@ -44,6 +44,7 @@ What to know:
 - Only agents call these tools. An App's call is refused, since it has no agent to act as.
 - Archestra keeps each agent's token until shortly before it expires, then exchanges a new grant. There are no refresh tokens.
 - The authorization server decides which agents may call and with which scopes. Archestra only vouches for who the agent is.
+- Archestra sends the server's URL as `resource`. The authorization server should issue a token that works at that server only, so one server cannot reuse an agent's token at another.
 
 ## Troubleshooting
 
@@ -52,6 +53,6 @@ What to know:
 | "The authorization server refused the Workload Authorization Grant …" | Read the reason after it. For `invalid_grant`, add your organization's issuer at the authorization server. |
 | "… names no authorization server" | Set **Authorization Server** on the MCP server |
 | "… does not accept Workload Authorization Grants" | The authorization server lists other grant profiles only. Pick another sign-in method. |
-| "… this call has no agent" | The call came from an App. Call the tool from an agent. |
+| "… so only agents can call its tools" | The call came from an App. Call the tool from an agent. |
 
 To accept grants from agents on another platform at your own MCP gateways, see [Workload Identity Federation](/docs/admin/identity/workload-identity#workload-authorization-grants).

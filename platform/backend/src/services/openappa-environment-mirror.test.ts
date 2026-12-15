@@ -31,6 +31,7 @@ import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import {
   environmentFoldersSoon,
   maintainEnvironmentFolders,
+  previewEnvironmentFolders,
 } from "@/services/openappa-environment-mirror";
 import {
   checkAppaPullRequestsSoon,
@@ -208,6 +209,42 @@ test("an environment created, renamed or deleted replaces the open pull request:
   const launchLevel =
     repo.commits[repo.head]?.["environments/launch/appa.toml"];
 
+  // Before it is created, the form shows the folder its pull request
+  // writes, the id it gets still to come; nothing is opened.
+  const asked = await previewEnvironmentFolders({
+    organizationId,
+    userId: admin.id,
+    environmentId: null,
+    name: "Staging",
+  });
+  expect(asked).toMatchObject({
+    delivery: "pull_request",
+    outcome: "moves",
+    changes: ["Creates environments/staging for the Staging environment."],
+  });
+  expect(
+    asked.documents.map(({ path, change, kind, environment }) => ({
+      path,
+      change,
+      kind,
+      environment,
+    })),
+  ).toEqual([
+    {
+      path: "environments/staging/appa.toml",
+      change: "added",
+      kind: "policy",
+      environment: "Staging",
+    },
+    {
+      path: "environments/staging/environment.toml",
+      change: "added",
+      kind: "manifest",
+      environment: "Staging",
+    },
+  ]);
+  expect(folderPulls(pulls)).toHaveLength(1);
+
   // Created: a new pull request opens with the folder.
   const staging = await createEnvironment({
     organizationId,
@@ -221,6 +258,28 @@ test("an environment created, renamed or deleted replaces the open pull request:
     "environments/staging/environment.toml",
   ]);
   const created = pull?.head;
+  // The folder's level is what the form showed; its manifest names the id
+  // the environment got.
+  expect(pulls.filesOf(pull)["environments/staging/appa.toml"]).toBe(
+    asked.documents.find((document) => document.kind === "policy")?.after,
+  );
+  expect(pulls.filesOf(pull)["environments/staging/environment.toml"]).toBe(
+    asked.documents
+      .find((document) => document.kind === "manifest")
+      ?.after.replace("the-new-environment-id", staging.id),
+  );
+
+  // Before a rename, the form shows every file the replaced pull request
+  // writes, the folder it is still waiting with included.
+  const renaming = await previewEnvironmentFolders({
+    organizationId,
+    userId: admin.id,
+    environmentId: launch.id,
+    name: "Production",
+  });
+  expect(renaming.changes).toContain(
+    "Renames environments/launch to environments/production: the environment is named Production now.",
+  );
 
   // Renamed: the same pull request moves Launch's folder, the same bytes
   // under the new name, and its manifest names it anew.
@@ -243,6 +302,25 @@ test("an environment created, renamed or deleted replaces the open pull request:
     "environments/staging/environment.toml",
   ]);
   let files = pulls.filesOf(pull);
+  expect(
+    Object.fromEntries(
+      renaming.documents.map((document) => [
+        document.path,
+        document.change === "removed" ? null : document.after,
+      ]),
+    ),
+  ).toEqual(
+    Object.fromEntries(
+      pulls
+        .changedPaths(pull as NonNullable<typeof pull>)
+        .map((path) => [path, files[path] ?? null]),
+    ),
+  );
+  expect(
+    renaming.documents.find(
+      (document) => document.path === "environments/launch/appa.toml",
+    ),
+  ).toMatchObject({ change: "removed", environment: "Production" });
   expect(files["environments/production/appa.toml"]).toBe(launchLevel);
   expect(files["environments/production/mcp/payments_api.toml"]).toBe(
     SERVER_FILE,

@@ -449,7 +449,7 @@ type Run = {
   folders: string | null;
 };
 
-type EnvironmentFolders = NonNullable<
+export type EnvironmentFolders = NonNullable<
   ReturnType<typeof useAppaGithubSync>["data"]
 >["environmentFolders"];
 
@@ -648,7 +648,11 @@ function DeletionProgress({
  * that marks the environment's folder deleted, its checks and its merge.
  * `folders` is null until they were looked at after the delete.
  */
-function FolderRows({ folders }: { folders: EnvironmentFolders | null }) {
+export function FolderRows({
+  folders,
+}: {
+  folders: EnvironmentFolders | null;
+}) {
   // The pull request once seen: merged, the folders say no more of it.
   const [seen, setSeen] = useState<{ number: number; url: string } | null>(
     null,

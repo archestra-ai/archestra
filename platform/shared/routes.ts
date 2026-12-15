@@ -1104,6 +1104,7 @@ export const RouteId = {
   GetOpenappaServerRulesMovePreview: "getOpenappaServerRulesMovePreview",
   GetOpenappaServerRulesMoveProgress: "getOpenappaServerRulesMoveProgress",
   GetOpenappaServerRulesDeletions: "getOpenappaServerRulesDeletions",
+  GetOpenappaEnvironmentFoldersPreview: "getOpenappaEnvironmentFoldersPreview",
   ConfigureAppaGithubSync: "configureAppaGithubSync",
   CreateAppaGithubRepository: "createAppaGithubRepository",
   StartAppaGithubApp: "startAppaGithubApp",

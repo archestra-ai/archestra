@@ -77,6 +77,11 @@ import {
 } from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
+  type EnvironmentFoldersPreview,
+  useAppaGithubSync,
+  useCheckEnvironmentFolders,
+} from "@/lib/openappa-github-sync.query";
+import {
   useDefaultEnvironment,
   useOrganization,
   useUpdateDefaultEnvironment,
@@ -91,6 +96,11 @@ import {
   ENVIRONMENT_SECTION_PARAM,
   setEnvironmentEditParam,
 } from "./environment-edit-link";
+import {
+  EnvironmentFoldersDialog,
+  EnvironmentFoldersProgress,
+  type EnvironmentFoldersRun,
+} from "./environment-folders-dialog";
 import {
   buildEditorNetworkPolicy,
   resolveEditorDraftPolicy,
@@ -411,6 +421,7 @@ export function EnvironmentsSection({
 
   return (
     <BulkActionsScope className="space-y-4">
+      <EnvironmentFoldersProgress />
       {capabilities?.networkPolicy?.enforcementStatus ===
       "verified-not-enforced" ? (
         <NetworkRulesIgnoredBanner />
@@ -761,10 +772,28 @@ function EnvironmentEditorDialog({
     syncNetworkPolicyDraft,
   ]);
 
+  // Under Git sync, a new environment or a new name changes the
+  // environments' folders on the policy repository: the save waits for the
+  // dialog that shows that pull request, and follows it once confirmed.
+  const guardrails = useFeature("openappaEnabled") === true;
+  const checkFolders = useCheckEnvironmentFolders();
+  const [checkingFolders, setCheckingFolders] = useState(false);
+  const [folders, setFolders] = useState<{
+    preview: EnvironmentFoldersPreview;
+    run: EnvironmentFoldersRun;
+  } | null>(null);
+  // What the restart confirmation saves once it is confirmed.
+  const afterSave = useRef<SaveFollowUp | undefined>(undefined);
+  // Read once the save is made, for when the folders were looked at.
+  const sync = useAppaGithubSync({ enabled: false });
+  const ranFolders = (run: EnvironmentFoldersRun) =>
+    setFolders((current) => (current ? { ...current, run } : current));
+
   const isPending =
     createMutation.isPending ||
     updateMutation.isPending ||
-    updateDefaultMutation.isPending;
+    updateDefaultMutation.isPending ||
+    checkingFolders;
   const trimmedName = name.trim();
   const trimmedNamespace = namespace.trim();
   const trimmedDescription = description.trim();
@@ -842,11 +871,20 @@ function EnvironmentEditorDialog({
     environment.assignedCatalogCount > 0 &&
     trimmedNamespace !== (environment.namespace ?? "");
 
-  const doSave = async () => {
+  const doSave = async (after?: SaveFollowUp) => {
+    // Saved: the dialog that follows the save says so, or the editor closes.
+    const saved = () => (after ? after.onSaved() : onOpenChange(false));
+    const failed = (error: unknown) =>
+      after?.onFailed(
+        error instanceof Error && error.message
+          ? error.message
+          : "The environment could not be saved",
+      );
     try {
       await permissionsSave.current?.();
-    } catch {
+    } catch (error) {
       // The permissions mutation already reported the failure.
+      failed(error);
       return;
     }
     const finalLabels = labelsRef.current?.saveUnsavedLabel() ?? labels;
@@ -871,7 +909,7 @@ function EnvironmentEditorDialog({
           trustedImageRegistries: trustedImageRegistriesValue,
           labels: finalLabels,
         },
-        { onSuccess: (created) => created && onOpenChange(false) },
+        { onSuccess: (created) => created && saved(), onError: failed },
       );
     } else if (mode === "default") {
       updateDefaultMutation.mutate(
@@ -899,17 +937,45 @@ function EnvironmentEditorDialog({
             labels: finalLabels,
           },
         },
-        { onSuccess: (updated) => updated && onOpenChange(false) },
+        { onSuccess: (updated) => updated && saved(), onError: failed },
       );
     }
   };
 
-  const handleSave = () => {
+  const proceed = (after?: SaveFollowUp) => {
     if (willRestart) {
+      afterSave.current = after;
       setShowConfirm(true);
     } else {
-      void doSave();
+      void doSave(after);
     }
+  };
+
+  const handleSave = () => {
+    const renaming =
+      mode === "edit" &&
+      environment !== null &&
+      trimmedName !== environment.name;
+    if (!guardrails || !(mode === "create" || renaming)) {
+      proceed();
+      return;
+    }
+    // What the save writes on the policy repository is shown before it;
+    // one that writes nothing there is saved straight away.
+    setCheckingFolders(true);
+    checkFolders({
+      environmentId: mode === "edit" && environment ? environment.id : null,
+      name: trimmedName,
+    })
+      .then(
+        (preview) => {
+          if (preview?.outcome === "moves")
+            setFolders({ preview, run: { state: "idle" } });
+          else proceed();
+        },
+        () => proceed(),
+      )
+      .finally(() => setCheckingFolders(false));
   };
 
   const title =
@@ -1193,8 +1259,49 @@ function EnvironmentEditorDialog({
           mode="auto"
           affectedServerCount={environment?.assignedCatalogCount ?? 0}
           isSubmitting={isPending}
-          onCancel={() => setShowConfirm(false)}
-          onConfirm={() => void doSave()}
+          onCancel={() => {
+            setShowConfirm(false);
+            // The folders' dialog waits again for its own confirmation.
+            if (afterSave.current) ranFolders({ state: "idle" });
+            afterSave.current = undefined;
+          }}
+          onConfirm={() => {
+            const after = afterSave.current;
+            afterSave.current = undefined;
+            void doSave(after);
+          }}
+        />
+      ) : null}
+      {folders ? (
+        <EnvironmentFoldersDialog
+          open
+          {...(mode === "edit" && environment
+            ? { from: environment.name }
+            : {})}
+          name={trimmedName}
+          preview={folders.preview}
+          run={folders.run}
+          onCancel={() => setFolders(null)}
+          onConfirm={() => {
+            ranFolders({ state: "saving" });
+            proceed({
+              onSaved: async () => {
+                // The folders are looked at a moment after the save: what
+                // the status says now is from before it.
+                const known = await sync.refetch();
+                ranFolders({
+                  state: "saved",
+                  before: known.data?.environmentFolders?.checkedAt ?? null,
+                });
+              },
+              onFailed: (reason) => ranFolders({ state: "failed", reason }),
+            });
+          }}
+          onDone={() => {
+            const done = folders.run.state !== "failed";
+            setFolders(null);
+            if (done) onOpenChange(false);
+          }}
         />
       ) : null}
     </>
@@ -1202,6 +1309,12 @@ function EnvironmentEditorDialog({
 }
 
 type EnvironmentDialogSection = "general" | "egress";
+
+/** What a save the folders' dialog follows reports to it. */
+type SaveFollowUp = {
+  onSaved: () => void | Promise<void>;
+  onFailed: (reason: string) => void;
+};
 
 function formatEgressMode(mode: EgressMode) {
   return EGRESS_MODE_LABELS[mode];

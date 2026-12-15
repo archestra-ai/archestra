@@ -102,13 +102,18 @@ export async function planFolderWrite(params: {
   organizationId: string;
   source: FolderSource;
   edits: readonly FolderEdit[];
+  /**
+   * The environments' names by key, as a change about to be made leaves
+   * them; as they are now when not given.
+   */
+  live?: ReadonlyMap<string, string>;
 }): Promise<FolderWrite> {
   const { organizationId, source } = params;
   const commit = source.sourceCommit;
   const servers = serverRulesFolderOf(source);
   const [listings, live, stored] = await Promise.all([
     openappaRepositoryIncludes.environmentFolders({ source, commit }),
-    liveEnvironmentNames(organizationId),
+    params.live ?? liveEnvironmentNames(organizationId),
     storedLevels(organizationId),
   ]);
   const placed = placedEnvironmentFolders({

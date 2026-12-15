@@ -19,12 +19,14 @@ import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
 export function useAppaGithubSync(options?: {
   /** Read again this often, for a dialog that follows a change it just made. */
   refetchInterval?: number;
+  /** Off for a reader that needs it only once something happens. */
+  enabled?: boolean;
 }) {
   const { data: canRead } = useHasPermissions({
     organizationSettings: ["read"],
   });
   return useQuery({
-    enabled: canRead === true,
+    enabled: canRead === true && options?.enabled !== false,
     queryKey: appaGithubSyncQueryKey,
     queryFn: async () => {
       const { data, error } = await archestraApiSdk.getAppaGithubSync();
@@ -187,6 +189,45 @@ export function useCheckServerRulesChange() {
   }) =>
     queryClient.fetchQuery(movePreviewOptions({ ...params, enabled: true }));
 }
+
+/**
+ * What creating an environment, or renaming one, writes in the Git sync
+ * policy repository, read once before the form saves it.
+ */
+export function useCheckEnvironmentFolders() {
+  const queryClient = useQueryClient();
+  return (params: { environmentId: string | null; name: string }) =>
+    queryClient.fetchQuery({
+      queryKey: [
+        "openappa",
+        "environment-folders",
+        "preview",
+        params.environmentId ?? "new",
+        params.name,
+      ],
+      queryFn: async () => {
+        const { data, error } =
+          await archestraApiSdk.getOpenappaEnvironmentFoldersPreview({
+            query: {
+              ...(params.environmentId
+                ? { environmentId: params.environmentId }
+                : {}),
+              name: params.name,
+            },
+          });
+        throwOnApiError(error, { toastOnError: false });
+        return data ?? null;
+      },
+      staleTime: 0,
+      gcTime: 0,
+      retry: false,
+    });
+}
+
+/** What creating or renaming an environment writes in the policy repository. */
+export type EnvironmentFoldersPreview = NonNullable<
+  archestraApiTypes.GetOpenappaEnvironmentFoldersPreviewResponses["200"]
+>;
 
 /**
  * The same for several servers that move to one environment together, in

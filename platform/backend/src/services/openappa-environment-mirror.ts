@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { userHasPermission } from "@/auth";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
+import { enterpriseTier } from "@/enterprise-tier";
 import { gitClient } from "@/git-hosts/git-access";
 import logger from "@/logging";
 import AuditLogModel from "@/models/audit-log";
@@ -12,7 +14,10 @@ import {
   environmentManifests,
   environmentManifestText,
   placedEnvironmentFolders,
+  resolveEnvironmentFolders,
 } from "@/openappa/environment-folders";
+import { environmentKey } from "@/openappa/environment-key";
+import { policyDiff } from "@/services/guardrails-policy-proposal";
 import {
   checkFolderWrite,
   type FolderEdit,
@@ -26,6 +31,7 @@ import {
 } from "@/services/openappa-github";
 import {
   openappaRepositoryIncludes,
+  repositoryPath,
   resolveOpenAppaGithubAccess,
   resolveOpenAppaGitlabAccess,
 } from "@/services/openappa-github-access";
@@ -35,7 +41,10 @@ import {
 } from "@/services/openappa-github-sync";
 import { withOpenAppaLease } from "@/services/openappa-leases";
 import { ApiError } from "@/types";
-import type { AppaEnvironmentFolders } from "@/types/openappa-github-sync";
+import type {
+  AppaEnvironmentFolders,
+  EnvironmentFoldersPreview,
+} from "@/types/openappa-github-sync";
 import { trackBackgroundWork } from "@/utils/background-work";
 
 /**
@@ -385,6 +394,11 @@ async function compareAndPropose(
 async function plannedEdits(
   source: FolderSource,
   previous: Recorded | undefined,
+  /**
+   * The environments' names by key, as a change about to be made leaves
+   * them; as they are now when not given.
+   */
+  names?: ReadonlyMap<string, string>,
 ): Promise<{
   edits: FolderEdit[];
   changes: string[];
@@ -396,7 +410,7 @@ async function plannedEdits(
       source,
       commit: source.sourceCommit,
     }),
-    liveEnvironmentNames(organizationId),
+    names ?? liveEnvironmentNames(organizationId),
   ]);
   const placed = placedEnvironmentFolders({
     listings,
@@ -464,6 +478,129 @@ async function plannedEdits(
     );
   }
   return { edits, changes, noticed };
+}
+
+/**
+ * What creating an environment, or renaming one, writes in the Git sync
+ * policy repository, for the form to show before it is saved: the pull
+ * request that brings the environments' folders in line, as the look after
+ * the change would propose it, with whatever else it would bring in line
+ * too. Nothing without Git sync, whose levels are kept by the environment's
+ * id. The texts are shown to someone who may read the Guardrails policy;
+ * anyone else sees what each change does, one line each.
+ */
+export async function previewEnvironmentFolders(params: {
+  organizationId: string;
+  userId: string;
+  /** The environment renamed; null for one about to be created. */
+  environmentId: string | null;
+  name: string;
+}): Promise<EnvironmentFoldersPreview> {
+  const { organizationId } = params;
+  const row = await OpenAppaGithubSyncModel.find(organizationId);
+  const source = syncedSource(row);
+  const nothing: EnvironmentFoldersPreview = {
+    delivery: row?.interval ? "pull_request" : "policy",
+    outcome: "none",
+    changes: [],
+    documents: [],
+  };
+  if (!enterpriseTier.isOpenappaActive() || !source) return nothing;
+  const names = new Map(await liveEnvironmentNames(organizationId));
+  names.set(
+    params.environmentId
+      ? environmentKey(params.environmentId)
+      : NEW_ENVIRONMENT_KEY,
+    params.name.trim(),
+  );
+  const planned = await plannedEdits(
+    source,
+    await recorded(organizationId),
+    names,
+  );
+  const write = await planFolderWrite({
+    organizationId,
+    source,
+    edits: planned.edits,
+    live: names,
+  });
+  if (write.files.length === 0) return nothing;
+  const mayRead = await userHasPermission(
+    params.userId,
+    organizationId,
+    "guardrailsPolicy",
+    "read",
+  );
+  if (!mayRead)
+    return { ...nothing, outcome: "moves", changes: planned.changes };
+  const paths = [...write.documents.keys()];
+  const [before, listings] = await Promise.all([
+    openappaRepositoryIncludes.readAccepted({ organizationId, paths }),
+    openappaRepositoryIncludes.environmentFolders({
+      source,
+      commit: source.sourceCommit,
+    }),
+  ]);
+  // Each environment's folder now and as the write leaves it: a renamed
+  // one's files leave the first for the second.
+  const folders = new Map(write.folders);
+  for (const [key, listing] of resolveEnvironmentFolders({
+    listings,
+    organizationId,
+  }).folders)
+    if (folders.get(key) !== listing.folder)
+      folders.set(`${key}\u0000before`, listing.folder);
+  const nameOf = new Map(names);
+  for (const key of folders.keys())
+    if (key.endsWith("\u0000before"))
+      nameOf.set(key, names.get(key.slice(0, -"\u0000before".length)) ?? key);
+  const documents = [...write.documents].map(([path, after]) => {
+    const was = before.get(path) ?? null;
+    const shown = repositoryPath(source, path);
+    return {
+      path: shown,
+      change:
+        was === null
+          ? ("added" as const)
+          : after === null
+            ? ("removed" as const)
+            : ("changed" as const),
+      before: was ?? "",
+      after: after ?? "",
+      diff: policyDiff({ before: was ?? "", after: after ?? "", path: shown })
+        .diff,
+      kind: path.endsWith(`/${ENVIRONMENT_MANIFEST_FILE}`)
+        ? ("manifest" as const)
+        : ("policy" as const),
+      environment: environmentOfFolder(path, folders, nameOf),
+    };
+  });
+  return {
+    ...nothing,
+    outcome: "moves",
+    changes: planned.changes,
+    documents,
+  };
+}
+
+/**
+ * The key a new environment's folder is planned under before it has an id:
+ * its manifest shows this in place of the id it gets.
+ */
+const NEW_ENVIRONMENT_KEY = "the-new-environment-id";
+
+/**
+ * The name of the environment whose folder holds a file: by the folder a
+ * write leaves it in, or the one it leaves.
+ */
+function environmentOfFolder(
+  path: string,
+  folders: ReadonlyMap<string, string>,
+  names: ReadonlyMap<string, string>,
+): string {
+  for (const [key, folder] of folders)
+    if (path.startsWith(`${folder}/`)) return names.get(key) ?? key;
+  return path.split("/").slice(0, 2).join("/");
 }
 
 /**

@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { NetworkPolicyFields } from "@/components/network-policy-fields";
 import { useFeature } from "@/lib/config/config.query";
@@ -12,6 +18,10 @@ import {
   useUpdateEnvironment,
 } from "@/lib/environment.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import {
+  useAppaGithubSync,
+  useCheckEnvironmentFolders,
+} from "@/lib/openappa-github-sync.query";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -149,6 +159,10 @@ vi.mock("./environment-resource-defaults-dialog", () => ({
   EnvironmentResourceDefaultsDialog: () => null,
 }));
 vi.mock("@/lib/entity-labels.query");
+vi.mock("@/lib/openappa-github-sync.query", () => ({
+  useAppaGithubSync: vi.fn(() => ({ data: undefined, refetch: vi.fn() })),
+  useCheckEnvironmentFolders: vi.fn(() => vi.fn()),
+}));
 
 const mutation = { mutate: vi.fn(), isPending: false };
 const publicInternetPolicy = {
@@ -158,91 +172,94 @@ const publicInternetPolicy = {
   allowedCidrs: [],
 };
 
-describe("EnvironmentsSection filters", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    vi.mocked(useRouter).mockReturnValue({
-      replace: vi.fn(),
-    } as unknown as ReturnType<typeof useRouter>);
-    vi.mocked(usePathname).mockReturnValue("/settings/environments");
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useFeature).mockImplementation((feature) =>
-      feature === "environmentNamespaces" ? [] : false,
-    );
-    vi.mocked(useOrganization).mockReturnValue({
-      isSuccess: true,
-    } as ReturnType<typeof useOrganization>);
-    vi.mocked(useDefaultEnvironment).mockReturnValue({
-      name: "Default",
-      namespace: "archestra",
-      description: null,
-      networkPolicy: publicInternetPolicy,
-      validationRegex: null,
-      trustedImageRegistries: null,
-    });
-    vi.mocked(useEnvironments).mockReturnValue({
-      data: {
-        environments: [
-          makeEnvironment({
-            id: "internal",
-            name: "Internal tools",
-            namespace: "private-services",
-            networkPolicy: {
-              egressMode: "restricted",
-              domainPreset: "none",
-              allowedDomains: [],
-              allowedCidrs: ["10.0.0.0/8"],
-            },
-          }),
-          makeEnvironment({
-            id: "public",
-            name: "Public tools",
-            namespace: "internet-services",
-            networkPolicy: publicInternetPolicy,
-          }),
-          makeEnvironment({
-            id: "inherited",
-            name: "Inherited policy",
-            namespace: "shared-services",
-            networkPolicy: null,
-          }),
-          makeEnvironment({
-            id: "offline",
-            name: "Offline",
-            namespace: "isolated",
-            networkPolicy: {
-              egressMode: "off",
-              domainPreset: "none",
-              allowedDomains: [],
-              allowedCidrs: [],
-            },
-          }),
-        ],
-        defaultAssignedCatalogCount: 0,
-      },
-      isFetching: false,
-    } as unknown as ReturnType<typeof useEnvironments>);
-    vi.mocked(useK8sCapabilities).mockReturnValue({
-      data: undefined,
-    } as ReturnType<typeof useK8sCapabilities>);
-    vi.mocked(useBulkDeleteEnvironments).mockReturnValue(
-      mutation as unknown as ReturnType<typeof useBulkDeleteEnvironments>,
-    );
-    vi.mocked(useCreateEnvironment).mockReturnValue(
-      mutation as unknown as ReturnType<typeof useCreateEnvironment>,
-    );
-    vi.mocked(useUpdateEnvironment).mockReturnValue(
-      mutation as unknown as ReturnType<typeof useUpdateEnvironment>,
-    );
-    vi.mocked(useDeleteEnvironment).mockReturnValue(
-      mutation as unknown as ReturnType<typeof useDeleteEnvironment>,
-    );
-    vi.mocked(useUpdateDefaultEnvironment).mockReturnValue(
-      mutation as unknown as ReturnType<typeof useUpdateDefaultEnvironment>,
-    );
+/** The section's reads and writes, as each test starts with them. */
+function mockSection() {
+  vi.clearAllMocks();
+  vi.mocked(useRouter).mockReturnValue({
+    replace: vi.fn(),
+  } as unknown as ReturnType<typeof useRouter>);
+  vi.mocked(usePathname).mockReturnValue("/settings/environments");
+  vi.mocked(useSearchParams).mockReturnValue(
+    new URLSearchParams() as unknown as ReturnType<typeof useSearchParams>,
+  );
+  vi.mocked(useFeature).mockImplementation((feature) =>
+    feature === "environmentNamespaces" ? [] : false,
+  );
+  vi.mocked(useOrganization).mockReturnValue({
+    isSuccess: true,
+  } as ReturnType<typeof useOrganization>);
+  vi.mocked(useDefaultEnvironment).mockReturnValue({
+    name: "Default",
+    namespace: "archestra",
+    description: null,
+    networkPolicy: publicInternetPolicy,
+    validationRegex: null,
+    trustedImageRegistries: null,
   });
+  vi.mocked(useEnvironments).mockReturnValue({
+    data: {
+      environments: [
+        makeEnvironment({
+          id: "internal",
+          name: "Internal tools",
+          namespace: "private-services",
+          networkPolicy: {
+            egressMode: "restricted",
+            domainPreset: "none",
+            allowedDomains: [],
+            allowedCidrs: ["10.0.0.0/8"],
+          },
+        }),
+        makeEnvironment({
+          id: "public",
+          name: "Public tools",
+          namespace: "internet-services",
+          networkPolicy: publicInternetPolicy,
+        }),
+        makeEnvironment({
+          id: "inherited",
+          name: "Inherited policy",
+          namespace: "shared-services",
+          networkPolicy: null,
+        }),
+        makeEnvironment({
+          id: "offline",
+          name: "Offline",
+          namespace: "isolated",
+          networkPolicy: {
+            egressMode: "off",
+            domainPreset: "none",
+            allowedDomains: [],
+            allowedCidrs: [],
+          },
+        }),
+      ],
+      defaultAssignedCatalogCount: 0,
+    },
+    isFetching: false,
+  } as unknown as ReturnType<typeof useEnvironments>);
+  vi.mocked(useK8sCapabilities).mockReturnValue({
+    data: undefined,
+  } as ReturnType<typeof useK8sCapabilities>);
+  vi.mocked(useBulkDeleteEnvironments).mockReturnValue(
+    mutation as unknown as ReturnType<typeof useBulkDeleteEnvironments>,
+  );
+  vi.mocked(useCreateEnvironment).mockReturnValue(
+    mutation as unknown as ReturnType<typeof useCreateEnvironment>,
+  );
+  vi.mocked(useUpdateEnvironment).mockReturnValue(
+    mutation as unknown as ReturnType<typeof useUpdateEnvironment>,
+  );
+  vi.mocked(useDeleteEnvironment).mockReturnValue(
+    mutation as unknown as ReturnType<typeof useDeleteEnvironment>,
+  );
+  vi.mocked(useUpdateDefaultEnvironment).mockReturnValue(
+    mutation as unknown as ReturnType<typeof useUpdateDefaultEnvironment>,
+  );
+}
+
+describe("EnvironmentsSection filters", () => {
+  beforeEach(mockSection);
 
   test("searches the visible name and namespace fields", () => {
     render(<EnvironmentsSection canEdit canDelete />);
@@ -338,6 +355,118 @@ describe("EnvironmentsSection filters", () => {
     expect(
       screen.getByLabelText("Trusted image registries"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("environment folders under Git sync", () => {
+  beforeEach(mockSection);
+
+  test("a rename shows the folders' pull request before it saves, then follows it", async () => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("edit=public") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    vi.mocked(useFeature).mockImplementation((feature) =>
+      feature === "environmentNamespaces" ? [] : feature === "openappaEnabled",
+    );
+    const check = vi.fn(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                delivery: "pull_request",
+                outcome: "moves",
+                changes: [
+                  "Renames environments/public-tools to environments/public-tools-v2: the environment is named Public tools v2 now.",
+                ],
+                documents: [],
+              }),
+            0,
+          ),
+        ),
+    );
+    vi.mocked(useCheckEnvironmentFolders).mockReturnValue(
+      check as unknown as ReturnType<typeof useCheckEnvironmentFolders>,
+    );
+    const folders = {
+      state: "pull_open" as const,
+      changes: [],
+      pull: { number: 18, url: "https://github.com/acme/policies/pull/18" },
+      autoMerge: true,
+      checkedAt: "2026-12-15T10:00:00.000Z",
+    };
+    const refetch = vi.fn().mockResolvedValue({
+      data: {
+        environmentFolders: {
+          ...folders,
+          checkedAt: "2026-12-15T09:00:00.000Z",
+        },
+      },
+    });
+    vi.mocked(useAppaGithubSync).mockReturnValue({
+      data: { environmentFolders: folders },
+      refetch,
+    } as unknown as ReturnType<typeof useAppaGithubSync>);
+    mutation.mutate.mockImplementation((_variables, options) =>
+      options?.onSuccess?.({ id: "public" }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EnvironmentsSection canEdit canDelete />
+      </QueryClientProvider>,
+    );
+    const editor = within(screen.getByRole("dialog"));
+    fireEvent.change(editor.getByPlaceholderText("e.g. Production"), {
+      target: { value: "Public tools v2" },
+    });
+    fireEvent.click(editor.getByRole("button", { name: "Save" }));
+
+    // The editor stays open under it: a modal that hides the rest from the
+    // accessibility tree here, where the dialog is not portalled over it.
+    const asked = await screen.findByRole("dialog", {
+      name: "Rename Public tools to Public tools v2?",
+      hidden: true,
+    });
+    expect(check).toHaveBeenCalledWith({
+      environmentId: "public",
+      name: "Public tools v2",
+    });
+    expect(asked).toHaveTextContent(
+      "Renames environments/public-tools to environments/public-tools-v2",
+    );
+    // Nothing is saved until it is confirmed.
+    expect(mutation.mutate).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(asked).getByRole("button", {
+        name: "Rename environment",
+        hidden: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(mutation.mutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "public",
+          body: expect.objectContaining({ name: "Public tools v2" }),
+        }),
+        expect.anything(),
+      ),
+    );
+    const running = await screen.findByRole("dialog", {
+      name: "Renaming Public tools to Public tools v2",
+      hidden: true,
+    });
+    await waitFor(() =>
+      expect(running).toHaveTextContent(
+        "Public tools renamed to Public tools v2",
+      ),
+    );
+    expect(running).toHaveTextContent("#18");
+    expect(running).toHaveTextContent(
+      "Waiting for its checks, then it merges by itself",
+    );
   });
 });
 

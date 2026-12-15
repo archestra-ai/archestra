@@ -130510,6 +130510,107 @@ export type GetOpenappaServerRulesMoveProgressResponses = {
 
 export type GetOpenappaServerRulesMoveProgressResponse = GetOpenappaServerRulesMoveProgressResponses[keyof GetOpenappaServerRulesMoveProgressResponses];
 
+export type GetOpenappaEnvironmentFoldersPreviewData = {
+    body?: never;
+    path?: never;
+    query: {
+        environmentId?: string;
+        name: string;
+    };
+    url: '/api/openappa/environment-folders/preview';
+};
+
+export type GetOpenappaEnvironmentFoldersPreviewErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaEnvironmentFoldersPreviewError = GetOpenappaEnvironmentFoldersPreviewErrors[keyof GetOpenappaEnvironmentFoldersPreviewErrors];
+
+export type GetOpenappaEnvironmentFoldersPreviewResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        delivery: 'policy' | 'pull_request';
+        outcome: 'none' | 'moves';
+        changes: Array<string>;
+        documents: Array<{
+            path: string;
+            change: 'added' | 'changed' | 'removed';
+            before: string;
+            after: string;
+            diff: string;
+            kind: 'policy' | 'server_rules' | 'manifest';
+            environment: string;
+            partial?: boolean;
+        }>;
+    };
+};
+
+export type GetOpenappaEnvironmentFoldersPreviewResponse = GetOpenappaEnvironmentFoldersPreviewResponses[keyof GetOpenappaEnvironmentFoldersPreviewResponses];
+
 export type GetOpenappaServerRulesDeletionsData = {
     body?: never;
     path?: never;

@@ -1941,6 +1941,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOpenappaServerRulesMovePreview]: { mcpRegistry: ["read"] },
   [RouteId.GetOpenappaServerRulesMoveProgress]: { mcpRegistry: ["read"] },
   [RouteId.GetOpenappaServerRulesDeletions]: { mcpRegistry: ["read"] },
+  [RouteId.GetOpenappaEnvironmentFoldersPreview]: { environment: ["read"] },
   [RouteId.ConfigureAppaGithubSync]: { organizationSettings: ["update"] },
   [RouteId.CreateAppaGithubRepository]: { organizationSettings: ["update"] },
   [RouteId.StartAppaGithubApp]: { organizationSettings: ["update"] },

@@ -606,6 +606,22 @@ export type ServerRulesMovePreview = z.infer<
 >;
 
 /**
+ * What creating an environment, or renaming one, writes in the Git sync
+ * policy repository, before it is saved: `moves` with the pull request's
+ * changes, one line each, and its files before and after (none for someone
+ * who may not read the policy); `none` when nothing changes there.
+ */
+export const EnvironmentFoldersPreviewSchema = z.object({
+  delivery: z.enum(["policy", "pull_request"]),
+  outcome: z.enum(["none", "moves"]),
+  changes: z.array(z.string()),
+  documents: z.array(ServerRulesMoveDocumentSchema),
+});
+export type EnvironmentFoldersPreview = z.infer<
+  typeof EnvironmentFoldersPreviewSchema
+>;
+
+/**
  * How far the pull request that carries a moved, renamed or cloned server's
  * Guardrails rules, or comments out a deleted one's, has come: `opened` while it waits for its checks and its merge, `merged`
  * until Git sync has applied it, `applied`, or `closed` without a merge.

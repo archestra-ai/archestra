@@ -1,0 +1,229 @@
+"use client";
+
+import { FolderGit2 } from "lucide-react";
+import { useState } from "react";
+import { ProgressRow } from "@/components/progress-row";
+import {
+  StandardDialog,
+  StandardFormDialog,
+} from "@/components/standard-dialog";
+import { Button } from "@/components/ui/button";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { useFeature } from "@/lib/config/config.query";
+import {
+  type EnvironmentFoldersPreview,
+  useAppaGithubSync,
+} from "@/lib/openappa-github-sync.query";
+import { FolderRows } from "./delete-environment-dialog";
+import { MovedDocuments } from "./guardrails-move-dialog";
+
+/** Where the save stands, as the environment's form knows it. */
+export type EnvironmentFoldersRun =
+  | { state: "idle" }
+  | { state: "saving" }
+  /** Saved; `before`, when the folders were last looked at before it. */
+  | { state: "saved"; before: string | null }
+  | { state: "failed"; reason: string };
+
+/**
+ * Shown before an environment is created, or renamed, under Git sync: the
+ * pull request its save opens to bring the environments' folders on the
+ * policy repository in line, file by file. Once confirmed, it follows that
+ * pull request until it merges, and only its own buttons close it.
+ */
+export function EnvironmentFoldersDialog({
+  open,
+  from,
+  name,
+  preview,
+  run,
+  onCancel,
+  onConfirm,
+  onDone,
+}: {
+  open: boolean;
+  /** The environment's name now, for a rename; absent for a new one. */
+  from?: string;
+  /** Its name once saved. */
+  name: string;
+  preview: EnvironmentFoldersPreview;
+  run: EnvironmentFoldersRun;
+  onCancel: () => void;
+  onConfirm: () => void;
+  /** Closed once the environment is saved, or its save failed. */
+  onDone: () => void;
+}) {
+  const started = run.state !== "idle";
+  const saved = run.state === "saved";
+  const sync = useAppaGithubSync(
+    open && saved ? { refetchInterval: 2500 } : undefined,
+  );
+  const folders = sync.data?.environmentFolders;
+  // Looked at since the save: only then do the folders say what it left.
+  const looked =
+    saved && folders !== undefined && folders.checkedAt !== run.before;
+  const finished =
+    run.state === "failed" ||
+    (looked && folders !== undefined && folders.state !== "pull_open");
+  const renaming = from !== undefined && from !== name;
+  const title = started
+    ? renaming
+      ? `Renaming ${from} to ${name}`
+      : `Creating ${name}`
+    : renaming
+      ? `Rename ${from} to ${name}?`
+      : `Create ${name}?`;
+  const autoMerge = folders?.autoMerge ?? true;
+
+  return (
+    <StandardFormDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (next || run.state === "saving") return;
+        if (started) onDone();
+        else onCancel();
+      }}
+      title={title}
+      size="medium"
+      // Once confirmed, only its own buttons end it: a click beside it or
+      // Escape would lose the progress by accident.
+      preventCloseOnInteractOutside={started}
+      preventCloseOnEscape={started}
+      headerClassName="pr-10"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!started) onConfirm();
+      }}
+      footer={
+        started ? (
+          <Button
+            type="button"
+            onClick={onDone}
+            disabled={run.state === "saving"}
+          >
+            {finished && run.state !== "failed" ? "Done" : "Close"}
+          </Button>
+        ) : (
+          <>
+            <Button type="button" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button type="submit">
+              {renaming ? "Rename environment" : "Create environment"}
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className="space-y-4">
+        {started ? (
+          <ul className="space-y-2.5" aria-live="polite">
+            <ProgressRow
+              state={
+                run.state === "failed"
+                  ? "failed"
+                  : run.state === "saving"
+                    ? "running"
+                    : "done"
+              }
+            >
+              <span>
+                {run.state === "failed"
+                  ? renaming
+                    ? `${from} keeps its name: ${run.reason}`
+                    : `${name} was not created: ${run.reason}`
+                  : run.state === "saving"
+                    ? renaming
+                      ? `Renaming ${from} to ${name}…`
+                      : `Creating ${name}…`
+                    : renaming
+                      ? `${from} renamed to ${name}`
+                      : `${name} created`}
+              </span>
+            </ProgressRow>
+            {saved ? (
+              <FolderRows folders={looked ? (folders ?? null) : null} />
+            ) : run.state === "saving" ? (
+              <ProgressRow state="waiting">
+                <span>Opening the pull request on the policy repository</span>
+              </ProgressRow>
+            ) : null}
+          </ul>
+        ) : (
+          <>
+            <p className="text-sm">
+              {`Each environment has a folder on the policy repository. Saving opens a pull request that brings the folders in line. ${
+                autoMerge
+                  ? "It merges by itself once its checks pass."
+                  : "It waits for someone to review and merge it."
+              }`}
+            </p>
+            {preview.changes.length > 0 ? (
+              <ul className="list-disc space-y-1 pl-5 text-sm">
+                {preview.changes.map((change) => (
+                  <li key={change}>{change}</li>
+                ))}
+              </ul>
+            ) : null}
+            <MovedDocuments server={name} documents={preview.documents} />
+          </>
+        )}
+      </div>
+    </StandardFormDialog>
+  );
+}
+
+/**
+ * While the pull request that brings the environments' folders in line is
+ * open, says so above the environments, with its progress: closing the
+ * dialog that saved an environment early does not lose it.
+ */
+export function EnvironmentFoldersProgress() {
+  const guardrails = useFeature("openappaEnabled") === true;
+  const [open, setOpen] = useState(false);
+  const sync = useAppaGithubSync({
+    enabled: guardrails,
+    refetchInterval: open ? 2500 : 10000,
+  });
+  const folders = guardrails ? sync.data?.environmentFolders : undefined;
+  const pending = folders?.state === "pull_open" && !!folders.pull;
+  if (!folders || (!pending && !open)) return null;
+  return (
+    <>
+      {pending && folders.pull ? (
+        <InlineNotice variant="info" className="gap-y-2">
+          <FolderGit2 aria-hidden />
+          <span className="font-medium">
+            The environments' folders are being brought in line
+          </span>
+          <InlineNoticeText className="w-full">
+            {folders.mergeHeld
+              ? `Pull request #${folders.pull.number} did not merge by itself: ${folders.mergeHeld}.`
+              : folders.autoMerge
+                ? `Pull request #${folders.pull.number} on the policy repository merges by itself once its checks pass.`
+                : `Pull request #${folders.pull.number} on the policy repository waits for someone to review and merge it.`}
+          </InlineNoticeText>
+          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+            Show progress
+          </Button>
+        </InlineNotice>
+      ) : null}
+      <StandardDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Environments' folders on the policy repository"
+        size="medium"
+        headerClassName="pr-10"
+        footer={
+          <Button type="button" onClick={() => setOpen(false)}>
+            {pending ? "Close" : "Done"}
+          </Button>
+        }
+      >
+        <ul className="space-y-2.5" aria-live="polite">
+          <FolderRows folders={folders} />
+        </ul>
+      </StandardDialog>
+    </>
+  );
+}

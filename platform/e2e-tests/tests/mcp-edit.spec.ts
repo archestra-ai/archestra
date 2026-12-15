@@ -5,7 +5,7 @@ import { closeOpenDialogs } from "../utils";
 
 /**
  * Saving a catalog edit can restart the servers running it, and the form warns
- * about that with an inline confirm bar. Which bar appears comes from
+ * about that in a confirmation dialog. Which one appears comes from
  * `computeCascadeOutcome`, a frontend mirror of the backend gate that decides
  * what the save actually does — two implementations of one rule, which can
  * disagree without either side erroring.
@@ -15,7 +15,7 @@ import { closeOpenDialogs } from "../utils";
  * expectations are opposites, so a mirror that stops distinguishing it fails
  * one of them whichever way it drifts.
  *
- * Scope is the bar itself, not what the save then does. The backend half is
+ * Scope is the confirmation itself, not what the save then does. The backend half is
  * already pinned deterministically and without a cluster by
  * `backend/src/routes/internal-mcp-catalog.multitenant-rollout.test.ts`.
  *
@@ -73,7 +73,7 @@ async function createCatalog(
 /**
  * A catalog item plus one install, which is all the save gate reads. The
  * install is not waited on: `affectedServerCount > 0` is what makes the form
- * offer a confirm bar, and that holds the moment the row exists.
+ * offer a confirmation, and that holds the moment the row exists.
  */
 async function createCatalogWithInstall(
   page: Page,
@@ -83,7 +83,7 @@ async function createCatalogWithInstall(
   const catalog = await createCatalog(page, {
     name,
     multitenant,
-    description: "e2e confirm bar fixture",
+    description: "e2e confirmation fixture",
   });
   const server = await apiJson(page, "post", "/api/mcp_server", {
     name,
@@ -114,7 +114,7 @@ async function destroyFixture(page: Page, fixture: InstalledFixture | null) {
 }
 
 /**
- * Bump the image tag on the catalog's edit route until the confirm bar
+ * Bump the image tag on the catalog's edit route until the confirmation
  * is on screen, then leave it there for the caller to assert against.
  *
  * Deep-linking rather than driving the registry card: that path adds a search
@@ -122,7 +122,7 @@ async function destroyFixture(page: Page, fixture: InstalledFixture | null) {
  * holds, and a navigation click, none of which this spec is testing.
  *
  * Retried rather than gated on a readiness signal, because no reliable one
- * exists. The bar is only offered when `affectedServerCount > 0`, which comes
+ * exists. The confirmation is only offered when `affectedServerCount > 0`, which comes
  * from an installs query that is itself gated on a permissions query
  * (`enabled: … && !!canReadInstallations` in `mcp-server.query.ts`) and reads
  * `[]` until both resolve. So a slow permissions round-trip makes the form
@@ -131,10 +131,10 @@ async function destroyFixture(page: Page, fixture: InstalledFixture | null) {
  * a save that slipped through simply becomes the next attempt's starting
  * point — the edit stays a real execution-config change either way.
  */
-async function bumpImageUntilConfirmBar(
+async function bumpImageUntilConfirmation(
   page: Page,
   catalogId: string,
-  barText: string,
+  confirmationText: string,
 ): Promise<void> {
   let attempt = 0;
   await expect(async () => {
@@ -148,7 +148,9 @@ async function bumpImageUntilConfirmBar(
     await imageInput.fill(BUMP_TAGS[(attempt - 1) % BUMP_TAGS.length]);
 
     await page.getByRole("button", { name: "Save & Continue" }).click();
-    await expect(page.getByText(barText)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(confirmationText)).toBeVisible({
+      timeout: 15_000,
+    });
   }).toPass({ timeout: 120_000, intervals: [500] });
 }
 
@@ -156,7 +158,7 @@ async function readInstall(page: Page, serverId: string) {
   return apiJson(page, "get", `/api/mcp_server/${serverId}`);
 }
 
-test.describe("MCP catalog edit — reinstall confirm bar", () => {
+test.describe("MCP catalog edit — reinstall confirmation", () => {
   test.describe.configure({ timeout: 240_000 });
 
   let fixture: InstalledFixture | null = null;
@@ -180,8 +182,8 @@ test.describe("MCP catalog edit — reinstall confirm bar", () => {
     );
 
     // One shared pod, owned by the admin doing the edit, and no tenant owes a
-    // value — so the bar offers to roll it now.
-    await bumpImageUntilConfirmBar(
+    // value — so the confirmation offers to roll it now.
+    await bumpImageUntilConfirmation(
       adminPage,
       fixture.catalogId,
       "Restart the shared deployment now?",
@@ -189,7 +191,7 @@ test.describe("MCP catalog edit — reinstall confirm bar", () => {
     const confirm = adminPage.getByRole("button", { name: "Save and restart" });
     await expect(confirm).toBeVisible();
 
-    // The regression this guards: the deferred bar and its claim that the
+    // The regression this guards: the deferred confirmation and its claim that the
     // admin must supply a value.
     await expect(adminPage.getByText(/will need a Reinstall/)).toBeHidden();
     await expect(adminPage.getByText(/needs a new value/)).toBeHidden();
@@ -211,7 +213,7 @@ test.describe("MCP catalog edit — reinstall confirm bar", () => {
 
     // Each install owns its own pod here, so restarting everyone's on one
     // admin's save would surprise them — the rollout stays opt-in per install.
-    await bumpImageUntilConfirmBar(
+    await bumpImageUntilConfirmation(
       adminPage,
       fixture.catalogId,
       "will need a Reinstall",
@@ -227,7 +229,7 @@ test.describe("MCP catalog edit — reinstall confirm bar", () => {
 
     // "restart" is the reason that reuses the stored secret bag; "new-input" is
     // the one that makes the reinstall dialog collect values. Polled rather
-    // than read once: the bar disappearing proves the mutation resolved, not
+    // than read once: the confirmation closing proves the mutation resolved, not
     // that this read observes the row it wrote.
     await expect
       .poll(
@@ -250,7 +252,7 @@ test.describe("MCP catalog edit — reinstall confirm bar", () => {
  *
  * No install here on purpose: `computeCascadeOutcome` short-circuits to "skip"
  * at `affectedServerCount === 0`, so the save is direct and the step change is
- * the only thing under test. The confirm-bar route to the same save is covered
+ * the only thing under test. The confirmation route to the same save is covered
  * above.
  */
 test.describe("MCP catalog edit — saving the configuration step", () => {

@@ -318,7 +318,7 @@ rl.on("line", (line) => {
     await envVarDialog.waitFor({ state: "hidden", timeout: 15_000 });
 
     // Save returns to the server page. When the save cascades to the install,
-    // the footer first turns into an inline confirm bar; this edit (command +
+    // a confirmation dialog opens first; this edit (command +
     // prompted env var) takes the manual reinstall path ("Save change").
     await adminPage.getByRole("button", { name: "Save", exact: true }).click();
     const confirmReinstallButton = adminPage.getByRole("button", {

@@ -50,6 +50,7 @@ for (const width of [320, 375]) {
               enabled: false,
               setting: false,
               directory: "mcp",
+              environments: null,
               autoMerge: { enabled: false, setting: false },
             },
             enabled: false,
@@ -68,6 +69,11 @@ for (const width of [320, 375]) {
             directory: "tests",
             activeDirectory: "tests",
             error: null,
+            environments: [
+              { environment: "default", name: "Default", folder: "" },
+            ],
+            environmentsError: null,
+            runsIn: [],
           },
         },
         {
@@ -246,6 +252,17 @@ for (const width of [320, 375]) {
             directory: "tests",
             activeDirectory: "tests",
             error: null,
+            environments: [
+              { environment: "default", name: "Default", folder: "" },
+            ],
+            environmentsError: null,
+            runsIn: [
+              {
+                path: "mail/send-external.appa",
+                environment: "default",
+                name: "Default",
+              },
+            ],
           },
         },
         {
@@ -304,6 +321,11 @@ for (const width of [320, 375]) {
             directory: "tests",
             activeDirectory: "tests",
             error: null,
+            environments: [
+              { environment: "default", name: "Default", folder: "" },
+            ],
+            environmentsError: null,
+            runsIn: [{ path, environment: "default", name: "Default" }],
           },
         },
         {

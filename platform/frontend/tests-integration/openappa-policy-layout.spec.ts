@@ -62,6 +62,7 @@ for (const viewport of [
             enabled: false,
             setting: false,
             directory: "mcp",
+            environments: null,
             autoMerge: { enabled: false, setting: false },
           },
           enabled: true,
@@ -225,7 +226,7 @@ for (const viewport of [
         page.getByRole("button", { name: "Save & apply" }),
       ).toHaveCount(0);
       const effective = page.getByText(
-        "What the runtime enforces, batteries included.",
+        "What the runtime enforces including batteries and self-service MCP guardrails.",
       );
       await expect(effective).toBeHidden();
       await page.getByRole("tab", { name: "Effective", exact: true }).click();

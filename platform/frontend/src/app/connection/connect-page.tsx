@@ -117,6 +117,7 @@ import {
 import {
   connectProgramCommand,
   connectsWithProgram,
+  installAddsContext,
   offersProgramLinks,
   type ProgramTarget,
   programLink,
@@ -733,6 +734,14 @@ function ConnectArea({
   // command's.
   const [programTerminal, setProgramTerminal] = useState(false);
   const commandShown = !oneButton || programTerminal;
+  // The person installs the CLI with a command in the download card. The
+  // setup card follows that choice: its command is the CLI's next step. Its
+  // own switch leaves the download card as it is.
+  const [programCli, setProgramCli] = useState(false);
+  const pickProgramCli = (cli: boolean) => {
+    setProgramCli(cli);
+    setProgramTerminal(cli);
+  };
   useEffect(() => {
     if (program) setWindows(programOs === "windows");
   }, [program, programOs, setWindows]);
@@ -932,7 +941,7 @@ function ConnectArea({
               className="justify-items-end"
               shown={programTerminal ? 1 : 0}
             >
-              <span>Or use the CLI</span>
+              <span>Or connect with the CLI</span>
               <span>Or use the desktop app</span>
             </OneOf>
           </TextButton>
@@ -1269,7 +1278,9 @@ function ConnectArea({
               />
             ))}
 
-          {program && commandShown && (
+          {/* The CLI's install command in the download card adds this
+              deployment itself. */}
+          {program && commandShown && !programCli && (
             <p className="mt-2 px-1 text-xs text-muted-foreground">
               First time with this deployment on this computer?{" "}
               <ProfileDownloadLink>Download its profile</ProfileDownloadLink>,
@@ -1344,6 +1355,9 @@ function ConnectArea({
             clickRun={waitingRun}
             downloaded={clickTaken ? null : downloaded}
             onDownload={setDownloaded}
+            cli={programCli}
+            onCliChange={pickProgramCli}
+            installAddsContext={installAddsContext(manifest)}
             dim={phase === "connected"}
           />
           <Connector />

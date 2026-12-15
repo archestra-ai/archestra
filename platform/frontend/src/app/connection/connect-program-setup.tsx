@@ -6,7 +6,7 @@
 // deployment (its profile), and the buttons and links that start the program
 // with an `archestra://` link.
 
-import { ChevronDown, Download } from "lucide-react";
+import { ChevronDown, Download, SquareTerminal } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,7 +20,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ScriptBlock, SetupActionRow, useCopy } from "./connect-page-parts";
+import { installCliCommand } from "@/lib/mcp/mcp-bridge-command";
+import {
+  OneOf,
+  ScriptBlock,
+  SetupActionRow,
+  TextButton,
+  useCopy,
+} from "./connect-page-parts";
 import {
   type AppTarget,
   CONTEXT_FILE_DOWNLOAD_PATH,
@@ -99,7 +106,8 @@ export function useProgramTarget(): [
  * one download of the program on the page, for the system the person picks,
  * and, after a download from this page, how to start it where a click on the
  * browser's download does not: the app on macOS, the command that starts the
- * file on Linux (and on macOS where the deployment serves no app).
+ * file on Linux (and on macOS where the deployment serves no app). Its switch
+ * shows the CLI's install command in place of the download.
  */
 export function ProgramDownloadTile({
   appName,
@@ -111,6 +119,9 @@ export function ProgramDownloadTile({
   clickRun,
   downloaded,
   onDownload,
+  cli,
+  onCliChange,
+  installAddsContext,
   dim,
 }: {
   /** The deployment's name, for the note on the file that names it. */
@@ -135,9 +146,15 @@ export function ProgramDownloadTile({
   downloaded: ProgramTarget | null;
   /** The person downloaded with the card's button. */
   onDownload: (target: ProgramTarget) => void;
+  /** The person installs the CLI with a terminal command instead. */
+  cli: boolean;
+  onCliChange: (cli: boolean) => void;
+  /** The served program adds this deployment at its install: one command. */
+  installAddsContext: boolean;
   dim?: boolean;
 }) {
-  const heading = `Download ${PROGRAM_NAME} desktop app`;
+  const appHeading = `Download ${PROGRAM_NAME} desktop app`;
+  const cliHeading = `Install ${PROGRAM_NAME} CLI`;
   const file = programDownload({ target, appTargets, run: clickRun });
   // A Mac whose browser does not tell its processor gets the Apple silicon
   // download: the Intel one is a line away.
@@ -152,103 +169,167 @@ export function ProgramDownloadTile({
     run: clickRun,
   });
   return (
-    <Band label={heading} dim={dim}>
+    <Band label={cli ? cliHeading : appHeading} dim={dim}>
       {/* The heading's line, as in the setup card: at its right end, the
-          other way in. A person who has the program gets this deployment
-          by a link where the program takes links, and by its profile
-          anywhere. */}
+          other way in. The two texts of each share a box of the longer
+          one's width, so the switch moves nothing. */}
       <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
-        <StepHeading step={heading} mark={<Download strokeWidth={2.5} />} />
-        <p className="text-xs text-muted-foreground">
-          {addLink ? (
-            <span>
-              Already have the app?{" "}
+        <OneOf shown={cli ? 1 : 0}>
+          <StepHeading
+            step={appHeading}
+            mark={<Download strokeWidth={2.5} />}
+          />
+          <StepHeading
+            step={cliHeading}
+            mark={<SquareTerminal strokeWidth={2.5} />}
+          />
+        </OneOf>
+        <TextButton
+          onClick={() => onCliChange(!cli)}
+          className="text-xs text-muted-foreground"
+        >
+          <OneOf inline className="justify-items-end" shown={cli ? 1 : 0}>
+            <span>Or install with the CLI</span>
+            <span>Or download the desktop app</span>
+          </OneOf>
+        </TextButton>
+      </div>
+      {cli ? (
+        <CliInstall addsContext={installAddsContext} />
+      ) : (
+        <>
+          {/* The box of the next cards: the text at the left, the action at the right. */}
+          <div className="@container mt-2">
+            <SetupActionRow wide compact>
+              <Download
+                aria-hidden
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+              <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+                {`Install it on your computer to easily connect your agents to ${appName} and control your connections.`}
+              </span>
+              {/* One button in two parts: its body downloads for the system
+                  that it names, and the arrow after the line picks another. */}
+              <ButtonGroup className="w-full @3xl:w-auto">
+                <Button asChild className="flex-1">
+                  <a
+                    href={file.href}
+                    download={file.fileName}
+                    onClick={() => onDownload(target)}
+                  >
+                    <Download />
+                    {/* The space is for the name that a screen reader says. */}
+                    <span>Download for</span>{" "}
+                    <ProgramTargetName target={target} />
+                  </a>
+                </Button>
+                <ButtonGroupSeparator className="bg-[color-mix(in_oklab,var(--primary-foreground)_30%,var(--primary))]" />
+                <ProgramTargetSelect
+                  target={target}
+                  onTargetChange={onTargetChange}
+                />
+              </ButtonGroup>
+            </SetupActionRow>
+          </div>
+          {offerIntel && (
+            <p className="mt-2 px-1 text-xs text-muted-foreground">
+              On an Intel Mac?{" "}
               <a
-                href={addLink}
+                href={intelFile.href}
+                download={intelFile.fileName}
                 className={TEXT_LINK}
-                onClick={(event) => {
-                  event.preventDefault();
-                  openProgramLink(addLink);
+                onClick={() => {
+                  onTargetChange(intel);
+                  onDownload(intel);
                 }}
               >
-                Add this deployment to it
+                Download the Intel version
               </a>
-              , or{" "}
-              <ProfileDownloadLink>download its profile</ProfileDownloadLink>.
-            </span>
-          ) : (
-            <span>
-              Already have the app?{" "}
-              <ProfileDownloadLink>
-                Download the profile of this deployment
-              </ProfileDownloadLink>
-              .
-            </span>
+            </p>
           )}
-        </p>
-      </div>
-      {/* The box of the next cards: the text at the left, the action at the right. */}
-      <div className="@container mt-2">
-        <SetupActionRow wide compact>
-          <Download
-            aria-hidden
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-          <span className="min-w-0 flex-1 text-sm text-muted-foreground">
-            {`Install it on your computer to easily connect your agents to ${appName} and control your connections.`}
-          </span>
-          {/* One button in two parts: its body downloads for the system
-              that it names, and the arrow after the line picks another. */}
-          <ButtonGroup className="w-full @3xl:w-auto">
-            <Button asChild className="flex-1">
-              <a
-                href={file.href}
-                download={file.fileName}
-                onClick={() => onDownload(target)}
-              >
-                <Download />
-                {/* The space is for the name that a screen reader says. */}
-                <span>Download for</span> <ProgramTargetName target={target} />
-              </a>
-            </Button>
-            <ButtonGroupSeparator className="bg-[color-mix(in_oklab,var(--primary-foreground)_30%,var(--primary))]" />
-            <ProgramTargetSelect
-              target={target}
-              onTargetChange={onTargetChange}
-            />
-          </ButtonGroup>
-        </SetupActionRow>
-      </div>
-      {offerIntel && (
-        <p className="mt-2 px-1 text-xs text-muted-foreground">
-          On an Intel Mac?{" "}
-          <a
-            href={intelFile.href}
-            download={intelFile.fileName}
-            className={TEXT_LINK}
-            onClick={() => {
-              onTargetChange(intel);
-              onDownload(intel);
-            }}
-          >
-            Download the Intel version
-          </a>
-        </p>
+          {/* A person who has the program gets this deployment by a link
+              where the program takes links, and by its profile anywhere. */}
+          <p className="mt-2 px-1 text-xs text-muted-foreground">
+            {addLink ? (
+              <span>
+                Already have the app?{" "}
+                <a
+                  href={addLink}
+                  className={TEXT_LINK}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    openProgramLink(addLink);
+                  }}
+                >
+                  Add this deployment to it
+                </a>
+                , or{" "}
+                <ProfileDownloadLink>download its profile</ProfileDownloadLink>.
+              </span>
+            ) : (
+              <span>
+                Already have the app?{" "}
+                <ProfileDownloadLink>
+                  Download the profile of this deployment
+                </ProfileDownloadLink>
+                .
+              </span>
+            )}
+          </p>
+          {/* Windows opens the file from the browser's downloads, which the
+              browser shows by itself. A Mac opens the app from the Downloads
+              folder, unpacked first where the browser left the zip. Linux, and
+              a Mac where the deployment serves no app, open no downloaded
+              program with a click: one line in a terminal starts the file. */}
+          {downloaded &&
+            (isServedApp(downloaded, appTargets) ? (
+              <OpenMacApp />
+            ) : (
+              programTargetOs(downloaded) !== "windows" && (
+                <FirstStart appName={appName} />
+              )
+            ))}
+        </>
       )}
-      {/* Windows opens the file from the browser's downloads, which the
-          browser shows by itself. A Mac opens the app from the Downloads
-          folder, unpacked first where the browser left the zip. Linux, and
-          a Mac where the deployment serves no app, open no downloaded
-          program with a click: one line in a terminal starts the file. */}
-      {downloaded &&
-        (isServedApp(downloaded, appTargets) ? (
-          <OpenMacApp />
-        ) : (
-          programTargetOs(downloaded) !== "windows" && (
-            <FirstStart appName={appName} />
-          )
-        ))}
     </Band>
+  );
+}
+
+/**
+ * The CLI's install, for a person who prefers a terminal to the download:
+ * one command for macOS and Linux, one for PowerShell on Windows. It installs
+ * the program and adds this deployment to it, so the setup card's command
+ * finds the deployment in a new terminal.
+ */
+function CliInstall({ addsContext }: { addsContext: boolean }) {
+  const [windows, setWindows] = useState(() => detectPlatform() === "windows");
+  const { copied, copy } = useCopy();
+  const command = installCliCommand(
+    window.location.origin,
+    windows,
+    addsContext,
+  );
+  return (
+    <>
+      <ScriptBlock
+        command={command}
+        copied={copied}
+        disabled={false}
+        onCopy={() => copy(command)}
+      />
+      <div className="mt-2 flex flex-wrap items-start justify-between gap-x-8 gap-y-2 px-1 text-xs text-muted-foreground">
+        <p>
+          Run it in a terminal. It installs the CLI and adds this deployment to
+          it. Then run the command below in a new terminal.
+        </p>
+        <TextButton onClick={() => setWindows(!windows)}>
+          <OneOf inline className="justify-items-end" shown={windows ? 0 : 1}>
+            <span>Use the macOS / Linux command</span>
+            <span>Use the Windows command</span>
+          </OneOf>
+        </TextButton>
+      </div>
+    </>
   );
 }
 

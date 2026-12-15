@@ -12,7 +12,7 @@ DIR holds the six built binaries, the two macOS apps when the release has
 them, and nothing else, except a SHA256SUMS file, which must then agree with
 them. Either way all six binaries must be present, the two apps both or
 neither (both with --with-app), and no other name is accepted. Releases from
-before the apps have none; releases up to 0.2.2 have them zipped
+before the apps have none; releases up to 0.2.3 have them zipped
 (LEGACY_APP_FILES), which a lock of such a release keeps. The output is the same for the same input: sorted
 keys, two-space indentation, one newline at the end.
 """
@@ -35,7 +35,7 @@ FILES = tuple(sorted(
 ))
 # The macOS app, Archestra.app on a disk image, for each macOS CPU.
 APP_FILES = tuple(f"Archestra-darwin-{cpu}.dmg" for cpu in ("arm64", "x86_64"))
-# The same apps zipped, as releases up to 0.2.2 have them. --with-app wants
+# The same apps zipped, as releases up to 0.2.3 have them. --with-app wants
 # APP_FILES: a new release has its apps on disk images.
 LEGACY_APP_FILES = tuple(f"Archestra-darwin-{cpu}.zip" for cpu in ("arm64", "x86_64"))
 VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?")

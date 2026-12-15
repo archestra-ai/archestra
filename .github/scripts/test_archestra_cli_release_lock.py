@@ -197,10 +197,10 @@ class LockTests(unittest.TestCase):
         self.assertIn("unexpected: Archestra-linux-x86_64.dmg", result.stderr)
 
     def test_a_release_with_zipped_apps_keeps_them_but_a_new_one_needs_disk_images(self):
-        # Releases up to 0.2.2 have the apps zipped: their lock still writes.
+        # Releases up to 0.2.3 have the apps zipped: their lock still writes.
         listed = self.root / "SHA256SUMS"
         listed.write_text(self.sums(SIX + LEGACY_APPS))
-        result = self.run_writer("--version", "0.2.2", "--sums", str(listed))
+        result = self.run_writer("--version", "0.2.3", "--sums", str(listed))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             json.loads(self.output.read_text())["files"],

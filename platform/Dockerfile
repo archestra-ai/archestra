@@ -179,7 +179,7 @@ if (typeof lock.url !== "string" || !/^https:\/\/[^\s\/][^\s]*[^\s\/]$/.test(loc
 if (names.length === 0) fail("a pinned version needs files");
 for (const name of names) {
   // The six binaries, and the macOS app of each macOS CPU: on a disk image,
-  // zipped in releases up to 0.2.2 (the backend serves only the disk image),
+  // zipped in releases up to 0.2.3 (the backend serves only the disk image),
   // none in releases from before the app (the backend then offers no app).
   if (!/^archestra-(darwin|linux)-(arm64|x86_64)$|^archestra-windows-(arm64|x86_64)\.exe$|^Archestra-darwin-(arm64|x86_64)\.(dmg|zip)$/.test(name)) {
     fail("unexpected file name: " + name);

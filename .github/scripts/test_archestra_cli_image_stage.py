@@ -131,7 +131,7 @@ class StageTests(unittest.TestCase):
         )
 
     def test_a_pinned_release_with_zipped_apps_still_builds(self):
-        # Releases up to 0.2.2 have the apps zipped; the backend serves none
+        # Releases up to 0.2.3 have the apps zipped; the backend serves none
         # of them, but the image of such a lock still builds.
         for name in writer.LEGACY_APP_FILES:
             (self.served / name).write_bytes(content(name))

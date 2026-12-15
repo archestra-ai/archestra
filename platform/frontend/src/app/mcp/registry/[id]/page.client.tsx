@@ -208,10 +208,17 @@ export function McpCatalogItemPage({ id }: { id: string }) {
   // still mounted — without the flag the page would answer with its "Server
   // not found" empty state, flashing a 404 for a delete that just succeeded.
   const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
+  // While its dialog follows the pull request that comments out a deleted
+  // server's Guardrails rules, the page keeps showing the server: the dialog
+  // is on it.
+  const [deletionFollowed, setDeletionFollowed] = useState(false);
+  const lastItem = useRef(item);
+  if (item) lastItem.current = item;
+  const shownItem = item ?? (deletionFollowed ? lastItem.current : undefined);
 
   // The row is never coming back, so keep the page in its loading state until
   // the route actually changes.
-  if (isPending || (isLeavingAfterDelete && !item)) {
+  if (isPending || (isLeavingAfterDelete && !shownItem)) {
     return (
       <PageLayout
         title="MCP Server"
@@ -226,7 +233,7 @@ export function McpCatalogItemPage({ id }: { id: string }) {
     );
   }
 
-  if (!item) {
+  if (!shownItem) {
     return (
       <PageLayout
         title="MCP Server"
@@ -253,11 +260,12 @@ export function McpCatalogItemPage({ id }: { id: string }) {
 
   return (
     <CatalogItemDetails
-      item={item}
+      item={shownItem}
       onDeleted={() => {
         setIsLeavingAfterDelete(true);
         router.push("/mcp/registry");
       }}
+      onDeletionFollowed={setDeletionFollowed}
     />
   );
 }
@@ -265,10 +273,13 @@ export function McpCatalogItemPage({ id }: { id: string }) {
 function CatalogItemDetails({
   item,
   onDeleted,
+  onDeletionFollowed,
 }: {
   item: CatalogItem;
   /** Owned by the page so it can suppress its not-found state on the way out. */
   onDeleted: () => void;
+  /** Owned by the page, which keeps showing the server while it is followed. */
+  onDeletionFollowed: (followed: boolean) => void;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -949,6 +960,7 @@ function CatalogItemDetails({
           item={deleteRequested ? item : null}
           onClose={() => setDeleteRequested(false)}
           onDeleted={onDeleted}
+          onFollowing={onDeletionFollowed}
         />
       </div>
       <UnsavedChangesDialog

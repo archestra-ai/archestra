@@ -130289,6 +130289,7 @@ export type GetOpenappaServerRulesMovePreviewData = {
         environmentId?: string;
         name?: string;
         clone?: boolean;
+        delete?: boolean;
     };
     url: '/api/openappa/server-rules/move/{catalogId}';
 };
@@ -130500,7 +130501,7 @@ export type GetOpenappaServerRulesMoveProgressResponses = {
         held?: string;
         syncError?: string;
         change?: {
-            kind: 'move' | 'rename' | 'clone';
+            kind: 'move' | 'rename' | 'clone' | 'delete';
             from: string;
             to: string;
         };
@@ -130508,6 +130509,106 @@ export type GetOpenappaServerRulesMoveProgressResponses = {
 };
 
 export type GetOpenappaServerRulesMoveProgressResponse = GetOpenappaServerRulesMoveProgressResponses[keyof GetOpenappaServerRulesMoveProgressResponses];
+
+export type GetOpenappaServerRulesDeletionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/openappa/server-rules/deletions';
+};
+
+export type GetOpenappaServerRulesDeletionsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetOpenappaServerRulesDeletionsError = GetOpenappaServerRulesDeletionsErrors[keyof GetOpenappaServerRulesDeletionsErrors];
+
+export type GetOpenappaServerRulesDeletionsResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        catalogId: string;
+        progress: {
+            state: 'opened' | 'merged' | 'applied' | 'closed';
+            pullRequest: {
+                number: number;
+                url: string;
+            };
+            held?: string;
+            syncError?: string;
+            change?: {
+                kind: 'move' | 'rename' | 'clone' | 'delete';
+                from: string;
+                to: string;
+            };
+        };
+    }>;
+};
+
+export type GetOpenappaServerRulesDeletionsResponse = GetOpenappaServerRulesDeletionsResponses[keyof GetOpenappaServerRulesDeletionsResponses];
 
 export type GetOpenappaServerRulesFilesData = {
     body?: never;

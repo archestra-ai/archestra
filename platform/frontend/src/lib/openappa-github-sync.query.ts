@@ -165,6 +165,8 @@ export function useServerRulesMovePreview(params: {
   name?: string;
   /** Asked for a clone of it, named `name`, in `environmentId`. */
   clone?: boolean;
+  /** Asked for deleting it: its rules are commented out. */
+  deleting?: boolean;
   enabled: boolean;
 }) {
   return useQuery(movePreviewOptions(params));
@@ -235,9 +237,17 @@ function movePreviewOptions(params: {
   environmentId: string | null;
   name?: string;
   clone?: boolean;
+  deleting?: boolean;
   enabled: boolean;
 }) {
-  const { catalogId, environmentId, name, clone = false, enabled } = params;
+  const {
+    catalogId,
+    environmentId,
+    name,
+    clone = false,
+    deleting = false,
+    enabled,
+  } = params;
   return queryOptions({
     enabled,
     queryKey: [
@@ -248,6 +258,7 @@ function movePreviewOptions(params: {
       environmentId ?? "default",
       name ?? "",
       clone,
+      deleting,
     ],
     queryFn: async () => {
       const { data, error } =
@@ -257,6 +268,7 @@ function movePreviewOptions(params: {
             ...(environmentId ? { environmentId } : {}),
             ...(name !== undefined ? { name } : {}),
             ...(clone ? { clone: true } : {}),
+            ...(deleting ? { delete: true } : {}),
           },
         });
       throwOnApiError(error, { toastOnError: false });
@@ -289,6 +301,28 @@ function moveProgressOptions(params: {
     gcTime: 0,
     retry: false,
     refetchInterval: follow ? 2500 : false,
+  });
+}
+
+/**
+ * The pull requests that comment out deleted servers' Guardrails rules and
+ * are still on their way, each by the deleted server's id: the registry
+ * shows them, read again every few seconds while any is listed.
+ */
+export function useServerRulesDeletions(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ["openappa", "server-rules", "deletions"],
+    queryFn: async () => {
+      const { data, error } =
+        await archestraApiSdk.getOpenappaServerRulesDeletions();
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+    staleTime: 0,
+    retry: false,
+    refetchInterval: (query) =>
+      (query.state.data?.length ?? 0) > 0 ? 5000 : false,
   });
 }
 

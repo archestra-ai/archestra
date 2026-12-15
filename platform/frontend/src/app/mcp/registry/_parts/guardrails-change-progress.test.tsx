@@ -2,8 +2,14 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useFeature } from "@/lib/config/config.query";
-import { useServerRulesMoveProgress } from "@/lib/openappa-github-sync.query";
-import { GuardrailsChangeProgress } from "./guardrails-change-progress";
+import {
+  useServerRulesDeletions,
+  useServerRulesMoveProgress,
+} from "@/lib/openappa-github-sync.query";
+import {
+  GuardrailsChangeProgress,
+  GuardrailsDeletionsProgress,
+} from "./guardrails-change-progress";
 
 vi.mock("@/lib/config/config.query");
 vi.mock("@/lib/openappa-github-sync.query", async (importOriginal) => ({
@@ -11,6 +17,7 @@ vi.mock("@/lib/openappa-github-sync.query", async (importOriginal) => ({
     typeof import("@/lib/openappa-github-sync.query")
   >()),
   useServerRulesMoveProgress: vi.fn(),
+  useServerRulesDeletions: vi.fn(),
 }));
 
 type Progress = NonNullable<
@@ -110,5 +117,51 @@ describe("GuardrailsChangeProgress", () => {
     expect(
       screen.queryByText("Guardrails rules are on their way"),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("GuardrailsDeletionsProgress", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(useFeature).mockReturnValue(true);
+  });
+
+  it("on the registry, says each deleted server's pull request that comments out its rules is on its way, and shows its progress again", async () => {
+    const deleting = {
+      state: "opened" as const,
+      pullRequest: PULL,
+      change: { kind: "delete" as const, from: "notes", to: "Launch" },
+    };
+    vi.mocked(useServerRulesDeletions).mockReturnValue({
+      data: [{ catalogId: "gone-1", progress: deleting }],
+    } as ReturnType<typeof useServerRulesDeletions>);
+    progress(deleting);
+    render(<GuardrailsDeletionsProgress />);
+
+    expect(
+      screen.getByText("notes's Guardrails rules are being commented out"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Pull request #21 comments out notes's Guardrails rules. It merges by itself once its checks pass.",
+      ),
+    ).toBeVisible();
+    expect(vi.mocked(useServerRulesMoveProgress)).toHaveBeenCalledWith(
+      expect.objectContaining({ catalogId: "gone-1" }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show progress" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Deleting notes" });
+    expect(dialog).toHaveTextContent("notes deleted");
+    expect(dialog).toHaveTextContent("Pull request #21");
+  });
+
+  it("shows nothing when no deletion's pull request is on its way", () => {
+    vi.mocked(useServerRulesDeletions).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof useServerRulesDeletions>);
+    const { container } = render(<GuardrailsDeletionsProgress />);
+    expect(container).toBeEmptyDOMElement();
   });
 });

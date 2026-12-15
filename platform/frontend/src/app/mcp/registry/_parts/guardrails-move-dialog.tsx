@@ -2,7 +2,7 @@
 
 import type { archestraApiTypes } from "@archestra/shared";
 import { AlertTriangle, ExternalLink, LoaderCircle } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { PolicyDocument } from "@/components/chat/openappa-policy-change";
 import { ProgressRow } from "@/components/progress-row";
 import { StandardFormDialog } from "@/components/standard-dialog";
@@ -41,8 +41,9 @@ export type GuardrailsMoveRun =
 
 /**
  * Shown before an MCP server moves to another environment, takes a new name
- * its Guardrails rules follow, or is cloned with them: what the change does
- * with its rules, file by file, or that it has none to take. Where the policy a move goes to
+ * its Guardrails rules follow, is cloned with them, or is deleted and has
+ * them commented out: what the change does with its rules, file by file, or
+ * that it has none to take. Where the policy a move goes to
  * already has rules for its name, it asks which ones the server follows
  * there; nothing is chosen for the user, and Cancel leaves the server as it
  * is. With Git sync, it then follows the pull request that carries the rules
@@ -57,6 +58,7 @@ export function GuardrailsMoveDialog({
   renamed,
   rename = false,
   clone,
+  deleting,
   checked,
   next,
   run,
@@ -81,6 +83,11 @@ export function GuardrailsMoveDialog({
    * `id` is the clone's once it is made, for its pull request.
    */
   clone?: { id: string | null };
+  /**
+   * The server is deleted, and its own rules commented out; `details` says
+   * what else goes with it.
+   */
+  deleting?: { details?: ReactNode };
   /** What the form read before it opened the dialog: not read again. */
   checked?: Preview;
   /**
@@ -102,6 +109,7 @@ export function GuardrailsMoveDialog({
     environmentId,
     ...(renamed !== undefined ? { name: renamed } : {}),
     ...(clone ? { clone: true } : {}),
+    ...(deleting ? { deleting: true } : {}),
     enabled: open && !started && !checked,
   });
   // What the form asked about: kept while the move runs, when it is read no
@@ -165,7 +173,13 @@ export function GuardrailsMoveDialog({
         : rename
           ? { kind: "rename", name: renamed }
           : undefined;
-  const words = changeWords({ server, to: target, named });
+  const words = deleting
+    ? {
+        asking: `Delete ${server}?`,
+        running: `Deleting ${server}`,
+        refused: `${server} can't be deleted`,
+      }
+    : changeWords({ server, to: target, named });
   const title = refused
     ? words.refused
     : found?.outcome === "choice" && !started
@@ -253,13 +267,16 @@ export function GuardrailsMoveDialog({
             </Button>
             <Button
               type="submit"
+              variant={deleting ? "destructive" : "default"}
               disabled={!found || (found.outcome === "choice" && !choice)}
             >
-              {named?.kind === "clone"
-                ? "Clone server"
-                : named?.kind === "rename"
-                  ? "Rename server"
-                  : "Move server"}
+              {deleting
+                ? "Delete"
+                : named?.kind === "clone"
+                  ? "Clone server"
+                  : named?.kind === "rename"
+                    ? "Rename server"
+                    : "Move server"}
             </Button>
           </>
         )
@@ -290,15 +307,17 @@ export function GuardrailsMoveDialog({
             carries={carries}
             keeping={found.outcome === "choice" && choice === "keep"}
             {...(named ? { named } : {})}
+            deleting={deleting !== undefined}
             run={run}
             live={live}
           />
         ) : (
           <>
+            {deleting?.details}
             {found.outcome === "refused" ? (
               <p className="text-sm">{found.reason}</p>
             ) : null}
-            {found.outcome === "none" && named ? (
+            {deleting ? null : found.outcome === "none" && named ? (
               <p className="text-sm">
                 {named.kind === "clone"
                   ? `${server} has no Guardrails rules of its own to copy.`
@@ -313,9 +332,11 @@ export function GuardrailsMoveDialog({
             ) : null}
             {found.outcome === "moves" ? (
               <p className="text-sm">
-                {named?.kind === "clone"
-                  ? `${server}'s Guardrails rules will be copied to ${named.name}. Review below.`
-                  : `The Guardrails rules related to ${server} will change accordingly. Review below.`}
+                {deleting
+                  ? `${server}'s own Guardrails rules will be commented out, under a note of who deleted it and when. Review below.`
+                  : named?.kind === "clone"
+                    ? `${server}'s Guardrails rules will be copied to ${named.name}. Review below.`
+                    : `The Guardrails rules related to ${server} will change accordingly. Review below.`}
               </p>
             ) : null}
             {next && renamed !== undefined && found.outcome !== "refused" ? (
@@ -517,6 +538,7 @@ export function MoveProgress({
   carries,
   keeping,
   named,
+  deleting = false,
   run,
   live,
   among = false,
@@ -524,6 +546,8 @@ export function MoveProgress({
   server: string;
   /** The name it takes, renamed where it is, or its clone's, rather than moved. */
   named?: NamedChange;
+  /** The server is deleted, and its own rules commented out. */
+  deleting?: boolean;
   found: Pick<Preview, "from" | "to" | "delivery">;
   /** Whether its rules go along. */
   carries: boolean;
@@ -563,8 +587,9 @@ export function MoveProgress({
         : null;
   const serverRow =
     run.state === "failed" ? "failed" : moved || pull ? "done" : "running";
-  const rules =
-    named?.kind === "clone"
+  const rules = deleting
+    ? `${server}'s Guardrails rules commented out`
+    : named?.kind === "clone"
       ? `Guardrails rules copied to ${named.name}`
       : named
         ? "Guardrails rules follow the new name"
@@ -576,34 +601,42 @@ export function MoveProgress({
       <ul className="space-y-2.5" aria-live="polite">
         <ProgressRow state={serverRow}>
           <span>
-            {named?.kind === "clone"
+            {deleting
               ? serverRow === "done"
-                ? `${named.name} added`
+                ? `${server} deleted`
                 : serverRow === "failed"
-                  ? `${named.name} was not added`
-                  : `Adding ${named.name}…`
-              : named
+                  ? `${server} was not deleted`
+                  : `Deleting ${server}…`
+              : named?.kind === "clone"
                 ? serverRow === "done"
-                  ? `${server} renamed to ${named.name}`
+                  ? `${named.name} added`
                   : serverRow === "failed"
-                    ? `${server} keeps its name`
-                    : `Renaming ${server} to ${named.name}…`
-                : serverRow === "done"
-                  ? `${server} moved to ${found.to}`
-                  : serverRow === "failed"
-                    ? `${server} stays in ${found.from}`
-                    : `Moving ${server} to ${found.to}…`}
+                    ? `${named.name} was not added`
+                    : `Adding ${named.name}…`
+                : named
+                  ? serverRow === "done"
+                    ? `${server} renamed to ${named.name}`
+                    : serverRow === "failed"
+                      ? `${server} keeps its name`
+                      : `Renaming ${server} to ${named.name}…`
+                  : serverRow === "done"
+                    ? `${server} moved to ${found.to}`
+                    : serverRow === "failed"
+                      ? `${server} stays in ${found.from}`
+                      : `Moving ${server} to ${found.to}…`}
           </span>
         </ProgressRow>
         {!carries ? (
           moved && !among ? (
             <ProgressRow state="done">
               <span>
-                {named?.kind === "clone"
-                  ? `${server} had no Guardrails rules of its own, so none were copied.`
-                  : named
-                    ? "It had no Guardrails rules of its own, so none changed."
-                    : `It had no Guardrails rules of its own in ${found.from}, so nothing moved with it.`}
+                {deleting
+                  ? `${server} had no Guardrails rules of its own, so none were commented out.`
+                  : named?.kind === "clone"
+                    ? `${server} had no Guardrails rules of its own, so none were copied.`
+                    : named
+                      ? "It had no Guardrails rules of its own, so none changed."
+                      : `It had no Guardrails rules of its own in ${found.from}, so nothing moved with it.`}
               </span>
             </ProgressRow>
           ) : null
@@ -669,9 +702,11 @@ export function MoveProgress({
             >
               <span>
                 {state === "closed"
-                  ? named
-                    ? `The pull request was closed without merging, so ${named.name} has no Guardrails rules of its own.`
-                    : `The pull request was closed without merging, so ${server}'s Guardrails rules stay in the policy of ${found.from}.`
+                  ? deleting
+                    ? `The pull request was closed without merging, so ${server}'s Guardrails rules stay in force.`
+                    : named
+                      ? `The pull request was closed without merging, so ${named.name} has no Guardrails rules of its own.`
+                      : `The pull request was closed without merging, so ${server}'s Guardrails rules stay in the policy of ${found.from}.`
                   : state === "merged" || state === "applied"
                     ? "Checks passed and the pull request merged"
                     : live?.held
@@ -705,17 +740,21 @@ export function MoveProgress({
         <InlineNotice variant="error">
           <AlertTriangle aria-hidden />
           <span className="font-medium">
-            {named?.kind === "clone"
+            {deleting
               ? run.state === "failed"
-                ? "The clone was not added"
-                : `Its Guardrails rules were not copied to ${named.name}`
-              : named
+                ? "The server was not deleted"
+                : "Its Guardrails rules were not commented out"
+              : named?.kind === "clone"
                 ? run.state === "failed"
-                  ? "The server was not renamed"
-                  : "Its Guardrails rules did not follow the new name"
-                : run.state === "failed"
-                  ? "The server was not moved"
-                  : "Its Guardrails rules did not move with it"}
+                  ? "The clone was not added"
+                  : `Its Guardrails rules were not copied to ${named.name}`
+                : named
+                  ? run.state === "failed"
+                    ? "The server was not renamed"
+                    : "Its Guardrails rules did not follow the new name"
+                  : run.state === "failed"
+                    ? "The server was not moved"
+                    : "Its Guardrails rules did not move with it"}
           </span>
           <InlineNoticeText className="flex-1">{failure}</InlineNoticeText>
         </InlineNotice>

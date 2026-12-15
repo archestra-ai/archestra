@@ -14,6 +14,7 @@ import {
 } from "@/services/openappa-github-sync";
 import {
   followServerGuardrailsMove,
+  pendingServerDeletions,
   getServerRulesCarryOver,
   previewServerGuardrailsMove,
 } from "@/services/openappa-server-carry-over";
@@ -54,6 +55,7 @@ import {
   CreateAppaGithubRepositorySchema,
   ServerRulesCarryOverSchema,
   ServerRulesMovePreviewSchema,
+  ServerRulesDeletionsSchema,
   ServerRulesMoveProgressSchema,
   ServerRulesFilesSchema,
 } from "@/types/openappa-github-sync";
@@ -173,7 +175,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesMovePreview,
         description:
-          "What renaming the MCP server, moving it to another environment, or cloning it, does with its Guardrails rules, before the change is made: the policy texts it writes, the choice it asks for, or why it is refused",
+          "What renaming the MCP server, moving it to another environment, cloning it, or deleting it, does with its Guardrails rules, before the change is made: the policy texts it writes, the choice it asks for, or why it is refused",
         tags: ["OpenAPPA"],
         params: z.object({ catalogId: UuidIdSchema }),
         querystring: z.object({
@@ -183,6 +185,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           name: z.string().max(1000).optional(),
           /** Asked for a clone of it, named `name`, in `environmentId`. */
           clone: z
+            .preprocess(
+              (value) => value === "true" || value === true,
+              z.boolean(),
+            )
+            .optional(),
+          /** Asked for deleting it: its rules are commented out. */
+          delete: z
             .preprocess(
               (value) => value === "true" || value === true,
               z.boolean(),
@@ -203,6 +212,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             ? { name: request.query.name }
             : {}),
           ...(request.query.clone ? { clone: true } : {}),
+          ...(request.query.delete ? { deleting: true } : {}),
         }),
       ),
   );
@@ -212,7 +222,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesMoveProgress,
         description:
-          "How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules has come; null when no move or rename of the server, or clone that made it, opened one",
+          "How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules, or comments out a deleted one's, has come; null when no such change of the server opened one",
         tags: ["OpenAPPA"],
         params: z.object({ catalogId: UuidIdSchema }),
         response: constructResponseSchema(
@@ -226,6 +236,25 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           organizationId: request.organizationId,
           userId: request.user.id,
           catalogId: request.params.catalogId,
+        }),
+      ),
+  );
+  app.get(
+    "/api/openappa/server-rules/deletions",
+    {
+      schema: {
+        operationId: RouteId.GetOpenappaServerRulesDeletions,
+        description:
+          "The pull requests that comment out deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come",
+        tags: ["OpenAPPA"],
+        response: constructResponseSchema(ServerRulesDeletionsSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await pendingServerDeletions({
+          organizationId: request.organizationId,
+          userId: request.user.id,
         }),
       ),
   );

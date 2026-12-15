@@ -474,21 +474,40 @@ export function useRefreshInternalMcpCatalogImage() {
 export function useDeleteInternalMcpCatalogItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async ({
+      id,
+    }: {
+      id: string;
+      /**
+       * The dialog that deleted it follows a pull request, or shows a
+       * failure of its rules, and says why it was refused: no toast says it
+       * again.
+       */
+      quietGuardrails?: boolean;
+    }) => {
       const response = await deleteInternalMcpCatalogItem({ path: { id } });
       throwOnApiError(response.error, { toastOnError: false });
       return response.data;
     },
-    onSuccess: (deleted, catalogId) => {
+    onSuccess: (deleted, { id: catalogId, quietGuardrails }) => {
       removeExternalMcpSkillsForCatalog(queryClient, catalogId);
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
       queryClient.invalidateQueries({ queryKey: externalMcpSkillsQueryKey });
+      queryClient.invalidateQueries({
+        queryKey: ["openappa", "server-rules", "deletions"],
+      });
       toast.success("Catalog item deleted successfully");
-      announceCarriedGuardrails(deleted?.guardrailsRules, "delete");
+      const carried = deleted?.guardrailsRules;
+      if (
+        !quietGuardrails ||
+        (carried?.state !== "failed" && !carried?.pullRequest)
+      )
+        announceCarriedGuardrails(carried, "delete");
     },
-    onError: (error) => {
+    onError: (error, { quietGuardrails }) => {
       console.error("Delete error:", error);
+      if (quietGuardrails) return;
       // A deletion its Guardrails rules could not follow says why.
       toast.error(
         error instanceof Error && error.message

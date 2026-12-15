@@ -6,7 +6,10 @@ import { StandardDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useFeature } from "@/lib/config/config.query";
-import { useServerRulesMoveProgress } from "@/lib/openappa-github-sync.query";
+import {
+  useServerRulesDeletions,
+  useServerRulesMoveProgress,
+} from "@/lib/openappa-github-sync.query";
 import { MoveProgress, type NamedChange } from "./guardrails-move-dialog";
 
 /**
@@ -53,9 +56,11 @@ export function GuardrailsChangeProgress({
         ? ` to ${change.to}`
         : "";
   const carries =
-    named?.kind === "clone"
-      ? `copies ${change?.from}'s Guardrails rules to ${server}`
-      : `carries ${server}'s Guardrails rules${where}`;
+    change?.kind === "delete"
+      ? `comments out ${server}'s Guardrails rules`
+      : named?.kind === "clone"
+        ? `copies ${change?.from}'s Guardrails rules to ${server}`
+        : `carries ${server}'s Guardrails rules${where}`;
   const sentence =
     progress.state === "merged"
       ? progress.syncError
@@ -70,7 +75,11 @@ export function GuardrailsChangeProgress({
       {onItsWay ? (
         <InlineNotice variant="info" className="gap-y-2">
           <GitPullRequest aria-hidden />
-          <span className="font-medium">Guardrails rules are on their way</span>
+          <span className="font-medium">
+            {change?.kind === "delete"
+              ? `${server}'s Guardrails rules are being commented out`
+              : "Guardrails rules are on their way"}
+          </span>
           <InlineNoticeText className="w-full">{sentence}</InlineNoticeText>
           {change ? (
             <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
@@ -91,11 +100,13 @@ export function GuardrailsChangeProgress({
           open={open}
           onOpenChange={setOpen}
           title={
-            named?.kind === "clone"
-              ? `Cloning ${change.from} as ${change.to}`
-              : named
-                ? `Renaming ${change.from} to ${change.to}`
-                : `Moving ${server} to ${change.to}`
+            change.kind === "delete"
+              ? `Deleting ${server}`
+              : named?.kind === "clone"
+                ? `Cloning ${change.from} as ${change.to}`
+                : named
+                  ? `Renaming ${change.from} to ${change.to}`
+                  : `Moving ${server} to ${change.to}`
           }
           size="medium"
           headerClassName="pr-10"
@@ -115,11 +126,34 @@ export function GuardrailsChangeProgress({
             carries
             keeping={false}
             {...(named ? { named } : {})}
+            deleting={change.kind === "delete"}
             run={{ state: "moved", carried: null }}
             live={progress}
           />
         </StandardDialog>
       ) : null}
     </>
+  );
+}
+
+/**
+ * On the registry: each pull request that comments out a deleted server's
+ * Guardrails rules while it is still on its way, with the progress the
+ * dialog that deleted it showed. The server has no page of its own anymore.
+ */
+export function GuardrailsDeletionsProgress() {
+  const guardrails = useFeature("openappaEnabled") === true;
+  const deletions = useServerRulesDeletions(guardrails).data ?? [];
+  if (deletions.length === 0) return null;
+  return (
+    <div className="space-y-3">
+      {deletions.map(({ catalogId, progress }) => (
+        <GuardrailsChangeProgress
+          key={catalogId}
+          catalogId={catalogId}
+          server={progress.change?.from ?? "A deleted server"}
+        />
+      ))}
+    </div>
   );
 }

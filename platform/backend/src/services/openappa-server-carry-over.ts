@@ -9,6 +9,7 @@ import EnvironmentModel from "@/models/environment";
 import InternalMcpCatalogModel, {
   catalogNameAudienceOf,
 } from "@/models/internal-mcp-catalog";
+import McpCatalogTeamModel from "@/models/mcp-catalog-team";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OrganizationModel from "@/models/organization";
 import UserModel from "@/models/user";
@@ -21,6 +22,7 @@ import {
   ENVIRONMENT_POLICY_FILE,
   ENVIRONMENTS_FOLDER,
   placedEnvironmentFolders,
+  resolveEnvironmentFolders,
 } from "@/openappa/environment-folders";
 import { serverAliases } from "@/openappa/environment-identities";
 import {
@@ -473,6 +475,8 @@ export async function previewServerGuardrailsMove(
      * rather than for the server itself.
      */
     clone?: boolean;
+    /** Asked for deleting the server: its rules are commented out. */
+    deleting?: boolean;
   },
 ): Promise<ServerRulesMovePreview> {
   const { organizationId, userId } = params;
@@ -511,6 +515,18 @@ export async function previewServerGuardrailsMove(
       ...(error.internalCode === NAME_CONFLICT ? { nameConflict: true } : {}),
     };
   };
+  if (params.deleting) {
+    if (!enterpriseTier.isOpenappaActive()) return { ...base, outcome: "none" };
+    const documents = await deletedPreview({
+      organizationId,
+      userId,
+      catalog,
+    }).catch(refused);
+    if (!Array.isArray(documents)) return documents;
+    return documents.length > 0
+      ? { ...base, outcome: "moves", documents }
+      : { ...base, outcome: "none" };
+  }
   if (params.clone) {
     if (!enterpriseTier.isOpenappaActive() || !name)
       return { ...base, outcome: "none" };
@@ -618,16 +634,29 @@ export async function followServerGuardrailsMove(
   params: Caller & { catalogId: string },
 ): Promise<ServerRulesMoveProgress | null> {
   const { organizationId, userId, catalogId } = params;
-  const catalog = await InternalMcpCatalogModel.findById(catalogId, {
-    organizationId,
-    userId,
-    expandSecrets: false,
-  });
-  if (!catalog)
+  const [catalog, recorded] = await Promise.all([
+    InternalMcpCatalogModel.findById(catalogId, {
+      organizationId,
+      userId,
+      expandSecrets: false,
+    }),
+    cacheManager
+      .get<ServerRulesMoveProgress>(moveProgressKey(organizationId, catalogId))
+      .catch(() => undefined),
+  ]);
+  // A deleted server's own deletion is still followed by whoever could
+  // reach it.
+  const deleted =
+    !catalog &&
+    recorded?.change?.kind === "delete" &&
+    (await McpCatalogTeamModel.userHasCatalogAccess({
+      userId,
+      catalogId,
+      organizationId,
+    }));
+  if (!catalog && !deleted)
     throw new ApiError(404, "MCP server not found or you don't have access");
-  const known = await cacheManager
-    .get<ServerRulesMoveProgress>(moveProgressKey(organizationId, catalogId))
-    .catch(() => undefined);
+  const known = recorded;
   if (!known) return null;
   if (known.state === "applied" || known.state === "closed") return known;
   const source = await OpenAppaGithubSyncModel.find(organizationId);
@@ -734,85 +763,8 @@ async function movedDocuments(params: {
   const nothing: MovedDocument[] = [];
   const here = environmentKey(server.environmentId);
   const there = environmentKey(params.environmentId);
-  const reads = new Map<string, Promise<boolean>>();
-  /** Whether the caller may read the policy of this environment, by its key. */
-  const mayRead = (key: string) => {
-    const known = reads.get(key);
-    if (known) return known;
-    const asked = Promise.all([
-      userHasPermission(userId, organizationId, "guardrailsPolicy", "read"),
-      guardrailsPolicyService
-        .requireEnvironment({ organizationId, userId, environment: key })
-        .then(
-          () => true,
-          (error: unknown) => {
-            if (error instanceof ApiError) return false;
-            throw error;
-          },
-        ),
-    ]).then((allowed) => allowed.every(Boolean));
-    reads.set(key, asked);
-    return asked;
-  };
-  /** A policy's rules for the server's tools alone, with their comments. */
-  const own = (text: string | null) =>
-    text === null
-      ? ""
-      : serverGuardrailsOf({
-          content: text,
-          from: [server.prefix],
-          to: null,
-          annotators: false,
-        });
-  const documents = async (
-    texts: ReadonlyArray<{
-      path: string;
-      before: string | null;
-      after: string | null;
-      kind: MovedDocument["kind"];
-      /** The key of the environment the text is of. */
-      environment: string;
-    }>,
-  ): Promise<MovedDocument[]> => {
-    const listed = await Promise.all(
-      texts.map(async (text): Promise<MovedDocument[]> => {
-        const environment = await environmentName(
-          organizationId,
-          text.environment === DEFAULT_ENVIRONMENT_KEY
-            ? null
-            : text.environment,
-        );
-        const whole =
-          text.kind !== "policy" || (await mayRead(text.environment));
-        const before = whole ? text.before : own(text.before);
-        const after = whole ? text.after : own(text.after);
-        if (!whole && before === after) return [];
-        return [
-          {
-            path: text.path,
-            change: !whole
-              ? "changed"
-              : before === null
-                ? "added"
-                : after === null
-                  ? "removed"
-                  : "changed",
-            before: before ?? "",
-            after: after ?? "",
-            diff: policyDiff({
-              before: before ?? "",
-              after: after ?? "",
-              path: text.path,
-            }).diff,
-            kind: text.kind,
-            environment,
-            ...(whole ? {} : { partial: true }),
-          },
-        ];
-      }),
-    );
-    return listed.flat();
-  };
+  const documents = (texts: readonly WrittenText[]) =>
+    shownDocuments({ organizationId, userId, server, texts });
   const source = await OpenAppaGithubSyncModel.find(organizationId);
   if (source?.interval) {
     const { repo, path, sourceCommit } = source;
@@ -894,24 +846,8 @@ async function movedDocuments(params: {
       })),
     );
   }
-  const policyOf = async (environment: string | null) =>
-    `Policy of ${await environmentName(organizationId, environment)}`;
-  const policies = (
-    changes: ReadonlyArray<{
-      environment: string | null;
-      previous: string;
-      content: string;
-    }>,
-  ) =>
-    Promise.all(
-      changes.map(async (change) => ({
-        path: await policyOf(change.environment),
-        before: change.previous,
-        after: change.content,
-        kind: "policy" as const,
-        environment: change.environment ?? DEFAULT_ENVIRONMENT_KEY,
-      })),
-    ).then(documents);
+  const policies = (changes: Parameters<typeof shownPolicies>[0]["changes"]) =>
+    shownPolicies({ organizationId, userId, server, changes });
   if (params.followed) {
     const { kind, to } = params.followed;
     const plan = await plannedFollow({
@@ -928,6 +864,214 @@ async function movedDocuments(params: {
   }
   const plan = await plannedMove(params);
   return plan.refusal ? nothing : policies(plan.changes);
+}
+
+/** One policy text a change of a server writes, before and after. */
+type WrittenText = {
+  path: string;
+  before: string | null;
+  after: string | null;
+  kind: MovedDocument["kind"];
+  /** The key of the environment the text is of. */
+  environment: string;
+};
+
+/**
+ * The policy texts a change of the server writes, as the form shows them: a
+ * policy the caller may not read is shown as the rules it holds for the
+ * server's tools alone (`partial`), and left out when the change touches
+ * none of those, so a change shows nobody a policy they could not open.
+ */
+async function shownDocuments(params: {
+  organizationId: string;
+  userId: string;
+  server: Server;
+  texts: readonly WrittenText[];
+}): Promise<MovedDocument[]> {
+  const { organizationId, userId, server, texts } = params;
+  const reads = new Map<string, Promise<boolean>>();
+  /** Whether the caller may read the policy of this environment, by its key. */
+  const mayRead = (key: string) => {
+    const known = reads.get(key);
+    if (known) return known;
+    const asked = Promise.all([
+      userHasPermission(userId, organizationId, "guardrailsPolicy", "read"),
+      guardrailsPolicyService
+        .requireEnvironment({ organizationId, userId, environment: key })
+        .then(
+          () => true,
+          (error: unknown) => {
+            if (error instanceof ApiError) return false;
+            throw error;
+          },
+        ),
+    ]).then((allowed) => allowed.every(Boolean));
+    reads.set(key, asked);
+    return asked;
+  };
+  /** A policy's rules for the server's tools alone, with their comments. */
+  const own = (text: string | null) =>
+    text === null
+      ? ""
+      : serverGuardrailsOf({
+          content: text,
+          from: [server.prefix],
+          to: null,
+          annotators: false,
+        });
+  const listed = await Promise.all(
+    texts.map(async (text): Promise<MovedDocument[]> => {
+      const environment = await environmentName(
+        organizationId,
+        text.environment === DEFAULT_ENVIRONMENT_KEY ? null : text.environment,
+      );
+      const whole = text.kind !== "policy" || (await mayRead(text.environment));
+      const before = whole ? text.before : own(text.before);
+      const after = whole ? text.after : own(text.after);
+      if (!whole && before === after) return [];
+      return [
+        {
+          path: text.path,
+          change: !whole
+            ? "changed"
+            : before === null
+              ? "added"
+              : after === null
+                ? "removed"
+                : "changed",
+          before: before ?? "",
+          after: after ?? "",
+          diff: policyDiff({
+            before: before ?? "",
+            after: after ?? "",
+            path: text.path,
+          }).diff,
+          kind: text.kind,
+          environment,
+          ...(whole ? {} : { partial: true }),
+        },
+      ];
+    }),
+  );
+  return listed.flat();
+}
+
+/** The policy's own texts a change writes without Git sync, as the form shows them. */
+function shownPolicies(params: {
+  organizationId: string;
+  userId: string;
+  server: Server;
+  changes: ReadonlyArray<{
+    environment: string | null;
+    previous: string;
+    content: string;
+  }>;
+}): Promise<MovedDocument[]> {
+  const { organizationId, changes } = params;
+  return Promise.all(
+    changes.map(async (change) => ({
+      path: `Policy of ${await environmentName(organizationId, change.environment)}`,
+      before: change.previous,
+      after: change.content,
+      kind: "policy" as const,
+      environment: change.environment ?? DEFAULT_ENVIRONMENT_KEY,
+    })),
+  ).then((texts) => shownDocuments({ ...params, texts }));
+}
+
+/**
+ * What deleting the server writes in the policy, for the form to show before
+ * it is deleted: its own Guardrails rules commented out under a note of who
+ * deletes it, in each policy text that has them. None when it has no rules
+ * of its own, or another server's tools still carry its prefix. A deletion
+ * its rules could not follow is refused as the deletion would be.
+ */
+async function deletedPreview(
+  params: Caller & {
+    catalog: {
+      id: string;
+      name: string;
+      toolPrefix?: string | null;
+      environmentId?: string | null;
+    };
+  },
+): Promise<MovedDocument[]> {
+  const { organizationId, userId } = params;
+  const removal = await serverRemovalBy({
+    organizationId,
+    userId,
+    catalogItem: params.catalog,
+  });
+  await assertServerGuardrailsCanBeCommentedOut(removal);
+  const { server } = removal;
+  const change = { ...removal, kind: "delete" as const };
+  const source = await OpenAppaGithubSyncModel.find(organizationId);
+  if (!source?.interval) {
+    const plan = await plannedDeletionChange(change);
+    return "unfollowable" in plan
+      ? []
+      : shownPolicies({
+          organizationId,
+          userId,
+          server,
+          changes: plan.changes,
+        });
+  }
+  const { repo, path, sourceCommit } = source;
+  if (!repo || !path || !sourceCommit) return [];
+  const folder = serverRulesFolderOf(source);
+  const holds = await guardrailsHeld({
+    organizationId,
+    path,
+    folder,
+    prefixes: [server.prefix],
+  });
+  const scope = await deletionScope({ ...change, holds });
+  if (scope.names.length === 0) return [];
+  const planned = await plannedRepositoryDeletionChange({
+    ...change,
+    ...scope,
+    path,
+    folder,
+  });
+  if (planned.unfollowable || planned.files.length === 0) return [];
+  const [before, listings] = await Promise.all([
+    openappaRepositoryIncludes.readAccepted({
+      organizationId,
+      paths: planned.files.map((file) => file.path),
+    }),
+    openappaRepositoryIncludes.environmentFolders({
+      source: { ...source, repo, path },
+      commit: sourceCommit,
+    }),
+  ]);
+  const { folders } = resolveEnvironmentFolders({ listings, organizationId });
+  const rootName = path.slice(path.lastIndexOf("/") + 1);
+  return shownDocuments({
+    organizationId,
+    userId,
+    server,
+    texts: planned.files.map((file) => {
+      // Which environment's a file is: by its folder, or the root's.
+      const placed = [...folders].find(([, listing]) =>
+        file.path.startsWith(`${listing.folder}/`),
+      );
+      const inner = placed
+        ? file.path.slice(placed[1].folder.length + 1)
+        : file.path;
+      return {
+        path: repositoryPath(source, file.path),
+        before: before.get(file.path) ?? null,
+        after: file.content,
+        kind:
+          inner !== (placed ? ENVIRONMENT_POLICY_FILE : rootName) &&
+          isServerRulesFile(folder, inner)
+            ? ("server_rules" as const)
+            : ("policy" as const),
+        environment: placed?.[0] ?? DEFAULT_ENVIRONMENT_KEY,
+      };
+    }),
+  });
 }
 
 /**
@@ -1037,6 +1181,65 @@ async function recordMoveProgress(params: {
         "OpenAPPA could not record how far a moved server's pull request has come",
       ),
     );
+}
+
+/** Where the servers whose deletion opened a pull request lately are listed. */
+function serverDeletionsKey(organizationId: string): AllowedCacheKey {
+  return `${CacheKey.OpenAppaPolicyCheck}-server-deletions-${organizationId}`;
+}
+
+/** List a deleted server whose pull request the registry shows until it lands. */
+async function noteServerDeletion(params: {
+  organizationId: string;
+  catalogId: string;
+}) {
+  const key = serverDeletionsKey(params.organizationId);
+  try {
+    const listed = (await cacheManager.get<string[]>(key)) ?? [];
+    await cacheManager.set(
+      key,
+      [...new Set([...listed, params.catalogId])],
+      MOVE_PROGRESS_TTL,
+    );
+  } catch (error) {
+    logger.warn(
+      { organizationId: params.organizationId, error },
+      "OpenAPPA could not list a deleted server's pull request",
+    );
+  }
+}
+
+/**
+ * The pull requests that comment out deleted servers' Guardrails rules,
+ * still on their way, for the registry to show again: each by the deleted
+ * server's id, as far as it has come, for the servers the caller could reach.
+ */
+export async function pendingServerDeletions(
+  params: Caller,
+): Promise<Array<{ catalogId: string; progress: ServerRulesMoveProgress }>> {
+  const { organizationId } = params;
+  const key = serverDeletionsKey(organizationId);
+  const listed = await cacheManager.get<string[]>(key).catch(() => undefined);
+  if (!listed?.length) return [];
+  const followed = await Promise.all(
+    listed.map(async (catalogId) => ({
+      catalogId,
+      progress: await followServerGuardrailsMove({
+        ...params,
+        catalogId,
+      }).catch((error: unknown) => {
+        if (error instanceof ApiError) return null;
+        throw error;
+      }),
+    })),
+  );
+  const pending = followed.flatMap(({ catalogId, progress }) =>
+    progress?.change?.kind === "delete" &&
+    (progress.state === "opened" || progress.state === "merged")
+      ? [{ catalogId, progress }]
+      : [],
+  );
+  return pending;
 }
 
 /** What a move says when the policy where the server goes holds rules under its name. */
@@ -3435,11 +3638,40 @@ async function changeThroughRepository(
     head: carryOverBranch(server.prefix, randomUUID().slice(0, 8)),
   });
   const pullRequest = { number: opened.number, url: opened.url };
+  // The dialog that deleted the server follows its pull request from here,
+  // and the registry shows it again until Git sync has applied it.
+  const environment = await environmentName(
+    organizationId,
+    server.environmentId ?? null,
+  );
+  const progressed = async (
+    state: ServerRulesMoveProgress["state"],
+    syncError?: string | null,
+  ) => {
+    if (kind !== "delete") return;
+    await recordMoveProgress({
+      organizationId,
+      catalogId: server.catalogId,
+      progress: {
+        state,
+        pullRequest,
+        ...(syncError ? { syncError } : {}),
+        change: { kind: "delete", from: server.name, to: environment },
+      },
+    });
+  };
+  await progressed("opened");
+  if (kind === "delete")
+    await noteServerDeletion({ organizationId, catalogId: server.catalogId });
   const landed = await landCarryOver({
     organizationId,
     source: repoSource,
     number: opened.number,
   });
+  await progressed(
+    landed.state === "open" ? "opened" : landed.state,
+    landed.state === "merged" ? landed.syncError : null,
+  );
   if (landed.state === "applied") return { state: "applied", pullRequest };
   if (landed.state === "closed")
     return {

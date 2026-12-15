@@ -2,6 +2,7 @@
 
 import { appLifecycle } from "@/lib/app-lifecycle";
 import { startMcpRegistryEarlyRequests } from "@/lib/mcp/mcp-registry.query";
+import { GuardrailsDeletionsProgress } from "./_parts/guardrails-change-progress";
 import { InternalMCPCatalog } from "./_parts/internal-mcp-catalog";
 import { registryPageRequestFromUrl } from "./_parts/registry-list-query";
 
@@ -26,7 +27,8 @@ if (
 
 export default function McpRegistryClient() {
   return (
-    <div>
+    <div className="space-y-4">
+      <GuardrailsDeletionsProgress />
       <InternalMCPCatalog />
     </div>
   );

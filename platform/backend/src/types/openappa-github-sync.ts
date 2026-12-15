@@ -607,7 +607,7 @@ export type ServerRulesMovePreview = z.infer<
 
 /**
  * How far the pull request that carries a moved, renamed or cloned server's
- * Guardrails rules has come: `opened` while it waits for its checks and its merge, `merged`
+ * Guardrails rules, or comments out a deleted one's, has come: `opened` while it waits for its checks and its merge, `merged`
  * until Git sync has applied it, `applied`, or `closed` without a merge.
  */
 export const ServerRulesMoveProgressSchema = z.object({
@@ -620,12 +620,12 @@ export const ServerRulesMoveProgressSchema = z.object({
   /**
    * What the pull request carries the rules for, for a page that shows its
    * progress again: a move between environments, by their names; a rename,
-   * by the server's old name and new one; or a clone, by its source's name
-   * and its own.
+   * by the server's old name and new one; a clone, by its source's name
+   * and its own; or a deletion, by the server's name and its environment's.
    */
   change: z
     .object({
-      kind: z.enum(["move", "rename", "clone"]),
+      kind: z.enum(["move", "rename", "clone", "delete"]),
       from: z.string(),
       to: z.string(),
     })
@@ -634,6 +634,17 @@ export const ServerRulesMoveProgressSchema = z.object({
 export type ServerRulesMoveProgress = z.infer<
   typeof ServerRulesMoveProgressSchema
 >;
+
+/**
+ * The pull requests that comment out deleted servers' Guardrails rules, still
+ * on their way: each by the deleted server's id.
+ */
+export const ServerRulesDeletionsSchema = z.array(
+  z.object({
+    catalogId: z.string().uuid(),
+    progress: ServerRulesMoveProgressSchema,
+  }),
+);
 
 /**
  * Whether a clone of the server carries Guardrails over, and how: in the

@@ -1103,6 +1103,7 @@ export const RouteId = {
   GetOpenappaServerRulesCarryOver: "getOpenappaServerRulesCarryOver",
   GetOpenappaServerRulesMovePreview: "getOpenappaServerRulesMovePreview",
   GetOpenappaServerRulesMoveProgress: "getOpenappaServerRulesMoveProgress",
+  GetOpenappaServerRulesDeletions: "getOpenappaServerRulesDeletions",
   ConfigureAppaGithubSync: "configureAppaGithubSync",
   CreateAppaGithubRepository: "createAppaGithubRepository",
   StartAppaGithubApp: "startAppaGithubApp",

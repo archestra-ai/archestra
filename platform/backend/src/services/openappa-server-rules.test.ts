@@ -54,7 +54,12 @@ import { FakeGitlab } from "@/test/fake-gitlab";
 import { useMswServer } from "@/test/msw";
 import { environmentFoldersInLine } from "@/test/openappa-environment-folders-in-line";
 import { ApiError } from "@/types";
-import { getServerRulesCarryOver } from "./openappa-server-carry-over";
+import {
+  followServerGuardrailsMove,
+  getServerRulesCarryOver,
+  pendingServerDeletions,
+  previewServerGuardrailsMove,
+} from "./openappa-server-carry-over";
 import {
   ensureSelfServiceInclude,
   followPolicyChangeStatus,
@@ -8210,7 +8215,44 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
   await app.register(internalMcpCatalogRoutes);
   const note =
     "payments_api was deleted by Ada Admin (ada@example.com) on 2026-11-23 at 21:40 UTC";
+  const caller = { organizationId: org.id, userId: admin.id };
   try {
+    // Before it is deleted, the form shows the files its pull request
+    // writes, and opens none.
+    const shown = await previewServerGuardrailsMove({
+      ...caller,
+      catalogId: source.id,
+      environmentId: null,
+      deleting: true,
+    });
+    expect(shown).toMatchObject({
+      from: "Default",
+      to: "Default",
+      delivery: "pull_request",
+      outcome: "moves",
+    });
+    expect(
+      shown.documents?.map(({ path, kind, change }) => ({
+        path,
+        kind,
+        change,
+      })),
+    ).toEqual([
+      { path: "appa.toml", kind: "policy", change: "changed" },
+      {
+        path: "mcp/payments_api.toml",
+        kind: "server_rules",
+        change: "changed",
+      },
+    ]);
+    const ownFile = shown.documents?.find(
+      (document) => document.kind === "server_rules",
+    );
+    expect(ownFile?.after).toMatch(
+      /^\[policy\]\nversion = 2\n\n# payments_api was deleted by Ada Admin \(ada@example\.com\) on .+; commented out:\n# \[\[policy\.tool\]\]\n# name = "payments_api__refund_payment"\n# requires = \{ trust = "trusted" \}\n$/,
+    );
+    expect(pulls.opened).toHaveLength(0);
+
     const deleted = await app.inject({
       method: "DELETE",
       url: `/api/internal_mcp_catalog/${source.id}`,
@@ -8247,6 +8289,19 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
       expect.objectContaining({ head_sha: first?.head, conclusion: "success" }),
     ]);
     expect(pulls.merges).toEqual([{ number: 41, sha: first?.head }]);
+    // Whoever deleted it follows its pull request by the deleted server's
+    // id; landed, the registry lists it no more.
+    expect(
+      await followServerGuardrailsMove({ ...caller, catalogId: source.id }),
+    ).toEqual({
+      state: "applied",
+      pullRequest: {
+        number: 41,
+        url: "https://github.com/example/policies/pull/41",
+      },
+      change: { kind: "delete", from: "payments_api", to: "Default" },
+    });
+    expect(await pendingServerDeletions(caller)).toEqual([]);
     expect(
       toolEntries(
         (await openappaBatteriesService.getEffectivePolicy(org.id)).content,

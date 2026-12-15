@@ -2021,6 +2021,38 @@ delta = {}
 
 ${helpdeskRule}`;
 
+    // Before it is deleted, the form shows what the deletion comments out,
+    // and changes nothing.
+    const shown = await previewServerGuardrailsMove({
+      organizationId: org.id,
+      userId: admin.id,
+      catalogId: inExplore.id,
+      environmentId: explore.id,
+      deleting: true,
+    });
+    expect(shown).toMatchObject({
+      from: "Explore",
+      to: "Explore",
+      delivery: "policy",
+      outcome: "moves",
+    });
+    expect(
+      shown.documents?.map(({ path, kind, change }) => ({
+        path,
+        kind,
+        change,
+      })),
+    ).toEqual([
+      { path: "Policy of Explore", kind: "policy", change: "changed" },
+    ]);
+    // The note names the moment the preview was read; the deletion's own
+    // moment is its own.
+    const atPreview = /on \d{4}-\d{2}-\d{2} at \d{2}:\d{2} UTC/g;
+    expect(shown.documents?.[0]?.after.replace(atPreview, "")).toBe(
+      commented.replace(atPreview, ""),
+    );
+    expect(await level(explore.id)).toBe(written);
+
     const app = await registryAs(admin, org.id);
     try {
       // Launch's payments_api still answers to the name: the root stays, and

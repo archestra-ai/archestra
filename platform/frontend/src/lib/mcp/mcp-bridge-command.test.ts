@@ -1,47 +1,71 @@
 import { describe, expect, it } from "vitest";
-import { bridgeCommand, UNINSTALL_COMMAND } from "./mcp-bridge-command";
+import {
+  bridgeCommand,
+  installCommand,
+  UNINSTALL_COMMAND,
+} from "./mcp-bridge-command";
 
-describe("bridgeCommand", () => {
+describe("installCommand", () => {
   it("runs the install script of the deployment, at its address without /v1", () => {
-    expect(bridgeCommand("https://archestra.example.com/v1", false)).toBe(
+    expect(installCommand("https://archestra.example.com/v1", false)).toBe(
       "curl -fsSL https://archestra.example.com/api/archestra-cli/install.sh \\\n" +
         "  | sh -s -- --url https://archestra.example.com",
     );
   });
 
   it("gives Windows a PowerShell command that works in PowerShell 5.1", () => {
-    expect(bridgeCommand("https://archestra.example.com/v1", true)).toBe(
+    expect(installCommand("https://archestra.example.com/v1", true)).toBe(
       `$env:ARCHESTRA_URL = 'https://archestra.example.com'; \`\n` +
-        `  $env:ARCHESTRA_SETUP_CODE = ''; \`\n` +
         "  irm https://archestra.example.com/api/archestra-cli/install.ps1 | iex",
     );
-    // No `&&`: Windows PowerShell 5.1 does not have it.
-    expect(
-      bridgeCommand("https://archestra.example.com/v1", true),
-    ).not.toContain("&&");
   });
 
   it("accepts a base URL that ends with a slash", () => {
-    expect(bridgeCommand("https://gateway.example.com/v1/", false)).toContain(
+    expect(installCommand("https://gateway.example.com/v1/", false)).toContain(
       "--url https://gateway.example.com",
     );
-    expect(bridgeCommand("https://gateway.example.com/v1/", true)).toContain(
+    expect(installCommand("https://gateway.example.com/v1/", true)).toContain(
       "$env:ARCHESTRA_URL = 'https://gateway.example.com';",
     );
-    for (const windows of [false, true]) {
-      expect(
-        bridgeCommand("https://gateway.example.com/v1/", windows),
-      ).toContain(" https://gateway.example.com/api/archestra-cli/install.");
-    }
   });
 
-  it("keeps a path that is before /v1", () => {
-    expect(bridgeCommand("https://example.com/archestra/v1", false)).toContain(
-      "--url https://example.com/archestra",
-    );
-    expect(bridgeCommand("https://example.com/archestra/v1", true)).toContain(
+  it("keeps a path that is before /v1, and a base URL that has no /v1", () => {
+    expect(installCommand("https://example.com/archestra/v1", true)).toContain(
       "irm https://example.com/archestra/api/archestra-cli/install.ps1",
     );
+    expect(installCommand("http://localhost:3000", false)).toContain(
+      "--url http://localhost:3000",
+    );
+  });
+
+  it("does not start the MCP bridge", () => {
+    for (const windows of [false, true]) {
+      expect(
+        installCommand("https://archestra.example.com/v1", windows),
+      ).not.toContain("bridge");
+    }
+  });
+});
+
+describe("bridgeCommand", () => {
+  it("installs, then starts the MCP bridge with the installed program", () => {
+    expect(bridgeCommand("https://archestra.example.com/v1", false)).toBe(
+      "curl -fsSL https://archestra.example.com/api/archestra-cli/install.sh \\\n" +
+        "  | sh -s -- --url https://archestra.example.com && \\\n" +
+        "  ~/.archestra/bin/archestra bridge start \\\n" +
+        "    --url https://archestra.example.com",
+    );
+  });
+
+  it("gives Windows the same steps with no &&, which PowerShell 5.1 does not have", () => {
+    const command = bridgeCommand("https://archestra.example.com/v1", true);
+    expect(command).toBe(
+      `$env:ARCHESTRA_URL = 'https://archestra.example.com'; \`\n` +
+        "  irm https://archestra.example.com/api/archestra-cli/install.ps1 | iex; `\n" +
+        '  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" `\n' +
+        "    bridge start --url https://archestra.example.com",
+    );
+    expect(command).not.toContain("&&");
   });
 
   it("passes the setup code of the dialog to the program", () => {
@@ -51,10 +75,8 @@ describe("bridgeCommand", () => {
         false,
         "AbCdEfGhIjKlMnOpQrStUv",
       ),
-    ).toBe(
-      "curl -fsSL https://archestra.example.com/api/archestra-cli/install.sh \\\n" +
-        "  | sh -s -- --url https://archestra.example.com \\\n" +
-        "    --setup-code AbCdEfGhIjKlMnOpQrStUv",
+    ).toContain(
+      "--url https://archestra.example.com \\\n    --setup-code AbCdEfGhIjKlMnOpQrStUv",
     );
     expect(
       bridgeCommand(
@@ -62,18 +84,14 @@ describe("bridgeCommand", () => {
         true,
         "AbCdEfGhIjKlMnOpQrStUv",
       ),
-    ).toContain("$env:ARCHESTRA_SETUP_CODE = 'AbCdEfGhIjKlMnOpQrStUv';");
-  });
-
-  it("keeps a base URL that has no /v1", () => {
-    expect(bridgeCommand("http://localhost:3000", false)).toContain(
-      "--url http://localhost:3000",
+    ).toContain(
+      "bridge start --url https://archestra.example.com --setup-code AbCdEfGhIjKlMnOpQrStUv",
     );
   });
 });
 
 describe("UNINSTALL_COMMAND", () => {
-  it("uses the bare program name, which bridge start puts on the PATH", () => {
+  it("uses the bare program name, which the install puts on the PATH", () => {
     expect(UNINSTALL_COMMAND).toBe("archestra uninstall");
   });
 });

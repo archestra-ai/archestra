@@ -178,6 +178,7 @@ const layerTable = [
       "src/models/user.ts",
       // The access checks the agent models make and the enterprise tier
       // they count users for.
+      "src/auth/iac-managed-lock.ts",
       "src/auth/permission-gated.ts",
       "src/auth/utils.ts",
       "src/enterprise-tier.ts",
@@ -633,6 +634,7 @@ const layerTable = [
     name: "policy-config",
     files: [
       "src/git-hosts/git-access.ts",
+      "src/openappa/annotator-status.ts",
       "src/openappa/archestra-audience.ts",
       "src/openappa/batteries.ts",
       "src/openappa/battery-root-change.ts",
@@ -721,7 +723,6 @@ const layerTable = [
       "src/services/mcp-runtime-tier-settings.ts",
       "src/services/agent-runtime/title.ts",
       "src/services/agent-runtime/transcript-store.ts",
-      "src/services/agent-skill-assignment.ts",
       "src/services/agent-skill-resolution.ts",
       "src/services/agent-subagent-exclusions.ts",
       "src/services/agent-tool-exclusions.ts",

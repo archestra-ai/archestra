@@ -3,8 +3,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+} from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import {
   useTeam,
   useTeamLabelKeys,
@@ -20,6 +24,8 @@ const { mockSetSettingsAction, queryParamsHolder } = vi.hoisted(() => ({
   queryParamsHolder: { current: new URLSearchParams() },
 }));
 
+// The page reads the IaC-managed label from the organization.
+vi.mock("@/lib/organization.query");
 vi.mock("@/lib/navigation");
 
 vi.mock("@/app/settings/layout", () => ({
@@ -28,6 +34,11 @@ vi.mock("@/app/settings/layout", () => ({
 
 vi.mock("@/components/delete-confirm-dialog", () => ({
   DeleteConfirmDialog: () => null,
+}));
+
+// The organization-wide Permissions button has its own tests.
+vi.mock("@/components/resource-list-actions", () => ({
+  ResourceListActions: () => null,
 }));
 
 vi.mock("@/components/search-input", () => ({
@@ -162,6 +173,7 @@ describe("TeamsList", () => {
           data: !permissions.team?.includes("update"),
         }) as ReturnType<typeof useHasPermissions>,
     );
+    vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants());
     vi.mocked(useTeam).mockReturnValue({
       data: undefined,
     } as unknown as ReturnType<typeof useTeam>);
@@ -178,10 +190,10 @@ describe("TeamsList", () => {
     queryParamsHolder.current = new URLSearchParams();
   });
 
-  it("lets literal team admins edit their team without organization-level team update permission", () => {
-    // List rows carry no member arrays; the caller's role comes from myRole.
+  it("lets someone with edit access to a team edit it without organization-level team update permission", () => {
+    vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants("team-a"));
     vi.mocked(useTeams).mockReturnValue({
-      data: [makeTeam({ myRole: "admin", memberCount: 12 })],
+      data: [makeTeam({ memberCount: 12 })],
       isLoading: false,
     } as unknown as ReturnType<typeof useTeams>);
 
@@ -195,11 +207,11 @@ describe("TeamsList", () => {
     expect(screen.getByText("Edit dialog for Team A")).toBeInTheDocument();
   });
 
-  it("lets a team admin opened from the URL edit by the single-team role", () => {
+  it("lets someone with edit access edit a team opened from the URL", () => {
     queryParamsHolder.current = new URLSearchParams("team=team-a");
-    // The single-team response has no member array, only the caller's role.
+    vi.mocked(useScopedCapabilities).mockReturnValue(teamEditGrants("team-a"));
     vi.mocked(useTeam).mockReturnValue({
-      data: makeTeam({ myRole: "admin" }),
+      data: makeTeam(),
     } as unknown as ReturnType<typeof useTeam>);
     vi.mocked(useSearchParams).mockReturnValue(
       queryParamsHolder.current as unknown as ReturnType<
@@ -282,7 +294,7 @@ describe("TeamsList", () => {
       data: false,
     } as ReturnType<typeof useHasPermissions>);
     vi.mocked(useTeams).mockReturnValue({
-      data: [makeTeam({ myRole: "member" })],
+      data: [makeTeam()],
       isLoading: false,
     } as unknown as ReturnType<typeof useTeams>);
 
@@ -295,7 +307,7 @@ describe("TeamsList", () => {
     // The default useHasPermissions mock grants everything except team:update,
     // so this member holds identityProvider:read but cannot manage the team.
     vi.mocked(useTeams).mockReturnValue({
-      data: [makeTeam({ myRole: "member" })],
+      data: [makeTeam()],
       isLoading: false,
     } as unknown as ReturnType<typeof useTeams>);
 
@@ -366,9 +378,7 @@ function makeTeamMember(
     id: "team-member-1",
     teamId: "team-a",
     userId: "user-1",
-    role: "member",
     syncedFromSso: false,
-    roleSyncedFromSso: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     ...overrides,
   };

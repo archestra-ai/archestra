@@ -609,7 +609,7 @@ describe("limit tool execution", () => {
     const lead = await makeUser();
     await makeMember(lead.id, organizationId, { role: "member" });
     const team = await makeTeam(organizationId, lead.id);
-    await makeTeamMember(team.id, lead.id, { role: "admin" });
+    await makeTeamMember(team.id, lead.id, { manages: true });
     const leadContext = { ...mockContext, userId: lead.id };
 
     const read = await executeArchestraTool(
@@ -629,7 +629,9 @@ describe("limit tool execution", () => {
     );
 
     expect(read.isError).toBe(true);
-    expect(JSON.stringify(read.content)).toContain("signed-in team admin");
+    expect(JSON.stringify(read.content)).toContain(
+      "signed-in person who manages the team",
+    );
     expect(create.isError).toBe(true);
     expect(await LimitModel.findAll("team", team.id)).toHaveLength(0);
   });

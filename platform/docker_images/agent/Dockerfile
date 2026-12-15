@@ -22,7 +22,7 @@ RUN apt-get update -qq \
 # Rebuild the existing CLI release with the fixed module until upstream ships it.
 # Docker's hardened Go image has no curl or gzip: BuildKit fetches and checks the
 # source, and apt adds gzip to unpack it.
-FROM dhi.io/golang:1.27.4-debian13-dev@sha256:9a8a57d2e4e8b8539d502f819a8fd9d2827b2fe9da344b0d9a10ecff708165cf AS gh-build
+FROM dhi.io/golang:1.27.5-debian13-dev@sha256:7f1c304b58c41aa3264ac7c0ddb4fea0f656b732e2ae9a3857d4bc68b1aa0e8a AS gh-build
 WORKDIR /src
 ADD --checksum=sha256:0eda9a553f1e191d7d63214dd1373f184a8f922b221387af510e63252c1d5419 \
     https://codeload.github.com/cli/cli/tar.gz/4f2cfe92e3499f8581bf39db77e0a1431fa7b55c \
@@ -42,12 +42,12 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.23.0-debian13-dev@sha256:a89b0c42962dcb7359bfd76dfeb3bbcd101b1652661ba20b602fe538925b746e AS agent-base
+FROM dhi.io/node:24.23.0-debian13-dev@sha256:206a1d099d454a80417f7ae93478d16fbad777b756cf414e835b5b5a1ba70c9e AS agent-base
 ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
 # distribution's current index instead of a cached layer's old versions.
-ARG OS_PACKAGES_REFRESHED=2026-12-06
+ARG OS_PACKAGES_REFRESHED=2026-12-15
 # DHI's apt mirror can serve a stale archive after its signed index changes.
 # Request fresh packages while retaining apt's index and archive verification.
 RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-no-cache \
@@ -252,12 +252,12 @@ RUN --network=none \
 
 FROM agent-base AS agent-claude-code
 USER root
-RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.332 \
+RUN pnpm --config.ignore-scripts=false add --global @anthropic-ai/claude-code@2.1.339 \
  && CLAUDE_PACKAGE_DIR=$(pnpm list --global --json @anthropic-ai/claude-code | jq -r '.[0].dependencies["@anthropic-ai/claude-code"].path') \
  && node "$CLAUDE_PACKAGE_DIR/install.cjs" \
  && claude --version \
  && mkdir -p /home/node/.claude \
- && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.332","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
+ && printf '%s\n' '{"hasCompletedOnboarding":true,"lastOnboardingVersion":"2.1.339","theme":"dark","shiftEnterKeyBindingInstalled":true,"projects":{"/home/node/workspace":{"allowedTools":[],"hasTrustDialogAccepted":true}}}' > /home/node/.claude.json \
  && printf '%s\n' '{"skipDangerousModePermissionPrompt":true}' > /home/node/.claude/settings.json \
  && chmod 0600 /home/node/.claude.json /home/node/.claude/settings.json \
  && chown -R 1000:1000 /home/node
@@ -280,7 +280,7 @@ RUN --network=none \
 
 FROM agent-base AS agent-codex
 USER root
-RUN pnpm add --global @openai/codex@0.172.0 \
+RUN pnpm add --global @openai/codex@0.174.0 \
  && codex --version \
  && chown -R 1000:1000 /home/node
 USER 1000:1000
@@ -321,8 +321,8 @@ USER root
 # required MCP startup guard and refreshes runtime bindings on session resume.
 COPY --from=uv-hermes /uv /usr/local/bin/uv-hermes
 RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image-patches \
-    hermes_version=0.23.5 \
- && hermes_commit=a428f5344f777ccafe389c79d5b09384abef1437 \
+    hermes_version=0.23.6 \
+ && hermes_commit=a6d60eda2aa6d0bf59189a79647ca8e35600a141 \
  && git clone --quiet --depth 1 --branch "v${hermes_version}" https://github.com/NousResearch/hermes-agent /opt/hermes \
  && test "$(git -C /opt/hermes rev-parse HEAD)" = "${hermes_commit}" \
  && case "${TARGETARCH}" in amd64) python_target=linux-x64 ;; arm64) python_target=linux-arm64 ;; *) exit 1 ;; esac \
@@ -345,10 +345,10 @@ RUN --mount=type=bind,source=docker_images/agent/patches,target=/tmp/agent-image
  # pinned here to a newer 26.x patch release than the lock's 26.12.1, the same
  # way as Python above. Digests from its SHASUMS256.txt.
  && case "${TARGETARCH}" in \
-      amd64) set -- x64 5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864 ;; \
-      arm64) set -- arm64 89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd ;; \
+      amd64) set -- x64 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6 ;; \
+      arm64) set -- arm64 9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af ;; \
     esac \
- && set -- "https://nodejs.org/dist/v26.13.1/node-v26.13.1-linux-$1.tar.xz" "$2" \
+ && set -- "https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-$1.tar.xz" "$2" \
  && curl -fsSL "$1" -o /tmp/hermes-node.tar.xz \
  && echo "$2  /tmp/hermes-node.tar.xz" | sha256sum -c - \
  && mkdir -p /opt/hermes-node \
@@ -446,14 +446,14 @@ ARG TARGETARCH
 ENV GROK_DISABLE_AUTOUPDATER=1
 USER root
 RUN case "$TARGETARCH" in \
-      amd64) grok_arch=x64; checksum=819fba30ac93c0fcfdbf2028ee584d5e802db609445925731f9395e6a59b8fa3 ;; \
-      arm64) grok_arch=arm64; checksum=a5366925a625d7bb03d4bee5822ab3023c05585dcbca17db4469a3a9d36baa50 ;; \
+      amd64) grok_arch=x64; checksum=731f83e5e21dc619f33e2d40272ba2b82b62e13a282f2ee6ee8119042471161f ;; \
+      arm64) grok_arch=arm64; checksum=a8d52a1adc072998e59a8f600b2cab07deada910b66ecd39f4a02a9e524cdea6 ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /tmp/grok /opt/grok/bin \
  && cd /tmp/grok \
- && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.95" \
- && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.95.tgz" \
+ && npm pack --silent "@xai-official/grok-linux-${grok_arch}@1.0.107" \
+ && tar -xzf "xai-official-grok-linux-${grok_arch}-1.0.107.tgz" \
  && echo "$checksum  package/bin/grok.br" | sha256sum -c - \
  && node -e 'const fs = require("fs"), zlib = require("zlib"); fs.writeFileSync("/opt/grok/bin/grok", zlib.brotliDecompressSync(fs.readFileSync("package/bin/grok.br")));' \
  && chmod 0755 /opt/grok/bin/grok \
@@ -481,8 +481,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /tmp/kimi \
  && cd /tmp/kimi \
- && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.8.1)" kimi-code.tgz \
- && echo "bfae2d77b22f669e0a77b2d3343b3f2af4d3ff84044642cda76a99a498580cec9be99c100d08257a8deabd329b020ee79166635b1fd934b86e85ed80f962d9ab  kimi-code.tgz" | sha512sum -c - \
+ && mv "$(npm pack --silent @moonshot-ai/kimi-code@2.9.1)" kimi-code.tgz \
+ && echo "bfe6d474c064797c9e2e81bed7d3959ad4fc77646c7c9abb147fa088f8bf61b8d5fd8cc07f0b4c1382dd76d0a995d38bf490ba05394576a22f6e87a735699f97  kimi-code.tgz" | sha512sum -c - \
  && npm install --global --prefix /opt/kimi --ignore-scripts --no-audit --no-fund ./kimi-code.tgz \
  && ln -s /opt/kimi/bin/kimi /usr/local/bin/kimi \
  && cd / && rm -rf /tmp/kimi /root/.npm \
@@ -506,13 +506,13 @@ FROM agent-base AS agent-copilot
 USER root
 ENV COPILOT_AUTO_UPDATE=false
 RUN case "$TARGETARCH" in \
-      amd64) copilot_arch=x64; copilot_checksum=43a05ea042ba1cca968ca81e0359e956b193e020997840914767b589f6d25cdbb49592be57ebd4785622b31fa12635f31f61ad36bd9dcbd3ac3fc92dabdbc1b0 ;; \
-      arm64) copilot_arch=arm64; copilot_checksum=2ef21f9c54c915573037a8f0c705a1ed9e6bc70601c1f8da98a7beabafc7a3cc50b9b8162c30d25f2ccb5a73759fc9ecb14b35c5f3a66934a7559bebcadb0eb2 ;; \
+      amd64) copilot_arch=x64; copilot_checksum=4e8986fb1155e983b9bee6dab902779b7e10640896d7f10124efb386a27c95e30a9c10b0a95b269f750607f6a757505c553d88bf8da71b17c30c81ffdc065b09 ;; \
+      arm64) copilot_arch=arm64; copilot_checksum=2c9d80dc92ad50a80c8db44109df829854e498e27a05245a5732a4127d294802d800a5796a6879d76440b759a8a03c00294454d1e3b09f2b6b0829216bdeda9f ;; \
       *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac \
  && mkdir -p /opt/copilot \
  && cd /tmp \
- && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.117)" copilot.tgz \
+ && mv "$(npm pack --silent @github/copilot-linux-${copilot_arch}@1.0.122)" copilot.tgz \
  && echo "$copilot_checksum  copilot.tgz" | sha512sum -c - \
  && tar -xzf copilot.tgz --strip-components=1 -C /opt/copilot \
  && test -s /opt/copilot/LICENSE.md \

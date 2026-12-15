@@ -21,7 +21,6 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useProviderBaseUrls } from "@/lib/config/config.query";
-import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   useAppearanceSettings,
   useOrganization,
@@ -41,9 +40,6 @@ Element.prototype.releasePointerCapture = vi.fn();
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/organization.query");
 vi.mock("@/lib/config/config.query");
-// The Endpoint card reads the address for a key to show; the create-key
-// dialog opens the LLM Proxy page unless handed `onCreated`.
-vi.mock("@/lib/navigation");
 
 const server = setupServer(
   http.get(`${API_ORIGIN}/api/llm-proxy`, () =>
@@ -86,12 +82,6 @@ function renderSteps(
 describe("LlmConnectSteps", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useRouter).mockReturnValue({
-      push: vi.fn(),
-      replace: vi.fn(),
-    } as unknown as ReturnType<typeof useRouter>);
-    vi.mocked(usePathname).mockReturnValue("/llm/proxy");
-    vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams());
     vi.mocked(useAppearanceSettings).mockReturnValue({
       data: undefined,
       isLoading: false,
@@ -301,10 +291,10 @@ describe("LlmConnectSteps", () => {
       }),
     );
     expect(
-      await screen.findByRole("option", { name: /^Jev\s*TypeSafe/ }),
+      await screen.findByRole("option", { name: /Jev\s*· TypeSafe/ }),
     ).toBeVisible();
     await user.click(
-      screen.getByRole("option", { name: /^Jev\s*Via OpenRouter/ }),
+      screen.getByRole("option", { name: /Jev\s*· Via OpenRouter/ }),
     );
     expect(providers).toHaveTextContent("Via OpenRouter");
     expect(providers).not.toHaveTextContent("TypeSafe");
@@ -438,8 +428,13 @@ describe("LlmConnectSteps", () => {
         name: "New virtual key for Unified Model API",
       });
       await user.click(
-        within(dialog).getByRole("radio", {
-          name: /Current and future providers/,
+        within(dialog).getByRole("combobox", {
+          name: "Add a provider, model pool or auto router",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("option", {
+          name: /All organization providers/,
         }),
       );
       await user.click(

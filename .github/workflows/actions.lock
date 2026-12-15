@@ -61,6 +61,8 @@ workflows:
     '.github/workflows/clear-github-actions-cache.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/github-script@v9.0.0'
+    '.github/workflows/close-catalog-request.yml':
+        - 'actions/checkout@v7.0.1'
     '.github/workflows/close-external-prs.yml':
         - 'actions/github-script@v9.0.0'
     '.github/workflows/database-migration-checks.yml':

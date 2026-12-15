@@ -86,6 +86,25 @@ export const TOOL_ROUTE_TWINS: Partial<
   list_llm_interactions: [RouteId.GetLlmProxyLogSummaries],
   get_llm_interaction: [RouteId.GetLlmProxyLog],
   list_llm_sessions: [RouteId.GetLlmProxyLogSessions],
+  get_team_statistics: [RouteId.GetTeamStatistics],
+  get_llm_usage: [RouteId.GetLlmUsage],
+  get_cost_statistics: [RouteId.GetCostStatistics],
+  get_overview_statistics: [RouteId.GetOverviewStatistics],
+  get_cost_savings_statistics: [RouteId.GetCostSavingsStatistics],
+  get_agent_statistics: [RouteId.GetAgentStatistics],
+  get_model_statistics: [RouteId.GetModelStatistics],
+  get_user_statistics: [RouteId.GetUserStatistics],
+  get_llm_proxy_statistics: [RouteId.GetProxyCostStatistics],
+  get_model_usage: [RouteId.GetModelUsage],
+  get_my_statistics: [RouteId.GetMyStatistics],
+  get_my_usage_breakdown: [RouteId.GetMyUsageBreakdown],
+  get_my_model_usage: [RouteId.GetMyModelUsage],
+  get_agent_usage: [RouteId.GetAgentUsage],
+  get_mcp_tool_call_usage: [RouteId.GetMcpToolCallUsage],
+  get_app_statistics: [RouteId.GetAppStatistics],
+  get_app_usage: [RouteId.GetAppUsage],
+  get_skill_statistics: [RouteId.GetSkillStatistics],
+  get_skill_usage: [RouteId.GetSkillUsage],
   get_llm_session_logs: [RouteId.GetLlmProxyLogs],
   list_plugins: [RouteId.GetPlugins],
   get_plugin: [RouteId.GetPlugin],
@@ -105,7 +124,6 @@ export const TOOL_ROUTE_TWINS: Partial<
   delete_team: [RouteId.DeleteTeam],
   list_team_members: [RouteId.GetTeamMembers],
   add_team_member: [RouteId.AddTeamMember],
-  update_team_member_role: [RouteId.UpdateTeamMember],
   remove_team_member: [RouteId.RemoveTeamMember],
   list_team_external_groups: [RouteId.GetTeamExternalGroups],
   add_team_external_group: [RouteId.AddTeamExternalGroup],
@@ -271,6 +289,10 @@ export const TOOL_ONLY: Partial<Record<ArchestraToolShortName, string>> = {
   transfer_credential: "Moves a credential between a run and the store.",
   post_agent_run_message: "Posts into the run's chat thread; no route does.",
   post_agent_run_file: "Posts into the run's chat thread; no route does.",
+  post_channel_message:
+    "Posts in the agent's own messaging channels; no route does.",
+  read_channel_messages:
+    "Reads the agent's own messaging channels; no route does.",
   refine_app:
     "Rewrites an app from a spec the model drafts; no route takes one.",
   render_app: "Shows the app inside the chat turn.",
@@ -298,6 +320,8 @@ export const UNAUDITED_MUTATING_TOOLS: Partial<
   Record<ArchestraToolShortName, string>
 > = {
   run_openappa_policy_tests: "Runs the policy's tests; it changes nothing.",
+  post_channel_message:
+    "Sends a channel message and changes no deployment setting; the tool-call log records it.",
   run_tool: "Dispatches to another tool, which writes its own row.",
   run_command: "Sandbox activity is not in the audit log on either surface.",
   upload_file: "Sandbox activity is not in the audit log on either surface.",

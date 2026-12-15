@@ -8,6 +8,7 @@ import {
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { userHasPermission } from "@/auth";
 import config from "@/config";
 import logger from "@/logging";
 import {
@@ -19,6 +20,7 @@ import {
   SkillMarketplaceRepoModel,
   SkillModel,
   SkillShareLinkModel,
+  UserModel,
 } from "@/models";
 import { pluginDeliveryBudgetError } from "@/plugins/delivery-budget";
 import { marketplaceMaterializer } from "@/skills/marketplace";
@@ -289,11 +291,29 @@ async function buildShareLinkServeContext(
   const validated = await SkillShareLinkModel.validate({ rawToken: token });
   if (!validated) return null;
 
+  const setup = await ConnectionSetupModel.findBySkillShareLinkId(
+    validated.link.id,
+  );
+  const skillIds = validated.skills.map((s) => s.id);
+  if (setup && skillIds.length > 0) {
+    const { userId, organizationId } = setup;
+    if (
+      setup.revokedAt ||
+      organizationId !== validated.link.organizationId ||
+      userId !== validated.link.createdByUserId ||
+      (await UserModel.getSoftDeleted(userId)) ||
+      !(await userHasPermission(userId, organizationId, "skill", "read")) ||
+      !(await SkillModel.canReadAll({ userId, organizationId, skillIds }))
+    ) {
+      return null;
+    }
+  }
+
   const parsedPluginPlatform = PluginPlatformSchema.safeParse(
     validated.link.pluginPlatform,
   );
   const [skills, plugins, organization] = await Promise.all([
-    loadSkillsForLink(validated.skills.map((s) => s.id)),
+    loadSkillsForLink(skillIds),
     loadPluginsForLink({
       ids: validated.plugins.map((plugin) => plugin.id),
       organizationId: validated.link.organizationId,
@@ -304,9 +324,6 @@ async function buildShareLinkServeContext(
     }),
     OrganizationModel.getById(validated.link.organizationId),
   ]);
-  const setup = await ConnectionSetupModel.findBySkillShareLinkId(
-    validated.link.id,
-  );
   const connectionSetup =
     setup?.clientId === "chatgpt" &&
     setup.organizationId === validated.link.organizationId &&

@@ -2,6 +2,10 @@ import { trace } from "@opentelemetry/api";
 import { z } from "zod";
 import logger from "@/logging";
 import { ApiError } from "@/types/api";
+import {
+  archestraAnnotatorFailureNotice,
+  isArchestraAnnotator,
+} from "./annotator-status";
 import { isPolicyMoved } from "./policy-moved";
 
 /**
@@ -37,6 +41,8 @@ export function openappaFailure(error: unknown): ApiError {
     ? `${failure.detail} (${trailer.join(", ")})`
     : failure.detail;
   const apiError = new OpenappaFailure(failure.statusCode, message);
+  apiError.failureClass =
+    failure.code ?? runtimeFailureCode(error) ?? "storage";
   apiError.shouldRetry = failure.statusCode === 503;
   if (failure.statusCode === 503) {
     apiError.retryAfterSeconds =
@@ -94,6 +100,7 @@ export type CallStage = "proposed" | "executed";
 export function unansweredAnnotationNotice(
   error: unknown,
   stage: CallStage = "proposed",
+  archestraAnnotators?: ReadonlySet<string>,
 ): { notice: string; retry: "later" | "after_repair" } | null {
   const message =
     error instanceof ApiError && error.cause instanceof Error
@@ -112,14 +119,16 @@ export function unansweredAnnotationNotice(
       : "The call already ran, so its result is withheld.";
   const noRerun = "Do not make the call again: it would run again.";
   if (
-    refusal.annotator === "archestra.llm-annotator" &&
     refusal.reason === "non_success" &&
-    refusal.status === "409"
-  )
-    return {
-      notice: `[appa] Not checked: Guardrails' annotator has no usable model configuration. ${ran} An administrator must configure an Annotator model and provider credential in Settings > Guardrails, or an organization default model and credential. Signing in to the coding client does not configure this separate model. ${stage === "proposed" ? "Retry this call after the configuration is fixed." : noRerun}`,
-      retry: "after_repair",
-    };
+    refusal.status !== undefined &&
+    isArchestraAnnotator(refusal.annotator, archestraAnnotators)
+  ) {
+    const status = Number(refusal.status);
+    if (Number.isInteger(status)) {
+      const dedicated = archestraAnnotatorFailureNotice({ status, stage });
+      if (dedicated) return dedicated;
+    }
+  }
   const head = `[appa] Not checked: OpenAPPA could not rule on this call because its annotator ${name} ${NO_ANSWER_REASON[refusal.reason] ?? "gave no answer"}. ${ran}`;
   if (stage === "executed")
     return {
@@ -175,7 +184,14 @@ export class OpenappaCredentialError extends Error {
 // ===
 
 /** What {@link openappaFailure} returns: an OpenAPPA failure already classified. */
-class OpenappaFailure extends ApiError {}
+class OpenappaFailure extends ApiError {
+  // Error tracking matches this name and groups 503s by `failureClass`: the
+  // message names the request's trace, so grouping by it opens an issue for
+  // every affected conversation.
+  override name = "OpenappaFailure";
+  /** The failure's code, or the runtime's class when it names none. */
+  failureClass = "storage";
+}
 
 const RETRY_AFTER = 5;
 // Spread contenders across each window, including at the cap. The SDKs

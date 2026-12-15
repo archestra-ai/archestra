@@ -5,13 +5,15 @@ import { Info, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import type { ProfileLabel, ProfileLabelsRef } from "@/components/agent-labels";
-import { CreatedByCell } from "@/components/created-by-cell";
+import { CreatedByHeader } from "@/components/credential-billing/created-by-header";
 import {
+  deserializeAzureIdentity,
   deserializeExtraHeaders,
   LLM_PROVIDER_API_KEY_PLACEHOLDER,
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
+  serializeAzureIdentity,
   serializeExtraHeaders,
 } from "@/components/llm-provider-api-key-form";
 import { ResourceAccessSection } from "@/components/resource-access-section";
@@ -89,6 +91,7 @@ export function EditApiKeyDialog({
         baseUrl: apiKey.baseUrl ?? null,
         inferenceBaseUrl: apiKey.inferenceBaseUrl ?? null,
         extraHeaders: deserializeExtraHeaders(apiKey.extraHeaders),
+        azureIdentity: deserializeAzureIdentity(apiKey.azureIdentity),
         shared: apiKey.userId === null,
 
         isPrimary: apiKey.isPrimary ?? false,
@@ -148,6 +151,14 @@ export function EditApiKeyDialog({
           baseUrl: values.baseUrl || null,
           inferenceBaseUrl: values.inferenceBaseUrl || null,
           extraHeaders: serializeExtraHeaders(values.extraHeaders),
+          // Sent for Azure only, so other providers' updates stay unchanged.
+          azureIdentity:
+            values.provider === "azure"
+              ? serializeAzureIdentity({
+                  ...values,
+                  apiKey: apiKey.secretId || apiKeyChanged ? "set" : null,
+                })
+              : undefined,
           // The update route no longer accepts the retired `scope`/`teamId`
           // fields; sharing is edited in the key's permissions section.
           isPrimary: values.isPrimary,
@@ -177,6 +188,15 @@ export function EditApiKeyDialog({
     apiKey?.isSystem === true ||
     isEditApiKeyFormValid(editFormValues, apiKey ?? undefined);
 
+  const accessSection = apiKey && (
+    <ResourceAccessSection
+      resource="llmProviderApiKey"
+      id={apiKey.id}
+      registerSave={registerPermissionsSave}
+      onDirtyChange={setPermissionsDirty}
+    />
+  );
+
   return (
     <StandardFormDialog
       open={!!apiKey && !apiKey.isGithubAppKey}
@@ -192,6 +212,14 @@ export function EditApiKeyDialog({
             : "Update the name, the API key value, or who can reach it"
       }
       onSubmit={handleEdit}
+      headerExtra={
+        apiKey?.createdBy ? (
+          <CreatedByHeader
+            createdBy={apiKey.createdBy}
+            createdAt={apiKey.createdAt}
+          />
+        ) : undefined
+      }
       footer={
         <>
           <DialogCancelButton>Cancel</DialogCancelButton>
@@ -216,28 +244,22 @@ export function EditApiKeyDialog({
     >
       {apiKey && !apiKey.isGithubAppKey && (
         <div className="space-y-4">
-          {apiKey.createdBy && (
-            <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-              <span className="shrink-0">Created by</span>
-              <CreatedByCell
-                createdBy={apiKey.createdBy}
-                className="max-w-48"
-              />
-            </span>
-          )}
           {apiKey.isSystem ? (
-            <InlineNotice variant="neutral">
-              <Info />
-              <InlineNoticeBody>
-                <span className="font-medium">
-                  Configured through environment variables
-                </span>
-                <InlineNoticeText>
-                  Change this key's credentials in the deployment's environment.
-                  Here you choose who can reach it.
-                </InlineNoticeText>
-              </InlineNoticeBody>
-            </InlineNotice>
+            <>
+              <InlineNotice variant="neutral">
+                <Info />
+                <InlineNoticeBody>
+                  <span className="font-medium">
+                    Configured through environment variables
+                  </span>
+                  <InlineNoticeText>
+                    Change this key's credentials in the deployment's
+                    environment. Here you choose who can reach it.
+                  </InlineNoticeText>
+                </InlineNoticeBody>
+              </InlineNotice>
+              {accessSection}
+            </>
           ) : (
             <LlmProviderApiKeyForm
               mode="full"
@@ -248,6 +270,8 @@ export function EditApiKeyDialog({
               isPending={updateMutation.isPending}
               progressive
               hidePermissions
+              // Above Advanced, so the disclosure closes the dialog's content.
+              beforeAdvanced={accessSection}
               labels={editLabels}
               onLabelsChange={setEditLabels}
               labelsRef={editLabelsRef}
@@ -260,12 +284,6 @@ export function EditApiKeyDialog({
                 : {})}
             />
           )}
-          <ResourceAccessSection
-            resource="llmProviderApiKey"
-            id={apiKey.id}
-            registerSave={registerPermissionsSave}
-            onDirtyChange={setPermissionsDirty}
-          />
         </div>
       )}
     </StandardFormDialog>

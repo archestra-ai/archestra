@@ -1,7 +1,7 @@
 //! `archestra uninstall`: removes Archestra from this computer.
 //!
-//! 1. Stops the MCP bridge and removes it from the start at login. If that
-//!    fails, nothing is removed.
+//! 1. Stops `archestra` in the background, with the MCP bridge, and removes
+//!    it from the start at login. If that fails, nothing is removed.
 //! 2. Asks Archestra to remove the device of this computer, so that the
 //!    Device tab does not show it any more. If Archestra does not answer,
 //!    the uninstall goes on and says how to remove the device by hand.
@@ -55,6 +55,13 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     // wrote into the files of the coding agents, and the connection.
     if let Err(error) = crate::rooms::remove_from_device(&home) {
         eprintln!("archestra: the files of the rooms were left as they are: {error}");
+    }
+    // What the updates keep: the address of Archestra and the last try.
+    for path in [
+        layout::archestra_url_path(&home),
+        crate::update::tried_path(&home),
+    ] {
+        let _ = std::fs::remove_file(path);
     }
     let program = remove_program(&home).map_err(|source| UninstallError::Program {
         path: layout::program_path(&home),

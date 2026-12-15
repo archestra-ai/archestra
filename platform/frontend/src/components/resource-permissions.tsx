@@ -212,7 +212,8 @@ export function ResourcePermissions({
  * its own grants alone would contradict both.
  */
 export function showsAudience(resource: ScopedResource): boolean {
-  return resource !== "credential";
+  // A team's grants say who manages the team. Who it reaches is its members.
+  return resource !== "credential" && resource !== "team";
 }
 
 /** Shared by resource lists and the explanation of inherited access. */
@@ -1252,6 +1253,7 @@ export const resourcePluralNames: Record<ScopedResource, string> = {
   auditLog: "audit logs",
   serviceAccount: "service accounts",
   credential: "credentials",
+  team: "teams",
 };
 
 const ResourcePermissionsDialogContext = createContext<{

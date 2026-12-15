@@ -172,6 +172,53 @@ export const AUDIT_DECISIONS = {
     reason:
       "files attached to room messages; high-volume content, read only by the people in the room",
   },
+  dreamerRecordsTable: {
+    audited: false,
+    reason:
+      "internal dreamer, off unless the deployment turns it on; session reviews each person's CLI sends, not configuration",
+  },
+  dreamerRunsTable: {
+    audited: false,
+    reason: "dreamer job runs; execution state, not configuration",
+  },
+  dreamerInsightsTable: {
+    audited: false,
+    reason: "dreamer job output; written by its runs, not by people",
+  },
+  dreamerInsightEntriesTable: {
+    audited: false,
+    reason: "join: dreamer insight × record entry; dreamer is not audited",
+  },
+  dreamerLessonsTable: {
+    audited: false,
+    reason: "dreamer job output; written by its runs, not by people",
+  },
+  dreamerLessonInsightsTable: {
+    audited: false,
+    reason: "join: dreamer lesson × insight; dreamer is not audited",
+  },
+  dreamerLessonEntriesTable: {
+    audited: false,
+    reason: "join: dreamer lesson × record entry; dreamer is not audited",
+  },
+  dreamerProposalsTable: {
+    audited: false,
+    reason: "dreamer job output; written by its runs, not by people",
+  },
+  dreamerProposalLessonsTable: {
+    audited: false,
+    reason: "join: dreamer proposal × lesson; dreamer is not audited",
+  },
+  dreamerLabelsTable: {
+    audited: false,
+    reason:
+      "Good/Bad ratings of dreamer output, used to judge the job; not configuration",
+  },
+  dreamerSetupsTable: {
+    audited: false,
+    reason:
+      "internal dreamer, off unless the deployment turns it on; each person's rule files and skills as their CLI sends them, input to the job, not configuration",
+  },
   runtimeCredentialDefinitionsTable: {
     audited: true,
     model: RuntimeCredentialDefinitionModel,
@@ -505,6 +552,11 @@ export const AUDIT_DECISIONS = {
   agentSkillsTable: {
     audited: false,
     reason: "join: agent × skill assignment; parent (agent) audited",
+  },
+  agentMcpSkillsTable: {
+    audited: false,
+    reason:
+      "join: agent × upstream MCP skill publication; parent (agent) audited",
   },
   agentIdentityBindingsTable: {
     audited: false,

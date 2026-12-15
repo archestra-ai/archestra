@@ -5,6 +5,7 @@ import {
   type SupportedProvider,
 } from "@archestra/shared";
 import type { ModelMessage, ToolSet } from "ai";
+import { once } from "lodash-es";
 import { isSkillSandboxAvailableForAgent } from "@/skills/skill-sandbox-availability";
 import type { ChatMessage, ConversationContentKey } from "@/types";
 import { projectCappedToolOutputs } from "@/utils/tool-result-cap";
@@ -160,20 +161,23 @@ export async function buildModelMessages(params: {
     });
   }
 
-  // One availability lookup per LLM call (the system-prompt path pays the same),
-  // so attachment sandbox pointers are only emitted when the agent can run them.
+  // At most one availability lookup per LLM call, resolved only when the
+  // history references a stored attachment, so attachment sandbox pointers are
+  // only emitted when the agent can run them.
   //
   // Forced off for an encrypted chat: its uploads are deliberately never staged
   // into the sandbox (see the staging guard in routes.ts), so a pointer telling
   // the model to `ls` for them would name a directory they are not in. This
   // governs attachment pointers only — it is not a sandbox feature switch.
-  const sandboxAvailable = conversationKey
-    ? false
-    : await isSkillSandboxAvailableForAgent({
-        userId: compaction.userId,
-        organizationId: compaction.organizationId,
-        agentId: compaction.agentId ?? undefined,
-      });
+  const resolveSandboxAvailable = conversationKey
+    ? async () => false
+    : once(() =>
+        isSkillSandboxAvailableForAgent({
+          userId: compaction.userId,
+          organizationId: compaction.organizationId,
+          agentId: compaction.agentId ?? undefined,
+        }),
+      );
 
   const { modelMessages, preparedMessages } =
     await buildModelMessagesForProvider({
@@ -182,7 +186,7 @@ export async function buildModelMessages(params: {
       conversationId,
       ingestibleMimeTypes: getModelReadableMimeTypes(inputModalities, provider),
       anthropicNativeEndpoint,
-      sandboxAvailable,
+      resolveSandboxAvailable,
       conversationKey,
     });
 

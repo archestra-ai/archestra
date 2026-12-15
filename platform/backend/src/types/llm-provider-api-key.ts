@@ -31,6 +31,21 @@ export type LlmProviderCredentialKind = z.infer<
   typeof LlmProviderCredentialKindSchema
 >;
 
+/**
+ * The Microsoft Entra identity a keyless Azure AI Foundry connection signs in
+ * as, when it is not the pod's default one. Each value falls back to the
+ * pod's own when left out.
+ */
+export const AzureIdentitySchema = z.object({
+  /** Directory (tenant) ID of the Foundry resource's tenant. */
+  tenantId: z.guid().optional(),
+  /** Client ID of the managed identity or app registration to sign in as. */
+  clientId: z.guid().optional(),
+  /** Subscription that deployment discovery is limited to. */
+  subscriptionId: z.guid().optional(),
+});
+export type AzureIdentity = z.infer<typeof AzureIdentitySchema>;
+
 export const SelectLlmProviderApiKeySchema = createSelectSchema(
   schema.llmProviderApiKeysTable,
 )
@@ -46,6 +61,7 @@ export const SelectLlmProviderApiKeySchema = createSelectSchema(
     baseUrl: z.string().nullable(),
     inferenceBaseUrl: z.string().nullable(),
     extraHeaders: z.record(z.string(), z.string()).nullable(),
+    azureIdentity: AzureIdentitySchema.nullable(),
     requiresReauthentication: z.boolean().optional(),
   });
 
@@ -65,6 +81,7 @@ export const InsertLlmProviderApiKeySchema = createInsertSchema(
     scope: ResourceVisibilityScopeSchema,
     inferenceBaseUrl: z.string().nullable().optional(),
     extraHeaders: z.record(z.string(), z.string()).nullable().optional(),
+    azureIdentity: AzureIdentitySchema.nullable().optional(),
   });
 
 export const UpdateLlmProviderApiKeySchema = createUpdateSchema(
@@ -85,6 +102,7 @@ export const UpdateLlmProviderApiKeySchema = createUpdateSchema(
     isPrimary: z.boolean().optional(),
     inferenceBaseUrl: z.string().nullable().optional(),
     extraHeaders: z.record(z.string(), z.string()).nullable().optional(),
+    azureIdentity: AzureIdentitySchema.nullable().optional(),
   });
 
 export type LlmProviderApiKey = z.infer<typeof SelectLlmProviderApiKeySchema>;
@@ -98,6 +116,7 @@ export type LlmProviderApiKeyForModelSync = Pick<
   | "secretId"
   | "baseUrl"
   | "extraHeaders"
+  | "azureIdentity"
   | "isSystem"
 >;
 export type InsertLlmProviderApiKey = z.infer<

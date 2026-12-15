@@ -96,4 +96,27 @@ describe("Azure capability configuration identity", () => {
       "auth secret is required",
     );
   });
+
+  test("keeps the fingerprint of a connection that names no identity", () => {
+    const digest = azureCapabilityConfigurationHash(configuration);
+    expect(
+      azureCapabilityConfigurationHash({
+        ...configuration,
+        azureIdentity: null,
+      }),
+    ).toBe(digest);
+    expect(
+      azureCapabilityConfigurationHash({ ...configuration, azureIdentity: {} }),
+    ).toBe(digest);
+  });
+
+  test.each([
+    { tenantId: "11111111-1111-1111-1111-111111111111" },
+    { clientId: "22222222-2222-2222-2222-222222222222" },
+    { subscriptionId: "33333333-3333-3333-3333-333333333333" },
+  ])("changes when the connection names %o", (azureIdentity) => {
+    expect(
+      azureCapabilityConfigurationHash({ ...configuration, azureIdentity }),
+    ).not.toBe(azureCapabilityConfigurationHash(configuration));
+  });
 });

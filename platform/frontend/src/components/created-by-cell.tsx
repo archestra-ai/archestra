@@ -74,8 +74,9 @@ export function CreatedByCell({
       </span>
       {isServiceAccount && showServiceAccountBadge && (
         <Badge
+          size="xs"
           variant="outline"
-          className="h-4 shrink-0 rounded px-1 py-0 text-[10px] font-normal leading-none text-muted-foreground"
+          className="h-4 shrink-0 rounded px-1 font-normal leading-none text-muted-foreground"
         >
           Service account
         </Badge>

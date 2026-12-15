@@ -36,4 +36,5 @@ const listPermissionsPaths: Partial<Record<Resource | ScopedResource, string>> =
     project: "/projects",
     serviceAccount: "/settings/service-accounts",
     skill: "/skills",
+    team: "/settings/teams",
   };

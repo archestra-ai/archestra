@@ -72,7 +72,11 @@ export async function assertScopedLifecycleAuthorization(params: {
     | "restore"
     | "re-authenticate"
     | "reinstall"
-    | "reload tools for";
+    | "reload tools for"
+    // Publishing an installation's skills through a gateway serves them, read
+    // with the installation's own credential, to every holder of that
+    // gateway's token — the same reach as managing the connection itself.
+    | "publish skills of";
   authorization?: { isAdmin: boolean; canUpdate: boolean; teamIds: string[] };
 }): Promise<void> {
   const { mcpServer, userId, organizationId, action } = params;

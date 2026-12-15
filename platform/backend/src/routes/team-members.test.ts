@@ -2,7 +2,7 @@ import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import { AgentToolModel, TeamModel } from "@/models";
+import { AgentToolModel, MemberModel, TeamModel } from "@/models";
 import AgentTeamModel from "@/models/agent-team";
 import AuditLogModel from "@/models/audit-log";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -33,6 +33,12 @@ describe("team routes", () => {
   let app: FastifyInstanceWithZod;
   let adminUser: User;
   let organizationId: string;
+
+  // Team grants resolve the stored organization role even when the route's
+  // permission check is mocked. An admin has access to every team.
+  async function setCallerMemberRole() {
+    await MemberModel.updateRole(adminUser.id, organizationId, "member");
+  }
 
   beforeEach(async ({ makeAdmin, makeMember, makeOrganization }) => {
     vi.clearAllMocks();
@@ -259,7 +265,7 @@ describe("team routes", () => {
       const child = await makeTeam(organizationId, adminUser.id, {
         parentId: parent.id,
       });
-      await makeTeamMember(child.id, childAdmin.id, { role: "admin" });
+      await makeTeamMember(child.id, childAdmin.id, { manages: true });
 
       const childAdminApp = createFastifyInstance();
       childAdminApp.addHook("onRequest", async (request) => {
@@ -282,7 +288,7 @@ describe("team routes", () => {
       const addResponse = await childAdminApp.inject({
         method: "POST",
         url: `/api/teams/${parent.id}/members`,
-        payload: { userId: newMember.id, role: "member" },
+        payload: { userId: newMember.id },
       });
 
       expect(readResponse.statusCode).toBe(404);
@@ -416,6 +422,7 @@ describe("team routes", () => {
       makeTeam,
       makeTeamMember,
     }) => {
+      await setCallerMemberRole();
       const parent = await makeTeam(organizationId, adminUser.id);
       await makeTeamMember(parent.id, adminUser.id);
       vi.mocked(hasPermission).mockResolvedValue({
@@ -435,12 +442,13 @@ describe("team routes", () => {
       );
     });
 
-    test("lets a direct parent-team admin create a child without org-wide team management", async ({
+    test("lets a parent team editor create a child without org-wide team management", async ({
       makeTeam,
       makeTeamMember,
     }) => {
+      await setCallerMemberRole();
       const parent = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(parent.id, adminUser.id, { role: "admin" });
+      await makeTeamMember(parent.id, adminUser.id, { manages: true });
       vi.mocked(hasPermission).mockResolvedValue({
         success: false,
         error: null,
@@ -651,7 +659,7 @@ describe("team routes", () => {
       const team = await makeTeam(organizationId, adminUser.id, {
         name: "Editable",
       });
-      await makeTeamMember(team.id, memberUser.id, { role: "admin" });
+      await makeTeamMember(team.id, memberUser.id, { manages: true });
 
       const memberApp = createFastifyInstance();
       memberApp.addHook("onRequest", async (request) => {
@@ -699,7 +707,7 @@ describe("team routes", () => {
       const team = await makeTeam(organizationId, adminUser.id, {
         name: "Locked",
       });
-      await makeTeamMember(team.id, memberUser.id, { role: "member" });
+      await makeTeamMember(team.id, memberUser.id);
 
       const memberApp = createFastifyInstance();
       memberApp.addHook("onRequest", async (request) => {
@@ -746,7 +754,7 @@ describe("team routes", () => {
         const response = await app.inject({
           method: "POST",
           url: `/api/teams/${team.id}/members`,
-          payload: { userId, role: "member" },
+          payload: { userId },
         });
 
         expect(response.statusCode).toBe(404);
@@ -773,7 +781,7 @@ describe("team routes", () => {
       const response = await app.inject({
         method: "POST",
         url: `/api/teams/${team.id}/members`,
-        payload: { userId: outsider.id, role: "member" },
+        payload: { userId: outsider.id },
       });
 
       expect(response.statusCode).toBe(404);
@@ -824,7 +832,7 @@ describe("team routes", () => {
       const response = await app.inject({
         method: "POST",
         url: `/api/teams/${team.id}/members`,
-        payload: { userId: newMember.id, role: "member" },
+        payload: { userId: newMember.id },
       });
 
       expect(response.statusCode).toBe(200);
@@ -843,7 +851,7 @@ describe("team routes", () => {
       const response = await app.inject({
         method: "POST",
         url: `/api/teams/${team.id}/members`,
-        payload: { userId: newMember.id, role: "member" },
+        payload: { userId: newMember.id },
       });
       expect(response.statusCode).toBe(200);
       await new Promise((r) => setTimeout(r, 50));
@@ -911,7 +919,7 @@ describe("team routes", () => {
       const response = await app.inject({
         method: "POST",
         url: `/api/teams/${team.id}/members`,
-        payload: { userId: existingMember.id, role: "member" },
+        payload: { userId: existingMember.id },
       });
 
       expect(response.statusCode).toBe(409);
@@ -931,16 +939,16 @@ describe("team routes", () => {
       // membership check, right before its insert.
       const addMember = TeamModel.addMember.bind(TeamModel);
       vi.spyOn(TeamModel, "addMember").mockImplementationOnce(
-        async (teamId, userId, role) => {
-          await addMember(teamId, userId, role);
-          return addMember(teamId, userId, role);
+        async (teamId, userId, options) => {
+          await addMember(teamId, userId, options);
+          return addMember(teamId, userId, options);
         },
       );
 
       const response = await app.inject({
         method: "POST",
         url: `/api/teams/${team.id}/members`,
-        payload: { userId: newMember.id, role: "member" },
+        payload: { userId: newMember.id },
       });
 
       expect(response.statusCode).toBe(409);
@@ -959,7 +967,7 @@ describe("team routes", () => {
       await makeMember(newMember.id, organizationId);
 
       const team = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(team.id, teamAdmin.id, { role: "admin" });
+      await makeTeamMember(team.id, teamAdmin.id, { manages: true });
 
       const teamAdminApp = createFastifyInstance();
       teamAdminApp.addHook("onRequest", async (request) => {
@@ -983,7 +991,7 @@ describe("team routes", () => {
       const response = await teamAdminApp.inject({
         method: "POST",
         url: `/api/teams/${team.id}/members`,
-        payload: { userId: newMember.id, role: "member" },
+        payload: { userId: newMember.id },
       });
 
       expect(response.statusCode).toBe(200);
@@ -1006,7 +1014,7 @@ describe("team routes", () => {
       await makeMember(newMember.id, organizationId);
 
       const team = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(team.id, regularMember.id, { role: "member" });
+      await makeTeamMember(team.id, regularMember.id);
 
       const memberApp = createFastifyInstance();
       memberApp.addHook("onRequest", async (request) => {
@@ -1030,78 +1038,12 @@ describe("team routes", () => {
       const response = await memberApp.inject({
         method: "POST",
         url: `/api/teams/${team.id}/members`,
-        payload: { userId: newMember.id, role: "member" },
+        payload: { userId: newMember.id },
       });
 
       expect(response.statusCode).toBe(403);
 
       await memberApp.close();
-    });
-
-    test("team admin member can update member roles", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const teamAdmin = await makeUser({ email: "role-admin@test.com" });
-      const regularMember = await makeUser({ email: "promote@test.com" });
-      await makeMember(teamAdmin.id, organizationId);
-      await makeMember(regularMember.id, organizationId);
-
-      const team = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(team.id, teamAdmin.id, { role: "admin" });
-      await makeTeamMember(team.id, regularMember.id, { role: "member" });
-
-      const teamAdminApp = createFastifyInstance();
-      teamAdminApp.addHook("onRequest", async (request) => {
-        (
-          request as typeof request & { user: unknown; organizationId: string }
-        ).user = teamAdmin;
-        (
-          request as typeof request & {
-            user: { id: string };
-            organizationId: string;
-          }
-        ).organizationId = organizationId;
-      });
-      const { default: teamRoutes } = await import("./team");
-      await teamAdminApp.register(teamRoutes);
-      vi.mocked(hasPermission).mockResolvedValue({
-        success: false,
-        error: null,
-      });
-
-      const response = await teamAdminApp.inject({
-        method: "PUT",
-        url: `/api/teams/${team.id}/members/${regularMember.id}`,
-        payload: { role: "admin" },
-      });
-
-      expect(response.statusCode).toBe(200);
-      expect(response.json().role).toBe("admin");
-
-      await teamAdminApp.close();
-    });
-
-    test("cannot demote the last team admin", async ({
-      makeTeam,
-      makeUser,
-      makeTeamMember,
-    }) => {
-      const team = await makeTeam(organizationId, adminUser.id);
-      const onlyAdmin = await makeUser({ email: "only-admin@test.com" });
-      await makeTeamMember(team.id, onlyAdmin.id, { role: "admin" });
-
-      const response = await app.inject({
-        method: "PUT",
-        url: `/api/teams/${team.id}/members/${onlyAdmin.id}`,
-        payload: { role: "member" },
-      });
-
-      expect(response.statusCode).toBe(400);
-      expect(response.json().error.message).toContain("last admin");
-      expect(await TeamModel.isUserTeamAdmin(team.id, onlyAdmin.id)).toBe(true);
     });
 
     test("removes a member from a team", async ({
@@ -1241,25 +1183,22 @@ describe("team routes", () => {
       ]);
     });
 
-    test("cannot remove the last team admin", async ({
+    test("removes a member who has edit access to the team", async ({
       makeTeam,
       makeUser,
       makeTeamMember,
     }) => {
       const team = await makeTeam(organizationId, adminUser.id);
-      const onlyAdmin = await makeUser({
-        email: "only-admin-remove@test.com",
-      });
-      await makeTeamMember(team.id, onlyAdmin.id, { role: "admin" });
+      const manager = await makeUser({ email: "manager-remove@test.com" });
+      await makeTeamMember(team.id, manager.id, { manages: true });
 
       const response = await app.inject({
         method: "DELETE",
-        url: `/api/teams/${team.id}/members/${onlyAdmin.id}`,
+        url: `/api/teams/${team.id}/members/${manager.id}`,
       });
 
-      expect(response.statusCode).toBe(400);
-      expect(response.json().error.message).toContain("last admin");
-      expect(await TeamModel.isUserInTeam(team.id, onlyAdmin.id)).toBe(true);
+      expect(response.statusCode, response.body).toBe(200);
+      expect(await TeamModel.isUserInTeam(team.id, manager.id)).toBe(false);
     });
 
     test("returns 404 when listing members of non-existent team", async () => {
@@ -1345,6 +1284,7 @@ describe("team routes", () => {
     test("allows identity-provider readers to list external groups without team access", async ({
       makeTeam,
     }) => {
+      await setCallerMemberRole();
       const team = await makeTeam(organizationId, adminUser.id);
       // The caller is not a team manager and not a team member — they only
       // hold identityProvider:read (group sync is IdP configuration).
@@ -1366,6 +1306,7 @@ describe("team routes", () => {
     test("hides external groups from callers with neither team access nor identity-provider read", async ({
       makeTeam,
     }) => {
+      await setCallerMemberRole();
       const team = await makeTeam(organizationId, adminUser.id);
       vi.mocked(hasPermission).mockResolvedValue({
         success: false,
@@ -1383,6 +1324,7 @@ describe("team routes", () => {
     test("identity-provider read alone does not allow adding a mapping", async ({
       makeTeam,
     }) => {
+      await setCallerMemberRole();
       const team = await makeTeam(organizationId, adminUser.id);
       vi.mocked(hasPermission).mockImplementation(async (permissions) =>
         "identityProvider" in permissions
@@ -1510,7 +1452,7 @@ describe("team routes", () => {
       const teamAdmin = await makeUser({ email: "sync-admin@test.com" });
       await makeMember(teamAdmin.id, organizationId);
       const team = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(team.id, teamAdmin.id, { role: "admin" });
+      await makeTeamMember(team.id, teamAdmin.id, { manages: true });
 
       const teamAdminApp = createFastifyInstance();
       teamAdminApp.addHook("onRequest", async (request) => {
@@ -1554,7 +1496,7 @@ describe("team routes", () => {
       });
       await makeMember(teamAdmin.id, organizationId);
       const team = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(team.id, teamAdmin.id, { role: "admin" });
+      await makeTeamMember(team.id, teamAdmin.id, { manages: true });
 
       const addResponse = await app.inject({
         method: "POST",
@@ -1605,7 +1547,7 @@ describe("team routes", () => {
       });
       await makeMember(legacyRoleUser.id, organizationId);
       const team = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(team.id, legacyRoleUser.id, { role: "member" });
+      await makeTeamMember(team.id, legacyRoleUser.id);
 
       const legacyRoleApp = createFastifyInstance();
       legacyRoleApp.addHook("onRequest", async (request) => {
@@ -1635,7 +1577,7 @@ describe("team routes", () => {
       });
 
       expect(response.statusCode).toBe(403);
-      expect(response.json().error.message).toContain("team admin");
+      expect(response.json().error.message).toContain("edit access");
       // Org-wide team management is read off team:update. team:create is only
       // the right to make a new team, which says nothing about administering
       // teams the caller does not belong to; team:admin is not a real action.
@@ -1755,7 +1697,7 @@ describe("team routes", () => {
       const added = await app.inject({
         method: "POST",
         url: `/api/teams/${teamId}/members`,
-        payload: { userId: teammate.id, role: "member" },
+        payload: { userId: teammate.id },
       });
       expect(added.statusCode).toBe(200);
     });

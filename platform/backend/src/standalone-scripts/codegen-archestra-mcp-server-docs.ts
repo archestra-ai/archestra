@@ -67,9 +67,10 @@ const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   llm: 16,
   limits: 17,
   logs: 18,
-  teams: 19,
-  permissions: 20,
-  plugins: 21,
+  usage: 19,
+  teams: 20,
+  permissions: 21,
+  plugins: 22,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",
@@ -91,6 +92,40 @@ const groupLabel = new Map<ArchestraToolGroupId, string>(
  * with no entry has no requirement beyond its RBAC permission.
  */
 const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
+  get_team_statistics:
+    "Requires a user or service account token. Reading every team requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the teams they administer and their sub-teams.",
+  get_llm_usage:
+    "Requires a user or service account token. Grouped by agent, person or credential, or filtered by credential, a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_cost_statistics:
+    "Requires a user or service account token. Reading the whole organization requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a person reads the requests charged to the teams they manage and their sub-teams.",
+  get_overview_statistics:
+    "Requires a user or service account token. Without [`member:read`](/docs/reference/permissions#member:read), the top agent reflects only the caller's own usage.",
+  get_agent_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_user_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_llm_proxy_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_model_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_my_statistics:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_my_usage_breakdown:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_my_model_usage:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_agent_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_mcp_tool_call_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_app_statistics:
+    "Requires a user or service account token. Also requires [`app:read`](/docs/reference/permissions#app:read). Apps the caller cannot see are left out.",
+  get_app_usage:
+    "Requires a user or service account token. Also requires [`app:read`](/docs/reference/permissions#app:read). Apps the caller cannot see are left out, and a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_skill_statistics:
+    "Requires a user or service account token. Also requires [`skill:read`](/docs/reference/permissions#skill:read). Skills outside the caller's scope are left out.",
+  get_skill_usage:
+    "Requires a user or service account token. Also requires [`skill:read`](/docs/reference/permissions#skill:read). Skills outside the caller's scope are left out, and a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
   get_resource_permissions:
     "Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.",
   update_resource_permissions:
@@ -99,15 +134,17 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
     "Also requires [`skill:read`](/docs/reference/permissions#skill:read). Returns an internal agent's skill activation policy.",
   patch_agent_skill_policy:
     "Also requires [`skill:read`](/docs/reference/permissions#skill:read). Requires the current revision and an update grant on the agent. Only skills the caller can access may be added.",
+  read_channel_messages:
+    "A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.",
+  post_channel_message:
+    "A direct call through the agent's MCP gateway is refused, except from one of its Agent Runtime runs. The channel must be configured for the agent's bot. Direct messages are not supported.",
   // Membership mutations gate on `team:read`, then require the caller to be an
-  // organization-level team manager (holds `team:update`) OR an admin
-  // (team-member role) of the target team.
+  // organization-level team manager (holds `team:update`) OR to hold edit
+  // access to the target team.
   add_team_member:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
-  update_team_member_role:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
+    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or hold **Can edit** on the target team.",
   remove_team_member:
-    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or an **admin** of the target team.",
+    "Beyond `team:read`, the caller must be an organization-level team manager (a role granting `team:update`) or hold **Can edit** on the target team.",
   create_schedule_trigger:
     "Requires an acting user. Omitting `project_id` creates a private project with the task prompt as its instructions. Repeating the same new-project task returns the existing schedule. An existing project must be accessible to the caller.",
   get_schedule_trigger:
@@ -419,6 +456,7 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   Teams: { slug: "organization", title: "Organization" },
   Permissions: { slug: "organization", title: "Organization" },
   Plugins: { slug: "organization", title: "Organization" },
+  Usage: { slug: "usage", title: "Usage" },
 };
 
 function splitToolReference(markdown: string): {
@@ -479,6 +517,8 @@ function splitToolReference(markdown: string): {
     guardrails:
       "Inspect policy decisions, request reviews, and resolve blocked actions.",
     organization: "Manage limits, teams, and plugins.",
+    usage:
+      "Read usage and cost reports for teams, agents, models, MCP tools, apps, and skills.",
   };
   const cards = [...pages]
     .map(

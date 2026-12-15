@@ -886,6 +886,12 @@ class OpenAiResponsesStreamAdapter implements LLMStreamAdapter<
     string,
     { id: string; name: string; arguments: string; namespace?: string }
   >();
+  /**
+   * A streaming custom call's input as the escaped body of its JSON string, by
+   * item id. Each delta is escaped once and appended, so a long input (Codex
+   * `apply_patch`) costs linear time instead of a re-encode per delta.
+   */
+  private customInputJsonBodies = new Map<string, string>();
   private withholdsHosted = false;
   // Date.now() ids and sequence numbers collide when several frames are built
   // in the same millisecond. Ids are random instead; sequence numbers come
@@ -1259,6 +1265,7 @@ class OpenAiResponsesStreamAdapter implements LLMStreamAdapter<
     this.state.toolCalls = [...notices];
     this.state.stopReason = "tool_calls";
     this.toolCallsByItemId.clear();
+    this.customInputJsonBodies.clear();
     this.customCallIds.clear();
     this.hosted = null;
     this.terminalResponse = null;
@@ -1774,11 +1781,16 @@ class OpenAiResponsesStreamAdapter implements LLMStreamAdapter<
     ) {
       const toolCall = this.toolCallsByItemId.get(chunk.item_id);
       if (!toolCall) return;
-      const input =
+      // `.done` carries the full input and wins over what was accumulated.
+      const body =
         chunk.type === "response.custom_tool_call_input.done"
-          ? chunk.input
-          : (customToolInput(toolCall.arguments) ?? "") + chunk.delta;
-      toolCall.arguments = JSON.stringify({ input });
+          ? jsonStringBody(chunk.input)
+          : (this.customInputJsonBodies.get(chunk.item_id) ??
+              jsonStringBody(customToolInput(toolCall.arguments) ?? "")) +
+            jsonStringBody(chunk.delta);
+      this.customInputJsonBodies.set(chunk.item_id, body);
+      // Parses as JSON.stringify({ input }) does; current for mid-stream readers.
+      toolCall.arguments = `{"input":"${body}"}`;
       this.toolCallsByItemId.set(chunk.item_id, toolCall);
       this.state.toolCalls = Array.from(this.toolCallsByItemId.values());
       return;
@@ -1898,6 +1910,7 @@ class OpenAiResponsesStreamAdapter implements LLMStreamAdapter<
       ...(namespace ? { namespace } : {}),
     };
     this.toolCallsByItemId.set(key, next);
+    this.customInputJsonBodies.delete(key);
     this.backfillHeldItem(key, next.name, namespace);
     this.state.toolCalls = Array.from(this.toolCallsByItemId.values());
   }
@@ -2311,6 +2324,11 @@ function getToolCallsByCallId(
       ];
     }),
   );
+}
+
+/** `value` JSON-encoded, without the surrounding quotes. */
+function jsonStringBody(value: string): string {
+  return JSON.stringify(value).slice(1, -1);
 }
 
 function tryParseJsonObject(value: string): Record<string, unknown> {

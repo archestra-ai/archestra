@@ -58,7 +58,7 @@ export function useRouter(): AppRouter {
         navigate(1);
       },
       prefetch: (href) => {
-        routePrefetcher?.(href);
+        navigationHandlers?.prefetch(href);
       },
     }),
     [navigate],
@@ -121,8 +121,15 @@ export class NotFoundError extends Error {
  * Registered once by the router (`src/router.tsx`), which knows the route
  * table; kept out of this module's imports so pages do not pull in the table.
  */
-export function setRoutePrefetcher(prefetcher: (href: string) => void): void {
-  routePrefetcher = prefetcher;
+export function configureNavigation(handlers: {
+  prefetch: (href: string) => void;
+  isPending: () => boolean;
+}): void {
+  navigationHandlers = handlers;
+}
+
+export function isNavigationPending(): boolean {
+  return navigationHandlers?.isPending() ?? false;
 }
 
 /**
@@ -233,4 +240,6 @@ function observeHistoryWrites(): void {
   window.addEventListener("popstate", () => setInPlace(null));
 }
 
-let routePrefetcher: ((href: string) => void) | undefined;
+let navigationHandlers:
+  | { prefetch: (href: string) => void; isPending: () => boolean }
+  | undefined;

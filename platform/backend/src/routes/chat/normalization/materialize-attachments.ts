@@ -16,6 +16,14 @@ import {
   parseAttachmentIdFromUrl,
 } from "./extract-inline-attachments";
 
+/**
+ * Whether the sandbox is genuinely usable for this agent
+ * (`isSkillSandboxAvailableForAgent`). Lazy because the lookup costs several
+ * queries and only matters once the history references a stored attachment;
+ * text-only turns never resolve it.
+ */
+export type SandboxAvailabilityResolver = () => Promise<boolean>;
+
 type Attachment = Awaited<
   ReturnType<typeof ConversationAttachmentModel.findByIdsWithoutData>
 >[number];
@@ -44,11 +52,10 @@ export async function materializeAttachments({
   // document (e.g. a PDF) that such an endpoint can't accept is rerouted to the
   // sandbox instead of inlined as a block that 400s the whole turn.
   rerouteBinaryDocsToSandbox = false,
-  // Whether the sandbox is genuinely usable for this agent
-  // (`isSkillSandboxAvailableForAgent`). When false, never point the model at
-  // the sandbox or `run_command`: a file it can't read inline gets a neutral
-  // "not processed this turn" notice instead. Fail-closed (defaults off).
-  sandboxAvailable = false,
+  // When it resolves false, never point the model at the sandbox or
+  // `run_command`: a file it can't read inline gets a neutral "not processed
+  // this turn" notice instead. Fail-closed (defaults off).
+  resolveSandboxAvailable = async () => false,
   // Ceiling on what one attachment may contribute to the provider request.
   // Storing a file and sending it are separate decisions: a heavier file stays
   // in the Files panel (and the sandbox, when it fits) instead of inflating the
@@ -67,7 +74,7 @@ export async function materializeAttachments({
   conversationId: string;
   ingestibleMimeTypes?: Set<string>;
   rerouteBinaryDocsToSandbox?: boolean;
-  sandboxAvailable?: boolean;
+  resolveSandboxAvailable?: SandboxAvailabilityResolver;
   inlineByteLimit?: number;
   inlineImageByteLimit?: number;
   conversationKey?: ConversationContentKey | null;
@@ -94,7 +101,8 @@ export async function materializeAttachments({
   const policy: MaterializePolicy = {
     ingestibleMimeTypes,
     rerouteBinaryDocsToSandbox,
-    sandboxAvailable,
+    // Only stored attachments read this; inline data: URLs never do.
+    sandboxAvailable: byId.size > 0 && (await resolveSandboxAvailable()),
     inlineByteLimit,
     inlineImageByteLimit,
   };

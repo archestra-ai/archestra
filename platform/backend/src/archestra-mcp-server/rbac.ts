@@ -165,22 +165,21 @@ export const TOOL_PERMISSIONS: Record<
   create_team: { resource: "team", action: "create" },
   get_team: { resource: "team", action: "read" },
   list_teams: { resource: "team", action: "read" },
-  // As on the REST route: team managers and the team's own admins; the team
-  // service decides.
+  // As on the REST routes: team managers, and whoever holds the matching
+  // permission on this one team. The team service makes the check.
   edit_team: null,
-  delete_team: { resource: "team", action: "delete" },
+  delete_team: null,
   list_team_members: { resource: "team", action: "read" },
   // Membership mutations use team:read as the coarse gate and then enforce a
-  // finer check in the handler (org-level team manager OR admin of that
-  // specific team), mirroring the REST route's `assertCanManageTeam`. Gating
-  // these on team:update here would lock out team admins who are only org
-  // members (they hold team:read, not team:update).
+  // finer check in the handler (org-level team manager OR edit access to that
+  // specific team), mirroring the REST route. Gating these on team:update
+  // here would lock out people given edit access to one team, who are only
+  // org members (they hold team:read, not team:update).
   add_team_member: { resource: "team", action: "read" },
-  update_team_member_role: { resource: "team", action: "read" },
   remove_team_member: { resource: "team", action: "read" },
   // Team Sync tools follow the same pattern as membership tools:
   // team:read as the coarse gate (matching the REST routes), with the finer
-  // manage check (org-level team manager OR team admin) and the enterprise
+  // manage check (org-level team manager OR edit access to the team) and the enterprise
   // license gate enforced in the handlers.
   list_team_external_groups: { resource: "team", action: "read" },
   add_team_external_group: { resource: "team", action: "read" },
@@ -291,6 +290,31 @@ export const TOOL_PERMISSIONS: Record<
   list_llm_interactions: { resource: "log", action: "read" },
   get_llm_interaction: { resource: "log", action: "read" },
   list_llm_sessions: { resource: "log", action: "read" },
+  // Open like its route: the handler requires usage:read, or scopes a team
+  // admin to the teams they administer.
+  get_team_statistics: null,
+  get_llm_usage: { resource: "usage", action: "read" },
+  // Open like its route, with the same team admin scoping as get_team_statistics.
+  get_cost_statistics: null,
+  get_overview_statistics: { resource: "usage", action: "read" },
+  get_cost_savings_statistics: { resource: "usage", action: "read" },
+  get_agent_statistics: { resource: "usage", action: "read" },
+  get_model_statistics: { resource: "usage", action: "read" },
+  get_user_statistics: { resource: "usage", action: "read" },
+  get_llm_proxy_statistics: { resource: "usage", action: "read" },
+  get_model_usage: { resource: "usage", action: "read" },
+  // Open like their routes: they report only the caller's own usage.
+  get_my_statistics: null,
+  get_my_usage_breakdown: null,
+  get_my_model_usage: null,
+  get_agent_usage: { resource: "usage", action: "read" },
+  get_mcp_tool_call_usage: { resource: "usage", action: "read" },
+  // The app and skill reports also require app:read or skill:read, as their
+  // routes do; the handlers check the route's whole entry.
+  get_app_statistics: { resource: "usage", action: "read" },
+  get_app_usage: { resource: "usage", action: "read" },
+  get_skill_statistics: { resource: "usage", action: "read" },
+  get_skill_usage: { resource: "usage", action: "read" },
   get_llm_session_logs: { resource: "log", action: "read" },
 
   // Tool Assignment — as on the REST routes, each agent or gateway named is
@@ -406,6 +430,8 @@ export const TOOL_PERMISSIONS: Record<
   // No route posts into a run's chat thread. Runs are an Agent capability.
   post_agent_run_file: { resource: "agent", action: "read" },
   post_agent_run_message: { resource: "agent", action: "read" },
+  post_channel_message: { resource: "agent", action: "read" },
+  read_channel_messages: { resource: "agent", action: "read" },
   // Writes only the caller's own personal credential, so it needs no elevated
   // permission; the handler additionally requires access to the target Agent
   // and refuses keys declared at organization scope.

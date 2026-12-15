@@ -391,7 +391,7 @@ Multi-user hosts can specify the identity each session acts for by passing an em
 
 Hosts supply the principal in-process via the embedded runtime API, or over HTTP via the `principal` field in `session_start`. Wire-supplied principals are supported under kagent when `APPA_SESSION_PRINCIPAL=wire` is set (the default, `none`, rejects requests containing a principal). Because `/hook` does not authenticate incoming callers, enable `wire` only when kagent authenticates requests and `/hook` is network-isolated. OpenAPPA relies on the host for authentication and does not verify session credentials directly; hosts must provide the verified address reported by membership providers. Multi-user configurations typically omit `[policy.audience] self`, causing any unauthenticated session lacking a principal to fail `self` checks. Policies referencing `self` in boundary declarations or starting labels still require a declared `self` source at load time.
 
-Policies may omit `self` or `internal`. If a policy check requires members of an omitted audience level (for example, checking `contains = ["internal"]` after output restricted the audience to `self`), the check fails. OpenAPPA blocks the call as for any requirement gap, names the missing key, and offers each authority that permits the gap. A remedy that narrows the audience to an omitted level stays on offer, and its block feedback says that recipient checks fail after the narrowing. A sanitizer whose `from` needs members of an omitted level does not apply. OpenAPPA does not offer it, and still offers the other remedies.
+Policies may omit `self` or `internal`. If a policy check requires members of an omitted audience level (for example, checking `contains = ["internal"]` after output restricted the audience to `self`), the check fails. OpenAPPA blocks the call as for any requirement gap and offers each authority that permits the gap. When an authority is offered, the block feedback names the missing key. When no authority permits the gap, the agent receives a plain refusal, and the runtime log names the missing key. A remedy that narrows the audience to an omitted level stays on offer, and its block feedback says that recipient checks fail after the narrowing. A sanitizer whose `from` needs members of an omitted level does not apply. OpenAPPA does not offer it, and still offers the other remedies.
 
 Each selector entry uses the format `provider:selector`. The provider name corresponds to a binding under `[externals.audience.<provider>]`. The selector identifies the specific group or resource to query, matching one of the provider's declared `selectors` templates.
 
@@ -1098,7 +1098,7 @@ trust = { from = "suspicious", to = "trusted" }
 
 The underlying implementation is responsible for removing sensitive content or verifying data integrity before returning it. The integration must withhold the raw payload until sanitization succeeds.
 
-The optional `hint` instructs the sanitizer on what data to redact or validate. Hints cannot expand authority beyond `permits`.
+The optional `hint` (maximum 512 characters) instructs the sanitizer on what data to redact or validate. Hints cannot expand authority beyond `permits`.
 
 ### Tool outputs and inputs
 
@@ -1233,7 +1233,7 @@ trust_below = "trusted"
 
 Each tag in `except_tags` MUST exist on at least one tool and MUST NOT appear in the authority's own `tags` list. OpenAPPA rejects policies that violate these constraints.
 
-The optional `hint` provides guidance for reviewers or automated classification models. Hints cannot expand authority beyond `permits`.
+The optional `hint` (maximum 512 characters) provides guidance for reviewers or automated classification models. Hints cannot expand authority beyond `permits`.
 
 ### Implementing an authority
 

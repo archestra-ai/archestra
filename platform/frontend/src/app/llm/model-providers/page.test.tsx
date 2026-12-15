@@ -198,6 +198,12 @@ vi.mock("@/components/llm-provider-api-key-form", () => ({
     return null;
   },
   deserializeExtraHeaders: () => [],
+  deserializeAzureIdentity: () => ({
+    tenantId: "",
+    clientId: "",
+    subscriptionId: "",
+  }),
+  serializeAzureIdentity: () => null,
   PROVIDER_CONFIG: {
     anthropic: { icon: "/anthropic.svg", name: "Anthropic" },
     gemini: { icon: "/gemini.svg", name: "Gemini" },
@@ -259,9 +265,7 @@ vi.mock("@/components/ui/data-table", () => ({
   }) => {
     const select = columns.find((column) => column.id === "select");
     const actions = columns.find((column) => column.id === "actions");
-    // The Access cell is rendered too: it is the only column besides actions
-    // whose contents are asserted, and dropping it would let a blank
-    // ownership cell pass unnoticed.
+    const status = columns.find((column) => column.accessorKey === "secretId");
     const access = columns.find((column) => column.accessorKey === "scope");
     const provider = columns.find(
       (column) => column.accessorKey === "provider",
@@ -282,6 +286,7 @@ vi.mock("@/components/ui/data-table", () => ({
             } as never)}
             {provider?.cell?.({ row: { original: row } })}
             {access?.cell?.({ row: { original: row } })}
+            {status?.cell?.({ row: { original: row } })}
             {actions?.cell?.({ row: { original: row } })}
           </div>
         ))}
@@ -425,6 +430,34 @@ describe("ApiKeysPage", () => {
       error: null,
       refetch: vi.fn(),
     });
+  });
+
+  it("shows the status of shared keys without a secret ID", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    mockUseLlmProviderApiKeys.mockReturnValue({
+      data: ["vault", "database", "none"].map((storage) => ({
+        id: storage,
+        name: storage,
+        provider: "openai",
+        scope: "org",
+        secretId: null,
+        secretStorageType: storage,
+      })),
+      isPending: false,
+    });
+
+    render(<ApiKeysPage />);
+    for (const storage of ["vault", "database"]) {
+      expect(
+        screen.getByTestId(`provider-key-row-${storage}`),
+      ).toHaveTextContent("Configured");
+    }
+    expect(screen.getByTestId("provider-key-row-none")).toHaveTextContent(
+      "Not configured",
+    );
   });
 
   it("opens a subscription sign-in linked from an Agent catalog flow", async () => {

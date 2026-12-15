@@ -651,6 +651,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.StartDesktopDeviceSignIn]: {},
   [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
+  [RouteId.GetArchestraCliInfo]: {},
   [RouteId.GetArchestraCliInstallScript]: {},
   [RouteId.GetArchestraCliPowershellInstallScript]: {},
   [RouteId.GetDesktopTunnel]: {},
@@ -1003,12 +1004,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateTeam]: {
     team: ["create"],
   },
-  // The handler accepts organization team managers or this team's own admins.
+  // The handlers accept organization team managers, or whoever holds the
+  // matching permission on this one team.
   [RouteId.UpdateTeam]: {},
   [RouteId.BulkDeleteTeams]: { team: ["delete"] },
-  [RouteId.DeleteTeam]: {
-    team: ["delete"],
-  },
+  [RouteId.DeleteTeam]: {},
   [RouteId.GetTeamMembers]: {
     team: ["read"],
   },
@@ -1016,9 +1016,6 @@ export const requiredEndpointPermissionsMap: Partial<
     team: ["read"],
   },
   [RouteId.AddTeamMember]: {
-    team: ["read"],
-  },
-  [RouteId.UpdateTeamMember]: {
     team: ["read"],
   },
   [RouteId.RemoveTeamMember]: {
@@ -2193,6 +2190,23 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CloseRoomMessageAsk]: {},
   [RouteId.UploadRoomFile]: {},
   [RouteId.GetRoomFile]: {},
+  // Dreamer: open to every member, where the deployment turns it on; the
+  // models decide which items a caller sees.
+  [RouteId.PostDreamerRecords]: {},
+  [RouteId.GetDreamerRecords]: {},
+  [RouteId.GetDreamerRecord]: {},
+  [RouteId.PutDreamerSetup]: {},
+  [RouteId.StartDreamerRun]: {},
+  [RouteId.GetDreamerRuns]: {},
+  [RouteId.GetDreamerRun]: {},
+  [RouteId.GetDreamerInsights]: {},
+  [RouteId.GetDreamerInsight]: {},
+  [RouteId.GetDreamerProposals]: {},
+  [RouteId.GetDreamerProposal]: {},
+  [RouteId.PutDreamerLabel]: {},
+  [RouteId.DeleteDreamerLabel]: {},
+  // Only the record's person may delete it; the service checks.
+  [RouteId.DeleteDreamerRecord]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.
@@ -2362,6 +2376,13 @@ export const requiredPagePermissionsMap: Record<string, Permissions> = {
   "/consults/logs/[id]": { guardrailsLog: ["read"] },
   "/consults/logs/yells/[id]": { guardrailsLog: ["read"] },
   "/audit/logs/[id]": { auditLog: ["read"] },
+
+  // Dreamer: open to every member, shown only where the deployment turns it
+  // on.
+  "/dreamer": {},
+  "/dreamer/proposals/[id]": {},
+  "/dreamer/insights/[id]": {},
+  "/dreamer/records/[id]": {},
 
   // Knowledge
   "/knowledge/knowledge-bases": { knowledgeSource: ["read"] },

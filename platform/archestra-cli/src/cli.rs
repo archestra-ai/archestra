@@ -1,5 +1,6 @@
 //! The command line: `archestra <component> <action> [options]`, and
-//! `archestra update` and `archestra uninstall` for the program as a whole.
+//! `archestra install`, `enable-auto-start`, `disable-auto-start`, `update`
+//! and `uninstall` for the program as a whole.
 //!
 //! A new component is one more word next to `bridge`, with its own actions,
 //! and a module in the library. A component has no uninstall of its own:
@@ -7,7 +8,10 @@
 
 use std::path::PathBuf;
 
+use archestra_cli::background::BackgroundArgs;
 use archestra_cli::bridge::start::StartArgs;
+use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
+use archestra_cli::install::InstallArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 
 const MAIN_HELP: &str = "\
@@ -16,9 +20,14 @@ Usage: archestra <command> [options]
 Connects this device to Archestra.
 
 Commands:
+  install           Install archestra on this device. It runs in the
+                    background and keeps itself up to date.
   bridge <action>   The MCP bridge. It connects MCP servers on this device
-                    to Archestra. Actions: start, stop, status,
-                    enable-auto-start, disable-auto-start.
+                    to Archestra. Actions: start, stop, status.
+  enable-auto-start
+                    Start archestra at each login.
+  disable-auto-start
+                    Do not start archestra at each login.
   update            Get the program that your Archestra serves now.
   uninstall         Remove Archestra from this device.
 
@@ -36,8 +45,6 @@ Actions:
   start                Start the MCP bridge.
   stop                 Stop the MCP bridge.
   status               Show if the MCP bridge runs.
-  enable-auto-start    Start the MCP bridge at each login.
-  disable-auto-start   Do not start the MCP bridge at each login.
 
 Options:
   -h, --help           Show this text.
@@ -58,28 +65,29 @@ Options:
   --setup-code <code>
                     From the setup dialog in Archestra, which shows the
                     approval: no browser page opens.
-  --background      Run in this process. The OS sets it.
   -h, --help        Show this text.
 
-The program signs in, copies itself to ~/.archestra/bin/, and continues in
-the background; the command in the terminal ends.
-  macOS     launchd runs it.
+The program signs in, installs itself as `archestra install` does, and turns
+the MCP bridge on: archestra in the background runs it. The command in the
+terminal ends.
+  macOS     launchd runs archestra.
   Windows   a process of its own.
   Linux     a systemd user unit, or a process of its own with no systemd
             user session.
 
-The first start on a device also puts the `archestra` command on your PATH
-(for each new terminal) and turns auto-start on: the MCP bridge then starts
-at each login. A later start does not change auto-start:
-`archestra bridge enable-auto-start` and `archestra bridge disable-auto-start`
+Each start puts the `archestra` command on your PATH (for each new
+terminal). The first start on a device also turns auto-start on: archestra
+then starts at each login. A later start does not change auto-start:
+`archestra enable-auto-start` and `archestra disable-auto-start`
 do.";
 
 const STOP_HELP: &str = "\
 Usage: archestra bridge stop
 
 Stops the MCP bridge that runs in the background. Nothing else changes:
-- With auto-start on, it starts again at the next login.
-  `archestra bridge disable-auto-start` turns that off.
+- It stays stopped, also after the next login, until `archestra bridge
+  start`.
+- archestra keeps running in the background and keeps itself up to date.
 - The config file and the device key stay: `archestra bridge start` starts
   it again with no sign-in.
 
@@ -103,13 +111,13 @@ Options:
   -h, --help        Show this text.";
 
 const ENABLE_AUTO_START_HELP: &str = "\
-Usage: archestra bridge enable-auto-start
+Usage: archestra enable-auto-start
 
-Turns auto-start on: the MCP bridge starts at each login from now on. It does
-not start the MCP bridge now: `archestra bridge start` does.
+Turns auto-start on: archestra starts at each login from now on, with the MCP
+bridge when it is on. It does not start the MCP bridge now: `archestra
+bridge start` does.
 
-The device must be linked already (`archestra bridge start --url <url>`),
-and the MCP bridge uses the default config file.
+It needs no sign-in. The MCP bridge uses the default config file.
   macOS     a LaunchAgent in ~/Library/LaunchAgents.
   Windows   a value in the Run key of the user.
   Linux     the systemd user unit is enabled, or an XDG autostart entry with
@@ -119,11 +127,12 @@ Options:
   -h, --help        Show this text.";
 
 const DISABLE_AUTO_START_HELP: &str = "\
-Usage: archestra bridge disable-auto-start
+Usage: archestra disable-auto-start
 
-Turns auto-start off: the MCP bridge does not start at the next login. It
-does not stop the MCP bridge now: `archestra bridge stop` does.
-`archestra bridge enable-auto-start` turns auto-start on again.
+Turns auto-start off: archestra and the MCP bridge do not start at the next
+login, and the program does not update itself then. It does not stop the
+MCP bridge now: `archestra bridge stop` does.
+`archestra enable-auto-start` turns auto-start on again.
 
 Options:
   -h, --help        Show this text.";
@@ -134,13 +143,33 @@ Usage: archestra update
 Brings the program on this device to the one that your Archestra serves:
 - Asks Archestra for the program for this system and CPU.
 - Downloads it and checks its SHA-256. Nothing changes before that is right.
-- Replaces the program in ~/.archestra/bin and starts the MCP bridge again.
+- Replaces the program in ~/.archestra/bin and starts archestra in the
+  background again.
 
 With the same program on this device already, it does nothing.
-The MCP bridge in the background also does this by itself, when no tool
-call is running and Archestra allows it. This command does it at once.
+archestra in the background also does this by itself, every 15 minutes,
+when no tool call is running and Archestra allows it. This command does it
+at once.
 
 Options:
+  -h, --help        Show this text.";
+
+const INSTALL_HELP: &str = "\
+Usage: archestra install [options]
+
+Installs archestra on this device. It needs no sign-in:
+- Copies the program to ~/.archestra/bin and puts the `archestra` command
+  on your PATH (for each new terminal).
+- Runs archestra in the background. It asks your Archestra for a new
+  program every 15 minutes and installs it by itself, when Archestra allows
+  it. The first install also turns auto-start on: archestra then starts at
+  each login.
+
+The MCP bridge stays off: `archestra bridge start` turns it on.
+
+Options:
+  --url <url>       The address of Archestra. Necessary for the first
+                    install only.
   -h, --help        Show this text.";
 
 const UNINSTALL_HELP: &str = "\
@@ -227,6 +256,43 @@ Options:
 Everyone in your organization is in every room that is not private.
 A session is in no room until it joins one.";
 
+/// The line of the main help for the dreamer, shown only where it is on.
+const MAIN_HELP_DREAMER: &str =
+    "  dreamer <action>  The dreamer: what repeats in your coding sessions.
+                    Run `archestra dreamer --help`.";
+
+const DREAMER_HELP: &str = "\
+Usage: archestra dreamer <action> [options]
+
+The dreamer finds what repeats in your coding sessions and proposes changes
+to your agent setup. This device reviews your Claude Code sessions with
+`claude -p` and sends Archestra a record of each, and your agent setup.
+
+Actions:
+  connect --url <url>     Connect this device to Archestra for the dreamer.
+                          The API key is read from standard input or
+                          ARCHESTRA_API_KEY.
+  mine                    Review your newest Claude Code sessions, one
+                          `claude -p` call (Sonnet) for each 10 prompts, and
+                          send Archestra their records and your agent setup:
+                          your CLAUDE.md files and skills. A session reviewed
+                          before is reviewed again only for its new prompts.
+                          It says what it sends and which sessions it skips,
+                          and asks y/n before it starts.
+                          Options: --limit <n> (the newest sessions with a
+                          record; 500 if not given), --jobs <n> (sessions
+                          reviewed at the same time; 8 if not given).
+
+Options:
+  -h, --help              Show this text.";
+
+/// The components that are off by default, and whether each is on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Enabled {
+    pub rooms: bool,
+    pub dreamer: bool,
+}
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Invocation {
@@ -236,55 +302,68 @@ pub enum Invocation {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
+    Install(InstallArgs),
+    /// `archestra background`: the process that the OS runs. Not in the help.
+    Background(BackgroundArgs),
     BridgeStart(StartArgs),
     BridgeStop,
     BridgeStatus,
-    BridgeEnableAutoStart,
-    BridgeDisableAutoStart,
+    EnableAutoStart,
+    DisableAutoStart,
     Update,
     Uninstall,
     Rooms(RoomsArgs),
+    Dreamer(DreamerCommand),
 }
 
 /// The help text of the program, of a component, or of one command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Help {
     Main,
+    Install,
     Bridge,
     BridgeStart,
     BridgeStop,
     BridgeStatus,
-    BridgeEnableAutoStart,
-    BridgeDisableAutoStart,
+    EnableAutoStart,
+    DisableAutoStart,
     Update,
     Uninstall,
     Rooms,
+    Dreamer,
 }
 
 impl Help {
     pub fn text(self) -> &'static str {
         match self {
             Self::Main => MAIN_HELP,
+            Self::Install => INSTALL_HELP,
             Self::Bridge => BRIDGE_HELP,
             Self::BridgeStart => START_HELP,
             Self::BridgeStop => STOP_HELP,
             Self::BridgeStatus => STATUS_HELP,
-            Self::BridgeEnableAutoStart => ENABLE_AUTO_START_HELP,
-            Self::BridgeDisableAutoStart => DISABLE_AUTO_START_HELP,
+            Self::EnableAutoStart => ENABLE_AUTO_START_HELP,
+            Self::DisableAutoStart => DISABLE_AUTO_START_HELP,
             Self::Update => UPDATE_HELP,
             Self::Uninstall => UNINSTALL_HELP,
             Self::Rooms => ROOMS_HELP,
+            Self::Dreamer => DREAMER_HELP,
         }
     }
 
-    /// The text to print. Where rooms are on, the main help names them.
-    pub fn shown(self, rooms: bool) -> String {
-        match (self, rooms) {
-            (Self::Main, true) => {
-                MAIN_HELP.replacen("  update ", &format!("{MAIN_HELP_ROOMS}\n  update "), 1)
-            }
-            _ => self.text().to_owned(),
+    /// The text to print. The main help names the components that are on.
+    pub fn shown(self, enabled: Enabled) -> String {
+        if self != Self::Main {
+            return self.text().to_owned();
         }
+        let mut lines = String::new();
+        if enabled.rooms {
+            lines += &format!("{MAIN_HELP_ROOMS}\n");
+        }
+        if enabled.dreamer {
+            lines += &format!("{MAIN_HELP_DREAMER}\n");
+        }
+        MAIN_HELP.replacen("  update ", &format!("{lines}  update "), 1)
     }
 }
 
@@ -300,8 +379,12 @@ pub enum CliError {
     UnknownBridgeAction(String),
     #[error("{0} needs a value")]
     MissingValue(&'static str),
+    #[error("{option} needs a value")]
+    MissingValueOf { command: Help, option: &'static str },
     #[error("{0}")]
     Rooms(String),
+    #[error("{0}")]
+    Dreamer(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -314,7 +397,9 @@ impl CliError {
             Self::NoBridgeAction | Self::UnknownBridgeAction(_) => Help::Bridge,
             // Only `bridge start` has options with values.
             Self::MissingValue(_) => Help::BridgeStart,
+            Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
+            Self::Dreamer(_) => Help::Dreamer,
             Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -325,40 +410,116 @@ impl std::fmt::Display for Help {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Main => "",
+            Self::Install => INSTALL,
             Self::Bridge => BRIDGE,
             Self::BridgeStart => "bridge start",
             Self::BridgeStop => "bridge stop",
             Self::BridgeStatus => "bridge status",
-            Self::BridgeEnableAutoStart => "bridge enable-auto-start",
-            Self::BridgeDisableAutoStart => "bridge disable-auto-start",
+            Self::EnableAutoStart => ENABLE_AUTO_START,
+            Self::DisableAutoStart => DISABLE_AUTO_START,
             Self::Update => UPDATE,
             Self::Uninstall => UNINSTALL,
             Self::Rooms => ROOMS,
+            Self::Dreamer => DREAMER,
         })
     }
 }
 
+const INSTALL: &str = "install";
+const BACKGROUND: &str = "background";
 const BRIDGE: &str = "bridge";
+const ENABLE_AUTO_START: &str = "enable-auto-start";
+const DISABLE_AUTO_START: &str = "disable-auto-start";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
 const ROOMS: &str = "rooms";
+const DREAMER: &str = "dreamer";
 
-/// `rooms`: rooms are on (`archestra_cli::rooms::enabled`). Where they are
-/// off, `rooms` is an unknown command, as any other word.
+/// `enabled`: the components that are on (`archestra_cli::rooms::enabled`,
+/// `archestra_cli::dreamer::enabled`). Where one is off, its word is an
+/// unknown command, as any other word.
 pub fn parse(
     arguments: impl IntoIterator<Item = String>,
-    rooms: bool,
+    enabled: Enabled,
 ) -> Result<Invocation, CliError> {
     let mut arguments = arguments.into_iter();
     let command = arguments.next().ok_or(CliError::NoCommand)?;
     match command.as_str() {
         "-h" | "--help" => Ok(Invocation::Help(Help::Main)),
+        INSTALL => parse_install(arguments),
+        BACKGROUND => parse_background(arguments),
         BRIDGE => parse_bridge(arguments),
+        ENABLE_AUTO_START => {
+            no_more_arguments(Help::EnableAutoStart, Command::EnableAutoStart, arguments)
+        }
+        DISABLE_AUTO_START => {
+            no_more_arguments(Help::DisableAutoStart, Command::DisableAutoStart, arguments)
+        }
         UPDATE => no_more_arguments(Help::Update, Command::Update, arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
-        ROOMS if rooms => parse_rooms(arguments),
+        ROOMS if enabled.rooms => parse_rooms(arguments),
+        DREAMER if enabled.dreamer => parse_dreamer(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
+}
+
+fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Dreamer(text));
+    let Some(action) = arguments.next() else {
+        return error(
+            "`archestra dreamer` needs an action, for example `archestra dreamer mine`".to_owned(),
+        );
+    };
+    let action = action.as_str();
+    match action {
+        "-h" | "--help" => return Ok(Invocation::Help(Help::Dreamer)),
+        "connect" | "mine" => {}
+        _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
+    }
+    let (mut url, mut limit, mut jobs) = (None, DEFAULT_LIMIT, DEFAULT_JOBS);
+    while let Some(argument) = arguments.next() {
+        match (action, argument.as_str()) {
+            (_, "-h" | "--help") => return Ok(Invocation::Help(Help::Dreamer)),
+            ("connect", "--url") => url = Some(dreamer_value(&mut arguments, "--url")?),
+            ("mine", "--limit") => {
+                limit = count("--limit", &dreamer_value(&mut arguments, "--limit")?)?
+            }
+            ("mine", "--jobs") => {
+                jobs = count("--jobs", &dreamer_value(&mut arguments, "--jobs")?)?
+            }
+            _ => {
+                return error(format!(
+                    "`archestra dreamer {action}` does not take {argument}"
+                ));
+            }
+        }
+    }
+    let command = match action {
+        "connect" => DreamerCommand::Connect {
+            url: url.ok_or_else(|| {
+                CliError::Dreamer("`archestra dreamer connect` needs --url <url>".to_owned())
+            })?,
+        },
+        _ => DreamerCommand::Mine { limit, jobs },
+    };
+    Ok(Invocation::Run(Command::Dreamer(command)))
+}
+
+fn dreamer_value(
+    arguments: &mut impl Iterator<Item = String>,
+    name: &str,
+) -> Result<String, CliError> {
+    arguments
+        .next()
+        .ok_or_else(|| CliError::Dreamer(format!("{name} needs a value")))
+}
+
+/// A number from 1.
+fn count(name: &str, word: &str) -> Result<usize, CliError> {
+    word.parse()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| CliError::Dreamer(format!("{name} is a number from 1; {word:?} is not")))
 }
 
 fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -368,18 +529,49 @@ fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
         "start" => parse_bridge_start(arguments),
         "stop" => no_more_arguments(Help::BridgeStop, Command::BridgeStop, arguments),
         "status" => no_more_arguments(Help::BridgeStatus, Command::BridgeStatus, arguments),
-        "enable-auto-start" => no_more_arguments(
-            Help::BridgeEnableAutoStart,
-            Command::BridgeEnableAutoStart,
-            arguments,
-        ),
-        "disable-auto-start" => no_more_arguments(
-            Help::BridgeDisableAutoStart,
-            Command::BridgeDisableAutoStart,
-            arguments,
-        ),
         _ => Err(CliError::UnknownBridgeAction(action)),
     }
+}
+
+fn parse_install(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let mut args = InstallArgs::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => {
+                args.url = Some(arguments.next().ok_or(CliError::MissingValueOf {
+                    command: Help::Install,
+                    option: "--url",
+                })?);
+            }
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Install)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Install,
+                    argument,
+                });
+            }
+        }
+    }
+    Ok(Invocation::Run(Command::Install(args)))
+}
+
+/// `archestra background [--config <path>]`. It has no help of its own: the
+/// user does not run it.
+fn parse_background(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let mut args = BackgroundArgs::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--config" => {
+                let path = arguments.next().ok_or(CliError::MissingValueOf {
+                    command: Help::Main,
+                    option: "--config",
+                })?;
+                args.config = Some(PathBuf::from(path));
+            }
+            _ => return Err(CliError::UnknownCommand(format!("{BACKGROUND} {argument}"))),
+        }
+    }
+    Ok(Invocation::Run(Command::Background(args)))
 }
 
 fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -686,7 +878,7 @@ mod tests {
     fn parse_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
         parse(
             arguments.iter().map(|argument| (*argument).to_owned()),
-            false,
+            Enabled::default(),
         )
     }
 
@@ -744,6 +936,39 @@ mod tests {
     }
 
     #[test]
+    fn install_takes_the_address_and_background_takes_the_config_file() {
+        assert_eq!(
+            parse_strs(&["install", "--url", "https://archestra.example.com"]),
+            Ok(Invocation::Run(Command::Install(InstallArgs {
+                url: Some("https://archestra.example.com".to_owned()),
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["install"]),
+            Ok(Invocation::Run(Command::Install(InstallArgs::default())))
+        );
+        assert_eq!(
+            parse_strs(&["install", "--help"]),
+            Ok(Invocation::Help(Help::Install))
+        );
+        assert_eq!(
+            parse_strs(&["install", "--url"]),
+            Err(CliError::MissingValueOf {
+                command: Help::Install,
+                option: "--url",
+            })
+        );
+        assert_eq!(
+            parse_strs(&["background", "--config", "/c.yaml"]),
+            Ok(Invocation::Run(Command::Background(BackgroundArgs {
+                config: Some(PathBuf::from("/c.yaml")),
+            })))
+        );
+        // The user does not run it: the main help does not name it.
+        assert!(!MAIN_HELP.contains("\n  background"));
+    }
+
+    #[test]
     fn the_actions_of_the_bridge_with_no_options() {
         assert_eq!(
             parse_strs(&["bridge", "stop"]),
@@ -753,14 +978,31 @@ mod tests {
             parse_strs(&["bridge", "status"]),
             Ok(Invocation::Run(Command::BridgeStatus))
         );
+    }
+
+    #[test]
+    fn auto_start_is_a_command_of_the_program_not_of_the_bridge() {
+        assert_eq!(
+            parse_strs(&["enable-auto-start"]),
+            Ok(Invocation::Run(Command::EnableAutoStart))
+        );
+        assert_eq!(
+            parse_strs(&["disable-auto-start"]),
+            Ok(Invocation::Run(Command::DisableAutoStart))
+        );
+        for (command, help) in [
+            ("enable-auto-start", Help::EnableAutoStart),
+            ("disable-auto-start", Help::DisableAutoStart),
+        ] {
+            assert_eq!(parse_strs(&[command, "--help"]), Ok(Invocation::Help(help)));
+        }
         assert_eq!(
             parse_strs(&["bridge", "enable-auto-start"]),
-            Ok(Invocation::Run(Command::BridgeEnableAutoStart))
+            Err(CliError::UnknownBridgeAction(
+                "enable-auto-start".to_owned()
+            ))
         );
-        assert_eq!(
-            parse_strs(&["bridge", "disable-auto-start"]),
-            Ok(Invocation::Run(Command::BridgeDisableAutoStart))
-        );
+        assert!(!BRIDGE_HELP.contains("auto-start"));
     }
 
     #[test]
@@ -836,12 +1078,7 @@ mod tests {
             parse_strs(&["bridge", "start", "--url", "https://a.example.com", "-h"]),
             Ok(Invocation::Help(Help::BridgeStart))
         );
-        for (action, help) in [
-            ("stop", Help::BridgeStop),
-            ("status", Help::BridgeStatus),
-            ("enable-auto-start", Help::BridgeEnableAutoStart),
-            ("disable-auto-start", Help::BridgeDisableAutoStart),
-        ] {
+        for (action, help) in [("stop", Help::BridgeStop), ("status", Help::BridgeStatus)] {
             assert_eq!(
                 parse_strs(&["bridge", action, "--help"]),
                 Ok(Invocation::Help(help))
@@ -930,15 +1167,24 @@ mod tests {
         assert!(BRIDGE_HELP.starts_with("Usage: archestra bridge <action>"));
         assert!(START_HELP.starts_with("Usage: archestra bridge start"));
         assert!(STOP_HELP.starts_with("Usage: archestra bridge stop"));
-        assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge enable-auto-start"));
-        assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra bridge disable-auto-start"));
+        assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra enable-auto-start"));
+        assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra disable-auto-start"));
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
     }
+
+    const ROOMS_ON: Enabled = Enabled {
+        rooms: true,
+        dreamer: false,
+    };
+    const DREAMER_ON: Enabled = Enabled {
+        rooms: false,
+        dreamer: true,
+    };
 
     fn parse_rooms_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
         parse(
             arguments.iter().map(|argument| (*argument).to_owned()),
-            true,
+            ROOMS_ON,
         )
     }
 
@@ -955,8 +1201,8 @@ mod tests {
             parse_strs(&["rooms", "list"]),
             Err(CliError::UnknownCommand("rooms".to_owned()))
         );
-        assert!(!Help::Main.shown(false).contains("rooms"));
-        assert!(Help::Main.shown(true).contains("  rooms <action>"));
+        assert!(!Help::Main.shown(Enabled::default()).contains("rooms"));
+        assert!(Help::Main.shown(ROOMS_ON).contains("  rooms <action>"));
         assert_eq!(
             parse_rooms_strs(&["rooms", "list"]),
             rooms(RoomsCommand::List, None)
@@ -1069,5 +1315,80 @@ mod tests {
             parse_rooms_strs(&["rooms", "post", "--help"]),
             Ok(Invocation::Help(Help::Rooms))
         );
+    }
+
+    fn parse_dreamer_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
+        parse(
+            arguments.iter().map(|argument| (*argument).to_owned()),
+            DREAMER_ON,
+        )
+    }
+
+    fn dreamer(command: DreamerCommand) -> Result<Invocation, CliError> {
+        Ok(Invocation::Run(Command::Dreamer(command)))
+    }
+
+    #[test]
+    fn dreamer_is_an_unknown_command_where_the_dreamer_is_off() {
+        assert_eq!(
+            parse_strs(&["dreamer", "mine"]),
+            Err(CliError::UnknownCommand("dreamer".to_owned()))
+        );
+        assert!(!Help::Main.shown(Enabled::default()).contains("dreamer"));
+        let both = Help::Main.shown(Enabled {
+            rooms: true,
+            dreamer: true,
+        });
+        assert!(both.contains("  rooms <action>"));
+        assert!(both.contains("  dreamer <action>"));
+        assert!(!Help::Main.shown(DREAMER_ON).contains("rooms"));
+    }
+
+    #[test]
+    fn dreamer_mine_takes_a_limit_and_jobs_with_defaults() {
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "mine"]),
+            dreamer(DreamerCommand::Mine {
+                limit: 500,
+                jobs: 8
+            })
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "mine", "--jobs", "2", "--limit", "30"]),
+            dreamer(DreamerCommand::Mine { limit: 30, jobs: 2 })
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "connect", "--url", "https://a.example.com"]),
+            dreamer(DreamerCommand::Connect {
+                url: "https://a.example.com".to_owned()
+            })
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "mine", "--limit", "5", "-h"]),
+            Ok(Invocation::Help(Help::Dreamer))
+        );
+        assert_eq!(
+            parse_dreamer_strs(&["dreamer", "--help"]),
+            Ok(Invocation::Help(Help::Dreamer))
+        );
+    }
+
+    #[test]
+    fn dreamer_actions_take_only_their_own_arguments() {
+        for wrong in [
+            &["dreamer"][..],
+            &["dreamer", "dream"],
+            &["dreamer", "connect"],
+            &["dreamer", "connect", "--url"],
+            &["dreamer", "connect", "--limit", "3"],
+            &["dreamer", "mine", "--url", "https://a.example.com"],
+            &["dreamer", "mine", "--limit", "0"],
+            &["dreamer", "mine", "--jobs", "many"],
+            &["dreamer", "mine", "extra"],
+        ] {
+            let error = parse_dreamer_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Dreamer);
+        }
     }
 }

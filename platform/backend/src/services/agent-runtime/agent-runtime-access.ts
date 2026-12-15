@@ -9,6 +9,7 @@ import {
   startingClaudeAuthentication,
   withAgentRuntimeTemplateSettings,
 } from "@archestra/shared";
+import { assertNotManaged } from "@/auth/iac-managed-lock";
 import { withDbTransaction } from "@/database";
 import {
   AgentModel,
@@ -700,6 +701,12 @@ export async function applyAgentRuntimeToAgents(params: {
     }),
     settings,
     target,
+  });
+  // An agent managed as code takes its runtime from that code.
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "agent",
+    ids: changes.map(({ agent }) => agent.id),
   });
   const incompatible: string[] = [];
   const unfitLock: string[] = [];

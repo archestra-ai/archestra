@@ -12,6 +12,28 @@ const { test } = require('node:test');
 const native = require('./index.cjs');
 const { databaseUrl } = require('./test-database.cjs');
 
+test('deferred return reads measure native checkout and host query execution separately', { skip: !databaseUrl }, async () => {
+  await native.initializeOpenappa(databaseUrl, 2);
+  const run = family();
+  const count = (component) => native.collectOpenappaMetrics().split('\n')
+    .filter((line) => line.startsWith('appa_host_postgres_duration_seconds_count{') && line.includes(`component="${component}"`))
+    .reduce((total, line) => total + Number(line.split(' ').at(-1)), 0);
+  const before = { checkout: count('checkout'), query: count('query') };
+  const readCount = 8;
+  const results = await Promise.all(Array.from({ length: readCount }, (_, index) => native.loadDeferredReturn({
+    organizationId: run.organization,
+    sessionId: run.parent.session_id,
+    presenter: 'attended',
+    spawnCallId: `synthetic-${index}`,
+    controlTool: 'execute_remedy_plan',
+    supportsDelegation: true,
+  }, policy)));
+  assert.deepEqual(results, Array(readCount).fill(null));
+  assert.equal(count('checkout') - before.checkout, readCount * 2, 'each lookup measures both its preliminary checkout and its explicit lease');
+  assert.equal(count('query') - before.query, readCount * 2, 'each lookup measures both its preliminary query and its leased query');
+  assert.ok(!native.collectOpenappaMetrics().includes(run.organization), 'metrics never label session or organization identity');
+});
+
 const policy = {
   content: `[policy]
 version = 2
@@ -1325,7 +1347,7 @@ test('a spawned child and grandchild inherit pre-spawn parent tool results and r
       outcome: 'success',
     });
     assert.equal(withheldPost.decision, 'block', `${descendantLabel}: ${JSON.stringify(withheldPost)}`);
-    assert.match(withheldPost.approved_output, /no record of releasing a call/);
+    assert.equal(withheldPost.unreleased, 'other_trajectory', `${descendantLabel}: ${JSON.stringify(withheldPost)}`);
 
     for (const excludedRemedyId of ['post-remedy', 'pending-at-spawn', 'straddle-remedy']) {
       const outcome = await native.readRemedyOutcome(
@@ -1744,7 +1766,7 @@ test('a delayed unnamed child start bounds inherited parent history to the actua
     outcome: 'success',
   });
   assert.equal(postReplay.decision, 'block', JSON.stringify(postReplay));
-  assert.match(postReplay.approved_output, /no record of releasing a call/);
+  assert.equal(postReplay.unreleased, 'other_trajectory', JSON.stringify(postReplay));
 
   // Child keeps its pre-spawn trusted label (`publish` requires `trust = "trusted"`).
   assert.equal(
@@ -1793,7 +1815,7 @@ test('a delayed unnamed child start bounds inherited parent history to the actua
     outcome: 'success',
   });
   assert.equal(failClosedReplay.decision, 'block', JSON.stringify(failClosedReplay));
-  assert.match(failClosedReplay.approved_output, /no record of releasing a call/);
+  assert.equal(failClosedReplay.unreleased, 'other_trajectory', JSON.stringify(failClosedReplay));
 });
 
 test('encrypted and NUL-escaped ancestor tool results decode across one-hop and two-hop child history inheritance', { skip: !databaseUrl }, async () => {
@@ -2032,7 +2054,7 @@ test('encrypted and NUL-escaped ancestor tool results decode across one-hop and 
         outcome: 'success',
       });
       assert.equal(withheldPost.decision, 'block', `${mode} ${label}: ${JSON.stringify(withheldPost)}`);
-      assert.match(withheldPost.approved_output, /no record of releasing a call/);
+      assert.equal(withheldPost.unreleased, 'other_trajectory', `${mode} ${label}: ${JSON.stringify(withheldPost)}`);
     }
   }
 });

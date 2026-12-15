@@ -299,17 +299,41 @@
     "definitionHash": "13972270c4292d88d3361949bb0753910628bebc3206d18f7c8760cef754bbd4",
     "searchText": "get agent skill policy, view allowed skills allowlist, excluded skills, policy revision version, check which skills an AI agent can use, agent capabilities permissions, prepare skill policy update by agent ID"
   },
+  "get_agent_statistics": {
+    "definitionHash": "8d204f11667af0d54f3a8d861ff5bc590a78119ae87eba6038f2fb7e1d1c5951",
+    "searchText": "per-agent LLM usage statistics: requests, tokens, cost and cost time series for every agent, MCP gateway and LLM proxy in a timeframe; most expensive agents, agent spend ranking, agent cost chart"
+  },
   "get_agent_token_usage": {
     "definitionHash": "5e7b76d75c397291a5f10d715003a5cce4e27831616e96ca8d3c49e45886b73f",
     "searchText": "agent token usage total input output tokens consumption LLM usage statistics cost tracking monitor spend current agent by ID quota budget metrics"
+  },
+  "get_agent_usage": {
+    "definitionHash": "b787c4039d54943a88ad57b8b403a1996d64141925ec3d0cce30176d6d31ba00",
+    "searchText": "agent usage report grouped by day, agent, kind, source, user: LLM requests, failed requests, tokens, spend, MCP tool calls; built agents and connected clients such as Claude Code or Cursor; agent adoption, daily active usage series, client traffic"
   },
   "get_app_diagnostics": {
     "definitionHash": "1272d917046e280e51ee451ce37950981170793fa4092d10f0305f5b447411f4",
     "searchText": "get app render diagnostics, runtime errors, CSP content security policy violations, check app rendered clean after edit, debug broken app display, sandbox render status, console errors, verify app works"
   },
+  "get_app_statistics": {
+    "definitionHash": "e463014cec4156d73f7e074d17ddb0c75a188db62a8d5eb3aaa1e9ce55211783",
+    "searchText": "per-app cost statistics: build cost, runtime LLM cost, times opened, estimated chat-equivalent cost and chat session baseline, paginated and sortable; app ROI, most expensive apps, app cost report"
+  },
+  "get_app_usage": {
+    "definitionHash": "06fa5f12301adeba51df66f12d971f6cb2cd0e0ac27df781524327000cd7ae40",
+    "searchText": "app usage report grouped by day, app, user: times opened, tool calls made, LLM requests, tokens, spend; filter by person, team, app; app adoption, daily opens series, most used apps, who uses an app"
+  },
   "get_audit_log": {
     "definitionHash": "c9ba4805c1f5aab51fabfd81dbee32dcd334581f6b087e2fcf23c739ce6c2a25",
     "searchText": "read one audit log event, before and after snapshot, actor, change details"
+  },
+  "get_cost_savings_statistics": {
+    "definitionHash": "bc43f9e4cc443132b5f992178d91e01061f3698d8bd34e80106c3608f3d85ec3",
+    "searchText": "cost savings report: money saved by cost optimization, model routing and prompt caching against baseline spend for a timeframe; savings percentage, optimization impact, ROI of caching"
+  },
+  "get_cost_statistics": {
+    "definitionHash": "ebad4bb640ffea6c8b415d8dcb6d5922fbfaec855fc91641dab2499f2b771e4c",
+    "searchText": "cost overview for a timeframe: total requests, tokens, spend, active users, per-model cost series; organization or one team; team manager scope; costs page summary, how much did we spend on AI, budget report"
   },
   "get_environment": {
     "definitionHash": "689d39e4d4fe8bf5a6dd4d513ca68d6af4eac64b6e17b49e1dee0312daa6c287",
@@ -363,6 +387,10 @@
     "definitionHash": "d3f2650889c2d7ec3ea9c0c3f27087d3d4949f7ff19055cc9fe5db3440243fe9",
     "searchText": "read one LLM provider API key metadata, provider, scope, base URL, plan"
   },
+  "get_llm_proxy_statistics": {
+    "definitionHash": "64c270acf0c361479c607052e8a1a32bf2f07f45f09949b1298ea5f182d93a97",
+    "searchText": "LLM proxy usage by authentication method and credential: virtual key, OAuth client, service account, provider key, model pool, label grouping; requests, tokens, billed spend, totals and time series; cost per API key, chargeback by label, failover attempts"
+  },
   "get_llm_proxy_token_usage": {
     "definitionHash": "82ff98a0b8752330938b6402e5c37d46ad04b26a4e568ff59868cdeee0e41731",
     "searchText": "LLM proxy token usage total input output tokens consumption statistics, track AI model usage, monitor costs, prompt completion token count, usage metrics report"
@@ -370,6 +398,10 @@
   "get_llm_session_logs": {
     "definitionHash": "10646837180436605762e10419d0a0a008a479427907aa5ede551e86c7967bd3",
     "searchText": "get LLM session logs, gateway request and response history, conversation interactions, prompts and completions, paginated by limit offset, session ID or interaction ID, debug AI model calls, audit LLM traffic, inspect chat transcript"
+  },
+  "get_llm_usage": {
+    "definitionHash": "3b27eeac71d4253582665de2868a749a864c8c691d0a0eb213051f4b90c43ac2",
+    "searchText": "LLM usage and spend report grouped by day, team, agent, user, virtual key credential, provider, model, source, reasoning effort, direct or delegated subagent invocation, parent agent, root agent; requests, failed requests, tokens, billed cost; daily time series, subagent cost rollup, chargeback dashboard"
   },
   "get_mcp_gateway": {
     "definitionHash": "fbf4b444cf2dda0015f1a43c6fea304051cdee7a05b6c9b3b0b5cfc49a6af1c1",
@@ -387,6 +419,10 @@
     "definitionHash": "4ec488d9226cab78deb39f625cc3d75523710531908f50f4a87fffff6003045c",
     "searchText": "list MCP servers catalog, browse available integrations, find candidate servers for agent tool assignment, filter by access mine shared organization others, shared with team role user service account, owner creator, my MCP servers"
   },
+  "get_mcp_tool_call_usage": {
+    "definitionHash": "eef1fa795341370d151724482a24e2aff9c5bdf8ad333f08395956f01a1fa3ff",
+    "searchText": "MCP tool call counts and error counts grouped by day, MCP server, tool name, user, agent, app; filter by person, team, agent, app, server, tool; most used tools, tool error rate, daily tool call series, server popularity"
+  },
   "get_member": {
     "definitionHash": "5f9e794cad5bd3482eb8ba176f4e18826a6f891e77827e386297101905c1763e",
     "searchText": "look up one organization member by user id or email, name, role"
@@ -394,6 +430,26 @@
   "get_member_owned_resources": {
     "definitionHash": "2bc85e59626ed359e1bb510f54efddbb8cecc690e115e75a309baca7c2f9d13e",
     "searchText": "what a member owns before removal, shared resources moving to new owner, personal resources deleted, offboarding preview"
+  },
+  "get_model_statistics": {
+    "definitionHash": "3e10697d213a0e7a2b9ddace234bd81fa1851c429bc38f4d7f6c44aa52ddfe14",
+    "searchText": "per-model usage statistics across the organization: requests, tokens, cost and cost time series by model for a timeframe; most used models, model spend comparison, model mix chart"
+  },
+  "get_model_usage": {
+    "definitionHash": "c9a0ffa9c400195b49d12e9ac569462af8c502fe9a4864a2b9b8d73e42e793ea",
+    "searchText": "one model's usage broken down by person, key, agent or client for a timeframe, paginated; who uses this model, which agents or API keys drive a model's spend, model consumers"
+  },
+  "get_my_model_usage": {
+    "definitionHash": "329b41393bdb9514d140c0d33c763a599fbad0842cbea9479609013cb1ec6d0a",
+    "searchText": "my own usage of one model broken down by client application for a timeframe, paginated; which of my tools used this model, personal model consumption"
+  },
+  "get_my_statistics": {
+    "definitionHash": "e7000b0a0a70708ba6cae06a6aeba6fb30842bfaf9f6d779328fccc9d422230d",
+    "searchText": "my own usage for a timeframe: requests, tokens, billed and subscription spend, active days, model mix; personal cost summary, how much have I used, my AI spend"
+  },
+  "get_my_usage_breakdown": {
+    "definitionHash": "716c530feb5240b796bcaa49153d26fe3f29c06bcf2991404afef762d0f620ac",
+    "searchText": "explain my own usage: client applications, token split across fresh input, cache read, cache write and output, context size distribution, costliest sessions; why is my usage high, personal spend drivers"
   },
   "get_oauth_client": {
     "definitionHash": "f4790b801dda26fa9cf770b8b0eeb3df60b7054df6e6c88810e668ff96baafa5",
@@ -410,6 +466,10 @@
   "get_organization_settings": {
     "definitionHash": "f6cde5cf4272b6b6841fd7b83471d4c7e2d96edb512bf5af3b6efac2bb293c78",
     "searchText": "read organization settings configuration, every settings group, default model, auth, security, connection, knowledge, MCP, integration options, admin overview"
+  },
+  "get_overview_statistics": {
+    "definitionHash": "a11fbfc57da3bb2ef08a436b3d7287e2e10a51dacc914274a4b055bb4ed8887e",
+    "searchText": "organization usage overview totals and leaders: requests, tokens, cost, top agent, top model, top team for a timeframe; headline numbers, summary dashboard, executive snapshot"
   },
   "get_plugin": {
     "definitionHash": "d54e962cce6d1cba4963489827e7651bc582d8721d334b8ac06ca6503681d765",
@@ -451,9 +511,25 @@
     "definitionHash": "d58adff22b329af0590f3377f6c119382c2a68e3a84fc739382fec9fa784cada",
     "searchText": "read one service account, role, status"
   },
+  "get_skill_statistics": {
+    "definitionHash": "2d1af5c514cc6936e38286e7e9a5c993a9ec02333dd1b34af11035e35bd4fcda",
+    "searchText": "per-skill cost statistics: context tokens a skill adds, activations, attributed spend of turns that ran with the skill, paginated and sortable; skill footprint, heaviest skills, skill cost report"
+  },
+  "get_skill_usage": {
+    "definitionHash": "c0396f81217b1ffc3c163aebb3aac33ec560244f7af825fc93d2535294f4659a",
+    "searchText": "skill usage report grouped by day, skill, user: activations, context tokens added, distinct people; filter by person, team, skill; skill adoption, daily activation series, most used skills, who uses a skill"
+  },
   "get_team": {
     "definitionHash": "4aa110f171171e783f89142b4cf141a8a575ccf1242fc957e2168c025e0151b6",
     "searchText": "get team details by ID or name, lookup group in organization, team info, member count, how many members, find team, view team"
+  },
+  "get_team_statistics": {
+    "definitionHash": "0977e346df8d497f00200fbf483b69c3c4c72d166b674612f2a25cc94c4f6530",
+    "searchText": "team usage statistics, per team LLM spend and cost report, requests, tokens, member and agent counts, cost over time chart, timeframe or custom date range, filter one team, department chargeback, which team spends most, usage dashboard, costs page data"
+  },
+  "get_user_statistics": {
+    "definitionHash": "bca36279734d17020a6c61cddf308904213bfb5407fe117dc7bd3c3260481842",
+    "searchText": "per-person LLM usage statistics: requests, tokens, cost, model mix per user, paginated and sortable, optional time series and per-model breakdown; AI adoption report, top users, spend per employee, leaderboard"
   },
   "get_virtual_key": {
     "definitionHash": "875f27a0d1eead41d968c80d9bd94b18ff3d3b92984c92afd3ada5ca6eb014a1",
@@ -615,6 +691,10 @@
     "definitionHash": "340bcabeeae5ddecc50d1207d3f4fdda3b43e3fd5c3cc4fea43832385c38f664",
     "searchText": "post progress update message to Slack thread for agent runtime run task, status update, notify user input or approval needed, change of plan, long wait notification, send interim message, report progress"
   },
+  "post_channel_message": {
+    "definitionHash": "1eb72c5c2fbb0d1e65d3d2cc62089d7106c45c84df559202af7d584243a93042",
+    "searchText": "send message to Slack channel, Jira issue comment or Telegram group as agent bot, post report or announcement, reply in thread, scheduled run notification, alert team, publish daily summary, update incident ticket, message permalink"
+  },
   "preview_app_tool": {
     "definitionHash": "9e8fda006407114aec15e581ec70956d831ead9f397e32455df53d44426c49fc",
     "searchText": "preview run app assigned MCP tool server-side, test tool call with arguments, inspect real output response shape schema before writing app code, debug app authoring, check auth required, sample tool result"
@@ -646,6 +726,10 @@
   "read_app": {
     "definitionHash": "5518b5d319213f90edc7dac98a68c4ca548257e15edce84e007319e9e0a9a06e",
     "searchText": "read app HTML source code, get saved app content, view stored page markup before editing, fetch specific or older version, version history, byte size, name, scope, paginate large document by character offset and limit window"
+  },
+  "read_channel_messages": {
+    "definitionHash": "339cedec048559a7942817facd5e8f6d621b3d0f1e1b052a65c8ad5892ae229b",
+    "searchText": "read Slack channel messages or Jira issue comments as agent bot, check channel history since last report, read replies in thread, see what team said, find earlier report, catch up on alerts channel, scheduled run reads feedback, ticket discussion"
   },
   "read_file": {
     "definitionHash": "1535e309dbe3ed33ac75f5b6c9af310511be91c5c2d71f0e631675f944d73383",
@@ -906,10 +990,6 @@
   "update_skills_settings": {
     "definitionHash": "d30c7ae165a92543f7c45f3877cc71b29f9fd268457b3328fdba361e4e492a86",
     "searchText": "change skills settings, enable disable online skill catalog, skill marketplace anonymous access, organization skill options"
-  },
-  "update_team_member_role": {
-    "definitionHash": "d1f24a04c4f5c6bb562c62fe77d35a2e0fad014d35d62c2faa2eee6d06f27b40",
-    "searchText": "change team member role, promote user to team admin, demote admin to member, update team permissions, grant or revoke admin access, manage team membership roles"
   },
   "update_virtual_key": {
     "definitionHash": "921959f3579667f738bec5c60092a0d58154e59307c310feecf3ea33809b19eb",

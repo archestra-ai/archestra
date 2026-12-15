@@ -179,11 +179,23 @@ pub(crate) struct Client {
     http: reqwest::Client,
     base: String,
     key: String,
+    /// The part of the path before each call's own, such as `/api/rooms`.
+    prefix: &'static str,
 }
 
 impl Client {
     /// A client whose every call takes at most `deadline`.
     pub(crate) fn new(base: &str, key: &str, deadline: Duration) -> Result<Self, Failure> {
+        Self::under("/api/rooms", base, key, deadline)
+    }
+
+    /// A client for the API under `prefix`, such as `/api/dreamer`.
+    pub(crate) fn under(
+        prefix: &'static str,
+        base: &str,
+        key: &str,
+        deadline: Duration,
+    ) -> Result<Self, Failure> {
         let http = reqwest::Client::builder()
             .user_agent(concat!("archestra-cli/", env!("CARGO_PKG_VERSION")))
             .timeout(deadline)
@@ -194,6 +206,7 @@ impl Client {
             http,
             base: base.to_owned(),
             key: key.to_owned(),
+            prefix,
         })
     }
 
@@ -205,14 +218,14 @@ impl Client {
     /// Makes one call and returns the body of a 2xx answer, at most `max`
     /// bytes. What the answer means is settled by its status before its body
     /// is read: a refusal whose reason cannot be read is still that refusal.
-    async fn call(
+    pub(crate) async fn call(
         &self,
         method: reqwest::Method,
         path: &str,
         body: Option<(&str, Vec<u8>)>,
         max: usize,
     ) -> Result<Vec<u8>, Failure> {
-        let url = format!("{}/api/rooms{path}", self.base);
+        let url = format!("{}{}{path}", self.base, self.prefix);
         let network = |error: reqwest::Error| Failure::Network(self.shown(&error.to_string()));
         let mut request = self
             .http

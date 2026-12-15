@@ -2,7 +2,6 @@ import { RouteId } from "@archestra/shared";
 import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import config from "@/config";
 import { DESKTOP_TUNNEL_PREFIX } from "@/routes/route-paths";
 import { servedProgramService } from "@/services/archestra-cli/served-program";
 import {
@@ -103,7 +102,8 @@ const desktopTunnelRoutes: FastifyPluginAsyncZod = async (fastify) => {
         program: program && {
           version: program.version,
           sha256: program.sha256,
-          auto_update: config.mcpBridge.autoUpdateEnabled,
+          // Always on. Programs from 0.1.9 on still read the field.
+          auto_update: true,
         },
       };
     },

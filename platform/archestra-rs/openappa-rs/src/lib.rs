@@ -52,7 +52,7 @@ use crate::{
         cancelled_call, claim_operation, claim_result, expected_actor, finish_operation,
         finish_remedy, operation_semantic, proposed, read_operation_state,
         recorded_call_presentation, recorded_clears_ahead, recorded_declaration, remedy_binding,
-        required_arguments, result_untracked, tool_call_context,
+        required_arguments, result_untracked, tool_call_context, unreleased_call,
     },
     remedy::{
         OutputSource, RemedyAct, authoritative_unexecuted_response, decision_text,
@@ -133,13 +133,18 @@ impl Sql<'_> {
         operation: impl FnOnce(&mut postgres::Client) -> Result<T, PostgresError> + Send + 'static,
     ) -> Result<T, SqlError> {
         if let Some(pg) = self.0.postgres() {
-            return Ok(pg.with_client(operation)?);
+            return Ok(pg.with_client(move |client| {
+                metrics::measure_postgres(metrics::PostgresComponent::Query, || operation(client))
+            })?);
         }
-        let leased = self.0.lease()?;
+        let leased =
+            metrics::measure_postgres(metrics::PostgresComponent::Checkout, || self.0.lease())?;
         let pg = leased
             .postgres()
             .ok_or_else(|| PostgresError("OpenAPPA requires PostgreSQL storage".into()))?;
-        Ok(pg.with_client(operation)?)
+        Ok(pg.with_client(move |client| {
+            metrics::measure_postgres(metrics::PostgresComponent::Query, || operation(client))
+        })?)
     }
 }
 
@@ -692,7 +697,10 @@ impl State {
     /// This state over one pooled connection, for a short read: the store is a
     /// lease of it and the runtime reads through that lease.
     async fn lease(&self) -> napi::Result<Leased> {
-        let store = Arc::new(self.store.lease().map_err(SqlError::from)?);
+        let store = Arc::new(
+            metrics::measure_postgres(metrics::PostgresComponent::Checkout, || self.store.lease())
+                .map_err(SqlError::from)?,
+        );
         Ok(Leased {
             state: State {
                 runtime: Arc::new(self.runtime.on(store.clone())),
@@ -1864,7 +1872,10 @@ impl State {
         // answered without claiming a receipt for it.
         let inherited = match result_untracked(pg, &key, &operation)? {
             true => match inherited_result(pg, self.store.cipher(), input, &call_id)? {
-                None => return Ok(unknown_result_response()),
+                None => {
+                    let unreleased = unreleased_call(pg, input, &actor.root.0, &call_id)?;
+                    return Ok(unknown_result_response(&call_id, unreleased));
+                }
                 found => found,
             },
             false => None,
@@ -1929,7 +1940,11 @@ impl State {
                 let Some(response) = inherited else {
                     // No call holds this id yet, and one judged under it later must not find
                     // this answer, as a call the runtime could not judge would.
-                    return answered_unrecorded(receipts, unknown_result_response());
+                    let unreleased = unreleased_call(pg, input, &actor.root.0, &call_id)?;
+                    return answered_unrecorded(
+                        receipts,
+                        unknown_result_response(&call_id, unreleased),
+                    );
                 };
                 let approved = decision_text(&response)?;
                 self.store

@@ -114,6 +114,7 @@ class KnowledgeSettingsService {
         model,
         apiKey: resolved.apiKey,
         baseUrl: resolved.baseUrl,
+        azureIdentity: resolved.azureIdentity,
         dimensions: modelRow.embeddingDimensions,
         provider: resolved.provider,
       });
@@ -166,6 +167,7 @@ class KnowledgeSettingsService {
           provider: resolved.provider,
           apiKey: resolved.apiKey,
           baseUrl: resolved.baseUrl,
+          azureIdentity: resolved.azureIdentity,
           model,
           query: "hello",
           documents: ["hello world"],

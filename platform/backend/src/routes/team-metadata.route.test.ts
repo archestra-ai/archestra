@@ -45,7 +45,7 @@ describe("team metadata lists", () => {
   }
 
   for (const role of ["admin", "member"] as const) {
-    test(`preserves ${role} visibility, filters, pagination and membership role`, async ({
+    test(`preserves ${role} visibility, filters and pagination`, async ({
       makeMember,
       makeUser,
       makeOrganization,
@@ -63,8 +63,8 @@ describe("team metadata lists", () => {
         parentId: parent.id,
       });
       await makeTeam(ctx.organizationId, other.id, { name: "Gamma" });
-      await makeTeamMember(parent.id, ctx.user.id, { role: "admin" });
-      await makeTeamMember(child.id, ctx.user.id, { role: "member" });
+      await makeTeamMember(parent.id, ctx.user.id, { manages: true });
+      await makeTeamMember(child.id, ctx.user.id);
       await makeTeamMember(parent.id, other.id);
       await TeamLabelModel.syncTeamLabels(parent.id, [
         { key: "tier", value: "one" },
@@ -105,15 +105,6 @@ describe("team metadata lists", () => {
         expect(
           light.json().data.map((team: { id: string }) => team.id),
         ).not.toContain(foreignTeam.id);
-        if (query === "mine=true" || role === "member") {
-          expect(
-            light
-              .json()
-              .data.every(
-                (team: { myRole?: string }) => team.myRole !== undefined,
-              ),
-          ).toBe(true);
-        }
       }
       const full = (
         await ctx.app.inject({ method: "GET", url: "/api/teams?name=Alpha" })
@@ -145,7 +136,7 @@ describe("team metadata lists", () => {
         name: "Beta",
         parentId: parent.id,
       });
-      await makeTeamMember(parent.id, ctx.user.id, { role: "admin" });
+      await makeTeamMember(parent.id, ctx.user.id, { manages: true });
       await makeTeamMember(parent.id, other.id);
       await makeTeamMember(parent.id, third.id);
       await makeTeamMember(child.id, ctx.user.id);

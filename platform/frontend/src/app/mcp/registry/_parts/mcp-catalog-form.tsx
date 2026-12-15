@@ -36,10 +36,7 @@ import {
 import { BetaBadge } from "@/components/beta-badge";
 import { ContainerDeploymentFields } from "@/components/container-deployment-fields";
 import { DesktopMcpTargetField } from "@/components/desktop-mcp-target-field";
-import {
-  AddListItemButton,
-  EmptyListState,
-} from "@/components/empty-list-state";
+import { AddListItemButton, EmptyState } from "@/components/empty-state";
 import {
   type EnterpriseManagedConfigInput,
   EnterpriseManagedCredentialFields,
@@ -771,8 +768,9 @@ export function McpCatalogForm({
         onClick={(event) => event.stopPropagation()}
       >
         <Badge
+          size="xs"
           variant="secondary"
-          className="text-[10px] tracking-wide hover:bg-secondary/80"
+          className="tracking-wide hover:bg-secondary/80"
         >
           OIDC not configured
           <ExternalLink className="ml-1 h-3 w-3" />
@@ -1477,8 +1475,9 @@ export function McpCatalogForm({
                   }
                 >
                   {imagePullSecretFields.length === 0 ? (
-                    <EmptyListState
-                      message="No image pull secrets yet."
+                    <EmptyState
+                      variant="inline"
+                      title="No image pull secrets yet."
                       action={addImagePullSecretButton}
                     />
                   ) : (
@@ -2443,8 +2442,9 @@ export function McpCatalogForm({
                   description="Extra values sent with every request to this server."
                 >
                   {additionalHeaderFields.length === 0 ? (
-                    <EmptyListState
-                      message="No headers yet."
+                    <EmptyState
+                      variant="inline"
+                      title="No headers yet."
                       action={addHeaderButton}
                     />
                   ) : (
@@ -2905,8 +2905,9 @@ function AuthMethodCard(params: {
             {params.customBadge ??
               (params.badge && (
                 <Badge
+                  size="xs"
                   variant={params.badge.variant ?? "default"}
-                  className="text-[10px] tracking-wide"
+                  className="tracking-wide"
                 >
                   {params.badge.label}
                 </Badge>

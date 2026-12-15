@@ -15,12 +15,12 @@ import { cn } from "@/lib/utils/tailwind";
  *
  * Composition is icon, then a `font-medium` title span, then
  * `<InlineNoticeText>` for the explanation, then an optional trailing action
- * (`className="ml-auto"`). On mobile, the explanation takes a full row below
- * the title. From `sm` up, they share a row and wrap when needed.
+ * (`className="ml-auto"`). A title always sits above its explanation, never
+ * beside it: the explanation takes a full row below, in line with the title.
+ * A notice without a title keeps its explanation beside the icon.
  *
- * When the explanation runs to a sentence or more, wrap the title and text in
- * `<InlineNoticeBody>`: the title sits on its own line with the explanation
- * directly below, and the icon and action centre on the pair.
+ * Wrapping the title and text in `<InlineNoticeBody>` gives the same stack,
+ * with the icon and action centred on the pair instead of on the title's row.
  *
  * The variant carries every colour, including the explanation's: never hand a
  * child its own amber/red class, or the two drift apart the next time a
@@ -57,7 +57,11 @@ const inlineNoticeVariants = cva(
        * the pictogram highlighted in the variant's colour while text stays muted.
        */
       plain: {
-        false: "rounded-md border px-2.5 py-1.5 max-sm:[&>svg]:hidden",
+        // The long selector is an explanation that follows a title, rather
+        // than the icon or another explanation: it drops to a row of its own.
+        // Written out in full each time so Tailwind can see the class.
+        false:
+          "rounded-md border px-2.5 py-1.5 max-sm:[&>svg]:hidden [&>:not(svg):not([data-slot=inline-notice-text])+[data-slot=inline-notice-text]]:w-full [&>:not(svg):not([data-slot=inline-notice-text])+[data-slot=inline-notice-text]]:flex-none",
         true: "flex-nowrap items-start gap-x-1.5 **:data-[slot=inline-notice-text]:w-auto **:data-[slot=inline-notice-text]:flex-1",
       },
       mobileLayout: {
@@ -77,6 +81,20 @@ const inlineNoticeVariants = cva(
       },
     },
     compoundVariants: [
+      // Under the title, not under the icon: indent by the icon and the gap.
+      // Below `sm` a boxed notice has no icon, so nothing to step past.
+      {
+        plain: false,
+        size: "xs",
+        class:
+          "sm:has-[>svg]:[&>:not(svg):not([data-slot=inline-notice-text])+[data-slot=inline-notice-text]]:pl-5.5",
+      },
+      {
+        plain: false,
+        size: "sm",
+        class:
+          "sm:has-[>svg]:[&>:not(svg):not([data-slot=inline-notice-text])+[data-slot=inline-notice-text]]:pl-6",
+      },
       {
         variant: "warning",
         plain: false,
@@ -141,11 +159,11 @@ export function InlineNotice({
 }
 
 /**
- * The explanation beside the title. Its colour comes from the variant.
+ * The explanation under the title, or beside the icon when there is no
+ * title. Its colour comes from the variant.
  *
  * A `div`, not a `span`: some notices explain themselves with a list of
- * validation failures, and a `<ul>` inside a `<span>` is invalid HTML. As a
- * flex item it still sits on the title's row and wraps the same way.
+ * validation failures, and a `<ul>` inside a `<span>` is invalid HTML.
  */
 export function InlineNoticeText({
   className,

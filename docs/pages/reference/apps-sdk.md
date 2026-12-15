@@ -77,7 +77,7 @@ Use files for documents the app produces or the viewer keeps, such as a generate
 
 ### Tools
 
-- `archestra.tools.list()` - The assigned tools the viewer may call, plus the built-in file tools, each with its input schema.
+- `archestra.tools.list()` - The assigned tools the viewer may call, plus the built-in file tools and usage reports, each with its input schema.
 - `archestra.tools.call(name, args)` - Calls an assigned tool. Pass `name` exactly as `tools.list()` returns it, for example `github__list_issues`.
 
 `tools.call` resolves to the first of these that the result has:
@@ -94,6 +94,15 @@ A tool runs as the viewer, with the viewer's own MCP credentials: their personal
 When the viewer has not connected the tool's MCP server, or must reconnect it, the call rejects with `{ code: "auth_required", url }`. Show the error message with `url` as a link. Once the viewer connects, the next call succeeds.
 
 An app can call only its assigned tools and its own storage, file, and LLM methods. `tools.call` also runs the built-in file tools that `archestra.files` does not wrap, such as [`read_file`](/docs/reference/archestra-mcp-server#read_file) and [`edit_file`](/docs/reference/archestra-mcp-server#edit_file). Assign tools from the app's **Tools** tab in the MCP Registry, or with the `tools` argument of [`scaffold_app`](/docs/reference/archestra-mcp-server#scaffold_app) and [`set_app_tools`](/docs/reference/archestra-mcp-server#set_app_tools). Assignable tools come from the app's [environment](/docs/admin/environments) and the Default environment.
+
+The usage reports need no assignment. They return what the viewer may see on the Costs and Usage pages, and reject for a viewer without access:
+
+- [`get_team_statistics`](/docs/reference/archestra-mcp-server#get_team_statistics) - Requests, tokens, and cost per team.
+- [`get_llm_usage`](/docs/reference/archestra-mcp-server#get_llm_usage) - LLM usage grouped by day, team, agent, person, or model.
+- [`get_agent_usage`](/docs/reference/archestra-mcp-server#get_agent_usage), [`get_mcp_tool_call_usage`](/docs/reference/archestra-mcp-server#get_mcp_tool_call_usage), [`get_app_usage`](/docs/reference/archestra-mcp-server#get_app_usage), [`get_skill_usage`](/docs/reference/archestra-mcp-server#get_skill_usage) - Usage of agents, MCP tools, apps, and skills, grouped the same way.
+- [`get_my_statistics`](/docs/reference/archestra-mcp-server#get_my_statistics) - The viewer's own usage, which every viewer may read.
+
+`archestra.tools.list()` returns the rest, such as per-model and per-app cost.
 
 ### LLM
 

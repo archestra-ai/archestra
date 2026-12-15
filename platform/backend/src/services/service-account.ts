@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ResourcePermissionGrant } from "@archestra/shared";
 import type { z } from "zod";
+import { assertLabelsWritable } from "@/auth/iac-managed-lock";
 import { getPermissionsForUserContext, userHasPermission } from "@/auth/utils";
 import OrganizationRoleModel from "@/models/organization-role";
 import ServiceAccountModel from "@/models/service-account";
@@ -12,7 +13,7 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import { validateServiceAccountTeamLink } from "@/services/role-assignment";
 // SPDX-SnippetEnd
 import { requireServiceAccountAccess } from "@/services/service-account-access";
-import { canManageTeamMembers } from "@/services/team-authorization";
+import { canManageTeam } from "@/services/team-authorization";
 import {
   ApiError,
   type CreateServiceAccountBodySchema,
@@ -73,6 +74,12 @@ export async function createServiceAccount(params: {
 }) {
   const { organizationId, userId } = params.caller;
   const { input } = params;
+  await assertLabelsWritable({
+    organizationId,
+    kind: "serviceAccount",
+    currentIds: [],
+    nextLabels: input.labels,
+  });
   await validateRoleOrThrow({ role: input.role, organizationId, userId });
   await validateTeamLinkOrThrow({
     teamId: input.teamId,
@@ -121,6 +128,12 @@ export async function updateServiceAccount(params: {
     userId,
     id,
     action: "update",
+  });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "serviceAccount",
+    currentIds: [id],
+    nextLabels: input.labels,
   });
   const current = await ServiceAccountModel.findAccount(id, organizationId);
   if (input.role) {
@@ -293,15 +306,16 @@ async function validateTeamLinkOrThrow(params: {
     "update",
   );
   if (
-    !(await canManageTeamMembers({
+    !(await canManageTeam({
       isOrgTeamManager,
       userId: params.userId,
+      organizationId: params.organizationId,
       teamId: params.teamId,
     }))
   ) {
     throw new ApiError(
       403,
-      "You must be a team admin to link a service account to this team",
+      "You need edit access to this team to link a service account to it",
     );
   }
   if (params.teamId === params.linkedTeamId) return;

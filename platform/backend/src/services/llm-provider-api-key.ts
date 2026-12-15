@@ -21,6 +21,10 @@ import {
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import {
+  assertLabelsWritable,
+  assertNotManaged,
+} from "@/auth/iac-managed-lock";
 import { isAnthropicKeylessAuthEnabled } from "@/clients/anthropic-keyless-auth";
 import { isAzureOpenAiEntraIdEnabled } from "@/clients/azure-openai-credentials";
 import {
@@ -54,8 +58,11 @@ import { ResourcePermissions } from "@/services/resource-permissions";
 import { withLatestRotatedRefreshToken } from "@/services/subscription-credential-rotation";
 import {
   ApiError,
+  type AzureIdentity,
+  AzureIdentitySchema,
   LabelWithDetailsSchema,
   type LlmProviderApiKey,
+  type LlmProviderApiKeyWithScopeInfo,
   type ResourceVisibilityScope,
 } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
@@ -71,6 +78,57 @@ import {
  * base settings that use it. No function here returns a key's secret value.
  */
 
+export const AZURE_IDENTITY_FIELD_DESCRIPTION =
+  "Azure AI Foundry only, for a connection without an API key: the " +
+  "Microsoft Entra tenant and managed identity client ID it signs in as, " +
+  "and the subscription its deployment discovery is limited to. A value " +
+  "left out comes from the deployment's own identity.";
+
+/**
+ * Refuses an identity on a connection that cannot use one: only a keyless
+ * Azure AI Foundry connection signs in with Microsoft Entra ID.
+ */
+export function assertAzureIdentityAllowed(params: {
+  provider: SupportedProvider;
+  azureIdentity: AzureIdentity | null | undefined;
+  hasApiKey: boolean;
+}): void {
+  if (!hasAzureIdentity(params.azureIdentity)) return;
+  if (params.provider !== "azure") {
+    throw new ApiError(
+      400,
+      "A Microsoft Entra identity can only be set on an Azure AI Foundry connection",
+    );
+  }
+  if (params.hasApiKey) {
+    throw new ApiError(
+      400,
+      "A Microsoft Entra identity cannot be combined with an API key. Remove the API key to sign in with Microsoft Entra ID.",
+    );
+  }
+  if (!isAzureOpenAiEntraIdEnabled()) {
+    throw new ApiError(
+      400,
+      "Microsoft Entra ID authentication is not enabled for Azure AI Foundry on this deployment",
+    );
+  }
+}
+
+/** Null when the identity names nothing, so an emptied form clears the column. */
+export function normalizeAzureIdentity(
+  identity: AzureIdentity | null | undefined,
+): AzureIdentity | null {
+  return identity && hasAzureIdentity(identity) ? identity : null;
+}
+
+function hasAzureIdentity(
+  identity: AzureIdentity | null | undefined,
+): identity is AzureIdentity {
+  return Boolean(
+    identity?.tenantId || identity?.clientId || identity?.subscriptionId,
+  );
+}
+
 export const UpdateLlmProviderApiKeyBodySchema = z
   .object({
     name: z.string().trim().min(1).optional(),
@@ -78,6 +136,9 @@ export const UpdateLlmProviderApiKeyBodySchema = z
     baseUrl: z.string().url().nullable().optional(),
     inferenceBaseUrl: z.string().url().nullable().optional(),
     extraHeaders: z.record(z.string(), z.string()).nullable().optional(),
+    azureIdentity: AzureIdentitySchema.nullable()
+      .optional()
+      .describe(AZURE_IDENTITY_FIELD_DESCRIPTION),
     isPrimary: z.boolean().optional(),
 
     /** Bedrock-only: AWS access key ID for SigV4 auth */
@@ -119,6 +180,7 @@ export async function testApiKeyOrThrow(params: {
   apiKey: string;
   baseUrl?: string | null;
   extraHeaders?: Record<string, string> | null;
+  azureIdentity?: AzureIdentity | null;
   /** Existing key row the credential belongs to, when re-testing a stored key. */
   providerApiKeyId?: string;
   /** Resolves the organization's own name for the provider, on failure only. */
@@ -139,6 +201,7 @@ export async function testApiKeyOrThrow(params: {
       baseUrl,
       extraHeaders,
       providerApiKeyId,
+      azureIdentity: params.azureIdentity,
     });
   } catch (error) {
     const rawMessage = error instanceof Error ? error.message : String(error);
@@ -278,6 +341,7 @@ export async function testKeylessAzureEntraOrThrow(
   context: "discovery" | "runtime",
   baseUrl?: string | null,
   extraHeaders?: Record<string, string> | null,
+  azureIdentity?: AzureIdentity | null,
 ): Promise<void> {
   try {
     await testProviderApiKey({
@@ -285,6 +349,7 @@ export async function testKeylessAzureEntraOrThrow(
       apiKey: "",
       baseUrl,
       extraHeaders,
+      azureIdentity,
     });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -382,6 +447,11 @@ export async function authorizeApiKeyAccess(params: {
     scope: params.apiKey.id,
     action: params.action ?? "update",
   });
+  await assertNotManaged({
+    organizationId: params.organizationId,
+    kind: "llmProviderApiKey",
+    ids: [params.apiKey.id],
+  });
 }
 // SPDX-SnippetEnd
 
@@ -398,6 +468,7 @@ function assertSystemKeyCredentialsUnchanged(params: {
     baseUrl?: string | null;
     inferenceBaseUrl?: string | null;
     extraHeaders?: Record<string, string> | null;
+    azureIdentity?: AzureIdentity | null;
     awsAccessKeyId?: string;
     awsSecretAccessKey?: string;
     awsSessionToken?: string;
@@ -410,6 +481,7 @@ function assertSystemKeyCredentialsUnchanged(params: {
     body.baseUrl !== undefined ||
     body.inferenceBaseUrl !== undefined ||
     body.extraHeaders !== undefined ||
+    body.azureIdentity !== undefined ||
     body.awsAccessKeyId !== undefined ||
     body.awsSecretAccessKey !== undefined ||
     body.awsSessionToken !== undefined;
@@ -760,6 +832,38 @@ export function validateProviderAllowed(provider: SupportedProvider): void {
 // Reads shared with the new-chat bootstrap (routes/bootstrap.ts). Each returns
 // exactly what its endpoint sends.
 
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/** Apply the same personal ownership and update grants as authorizeApiKeyAccess. */
+async function filterProviderKeySettings(
+  keys: LlmProviderApiKeyWithScopeInfo[],
+  caller: { organizationId: string; userId: string },
+) {
+  const editable = await ResourcePermissions.getPermittedIds({
+    organizationId: caller.organizationId,
+    userId: caller.userId,
+    resource: "llmProviderApiKey",
+    action: "update",
+    scopes: keys
+      .filter((key) => key.userId === null || key.userId === caller.userId)
+      .map((key) => key.id),
+  });
+  return keys.map((key) =>
+    editable.has(key.id)
+      ? key
+      : {
+          ...key,
+          secretId: null,
+          extraHeaders: null,
+          baseUrl: null,
+          inferenceBaseUrl: null,
+          azureIdentity: null,
+        },
+  );
+}
+// SPDX-SnippetEnd
+
 /** `GET /api/llm-provider-api-keys` */
 export async function getVisibleLlmProviderApiKeys(params: {
   query: {
@@ -785,7 +889,7 @@ export async function getVisibleLlmProviderApiKeys(params: {
     action: "update",
   });
 
-  return LlmProviderApiKeyModel.getVisibleKeys(
+  const keys = await LlmProviderApiKeyModel.getVisibleKeys(
     organizationId,
     userId,
     userTeamIds,
@@ -804,6 +908,7 @@ export async function getVisibleLlmProviderApiKeys(params: {
     },
     { includeSubscriptionInfo: true },
   );
+  return filterProviderKeySettings(keys, params);
 }
 
 /** `GET /api/llm-provider-api-keys/available` */
@@ -857,16 +962,16 @@ export async function getAvailableLlmProviderApiKeys(params: {
     }
   }
 
-  const bestModelsByApiKeyId =
-    await LlmProviderApiKeyModelLinkModel.getBestModelsForApiKeys(
+  const [keys, bestModelsByApiKeyId] = await Promise.all([
+    filterProviderKeySettings(apiKeys, params),
+    LlmProviderApiKeyModelLinkModel.getBestModelsForApiKeys(
       apiKeys.map((key) => key.id),
-    );
-
-  const apiKeysWithBestModel = apiKeys.map((key) => ({
+    ),
+  ]);
+  return keys.map((key) => ({
     ...key,
     bestModelId: bestModelsByApiKeyId.get(key.id)?.id ?? null,
   }));
-  return apiKeysWithBestModel;
 }
 
 /**
@@ -928,13 +1033,15 @@ export async function getLlmProviderApiKey(params: {
     throw new ApiError(404, "LLM provider API key not found");
   }
 
-  return {
+  const key = {
     ...apiKey,
     labels: await LlmProviderApiKeyLabelModel.getLabelsFor(apiKey.id),
     createdBy: await CreatedByModel.resolveOne(
       CreatedByModel.id(apiKey, apiKey.createdBy),
     ),
   };
+  const [result] = await filterProviderKeySettings([key], params);
+  return result;
 }
 
 export async function updateLlmProviderApiKey(params: {
@@ -957,8 +1064,37 @@ export async function updateLlmProviderApiKey(params: {
     userId,
     organizationId,
   });
+  await assertLabelsWritable({
+    organizationId,
+    kind: "llmProviderApiKey",
+    currentIds: [apiKeyFromDB.id],
+    nextLabels: body.labels,
+  });
+  if (body.isPrimary) {
+    // Promoting this key demotes the current primary, which code may own.
+    await assertNotManaged({
+      organizationId,
+      kind: "llmProviderApiKey",
+      ids: await LlmProviderApiKeyModel.findPrimaryIds({
+        organizationId,
+        provider: apiKeyFromDB.provider as SupportedProvider,
+        userId: apiKeyFromDB.userId,
+        excludeId: apiKeyFromDB.id,
+      }),
+      refusedBecause: (label) =>
+        `The current primary key for this provider is managed as code (label ${label}), so only a service account can choose another primary.`,
+    });
+  }
 
   assertSystemKeyCredentialsUnchanged({ apiKey: apiKeyFromDB, body });
+  assertAzureIdentityAllowed({
+    provider: apiKeyFromDB.provider,
+    azureIdentity:
+      body.azureIdentity !== undefined
+        ? body.azureIdentity
+        : apiKeyFromDB.azureIdentity,
+    hasApiKey: Boolean(body.apiKey || apiKeyFromDB.secretId),
+  });
 
   // A key for a provider or plan the admins switched off is frozen for
   // metadata edits: it can be deleted, but not renamed or rescoped. When
@@ -1113,7 +1249,8 @@ export async function updateLlmProviderApiKey(params: {
   } else if (
     body.baseUrl !== undefined ||
     body.inferenceBaseUrl !== undefined ||
-    body.extraHeaders !== undefined
+    body.extraHeaders !== undefined ||
+    body.azureIdentity !== undefined
   ) {
     // If runtime connection settings are being updated without a new API key,
     // re-test using the existing API key.
@@ -1152,6 +1289,9 @@ export async function updateLlmProviderApiKey(params: {
         "runtime",
         testBaseUrl,
         testExtraHeaders,
+        body.azureIdentity !== undefined
+          ? body.azureIdentity
+          : apiKeyFromDB.azureIdentity,
       );
     } else if (
       apiKeyFromDB.provider === "anthropic" &&
@@ -1194,6 +1334,7 @@ export async function updateLlmProviderApiKey(params: {
     baseUrl: string | null;
     inferenceBaseUrl: string | null;
     extraHeaders: Record<string, string> | null;
+    azureIdentity: AzureIdentity | null;
     secretId: string | null;
     isPrimary: boolean;
   }> = {};
@@ -1212,6 +1353,10 @@ export async function updateLlmProviderApiKey(params: {
 
   if (body.extraHeaders !== undefined) {
     updateData.extraHeaders = body.extraHeaders;
+  }
+
+  if (body.azureIdentity !== undefined) {
+    updateData.azureIdentity = normalizeAzureIdentity(body.azureIdentity);
   }
 
   if (body.isPrimary !== undefined) {

@@ -124,6 +124,27 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             ))),
         };
     }
+    if args.login {
+        if !manifest.cli_grant {
+            return Err(failed(format!(
+                "{deployment} cannot sign archestra in yet: it needs a newer Archestra. Run `archestra connect` to connect your apps."
+            )));
+        }
+        if crate::grant::signed_in(&home, remote.base_url()).is_some() {
+            match runtime.block_on(crate::grant::whoami(&home, &remote)) {
+                Ok(account) => {
+                    terminal.say(&format!(
+                        "archestra is signed in to {deployment} as {}. Run `archestra connect` to connect more apps.",
+                        account.describe()
+                    ));
+                    return Ok(Exit::Done);
+                }
+                // It ended: this login signs in again.
+                Err(crate::grant::GrantError::SignedOut(_)) => {}
+                Err(error) => return Err(failed(format!("{error}. {NOTHING_CHANGED}"))),
+            }
+        }
+    }
     // A deployment of a newer release line than this program's is not
     // switched to. Before the run of the page is taken, and before the
     // program installs itself: nothing changed yet.
@@ -180,9 +201,10 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     // One operation over several clients: when one of them fails, the run
     // takes back what it did. Any run takes it back when the person
     // cancels it.
-    let whole = args.all || args.again;
+    let whole = args.all || args.again || args.login;
     let ids: Vec<String> = match &app {
         Some(id) => vec![named(id, &manifest, &rows, &remote, env)?.app.id.clone()],
+        None if args.login => every_connectable(&rows, &deployment)?,
         None if args.all => match every_unconnected(&rows, &deployment, terminal) {
             Some(ids) => ids,
             None => return Ok(Exit::Done),
@@ -319,6 +341,12 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             continue;
         }
         if !row.status.can_connect() {
+            continue;
+        }
+        // A login signs in with the approval: no app connects with a setup
+        // token of its own.
+        if args.login {
+            first.push((*row, None));
             continue;
         }
         let Some(spec) = row.spec.clone().filter(|_| row.keeps_a_setup(&manifest)) else {
@@ -467,6 +495,16 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             });
             terminal.say("Approved.");
         }
+        // The approval signs this computer in to the deployment (the CLI
+        // grant), or adds its setups to the sign-in it has: every plan of
+        // the run is for the grant.
+        let grant = !stopped && manifest.cli_grant && !approved.is_empty();
+        if grant {
+            match runtime.block_on(crate::grant::redeem(&home, &remote, &started.device_code)) {
+                Ok(account) => terminal.say(&format!("Signed in as {}.", account.describe())),
+                Err(error) => return Err(failed(format!("{error}. {nothing_else}"))),
+            }
+        }
 
         let seams = Seams {
             env,
@@ -505,7 +543,15 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 .map(|(_, off)| off.clone())
                 .filter(|_| !started.from_page)
                 .unwrap_or_default();
-            let mut one = apply(row, &started, &reporter, &engine, context.as_ref(), off);
+            let mut one = apply(
+                row,
+                &started,
+                &reporter,
+                &engine,
+                context.as_ref(),
+                off,
+                grant,
+            );
             match &mut one {
                 Ended::Connected(connected) => {
                     // The person asked for the part, and the approved
@@ -710,6 +756,26 @@ fn every_unconnected(
     Some(ids)
 }
 
+/// The clients of `archestra login`: every client on this computer that the
+/// deployment can set up, connected or not.
+fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, Stop> {
+    let ids: Vec<String> = rows
+        .iter()
+        .filter(|row| row.status.can_connect())
+        .map(|row| row.app.id.clone())
+        .collect();
+    if ids.is_empty() {
+        let mut text = format!(
+            "archestra found no app on this computer that it can connect to {deployment}. Install Claude Code, then run `archestra login` again."
+        );
+        if let Some(line) = left_out_line(rows) {
+            text = format!("{text} {line}");
+        }
+        return Err(failed(format!("{text} {NOTHING_CHANGED}")));
+    }
+    Ok(ids)
+}
+
 /// The clients of `archestra connect --again`: every client that is
 /// connected to the deployment, and every one that it remembers. `None`:
 /// there is nothing to do, and the person knows why.
@@ -840,7 +906,9 @@ fn deployment(
         }
         Err(error) => return Err(stop_of(error)),
     };
-    Remote::new(&base_url).map_err(|error| usage(error.to_string()))
+    Remote::new(&base_url)
+        .map(|remote| remote.with_home(home))
+        .map_err(|error| usage(error.to_string()))
 }
 
 /// Makes the OS open `archestra://` links with this program. `true`: they
@@ -1670,7 +1738,7 @@ impl Reporter<'_> {
 
 /// Sets one approved app up: all of its plan, or nothing. `context`: the
 /// context of the deployment; what it remembered of the app ends with the
-/// new setup.
+/// new setup. `grant`: the approval was redeemed for the CLI grant.
 fn apply(
     row: &Row<'_>,
     started: &Started,
@@ -1678,6 +1746,7 @@ fn apply(
     engine: &Engine<'_>,
     context: Option<&Context>,
     off: Vec<Part>,
+    grant: bool,
 ) -> Ended {
     let (remote, runtime) = (reporter.remote, reporter.runtime);
     let home = engine.env.home().to_path_buf();
@@ -1689,7 +1758,11 @@ fn apply(
         Ok(session) => session,
         Err(error) => return Ended::Failed(error.to_string()),
     };
-    let plan = match plan_of(remote, runtime, started, id) {
+    let for_grant = grant.then(|| GrantPlan {
+        home: &home,
+        app_version: apps::version_of(id, engine.env, engine.runner),
+    });
+    let plan = match plan_of(remote, runtime, started, id, for_grant.as_ref()) {
         Ok(plan) => plan,
         Err(PlanFetchError::Remote(error)) => return Ended::Failed(error.to_string()),
         Err(PlanFetchError::Refused {
@@ -1879,7 +1952,7 @@ fn sign_in_only(args: &ConnectArgs, host: &mut Host<'_>) -> Result<Exit, Stop> {
         ));
     }
     let runtime = runtime()?;
-    if let Ok(remote) = Remote::new(&receipt.base_url) {
+    if let Ok(remote) = Remote::new(&receipt.base_url).map(|remote| remote.with_home(env.home())) {
         match runtime.block_on(manifest::fetch(&remote)) {
             Ok(manifest) => {
                 let reporter = Reporter {
@@ -1912,6 +1985,12 @@ fn sign_in_only(args: &ConnectArgs, host: &mut Host<'_>) -> Result<Exit, Stop> {
     })
 }
 
+/// What the plan of an app of the CLI grant is asked with.
+struct GrantPlan<'h> {
+    home: &'h Path,
+    app_version: Option<String>,
+}
+
 /// The app's plan for its ticket. A ticket that ran out during a long run
 /// gets more time once.
 fn plan_of(
@@ -1919,14 +1998,34 @@ fn plan_of(
     runtime: &Runtime,
     started: &Started,
     client_id: &str,
+    grant: Option<&GrantPlan<'_>>,
 ) -> Result<Plan, PlanFetchError> {
     let ticket = approval::ticket(&started.device_code, client_id);
-    match runtime.block_on(approval::plan(remote, &ticket)) {
+    let ask = || {
+        runtime.block_on(async {
+            let token = match grant {
+                Some(grant) => Some(
+                    crate::grant::connect_token(grant.home, remote)
+                        .await
+                        .map_err(|error| RemoteError::Grant(error.to_string()))?,
+                ),
+                None => None,
+            };
+            approval::plan(
+                remote,
+                &ticket,
+                token.as_deref(),
+                grant.and_then(|grant| grant.app_version.as_deref()),
+            )
+            .await
+        })
+    };
+    match ask() {
         Err(PlanFetchError::Remote(error)) if error.status() == Some(410) => {
             runtime
                 .block_on(approval::reissue(remote, &started.device_code, client_id))
                 .map_err(|_| PlanFetchError::Remote(error))?;
-            runtime.block_on(approval::plan(remote, &ticket))
+            ask()
         }
         result => result,
     }

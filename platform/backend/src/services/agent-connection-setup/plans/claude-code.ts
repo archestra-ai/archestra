@@ -5,10 +5,11 @@ import {
   EXTERNAL_AGENT_ID_HEADER,
   VIRTUAL_KEY_HEADER,
 } from "@archestra/shared";
-import type {
-  ConnectPathRef,
-  ConnectPlan,
-  ConnectStep,
+import {
+  type ConnectPathRef,
+  type ConnectPlan,
+  type ConnectStep,
+  programVersionAtLeast,
 } from "@archestra/shared/connect";
 import {
   CLAUDE_APPA_PERMISSIONS_NOTICE,
@@ -47,15 +48,38 @@ import {
  * the program can tell an update from a new step.
  */
 export function buildClaudeCodePlan(input: ConnectPlanInput): ConnectPlan {
-  const ctx = input.context;
+  const grant = input.grant;
+  const baseUrl = input.plan.baseUrl;
+  // With a CLI grant, the proxy gets a short-lived identity token from
+  // Claude Code's `customHeadersHelper`, which older versions do not have:
+  // they get the tools and no proxy.
+  const proxyTooOld = Boolean(
+    grant &&
+    input.context.proxy &&
+    usesProxyHelper(input.context.proxy) &&
+    !(
+      grant.appVersion &&
+      programVersionAtLeast(
+        grant.appVersion,
+        CLAUDE_CODE_HEADERS_HELPER_MIN_VERSION,
+      )
+    ),
+  );
+  const ctx = proxyTooOld ? { ...input.context, proxy: null } : input.context;
   const steps: ConnectStep[] = [
-    ...(ctx.mcp ? toolsSteps(ctx) : []),
-    ...(ctx.proxy ? proxySteps(ctx.proxy) : []),
+    ...(proxyTooOld ? [proxyTooOldNote(grant?.appVersion ?? null)] : []),
+    ...(ctx.mcp ? toolsSteps(ctx, grant ? baseUrl : null) : []),
+    ...(ctx.proxy
+      ? grant && usesProxyHelper(ctx.proxy)
+        ? grantProxySteps(ctx.proxy, baseUrl)
+        : proxySteps(ctx.proxy)
+      : []),
     ...(ctx.skills ? skillsSteps(ctx.skills) : []),
     ...(ctx.mcp || ctx.proxy || ctx.skills
       ? launchSteps(ctx, input.plan.baseUrl)
       : []),
   ];
+  // A grant signs Claude Code in to the gateway itself: no sign-in to run.
   const ending = buildEnding(
     ctx,
     claudeCodeSetup.label,
@@ -67,32 +91,81 @@ export function buildClaudeCodePlan(input: ConnectPlanInput): ConnectPlan {
     steps,
     ending: {
       parts: ending.parts,
-      signIn: ending.signIn
-        ? {
-            argv: ending.signIn.command,
-            howTo: ending.signIn.howTo,
-            // `claude mcp login` runs only in a terminal: with no person at
-            // one, the program gives it a pseudo-terminal that no one sees.
-            // Every connect signs Claude Code out first, and every
-            // disconnect does too: `claude mcp logout` clears the sign-in it
-            // keeps for the gateway, with no terminal.
-            ...(ending.signIn.command
-              ? {
-                  check: signInCheck(ending.signIn.gatewayName),
-                  terminal: true,
-                  signOut: signOutCommand(ending.signIn.gatewayName),
-                }
-              : {}),
-          }
-        : null,
+      signIn:
+        ending.signIn && !grant
+          ? {
+              argv: ending.signIn.command,
+              howTo: ending.signIn.howTo,
+              // `claude mcp login` runs only in a terminal: with no person at
+              // one, the program gives it a pseudo-terminal that no one sees.
+              // Every connect signs Claude Code out first, and every
+              // disconnect does too: `claude mcp logout` clears the sign-in it
+              // keeps for the gateway, with no terminal.
+              ...(ending.signIn.command
+                ? {
+                    check: signInCheck(ending.signIn.gatewayName),
+                    terminal: true,
+                    signOut: signOutCommand(ending.signIn.gatewayName),
+                  }
+                : {}),
+            }
+          : null,
       launch: ending.launch?.command ?? null,
       notes: ending.notes,
     },
   };
 }
 
+/**
+ * The first Claude Code version with `customHeadersHelper`, which a CLI
+ * grant needs for the LLM proxy.
+ */
+const CLAUDE_CODE_HEADERS_HELPER_MIN_VERSION = "2.1.341";
+
 // ===================================================================
 // Internal helpers
+
+/**
+ * The arguments of `archestra token` that print the gateway's headers for
+ * one Claude Code connection, and those that print the proxy's identity
+ * header. `--url` names the deployment whose grant the program holds.
+ */
+function mcpHelperArgs(baseUrl: string, mcpUrl: string): string[] {
+  return [
+    "token",
+    "--url",
+    baseUrl,
+    "--for",
+    "mcp",
+    "--resource",
+    mcpUrl,
+    "--format",
+    "headers",
+  ];
+}
+
+function llmHelperArgs(baseUrl: string): string[] {
+  return ["token", "--url", baseUrl, "--for", "llm", "--format", "headers"];
+}
+
+/**
+ * A grant replaces only the identity a passthrough setup sends: the person's
+ * own Claude sign-in stays the provider credential. A setup that injects a
+ * key of Archestra, or routes through Bedrock, keeps its steps.
+ */
+function usesProxyHelper(proxy: SetupScriptProxySection): boolean {
+  return proxy.authMode === "provider-key" && proxy.provider !== "bedrock";
+}
+
+function proxyTooOldNote(appVersion: string | null): ConnectStep {
+  const found = appVersion ? `This is Claude Code ${appVersion}. ` : "";
+  return {
+    id: "claude-code.proxy.too-old",
+    type: "note",
+    level: "warn",
+    text: `${found}The LLM proxy needs Claude Code ${CLAUDE_CODE_HEADERS_HELPER_MIN_VERSION} or later, so only the tools are set up. Update Claude Code, then run archestra connect claude-code again.`,
+  };
+}
 
 /**
  * How the program asks Claude Code whether the gateway is signed in.
@@ -279,7 +352,15 @@ const OWN_HEADER_NAMES = [
   VIRTUAL_KEY_HEADER.toLowerCase(),
 ];
 
-function toolsSteps(ctx: SetupScriptContext): ConnectStep[] {
+/**
+ * `grantBaseUrl`: the setup belongs to a CLI grant on that deployment, and
+ * Claude Code gets the gateway's token from `archestra token` at each
+ * connection.
+ */
+function toolsSteps(
+  ctx: SetupScriptContext,
+  grantBaseUrl: string | null,
+): ConnectStep[] {
   const mcp = ctx.mcp;
   if (!mcp) return [];
   const legacy = legacyServerNames(mcp);
@@ -311,6 +392,18 @@ function toolsSteps(ctx: SetupScriptContext): ConnectStep[] {
       at: ["mcpServers", mcp.serverName],
       value: { type: "http", url: mcp.url },
     },
+    ...(grantBaseUrl
+      ? [
+          {
+            id: "claude-code.mcp.headers-helper",
+            part: "tools",
+            type: "jsonSetProgramCommand",
+            file: CLAUDE_JSON,
+            at: ["mcpServers", mcp.serverName, "headersHelper"],
+            args: mcpHelperArgs(grantBaseUrl, mcp.url),
+          } satisfies ConnectStep,
+        ]
+      : []),
   ];
   if (!claudeCodeAppaPermissionsAreLiteral(mcp)) {
     steps.push({
@@ -453,6 +546,68 @@ function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {
     );
   }
   return steps;
+}
+
+/**
+ * The proxy of a passthrough setup under a CLI grant: the base URL, and a
+ * `customHeadersHelper` that prints the identity header with a short-lived
+ * token. No key is written: a stored key of an earlier setup is removed.
+ */
+function grantProxySteps(
+  proxy: SetupScriptProxySection,
+  baseUrl: string,
+): ConnectStep[] {
+  const setEnv = (id: string, key: string, value: string): ConnectStep => ({
+    id,
+    part: "proxy",
+    type: "jsonSet",
+    file: SETTINGS,
+    at: ["env", key],
+    value,
+  });
+  const removeStale = (id: string, key: string): ConnectStep => ({
+    id,
+    part: "proxy",
+    type: "jsonRemove",
+    file: SETTINGS,
+    at: ["env", key],
+    when: { stringStartsWith: TOKEN_PREFIXES },
+    owned: true,
+  });
+  return [
+    {
+      ...removeStale("claude-code.proxy.stale-api-key", "ANTHROPIC_API_KEY"),
+      say: `Routing Claude Code through the ${proxy.providerLabel} proxy`,
+    },
+    removeStale("claude-code.proxy.stale-auth-token", ANTHROPIC_AUTH_TOKEN_KEY),
+    setEnv("claude-code.proxy.base-url", ANTHROPIC_BASE_URL_KEY, proxy.url),
+    setEnv("claude-code.proxy.hint", GATEWAY_HINT_KEY, "1"),
+    {
+      // Only the agent's name: the identity comes from the helper.
+      id: "claude-code.proxy.headers",
+      part: "proxy",
+      type: "jsonStringLines",
+      file: SETTINGS,
+      at: ["env", CLAUDE_CODE_CUSTOM_HEADERS_ENV_KEY],
+      dropNames: OWN_HEADER_NAMES,
+      lines: claudeCustomHeaderLines({ ...proxy, passthroughVirtualKey: null }),
+    },
+    {
+      id: "claude-code.proxy.headers-helper",
+      part: "proxy",
+      type: "jsonSetProgramCommand",
+      file: SETTINGS,
+      at: ["customHeadersHelper"],
+      args: llmHelperArgs(baseUrl),
+    },
+    {
+      id: "claude-code.proxy.note",
+      part: "proxy",
+      type: "note",
+      level: "info",
+      text: `Your existing ${proxy.providerLabel} credentials keep working — only the base URL changed.`,
+    },
+  ];
 }
 
 function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {

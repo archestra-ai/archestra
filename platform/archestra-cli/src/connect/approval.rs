@@ -202,22 +202,25 @@ pub enum PlanFetchError {
 }
 
 /// Redeems a ticket for the app's plan. A ticket works one time.
-pub async fn plan(remote: &Remote, ticket: &str) -> Result<Plan, PlanFetchError> {
-    let answer = remote
-        .post(
-            "/api/client-connections/plan",
-            &json!({ "ticket": ticket, "programVersion": PROGRAM_VERSION }),
-        )
-        .await?;
-    let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
-    let revoke_token = plan
-        .get("revokeToken")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Plan::from_value(plan).map_err(|source| PlanFetchError::Refused {
-        source,
-        revoke_token,
-    })
+/// `grant_token`: a `connect` token of the CLI grant that the approval was
+/// redeemed for; the plan's token is then the grant's marker of the setup
+/// ([`crate::grant::marker`]). `app_version`: the app's version, as this
+/// computer has it.
+pub async fn plan(
+    remote: &Remote,
+    ticket: &str,
+    grant_token: Option<&str>,
+    app_version: Option<&str>,
+) -> Result<Plan, PlanFetchError> {
+    let mut body = json!({ "ticket": ticket, "programVersion": PROGRAM_VERSION });
+    if let Some(token) = grant_token {
+        body["token"] = json!(token);
+    }
+    if let Some(version) = app_version {
+        body["appVersion"] = json!(version);
+    }
+    let answer = remote.post("/api/client-connections/plan", &body).await?;
+    read_plan(answer, grant_token.is_some())
 }
 
 /// What the deployment said to the ask for a setup's fresh plan.
@@ -243,32 +246,59 @@ pub async fn refresh(
     remote: &Remote,
     token: &str,
     run: Option<&str>,
+    app_version: Option<&str>,
 ) -> Result<Fresh, PlanFetchError> {
-    let mut body = json!({ "token": token, "programVersion": PROGRAM_VERSION });
+    let (sent, setup_id) = match remote.credential(token).await {
+        Ok(credential) => credential,
+        // Signed out: the approval signs in again.
+        Err(RemoteError::SignedOut { .. }) => return Ok(Fresh::FirstTime),
+        Err(error) => return Err(error.into()),
+    };
+    let mut body = json!({ "token": sent, "programVersion": PROGRAM_VERSION });
+    if let Some(setup_id) = &setup_id {
+        body["setupId"] = json!(setup_id);
+    }
     if let Some(run) = run {
         body["run"] = json!(run);
+    }
+    if let Some(version) = app_version {
+        body["appVersion"] = json!(version);
     }
     let answer = match remote.post("/api/client-connections/refresh", &body).await {
         Ok(answer) => answer,
         Err(error) if matches!(error.status(), Some(404 | 410)) => return Ok(Fresh::FirstTime),
         Err(error) => return Err(error.into()),
     };
-    let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
     // A deployment from before the field never follows a page's choices.
     let from_page = answer.get("fromPage").and_then(Value::as_bool) == Some(true);
-    let revoke_token = plan
-        .get("revokeToken")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Plan::from_value(plan)
-        .map(|plan| Fresh::Plan {
-            plan: Box::new(plan),
-            from_page,
-        })
-        .map_err(|source| PlanFetchError::Refused {
-            source,
-            revoke_token,
-        })
+    read_plan(answer, setup_id.is_some()).map(|plan| Fresh::Plan {
+        plan: Box::new(plan),
+        from_page,
+    })
+}
+
+/// The plan of an answer. `of_grant`: its token is a `connect` token of
+/// the CLI grant, which ends in minutes: the plan keeps the setup's marker
+/// in its place.
+fn read_plan(answer: Value, of_grant: bool) -> Result<Plan, PlanFetchError> {
+    let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
+    let setup_id = plan.get("setupId").and_then(Value::as_str);
+    let revoke_token = match (of_grant, setup_id) {
+        (true, Some(setup_id)) => Some(crate::grant::marker(setup_id)),
+        (true, None) => None,
+        (false, _) => plan
+            .get("revokeToken")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    };
+    let mut plan = Plan::from_value(plan).map_err(|source| PlanFetchError::Refused {
+        source,
+        revoke_token: revoke_token.clone(),
+    })?;
+    if of_grant && let Some(token) = revoke_token {
+        plan.revoke_token = token;
+    }
+    Ok(plan)
 }
 
 /// Gives an approved app's ticket ten more minutes, up to an hour after the

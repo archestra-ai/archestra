@@ -620,6 +620,14 @@ pub(super) fn holds(step: &Step, _entries: &[JournalEntry], cx: &StepCx<'_>) -> 
                 None => false,
             })
         }
+        Action::JsonSetProgramCommand(set) => {
+            let line = Value::String(super::program_command_line(cx, &set.args));
+            read(cx, &set.file).is_some_and(|(_, document)| {
+                document
+                    .get(&set.at)
+                    .is_some_and(|value| value_hash(value) == value_hash(&line))
+            })
+        }
         Action::JsonListAdd(list) => read(cx, &list.file).is_some_and(|(_, document)| {
             document
                 .get(&list.at)

@@ -52,7 +52,7 @@ pub mod install;
 pub mod journal;
 pub mod json_text;
 pub mod legacy;
-mod lock;
+pub(crate) mod lock;
 pub mod manifest;
 mod marketplace;
 pub mod paths;

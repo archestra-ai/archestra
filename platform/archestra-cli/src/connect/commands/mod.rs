@@ -16,6 +16,7 @@
 //! A build with the Cargo feature `dev-commands` also has [`dev`]: a plan
 //! file on the home folder with no deployment, for tests.
 
+mod account;
 mod connecting;
 #[cfg(feature = "dev-commands")]
 pub mod dev;
@@ -29,6 +30,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub use account::{
+    AccountArgs, LLM_PROXY_VARIABLE, RunAppArgs, TokenArgs, TokenFor, TokenFormat, logout,
+    run_without_llm_proxy, status, token,
+};
 pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
 pub use disconnecting::{disconnect, disconnect_all, disconnect_app};
 pub use moving::{NOT_PUT_BACK, PUT_BACK};
@@ -102,6 +107,9 @@ pub struct ConnectArgs {
     /// the others as they are. A part the setup does not have needs the
     /// approval, which starts from the parts the app has, with these.
     pub parts: Vec<Part>,
+    /// `archestra login`: every app that the deployment can set up, each
+    /// through the one approval, which signs this computer in.
+    pub login: bool,
 }
 
 /// `archestra disconnect [<app>] [options]`.
@@ -367,11 +375,14 @@ fn report_recovery(home: &Path, client_id: &str, recovery: &Recovery, runtime: &
     match kept_setup(home, client_id, recovery.setup_id.as_deref()) {
         Some(KeptSetup::Connected) => {}
         Some(KeptSetup::Remembered) => {
-            let told = Remote::new(&recovery.base_url).ok().and_then(|remote| {
-                runtime
-                    .block_on(remote.report_result(token, Outcome::Disconnected))
-                    .ok()
-            });
+            let told = Remote::new(&recovery.base_url)
+                .ok()
+                .map(|remote| remote.with_home(home))
+                .and_then(|remote| {
+                    runtime
+                        .block_on(remote.report_result(token, Outcome::Disconnected))
+                        .ok()
+                });
             if told.is_none() {
                 tracing::warn!("the disconnect of a kept setup could not be reported");
             }
@@ -410,6 +421,7 @@ fn kept_setup(home: &Path, client_id: &str, setup_id: Option<&str>) -> Option<Ke
 /// no answer, the token waits for the next run.
 fn report_failed(home: &Path, base_url: &str, client_id: &str, token: &str, runtime: &Runtime) {
     let sent = Remote::new(base_url)
+        .map(|remote| remote.with_home(home))
         .ok()
         .and_then(|remote| {
             runtime

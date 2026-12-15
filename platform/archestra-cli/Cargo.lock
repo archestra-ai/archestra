@@ -50,6 +50,7 @@ dependencies = [
  "objc2-foundation",
  "reqwest",
  "rustix",
+ "security-framework",
  "serde",
  "serde-saphyr",
  "serde_json",

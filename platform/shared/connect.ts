@@ -113,6 +113,20 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...StepBase,
+    /**
+     * Sets the value at `at` to a command line that runs this program with
+     * `args`: the program's own path, quoted for the system shell (`/bin/sh`,
+     * or `cmd` on Windows), then each argument quoted. An app runs it to get a
+     * short-lived credential. Undone like `jsonSet`. Only a program that
+     * holds a CLI grant gets this step.
+     */
+    type: z.literal("jsonSetProgramCommand"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    args: z.array(z.string().min(1)).min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
     type: z.literal("jsonRemove"),
     ...JsonRemoveFields,
     /** The removed value was an earlier setup's own: disconnect leaves it out. */
@@ -355,6 +369,13 @@ export const ConnectManifestSchema = z.object({
    * the program reads it as false, and every connect there is a first one.
    */
   setupRefresh: z.boolean(),
+  /**
+   * This deployment redeems an approval for the CLI grant
+   * (`POST /api/client-connections/grant`), so the program signs in with
+   * one credential. Optional: a deployment of before has no such field, and
+   * a program of before ignores it.
+   */
+  cliGrant: z.boolean().optional(),
   /**
    * The brand icon of this deployment, which the tray icon shows in place
    * of the program's own: the SHA-256, in hex, of the file that

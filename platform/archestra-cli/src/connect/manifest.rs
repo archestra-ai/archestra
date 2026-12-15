@@ -69,6 +69,12 @@ pub struct Manifest {
     /// setup, and every connect is a first one.
     #[serde(default)]
     pub setup_refresh: bool,
+    /// The deployment redeems an approval for the CLI grant
+    /// (`POST /api/client-connections/grant`): the program signs in with it
+    /// ([`crate::grant`]). A deployment of before has no such field: there
+    /// each setup has a token of its own.
+    #[serde(default)]
+    pub cli_grant: bool,
     /// The icon of the deployment, for the tray icon. `None`: it has none,
     /// or it is a deployment from before the field.
     #[serde(default, deserialize_with = "icon_or_none")]

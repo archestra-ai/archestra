@@ -183,6 +183,36 @@ pub fn find(id: &str) -> Option<&'static App> {
     APPS.iter().find(|app| app.id == id)
 }
 
+/// The version of app `id` on this computer, from `<command> --version`:
+/// the first `major.minor.patch` it prints. `None`: the app has no
+/// command, it is not on `PATH`, or it printed no version.
+pub fn version_of(id: &str, env: &Environment, runner: &dyn CommandRunner) -> Option<String> {
+    let command = find(id)?.command?;
+    let command_env = super::command::CommandEnv {
+        path: env.var("PATH").map(ToOwned::to_owned),
+        pathext: env.var("PATHEXT").map(ToOwned::to_owned),
+        set: Vec::new(),
+        remove: Vec::new(),
+    };
+    let program = runner.find(command, &command_env)?;
+    let output = runner
+        .run(&program, &["--version".to_owned()], &command_env)
+        .ok()
+        .filter(|output| output.success)?;
+    first_version(&output.output)
+}
+
+/// The first `major.minor.patch` of `text`.
+fn first_version(text: &str) -> Option<String> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .map(|word| word.trim_matches('.'))
+        .find(|word| {
+            let parts: Vec<&str> = word.split('.').collect();
+            parts.len() == 3 && parts.iter().all(|part| !part.is_empty())
+        })
+        .map(str::to_owned)
+}
+
 impl App {
     /// What the engine needs to know of the app. An app with no command
     /// runs none: the engine then refuses every command step but `git`.
@@ -223,6 +253,19 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_version_is_the_first_one_the_app_prints() {
+        assert_eq!(
+            super::first_version("2.1.347 (Claude Code)").as_deref(),
+            Some("2.1.347")
+        );
+        assert_eq!(
+            super::first_version("codex-cli 0.177.1\n").as_deref(),
+            Some("0.177.1")
+        );
+        assert_eq!(super::first_version("v1.2 beta"), None);
+    }
+
     use super::*;
 
     #[test]

@@ -244,6 +244,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           ticket: TicketSchema,
           token: RevokeTokenSchema.optional(),
           programVersion: ProgramVersionSchema.optional(),
+          /** The app's version, as the program found it. */
+          appVersion: AppVersionSchema.optional(),
         }),
         response: constructResponseSchema(
           z.object({ plan: ConnectPlanSchema }),
@@ -291,6 +293,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               baseUrl,
               deploymentId,
               token,
+              appVersion: request.body.appVersion ?? null,
             });
           }
           // LEGACY: a program from before the CLI grant (archestra 0.2.x)
@@ -344,6 +347,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           /** The Connect page's run this connect answers, if one started it. */
           run: ConnectRunIdSchema.optional(),
           programVersion: ProgramVersionSchema.optional(),
+          /** The app's version, as the program found it. */
+          appVersion: AppVersionSchema.optional(),
         }),
         response: constructResponseSchema(
           z.object({
@@ -439,6 +444,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             baseUrl,
             deploymentId,
             token: next?.token ?? token,
+            appVersion: request.body.appVersion ?? null,
             connectedAgain: true,
           }),
       });
@@ -687,6 +693,7 @@ const CliAccountSchema = z.object({
   organizationName: z.string().nullable(),
 });
 const ProgramVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
+const AppVersionSchema = z.string().regex(/^\d+\.\d+\.\d+$/);
 const UNKNOWN_SETUP_TOKEN = "Unknown setup token";
 const SETUP_REVOKED = "This setup is revoked. Connect the app again.";
 const SETUP_OF_ANOTHER_ACCOUNT =
@@ -709,6 +716,8 @@ async function buildPlan(params: {
   baseUrl: string;
   deploymentId: string | null;
   token: string;
+  /** The app's version, as the program found it; read only for a CLI grant. */
+  appVersion?: string | null;
   connectedAgain?: boolean;
 }): Promise<ConnectPlan> {
   const { setup, tx } = params;
@@ -716,6 +725,9 @@ async function buildPlan(params: {
     params.builder({
       setup,
       context: params.context,
+      grant: setup.oauthGrantId
+        ? { appVersion: params.appVersion ?? null }
+        : null,
       plan: {
         format: CONNECT_FORMAT,
         clientId: setup.clientId,

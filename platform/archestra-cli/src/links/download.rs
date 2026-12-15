@@ -67,7 +67,10 @@ fn run_of_address(address: &str) -> Option<DownloadRun> {
         return None;
     }
     let segments: Vec<&str> = url.path_segments()?.collect();
-    let ["api", "archestra-cli", target] = segments.as_slice() else {
+    // The program file, or the macOS app (`<target>/app`, its disk image).
+    let (["api", "archestra-cli", target] | ["api", "archestra-cli", target, "app"]) =
+        segments.as_slice()
+    else {
         return None;
     };
     let target_ok = !target.is_empty()
@@ -240,11 +243,131 @@ fn macos_record(program: &Path) -> Vec<String> {
     }
 }
 
+/// The record of the disk image that the macOS app `app` came on. The
+/// browser keeps the record with the disk image file only: the app on it,
+/// and a copy dragged to Applications, have none. The image is found among
+/// the attached ones (`hdiutil info`): the one that holds `app`, else each
+/// one with an app of the same name at the top, the person having dragged
+/// it from there or started it from a copy macOS made (App Translocation).
+/// None when no such image is attached any more.
+#[cfg(target_os = "macos")]
+pub fn disk_image_record_of(app: &Path) -> Vec<String> {
+    use std::process::{Command, Stdio};
+
+    let Some(name) = app.file_name() else {
+        return Vec::new();
+    };
+    let listed = Command::new("hdiutil")
+        .args(["info", "-plist"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    let Some(listed) = listed.ok().filter(|output| output.status.success()) else {
+        return Vec::new();
+    };
+    let converted = Command::new("plutil")
+        .args(["-convert", "json", "-o", "-", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write as _;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(&listed.stdout)?;
+            }
+            child.wait_with_output()
+        });
+    let Some(converted) = converted.ok().filter(|output| output.status.success()) else {
+        return Vec::new();
+    };
+    let Ok(info) = serde_json::from_slice(&converted.stdout) else {
+        return Vec::new();
+    };
+    disk_images_of_app(&info, app, |mount| mount.join(name).is_dir())
+        .iter()
+        .flat_map(|image| macos_record(image))
+        .collect()
+}
+
+/// The image files of `hdiutil info -plist` (as JSON) that `app` may have
+/// come on: the one mounted where `app` is, first, then each one whose
+/// volume `has_app`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn disk_images_of_app(
+    info: &serde_json::Value,
+    app: &Path,
+    has_app: impl Fn(&Path) -> bool,
+) -> Vec<std::path::PathBuf> {
+    let mut holding = Vec::new();
+    let mut others = Vec::new();
+    for image in info["images"].as_array().into_iter().flatten() {
+        let Some(path) = image["image-path"].as_str() else {
+            continue;
+        };
+        let mounts = image["system-entities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entity| entity["mount-point"].as_str())
+            .map(Path::new);
+        for mount in mounts {
+            if app.starts_with(mount) {
+                holding.push(path.into());
+            } else if has_app(mount) {
+                others.push(path.into());
+            }
+        }
+    }
+    holding.extend(others);
+    holding.dedup();
+    holding
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     const RUN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn the_disk_image_of_the_app_comes_first_then_others_with_the_app() {
+        let info = serde_json::json!({"images": [
+            {"image-path": "/Users/me/Downloads/Other.dmg",
+             "system-entities": [{}, {"mount-point": "/Volumes/Other"}]},
+            {"image-path": "/Users/me/Downloads/Archestra (1).dmg",
+             "system-entities": [{"mount-point": "/Volumes/Archestra 1"}]},
+            {"image-path": "/Users/me/Downloads/Archestra.dmg",
+             "system-entities": [{}, {"mount-point": "/Volumes/Archestra"}]},
+            {"system-entities": [{"mount-point": "/Volumes/No file"}]},
+        ]});
+        let has_app = |mount: &Path| mount.to_string_lossy().starts_with("/Volumes/Archestra");
+        // Started from the image itself.
+        assert_eq!(
+            disk_images_of_app(
+                &info,
+                Path::new("/Volumes/Archestra/Archestra.app"),
+                has_app
+            ),
+            [
+                PathBuf::from("/Users/me/Downloads/Archestra.dmg"),
+                PathBuf::from("/Users/me/Downloads/Archestra (1).dmg"),
+            ]
+        );
+        // Dragged to Applications: each image with the app.
+        assert_eq!(
+            disk_images_of_app(&info, Path::new("/Applications/Archestra.app"), has_app),
+            [
+                PathBuf::from("/Users/me/Downloads/Archestra (1).dmg"),
+                PathBuf::from("/Users/me/Downloads/Archestra.dmg"),
+            ]
+        );
+        assert!(
+            disk_images_of_app(&serde_json::json!({}), Path::new("/x.app"), has_app).is_empty()
+        );
+    }
 
     fn hex(text: &str) -> Vec<u8> {
         (0..text.len())
@@ -277,6 +400,16 @@ mod tests {
                 run: RUN.to_owned(),
             })
         );
+        // The macOS app's disk image, from its own address.
+        assert_eq!(
+            run_of_one(&format!(
+                "https://acme.example.com/api/archestra-cli/darwin-arm64/app?run={RUN}"
+            )),
+            Some(DownloadRun {
+                base_url: "https://acme.example.com".to_owned(),
+                run: RUN.to_owned(),
+            })
+        );
         // The first address that counts: the page's own address is not one.
         assert_eq!(
             run_of(&[
@@ -291,6 +424,7 @@ mod tests {
             "https://acme.example.com/api/archestra-cli/windows-x86_64".to_owned(),
             // Another shape.
             format!("https://acme.example.com/api/archestra-cli/windows-x86_64/x?run={RUN}"),
+            format!("https://acme.example.com/api/archestra-cli/darwin-arm64/app/x?run={RUN}"),
             format!("https://acme.example.com/download/windows-x86_64?run={RUN}"),
             format!("https://acme.example.com/api/archestra-cli/?run={RUN}"),
             format!("https://acme.example.com/api/archestra-cli/windows-x86_64?run={RUN}&x=1"),

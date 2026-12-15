@@ -243,13 +243,19 @@ impl System for ThisComputer {
             return Vec::new();
         }
         let record = links::download::record_of(&program);
-        // The browser keeps the record with the archive of an app, and the
-        // Finder gives it to the app that it unpacks.
+        // The browser keeps the record with what it downloaded: the disk
+        // image of the app, which is attached while the app on it, or a copy
+        // dragged from it, starts. An app that came in an archive has the
+        // record itself: the Finder gives it to the app that it unpacks.
         #[cfg(target_os = "macos")]
         if record.is_empty()
             && let Some(app) = crate::tray::launcher::app_of_program(&program)
         {
-            return links::download::record_of(app);
+            let own = links::download::record_of(app);
+            if !own.is_empty() {
+                return own;
+            }
+            return links::download::disk_image_record_of(app);
         }
         record
     }

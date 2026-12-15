@@ -137,12 +137,12 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     const url = "/api/archestra-cli/connect-manifest?platform=macos";
     expect((await ctx.app.inject({ url })).json().appTargets).toEqual([]);
 
-    await writeFile(path.join(downloadDir, "Archestra-darwin-x86_64.zip"), "");
+    await writeFile(path.join(downloadDir, "Archestra-darwin-x86_64.dmg"), "");
     expect((await ctx.app.inject({ url })).json().appTargets).toEqual([
       "darwin-x86_64",
     ]);
 
-    await writeFile(path.join(downloadDir, "Archestra-darwin-arm64.zip"), "");
+    await writeFile(path.join(downloadDir, "Archestra-darwin-arm64.dmg"), "");
     expect((await ctx.app.inject({ url })).json().appTargets).toEqual([
       "darwin-arm64",
       "darwin-x86_64",

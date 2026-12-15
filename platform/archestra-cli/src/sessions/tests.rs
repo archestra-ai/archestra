@@ -527,11 +527,17 @@ async fn upload_again_sends_every_file_again() {
     home.upload().await;
     let calls = file_calls(&mock);
 
-    let mut review = load_review(home.path()).unwrap();
-    assert!(!review.rows[0].checked);
-    review.upload_again(0);
-    assert_eq!(review.confirm_label(), "Upload 1 session");
-    apply_review(home.path(), &review).unwrap();
+    // The review proposes no session Archestra has.
+    let review = load_review(home.path()).unwrap();
+    assert!(review.proposed().is_empty());
+    assert_eq!(review.confirm_label(), "Save");
+    decide(
+        home.path(),
+        &home.store(),
+        &["s1".to_owned()],
+        Change::Again,
+    )
+    .unwrap();
     assert_eq!(home.state_of("s1"), SessionState::Waiting);
     let progress = home.upload().await;
     assert_eq!(progress.sessions_done, 1);

@@ -293,6 +293,7 @@ mod tests {
             waiting: 4,
             uploaded: 1,
             excluded: 3,
+            later: 0,
             reviewed: true,
             signed_in: true,
         };

@@ -18,6 +18,7 @@ mod device;
 mod progress;
 mod review;
 mod scan;
+mod search;
 mod store;
 mod terminal;
 mod upload;
@@ -36,7 +37,8 @@ pub use self::api::ApiError;
 #[cfg(windows)]
 pub(crate) use self::progress::size as shown_size;
 pub use self::progress::{Outcome, Progress};
-pub use self::review::{Review, ReviewRow};
+pub use self::review::{LIMITS, Limit, ProjectRow, Review, ReviewRow, Totals};
+pub use self::search::{Hit, SearchJob, SearchResult};
 pub use self::store::SessionState;
 pub use self::upload::UploadError;
 
@@ -87,6 +89,9 @@ pub struct Overview {
     pub waiting: usize,
     pub uploaded: usize,
     pub excluded: usize,
+    /// Older than the sessions the last review proposed, and not changed
+    /// since: a review with a higher limit proposes them.
+    pub later: usize,
     /// The person went through a review once.
     pub reviewed: bool,
     /// This computer has a device key of the context. Without one, the
@@ -146,11 +151,7 @@ pub fn load_review(home: &Path) -> Result<Review, SessionsError> {
     let context = current_context(home)?;
     let store = Store::of(home, &context);
     let found = scan::scan(home, &store)?;
-    Ok(Review::of(
-        &found,
-        uploading(&store),
-        review::setup_of(home),
-    ))
+    Ok(review_of(home, &store, &found))
 }
 
 /// Keeps what the person decided in the review. Start an upload after it
@@ -174,6 +175,16 @@ pub fn current_progress(home: &Path) -> Option<Progress> {
     progress::of_current(home)
 }
 
+fn review_of(home: &Path, store: &Store, found: &[Found]) -> Review {
+    Review::of(
+        found,
+        uploading(store),
+        home,
+        &store.state(),
+        review::setup_of(home),
+    )
+}
+
 fn uploading(store: &Store) -> bool {
     progress::read(store).is_some_and(|progress| progress.is_running())
 }
@@ -191,6 +202,7 @@ fn overview_of(home: &Path, context: &Context, store: &Store, found: &[Found]) -
             SessionState::Waiting | SessionState::Uploading => overview.waiting += 1,
             SessionState::Uploaded => overview.uploaded += 1,
             SessionState::Excluded => overview.excluded += 1,
+            SessionState::Later => overview.later += 1,
         }
     }
     overview
@@ -204,13 +216,14 @@ fn status_lines(
     let found = scan::scan(home, store)?;
     let overview = overview_of(home, context, store, &found);
     let mut lines = vec![format!(
-        "Sessions of {}: {} uploaded, {} waiting for the upload, {} new, {} changed, {} left out.",
+        "Sessions of {}: {} uploaded, {} waiting for the upload, {} new, {} changed, {} left out, {} older than the last review proposed.",
         context.name,
         overview.uploaded,
         overview.waiting,
         overview.new,
         overview.changed,
-        overview.excluded
+        overview.excluded,
+        overview.later
     )];
     if let Some(progress) = progress::read(store) {
         lines.push(progress.line());
@@ -237,6 +250,7 @@ fn list_line(session: &Found) -> String {
         SessionState::Waiting | SessionState::Uploading => "waiting",
         SessionState::Uploaded => "uploaded",
         SessionState::Excluded => "left out",
+        SessionState::Later => "older",
     };
     let activity = scanned
         .ended_at
@@ -308,13 +322,9 @@ fn review_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, Sessio
     eprintln!("Reading your Claude Code sessions…");
     let store = Store::of(home, context);
     let found = scan::scan(home, &store)?;
-    let mut review = Review::of(&found, uploading(&store), review::setup_of(home));
+    let mut review = review_of(home, &store, &found);
     let mut tty = Tty::open().ok_or(SessionsError::NoTerminal)?;
-    let heading = format!(
-        "Choose the Claude Code sessions to upload to {}",
-        context.name
-    );
-    let ended = terminal::run(&mut tty, &mut review, &heading, Palette::from_env());
+    let ended = terminal::run(&mut tty, &mut review, &context.name, Palette::from_env());
     tty.close(&[]);
     match ended? {
         terminal::Ended::Canceled => {
@@ -327,6 +337,7 @@ fn review_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, Sessio
                 println!("Saved. No session waits for the upload.");
                 return Ok(ExitCode::SUCCESS);
             }
+            println!("Step 3 of 3: the upload to {}.", context.name);
             upload_here(home, context)
         }
     }

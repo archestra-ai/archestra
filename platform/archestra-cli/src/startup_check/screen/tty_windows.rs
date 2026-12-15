@@ -298,6 +298,9 @@ fn key_of(record: &INPUT_RECORD) -> Option<Key> {
         Some('p' | 'P') => Key::P,
         Some('q' | 'Q') => Key::Q,
         Some('y' | 'Y') => Key::Y,
+        Some('\t') => Key::Tab,
+        Some('\u{8}' | '\u{7f}') => Key::Backspace,
+        Some(character) if !character.is_control() => Key::Char(character),
         _ => Key::Other,
     })
 }

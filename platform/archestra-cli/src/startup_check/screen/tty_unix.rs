@@ -190,15 +190,24 @@ impl Terminal for Tty {
             b'p' | b'P' => Key::P,
             b'q' | b'Q' => Key::Q,
             b'y' | b'Y' => Key::Y,
+            b'\t' => Key::Tab,
+            0x7f | 0x08 => Key::Backspace,
             0x1b => self.sequence()?,
             lead @ 0xc0..=0xff => {
                 // The rest of a UTF-8 character.
                 let more = lead.leading_ones().saturating_sub(1);
+                let mut bytes = vec![lead];
                 for _ in 0..more {
-                    self.next_byte()?;
+                    if let Some(byte) = self.next_byte()? {
+                        bytes.push(byte);
+                    }
                 }
-                Key::Other
+                std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| text.chars().next())
+                    .map_or(Key::Other, Key::Char)
             }
+            byte @ 0x21..=0x7e => Key::Char(char::from(byte)),
             _ => Key::Other,
         };
         Ok(Some(key))

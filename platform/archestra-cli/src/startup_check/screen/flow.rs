@@ -55,6 +55,10 @@ pub enum Key {
     P,
     Q,
     Y,
+    Tab,
+    Backspace,
+    /// A character that is no other key, typed in a text field.
+    Char(char),
     Other,
 }
 

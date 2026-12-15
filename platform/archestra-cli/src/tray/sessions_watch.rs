@@ -114,8 +114,12 @@ fn line_of(overview: Option<&Overview>, progress: Option<&Progress>) -> Sessions
     let Some(overview) = overview else {
         return Sessions::Hidden;
     };
-    let total =
-        overview.new + overview.changed + overview.waiting + overview.uploaded + overview.excluded;
+    let total = overview.new
+        + overview.changed
+        + overview.waiting
+        + overview.uploaded
+        + overview.excluded
+        + overview.later;
     if total == 0 {
         return Sessions::Hidden;
     }
@@ -145,6 +149,7 @@ mod tests {
             waiting: 4,
             uploaded: 5,
             excluded: 1,
+            later: 0,
             reviewed: true,
             signed_in: true,
         }

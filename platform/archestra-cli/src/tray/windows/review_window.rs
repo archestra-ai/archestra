@@ -771,9 +771,9 @@ fn select(window: HWND, all: bool) {
     let Some(rows) = REVIEW.with_borrow_mut(|state| {
         let review = state.as_mut()?.review.as_mut()?;
         if all {
-            review.select_all();
+            review.select_shown(true);
         } else {
-            review.select_none();
+            review.select_shown(false);
         }
         Some(review.rows.clone())
     }) else {

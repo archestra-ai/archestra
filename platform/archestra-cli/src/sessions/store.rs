@@ -92,6 +92,10 @@ pub(crate) enum Decision {
     Approved { files: Vec<FileHash>, again: bool },
     /// Never sent, until the person includes it again.
     Excluded,
+    /// Older than the sessions a review proposed (its limit), at these
+    /// files: it waits for no review until it changes, and a review with a
+    /// higher limit proposes it.
+    Later { files: Vec<FileHash> },
 }
 
 /// What the program keeps of one session.
@@ -117,6 +121,9 @@ pub enum SessionState {
     Excluded,
     /// Waiting while an upload runs. Only the review shows it.
     Uploading,
+    /// Older than the sessions the last review proposed: no review waits
+    /// for it until it changes.
+    Later,
 }
 
 impl Entry {
@@ -132,6 +139,10 @@ impl Entry {
                 }
             }
             Decision::Approved { .. } => SessionState::Changed,
+            Decision::Later { files } if *files == current => SessionState::Later,
+            Decision::Later { .. } if self.uploaded.is_empty() => SessionState::New,
+            Decision::Later { .. } if sorted(&self.uploaded) == current => SessionState::Uploaded,
+            Decision::Later { .. } => SessionState::Changed,
             Decision::None if self.uploaded.is_empty() => SessionState::New,
             Decision::None if sorted(&self.uploaded) == current => SessionState::Uploaded,
             Decision::None => SessionState::Changed,
@@ -146,7 +157,7 @@ fn sorted(files: &[FileHash]) -> Vec<FileHash> {
 }
 
 /// `state.json`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StoreState {
     #[serde(default)]
@@ -157,7 +168,34 @@ pub(crate) struct StoreState {
     /// `archestra connect` asked once whether to review now.
     #[serde(default)]
     pub offered: bool,
+    /// The projects and folders the person left out in the last review:
+    /// the next review has them unselected.
+    #[serde(default)]
+    pub excluded_projects: Vec<String>,
+    /// The most sessions the last review proposed; none: all.
+    #[serde(default = "default_limit")]
+    pub limit: Option<usize>,
 }
+
+fn default_limit() -> Option<usize> {
+    Some(DEFAULT_LIMIT)
+}
+
+impl Default for StoreState {
+    fn default() -> Self {
+        Self {
+            format: 0,
+            reviewed: false,
+            offered: false,
+            excluded_projects: Vec::new(),
+            limit: default_limit(),
+        }
+    }
+}
+
+/// The most sessions a review proposes, the newest first, unless the person
+/// chooses another limit.
+pub(crate) const DEFAULT_LIMIT: usize = 500;
 
 /// The folder of one context's files.
 #[derive(Debug, Clone)]

@@ -12,7 +12,11 @@ import { usePathname } from "@/lib/navigation";
 import { cn } from "@/lib/utils/tailwind";
 import { useTriggerStatuses } from "./use-trigger-statuses";
 
-/** The providers this deployment offers, each with its page and whether it works. */
+/**
+ * The providers this deployment offers, each with its page and whether it
+ * works. `active` is null until that is known, so a provider that works is
+ * not first drawn as "Not set up".
+ */
 export function useMessagingProviders() {
   const catalog = useMessagingChannelCatalog();
   const statuses = useTriggerStatuses();
@@ -24,8 +28,9 @@ export function useMessagingProviders() {
     id,
     label: MESSAGING_CHANNEL_LABELS[id],
     href: `/settings/messaging-channels/${id}`,
-    active:
-      id === "ms-teams"
+    active: statuses.isLoading
+      ? null
+      : id === "ms-teams"
         ? statuses.msTeams
         : id === "slack"
           ? statuses.slack
@@ -51,9 +56,11 @@ export function MessagingProvidersSubnav() {
           icon={<ChannelIcon channel={provider.id} className="size-4" />}
           label={provider.label}
           status={
-            provider.active
-              ? { label: "Active", ok: true }
-              : { label: "Not set up", ok: false }
+            provider.active === null
+              ? undefined
+              : provider.active
+                ? { label: "Active", ok: true }
+                : { label: "Not set up", ok: false }
           }
         />
       ))}

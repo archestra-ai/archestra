@@ -292,7 +292,7 @@ A run's totals are for that run only. They do not include earlier turns of the c
 
 When an agent hands work to a [subagent](/docs/agents/subagents) that runs in the same process, the subagent's model calls and tool calls are part of the run that delegated. They are in the totals once. `modelCalls.delegated` says how many of the model calls were the subagents', and `agents` breaks model calls down by agent, with the agent that delegated in `parentAgentId`.
 
-Work that starts a run of its own is not included: a run in a dedicated runtime started with `start_agent_run`, or a call to an [external agent](/docs/agents/subagents/external). Read a dedicated-runtime run by its own task ID.
+Work that starts a run of its own is not included: a run in a dedicated runtime started with [`start_agent_run`](/docs/reference/archestra-mcp-server#start_agent_run), or a call to an [external agent](/docs/agents/subagents/external). Read a dedicated-runtime run by its own task ID.
 
 ### Counting rules
 

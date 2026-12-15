@@ -237,7 +237,9 @@ export function EditCatalogContent({
               data: moves
                 ? { ...data, environmentId: item.environmentId ?? null }
                 : data,
-              ...(moves ? { moveAfter: { environmentId: goesTo ?? null } } : {}),
+              ...(moves
+                ? { moveAfter: { environmentId: goesTo ?? null } }
+                : {}),
             });
         },
         // The dialog reads it again, and says what went wrong.

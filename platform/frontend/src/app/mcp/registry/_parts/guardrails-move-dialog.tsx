@@ -57,6 +57,7 @@ export function GuardrailsMoveDialog({
   renamed,
   rename = false,
   checked,
+  next,
   run,
   onCancel,
   onConfirm,
@@ -76,6 +77,11 @@ export function GuardrailsMoveDialog({
   rename?: boolean;
   /** What the form read before it opened the dialog: not read again. */
   checked?: Preview;
+  /**
+   * The move asked for with the rename, made once the rename's rules have
+   * followed the new name: the dialog offers it in place of Done.
+   */
+  next?: { to: string; onNext: () => void };
   run: GuardrailsMoveRun;
   onCancel: () => void;
   onConfirm: (choice?: GuardrailsMoveChoice) => void;
@@ -160,6 +166,14 @@ export function GuardrailsMoveDialog({
         !viaPull ||
         !carries));
 
+  // The move goes ahead only once the rename's rules stand under the new name.
+  const nextReady =
+    next !== undefined &&
+    finished &&
+    run.state === "moved" &&
+    run.carried?.state !== "failed" &&
+    live?.state !== "closed";
+
   return (
     <StandardFormDialog
       open={open}
@@ -187,7 +201,23 @@ export function GuardrailsMoveDialog({
         } else onConfirm();
       }}
       footer={
-        started ? (
+        started && next ? (
+          <>
+            <Button
+              type="button"
+              variant={nextReady ? "outline" : "default"}
+              onClick={onDone}
+              disabled={moving}
+            >
+              Close
+            </Button>
+            {nextReady ? (
+              <Button type="button" onClick={next.onNext}>
+                {`Move to ${next.to}`}
+              </Button>
+            ) : null}
+          </>
+        ) : started ? (
           <Button type="button" onClick={onDone} disabled={moving}>
             <span>{finished && run.state !== "failed" ? "Done" : "Close"}</span>
           </Button>
@@ -257,6 +287,11 @@ export function GuardrailsMoveDialog({
             {found.outcome === "moves" ? (
               <p className="text-sm">
                 {`The Guardrails rules related to ${server} will change accordingly. Review below.`}
+              </p>
+            ) : null}
+            {next && renamed !== undefined && found.outcome !== "refused" ? (
+              <p className="text-sm">
+                {`Then ${renamed} moves to ${next.to}. What that move does with its Guardrails rules is shown once the rename is done.`}
               </p>
             ) : null}
             {found.outcome === "choice" ? (

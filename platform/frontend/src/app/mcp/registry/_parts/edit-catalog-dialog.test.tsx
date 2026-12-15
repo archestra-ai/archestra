@@ -383,6 +383,98 @@ describe("EditCatalogContent", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("renames first and then moves, each with its own preview, when one save asks for a rename the rules follow and a move", async () => {
+    viewAs("editor");
+    sent.name = "notes_ops";
+    const check = vi.fn().mockResolvedValue({
+      from: "Launch",
+      to: "Launch",
+      delivery: "pull_request",
+      outcome: "moves",
+      documents: [],
+    });
+    vi.mocked(useCheckServerRulesChange).mockReturnValue(check);
+    asked({
+      from: "Launch",
+      to: "Main",
+      delivery: "pull_request",
+      outcome: "moves",
+      documents: [],
+    });
+    const onClose = vi.fn();
+    render(
+      <EditCatalogContent
+        item={{ ...(item as object), environmentId: "env-launch" } as never}
+        onClose={onClose}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Rename notes to notes_ops?" }),
+    ).toHaveTextContent(
+      "Then notes_ops moves to Main. What that move does with its Guardrails rules is shown once the rename is done.",
+    );
+    expect(check).toHaveBeenCalledWith({
+      catalogId: "cat-1",
+      environmentId: "env-launch",
+      name: "notes_ops",
+    });
+
+    const pullRequest = {
+      number: 16,
+      url: "https://github.com/acme/policies/pull/16",
+    };
+    mutate.mockImplementationOnce((_variables, { onSuccess }) =>
+      onSuccess({ guardrailsRules: { state: "applied", pullRequest } }),
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Rename server" }),
+    );
+    // The rename leaves the server where it is.
+    expect(mutate).toHaveBeenLastCalledWith(
+      {
+        id: "cat-1",
+        data: expect.objectContaining({
+          name: "notes_ops",
+          environmentId: "env-launch",
+        }),
+        environmentBefore: "env-launch",
+        quietGuardrails: true,
+      },
+      expect.anything(),
+    );
+    expect(screen.getByRole("dialog")).toHaveTextContent(
+      "notes renamed to notes_ops",
+    );
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Its rules stand under the new name: the move is shown next.
+    await userEvent.click(screen.getByRole("button", { name: "Move to Main" }));
+    expect(
+      await screen.findByRole("dialog", { name: "Move notes_ops to Main?" }),
+    ).toBeInTheDocument();
+    expect(vi.mocked(useServerRulesMovePreview)).toHaveBeenLastCalledWith({
+      catalogId: "cat-1",
+      environmentId: null,
+      enabled: true,
+    });
+    mutate.mockImplementationOnce((_variables, { onSuccess }) =>
+      onSuccess({ guardrailsRules: { state: "applied" } }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Move server" }));
+    expect(mutate).toHaveBeenLastCalledWith(
+      {
+        id: "cat-1",
+        data: { environmentId: null },
+        environmentBefore: "env-launch",
+        quietGuardrails: true,
+      },
+      expect.anything(),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("saves a rename that changes no Guardrails rules straight away, and shows a name the policy holds on the Name field", async () => {
     viewAs("editor");
     sent.name = "notes_ops";

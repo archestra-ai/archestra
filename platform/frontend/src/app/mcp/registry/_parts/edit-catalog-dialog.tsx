@@ -143,10 +143,17 @@ export function EditCatalogContent({
     data: UpdateData;
     form: UseFormReturn<McpCatalogFormValues>;
     run: GuardrailsMoveRun;
+    /** The server's name as the dialog opened, before any rename. */
+    server: string;
     /** The name it takes, when the save renames it. */
     renamed?: string;
     /** Renamed where it is, as read before the dialog opened. */
     checked?: GuardrailsMovePreview;
+    /**
+     * A rename whose rules follow the new name, and a move, asked for in one
+     * save: renamed first, then moved here, each step in its own turn.
+     */
+    then?: { environmentId: string | null };
   } | null>(null);
   const checkChange = useCheckServerRulesChange();
   const [checking, setChecking] = useState(false);
@@ -188,8 +195,13 @@ export function EditCatalogContent({
     const newName = data.name?.trim();
     const renamed =
       newName && newName !== item.name ? { renamed: newName } : {};
-    if (guardrails && moves) {
-      setMove({ data, form, run: { state: "idle" }, ...renamed });
+    const asked = {
+      form,
+      run: { state: "idle" } as GuardrailsMoveRun,
+      server: item.name,
+    };
+    if (guardrails && moves && !renamed.renamed) {
+      setMove({ ...asked, data });
       return;
     }
     if (!guardrails || !renamed.renamed) {
@@ -197,7 +209,9 @@ export function EditCatalogContent({
       return;
     }
     // A new name its rules follow is shown before it is saved; one that
-    // changes no rules is saved straight away.
+    // changes no rules is saved straight away, or with the move. A move
+    // asked for with a rename the rules follow waits for that rename: it
+    // plans from the policy the rename leaves.
     setChecking(true);
     checkChange({
       catalogId: item.id,
@@ -206,23 +220,28 @@ export function EditCatalogContent({
     })
       .then(
         (checked) => {
-          if (!checked || checked.outcome === "none") save(data, form);
-          else if (checked.outcome === "refused" && checked.nameConflict)
+          if (checked?.outcome === "refused" && checked.nameConflict)
             form.setError("name", {
               type: "server",
               message: checked.reason ?? "Choose another name.",
             });
-          else
+          else if (!checked || checked.outcome === "none") {
+            if (moves) setMove({ ...asked, data, ...renamed });
+            else save(data, form);
+          } else
             setMove({
-              data,
-              form,
-              run: { state: "idle" },
+              ...asked,
               ...renamed,
               checked,
+              // The first step saves everything but the move.
+              data: moves
+                ? { ...data, environmentId: item.environmentId ?? null }
+                : data,
+              ...(moves ? { then: { environmentId: goesTo ?? null } } : {}),
             });
         },
         // The dialog reads it again, and says what went wrong.
-        () => setMove({ data, form, run: { state: "idle" }, ...renamed }),
+        () => setMove({ ...asked, data, ...renamed }),
       )
       .finally(() => setChecking(false));
   };
@@ -241,10 +260,18 @@ export function EditCatalogContent({
     form: UseFormReturn<McpCatalogFormValues>,
     /** The move's dialog is open: it says what became of the rules, not a toast. */
     inDialog = false,
+    /** A step another one follows: the dialog stays open for it. */
+    stepOfTwo = false,
   ) => {
     // The dialog keeps what it was opened for while the save runs.
     const ran = (run: GuardrailsMoveRun) =>
-      setMove((current) => ({ ...current, data, form, run }));
+      setMove((current) => ({
+        server: item.name,
+        ...current,
+        data,
+        form,
+        run,
+      }));
     if (inDialog) ran({ state: "moving" });
     // Callback form so the dialog only closes on success; on a validation
     // error it stays open for correction.
@@ -262,8 +289,8 @@ export function EditCatalogContent({
           // wrong with the rules; with neither, the form moves on.
           if (
             inDialog &&
-            carried &&
-            (carried.state === "failed" || carried.pullRequest)
+            (stepOfTwo ||
+              (carried && (carried.state === "failed" || carried.pullRequest)))
           ) {
             ran({ state: "moved", carried });
             return;
@@ -347,9 +374,11 @@ export function EditCatalogContent({
         </div>
       )}
       <GuardrailsMoveDialog
+        // Each step of a rename and a move asks anew.
+        key={shownMove?.then ? "rename" : "change"}
         open={move !== null}
         catalogId={item.id}
-        server={item.name}
+        server={shownMove?.server ?? item.name}
         environmentId={
           shownMove && "environmentId" in shownMove.data
             ? (shownMove.data.environmentId ?? null)
@@ -370,6 +399,24 @@ export function EditCatalogContent({
               (item.environmentId ?? null))
         }
         {...(shownMove?.checked ? { checked: shownMove.checked } : {})}
+        {...(shownMove?.then
+          ? {
+              next: {
+                to: environmentName(shownMove.then.environmentId),
+                onNext: () => {
+                  const { then, form, renamed } = shownMove;
+                  if (!then) return;
+                  // The server has its new name: the move is read anew.
+                  setMove({
+                    data: { environmentId: then.environmentId },
+                    form,
+                    run: { state: "idle" },
+                    server: renamed ?? shownMove.server,
+                  });
+                },
+              },
+            }
+          : {})}
         run={shownMove?.run ?? { state: "idle" }}
         onCancel={() => setMove(null)}
         onConfirm={(choice?: GuardrailsMoveChoice) => {
@@ -378,6 +425,7 @@ export function EditCatalogContent({
               choice ? { ...move.data, guardrailsOnMove: choice } : move.data,
               move.form,
               true,
+              move.then !== undefined,
             );
         }}
         onDone={() => {

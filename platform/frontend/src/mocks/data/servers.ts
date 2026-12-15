@@ -43,6 +43,6 @@ export const installedServersSeed: archestraApiTypes.GetMcpServersResponses["200
     makeInstalledServer({
       id: "test-server-filesystem",
       name: "filesystem",
-      catalogId: "test-catalog-filesystem",
+      catalogId: "12345678-1234-4234-8234-123456789001",
     }),
   ];

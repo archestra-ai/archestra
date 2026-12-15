@@ -16,7 +16,10 @@ try {
   }
   assertRevision(head);
 
-  run("pnpm", ["exec", "turbo", "check:commit"]);
+  // One package at a time: together the packages' type checks, knip runs and
+  // linters hold about 9 GiB, which takes a 16 GiB dev VM that also runs dev
+  // stacks out of memory.
+  run("pnpm", ["exec", "turbo", "check:commit", "--concurrency=1"]);
   run("pnpm", ["check:white-label"]);
   // Catch frontend/shared unit failures without the native backend or browser suites.
   run("pnpm", [

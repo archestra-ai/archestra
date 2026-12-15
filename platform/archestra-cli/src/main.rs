@@ -329,7 +329,7 @@ fn run_startup_check(words: impl Iterator<Item = String>) -> ExitCode {
     };
     startup_check::main(
         words,
-        &startup_check::Context::from_env(&home),
+        |app| startup_check::Context::from_env(&home, app),
         |app| startup_check::connection::open(&home, app),
         &mut startup_check::screen::TerminalScreen,
     )

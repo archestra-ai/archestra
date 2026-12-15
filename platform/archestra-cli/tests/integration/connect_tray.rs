@@ -417,7 +417,9 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
         world.app_lines(&machine),
         [
             ("claude-code", AppStatus::NotConnected),
-            ("cursor", AppStatus::NotConnected)
+            ("cursor", AppStatus::NotConnected),
+            // The scratch home has Codex's folder and a `codex` command.
+            ("codex", AppStatus::NotConnected)
         ]
     );
 

@@ -18,6 +18,7 @@ import {
   TOOL_LIST_PEER_MESSAGES_SHORT_NAME,
   TOOL_READ_PEER_MESSAGE_SHORT_NAME,
   TOOL_START_RUN_SHORT_NAME,
+  truncateCharsWithEllipsis,
 } from "@archestra/shared";
 import { isOpenCodeFamilyClient } from "@archestra/shared/opencode-family";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
@@ -66,6 +67,7 @@ import {
 import { recoverDiagnosticTurn } from "@/openappa/diagnostic-recovery";
 import {
   askHitlReviewInForm,
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   getHitlAskUserArguments,
   getHitlInspectableAskUserArguments,
   getHitlReview,
@@ -864,6 +866,23 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
       this.bindings.delete(context.resources);
       this.observers.delete(context.resources);
       enterCapturedGuardrailsActivation("inactive");
+    }
+    // A spawn the runtime closed as never started also reads the client's own
+    // error, such as an unknown subagent type, so the model can correct the
+    // call. No subagent ran, so that text is the client's alone. It is added
+    // after remedy detection, which must read only the runtime's ruling.
+    const reporter = binding.adapter?.spawnErrorReporter;
+    for (const answer of toolResults) {
+      const settled = result.toolResultUpdates[answer.id];
+      const error = outputTexts(answer.content).join("\n").trim();
+      if (
+        reporter &&
+        answer.isError === true &&
+        binding.adapter?.isSpawnTool(answer.name, answer.namespace) &&
+        error &&
+        settled?.reason?.startsWith(SPAWN_NEVER_STARTED)
+      )
+        settled.content += `\n${reporter} reported: ${truncateCharsWithEllipsis(error, 500)}`;
     }
     if (result.returnContract) {
       binding.returnContract = result.returnContract;
@@ -5754,6 +5773,13 @@ function outputTexts(value: unknown, depth = 0): string[] {
   });
 }
 
+/**
+ * How the runtime's reason for closing a spawn that never started begins. It
+ * closes one so only when no subagent bound to the spawn's fork.
+ */
+const SPAWN_NEVER_STARTED =
+  "the subagent did not start, so it returned no result.";
+
 function parseJsonObject(text: string): Record<string, unknown> | undefined {
   const start = text.indexOf("{");
   if (start < 0) return undefined;
@@ -5881,14 +5907,25 @@ function parseAskUserArguments(
     }
   }
   const args = value as Partial<AskUserArguments> | null;
-  if (
-    typeof args?.question !== "string" ||
-    !Array.isArray(args.options) ||
-    !args.options.every((option) => typeof option?.label === "string")
-  ) {
+  // The gateway takes a plain string as an option's label.
+  const options: unknown[] | undefined = Array.isArray(args?.options)
+    ? args.options.map((option: unknown) =>
+        typeof option === "string" ? { label: option } : option,
+      )
+    : undefined;
+  if (typeof args?.question !== "string" || !options?.every(isLabelledOption))
     return undefined;
-  }
-  return args as AskUserArguments;
+  return { ...args, question: args.question, options };
+}
+
+function isLabelledOption(
+  option: unknown,
+): option is AskUserArguments["options"][number] {
+  return (
+    typeof option === "object" &&
+    option !== null &&
+    typeof (option as { label?: unknown }).label === "string"
+  );
 }
 
 /** Codex names the namespace of an MCP server's tools `mcp__<server>`. */
@@ -6944,7 +6981,8 @@ function legacyNativeQuestionCacheKey(params: {
 
 /**
  * Whether a result answers this request's declared remedy call: the same tool
- * in the same namespace, as the request's identity resolves it. A pending
+ * in the same namespace, as the request's identity resolves it. A request that
+ * declares no tools has only the control call its history restored. A pending
  * review is the gateway's own answer to that call, and the HITL flow handles
  * it.
  */
@@ -6952,13 +6990,20 @@ function isOwnControlResult(
   binding: AppaPluginBinding,
   result: { name: string; namespace?: string; content: unknown },
 ): boolean {
-  const namespace =
-    result.namespace ?? binding.request.tools?.namespaces?.get(result.name);
-  if (
-    !isSpecialToolMember(binding, { name: result.name, namespace }, "control")
-  )
-    return false;
-  return reviewResultStatus(result.content, 0) === null;
+  const member = binding.request.tools
+    ? isSpecialToolMember(
+        binding,
+        {
+          name: result.name,
+          namespace:
+            result.namespace ??
+            binding.request.tools.namespaces?.get(result.name),
+        },
+        "control",
+      )
+    : result.name === binding.request.historicalControlToolName;
+  // Parsed only for the control tool's own results.
+  return member && reviewResultStatus(result.content, 0) === null;
 }
 
 async function pendingReviewResult(
@@ -6992,7 +7037,11 @@ async function pendingReviewResult(
     ok: false,
     outcome,
     offer_id: offerId,
-    instruction: reviewStatusInstruction(outcome),
+    instruction:
+      outcome === "review_unavailable" &&
+      (await OpenAppaSpawnCorrelationModel.isBackgroundChild(binding.session))
+        ? BACKGROUND_CHILD_REVIEW_MESSAGE
+        : reviewStatusInstruction(outcome),
   });
 }
 

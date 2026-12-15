@@ -18,6 +18,7 @@ import ConversationEnabledToolModel from "@/models/conversation-enabled-tool";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaDeploymentModel from "@/models/openappa-deployment";
 import OpenappaExternalConsultModel from "@/models/openappa-external-consult";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import OpenAppaYellModel from "@/models/openappa-yell";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
@@ -37,6 +38,7 @@ import {
   parseCurrentTrajectory,
 } from "@/openappa/current-trajectory";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   clearHitlReview,
   closureFromReviewOutcome,
   consumeHitlRuling,
@@ -1343,7 +1345,14 @@ const registry = defineArchestraTools([
           // A human ruling that won the race is still spendable. A stored
           // closure, including one with no closure metadata, is not.
           if (decided?.ruling !== "approve" && decided?.ruling !== "deny") {
-            return unansweredReviewResult(remedy.offer_id, previousOutcome);
+            return unansweredReviewResult(
+              remedy.offer_id,
+              previousOutcome,
+              previousOutcome === "review_unavailable" &&
+                (await OpenAppaSpawnCorrelationModel.isBackgroundChild(
+                  reviewSession,
+                )),
+            );
           }
         }
       }
@@ -1367,6 +1376,7 @@ const registry = defineArchestraTools([
         | Exclude<HitlReviewOutcome, "review_required">
         | undefined;
       let precheckRefusal: string | undefined;
+      let backgroundChild = false;
       if (review) {
         // Check that the reviewed call can run before prompting the user.
         // A refusal is recorded as this remedy's result.
@@ -1403,6 +1413,14 @@ const registry = defineArchestraTools([
             });
             if (waivedReview) {
               ruling = "approve";
+            } else if (
+              await OpenAppaSpawnCorrelationModel.isBackgroundChild(
+                reviewSession,
+              )
+            ) {
+              // Nobody can answer a review shown to a background subagent.
+              backgroundChild = true;
+              reviewOutcome = "review_unavailable";
             } else if (context.mrtr || context.elicitation) {
               const stagedReview = {
                 offerId: remedy.offer_id,
@@ -1533,7 +1551,11 @@ const registry = defineArchestraTools([
                 offerId: remedy.offer_id,
                 outcome: reviewOutcome,
               });
-            return unansweredReviewResult(remedy.offer_id, reviewOutcome);
+            return unansweredReviewResult(
+              remedy.offer_id,
+              reviewOutcome,
+              backgroundChild,
+            );
           }
         } else {
           if (callId)
@@ -1543,7 +1565,11 @@ const registry = defineArchestraTools([
               offerId: remedy.offer_id,
               outcome: reviewOutcome,
             });
-          return unansweredReviewResult(remedy.offer_id, reviewOutcome);
+          return unansweredReviewResult(
+            remedy.offer_id,
+            reviewOutcome,
+            backgroundChild,
+          );
         }
       }
 
@@ -2037,7 +2063,16 @@ async function claimStagedRuling(params: {
 function unansweredReviewResult(
   offerId: string,
   outcome: Exclude<HitlReviewOutcome, "review_required">,
+  backgroundChild = false,
 ): CallToolResult {
+  if (backgroundChild) {
+    return result({
+      ok: false,
+      outcome,
+      offer_id: offerId,
+      instruction: BACKGROUND_CHILD_REVIEW_MESSAGE,
+    });
+  }
   const reason = {
     review_declined:
       "The client declined the review form. That is not a human denial.",

@@ -1043,7 +1043,14 @@ async function approveToolResult(params: {
     policy: params.policy,
     principal: params.principal,
   });
-  const content = extractApprovedOutput(decision, params.output);
+  return processedResult(decision, params.output);
+}
+
+function processedResult(
+  decision: NativeDecision,
+  output: string,
+): ProcessedToolResult {
+  const content = extractApprovedOutput(decision, output);
   const outputSource =
     ("output_source" in decision ? decision.output_source : undefined) ??
     ("reason" in decision && decision.reason ? "runtime" : "tool");
@@ -1087,32 +1094,6 @@ async function approveToolResult(params: {
 // SPDX-SnippetEnd
 
 /**
- * A remedy call whose remedy never ran: the client declined it (a permission
- * prompt the user rejected, an auto-mode classifier block), or the gateway
- * refused it before the remedy (no live offer). Only a remedy that runs leaves
- * a record, so the runtime would withhold this result, and the model would
- * lose what it says, such as the client's instruction to stop and let the
- * user decide. A client or the gateway wrote it, not a tool, so it goes
- * through after a line that says the plan is not applied.
- *
- * The closing line says how to ask when the user must decide. Claude Code's
- * auto-mode classifier accepts the plan only after the user, shown what was
- * blocked, approves it: a question that quotes the ruling gives the user
- * that, where a bare "approve" typed in chat did not.
- */
-function unexecutedControlResult(content: unknown): ProcessedToolResult {
-  const text = toolResultText(content);
-  return {
-    content: `[appa] The remedy did not run, so the plan is not applied. The result the client returned:\n\n${truncated(text, MAX_UNEXECUTED_RESULT_CHARS)}\n\n${UNEXECUTED_REMEDY_QUESTION_HINT}`,
-    outputSource: "runtime",
-    code: UNRELEASED_CALL_CODE,
-  };
-}
-
-const UNEXECUTED_REMEDY_QUESTION_HINT =
-  "[appa] If the user must decide, ask with a question tool, not in plain text: the client's own question tool if it has one, otherwise ask_user. Quote the ruling's reason and the plan in the ruling's own words, and offer Approve and Deny.";
-
-/**
  * The body handed to the runtime for a result: a string as it is, anything
  * else as JSON. The runtime records this body, so the payload of each binary
  * part the client sent is a marker here, never its bytes.
@@ -1124,37 +1105,86 @@ function resultOutput(result: CommonToolResult): string {
   );
 }
 
-function toolResultText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (content === null || content === undefined) return "";
-  if (Array.isArray(content)) {
-    return content
-      .map((part) => {
-        if (typeof part === "string") return part;
-        if (part && typeof part === "object" && "text" in part) {
-          const text = (part as { text: unknown }).text;
-          return typeof text === "string" ? text : JSON.stringify(text);
-        }
-        return "";
-      })
-      .filter((text) => text.length > 0)
-      .join("\n");
-  }
-  return JSON.stringify(content);
-}
-
-/** Cuts at `limit` code units, never between the halves of a surrogate pair. */
-function truncated(text: string, limit: number): string {
-  if (text.length <= limit) return text;
-  const code = text.charCodeAt(limit - 1);
-  const end = code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit;
-  return `${text.slice(0, end)}…`;
-}
-
 /** The runtime's code for a result that matches no released call. */
 /** The runtime holds no released call that a reported result could answer. */
 export const UNRELEASED_CALL_CODE = "unreleased_call";
-const MAX_UNEXECUTED_RESULT_CHARS = 4000;
+
+/**
+ * The answer to this session's own remedy call. The gateway's dispatch of the
+ * remedy is the one writer of its records, and may still run or finish after
+ * this result arrives, so the result's body is never read: the remedy's
+ * operation receipt is, and nothing is claimed. A placeholder, a client's
+ * decline and a background run's early result all read the same record.
+ */
+async function controlResult(params: {
+  session: OpenAppaSession;
+  result: CommonToolResult;
+}): Promise<ProcessedToolResult> {
+  const recorded = await readRemedyOutcome(params.session, params.result.id);
+  switch (recorded.state) {
+    case "complete":
+      return processedResult(recorded.decision, "");
+    case "pending":
+      return REMEDY_OUTCOME_PENDING;
+    case "absent":
+      return REMEDY_OUTCOME_UNCONFIRMED;
+  }
+}
+
+const REMEDY_OUTCOME_PENDING: ProcessedToolResult = {
+  content:
+    "[appa] This remedy's outcome is pending; its result arrives separately.",
+  outputSource: "runtime",
+  code: "remedy_outcome_pending",
+};
+
+/**
+ * No dispatch of this remedy is on record: it may not have reached the
+ * gateway yet, or the client never sent it. Neither is a reason to run it
+ * again under another id.
+ */
+const REMEDY_OUTCOME_UNCONFIRMED: ProcessedToolResult = {
+  content: "[appa] There is no confirmed outcome for this remedy.",
+  outputSource: "runtime",
+  code: "remedy_outcome_unconfirmed",
+};
+
+const RecordedRemedySchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("absent") }),
+  z.object({ state: z.literal("pending") }),
+  z.object({
+    state: z.literal("complete"),
+    decision: z
+      .string()
+      .transform((raw) => NativeDecisionSchema.parse(JSON.parse(raw))),
+  }),
+]);
+
+async function readRemedyOutcome(
+  session: OpenAppaSession,
+  toolCallId: string,
+): Promise<z.infer<typeof RecordedRemedySchema>> {
+  try {
+    const module = await binding();
+    return RecordedRemedySchema.parse(
+      await withNativeStorageRetry(() =>
+        withOpenappaContentEncryption(
+          session.organization_id,
+          session.session_id,
+          (encryption) =>
+            module.readRemedyOutcome(
+              session.organization_id,
+              session.session_id,
+              toolCallId,
+              encryption,
+            ),
+        ),
+      ),
+    );
+  } catch (error) {
+    throw openappaFailure(error);
+  }
+}
 
 function isOutputDecision(
   decision: NativeDecision,
@@ -1184,9 +1214,9 @@ export async function processProxyResults(params: {
   isUserQuestion?: (result: CommonToolResult) => boolean;
   controlToolName?: string;
   /**
-   * Whether a result answers this request's own remedy call, and is not a
-   * pending review. When the runtime has no record of such a result, its
-   * remedy never ran, and the model reads what the client returned.
+   * Whether a result answers this session's own remedy call, and is not a
+   * pending review. Its answer is the outcome the gateway recorded for that
+   * remedy, never the result's body.
    */
   isControlResult?: (result: CommonToolResult) => boolean;
   /** Canonical status for this session's server-staged, still-pending review. */
@@ -1272,6 +1302,13 @@ export async function processProxyResults(params: {
         continue;
       // The runtime released no question call, so it would withhold the answer.
       if (params.isUserQuestion?.(result) === true) continue;
+      if (params.isControlResult?.(result) === true) {
+        updates[result.id] = await controlResult({
+          session: params.session,
+          result,
+        });
+        continue;
+      }
       const spawn = params.classifySpawnResult?.(result);
       if (spawn === "pending") continue;
       const error =
@@ -1297,10 +1334,7 @@ export async function processProxyResults(params: {
           : undefined;
       updates[result.id] = pendingReview
         ? { content: pendingReview, outputSource: "runtime" }
-        : approved.code === UNRELEASED_CALL_CODE &&
-            params.isControlResult?.(result) === true
-          ? unexecutedControlResult(result.content)
-          : approved;
+        : approved;
     } catch (error) {
       // Preserve every sibling decision, including hard refusals and retained
       // native results. The proxy decides whether this entire batch can waive.

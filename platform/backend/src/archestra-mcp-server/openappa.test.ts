@@ -20,6 +20,7 @@ import { currentTrajectory } from "@/openappa/current-trajectory";
 import { openappaDeclarations } from "@/openappa/declarations";
 import * as hitlReview from "@/openappa/hitl-review";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   consumeHitlRuling,
   getHitlAskUserArguments,
   getHitlReviewResult,
@@ -36,6 +37,7 @@ import { workloadPrincipal } from "@/services/agent-runtime/runtime-identity";
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { seedChildSpawn } from "@/test/openappa-child-spawn";
 import { seedCoverage } from "@/test/openappa-coverage";
 import type { Agent } from "@/types";
 import {
@@ -2045,6 +2047,71 @@ describe("OpenAPPA tool execution", () => {
       question: "Approve this action?",
       remedy_offer_ids: ["offer-hitl"],
     });
+  });
+
+  test.each([
+    { background: true, outcome: "review_unavailable" },
+    { background: false, outcome: "review_required" },
+  ])("a subagent's review when background is $background ends as $outcome", async ({
+    background,
+    outcome,
+  }) => {
+    const callerId = `user:${mockContext.userId}`;
+    const parentId = scopedSessionId(callerId, "client-session");
+    const child = {
+      organization_id: orgId,
+      caller_id: callerId,
+      session_id: `${parentId}:agent-1`,
+      parent_id: parentId,
+    };
+    await seedChildSpawn({
+      child,
+      spawnCallId: "spawn-1",
+      spawnArguments: {
+        prompt: "Audit.",
+        ...(background ? { run_in_background: true } : {}),
+      },
+    });
+    // The native runtime holds the offer.
+    vi.spyOn(openappaService, "loadOfferReview").mockResolvedValue({
+      offer_id: "offer-hitl",
+      text: "Approve this action?",
+      session_id: child.session_id,
+    });
+    const executeSpy = vi.spyOn(openappaService, "executeRemedyByOffer");
+
+    const result = await executeArchestraTool(
+      toolFullName,
+      {
+        offer_id: "offer-hitl",
+        plan: "Review",
+        trajectory: trajectory(child),
+      },
+      {
+        ...mockContext,
+        currentToolCallId: "remedy-call",
+        mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
+      },
+    );
+
+    expect(result.structuredContent).toMatchObject({
+      ok: false,
+      outcome,
+      offer_id: "offer-hitl",
+    });
+    expect(executeSpy).not.toHaveBeenCalled();
+    if (background) {
+      expect(result.structuredContent?.instruction).toBe(
+        BACKGROUND_CHILD_REVIEW_MESSAGE,
+      );
+      expect(
+        await peekHitlDecision({ session: child, offerId: "offer-hitl" }),
+      ).toEqual({ ruling: "none", closure: "unavailable" });
+    } else {
+      expect(
+        await peekHitlDecision({ session: child, offerId: "offer-hitl" }),
+      ).toBeUndefined();
+    }
   });
 
   describe("Break the glass answers a review in an unattended session", () => {

@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { TimeInMs } from "@archestra/shared";
 import { eq, sql } from "drizzle-orm";
+import { Client } from "pg";
 import { type MockInstance, vi } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
@@ -22,6 +23,7 @@ import {
   stripChildTrajectoryReceipts,
   verifyChildTrajectoryReceipt,
 } from "@/openappa/child-trajectory-receipt";
+import { currentTrajectory } from "@/openappa/current-trajectory";
 import {
   collectDelegationMarkers,
   mintDelegationMarker,
@@ -58,6 +60,7 @@ import {
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
@@ -2995,6 +2998,53 @@ describe("asking through the client's own question tool", () => {
       ).resolves.toBeUndefined();
     } finally {
       cacheSet.mockRestore();
+      await plugin.onCleanup(context);
+    }
+  });
+
+  test("converts an ordinary question with plain-string options to OpenCode's form", async () => {
+    const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
+    const context = requestContext({ sessionId: "opencode-string-options" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: {
+        control: { name: "archestra__execute_remedy_plan" },
+        notice: { name: "archestra__get_remedy_plans" },
+        askUser: { name: "archestra__ask_user" },
+        platformToolNames: new Set(["archestra__ask_user"]),
+        namespaces: new Map(),
+      },
+      customTools: new Set(),
+      declaredTools: [{ name: "question" }],
+    };
+    context.headers = { "x-opencode-session": "s" };
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onPrepareToolCalls({
+        ...context,
+        toolCalls: [
+          {
+            id: "call_strings",
+            name: "archestra__ask_user",
+            arguments: JSON.stringify({
+              question: "Which branch?",
+              options: ["main", { label: "feature" }],
+            }),
+          },
+        ],
+      });
+      if (outcome?.decision !== "allow")
+        throw new Error("expected a native question");
+      expect(outcome.toolCalls[0].name).toBe("question");
+      const released = JSON.parse(outcome.toolCalls[0].arguments as string);
+      expect(
+        released.questions[0].options.map(
+          (option: { label: string }) => option.label,
+        ),
+      ).toEqual(["main", "feature"]);
+    } finally {
       await plugin.onCleanup(context);
     }
   });
@@ -9472,6 +9522,42 @@ describe("rendering runtime text for this client", () => {
     }
   });
 
+  test("knows a remedy result in a request that declares no tools by the control call its history restored", async () => {
+    const plugin = new AppaPluginArchestra([]);
+    const context = requestContext({ sessionId: "tool-free-control" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: undefined,
+      historicalControlToolName: "archestra__execute_remedy_plan",
+      customTools: new Set(),
+    };
+    const processProxyResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} } as never);
+    const remedy = {
+      id: "remedy",
+      name: "archestra__execute_remedy_plan",
+      content: "Command running in background.",
+      isError: false,
+    };
+    try {
+      await plugin.onSessionInit(context);
+      await plugin.onToolResults({
+        ...context,
+        toolResults: [remedy],
+      } as never);
+      const isControlResult =
+        processProxyResults.mock.calls[0]?.[0].isControlResult;
+
+      expect(isControlResult?.(remedy)).toBe(true);
+      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
+    } finally {
+      processProxyResults.mockRestore();
+    }
+  });
+
   test("refuses illegal Codex spawn fields before offering a return contract", async () => {
     const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
     const context = requestContext({ sessionId: "codex-spawn-schema" });
@@ -12448,7 +12534,7 @@ describe("delegation markers", () => {
       expect(outcome.toolCalls[0].name).not.toBe("spawn_agent");
     });
 
-    test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+    test.skipIf(!openappaLedgerUrl)(
       "a rewritten collaboration spawn is restored and the runtime admits that exact call",
       async () => {
         const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
@@ -12473,6 +12559,18 @@ context_control = true
           credentials: {},
         };
         const organizationId = `restore-${randomUUID()}`;
+        // The ledger's label changes reference the organization; without the
+        // row those writes are dropped and the test passes without them.
+        const seed = new Client({ connectionString: databaseUrl });
+        await seed.connect();
+        try {
+          await seed.query(
+            "INSERT INTO organization (id, name, slug, created_at) VALUES ($1,$1,$1,now())",
+            [organizationId],
+          );
+        } finally {
+          await seed.end();
+        }
         const parent = {
           organization_id: organizationId,
           caller_id: "user:fixture",
@@ -12519,8 +12617,7 @@ context_control = true
             JSON.stringify({
               organization_id: organizationId,
               caller_id: parent.caller_id,
-              session_id: parent.session_id,
-              owner_caller_id: parent.caller_id,
+              trajectory: currentTrajectory(parent),
               execution_mode: "tracked",
               tool_call_id: "declare-return",
               arguments: {
@@ -12563,13 +12660,12 @@ context_control = true
         });
         const badOffer = badHeld.offers?.[0]?.offer_id;
         if (!badOffer) throw new Error("second spawn offered no label");
-        const rejected = JSON.parse(
-          await native.executeRemedyByOffer(
+        await expect(
+          native.executeRemedyByOffer(
             JSON.stringify({
               organization_id: organizationId,
               caller_id: badParent.caller_id,
-              session_id: badParent.session_id,
-              owner_caller_id: badParent.caller_id,
+              trajectory: currentTrajectory(badParent),
               execution_mode: "tracked",
               tool_call_id: "bad-label",
               arguments: {
@@ -12584,13 +12680,7 @@ context_control = true
             }),
             policy,
           ),
-        ) as {
-          result?: { isError?: boolean; content?: Array<{ text?: string }> };
-        };
-        expect(rejected.result?.isError).toBe(true);
-        expect(
-          rejected.result?.content?.map((block) => block.text).join(" "),
-        ).toContain("unknown trust rank");
+        ).rejects.toThrow("unknown trust rank");
 
         const plugin = new AppaPluginArchestra([new AppaCodexAdapter()]);
         const registry = new LlmProxyPluginRegistry();
@@ -12692,8 +12782,7 @@ context_control = true
             JSON.stringify({
               organization_id: organizationId,
               caller_id: optionsParent.caller_id,
-              session_id: optionsParent.session_id,
-              owner_caller_id: optionsParent.caller_id,
+              trajectory: currentTrajectory(optionsParent),
               execution_mode: "tracked",
               tool_call_id: "options-declare",
               arguments: {

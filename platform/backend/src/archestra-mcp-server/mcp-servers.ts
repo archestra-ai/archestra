@@ -33,7 +33,6 @@ import {
   AgentModel,
   AgentToolModel,
   InternalMcpCatalogModel,
-  InternalMcpCatalogSharedEnvironmentModel,
   McpServerModel,
   PlaywrightRuntimeModel,
   TeamModel,
@@ -830,6 +829,7 @@ async function handleGetMcpServerTools(
       (await catalogReachableByAgent({
         catalogItem,
         agentId: contextAgent.id,
+        access: "use",
       }));
     if (!catalogItem || !reachableInEnvironment) {
       const getMcpServersName = archestraMcpBranding.getToolName(
@@ -912,6 +912,7 @@ async function handleEditMcpDescription(
       !(await catalogReachableByAgent({
         catalogItem: existing,
         agentId: contextAgent.id,
+        access: "manage",
       }))
     ) {
       return errorResult("MCP server not found.");
@@ -1009,6 +1010,7 @@ async function handleEditMcpConfig(
       !(await catalogReachableByAgent({
         catalogItem: existing,
         agentId: contextAgent.id,
+        access: "manage",
       }))
     ) {
       return errorResult("MCP server not found.");
@@ -1452,6 +1454,7 @@ async function handleDeployMcpServer(
       !(await catalogReachableByAgent({
         catalogItem,
         agentId: contextAgent.id,
+        access: "manage",
       }))
     ) {
       return errorResult("catalog item not found.");
@@ -2062,6 +2065,10 @@ async function assignDiscoveredToolsToAgents(params: {
  * tools are callable everywhere). Callers report a false result exactly like a
  * missing item, so the fence never confirms that an out-of-environment server
  * exists — the same rule `load_skill` applies to cross-environment skills.
+ *
+ * Sharing a server with an environment lets that environment use its tools,
+ * so reading them (`access: "use"`) passes there. Changing, deploying or
+ * inspecting the server (`access: "manage"`) stays with its own environment.
  */
 async function catalogReachableByAgent(params: {
   catalogItem: {
@@ -2070,15 +2077,20 @@ async function catalogReachableByAgent(params: {
     sharedEnvironmentIds: string[];
   };
   agentId: string;
+  access: "use" | "manage";
 }): Promise<boolean> {
   const agentEnvironmentId = await AgentModel.findEnvironmentId(params.agentId);
-  return catalogVisibleInEnvironment(params.catalogItem, agentEnvironmentId);
+  return catalogVisibleInEnvironment(
+    params.access === "use"
+      ? params.catalogItem
+      : { ...params.catalogItem, sharedEnvironmentIds: [] },
+    agentEnvironmentId,
+  );
 }
 
 /**
  * Deployment counterpart of {@link catalogReachableByAgent}. An MCP server has
- * no environment of its own — it inherits its catalog item's, the shared ones
- * included — and a
+ * no environment of its own — it inherits its catalog item's — and a
  * catalog-less (custom/legacy) deployment counts as the Default environment.
  */
 async function serverReachableByAgent(params: {
@@ -2094,14 +2106,12 @@ async function serverReachableByAgent(params: {
   );
   // A dangling catalog reference leaves the deployment environment-less, which
   // is the Default environment — same rule as a catalog-less row above.
+  // Logs and tool reloads are management, which a share does not extend.
   return catalogVisibleInEnvironment(
     {
       id: params.server.catalogId,
       environmentId: environmentId ?? null,
-      sharedEnvironmentIds:
-        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(
-          params.server.catalogId,
-        ),
+      sharedEnvironmentIds: [],
     },
     agentEnvironmentId,
   );

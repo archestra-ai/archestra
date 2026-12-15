@@ -695,6 +695,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
             labels: item.labels,
             teams: item.teams,
             environmentId: item.environmentId,
+            sharedEnvironmentIds: item.sharedEnvironmentIds,
             toolCount: item.toolCount,
             skillCount: item.skillCount,
             providesUi: item.providesUi,

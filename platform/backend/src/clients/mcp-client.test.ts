@@ -11475,9 +11475,11 @@ describe("a remote server shared with another environment", () => {
     );
     expect(mockConnect).not.toHaveBeenCalled();
 
-    // The home environment allows the host, so its callers are not refused.
+    // The home environment allows the host, so its callers get through to
+    // the server.
     const fromHome = await callFrom(home.id);
     expect(fromHome.error ?? "").not.toContain("not permitted");
+    expect(mockConnect).toHaveBeenCalled();
   });
 });
 

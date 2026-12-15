@@ -207,7 +207,7 @@ export const SelectInternalMcpCatalogSchema = createSelectSchema(
       .default([]),
     // The additional environments the server is shared with, loaded from the
     // junction table. Never holds the home environment (`environmentId`).
-    sharedEnvironmentIds: z.array(z.string().uuid()).default([]),
+    sharedEnvironmentIds: z.array(z.string().uuid()),
     authorName: z.string().nullable().optional(),
     /** The author, in the shape shared by every major object. */
     createdBy: CreatedByNullableSchema.optional(),

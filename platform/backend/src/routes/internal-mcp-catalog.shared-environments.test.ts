@@ -134,6 +134,18 @@ describe("Internal MCP Catalog - shared environments", () => {
       url: `/api/internal_mcp_catalog/${created.json().id}`,
     });
     expect(read.json().sharedEnvironmentIds).toEqual([other.id]);
+
+    // The registry list builds its rows field by field.
+    const registry = await app.inject({
+      method: "POST",
+      url: "/api/internal_mcp_catalog/registry/search?limit=20&offset=0",
+      payload: {},
+    });
+    expect(registry.statusCode).toBe(200);
+    const row = (registry.json().data as Array<{ id: string }>).find(
+      (item) => item.id === created.json().id,
+    );
+    expect(row).toMatchObject({ sharedEnvironmentIds: [other.id] });
   });
 
   test("a server that is not shared reads as an empty set", async () => {
@@ -329,5 +341,23 @@ describe("Internal MCP Catalog - shared environments", () => {
       (await InternalMcpCatalogModel.findById(id, { expandSecrets: false }))
         ?.sharedEnvironmentIds,
     ).toEqual([]);
+
+    // A URL the environment allows can be shared, and cannot then be changed
+    // to one it blocks.
+    const allowedUrl = "https://allowed.example.org/mcp";
+    const shared = await update(
+      id,
+      body(name, { serverUrl: allowedUrl, sharedEnvironmentIds: [sealed.id] }),
+    );
+    expect(shared.statusCode).toBe(200);
+    const repointed = await update(
+      id,
+      body(name, { serverUrl: "https://example.com/mcp" }),
+    );
+    expect(repointed.statusCode).toBe(400);
+    expect(
+      (await InternalMcpCatalogModel.findById(id, { expandSecrets: false }))
+        ?.serverUrl,
+    ).toBe(allowedUrl);
   });
 });

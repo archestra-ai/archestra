@@ -277,6 +277,24 @@ class AppModel {
     return result?.count ?? 0;
   }
 
+  /** An active app's environment, which its backing catalog holds. */
+  static async findEnvironmentId(id: string): Promise<string | null> {
+    const [row] = await db
+      .select({ environmentId: schema.internalMcpCatalogTable.environmentId })
+      .from(schema.appsTable)
+      .innerJoin(
+        schema.mcpServersTable,
+        eq(schema.appsTable.mcpServerId, schema.mcpServersTable.id),
+      )
+      .innerJoin(
+        schema.internalMcpCatalogTable,
+        eq(schema.mcpServersTable.catalogId, schema.internalMcpCatalogTable.id),
+      )
+      .where(and(eq(schema.appsTable.id, id), notDeleted(schema.appsTable)))
+      .limit(1);
+    return row?.environmentId ?? null;
+  }
+
   /** A single active app by id (no access check). */
   static async findById(id: string): Promise<App | null> {
     const [result] = await appWithCatalogQuery().where(

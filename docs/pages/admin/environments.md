@@ -84,6 +84,7 @@ A shared server still lives in one place:
 - A self-hosted server's outbound traffic follows its own environment's network egress policy.
 - A remote server must be allowed by the network egress policy of every environment it is shared with. A call from a shared environment is checked against that environment's policy each time, so tightening the policy later takes effect at once.
 - Its name must be free in every environment it is shared with, because its tools carry the same names there.
+- Sharing covers using the server's tools. An agent can change, deploy, or read the logs of the server only from the server's own environment.
 
 Sharing with an environment takes the same permission as adding a server to it. The Default environment cannot be picked: a server that Default and another environment both need belongs in Default, shared with the other. Deleting an environment removes the shares with it and leaves the servers where they are.
 

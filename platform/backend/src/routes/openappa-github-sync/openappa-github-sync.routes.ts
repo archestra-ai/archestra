@@ -173,7 +173,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesMovePreview,
         description:
-          "What renaming the MCP server, or moving it to another environment, does with its Guardrails rules, before the change is made: the policy texts it writes, the choice it asks for, or why it is refused",
+          "What renaming the MCP server, moving it to another environment, or cloning it, does with its Guardrails rules, before the change is made: the policy texts it writes, the choice it asks for, or why it is refused",
         tags: ["OpenAPPA"],
         params: z.object({ catalogId: UuidIdSchema }),
         querystring: z.object({
@@ -181,6 +181,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           environmentId: UuidIdSchema.optional(),
           /** The name it would have; left out when it keeps its own. */
           name: z.string().max(1000).optional(),
+          /** Asked for a clone of it, named `name`, in `environmentId`. */
+          clone: z
+            .preprocess(
+              (value) => value === "true" || value === true,
+              z.boolean(),
+            )
+            .optional(),
         }),
         response: constructResponseSchema(ServerRulesMovePreviewSchema),
       },
@@ -195,6 +202,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           ...(request.query.name !== undefined
             ? { name: request.query.name }
             : {}),
+          ...(request.query.clone ? { clone: true } : {}),
         }),
       ),
   );
@@ -204,7 +212,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesMoveProgress,
         description:
-          "How far the pull request that carries a moved or renamed MCP server's Guardrails rules has come; null when no move or rename of the server opened one",
+          "How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules has come; null when no move or rename of the server, or clone that made it, opened one",
         tags: ["OpenAPPA"],
         params: z.object({ catalogId: UuidIdSchema }),
         response: constructResponseSchema(

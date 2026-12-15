@@ -940,6 +940,103 @@ test("under Git sync, a rename's preview shows the files its pull request writes
   });
 });
 
+test("under Git sync, a clone's preview shows the files its pull request writes, and the form that made the clone follows that pull request by the clone's id", async ({
+  makeOrganization,
+  makeAdmin,
+  makeMember,
+}) => {
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin();
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const { pulls, explore, launch, catalogs } = await connected({
+    organizationId,
+    servers: ["explore"],
+    files: {
+      "mcp/payments_api.toml": null,
+      "environments/explore/mcp/payments_api.toml": EXPLORE_FILE,
+    },
+  });
+  const caller = { organizationId, userId: admin.id };
+  const preview = (name: string) =>
+    previewServerGuardrailsMove({
+      ...caller,
+      catalogId: catalogs.explore,
+      environmentId: launch.id,
+      name,
+      clone: true,
+    });
+
+  const shown = await preview("payments_ops");
+  expect(shown).toMatchObject({
+    from: "Explore",
+    to: "Launch",
+    delivery: "pull_request",
+    outcome: "moves",
+  });
+  const previewed = Object.fromEntries(
+    (shown.documents ?? []).map((document) => [
+      document.path,
+      document.change === "removed" ? null : document.after,
+    ]),
+  );
+  expect(Object.keys(previewed).length).toBeGreaterThan(0);
+  // A preview opens nothing.
+  expect(pulls.pulls).toHaveLength(0);
+
+  const clone = await InternalMcpCatalogModel.create(
+    {
+      name: "payments_ops",
+      serverType: "remote",
+      serverUrl: "https://server.example.com/mcp",
+      scope: "org",
+      environmentId: launch.id,
+      clonedFrom: catalogs.explore,
+    },
+    { organizationId },
+  );
+  expect(
+    await followServerGuardrailsMove({ ...caller, catalogId: clone.id }),
+  ).toBeNull();
+  const carried = await carryServerGuardrails({
+    ...caller,
+    kind: "clone",
+    from: {
+      prefix: "payments_api",
+      name: "payments_api",
+      environmentId: explore.id,
+    },
+    to: {
+      prefix: "payments_ops",
+      name: "payments_ops",
+      catalogId: clone.id,
+      environmentId: launch.id,
+    },
+  });
+  expect(pulls.pulls).toHaveLength(1);
+  const pull = pulls.pulls[0] as ServedPull;
+  expect(carried).toMatchObject({
+    state: "applied",
+    pullRequest: { number: pull.number },
+  });
+  // The pull request writes what the form showed, and the form reads how
+  // far it has come by the clone's id.
+  expect(changesOf(pulls, pull)).toEqual(previewed);
+  expect(
+    await followServerGuardrailsMove({ ...caller, catalogId: clone.id }),
+  ).toEqual({
+    state: "applied",
+    pullRequest: { number: pull.number, url: expect.any(String) },
+    change: { kind: "clone", from: "payments_api", to: "payments_ops" },
+  });
+  // The source opened none of its own.
+  expect(
+    await followServerGuardrailsMove({
+      ...caller,
+      catalogId: catalogs.explore,
+    }),
+  ).toBeNull();
+});
+
 test("the check refuses a carry-over of a move that does not say which rules stand where the policy it goes to holds some for the server's name", async ({
   makeOrganization,
   makeAdmin,

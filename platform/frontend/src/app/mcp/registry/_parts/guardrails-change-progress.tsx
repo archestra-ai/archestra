@@ -7,13 +7,13 @@ import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { useFeature } from "@/lib/config/config.query";
 import { useServerRulesMoveProgress } from "@/lib/openappa-github-sync.query";
-import { MoveProgress } from "./guardrails-move-dialog";
+import { MoveProgress, type NamedChange } from "./guardrails-move-dialog";
 
 /**
  * While the pull request that carries a server's Guardrails rules after a
- * move or a rename is still on its way, says so on the server's pages, with
- * the progress the move dialog showed: closing that dialog early does not
- * lose it.
+ * move or a rename, or copies them to it as a clone, is still on its way,
+ * says so on the server's pages, with the progress the dialog showed:
+ * closing that dialog early does not lose it.
  */
 export function GuardrailsChangeProgress({
   catalogId,
@@ -42,8 +42,20 @@ export function GuardrailsChangeProgress({
   });
   if (!progress || (!onItsWay && !open)) return null;
   const { pullRequest, change } = progress;
-  const rename = change?.kind === "rename";
-  const where = rename ? " to its new name" : change ? ` to ${change.to}` : "";
+  const named: NamedChange | undefined =
+    change?.kind === "rename" || change?.kind === "clone"
+      ? { kind: change.kind, name: change.to }
+      : undefined;
+  const where =
+    named?.kind === "rename"
+      ? " to its new name"
+      : change
+        ? ` to ${change.to}`
+        : "";
+  const carries =
+    named?.kind === "clone"
+      ? `copies ${change?.from}'s Guardrails rules to ${server}`
+      : `carries ${server}'s Guardrails rules${where}`;
   const sentence =
     progress.state === "merged"
       ? progress.syncError
@@ -51,7 +63,7 @@ export function GuardrailsChangeProgress({
         : `Pull request #${pullRequest.number} merged. Git sync applies it next.`
       : progress.held
         ? `Pull request #${pullRequest.number} did not merge by itself: ${progress.held}.`
-        : `Pull request #${pullRequest.number} carries ${server}'s Guardrails rules${where}. It merges by itself once its checks pass.`;
+        : `Pull request #${pullRequest.number} ${carries}. It merges by itself once its checks pass.`;
 
   return (
     <>
@@ -79,9 +91,11 @@ export function GuardrailsChangeProgress({
           open={open}
           onOpenChange={setOpen}
           title={
-            rename
-              ? `Renaming ${change.from} to ${change.to}`
-              : `Moving ${server} to ${change.to}`
+            named?.kind === "clone"
+              ? `Cloning ${change.from} as ${change.to}`
+              : named
+                ? `Renaming ${change.from} to ${change.to}`
+                : `Moving ${server} to ${change.to}`
           }
           size="medium"
           headerClassName="pr-10"
@@ -92,7 +106,7 @@ export function GuardrailsChangeProgress({
           }
         >
           <MoveProgress
-            server={rename ? change.from : server}
+            server={named ? change.from : server}
             found={{
               from: change.from,
               to: change.to,
@@ -100,7 +114,7 @@ export function GuardrailsChangeProgress({
             }}
             carries
             keeping={false}
-            {...(rename ? { renamed: change.to } : {})}
+            {...(named ? { named } : {})}
             run={{ state: "moved", carried: null }}
             live={progress}
           />

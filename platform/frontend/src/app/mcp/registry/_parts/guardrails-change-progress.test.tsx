@@ -60,6 +60,32 @@ describe("GuardrailsChangeProgress", () => {
     );
   });
 
+  it("on a clone's pages, says the pull request that copies its source's rules to it is on its way, and shows its progress again", async () => {
+    progress({
+      state: "opened",
+      pullRequest: PULL,
+      change: { kind: "clone", from: "parcels", to: "parcels_copy" },
+    });
+    render(
+      <GuardrailsChangeProgress catalogId="clone-1" server="parcels_copy" />,
+    );
+    expect(
+      screen.getByText(
+        "Pull request #21 copies parcels's Guardrails rules to parcels_copy. It merges by itself once its checks pass.",
+      ),
+    ).toBeVisible();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show progress" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Cloning parcels as parcels_copy",
+    });
+    expect(dialog).toHaveTextContent("parcels_copy added");
+    expect(dialog).toHaveTextContent("Pull request #21");
+    expect(dialog).toHaveTextContent("Git sync applies it");
+  });
+
   it("names where a move's rules go, and says nothing once Git sync has applied them", () => {
     progress({
       state: "merged",

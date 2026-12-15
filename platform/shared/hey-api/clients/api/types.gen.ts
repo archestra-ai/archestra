@@ -130288,6 +130288,7 @@ export type GetOpenappaServerRulesMovePreviewData = {
     query?: {
         environmentId?: string;
         name?: string;
+        clone?: boolean;
     };
     url: '/api/openappa/server-rules/move/{catalogId}';
 };
@@ -130499,7 +130500,7 @@ export type GetOpenappaServerRulesMoveProgressResponses = {
         held?: string;
         syncError?: string;
         change?: {
-            kind: 'move' | 'rename';
+            kind: 'move' | 'rename' | 'clone';
             from: string;
             to: string;
         };

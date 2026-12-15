@@ -1,8 +1,11 @@
 "use client";
 
-import { MCP_CATALOG_CLONE_QUERY_PARAM } from "@archestra/shared";
+import {
+  type archestraApiTypes,
+  MCP_CATALOG_CLONE_QUERY_PARAM,
+} from "@archestra/shared";
 import { ArrowLeft, Copy, PencilRuler, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import Link from "@/components/link";
 import { PageBackLink } from "@/components/page-back-link";
@@ -18,6 +21,7 @@ import {
 import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { WizardFooter } from "@/components/wizard-footer";
 import { useFeature } from "@/lib/config/config.query";
+import { useEnvironments } from "@/lib/environment.query";
 import {
   CATALOG_NAME_CONFLICT_CODE,
   getCatalogMutationErrorCode,
@@ -26,11 +30,22 @@ import {
 } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useInternalMcpCatalogItem } from "@/lib/mcp/mcp-registry.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
-import { useServerRulesCarryOver } from "@/lib/openappa-github-sync.query";
-import { useOrganization } from "@/lib/organization.query";
+import {
+  useCheckServerRulesChange,
+  useServerRulesCarryOver,
+} from "@/lib/openappa-github-sync.query";
+import {
+  useDefaultEnvironment,
+  useOrganization,
+} from "@/lib/organization.query";
 import { ArchestraCatalogTab } from "../_parts/archestra-catalog-tab";
 import { useCanModifyCatalogItem } from "../_parts/catalog-edit-access";
 import { SetupStepper } from "../_parts/catalog-setup-wizard";
+import {
+  GuardrailsMoveDialog,
+  type GuardrailsMovePreview,
+  type GuardrailsMoveRun,
+} from "../_parts/guardrails-move-dialog";
 import { McpCatalogForm } from "../_parts/mcp-catalog-form";
 import type { McpCatalogFormValues } from "../_parts/mcp-catalog-form.types";
 import {
@@ -39,6 +54,7 @@ import {
 } from "../_parts/mcp-catalog-form.utils";
 
 type SourceSubStep = "source" | "configure";
+type CreateData = archestraApiTypes.CreateInternalMcpCatalogItemData["body"];
 
 export default function NewMcpCatalogItemPage() {
   const router = useRouter();
@@ -84,6 +100,37 @@ export default function NewMcpCatalogItemPage() {
     McpCatalogFormValues | undefined
   >(undefined);
 
+  // A clone that copies Guardrails rules waits for the dialog that shows
+  // what it writes: the clone it holds, and how far the copy has come once
+  // it is confirmed.
+  const [cloning, setCloning] = useState<{
+    data: CreateData;
+    form: UseFormReturn<McpCatalogFormValues>;
+    run: GuardrailsMoveRun;
+    /** What the form read before it opened the dialog. */
+    checked?: GuardrailsMovePreview;
+    /** The clone's id, once it is made. */
+    id: string | null;
+  } | null>(null);
+  const checkChange = useCheckServerRulesChange();
+  const [checking, setChecking] = useState(false);
+  // The clone as last shown: the dialog keeps saying it while it closes.
+  const lastCloning = useRef(cloning);
+  if (cloning) lastCloning.current = cloning;
+  const shownCloning = cloning ?? lastCloning.current;
+  const { data: environmentList } = useEnvironments();
+  const defaultEnvironment = useDefaultEnvironment();
+  const environmentName = (id: string | null | undefined) =>
+    id
+      ? (environmentList?.environments.find(
+          (environment) => environment.id === id,
+        )?.name ?? "its environment")
+      : defaultEnvironment.name;
+  // Continue the setup wizard on the created item: test the connection,
+  // review tools, configure guardrails.
+  const openCreated = (id: string) =>
+    router.push(`/mcp/registry/${id}/edit?step=test`);
+
   const onSubmit = (
     values: McpCatalogFormValues,
     form: UseFormReturn<McpCatalogFormValues>,
@@ -93,44 +140,122 @@ export default function NewMcpCatalogItemPage() {
       // Record clone lineage (null for a plain "Add Server").
       clonedFrom: cloneSource ? cloneSource.id : null,
     };
-    createMutation.mutate(apiData, {
-      onSuccess: (createdItem) => {
-        if (!createdItem) return;
-        // Continue the setup wizard on the created item: test the connection,
-        // review tools, configure guardrails.
-        router.push(`/mcp/registry/${createdItem.id}/edit?step=test`);
+    if (!cloneSource || !openappaEnabled) {
+      create(apiData, form);
+      return;
+    }
+    // A clone its source's rules are copied to is shown before it is made;
+    // one that copies none is made straight away.
+    setChecking(true);
+    checkChange({
+      catalogId: cloneSource.id,
+      environmentId: apiData.environmentId ?? null,
+      name: apiData.name,
+      clone: true,
+    })
+      .then(
+        (checked) => {
+          if (checked?.outcome === "refused" && checked.nameConflict)
+            form.setError("name", {
+              type: "server",
+              message: checked.reason ?? "Choose another name.",
+            });
+          else if (!checked || checked.outcome === "none")
+            create(apiData, form);
+          else
+            setCloning({
+              data: apiData,
+              form,
+              run: { state: "idle" },
+              checked,
+              id: null,
+            });
+        },
+        // The dialog reads it again, and says what went wrong.
+        () =>
+          setCloning({
+            data: apiData,
+            form,
+            run: { state: "idle" },
+            id: null,
+          }),
+      )
+      .finally(() => setChecking(false));
+  };
+
+  const create = (
+    data: CreateData,
+    form: UseFormReturn<McpCatalogFormValues>,
+    /** The clone's dialog is open: it says what became of the rules, not a toast. */
+    inDialog = false,
+  ) => {
+    const ran = (run: GuardrailsMoveRun, id?: string) =>
+      setCloning((current) =>
+        current ? { ...current, run, ...(id ? { id } : {}) } : current,
+      );
+    if (inDialog) ran({ state: "moving" });
+    createMutation.mutate(
+      { ...data, ...(inDialog ? { quietGuardrails: true } : {}) },
+      {
+        onSuccess: (createdItem) => {
+          if (!createdItem) return;
+          const carried = createdItem.guardrailsRules ?? null;
+          // The dialog stays to follow a pull request, or to say what went
+          // wrong with the rules; with neither, the wizard moves on.
+          if (
+            inDialog &&
+            carried &&
+            (carried.state === "failed" || carried.pullRequest)
+          ) {
+            ran({ state: "moved", carried }, createdItem.id);
+            return;
+          }
+          openCreated(createdItem.id);
+        },
+        onError: (error) => {
+          // Refused: the dialog says why, and the form is back as it was
+          // once it closes.
+          if (inDialog)
+            ran({
+              state: "failed",
+              reason:
+                error instanceof Error
+                  ? error.message
+                  : "Failed to create catalog item",
+            });
+          // Network-policy rejections point at the Server URL — show them
+          // inline on that field rather than as a toast (the mutation's shared
+          // onError intentionally skips the toast for this code). Without this,
+          // e.g. binding a clone to an environment whose egress policy blocks
+          // the cloned URL failed with no feedback at all.
+          if (
+            getCatalogMutationErrorCode(error) ===
+            REMOTE_SERVER_URL_NOT_ALLOWED_CODE
+          ) {
+            form.setError("serverUrl", {
+              type: "server",
+              message:
+                error instanceof Error
+                  ? error.message
+                  : "Server URL is not allowed by the environment's network policy.",
+            });
+          }
+          // A taken name points at the Name field, as the edit dialog does.
+          // The mutation skips its toast for this code.
+          if (
+            getCatalogMutationErrorCode(error) === CATALOG_NAME_CONFLICT_CODE
+          ) {
+            form.setError("name", {
+              type: "server",
+              message:
+                error instanceof Error
+                  ? error.message
+                  : "An MCP server with this name already exists in this environment. Rename it first.",
+            });
+          }
+        },
       },
-      onError: (error) => {
-        // Network-policy rejections point at the Server URL — show them
-        // inline on that field rather than as a toast (the mutation's shared
-        // onError intentionally skips the toast for this code). Without this,
-        // e.g. binding a clone to an environment whose egress policy blocks
-        // the cloned URL failed with no feedback at all.
-        if (
-          getCatalogMutationErrorCode(error) ===
-          REMOTE_SERVER_URL_NOT_ALLOWED_CODE
-        ) {
-          form.setError("serverUrl", {
-            type: "server",
-            message:
-              error instanceof Error
-                ? error.message
-                : "Server URL is not allowed by the environment's network policy.",
-          });
-        }
-        // A taken name points at the Name field, as the edit dialog does.
-        // The mutation skips its toast for this code.
-        if (getCatalogMutationErrorCode(error) === CATALOG_NAME_CONFLICT_CODE) {
-          form.setError("name", {
-            type: "server",
-            message:
-              error instanceof Error
-                ? error.message
-                : "An MCP server with this name already exists in this environment. Rename it first.",
-          });
-        }
-      },
-    });
+    );
   };
 
   const handleSelectFromCatalog = (formValues: McpCatalogFormValues) => {
@@ -149,6 +274,28 @@ export default function NewMcpCatalogItemPage() {
       maxWidth="wizard"
       contentOverflowX="clip"
     >
+      {cloneSource ? (
+        <GuardrailsMoveDialog
+          open={cloning !== null}
+          catalogId={cloneSource.id}
+          server={cloneSource.name}
+          environmentId={shownCloning?.data.environmentId ?? null}
+          to={environmentName(shownCloning?.data.environmentId)}
+          renamed={shownCloning?.data.name ?? ""}
+          clone={{ id: shownCloning?.id ?? null }}
+          {...(shownCloning?.checked ? { checked: shownCloning.checked } : {})}
+          run={shownCloning?.run ?? { state: "idle" }}
+          onCancel={() => setCloning(null)}
+          onConfirm={() => {
+            if (cloning) create(cloning.data, cloning.form, true);
+          }}
+          onDone={() => {
+            // A refused clone leaves the form as it was.
+            if (cloning?.id) openCreated(cloning.id);
+            else setCloning(null);
+          }}
+        />
+      ) : null}
       <div className="space-y-6">
         {/* Resolve the catalog setting before rendering so a disabled org never
             flashes the source chooser before falling back to the form. */}
@@ -261,9 +408,15 @@ export default function NewMcpCatalogItemPage() {
                       <Button
                         type="submit"
                         size="sm"
-                        disabled={createMutation.isPending || hasBlockingErrors}
+                        disabled={
+                          createMutation.isPending ||
+                          checking ||
+                          hasBlockingErrors
+                        }
                       >
-                        {createMutation.isPending ? "Adding..." : "Add Server"}
+                        {createMutation.isPending || checking
+                          ? "Adding..."
+                          : "Add Server"}
                       </Button>
                     </WizardFooter>
                   )}

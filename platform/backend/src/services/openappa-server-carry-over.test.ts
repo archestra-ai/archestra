@@ -489,6 +489,108 @@ delta = {}
     }
   });
 
+  test("before a clone is made, its preview shows the policy text the clone writes, and the clone then writes exactly that; a server with no rules writes nothing; a name the policy holds is refused on the Name field", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeTeam,
+  }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const admin = await makeUser({ email: "ada@example.com" });
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+    const team = { organizationId: org.id, teamId: payments.id };
+    const server = await makeTeamServer({
+      ...team,
+      name: "payments_api",
+      environmentId: null,
+    });
+    const plain = await makeTeamServer({
+      ...team,
+      name: "crm",
+      environmentId: null,
+      tool: "find_contact",
+    });
+    const written = `${ROOT}
+[[policy.tool]]
+name = "payments_legacy__get_invoice"
+delta = {}
+`;
+    await guardrailsPolicyService.update({
+      organizationId: org.id,
+      userId: admin.id,
+      content: written,
+      expectedRevision: 0,
+    });
+    const preview = (catalogId: string, name: string) =>
+      previewServerGuardrailsMove({
+        organizationId: org.id,
+        userId: admin.id,
+        catalogId,
+        environmentId: null,
+        name,
+        clone: true,
+      });
+
+    const shown = await preview(server.id, "payments_ops");
+    expect(shown).toMatchObject({
+      from: "Default",
+      to: "Default",
+      delivery: "policy",
+      outcome: "moves",
+    });
+    expect(
+      shown.documents?.map(({ before, after, diff, ...rest }) => rest),
+    ).toEqual([
+      {
+        path: "Policy of Default",
+        change: "changed",
+        kind: "policy",
+        environment: "Default",
+      },
+    ]);
+    const [document] = shown.documents ?? [];
+    expect(document.before).toBe(written);
+    expect(document.diff).toContain('+name = "payments_ops__get_invoice"');
+    // Nothing to write: no preview stands between the form and the clone.
+    expect(await preview(plain.id, "crm_ops")).toMatchObject({
+      outcome: "none",
+    });
+    // The name the clone would be refused, on the Name field.
+    expect(await preview(server.id, "payments_legacy")).toEqual({
+      from: "Default",
+      to: "Default",
+      delivery: "policy",
+      outcome: "refused",
+      reason:
+        "Guardrails policy rules exist for server name payments_legacy and would collide. Choose another name.",
+      nameConflict: true,
+    });
+    expect((await guardrailsPolicyService.get(org.id)).content).toBe(written);
+
+    const app = await registryAs(admin, org.id);
+    try {
+      const cloned = await app.inject({
+        method: "POST",
+        url: "/api/internal_mcp_catalog",
+        payload: {
+          name: "payments_ops",
+          serverType: "remote",
+          serverUrl: "https://server.example.com/mcp",
+          environmentId: null,
+          clonedFrom: server.id,
+        },
+      });
+      expect(cloned.statusCode).toBe(200);
+      expect((await guardrailsPolicyService.get(org.id)).content).toBe(
+        document.after,
+      );
+    } finally {
+      await app.close();
+    }
+  });
+
   test("a clone into another environment takes what its source's environment's policy holds for it, its annotator and confined results with the rules, and shares the root's rules by its name; under another name it gets a copy of the root's too; an environment whose policy already has rules for the name refuses the clone", async ({
     makeOrganization,
     makeUser,

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,12 @@ import {
   useInternalMcpCatalogItem,
 } from "@/lib/mcp/mcp-registry.query";
 import { useRouter, useSearchParams } from "@/lib/navigation";
-import { useServerRulesCarryOver } from "@/lib/openappa-github-sync.query";
+import {
+  useCheckServerRulesChange,
+  useServerRulesCarryOver,
+  useServerRulesMovePreview,
+  useServerRulesMoveProgress,
+} from "@/lib/openappa-github-sync.query";
 import {
   useDefaultEnvironment,
   useOrganization,
@@ -91,6 +96,9 @@ vi.mock("@/lib/openappa-github-sync.query", () => ({
   useServerRulesCarryOver: vi.fn(() => ({
     data: { carried: false, delivery: "policy" },
   })),
+  useCheckServerRulesChange: vi.fn(),
+  useServerRulesMovePreview: vi.fn(),
+  useServerRulesMoveProgress: vi.fn(),
 }));
 
 vi.mock("@/lib/secrets.query", () => ({
@@ -187,6 +195,163 @@ describe("NewMcpCatalogItemPage clone flow", () => {
       data: [],
     } as unknown as ReturnType<typeof useAssignableTeams>);
     vi.mocked(useAppName).mockReturnValue("Archestra");
+    vi.mocked(useServerRulesMovePreview).mockReturnValue({
+      data: undefined,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useServerRulesMovePreview>);
+    vi.mocked(useServerRulesMoveProgress).mockReturnValue({
+      data: null,
+      isFetched: false,
+    } as unknown as ReturnType<typeof useServerRulesMoveProgress>);
+  });
+
+  /** Guardrails on, and what the check before the clone reads. */
+  const guardrailsOn = (
+    checked: Awaited<ReturnType<ReturnType<typeof useCheckServerRulesChange>>>,
+  ) => {
+    vi.mocked(useFeature).mockImplementation((feature: string) => {
+      if (feature === "mcpServerBaseImage") return "";
+      if (feature === "orchestratorK8sRuntime") return true;
+      if (feature === "openappaEnabled") return true;
+      return undefined;
+    });
+    // Read over the network, so after the form's own post-submit reset.
+    const check = vi.fn(
+      () => new Promise((resolve) => setTimeout(() => resolve(checked), 0)),
+    );
+    vi.mocked(useCheckServerRulesChange).mockReturnValue(check);
+    return check;
+  };
+
+  it("shows what a clone writes in the Guardrails policy before it is made, then follows its pull request until Done opens the clone", async () => {
+    const check = guardrailsOn({
+      from: "Default",
+      to: "Default",
+      delivery: "pull_request",
+      outcome: "moves",
+      documents: [
+        {
+          path: "appa.toml",
+          change: "changed",
+          before: "",
+          after: 'name = "remote-src-copy__find"\n',
+          diff: '+name = "remote-src-copy__find"',
+          kind: "policy",
+          environment: "Default",
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(<NewMcpCatalogItemPage />);
+    await screen.findByDisplayValue("remote-src-copy");
+    await user.click(screen.getByRole("button", { name: "Add Server" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Clone remote-src as remote-src-copy?",
+    });
+    expect(check).toHaveBeenCalledWith({
+      catalogId: "clone-source-id",
+      environmentId: null,
+      name: "remote-src-copy",
+      clone: true,
+    });
+    expect(dialog).toHaveTextContent(
+      "remote-src's Guardrails rules will be copied to remote-src-copy. Review below.",
+    );
+    expect(dialog).toHaveTextContent("Policy of Default");
+    // Nothing is made until it is confirmed.
+    expect(mutate).not.toHaveBeenCalled();
+
+    const pullRequest = {
+      number: 31,
+      url: "https://github.com/acme/policies/pull/31",
+    };
+    mutate.mockImplementationOnce((_data, opts) =>
+      opts?.onSuccess?.({
+        id: "clone-id",
+        guardrailsRules: { state: "pending", pullRequest },
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Clone server" }));
+    expect(mutate.mock.calls[0][0]).toMatchObject({
+      name: "remote-src-copy",
+      clonedFrom: "clone-source-id",
+      quietGuardrails: true,
+    });
+    const running = await screen.findByRole("dialog", {
+      name: "Cloning remote-src as remote-src-copy",
+    });
+    expect(running).toHaveTextContent("remote-src-copy added");
+    expect(running).toHaveTextContent("#31");
+    expect(running).toHaveTextContent(
+      "Waiting for its checks, then it merges by itself",
+    );
+    // Its pull request is followed by the clone's id.
+    expect(vi.mocked(useServerRulesMoveProgress)).toHaveBeenLastCalledWith({
+      catalogId: "clone-id",
+      enabled: true,
+      follow: true,
+    });
+    // A stray key does not lose it.
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+
+    const close = within(running)
+      .getAllByRole("button", { name: "Close" })
+      .find((button) => !button.querySelector(".sr-only"));
+    if (!close) throw new Error("The dialog has no Close button in its footer");
+    await user.click(close);
+    expect(push).toHaveBeenCalledWith("/mcp/registry/clone-id/edit?step=test");
+  });
+
+  it("makes a clone that copies no Guardrails rules straight away, with no dialog", async () => {
+    guardrailsOn({
+      from: "Default",
+      to: "Default",
+      delivery: "policy",
+      outcome: "none",
+    });
+    mutate.mockImplementationOnce((_data, opts) =>
+      setTimeout(() => opts?.onSuccess?.({ id: "clone-id" }), 0),
+    );
+    const user = userEvent.setup();
+    render(<NewMcpCatalogItemPage />);
+    await screen.findByDisplayValue("remote-src-copy");
+    await user.click(screen.getByRole("button", { name: "Add Server" }));
+
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith(
+        "/mcp/registry/clone-id/edit?step=test",
+      ),
+    );
+    expect(mutate.mock.calls[0][0]).not.toHaveProperty("quietGuardrails");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("shows a name the clone's Guardrails rules could not take on the Name field, and makes nothing", async () => {
+    guardrailsOn({
+      from: "Default",
+      to: "Default",
+      delivery: "policy",
+      outcome: "refused",
+      reason:
+        "Guardrails policy rules exist for server name remote-src-copy and would collide. Choose another name.",
+      nameConflict: true,
+    });
+    const user = userEvent.setup();
+    render(<NewMcpCatalogItemPage />);
+    await screen.findByDisplayValue("remote-src-copy");
+    await user.click(screen.getByRole("button", { name: "Add Server" }));
+
+    expect(
+      await screen.findByText(
+        "Guardrails policy rules exist for server name remote-src-copy and would collide. Choose another name.",
+      ),
+    ).toBeInTheDocument();
+    expect(mutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps user edits across parent re-renders instead of resetting to the clone values", async () => {

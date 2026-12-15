@@ -387,8 +387,9 @@ export async function carryServerGuardrails(
       ...params,
       mode,
       source: syncing,
-      // The form that renamed it follows the pull request by its id.
-      ...(params.kind === "rename" ? { catalogId: to.catalogId } : {}),
+      // The form that renamed it, or made the clone, follows the pull
+      // request by the server's id.
+      catalogId: to.catalogId,
     });
   } catch (error) {
     if (!(error instanceof ApiError))
@@ -467,6 +468,11 @@ export async function previewServerGuardrailsMove(
     environmentId: string | null;
     /** The name it would have; left out when it keeps its own. */
     name?: string;
+    /**
+     * Asked for a clone of the server, named `name`, in `environmentId`,
+     * rather than for the server itself.
+     */
+    clone?: boolean;
   },
 ): Promise<ServerRulesMovePreview> {
   const { organizationId, userId } = params;
@@ -495,13 +501,7 @@ export async function previewServerGuardrailsMove(
       ? ("pull_request" as const)
       : ("policy" as const),
   };
-  const moving =
-    environmentKey(server.environmentId) !==
-    environmentKey(params.environmentId);
   const name = params.name?.trim();
-  const renaming = name !== undefined && name !== "" && name !== catalog.name;
-  if (!enterpriseTier.isOpenappaActive() || (!moving && !renaming))
-    return { ...base, outcome: "none" };
   const refused = (error: unknown) => {
     if (!(error instanceof ApiError)) throw error;
     return {
@@ -511,6 +511,30 @@ export async function previewServerGuardrailsMove(
       ...(error.internalCode === NAME_CONFLICT ? { nameConflict: true } : {}),
     };
   };
+  if (params.clone) {
+    if (!enterpriseTier.isOpenappaActive() || !name)
+      return { ...base, outcome: "none" };
+    const documents = await clonedPreview({
+      organizationId,
+      userId,
+      server,
+      clone: {
+        name,
+        prefix: catalogToolPrefix({ name }),
+        environmentId: params.environmentId,
+      },
+    }).catch(refused);
+    if (!Array.isArray(documents)) return documents;
+    return documents.length > 0
+      ? { ...base, outcome: "moves", documents }
+      : { ...base, outcome: "none" };
+  }
+  const moving =
+    environmentKey(server.environmentId) !==
+    environmentKey(params.environmentId);
+  const renaming = name !== undefined && name !== "" && name !== catalog.name;
+  if (!enterpriseTier.isOpenappaActive() || (!moving && !renaming))
+    return { ...base, outcome: "none" };
   if (renaming) {
     const renamed = {
       ...server,
@@ -700,8 +724,11 @@ async function movedDocuments(params: {
   server: Server & { catalogId: string };
   environmentId: string | null;
   held?: HeldRulesChoice;
-  /** The server under its new name, for a rename: it stays where it is. */
-  renamed?: Server;
+  /**
+   * The server under its new name, for a rename, which stays where it is;
+   * or its clone, in the environment `environmentId` names.
+   */
+  followed?: { kind: "clone" | "rename"; to: Server };
 }): Promise<MovedDocument[]> {
   const { organizationId, userId, server } = params;
   const nothing: MovedDocument[] = [];
@@ -791,9 +818,9 @@ async function movedDocuments(params: {
     const { repo, path, sourceCommit } = source;
     if (!repo || !path || !sourceCommit) return nothing;
     const accepted = { ...source, repo, path, sourceCommit };
-    const { renamed } = params;
+    const { followed } = params;
     if (
-      !renamed &&
+      !followed &&
       !(await holdsWhereItLeaves({
         organizationId,
         source,
@@ -803,21 +830,24 @@ async function movedDocuments(params: {
       }))
     )
       return nothing;
-    const planned = renamed
+    const planned = followed
       ? await plannedCarryOver({
           organizationId,
           source: accepted,
-          kind: "rename",
-          // What a server of the old name elsewhere still shares is copied.
-          mode: (await anotherServerCarries({
-            organizationId,
-            prefix: server.prefix,
-            except: server.catalogId,
-          }))
-            ? "copy"
-            : "move",
+          kind: followed.kind,
+          // A clone copies; a rename copies what a server of the old name
+          // elsewhere still shares.
+          mode:
+            followed.kind === "clone" ||
+            (await anotherServerCarries({
+              organizationId,
+              prefix: server.prefix,
+              except: server.catalogId,
+            }))
+              ? "copy"
+              : "move",
           from: server,
-          to: renamed,
+          to: followed.to,
         })
       : await plannedCarryOver({
           organizationId,
@@ -882,13 +912,14 @@ async function movedDocuments(params: {
         environment: change.environment ?? DEFAULT_ENVIRONMENT_KEY,
       })),
     ).then(documents);
-  if (params.renamed) {
+  if (params.followed) {
+    const { kind, to } = params.followed;
     const plan = await plannedFollow({
       organizationId,
-      kind: "rename",
+      kind,
       from: server,
-      to: params.renamed,
-      except: server.catalogId,
+      to,
+      except: kind === "rename" ? server.catalogId : null,
       asking: true,
     });
     return plan.refusal !== null || !plan.change
@@ -938,9 +969,44 @@ async function renamedPreview(
       userId,
       server,
       environmentId: server.environmentId ?? null,
-      renamed,
+      followed: { kind: "rename", to: renamed },
     }),
   };
+}
+
+/**
+ * What cloning the server writes in the policy for its Guardrails rules to
+ * be copied to the clone, for the form to show before the clone is made:
+ * none when it has no rules of its own. A name its rules could not follow
+ * is refused as the clone would be. Whether the name is free where the clone
+ * goes is the clone's own check: it depends on who the clone is shared with.
+ */
+async function clonedPreview(
+  params: Caller & {
+    server: Server & { catalogId: string };
+    clone: Server;
+  },
+): Promise<MovedDocument[]> {
+  const { organizationId, userId, server, clone } = params;
+  if (
+    server.prefix === clone.prefix &&
+    environmentKey(server.environmentId) === environmentKey(clone.environmentId)
+  )
+    return [];
+  await assertServerGuardrailsCanFollow({
+    organizationId,
+    userId,
+    kind: "clone",
+    from: server,
+    to: clone,
+  });
+  return movedDocuments({
+    organizationId,
+    userId,
+    server,
+    environmentId: clone.environmentId ?? null,
+    followed: { kind: "clone", to: clone },
+  });
 }
 
 /** Where the progress of a moved server's pull request is kept. */
@@ -2004,7 +2070,7 @@ async function carryThroughRepository(
       source: SyncRow;
       /** A move's answer where the environment it goes to held rules under its name. */
       held?: HeldRulesChoice;
-      /** The moved or renamed server by its id. */
+      /** The moved or renamed server, or the clone, by its id. */
       catalogId?: string;
     },
 ): Promise<CarriedGuardrails | null> {
@@ -2101,7 +2167,7 @@ async function carryThroughRepository(
     state: ServerRulesMoveProgress["state"],
     syncError?: string | null,
   ) => {
-    if (kind === "clone" || !params.catalogId) return;
+    if (!params.catalogId) return;
     await recordMoveProgress({
       organizationId,
       catalogId: params.catalogId,

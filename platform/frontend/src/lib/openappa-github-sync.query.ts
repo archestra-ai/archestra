@@ -161,8 +161,10 @@ export function useServerRulesMovePreview(params: {
   catalogId: string;
   /** The environment it would be in; null for the built-in one. */
   environmentId: string | null;
-  /** The name it would have, when the change renames it. */
+  /** The name it would have, when the change renames it, or the clone's. */
   name?: string;
+  /** Asked for a clone of it, named `name`, in `environmentId`. */
+  clone?: boolean;
   enabled: boolean;
 }) {
   return useQuery(movePreviewOptions(params));
@@ -170,7 +172,8 @@ export function useServerRulesMovePreview(params: {
 
 /**
  * Reads the same once, for a form that asks before it opens the dialog:
- * a rename that writes no Guardrails rules is saved straight away.
+ * a rename, or a clone, that writes no Guardrails rules is saved straight
+ * away.
  */
 export function useCheckServerRulesChange() {
   const queryClient = useQueryClient();
@@ -178,6 +181,7 @@ export function useCheckServerRulesChange() {
     catalogId: string;
     environmentId: string | null;
     name?: string;
+    clone?: boolean;
   }) =>
     queryClient.fetchQuery(movePreviewOptions({ ...params, enabled: true }));
 }
@@ -230,9 +234,10 @@ function movePreviewOptions(params: {
   catalogId: string;
   environmentId: string | null;
   name?: string;
+  clone?: boolean;
   enabled: boolean;
 }) {
-  const { catalogId, environmentId, name, enabled } = params;
+  const { catalogId, environmentId, name, clone = false, enabled } = params;
   return queryOptions({
     enabled,
     queryKey: [
@@ -242,6 +247,7 @@ function movePreviewOptions(params: {
       catalogId,
       environmentId ?? "default",
       name ?? "",
+      clone,
     ],
     queryFn: async () => {
       const { data, error } =
@@ -250,6 +256,7 @@ function movePreviewOptions(params: {
           query: {
             ...(environmentId ? { environmentId } : {}),
             ...(name !== undefined ? { name } : {}),
+            ...(clone ? { clone: true } : {}),
           },
         });
       throwOnApiError(error, { toastOnError: false });

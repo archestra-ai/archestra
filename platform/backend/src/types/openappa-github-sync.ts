@@ -606,7 +606,7 @@ export type ServerRulesMovePreview = z.infer<
 >;
 
 /**
- * How far the pull request that carries a moved or renamed server's
+ * How far the pull request that carries a moved, renamed or cloned server's
  * Guardrails rules has come: `opened` while it waits for its checks and its merge, `merged`
  * until Git sync has applied it, `applied`, or `closed` without a merge.
  */
@@ -619,12 +619,13 @@ export const ServerRulesMoveProgressSchema = z.object({
   syncError: z.string().optional(),
   /**
    * What the pull request carries the rules for, for a page that shows its
-   * progress again: a move between environments, by their names, or a
-   * rename, by the server's old name and new one.
+   * progress again: a move between environments, by their names; a rename,
+   * by the server's old name and new one; or a clone, by its source's name
+   * and its own.
    */
   change: z
     .object({
-      kind: z.enum(["move", "rename"]),
+      kind: z.enum(["move", "rename", "clone"]),
       from: z.string(),
       to: z.string(),
     })

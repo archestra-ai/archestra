@@ -180,25 +180,39 @@ export function useMcpCatalogLabelValues(
 export function useCreateInternalMcpCatalogItem() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (
-      data: archestraApiTypes.CreateInternalMcpCatalogItemData["body"],
-    ) => {
+    mutationFn: async ({
+      quietGuardrails: _quiet,
+      ...data
+    }: archestraApiTypes.CreateInternalMcpCatalogItemData["body"] & {
+      /**
+       * The clone's dialog says why it was refused, and follows a pull
+       * request or shows a failure of the rules copied to it: no toast says
+       * it again. Rules saved at once are still worth a toast.
+       */
+      quietGuardrails?: boolean;
+    }) => {
       const { data: created, error } = await createInternalMcpCatalogItem({
         body: data,
       });
       if (error) throw catalogMutationError(error.error);
       return created;
     },
-    onSuccess: (created) => {
+    onSuccess: (created, { quietGuardrails }) => {
       queryClient.invalidateQueries({ queryKey: ["mcp-catalog"] });
       queryClient.invalidateQueries({ queryKey: mcpRegistryQueryKey });
-      announceCarriedGuardrails(created?.guardrailsRules, "clone");
+      const carried = created?.guardrailsRules;
+      if (
+        !quietGuardrails ||
+        (carried?.state !== "failed" && !carried?.pullRequest)
+      )
+        announceCarriedGuardrails(carried, "clone");
     },
-    onError: (error) => {
+    onError: (error, { quietGuardrails }) => {
       // The network-policy error is shown inline on the Server URL field, and
       // a taken name on the Name field; everything else falls back to a toast.
       const code = getCatalogMutationErrorCode(error);
       if (
+        quietGuardrails ||
         code === REMOTE_SERVER_URL_NOT_ALLOWED_CODE ||
         code === CATALOG_NAME_CONFLICT_CODE
       ) {

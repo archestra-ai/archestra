@@ -230,7 +230,12 @@ describe("TeamManagementDialog", () => {
     await user.click(screen.getByRole("button", { name: "Members" }));
 
     expect(await screen.findByText("Rosa Lindqvist")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    // The only select left is the dialog's own section picker.
+    expect(
+      screen
+        .getAllByRole("combobox")
+        .map((element) => element.getAttribute("aria-label")),
+    ).toEqual(["Dialog section"]);
   });
 
   it("keeps unlicensed group sync disabled with its reason in the sidebar", async () => {

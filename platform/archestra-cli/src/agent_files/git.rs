@@ -67,9 +67,17 @@ fn existing(cwd: &str) -> Option<&Path> {
     folder.parent().map(|_| folder)
 }
 
-/// What git prints, trimmed; "" when it fails.
+/// What git prints, trimmed; "" when it fails. On Windows git gets no
+/// console window: the tray icon reads the sessions and has no console,
+/// and each git would open a window of its own.
 fn git(folder: &Path, args: &[&str]) -> String {
-    Command::new("git")
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    command
         .arg("-C")
         .arg(folder)
         .args(args)

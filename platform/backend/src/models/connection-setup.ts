@@ -407,6 +407,33 @@ class ConnectionSetupModel {
   }
 
   /**
+   * Legacy cst refresh: swaps the setup's cst hash from `from` to `to`, when
+   * the setup is not revoked and has no CLI grant. `null`: another call got
+   * the plan first, or the setup changed since it was read.
+   */
+  static async rotateRevokeTokenHash(params: {
+    id: string;
+    from: string;
+    to: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({ revokeTokenHash: params.to })
+      .where(
+        and(
+          eq(table.id, params.id),
+          eq(table.revokeTokenHash, params.from),
+          isNull(table.revokedAt),
+          isNull(table.oauthGrantId),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  /**
    * Merges a report of the `archestra` program into the setup's stored
    * result: each field the report carries replaces the stored one, the others
    * stay. One statement, so two reports at once both land. A report that does

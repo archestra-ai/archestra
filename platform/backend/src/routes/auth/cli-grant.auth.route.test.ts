@@ -13,7 +13,11 @@ import { createFastifyInstance } from "@/fastify-instance";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OAuthAccessTokenModel from "@/models/oauth-access-token";
 import OAuthClientModel from "@/models/oauth-client";
-import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import {
+  archestraCliAccount,
+  authenticateArchestraCliConnectToken,
+  issueArchestraCliGrantForSetups,
+} from "@/services/archestra-cli-grant";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { validateOAuthToken } from "../mcp-gateway/utils";
@@ -230,6 +234,115 @@ describe("Archestra CLI OAuth grants", () => {
     expect(afterRevoke.statusCode).toBe(400);
   });
 
+  test("tells refresh tokens from access tokens by their prefix", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    const grant = await makeGrant({
+      organizationId: organization.id,
+      userId: user.id,
+    });
+    expect(grant.access_token).toMatch(/^cli_at_/);
+    expect(grant.refresh_token).toMatch(/^cli_rt_/);
+  });
+
+  test("mints tokens only in the organization the grant was approved in", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const first = await makeOrganization();
+    const approvedIn = await makeOrganization();
+    const user = await makeUser();
+    // A member of the first organization only: the grant's organization is
+    // not theirs, so neither its proxy nor the first one's gateway answers.
+    await makeMember(user.id, first.id, { role: "admin" });
+    const firstGateway = await makeAgent({
+      organizationId: first.id,
+      agentType: "mcp_gateway",
+      access: "org",
+    });
+    const grant = await makeGrant({
+      organizationId: approvedIn.id,
+      userId: user.id,
+    });
+
+    const llm = await exchange({
+      subjectToken: grant.access_token,
+      scope: LLM_PROXY_OAUTH_SCOPE,
+    });
+    expect(llm.statusCode).toBe(400);
+    expect(llm.json().error).toBe("invalid_target");
+
+    const mcp = await exchange({
+      subjectToken: grant.access_token,
+      scope: MCP_GATEWAY_OAUTH_SCOPE,
+      resource: gatewayResource(firstGateway.id),
+    });
+    expect(mcp.statusCode).toBe(400);
+    expect(mcp.json().error).toBe("invalid_target");
+  });
+
+  test("adds the setups of a later approval to the grant the program holds", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser({ name: "Ada", email: "ada@example.com" });
+    const other = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    await makeMember(other.id, organization.id, { role: "admin" });
+    const grant = await makeGrant({
+      organizationId: organization.id,
+      userId: user.id,
+    });
+    const first = await authenticateArchestraCliConnectToken(
+      grant.access_token,
+    );
+
+    const later = await makeSetup({
+      organizationId: organization.id,
+      userId: user.id,
+      clientId: "codex",
+    });
+    const joined = await issueArchestraCliGrantForSetups(
+      [later],
+      grant.access_token,
+    );
+    expect(joined.refresh_token).toBeUndefined();
+    const second = await authenticateArchestraCliConnectToken(
+      joined.access_token,
+    );
+    expect(second.grantId).toBe(first.grantId);
+    expect((await ConnectionSetupModel.findById(later.id))?.oauthGrantId).toBe(
+      first.grantId,
+    );
+
+    const anotherAccount = await makeSetup({
+      organizationId: organization.id,
+      userId: other.id,
+      clientId: "codex",
+    });
+    await expect(
+      issueArchestraCliGrantForSetups([anotherAccount], grant.access_token),
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(
+      (await ConnectionSetupModel.findById(anotherAccount.id))?.oauthGrantId,
+    ).toBeNull();
+
+    await expect(archestraCliAccount(first.grantId)).resolves.toEqual({
+      email: "ada@example.com",
+      name: "Ada",
+      organizationName: organization.name,
+    });
+  });
+
   test("refuses the connect scope at dynamic client registration", async () => {
     const response = await app.inject({
       method: "POST",
@@ -282,16 +395,27 @@ describe("Archestra CLI OAuth grants", () => {
     expect(client?.scopes).not.toContain("connect");
   });
 
-  async function makeGrant(params: { organizationId: string; userId: string }) {
+  async function makeSetup(params: {
+    organizationId: string;
+    userId: string;
+    clientId?: "claude-code" | "codex";
+  }) {
     const { setup } = await ConnectionSetupModel.create({
       organizationId: params.organizationId,
       userId: params.userId,
-      clientId: "claude-code",
+      clientId: params.clientId ?? "claude-code",
       platform: "linux",
       baseUrl: "http://localhost:3000/v1",
       expiresAt: new Date(Date.now() + 600_000),
     });
-    return issueArchestraCliGrantForSetups([setup]);
+    return setup;
+  }
+
+  async function makeGrant(params: { organizationId: string; userId: string }) {
+    const grant = await issueArchestraCliGrantForSetups([
+      await makeSetup(params),
+    ]);
+    return { ...grant, refresh_token: grant.refresh_token ?? "" };
   }
 
   async function exchange(params: {

@@ -12,10 +12,11 @@ import { withDbTransaction } from "@/database";
 import {
   AgentModel,
   ConnectionSetupModel,
-  MemberModel,
   OAuthAccessTokenModel,
   OAuthClientModel,
   OAuthRefreshTokenModel,
+  OrganizationModel,
+  UserModel,
 } from "@/models";
 import {
   findAccessibleGateway,
@@ -27,16 +28,26 @@ import { ApiError, type ConnectionSetup } from "@/types";
 
 export const ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 
-export async function issueArchestraCliGrantForSetups(
-  setups: ConnectionSetup[],
-): Promise<{
+export type ArchestraCliGrantResponse = {
   access_token: string;
   token_type: "Bearer";
   expires_in: number;
   expires_at: number;
-  refresh_token: string;
+  /** Absent when the setups joined a grant the program already holds. */
+  refresh_token?: string;
   scope: string;
-}> {
+};
+
+/**
+ * Links the setups of one approval to a CLI grant. With `current`, a valid
+ * connect token of the same person and organization, they join that grant
+ * and the answer is a fresh connect token for it (the program keeps its
+ * refresh token). Otherwise a new grant starts.
+ */
+export async function issueArchestraCliGrantForSetups(
+  setups: ConnectionSetup[],
+  current?: string,
+): Promise<ArchestraCliGrantResponse> {
   const userId = setups[0]?.userId;
   if (
     !userId ||
@@ -47,6 +58,23 @@ export async function issueArchestraCliGrantForSetups(
     )
   ) {
     throw grantRedemptionGone();
+  }
+
+  const existing = current
+    ? await authenticateArchestraCliConnectToken(current)
+    : null;
+  if (existing) {
+    const organizationId = await grantOrganizationId(existing.grantId);
+    if (
+      existing.userId !== userId ||
+      (organizationId !== null && organizationId !== setups[0].organizationId)
+    ) {
+      throw new ApiError(
+        403,
+        "This approval is for another account. Run archestra logout, then archestra login.",
+      );
+    }
+    return joinArchestraCliGrant({ setups, grant: existing });
   }
 
   await OAuthClientModel.ensureArchestraCliClient();
@@ -61,8 +89,8 @@ export async function issueArchestraCliGrantForSetups(
       if (!attached) throw grantRedemptionGone();
     }
 
-    const accessToken = newOpaqueToken();
-    const refreshToken = newOpaqueToken();
+    const accessToken = newOpaqueToken("cli_at_");
+    const refreshToken = newOpaqueToken("cli_rt_");
     const issuedAt = Math.floor(Date.now() / 1000);
     const refresh = await OAuthRefreshTokenModel.create({
       tokenHash: OAuthRefreshTokenModel.hashTokenForLookup(refreshToken),
@@ -95,6 +123,41 @@ export async function issueArchestraCliGrantForSetups(
   });
 }
 
+async function joinArchestraCliGrant(params: {
+  setups: ConnectionSetup[];
+  grant: { userId: string; grantId: string; refreshId: string };
+}): Promise<ArchestraCliGrantResponse> {
+  return withDbTransaction(async (tx) => {
+    for (const setup of params.setups) {
+      const attached = await ConnectionSetupModel.attachOAuthGrant({
+        id: setup.id,
+        grantId: params.grant.grantId,
+        tx,
+      });
+      if (!attached) throw grantRedemptionGone();
+    }
+    const accessToken = newOpaqueToken("cli_at_");
+    const issuedAt = Math.floor(Date.now() / 1000);
+    await OAuthAccessTokenModel.create({
+      tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: params.grant.userId,
+      scopes: CLI_GRANT_SCOPES,
+      expiresAt: new Date((issuedAt + ACCESS_TOKEN_TTL_SECONDS) * 1000),
+      refreshId: params.grant.refreshId,
+      grantId: params.grant.grantId,
+      tx,
+    });
+    return {
+      access_token: accessToken,
+      token_type: "Bearer" as const,
+      expires_in: ACCESS_TOKEN_TTL_SECONDS,
+      expires_at: issuedAt + ACCESS_TOKEN_TTL_SECONDS,
+      scope: CLI_GRANT_SCOPES.join(" "),
+    };
+  });
+}
+
 export async function authenticateArchestraCliConnectToken(token: string) {
   const accessToken = await OAuthAccessTokenModel.getByTokenHash(
     OAuthAccessTokenModel.hashTokenForLookup(token),
@@ -117,6 +180,7 @@ export async function authenticateArchestraCliConnectToken(token: string) {
   return {
     userId: accessToken.userId,
     grantId: accessToken.grantId,
+    refreshId: accessToken.refreshId,
     scopes: accessToken.scopes,
   };
 }
@@ -187,14 +251,16 @@ export async function exchangeArchestraCliToken(params: {
       resource: params.resource,
       tokenEndpointOrigin: params.tokenEndpointOrigin,
     });
+    const organizationId = await grantOrganizationId(subject.grantId);
     const agent = profileId ? await AgentModel.findById(profileId) : null;
-    const accessible = agent
-      ? await findAccessibleGateway({
-          agentId: agent.id,
-          organizationId: agent.organizationId,
-          userId: subject.userId,
-        })
-      : null;
+    const accessible =
+      agent && agent.organizationId === organizationId
+        ? await findAccessibleGateway({
+            agentId: agent.id,
+            organizationId: agent.organizationId,
+            userId: subject.userId,
+          })
+        : null;
     if (!accessible) {
       return exchangeError(
         400,
@@ -204,12 +270,12 @@ export async function exchangeArchestraCliToken(params: {
     }
     referenceId = `mcp-resource:${accessible.id}`;
   } else {
-    const membership = await MemberModel.getFirstMembershipForUser(
-      subject.userId,
-    );
-    const proxy = membership
+    // The grant's own organization: a person in two organizations gets the
+    // proxy of the one they approved in.
+    const organizationId = await grantOrganizationId(subject.grantId);
+    const proxy = organizationId
       ? await findAccessibleLlmProxy({
-          organizationId: membership.organizationId,
+          organizationId,
           userId: subject.userId,
         })
       : null;
@@ -222,7 +288,7 @@ export async function exchangeArchestraCliToken(params: {
     }
   }
 
-  const accessToken = newOpaqueToken();
+  const accessToken = newOpaqueToken("cli_at_");
   await OAuthAccessTokenModel.create({
     tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
     clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
@@ -243,6 +309,53 @@ export async function exchangeArchestraCliToken(params: {
       expires_in: ACCESS_TOKEN_TTL_SECONDS,
       scope,
     },
+  };
+}
+
+/**
+ * Revokes one setup of a CLI grant, and its skills link and marketplace
+ * credential. The grant and its other setups stay. `false`: no such setup
+ * in this grant. Revoking it again succeeds.
+ */
+export async function revokeArchestraCliGrantSetup(params: {
+  grantId: string;
+  setupId: string;
+}): Promise<boolean> {
+  const result = await withDbTransaction(async (tx) => {
+    const setup = await ConnectionSetupModel.findByIdAndGrantId({
+      id: params.setupId,
+      grantId: params.grantId,
+      tx,
+    });
+    if (!setup) return null;
+    return revokeConnectionSetupById({ setupId: setup.id, tx });
+  });
+  if (!result) return false;
+  if (result.shareLinkId) dropRevokedSkillShareLinkRepo(result.shareLinkId);
+  return true;
+}
+
+/** Who a CLI grant signs in as, for `archestra status` and the tray. */
+export async function archestraCliAccount(grantId: string): Promise<{
+  email: string;
+  name: string;
+  organizationName: string | null;
+}> {
+  const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
+  const user = setup ? await UserModel.getById(setup.userId) : null;
+  if (!setup || !user) {
+    throw new ApiError(
+      401,
+      "Your Archestra sign-in is not valid. Run archestra login again.",
+    );
+  }
+  const organization = await OrganizationModel.getByIdWithoutImages(
+    setup.organizationId,
+  );
+  return {
+    email: user.email,
+    name: user.name,
+    organizationName: organization?.name ?? null,
   };
 }
 
@@ -276,6 +389,12 @@ export async function revokeArchestraCliGrant(grantId: string) {
 
 // === Internal helpers
 
+/** The organization a grant was approved in, from its setups. */
+async function grantOrganizationId(grantId: string): Promise<string | null> {
+  const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
+  return setup?.organizationId ?? null;
+}
+
 const ACCESS_TOKEN_TTL_SECONDS = ARCHESTRA_CLI_ACCESS_TOKEN_TTL_SECONDS;
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 const CLI_GRANT_SCOPES = [
@@ -285,8 +404,12 @@ const CLI_GRANT_SCOPES = [
   OFFLINE_ACCESS_OAUTH_SCOPE,
 ];
 
-function newOpaqueToken(): string {
-  return `cli_at_${randomBytes(32).toString("base64url")}`;
+/**
+ * Tokens this service mints. Tokens that a refresh gives come from Better
+ * Auth and have no prefix, so nothing may depend on it.
+ */
+function newOpaqueToken(prefix: "cli_at_" | "cli_rt_"): string {
+  return `${prefix}${randomBytes(32).toString("base64url")}`;
 }
 
 function grantRedemptionGone(): ApiError {

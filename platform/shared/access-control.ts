@@ -648,6 +648,7 @@ export const requiredEndpointPermissionsMap: Partial<
   // Public calls of the `archestra` program, authenticated by a ticket, the
   // device code, a setup's legacy token or the CLI grant's connect token.
   [RouteId.RedeemClientConnectionGrant]: {},
+  [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
   [RouteId.RefreshClientConnectionPlan]: {},
   [RouteId.ReissueClientConnectionTicket]: {},

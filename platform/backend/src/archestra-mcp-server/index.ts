@@ -509,7 +509,10 @@ export async function executeArchestraTool(
       remedyShortName === TOOL_READ_PEER_MESSAGE_SHORT_NAME) &&
     !(await isGuardrailsV2Active())
   ) {
-    throw { code: -32601, message: "Guardrails v2 is disabled" };
+    // As for the feedback tool above: a model can still reach for these after
+    // Guardrails are turned off (an earlier ruling in the conversation names
+    // them). Throwing failed the whole agent run; a tool refusal lets it go on.
+    return errorResult("Guardrails v2 is disabled");
   }
   if (
     (!openappaEnabled() ||

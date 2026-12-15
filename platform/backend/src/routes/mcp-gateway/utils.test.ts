@@ -2138,6 +2138,8 @@ describe("createAgentServer tools/list", () => {
       archestraMcpBranding.getToolName("list_peer_messages"),
       archestraMcpBranding.getToolName("read_peer_message"),
     ]) {
+      // A tool refusal, not a thrown protocol error: a thrown error ends the
+      // agent run that made the call instead of letting the model go on.
       await expect(
         handler(
           {
@@ -2149,9 +2151,9 @@ describe("createAgentServer tools/list", () => {
           },
           { sendRequest: vi.fn() },
         ),
-      ).rejects.toMatchObject({
-        code: -32601,
-        message: "Guardrails v2 is disabled",
+      ).resolves.toMatchObject({
+        isError: true,
+        content: [{ type: "text", text: "Error: Guardrails v2 is disabled" }],
       });
     }
   });

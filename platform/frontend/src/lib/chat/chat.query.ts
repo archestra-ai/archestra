@@ -36,7 +36,13 @@ import {
   storeEncryptedChatKey,
 } from "@/lib/chat/encrypted-chat";
 import { PERSISTED_QUERY_META } from "@/lib/query-persistence";
-import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
+import {
+  handleApiError,
+  isReportedApiError,
+  reportApiError,
+  throwOnApiError,
+  toApiError,
+} from "@/lib/utils/api";
 import websocketService from "@/lib/websocket/websocket";
 
 const {
@@ -1250,10 +1256,13 @@ export function useHasPlaywrightMcpTools(
       agentId: string;
       conversationId?: string;
     }) => {
-      const { data: catalogTools } = await getInternalMcpCatalogTools({
-        path: { id: PLAYWRIGHT_MCP_CATALOG_ID },
-        query: { view: "picker" },
-      });
+      const { data: catalogTools, error: catalogError } =
+        await getInternalMcpCatalogTools({
+          path: { id: PLAYWRIGHT_MCP_CATALOG_ID },
+          query: { view: "picker" },
+        });
+      // A failed lookup is not an empty catalog: say what the API said.
+      if (catalogError) throw reportApiError(catalogError);
       if (!catalogTools?.length) {
         throw new Error("No Playwright tools found");
       }
@@ -1262,7 +1271,10 @@ export function useHasPlaywrightMcpTools(
         toolId: tool.id,
         resolveAtCallTime: true,
       }));
-      const { data } = await bulkAssignTools({ body: { assignments } });
+      const { data, error: assignError } = await bulkAssignTools({
+        body: { assignments },
+      });
+      if (assignError) throw reportApiError(assignError);
       if (data?.failed?.length) {
         throw new Error(data.failed[0].error);
       }
@@ -1290,7 +1302,8 @@ export function useHasPlaywrightMcpTools(
       }
     },
     onError: (error: Error) => {
-      handleApiError({ error });
+      // An API failure was already shown when it was thrown.
+      if (!isReportedApiError(error)) handleApiError({ error });
     },
   });
 

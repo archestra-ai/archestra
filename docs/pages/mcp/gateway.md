@@ -78,8 +78,7 @@ Give every MCP client the same [skills](/docs/agents/skills), from one place. Th
 
 Some MCP servers publish skills of their own. The gateway can pass them on, so a client gets them without connecting to each server.
 
-1. In **Skills over MCP**, under **From connected MCP servers**, pick the skills you want.
-2. Save.
+To publish one, pick it under **Skills over MCP → From connected MCP servers** and save.
 
 You pick each one. The gateway never adds them by itself, not even with **All skills**. Every holder of the gateway's token gets what you pick, read from the server with that connection's credentials, so you can only pick skills from connections you manage. If a skill's files change after the server last listed them, the gateway refuses to serve them until the listing catches up, which happens when the connection's tools are refreshed.
 

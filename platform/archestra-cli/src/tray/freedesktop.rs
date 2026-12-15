@@ -675,6 +675,8 @@ pub fn helper_answer(printed: &str) -> Option<String> {
 /// profile opens. `said`: what `xdg-user-dir DOWNLOAD` printed, which is
 /// the home folder itself where the desktop names no such folder. Else
 /// `~/Downloads`.
+// Its test has Linux paths: the test build of Windows does not use it.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn downloads_folder(home: &Path, said: Option<&str>) -> PathBuf {
     said.map(str::trim)
         .map(Path::new)

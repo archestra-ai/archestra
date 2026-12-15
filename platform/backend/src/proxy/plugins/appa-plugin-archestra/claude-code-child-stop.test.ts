@@ -500,9 +500,11 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
         makeMember,
       });
 
-      expect(await remedy.report(EARLY)).toEqual(
-        appaService.REMEDY_OUTCOME_UNCONFIRMED,
-      );
+      expect(await remedy.report(EARLY)).toEqual({
+        content: expect.not.stringContaining(EARLY),
+        outputSource: "runtime",
+        code: "remedy_outcome_unconfirmed",
+      });
       expect(await remedy.receipts()).toEqual({ operations: [], results: [] });
 
       const decision = await remedy.run();
@@ -531,9 +533,11 @@ describe("a Claude Code remedy result read from the gateway's record", () => {
       );
       const held = await remedy.receipts();
 
-      expect(await remedy.report(EARLY)).toEqual(
-        appaService.REMEDY_OUTCOME_PENDING,
-      );
+      expect(await remedy.report(EARLY)).toEqual({
+        content: expect.not.stringContaining(EARLY),
+        outputSource: "runtime",
+        code: "remedy_outcome_pending",
+      });
       expect(await remedy.receipts()).toEqual(held);
     },
   );

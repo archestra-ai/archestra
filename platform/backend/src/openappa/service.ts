@@ -1131,7 +1131,7 @@ async function controlResult(params: {
   }
 }
 
-export const REMEDY_OUTCOME_PENDING: ProcessedToolResult = {
+const REMEDY_OUTCOME_PENDING: ProcessedToolResult = {
   content:
     "[appa] This remedy's outcome is pending; its result arrives separately.",
   outputSource: "runtime",
@@ -1143,7 +1143,7 @@ export const REMEDY_OUTCOME_PENDING: ProcessedToolResult = {
  * gateway yet, or the client never sent it. Neither is a reason to run it
  * again under another id.
  */
-export const REMEDY_OUTCOME_UNCONFIRMED: ProcessedToolResult = {
+const REMEDY_OUTCOME_UNCONFIRMED: ProcessedToolResult = {
   content: "[appa] There is no confirmed outcome for this remedy.",
   outputSource: "runtime",
   code: "remedy_outcome_unconfirmed",

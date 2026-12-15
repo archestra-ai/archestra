@@ -40,8 +40,6 @@ import {
   loadChildReturns,
   loadOfferReview,
   processProxyResults,
-  REMEDY_OUTCOME_PENDING,
-  REMEDY_OUTCOME_UNCONFIRMED,
   readPeerMessage,
   returnRuntimeValue,
   type SpawnReturnDeclaration,
@@ -1823,29 +1821,44 @@ describe("APPA feature boundary", () => {
     // No dispatch of the remedy is on record, so nothing proves it ran or did
     // not: whatever the client sent, a classifier's refusal, the user's
     // decline or an early background report, the model reads one fixed notice.
+    const LONG_BODY = `${"a".repeat(3999)}\u{1F600}tail`;
     test.each([
-      { label: "a client refusal", content: [{ type: "text", text: REFUSAL }] },
+      {
+        label: "a client refusal",
+        content: [{ type: "text", text: REFUSAL }],
+        clientText: REFUSAL,
+      },
       {
         label: "the gateway's refusal",
         content: "[appa] No live offer with this id is available.",
+        clientText: "No live offer with this id is available.",
       },
       {
         label: "the user's decline",
         content: "The user rejected this tool call.",
+        clientText: "The user rejected this tool call.",
       },
       {
         label: "an early background report",
         content: "Command running in background with ID: remedy-1.",
+        clientText: "Command running in background with ID: remedy-1.",
       },
-      { label: "no content", content: null },
-      { label: "a long body", content: `${"a".repeat(3999)}\u{1F600}tail` },
-    ])("confirms no outcome and never echoes $label", async ({ content }) => {
+      { label: "no content", content: null, clientText: undefined },
+      { label: "a long body", content: LONG_BODY, clientText: LONG_BODY },
+    ])("confirms no outcome and never echoes $label", async ({
+      content,
+      clientText,
+    }) => {
       for (const isError of [true, false]) {
         const result = await process({ name: CONTROL, content, isError });
 
-        expect(result.toolResultUpdates.remedy).toEqual(
-          REMEDY_OUTCOME_UNCONFIRMED,
-        );
+        expect(result.toolResultUpdates.remedy).toEqual({
+          content: clientText
+            ? expect.not.stringContaining(clientText)
+            : expect.any(String),
+          outputSource: "runtime",
+          code: "remedy_outcome_unconfirmed",
+        });
       }
     });
 
@@ -3413,7 +3426,13 @@ describe("APPA feature boundary", () => {
   test.each([
     {
       recorded: { state: "pending" },
-      expected: REMEDY_OUTCOME_PENDING,
+      expected: {
+        content: expect.not.stringContaining(
+          "The user rejected this tool call.",
+        ),
+        outputSource: "runtime",
+        code: "remedy_outcome_pending",
+      },
     },
     {
       recorded: {

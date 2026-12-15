@@ -30,7 +30,11 @@ export function ChannelPage({
   docsUrl: string | null;
   /** Every setup step is done. */
   setupDone: boolean;
-  /** The steps' status is not known yet, so they stay hidden. */
+  /**
+   * The page's data is not known yet. A placeholder stands in for the steps
+   * and the sections after them stay out, so the page is drawn once rather
+   * than as an empty frame that the real content then replaces.
+   */
   isLoading?: boolean;
   /**
    * Fold the steps away once they are all done, so the page leads with what
@@ -53,7 +57,7 @@ export function ChannelPage({
       >
         {steps}
       </SetupSection>
-      {children}
+      {!isLoading && children}
     </div>
   );
 }

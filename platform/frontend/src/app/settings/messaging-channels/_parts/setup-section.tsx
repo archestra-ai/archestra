@@ -3,6 +3,7 @@
 import { CheckCircle2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ChannelDocsLink, ChannelSection, StatusBadge } from "./channel-layout";
 
 export function SetupSection({
@@ -60,7 +61,11 @@ export function SetupSection({
         </>
       }
     >
-      {!isLoading && !collapsed && children}
+      {isLoading ? (
+        <Skeleton className="h-56 w-full" />
+      ) : (
+        !collapsed && children
+      )}
     </ChannelSection>
   );
 }

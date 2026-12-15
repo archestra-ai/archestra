@@ -6,6 +6,7 @@
 //! `http://` on this computer, and follows no redirect: a ticket or a
 //! revoke token never goes to another host.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -41,6 +42,13 @@ pub enum RemoteError {
     },
     #[error("{base_url} sent an answer that archestra {PROGRAM_VERSION} cannot read: {reason}")]
     Unreadable { base_url: String, reason: String },
+    /// A setup of the CLI grant, and this computer is not signed in to its
+    /// deployment.
+    #[error("archestra is not signed in to {base_url}. Run `archestra login`.")]
+    SignedOut { base_url: String },
+    /// The grant could not give a token for another reason.
+    #[error("{0}")]
+    Grant(String),
 }
 
 fn detail(message: &Option<String>) -> String {
@@ -87,6 +95,9 @@ pub enum Revoked {
 pub struct Remote {
     http: reqwest::Client,
     base_url: String,
+    /// The home folder whose CLI grant gives the tokens of the grant's
+    /// setups. `None`: the user's.
+    home: Option<PathBuf>,
 }
 
 impl Remote {
@@ -113,7 +124,42 @@ impl Remote {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(RemoteError::Client)?;
-        Ok(Self { http, base_url })
+        Ok(Self {
+            http,
+            base_url,
+            home: None,
+        })
+    }
+
+    /// The grant's tokens come from the grant of `home`.
+    #[must_use]
+    pub fn with_home(mut self, home: &std::path::Path) -> Self {
+        self.home = Some(home.to_path_buf());
+        self
+    }
+
+    /// What a call sends for a receipt's token: the token itself, or, for a
+    /// setup of the CLI grant ([`crate::grant::marker`]), a fresh `connect`
+    /// token of the grant and the setup's id.
+    pub async fn credential(&self, token: &str) -> Result<(String, Option<String>), RemoteError> {
+        let Some(setup_id) = crate::grant::marked_setup(token) else {
+            return Ok((token.to_owned(), None));
+        };
+        let home = self
+            .home
+            .clone()
+            .or_else(std::env::home_dir)
+            .ok_or_else(|| {
+                RemoteError::Grant("archestra cannot find the home folder".to_owned())
+            })?;
+        match crate::grant::connect_token(&home, self).await {
+            Ok(connect) => Ok((connect, Some(setup_id.to_owned()))),
+            Err(crate::grant::GrantError::SignedOut(_)) => Err(RemoteError::SignedOut {
+                base_url: self.base_url.clone(),
+            }),
+            Err(crate::grant::GrantError::Remote(error)) => Err(error),
+            Err(error) => Err(RemoteError::Grant(error.to_string())),
+        }
     }
 
     /// The address without a trailing `/`.
@@ -129,10 +175,18 @@ impl Remote {
     /// Revokes one setup with the token of its receipt. It revokes the
     /// setup and its skills link, and nothing else of the user.
     pub async fn revoke(&self, token: &str) -> Result<Revoked, RemoteError> {
-        match self
-            .post("/api/client-connections/revoke", &json!({ "token": token }))
-            .await
-        {
+        let (token, setup_id) = match self.credential(token).await {
+            Ok(credential) => credential,
+            // Signed out: the sign-out ended the grant's setups, or this
+            // computer can no longer name them.
+            Err(RemoteError::SignedOut { .. }) => return Ok(Revoked::Unknown),
+            Err(error) => return Err(error),
+        };
+        let mut body = json!({ "token": token });
+        if let Some(setup_id) = setup_id {
+            body["setupId"] = json!(setup_id);
+        }
+        match self.post("/api/client-connections/revoke", &body).await {
             Ok(_) => Ok(Revoked::Done),
             Err(error) if error.status() == Some(404) => Ok(Revoked::Unknown),
             Err(error) => Err(error),
@@ -158,7 +212,11 @@ impl Remote {
         details: Option<&Value>,
     ) -> Result<bool, RemoteError> {
         const ROUTE: &str = "/api/client-connections/result";
-        let plain = json!({ "token": token, "outcome": outcome });
+        let (token, setup_id) = self.credential(token).await?;
+        let mut plain = json!({ "token": token, "outcome": outcome });
+        if let Some(setup_id) = setup_id {
+            plain["setupId"] = json!(setup_id);
+        }
         let Some(Value::Object(fields)) = details else {
             return self.post(ROUTE, &plain).await.map(|_| false);
         };

@@ -102,6 +102,7 @@ function plan(ctx: SetupScriptContext): ConnectPlan {
   return ConnectPlanSchema.parse(
     buildClaudeCodePlan({
       setup: {} as never,
+      grant: null,
       context: ctx,
       plan: {
         format: 1,

@@ -18,6 +18,12 @@ export interface ConnectPlanInput {
   setup: ConnectionSetup;
   /** The context today's script is rendered from, re-validated, with the skills section minted. */
   context: SetupScriptContext;
+  /**
+   * Set when the setup belongs to a CLI grant: the app gets short-lived
+   * credentials from the program's helpers, not stored keys. `appVersion` is
+   * the app's version as the program found it, or null.
+   */
+  grant: { appVersion: string | null } | null;
   /** The fields every plan carries, filled in by the redemption. */
   plan: Pick<
     ConnectPlan,

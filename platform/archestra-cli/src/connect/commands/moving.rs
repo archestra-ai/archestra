@@ -146,7 +146,15 @@ pub(super) fn reconnect(
             tracing::warn!(%error, "the disconnect could not be reported");
         }
     };
-    let plan = match runtime.block_on(approval::refresh(remote, &token, page_run)) {
+    // A setup of the CLI grant: its plan follows the app's version.
+    let app_version = crate::grant::marked_setup(&token)
+        .and_then(|_| crate::connect::apps::version_of(id, engine.env, engine.runner));
+    let plan = match runtime.block_on(approval::refresh(
+        remote,
+        &token,
+        page_run,
+        app_version.as_deref(),
+    )) {
         Ok(Fresh::Plan(plan)) => *plan,
         Ok(Fresh::FirstTime) => return Reconnected::FirstTime(Some(setup_id)),
         Err(PlanFetchError::Remote(error)) => return Reconnected::Failed(error.to_string()),
@@ -487,7 +495,9 @@ fn put_on_again(
     base_url: &str,
 ) -> Result<(), String> {
     let home = engine.env.home();
-    let remote = Remote::new(base_url).map_err(|error| error.to_string())?;
+    let remote = Remote::new(base_url)
+        .map_err(|error| error.to_string())?
+        .with_home(home);
     let contexts = contexts::load(home)
         .ready()
         .map_err(|error| error.to_string())?;
@@ -867,7 +877,9 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
     let runtime = runtime()?;
     runtime.block_on(pending::send_all(&home));
     recover_interrupted(&engine, &runtime, terminal);
-    let remote = Remote::new(&target.base_url).map_err(|error| usage(error.to_string()))?;
+    let remote = Remote::new(&target.base_url)
+        .map_err(|error| usage(error.to_string()))?
+        .with_home(&home);
     // Before anything changes: a deployment that remembers clients and
     // does not answer connects nothing. One that remembers none connects
     // with no answer too: the switch to it needs no network.

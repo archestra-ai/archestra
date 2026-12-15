@@ -534,6 +534,7 @@ pub fn revoke_or_keep(
     wait: RevokeWait,
 ) -> Revoke {
     let sent = Remote::with_timeouts(base_url, wait.connect, wait.request)
+        .map(|remote| remote.with_home(home))
         .ok()
         .and_then(|remote| {
             let runtime = tokio::runtime::Builder::new_current_thread()

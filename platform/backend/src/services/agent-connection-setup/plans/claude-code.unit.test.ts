@@ -87,9 +87,13 @@ function context(
   };
 }
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+function plan(
+  ctx: SetupScriptContext,
+  grant: { appVersion: string | null } | null = null,
+): ConnectPlan {
   const built = buildClaudeCodePlan({
     setup: {} as never,
+    grant,
     context: ctx,
     plan: {
       format: 1,
@@ -513,5 +517,82 @@ describe("buildClaudeCodePlan", () => {
     const built = plan(context({ mcp: null, proxy: null, skills: null }));
     expect(built.steps).toEqual([]);
     expect(built.ending.parts).toEqual([]);
+  });
+});
+
+describe("buildClaudeCodePlan with a CLI grant", () => {
+  const GRANT = { appVersion: "2.1.347" };
+
+  test("Claude Code gets the gateway's token from archestra token at each connection", () => {
+    const built = plan(context({ proxy: null, skills: null }), GRANT);
+    expect(step(built, "claude-code.mcp", "jsonSet").value).toEqual({
+      type: "http",
+      url: MCP.url,
+    });
+    expect(
+      step(built, "claude-code.mcp.headers-helper", "jsonSetProgramCommand"),
+    ).toMatchObject({
+      part: "tools",
+      file: CLAUDE_JSON,
+      at: ["mcpServers", MCP.serverName, "headersHelper"],
+      args: [
+        "token",
+        "--url",
+        ORIGIN,
+        "--for",
+        "mcp",
+        "--resource",
+        MCP.url,
+        "--format",
+        "headers",
+      ],
+    });
+    // No gateway sign-in to run or to undo.
+    expect(built.ending.signIn).toBeNull();
+  });
+
+  test("passthrough writes no key: the identity comes from the headers helper", () => {
+    const built = plan(context({ proxy: ANTHROPIC_PASSTHROUGH }), GRANT);
+    expect(
+      step(built, "claude-code.proxy.stale-auth-token", "jsonRemove"),
+    ).toMatchObject({ at: ["env", "ANTHROPIC_AUTH_TOKEN"], owned: true });
+    expect(
+      step(built, "claude-code.proxy.headers", "jsonStringLines").lines,
+    ).toEqual([`${EXTERNAL_AGENT_ID_HEADER}: ${CLAUDE_CODE_CLIENT_ID}`]);
+    expect(
+      step(built, "claude-code.proxy.headers-helper", "jsonSetProgramCommand"),
+    ).toMatchObject({
+      part: "proxy",
+      file: SETTINGS,
+      at: ["customHeadersHelper"],
+      args: ["token", "--url", ORIGIN, "--for", "llm", "--format", "headers"],
+    });
+    expect(JSON.stringify(built)).not.toContain("arch_passthrough_value");
+  });
+
+  test("a Claude Code without customHeadersHelper gets the tools and no proxy", () => {
+    for (const appVersion of ["2.1.340", null]) {
+      const built = plan(context({ proxy: ANTHROPIC_PASSTHROUGH }), {
+        appVersion,
+      });
+      expect(built.steps.some((s) => s.part === "proxy")).toBe(false);
+      expect(step(built, "claude-code.proxy.too-old", "note").text).toContain(
+        "Claude Code 2.1.341 or later",
+      );
+      expect(built.ending.parts.map((p) => p.name)).not.toContain("LLM proxy");
+      expect(built.steps.map((s) => s.id)).toContain(
+        "claude-code.mcp.headers-helper",
+      );
+    }
+  });
+
+  test("a key of Archestra and Bedrock keep their steps", () => {
+    for (const proxy of [ANTHROPIC_KEY, BEDROCK]) {
+      const withGrant = plan(context({ proxy }), { appVersion: "2.1.300" });
+      const without = plan(context({ proxy }));
+      expect(withGrant.steps.filter((s) => s.part === "proxy")).toEqual(
+        without.steps.filter((s) => s.part === "proxy"),
+      );
+    }
   });
 });

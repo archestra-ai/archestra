@@ -7,7 +7,8 @@
 //! and runs the MCP bridge while that is on. [`connect`] sets up the user's
 //! AI apps for Archestra and takes a setup out again, and [`startup_check`]
 //! is what a connected app asks at each start. [`contexts`] are the
-//! Archestras this computer knows, and the one that commands use. [`links`]
+//! Archestras this computer knows, [`grant`] is the sign-in to one of them
+//! (`archestra login`), and the one that commands use. [`links`]
 //! are the `archestra://` links of Archestra pages. [`layout`] has the files
 //! that the program keeps in the home folder of the user, [`rooms`] has the
 //! rooms that coding sessions share (off by default), [`dreamer`] sends
@@ -21,6 +22,7 @@ pub mod bridge;
 pub mod connect;
 pub mod contexts;
 pub mod dreamer;
+pub mod grant;
 pub mod install;
 pub mod layout;
 pub mod links;

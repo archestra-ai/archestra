@@ -132,7 +132,7 @@ pub async fn send_all(home: &Path) -> Sent {
     }
     let mut done = Vec::new();
     for revoke in &waiting {
-        let answered = match Remote::new(&revoke.base_url) {
+        let answered = match Remote::new(&revoke.base_url).map(|remote| remote.with_home(home)) {
             Ok(remote) => matches!(
                 remote.revoke(&revoke.token).await,
                 Ok(Revoked::Done | Revoked::Unknown)

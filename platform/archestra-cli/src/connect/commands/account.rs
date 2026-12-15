@@ -1,0 +1,391 @@
+//! The sign-in of this computer to a deployment (the CLI grant,
+//! [`crate::grant`]): `archestra logout`, `archestra status`, `archestra
+//! token`, and an app run with the LLM proxy off for one session.
+//! `archestra login` is a connect of every app ([`super::connect`] with
+//! `login`).
+
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::Path;
+
+use serde_json::json;
+
+use super::{ConnectArgs, DisconnectArgs, Exit, Host, connect, disconnect};
+use crate::connect::receipt;
+use crate::connect::remote::{Remote, origin_of};
+use crate::contexts;
+use crate::grant::{self, GrantError, Purpose};
+
+/// The variable that turns the LLM proxy off for one app session: the
+/// proxy's helper then gives no header.
+pub const LLM_PROXY_VARIABLE: &str = "ARCHESTRA_LLM_PROXY";
+
+/// `archestra logout` and `archestra status`: the deployment, as `connect`
+/// names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountArgs {
+    pub url: Option<String>,
+    pub context: Option<String>,
+    pub host: Option<String>,
+    /// `logout --local`: forget the sign-in on this computer only, with no
+    /// network.
+    pub local: bool,
+}
+
+/// What `archestra token` prints a token for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenFor {
+    Mcp,
+    Llm,
+}
+
+/// How `archestra token` prints it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenFormat {
+    /// A JSON object of headers, for Claude Code's helpers.
+    Headers,
+    /// The token alone, for Codex's credential export.
+    Raw,
+}
+
+/// `archestra token --url <url> --for mcp|llm [--resource <url>] [--format headers|raw]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenArgs {
+    pub url: String,
+    pub purpose: TokenFor,
+    /// The gateway (`<origin>/v1/mcp/<gateway>`), for `mcp`.
+    pub resource: Option<String>,
+    pub format: TokenFormat,
+}
+
+/// `archestra --no-llm-proxy <app> [<args>]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAppArgs {
+    /// `claude` or `codex`.
+    pub app: String,
+    pub args: Vec<OsString>,
+}
+
+/// Signs this computer out of the deployment: the apps of the sign-in come
+/// off, their setups end, and the sign-in ends in the deployment too.
+pub fn logout(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
+    let home = host.env.home().to_path_buf();
+    let Some(origin) = deployment_of(args, &home, host) else {
+        return Exit::Usage;
+    };
+    let shown = host_of(&origin);
+    if grant::signed_in(&home, &origin).is_none() {
+        host.terminal
+            .say(&format!("archestra is not signed in to {shown}."));
+        return Exit::Done;
+    }
+    // The apps first: each sign-out and revoke needs the sign-in.
+    let mut exit = Exit::Done;
+    for id in apps_of_grant(&home, &origin) {
+        let off = disconnect(
+            &DisconnectArgs {
+                app: Some(id),
+                yes: true,
+                forget: true,
+                ..DisconnectArgs::default()
+            },
+            host,
+        );
+        if off != Exit::Done {
+            exit = Exit::Failed;
+        }
+    }
+    if args.local {
+        return match grant::forget(&home, &origin) {
+            Ok(()) => {
+                host.terminal.say(&format!(
+                    "archestra forgot its sign-in to {shown} on this computer. It stays in Archestra until it ends: an admin can end it there sooner."
+                ));
+                exit
+            }
+            Err(error) => {
+                host.terminal.warn(&error.to_string());
+                Exit::Failed
+            }
+        };
+    }
+    let signed_out = Remote::new(&origin)
+        .map_err(|error| error.to_string())
+        .and_then(|remote| {
+            runtime()
+                .block_on(grant::sign_out(&home, &remote.with_home(&home)))
+                .map_err(|error| error.to_string())
+        });
+    match signed_out {
+        Ok(()) => {
+            host.terminal
+                .say(&format!("archestra is signed out of {shown}."));
+            exit
+        }
+        Err(error) => {
+            host.terminal.warn(&format!(
+                "archestra could not sign out of {shown}: {error}. Run `archestra logout` again when {shown} answers, or `archestra logout --local` to forget the sign-in on this computer only."
+            ));
+            Exit::Failed
+        }
+    }
+}
+
+/// Who this computer is signed in as, and how its apps are connected.
+pub fn status(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
+    let home = host.env.home().to_path_buf();
+    let Some(origin) = deployment_of(args, &home, host) else {
+        return Exit::Usage;
+    };
+    let shown = host_of(&origin);
+    match grant::signed_in(&home, &origin) {
+        None => host.terminal.say(&format!(
+            "archestra is not signed in to {shown}. Run `archestra login` to sign in and connect your apps."
+        )),
+        Some(held) => {
+            let asked = Remote::new(&origin).map_err(GrantError::from).and_then(|remote| {
+                runtime().block_on(grant::whoami(&home, &remote.with_home(&home)))
+            });
+            match asked {
+                Ok(account) => host.terminal.say(&format!(
+                    "archestra is signed in to {shown} as {}.",
+                    account.describe()
+                )),
+                Err(GrantError::SignedOut(_)) => host.terminal.say(&format!(
+                    "The sign-in to {shown} ended. Run `archestra login` to sign in again."
+                )),
+                Err(error) => host.terminal.say(&format!(
+                    "archestra is signed in to {shown} as {} ({shown} did not answer: {error}).",
+                    held.account.describe()
+                )),
+            }
+            host.terminal.say(&format!(
+                "The sign-in is kept in the {}.",
+                held.store.label()
+            ));
+        }
+    }
+    host.terminal.say("");
+    connect(
+        &ConnectArgs {
+            url: Some(origin),
+            list: true,
+            ..ConnectArgs::default()
+        },
+        host,
+    )
+}
+
+/// Prints a short-lived token of the grant for an app. With the LLM proxy
+/// off for the session, or signed out, the proxy's headers are none: the
+/// app's model requests go out as they would without Archestra.
+pub fn token(args: &TokenArgs, home: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Exit {
+    let off = std::env::var(LLM_PROXY_VARIABLE).is_ok_and(|value| value == "off");
+    if args.purpose == TokenFor::Llm && off {
+        return print_headers(out, args, None);
+    }
+    let origin = origin_of(&args.url);
+    let purpose = match (args.purpose, &args.resource) {
+        (TokenFor::Llm, _) => Purpose::Llm,
+        (TokenFor::Mcp, Some(resource)) => Purpose::Mcp {
+            resource: resource.clone(),
+        },
+        (TokenFor::Mcp, None) => {
+            let _ = writeln!(
+                err,
+                "archestra token --for mcp needs --resource <gateway URL>"
+            );
+            return Exit::Usage;
+        }
+    };
+    let remote = match Remote::new(&origin) {
+        Ok(remote) => remote.with_home(home),
+        Err(error) => {
+            let _ = writeln!(err, "{error}");
+            return Exit::Usage;
+        }
+    };
+    match runtime().block_on(grant::token_for(home, &remote, &purpose)) {
+        Ok(held) => match args.format {
+            TokenFormat::Raw => {
+                let _ = writeln!(out, "{}", held.token);
+                Exit::Done
+            }
+            TokenFormat::Headers => print_headers(out, args, Some(&held.token)),
+        },
+        Err(error) => {
+            let _ = writeln!(err, "{error}");
+            if args.purpose == TokenFor::Llm
+                && args.format == TokenFormat::Headers
+                && let GrantError::SignedOut(_) = error
+            {
+                return print_headers(out, args, None);
+            }
+            Exit::Failed
+        }
+    }
+}
+
+/// Runs `claude` or `codex` with the LLM proxy off for this session only:
+/// its model requests go to the provider as they would without Archestra.
+/// The tools of the MCP gateway stay.
+pub fn run_without_llm_proxy(args: &RunAppArgs) -> Result<u8, String> {
+    let (program, mut extra): (&str, Vec<OsString>) = match args.app.as_str() {
+        // Settings of `--settings` come before the user's, and their `env`
+        // before the shell's: the base URL is the default one again.
+        "claude" => (
+            "claude",
+            vec![
+                "--settings".into(),
+                json!({ "env": { "ANTHROPIC_BASE_URL": "", LLM_PROXY_VARIABLE: "off" } })
+                    .to_string()
+                    .into(),
+            ],
+        ),
+        // The built-in provider in place of Archestra's.
+        "codex" => (
+            "codex",
+            vec!["-c".into(), "model_provider=\"openai\"".into()],
+        ),
+        other => {
+            return Err(format!(
+                "archestra --no-llm-proxy runs claude or codex, not {other}"
+            ));
+        }
+    };
+    extra.extend(args.args.iter().cloned());
+    let mut command = std::process::Command::new(program);
+    command.args(&extra).env(LLM_PROXY_VARIABLE, "off");
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let error = command.exec();
+        Err(format!("archestra could not start {program}: {error}"))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command
+            .status()
+            .map_err(|error| format!("archestra could not start {program}: {error}"))?;
+        Ok(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1))
+    }
+}
+
+// ===================================================================
+// Internal helpers
+
+fn print_headers(out: &mut dyn Write, args: &TokenArgs, token: Option<&str>) -> Exit {
+    let headers = match (token, args.purpose) {
+        (None, _) => json!({}),
+        (Some(token), TokenFor::Mcp) => json!({ "Authorization": format!("Bearer {token}") }),
+        (Some(token), TokenFor::Llm) => {
+            json!({ "X-Archestra-Virtual-Key": format!("Bearer {token}") })
+        }
+    };
+    let _ = writeln!(out, "{headers}");
+    Exit::Done
+}
+
+/// The origin of the deployment of `args`, as `connect` picks it.
+fn deployment_of(args: &AccountArgs, home: &Path, host: &mut Host<'_>) -> Option<String> {
+    let named = contexts::Named::new(args.context.as_deref(), args.host.as_deref());
+    match contexts::base_url_of_run(home, args.url.as_deref(), named) {
+        Ok(base_url) => Some(origin_of(&base_url)),
+        Err(error) => {
+            host.terminal.warn(&error.to_string());
+            None
+        }
+    }
+}
+
+/// The apps whose receipt is a setup of the grant of `origin`.
+fn apps_of_grant(home: &Path, origin: &str) -> Vec<String> {
+    crate::connect::apps::APPS
+        .iter()
+        .filter_map(|app| receipt::load(home, app.id).ok().flatten())
+        .filter(|receipt| {
+            origin_of(&receipt.base_url) == origin
+                && grant::marked_setup(&receipt.revoke_token).is_some()
+        })
+        .map(|receipt| receipt.client_id)
+        .collect()
+}
+
+fn host_of(origin: &str) -> String {
+    reqwest::Url::parse(origin)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| origin.to_owned())
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(purpose: TokenFor, format: TokenFormat) -> TokenArgs {
+        TokenArgs {
+            url: "https://a.example.com".to_owned(),
+            purpose,
+            resource: (purpose == TokenFor::Mcp)
+                .then(|| "https://a.example.com/v1/mcp/1".to_owned()),
+            format,
+        }
+    }
+
+    #[test]
+    fn the_headers_of_each_purpose() {
+        let mut out = Vec::new();
+        print_headers(
+            &mut out,
+            &args(TokenFor::Mcp, TokenFormat::Headers),
+            Some("t1"),
+        );
+        print_headers(
+            &mut out,
+            &args(TokenFor::Llm, TokenFormat::Headers),
+            Some("t2"),
+        );
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "{\"Authorization\":\"Bearer t1\"}\n{\"X-Archestra-Virtual-Key\":\"Bearer t2\"}\n"
+        );
+    }
+
+    /// Signed out, the model requests go out with no header of Archestra:
+    /// the app keeps working. The tools have no token to send and fail.
+    #[test]
+    fn signed_out_the_llm_headers_are_none_and_mcp_fails() {
+        let home = tempfile::tempdir().unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let llm = token(
+            &args(TokenFor::Llm, TokenFormat::Headers),
+            home.path(),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(
+            (llm, String::from_utf8(out).unwrap().as_str()),
+            (Exit::Done, "{}\n")
+        );
+        assert!(String::from_utf8(err).unwrap().contains("archestra login"));
+
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        for purpose in [TokenFor::Mcp, TokenFor::Llm] {
+            let code = token(
+                &args(purpose, TokenFormat::Raw),
+                home.path(),
+                &mut out,
+                &mut err,
+            );
+            assert_eq!(code, Exit::Failed, "{purpose:?}");
+        }
+        assert!(out.is_empty());
+    }
+}

@@ -378,6 +378,35 @@ describe("ConnectionSettingsForm", () => {
     ).toBeVisible();
   });
 
+  it("hides the app switch while the deployment's beta flag is off", () => {
+    vi.mocked(useFeature).mockReturnValue(false);
+    render(<ConnectionSettingsForm />);
+    expect(
+      screen.queryByRole("switch", {
+        name: "Offer the desktop app on the Connect page",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("starts the app switch on under the beta flag and saves it off", async () => {
+    const user = userEvent.setup();
+    vi.mocked(useFeature).mockImplementation(
+      ((flag: string) => flag === "connectAppEnabled") as never,
+    );
+    render(<ConnectionSettingsForm />);
+    const toggle = screen.getByRole("switch", {
+      name: "Offer the desktop app on the Connect page",
+    });
+    expect(toggle).toBeChecked();
+    expect(screen.getByText(`Connect with the ${APP_NAME} app`)).toBeVisible();
+
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionAppEnabled: false }),
+    );
+  });
+
   it("does not overwrite unchanged feature settings when saving another field", async () => {
     const user = userEvent.setup();
     vi.mocked(useFeature).mockReturnValue(true);
@@ -395,6 +424,7 @@ describe("ConnectionSettingsForm", () => {
       expect.not.objectContaining({
         connectionLlmProxyEnabled: expect.anything(),
         connectionPluginsEnabled: expect.anything(),
+        connectionAppEnabled: expect.anything(),
         connectionClientOrder: expect.anything(),
       }),
     );

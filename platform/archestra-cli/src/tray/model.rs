@@ -116,8 +116,7 @@ pub enum Sign {
 /// the menu.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sessions {
-    /// No line: on Linux, with no client connected, or with no session on
-    /// this computer.
+    /// No line: on Linux, or with no session on this computer.
     Hidden,
     /// The first read of the sessions is in work.
     Reading,

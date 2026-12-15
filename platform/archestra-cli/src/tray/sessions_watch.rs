@@ -108,15 +108,15 @@ fn current_id(home: &Path) -> Option<String> {
 }
 
 /// The line of a read and of the progress of the last upload. No line
-/// when the read failed, when no client is connected (an upload could not
-/// run), and when this computer has no session.
+/// when the read failed, and when this computer has no session. A computer
+/// that is not signed in has the line too: the upload signs it in.
 fn line_of(overview: Option<&Overview>, progress: Option<&Progress>) -> Sessions {
     let Some(overview) = overview else {
         return Sessions::Hidden;
     };
     let total =
         overview.new + overview.changed + overview.waiting + overview.uploaded + overview.excluded;
-    if !overview.connected || total == 0 {
+    if total == 0 {
         return Sessions::Hidden;
     }
     let running = progress.filter(|progress| progress.is_running());
@@ -146,7 +146,7 @@ mod tests {
             uploaded: 5,
             excluded: 1,
             reviewed: true,
-            connected: true,
+            signed_in: true,
         }
     }
 
@@ -164,15 +164,18 @@ mod tests {
     }
 
     #[test]
-    fn no_line_without_a_read_a_connected_client_or_a_session() {
+    fn no_line_without_a_read_or_a_session() {
         assert_eq!(line_of(None, None), Sessions::Hidden);
-        let not_connected = Overview {
-            connected: false,
+        let not_signed_in = Overview {
+            signed_in: false,
             ..overview()
         };
-        assert_eq!(line_of(Some(&not_connected), None), Sessions::Hidden);
+        assert!(matches!(
+            line_of(Some(&not_signed_in), None),
+            Sessions::Ready { .. }
+        ));
         let none = Overview {
-            connected: true,
+            signed_in: true,
             ..Overview::default()
         };
         assert_eq!(line_of(Some(&none), None), Sessions::Hidden);

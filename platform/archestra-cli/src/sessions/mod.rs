@@ -3,8 +3,8 @@
 //! their folders. Nothing goes before the person approves it in a review: a
 //! new session and a session that changed after its upload wait for one,
 //! and a session the person left out stays out. The upload carries the
-//! setup token of a client that is connected to the context; with none, it
-//! waits.
+//! device key of this computer, which the MCP bridge uses too: a computer
+//! with none signs in when the upload starts. No app needs to be connected.
 //!
 //! The tray icon uses the same parts: [`load_review`] and [`apply_review`]
 //! for its review window, [`overview`] for its menu, a child process with
@@ -14,6 +14,7 @@
 //! Not on Linux yet: there the command says so.
 
 mod api;
+mod device;
 mod progress;
 mod review;
 mod scan;
@@ -88,8 +89,9 @@ pub struct Overview {
     pub excluded: usize,
     /// The person went through a review once.
     pub reviewed: bool,
-    /// A client of the context is connected: an upload can run.
-    pub connected: bool,
+    /// This computer has a device key of the context. Without one, the
+    /// upload signs in first.
+    pub signed_in: bool,
 }
 
 impl Overview {
@@ -179,7 +181,7 @@ fn uploading(store: &Store) -> bool {
 fn overview_of(home: &Path, context: &Context, store: &Store, found: &[Found]) -> Overview {
     let mut overview = Overview {
         reviewed: store.state().reviewed,
-        connected: api::Api::new(home, context).is_ok_and(|api| api.has_client()),
+        signed_in: api::Api::new(home, context).is_ok_and(|api| api.is_signed_in()),
         ..Overview::default()
     };
     for session in found {
@@ -213,9 +215,9 @@ fn status_lines(
     if let Some(progress) = progress::read(store) {
         lines.push(progress.line());
     }
-    if !overview.connected {
+    if !overview.signed_in {
         lines.push(format!(
-            "No app is connected to {}. The upload waits until you connect one: `archestra connect`.",
+            "This computer is not signed in to {}. The upload signs it in: you approve it in the browser.",
             context.name
         ));
     }
@@ -348,8 +350,13 @@ fn upload_here(home: &Path, context: &Context) -> Result<ExitCode, SessionsError
             );
         }
     };
-    let progress =
-        runtime.block_on(upload::run(home, context, &upload::RETRY, &mut on_progress))?;
+    let progress = runtime.block_on(upload::run(
+        home,
+        context,
+        &upload::RETRY,
+        upload::SignIn::Allowed { open_browser: true },
+        &mut on_progress,
+    ))?;
     println!("{}", progress.line());
     Ok(match progress.outcome {
         Some(Outcome::Done) => ExitCode::SUCCESS,
@@ -358,8 +365,8 @@ fn upload_here(home: &Path, context: &Context) -> Result<ExitCode, SessionsError
 }
 
 /// Whether to offer the review of the sessions of the current context now:
-/// once for each context, before any review, when a client of the context
-/// is connected and this computer has sessions. `true` keeps that it was
+/// once for each context, before any review, when this computer has
+/// sessions. `true` keeps that it was
 /// offered, so neither the terminal nor the tray icon offers it again.
 pub fn take_offer(home: &Path) -> bool {
     !cfg!(target_os = "linux")
@@ -370,10 +377,6 @@ fn take_offer_of(home: &Path, context: &Context) -> bool {
     let store = Store::of(home, context);
     let mut state = store.state();
     if state.offered || state.reviewed {
-        return false;
-    }
-    // The upload needs a connected client.
-    if !api::Api::new(home, context).is_ok_and(|api| api.has_client()) {
         return false;
     }
     if crate::agent_files::sessions::find(&crate::agent_files::claude_dir(home)).is_empty() {

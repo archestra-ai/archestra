@@ -117,7 +117,7 @@ fn upload_end(ran: &Ran, progress: Option<&Progress>, status: &RunStatus, produc
     let title = match progress.and_then(|progress| progress.outcome) {
         Some(Outcome::SomeFailed) => "Not every session was uploaded",
         Some(Outcome::Stopped) => "The upload stopped",
-        // It did not start: no client is connected, or another upload
+        // It did not start: the sign-in did not work, or another upload
         // runs.
         _ => "The upload did not start",
     };
@@ -294,7 +294,7 @@ mod tests {
             uploaded: 1,
             excluded: 3,
             reviewed: true,
-            connected: true,
+            signed_in: true,
         };
         assert_eq!(
             status_text(&overview, None),

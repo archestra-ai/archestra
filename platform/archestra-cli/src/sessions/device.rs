@@ -1,0 +1,86 @@
+//! The device key of this computer at an Archestra: the uploads carry it.
+//! It is the key of the MCP bridge, in the bridge's config file of the
+//! context. Archestra keeps one device for each person, so the upload and
+//! the bridge share the key: a sign-in for the upload signs the bridge in
+//! too, and the other way round. An app connected to Archestra is not
+//! necessary.
+
+use std::path::Path;
+
+use crate::bridge::config::Config;
+use crate::bridge::sign_in::{SignInOptions, sign_in};
+use crate::contexts::{self, ContextError, same_address};
+
+#[derive(Debug, thiserror::Error)]
+pub enum DeviceError {
+    #[error(transparent)]
+    Context(#[from] ContextError),
+    #[error("archestra could not sign this computer in to {base_url}: {reason}")]
+    SignIn { base_url: String, reason: String },
+    #[error("archestra could not keep the sign-in of this computer: {0}")]
+    Files(String),
+}
+
+/// The device key of this computer at `base_url`, read now: a sign-in of
+/// the MCP bridge can change it at any time.
+pub(crate) fn key(home: &Path, base_url: &str) -> Option<String> {
+    let contexts = contexts::load(home).ready().ok()?;
+    let path = contexts.by_address(base_url)?.bridge_config_path(home)?;
+    let config = Config::load(&path).ok().flatten()?;
+    let control_plane = config.control_plane;
+    (same_address(&control_plane.base_url, base_url) && !control_plane.api_key.is_empty())
+        .then_some(control_plane.api_key)
+}
+
+/// Signs this computer in to `base_url` and keeps the key in the bridge's
+/// config file of the context, with its MCP entries. A computer whose
+/// bridge never ran gets the bridge off: the sign-in is for the upload,
+/// and `archestra bridge start` turns the bridge on. The person approves
+/// the sign-in in the browser; the terminal shows the address.
+pub(crate) async fn sign_in_here(
+    home: &Path,
+    base_url: &str,
+    open_browser: bool,
+) -> Result<String, DeviceError> {
+    let failed = |reason: String| DeviceError::SignIn {
+        base_url: base_url.to_owned(),
+        reason,
+    };
+    let mut contexts = contexts::load(home).ready()?;
+    let id = contexts
+        .by_address(base_url)
+        .ok_or_else(|| failed("archestra has no context of this address".to_owned()))?
+        .id
+        .clone();
+    let path = contexts::commands::give_bridge_config(home, &mut contexts, &id);
+    let existing = Config::load(&path).map_err(|error| failed(error.to_string()))?;
+
+    let http = crate::bridge::http_client().map_err(|error| failed(error.to_string()))?;
+    let options = SignInOptions {
+        open_browser,
+        setup_code: None,
+    };
+    let control_plane = sign_in(&http, base_url, &options)
+        .await
+        .map_err(|error| failed(error.to_string()))?;
+    let key = control_plane.api_key.clone();
+
+    let files = |error: String| DeviceError::Files(error);
+    let config = match existing {
+        Some(mut config) => {
+            config.control_plane = control_plane;
+            config
+        }
+        None => {
+            // Off before the config file is there: the program in the
+            // background must not start the bridge in between.
+            crate::bridge::turn_off(&path).map_err(|error| files(error.to_string()))?;
+            Config::new(control_plane)
+        }
+    };
+    config
+        .save(&path)
+        .map_err(|error| files(error.to_string()))?;
+    contexts::save(home, &contexts).map_err(|error| files(error.to_string()))?;
+    Ok(key)
+}

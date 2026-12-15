@@ -1,10 +1,8 @@
 //! The calls to Archestra for the upload of sessions, under
-//! `/api/session-uploads`. Each carries the setup token of a client that is
-//! connected to the context (`Receipt::revoke_token`): the deployment knows
-//! the person by it, and no body names them. The token of a client changes
-//! when the client connects again, so each call reads the receipts again;
-//! a token that Archestra refuses is read once more, then the next
-//! client's is tried.
+//! `/api/session-uploads`. Each carries the device key of this computer
+//! ([`super::device`]): the deployment knows the person by it, and no body
+//! names them. A sign-in of the MCP bridge can change the key, so each
+//! call reads it again, and a key that Archestra refuses is read once more.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -15,10 +13,8 @@ use serde::{Deserialize, Serialize};
 use super::store::FileHash;
 use crate::agent_files::setup::{ItemKind, SetupItem};
 use crate::bridge::config::{is_secure_base_url, normalize_base_url};
-use crate::connect::apps::APPS;
 use crate::connect::plan::PROGRAM_VERSION;
-use crate::connect::receipt;
-use crate::contexts::{Context, same_address};
+use crate::contexts::Context;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a call with no file may take.
@@ -39,13 +35,12 @@ pub enum ApiError {
     BadUrl(String),
     #[error("archestra could not start its network client: {0}")]
     Client(String),
-    /// No client of the context is connected: there is no token.
-    #[error("no app is connected to {0}. Connect an app first: `archestra connect`.")]
-    NoClient(String),
-    /// Archestra refused the token of every connected client.
-    #[error(
-        "{0} did not accept the setup of any connected app. Connect an app again: `archestra connect --again`."
-    )]
+    /// This computer has no device key of the context.
+    #[error("this computer is not signed in to {0}.")]
+    NotSignedIn(String),
+    /// Archestra refused the device key: a sign-in on another computer
+    /// replaced it, or the device was removed.
+    #[error("{0} did not accept the sign-in of this computer.")]
     Refused(String),
     /// No answer, or an answer that a later try can change (a 5xx).
     #[error("{base_url} did not answer: {reason}")]
@@ -79,7 +74,7 @@ impl ApiError {
         matches!(
             self,
             Self::Network { .. }
-                | Self::NoClient(_)
+                | Self::NotSignedIn(_)
                 | Self::Refused(_)
                 | Self::BadUrl(_)
                 | Self::Client(_)
@@ -170,19 +165,17 @@ impl Api {
         })
     }
 
-    /// Whether a client of the context is connected: the upload has a
-    /// token to send.
-    pub(crate) fn has_client(&self) -> bool {
-        !self.tokens().is_empty()
+    pub(crate) fn base_url(&self) -> &str {
+        &self.base_url
     }
 
-    /// Why no upload can start now: no client is connected.
-    pub(crate) fn require_client(&self) -> Result<(), ApiError> {
-        if self.has_client() {
-            Ok(())
-        } else {
-            Err(ApiError::NoClient(self.base_url.clone()))
-        }
+    /// Whether this computer has a device key of the context.
+    pub(crate) fn is_signed_in(&self) -> bool {
+        self.key().is_some()
+    }
+
+    fn key(&self) -> Option<String> {
+        super::device::key(&self.home, &self.base_url)
     }
 
     pub(crate) async fn state(&self) -> Result<ServerState, ApiError> {
@@ -303,35 +296,31 @@ impl Api {
         Ok(self.read::<Missing>(&bytes)?.missing)
     }
 
-    /// One call with the token of a connected client. A 401 reads the
-    /// receipts again: a client that connected again since has a new
-    /// token, tried once; then the next client's.
+    /// One call with the device key. A 401 reads the key again: a sign-in
+    /// of the MCP bridge since can have changed it, tried once.
     async fn call(
         &self,
         request: impl Fn(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<bytes::Bytes, ApiError> {
-        let clients = self.tokens();
-        if clients.is_empty() {
-            return Err(ApiError::NoClient(self.base_url.clone()));
-        }
-        for (client_id, token) in clients {
-            let mut token = token;
-            let mut read_again = false;
-            loop {
-                match self.send(request(&self.http, &token)).await {
-                    Err(ApiError::Status { status: 401, .. }) if !read_again => {
-                        read_again = true;
-                        match self.token_of(client_id) {
-                            Some(fresh) if fresh != token => token = fresh,
-                            _ => break,
-                        }
+        let Some(mut key) = self.key() else {
+            return Err(ApiError::NotSignedIn(self.base_url.clone()));
+        };
+        let mut read_again = false;
+        loop {
+            match self.send(request(&self.http, &key)).await {
+                Err(ApiError::Status { status: 401, .. }) if !read_again => {
+                    read_again = true;
+                    match self.key() {
+                        Some(fresh) if fresh != key => key = fresh,
+                        _ => return Err(ApiError::Refused(self.base_url.clone())),
                     }
-                    Err(ApiError::Status { status: 401, .. }) => break,
-                    other => return other,
                 }
+                Err(ApiError::Status { status: 401, .. }) => {
+                    return Err(ApiError::Refused(self.base_url.clone()));
+                }
+                other => return other,
             }
         }
-        Err(ApiError::Refused(self.base_url.clone()))
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<bytes::Bytes, ApiError> {
@@ -366,20 +355,6 @@ impl Api {
             base_url: self.base_url.clone(),
             reason: error.to_string(),
         })
-    }
-
-    /// The clients connected to this Archestra, each with its token, in
-    /// the order of the built-in list.
-    fn tokens(&self) -> Vec<(&'static str, String)> {
-        APPS.iter()
-            .filter_map(|app| Some((app.id, self.token_of(app.id)?)))
-            .collect()
-    }
-
-    fn token_of(&self, client_id: &str) -> Option<String> {
-        let receipt = receipt::load(&self.home, client_id).ok().flatten()?;
-        (same_address(&receipt.base_url, &self.base_url) && !receipt.revoke_token.is_empty())
-            .then_some(receipt.revoke_token)
     }
 }
 

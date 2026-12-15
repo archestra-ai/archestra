@@ -1,8 +1,9 @@
 //! One upload: the sessions the person approved, then the rule files and
 //! skills of the folders of the sessions on Archestra. A session is sent
 //! whole, each file once: it counts as uploaded only when Archestra has
-//! all its files. An upload that stops, with no network or no token, sends
-//! the rest the next time.
+//! all its files. An upload that stops, with no network, sends the rest the
+//! next time. A computer that is not signed in to Archestra, or whose key
+//! Archestra refuses, signs in first.
 
 use std::future::Future;
 use std::io::{self, Write as _};
@@ -13,6 +14,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 
 use super::api::{Api, ApiError, SESSIONS_CLIENT, ServerSetupItem, SessionBody};
+use super::device::{self, DeviceError};
 use super::progress::{self, Outcome, Progress};
 use super::scan::{Found, scan};
 use super::store::{Decision, FileHash, SessionState, Store};
@@ -44,9 +46,13 @@ pub(crate) const RETRY: Retry = Retry {
 pub enum UploadError {
     #[error("An upload of sessions runs already. See how far it is: `archestra sessions status`.")]
     Busy,
-    /// No upload started: no client is connected, or the address is bad.
+    /// No upload started: the computer is not signed in, or the address
+    /// is bad.
     #[error(transparent)]
     Api(#[from] ApiError),
+    /// The sign-in of this computer did not work.
+    #[error(transparent)]
+    Device(#[from] DeviceError),
     #[error("archestra could not read or write its files of the sessions: {0}")]
     Files(#[from] io::Error),
 }
@@ -82,12 +88,24 @@ impl Failure {
     }
 }
 
+/// Whether an upload may sign this computer in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignIn {
+    /// It signs in when it has no key or Archestra refuses it. The
+    /// approval page opens in the browser when `open_browser` is set; the
+    /// address is printed always.
+    Allowed { open_browser: bool },
+    /// It does not start without a key that works.
+    Never,
+}
+
 /// Uploads what waits in the context. `Ok` with how it ended, also when it
 /// stopped; `Err` when it did not start.
 pub(crate) async fn run(
     home: &Path,
     context: &Context,
     retry: &Retry,
+    sign_in: SignIn,
     on_progress: &mut dyn FnMut(&Progress),
 ) -> Result<Progress, UploadError> {
     let store = Store::of(home, context);
@@ -95,8 +113,20 @@ pub(crate) async fn run(
         return Err(UploadError::Busy);
     };
     let api = Api::new(home, context)?;
-    api.require_client()?;
     let api = &api;
+    let mut signed_in = false;
+    if !api.is_signed_in() {
+        if sign_in == SignIn::Never {
+            return Err(ApiError::NotSignedIn(api.base_url().to_owned()).into());
+        }
+        sign_in_for_upload(home, api, sign_in).await?;
+        signed_in = true;
+    }
+    let mut server = retried(retry, move || api.state()).await;
+    if matches!(server, Err(ApiError::Refused(_))) && sign_in != SignIn::Never && !signed_in {
+        sign_in_for_upload(home, api, sign_in).await?;
+        server = retried(retry, move || api.state()).await;
+    }
     let mut reporter = Reporter {
         store: &store,
         on_progress,
@@ -105,7 +135,7 @@ pub(crate) async fn run(
     reporter.show(&progress);
 
     let mut found = scan(home, &store)?;
-    let server = match retried(retry, move || api.state()).await {
+    let server = match server {
         Ok(server) => server,
         Err(error) => {
             progress.last_error = Some(error.to_string());
@@ -201,6 +231,18 @@ pub(crate) async fn run(
 
 /// Sends one session: its files, then those Archestra lacks (all of them
 /// for "upload again"). The files Archestra has of it after.
+/// Signs this computer in for the upload. The terminal, or the window of
+/// the tray icon, shows what to approve.
+async fn sign_in_for_upload(home: &Path, api: &Api, sign_in: SignIn) -> Result<(), UploadError> {
+    println!(
+        "Sign this computer in to {} to upload the sessions.",
+        api.base_url()
+    );
+    let open_browser = matches!(sign_in, SignIn::Allowed { open_browser: true });
+    device::sign_in_here(home, api.base_url(), open_browser).await?;
+    Ok(())
+}
+
 async fn send(
     api: &Api,
     retry: &Retry,

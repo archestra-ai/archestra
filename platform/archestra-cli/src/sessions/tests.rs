@@ -14,7 +14,7 @@ use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use serde_json::{Value, json};
 
 use super::scan::tests::transcript;
@@ -22,6 +22,7 @@ use super::scan::touch;
 use super::upload::{self, Retry};
 use super::*;
 use crate::bridge::backoff::Backoff;
+use crate::bridge::config::{Config, ControlPlaneConfig};
 use crate::contexts::Contexts;
 
 const FAST: Retry = Retry {
@@ -38,8 +39,10 @@ type Stored = (u64, String, Vec<u8>);
 /// What the mock Archestra has and got.
 #[derive(Default)]
 struct Mock {
-    /// The tokens it takes.
+    /// The device keys it takes.
     tokens: HashSet<String>,
+    /// The sign-ins it approved.
+    sign_ins: usize,
     /// The files of each session it has: path to (size, sha256, bytes).
     files: BTreeMap<String, BTreeMap<String, Stored>>,
     /// The files each session announced.
@@ -49,12 +52,13 @@ struct Mock {
     /// The rule files and skills it has: path to (sha256, the item).
     setup: BTreeMap<String, (String, Value)>,
     setup_calls: usize,
-    /// Each call: the method, the path and the token.
+    /// Each call: the method, the path and the key.
     calls: Vec<(String, String, String)>,
     /// The next calls of a file fail with 503.
     failing_files: usize,
-    /// At the first refused token: a receipt written again with a new
-    /// token, as when the app connects again (its path and its text).
+    /// At the first refused key: the bridge's config file written again
+    /// with a new key, as when the bridge signs in again (its path and its
+    /// text).
     reconnect: Option<(PathBuf, String)>,
 }
 
@@ -64,7 +68,7 @@ fn lock(mock: &Shared) -> std::sync::MutexGuard<'_, Mock> {
     mock.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// The token of a call, when the mock takes it.
+/// The key of a call, when the mock takes it.
 fn admitted(mock: &Shared, headers: &HeaderMap, method: &str, path: &str) -> bool {
     let token = headers
         .get("authorization")
@@ -76,8 +80,8 @@ fn admitted(mock: &Shared, headers: &HeaderMap, method: &str, path: &str) -> boo
     mock.calls
         .push((method.to_owned(), path.to_owned(), token.clone()));
     let admitted = mock.tokens.contains(&token);
-    if !admitted && let Some((receipt, text)) = mock.reconnect.take() {
-        fs::write(receipt, text).unwrap();
+    if !admitted && let Some((config, text)) = mock.reconnect.take() {
+        fs::write(config, text).unwrap();
     }
     admitted
 }
@@ -232,10 +236,29 @@ async fn put_setup(State(mock): State<Shared>, headers: HeaderMap, body: Bytes) 
     axum::Json(json!({ "missing": missing })).into_response()
 }
 
+/// A sign-in that the person approves at once.
+async fn start_sign_in(State(mock): State<Shared>) -> Response {
+    let mut mock = lock(&mock);
+    mock.sign_ins += 1;
+    let code = format!("signed-{}", mock.sign_ins);
+    mock.tokens.insert(format!("archestra_dev_{code}"));
+    axum::Json(json!({
+        "deviceCode": code, "userCode": "ABCD-EFGH",
+        "verificationPath": "/desktop/approve", "interval": 0.01,
+    }))
+    .into_response()
+}
+
+async fn poll_sign_in() -> Response {
+    axum::Json(json!({"status": "approved", "tunnelId": "tunnel_t1"})).into_response()
+}
+
 async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
     let mock = Shared::default();
     lock(&mock).tokens = tokens.iter().map(|token| (*token).to_owned()).collect();
     let app = Router::new()
+        .route("/api/desktop-devices/sign-in", post(start_sign_in))
+        .route("/api/desktop-devices/sign-in/poll", post(poll_sign_in))
         .route("/api/session-uploads/state", get(state))
         .route("/api/session-uploads/setup", put(put_setup))
         .route(
@@ -253,24 +276,28 @@ async fn mock_archestra(tokens: &[&str]) -> (String, Shared) {
     (url, mock)
 }
 
-/// A home folder with a current context for `url`, and the receipts of
-/// apps connected to it with these tokens.
+/// A home folder with a current context for `url`, signed in with `key`
+/// when there is one.
 struct Home {
     dir: tempfile::TempDir,
     context: Context,
 }
 
 impl Home {
-    fn new(url: &str, receipts: &[(&str, &str)]) -> Self {
+    fn new(url: &str, key: Option<&str>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let mut contexts = Contexts::empty();
         let id = contexts.add(url, Some("test"));
-        contexts.current = Some(id);
+        contexts.current = Some(id.clone());
+        if key.is_some() {
+            let context = contexts.by_id_mut(&id).unwrap();
+            context.bridge_config = Some(context.new_bridge_config());
+        }
         crate::contexts::save(dir.path(), &contexts).unwrap();
         let context = contexts.current().cloned().unwrap();
         let home = Self { dir, context };
-        for (app, token) in receipts {
-            home.receipt(app, url, token);
+        if let Some(key) = key {
+            home.device_key(url, key);
         }
         fs::create_dir_all(home.path().join(".claude")).unwrap();
         fs::write(home.path().join(".claude/CLAUDE.md"), "Be brief.\n").unwrap();
@@ -281,20 +308,34 @@ impl Home {
         self.dir.path()
     }
 
-    fn receipt(&self, app: &str, url: &str, token: &str) {
-        let (path, text) = self.receipt_text(app, url, token);
+    /// The bridge's config file of the context, with this key.
+    fn device_key(&self, url: &str, key: &str) {
+        let (path, text) = self.device_key_text(url, key);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn receipt_text(&self, app: &str, url: &str, token: &str) -> (PathBuf, String) {
-        let receipt = json!({
-            "format": 1, "clientId": app, "baseUrl": url, "setupId": "s", "revision": 1,
-            "connectedAt": "2026-01-02T10:00:00Z", "programVersion": "0.0.0", "paths": {},
-            "undo": [], "revokeToken": token,
+    fn device_key_text(&self, url: &str, key: &str) -> (PathBuf, String) {
+        let mut config = Config::new(ControlPlaneConfig {
+            base_url: url.to_owned(),
+            tunnel_id: "tunnel_t0".to_owned(),
+            api_key: key.to_owned(),
         });
-        let path = crate::layout::connections_dir(self.path()).join(format!("{app}.json"));
-        (path, receipt.to_string())
+        config.synced_at = Some("2026-01-02T10:00:00Z".to_owned());
+        let scratch = self.path().join("config-scratch.yaml");
+        config.save(&scratch).unwrap();
+        let text = fs::read_to_string(&scratch).unwrap();
+        fs::remove_file(scratch).unwrap();
+        (self.config_path().unwrap(), text)
+    }
+
+    /// The bridge's config file of the context, as the contexts say now.
+    fn config_path(&self) -> Option<PathBuf> {
+        let contexts = crate::contexts::load(self.path()).ready().unwrap();
+        contexts
+            .by_id(&self.context.id)
+            .unwrap()
+            .bridge_config_path(self.path())
     }
 
     /// A session in a folder that is no repo, with a subagent file.
@@ -321,9 +362,15 @@ impl Home {
     }
 
     async fn upload(&self) -> Progress {
-        upload::run(self.path(), &self.context, &FAST, &mut |_| {})
-            .await
-            .unwrap()
+        upload::run(
+            self.path(),
+            &self.context,
+            &FAST,
+            upload::SignIn::Never,
+            &mut |_| {},
+        )
+        .await
+        .unwrap()
     }
 
     fn state_of(&self, id: &str) -> SessionState {
@@ -348,7 +395,7 @@ fn file_calls(mock: &Shared) -> usize {
 #[tokio::test]
 async fn nothing_goes_before_the_review_and_all_goes_after_it() {
     let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[("claude-code", "tok")]);
+    let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
 
     let before = home.upload().await;
@@ -403,7 +450,7 @@ async fn nothing_goes_before_the_review_and_all_goes_after_it() {
 #[tokio::test]
 async fn a_changed_session_waits_for_a_review_again() {
     let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[("claude-code", "tok")]);
+    let home = Home::new(&url, Some("tok"));
     let main = home.session("s1", "Fix the build");
     home.approve_all();
     home.upload().await;
@@ -444,7 +491,7 @@ async fn a_changed_session_waits_for_a_review_again() {
 #[tokio::test]
 async fn an_excluded_session_never_goes() {
     let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[("claude-code", "tok")]);
+    let home = Home::new(&url, Some("tok"));
     home.session("keep", "Keep this");
     home.session("skip", "Private things");
     let mut review = load_review(home.path()).unwrap();
@@ -468,13 +515,13 @@ async fn an_excluded_session_never_goes() {
     drop(mock);
     let overview = overview(home.path()).unwrap();
     assert_eq!((overview.uploaded, overview.excluded), (1, 1));
-    assert!(overview.reviewed && overview.connected && !overview.review_due());
+    assert!(overview.reviewed && overview.signed_in && !overview.review_due());
 }
 
 #[tokio::test]
 async fn upload_again_sends_every_file_again() {
     let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[("claude-code", "tok")]);
+    let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
     home.approve_all();
     home.upload().await;
@@ -493,49 +540,27 @@ async fn upload_again_sends_every_file_again() {
 }
 
 #[tokio::test]
-async fn a_refused_token_moves_to_the_next_client() {
-    let (url, mock) = mock_archestra(&["good"]).await;
-    let home = Home::new(&url, &[("claude-code", "old"), ("cursor", "good")]);
-    // A receipt of another Archestra is not used there.
-    home.receipt("codex", "https://other.example.com", "good");
-    home.session("s1", "Fix the build");
-    home.approve_all();
-
-    let progress = home.upload().await;
-    assert_eq!(progress.outcome, Some(Outcome::Done), "{progress:?}");
-    let mock = lock(&mock);
-    assert!(mock.files.contains_key("s1"));
-    // The first call tries the refused token, then the next client's.
-    let tokens: Vec<&str> = mock
-        .calls
-        .iter()
-        .map(|(_, _, token)| token.as_str())
-        .collect();
-    assert_eq!(tokens[..2], ["old", "good"]);
-    assert!(tokens.contains(&"good"));
-}
-
-#[tokio::test]
-async fn a_token_read_again_after_a_refusal_is_used() {
+async fn a_key_read_again_after_a_refusal_is_used() {
     let (url, mock) = mock_archestra(&["new"]).await;
-    let home = Home::new(&url, &[("claude-code", "old")]);
+    let home = Home::new(&url, Some("old"));
     home.session("s1", "Fix the build");
     home.approve_all();
-    // The app connects again while the first call is under way: its token
-    // is refused, and the receipt has the new one.
-    lock(&mock).reconnect = Some(home.receipt_text("claude-code", &url, "new"));
+    // The bridge signs in again while the first call is under way: its key
+    // is refused, and the config file has the new one.
+    lock(&mock).reconnect = Some(home.device_key_text(&url, "new"));
     let progress = home.upload().await;
     assert_eq!(progress.outcome, Some(Outcome::Done));
-    let tokens: Vec<String> = lock(&mock)
+    let keys: Vec<String> = lock(&mock)
         .calls
         .iter()
         .map(|call| call.2.clone())
         .collect();
-    assert_eq!(tokens[..2], ["old", "new"]);
+    assert_eq!(keys[..2], ["old", "new"]);
     assert!(lock(&mock).files.contains_key("s1"));
 
-    // No token it takes: the upload stops, and nothing counts as sent.
-    home.receipt("claude-code", &url, "gone");
+    // No key it takes, and no sign-in: the upload does not start, and
+    // nothing counts as sent.
+    home.device_key(&url, "gone");
     home.session("s2", "Another one");
     home.approve_all();
     let stopped = home.upload().await;
@@ -545,26 +570,83 @@ async fn a_token_read_again_after_a_refusal_is_used() {
 }
 
 #[tokio::test]
-async fn with_no_connected_app_the_upload_waits() {
-    let (url, _) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[]);
+async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
+    let (url, mock) = mock_archestra(&[]).await;
+    let home = Home::new(&url, None);
     home.session("s1", "Fix the build");
     home.approve_all();
-    let error = upload::run(home.path(), &home.context, &FAST, &mut |_| {})
-        .await
-        .unwrap_err();
+    assert!(!overview(home.path()).unwrap().signed_in);
+
+    // Without the sign-in, the upload does not start.
+    let error = upload::run(
+        home.path(),
+        &home.context,
+        &FAST,
+        upload::SignIn::Never,
+        &mut |_| {},
+    )
+    .await
+    .unwrap_err();
     assert!(
-        matches!(error, UploadError::Api(ApiError::NoClient(_))),
+        matches!(error, UploadError::Api(ApiError::NotSignedIn(_))),
         "{error}"
     );
     assert!(current_progress(home.path()).is_none());
-    assert!(!overview(home.path()).unwrap().connected);
+
+    let progress = upload::run(
+        home.path(),
+        &home.context,
+        &FAST,
+        upload::SignIn::Allowed {
+            open_browser: false,
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress.outcome, Some(Outcome::Done), "{progress:?}");
+    assert_eq!(lock(&mock).sign_ins, 1);
+    assert!(lock(&mock).files.contains_key("s1"));
+    // The key is the bridge's, and the bridge stays off until the person
+    // starts it.
+    let config_path = home.config_path().unwrap();
+    let config = Config::load(&config_path).unwrap().unwrap();
+    assert_eq!(config.control_plane.api_key, "archestra_dev_signed-1");
+    assert!(!crate::bridge::is_on(&config_path));
+    assert!(overview(home.path()).unwrap().signed_in);
+}
+
+#[tokio::test]
+async fn a_refused_key_signs_in_again_and_keeps_the_bridge() {
+    let (url, mock) = mock_archestra(&[]).await;
+    let home = Home::new(&url, Some("replaced"));
+    home.session("s1", "Fix the build");
+    home.approve_all();
+    let progress = upload::run(
+        home.path(),
+        &home.context,
+        &FAST,
+        upload::SignIn::Allowed {
+            open_browser: false,
+        },
+        &mut |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(progress.outcome, Some(Outcome::Done), "{progress:?}");
+    assert_eq!(lock(&mock).sign_ins, 1);
+    let config_path = home.config_path().unwrap();
+    let config = Config::load(&config_path).unwrap().unwrap();
+    assert_eq!(config.control_plane.api_key, "archestra_dev_signed-1");
+    // The rest of the config file stays, and the bridge stays on.
+    assert_eq!(config.synced_at.as_deref(), Some("2026-01-02T10:00:00Z"));
+    assert!(crate::bridge::is_on(&config_path));
 }
 
 #[tokio::test]
 async fn a_network_failure_leaves_the_session_for_the_next_upload() {
     let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[("claude-code", "tok")]);
+    let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
     home.approve_all();
 
@@ -594,7 +676,7 @@ async fn a_network_failure_leaves_the_session_for_the_next_upload() {
 #[tokio::test]
 async fn an_archestra_that_lost_files_gets_them_again() {
     let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[("claude-code", "tok")]);
+    let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
     home.approve_all();
     home.upload().await;
@@ -607,7 +689,7 @@ async fn an_archestra_that_lost_files_gets_them_again() {
 #[tokio::test]
 async fn the_remote_goes_without_its_secret() {
     let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, &[("claude-code", "tok")]);
+    let home = Home::new(&url, Some("tok"));
     let repo = home.path().join("code/demo");
     fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {

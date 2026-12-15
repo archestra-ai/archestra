@@ -444,6 +444,15 @@ const organizationsTable = pgTable("organization", {
   connectionRuntimeHandoffEnabled: boolean("connection_runtime_handoff_enabled")
     .notNull()
     .default(true),
+  /**
+   * BETA, read only where ARCHESTRA_CONNECT_APP_ENABLED is "true": the
+   * Connect page offers the `archestra` app (desktop app, tray icon,
+   * `archestra connect`). False keeps the per-agent bash and PowerShell
+   * installers only.
+   */
+  connectionAppEnabled: boolean("connection_app_enabled")
+    .notNull()
+    .default(true),
   /** Null uses the shipped handoff suggestion instructions. */
   connectionRuntimeHandoffInstructions: text(
     "connection_runtime_handoff_instructions",

@@ -51,6 +51,21 @@ describe("heavy lane", () => {
     ).toBe(false);
   });
 
+  test("on a machine the dev stacks share, the envelope is what is free, and never below 4 GiB", () => {
+    const shared = (freeGib: number) =>
+      resourceEnvelope({
+        hostParallelism: 8,
+        hostMemoryBytes: 16 * GIB,
+        constrainedMemoryBytes: undefined,
+        sharedFreeMemoryBytes: freeGib * GIB,
+      });
+    expect(shared(6).totalMemoryBytes).toBe(6 * GIB);
+    expect(heavyLaneActive(shared(6))).toBe(true);
+    expect(shared(0.5).totalMemoryBytes).toBe(4 * GIB);
+    expect(shared(40).totalMemoryBytes).toBe(16 * GIB);
+    expect(heavyLaneActive(shared(40))).toBe(false);
+  });
+
   test("in a 4 GiB pod, about 1.8 GiB fits beside the servers and 2.7 with them paused", () => {
     const { besideServersBytes, serversPausedBytes } = heavyLaneCeilings(
       envelope(4),
@@ -261,6 +276,40 @@ describe("heavy lane", () => {
     },
   );
 
+  test.skipIf(!hasFlock)(
+    "on a shared machine, a command that needs more than is free is refused, and one that fits runs",
+    async () => {
+      const { log, env, root, devLite } = scratch();
+      const meminfo = path.join(root, "meminfo");
+      const run = (freeKib: number) => {
+        writeFileSync(
+          meminfo,
+          `MemTotal:       16492544 kB\nMemAvailable:   ${freeKib} kB\n`,
+        );
+        return runCli(env, [
+          "--shared-meminfo",
+          meminfo,
+          ...bigCommand(devLite),
+          "sh",
+          "-c",
+          `echo ran >> ${log}`,
+        ]);
+      };
+
+      const refused = await run(1024 ** 2);
+      expect(refused.status).toBe(75);
+      expect(refused.stderr).toContain(
+        "not running type-check (frontend): it needs about 2.8 GiB",
+      );
+      expect(refused.stderr).toContain("has 1.0 GiB available");
+      expect(readIfExists(log)).toBe("");
+
+      const fits = await run(3 * 1024 ** 2);
+      expect(fits.status).toBe(0);
+      expect(readIfExists(log)).toContain("ran");
+    },
+  );
+
   test("refuses a command line without the -- before the command, or a peak it cannot read", async () => {
     const { env } = scratch();
     for (const args of [
@@ -284,8 +333,9 @@ describe("heavy lane", () => {
   }
 
   /**
-   * A scratch dir with its own lock (TMPDIR), a 4 GiB pod's sizing, and a fake
-   * dev-lite.sh whose pause and resume log and keep the paused marker.
+   * A scratch dir with its own lock (TMPDIR), a 4 GiB pod's sizing, a home
+   * that is not the dev VM's, and a fake dev-lite.sh whose pause and resume
+   * log and keep the paused marker.
    */
   function scratch() {
     const root = mkdtempSync(path.join(tmpdir(), "heavy-lane-"));
@@ -308,6 +358,7 @@ describe("heavy lane", () => {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       TMPDIR: root,
+      HOME: root,
       ARCHESTRA_DEV_LITE_STATE_DIR: root,
       ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT: "4Gi",
       ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST: "1",

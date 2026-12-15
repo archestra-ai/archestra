@@ -175,25 +175,10 @@ fn encode(text: &str) -> String {
     out
 }
 
-/// A login that cannot give an access token, as the failure of a call.
-fn login_failure(error: crate::login::LoginError) -> Failure {
-    match error {
-        crate::login::LoginError::Ended | crate::login::LoginError::NotLoggedIn => {
-            Failure::Status(401, error.to_string())
-        }
-        error => Failure::Network(error.to_string()),
-    }
-}
-
 pub(crate) struct Client {
     http: reqwest::Client,
     base: String,
-    /// The value of the `Authorization` header: an API key, or `Bearer` and
-    /// the access token of `archestra login`.
     key: String,
-    /// The home folder, when the calls use the login: a call Archestra
-    /// refuses with 401 is made again with a new access token.
-    login: Option<std::path::PathBuf>,
     /// The part of the path before each call's own, such as `/api/rooms`.
     prefix: &'static str,
 }
@@ -221,25 +206,8 @@ impl Client {
             http,
             base: base.to_owned(),
             key: key.to_owned(),
-            login: None,
             prefix,
         })
-    }
-
-    /// A client for the API under `prefix` that acts with the login of
-    /// `archestra login`.
-    pub(crate) async fn with_login(
-        prefix: &'static str,
-        home: &std::path::Path,
-        base: &str,
-        deadline: Duration,
-    ) -> Result<Self, Failure> {
-        let key = crate::login::authorization(home, false)
-            .await
-            .map_err(login_failure)?;
-        let mut client = Self::under(prefix, base, &key, deadline)?;
-        client.login = Some(home.to_owned());
-        Ok(client)
     }
 
     /// Text that may be shown: without the key, should anything echo it.
@@ -259,32 +227,16 @@ impl Client {
     ) -> Result<Vec<u8>, Failure> {
         let url = format!("{}{}{path}", self.base, self.prefix);
         let network = |error: reqwest::Error| Failure::Network(self.shown(&error.to_string()));
-        let mut key = self.key.clone();
-        let mut renewed = false;
-        let mut answer = loop {
-            let mut request = self
-                .http
-                .request(method.clone(), &url)
-                .header(reqwest::header::AUTHORIZATION, &key);
-            if let Some((kind, bytes)) = &body {
-                request = request
-                    .header(reqwest::header::CONTENT_TYPE, *kind)
-                    .body(bytes.clone());
-            }
-            let answer = request.send().await.map_err(network)?;
-            // The access token of the login can end before its time: the
-            // person signed out of the browser that approved it. A new one
-            // comes from the refresh token, one time.
-            match &self.login {
-                Some(home) if answer.status().as_u16() == 401 && !renewed => {
-                    key = crate::login::authorization(home, true)
-                        .await
-                        .map_err(login_failure)?;
-                    renewed = true;
-                }
-                _ => break answer,
-            }
-        };
+        let mut request = self
+            .http
+            .request(method, &url)
+            .header(reqwest::header::AUTHORIZATION, &self.key);
+        if let Some((kind, bytes)) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, kind)
+                .body(bytes);
+        }
+        let mut answer = request.send().await.map_err(network)?;
         let status = answer.status().as_u16();
         if (300..400).contains(&status) {
             return Err(Failure::Status(

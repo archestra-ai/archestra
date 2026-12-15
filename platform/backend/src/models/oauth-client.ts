@@ -1,7 +1,7 @@
 import {
-  CLI_OAUTH_CLIENT_ID,
-  CLI_OAUTH_REDIRECT_URI,
-  CLI_OAUTH_SCOPES,
+  DESKTOP_OAUTH_CLIENT_ID,
+  DESKTOP_OAUTH_REDIRECT_URI,
+  DESKTOP_OAUTH_SCOPES,
   OFFLINE_ACCESS_OAUTH_SCOPE,
 } from "@archestra/shared";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
@@ -219,23 +219,22 @@ class OAuthClientModel {
   }
 
   /**
-   * Insert, once, the first-party command-line client that `archestra login`
-   * signs in with: a public client with PKCE, a loopback redirect, and the
+   * Insert, once, the first-party client the desktop app signs in with: a
+   * public client with PKCE, a loopback redirect, and the
    * `api` scope that only it may hold. Concurrent callers are safe.
    */
-  static async ensureCliClient(): Promise<void> {
+  static async ensureDesktopClient(): Promise<void> {
     await db
       .insert(schema.oauthClientsTable)
       .values({
-        id: CLI_OAUTH_CLIENT_ID,
-        clientId: CLI_OAUTH_CLIENT_ID,
-        // white-label-ok: the name of the `archestra` program, shown on the consent page and in connected apps
-        name: "Archestra CLI",
+        id: DESKTOP_OAUTH_CLIENT_ID,
+        clientId: DESKTOP_OAUTH_CLIENT_ID,
+        name: "Desktop app",
         clientSecret: null,
-        redirectUris: [CLI_OAUTH_REDIRECT_URI],
+        redirectUris: [DESKTOP_OAUTH_REDIRECT_URI],
         grantTypes: ["authorization_code", "refresh_token"],
         responseTypes: ["code"],
-        scopes: [...CLI_OAUTH_SCOPES],
+        scopes: [...DESKTOP_OAUTH_SCOPES],
         tokenEndpointAuthMethod: "none",
         public: true,
         requirePKCE: true,

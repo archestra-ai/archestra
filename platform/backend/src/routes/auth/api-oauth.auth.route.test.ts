@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import fastifyFormbody from "@fastify/formbody";
-import { CLI_OAUTH_CLIENT_ID, CLI_OAUTH_SCOPES } from "@archestra/shared";
+import { DESKTOP_OAUTH_CLIENT_ID, DESKTOP_OAUTH_SCOPES } from "@archestra/shared";
 import { requiredEndpointPermissionsMap } from "@archestra/shared/access-control";
 import { hashPassword } from "better-auth/crypto";
-import { verifyCliAccessToken } from "@/auth/cli-oauth-token";
+import { verifyApiAccessToken } from "@/auth/api-oauth-token";
 import { authPlugin } from "@/auth/fastify-plugin/plugin";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
@@ -17,15 +17,22 @@ import userRoutes from "../user";
 
 setupTestCacheManager();
 
-// `archestra login` against the real Better Auth OAuth provider and the real
-// REST auth middleware: what the program does, and what the API then takes.
-describe("archestra login with OAuth", () => {
+// The sign-in of the desktop app against the real Better Auth OAuth provider
+// and the real REST auth middleware: what the app does, and what the API then
+// takes.
+describe("OAuth access tokens for the REST API", () => {
   let app: FastifyInstanceWithZod;
   let user: User;
   let cookie: string;
 
   beforeEach(async ({ makeUser, makeOrganization, makeMember }) => {
-    (requiredEndpointPermissionsMap as Record<string, unknown>)[PROBE] = {};
+    const permissions = requiredEndpointPermissionsMap as Record<
+      string,
+      unknown
+    >;
+    permissions[PROBE] = {};
+    // Only an admin of the organization may call this one.
+    permissions[ADMIN_PROBE] = { organization: ["update"] };
     app = createFastifyInstance();
     await app.register(fastifyFormbody);
     await app.register(authPlugin);
@@ -34,12 +41,18 @@ describe("archestra login with OAuth", () => {
     await app.register(userRoutes);
     // A route of the REST API as any other: it says who the request is.
     app.get(
-      "/api/cli-login-probe",
+      "/api/api-oauth-probe",
       { schema: { operationId: PROBE } },
       async (request) => ({
         userId: request.user.id,
         authMethod: request.authMethod,
       }),
+    );
+
+    app.get(
+      "/api/api-oauth-admin-probe",
+      { schema: { operationId: ADMIN_PROBE } },
+      async () => ({ ok: true }),
     );
 
     user = await makeUser();
@@ -65,10 +78,15 @@ describe("archestra login with OAuth", () => {
 
   afterEach(async () => {
     await app.close();
-    delete (requiredEndpointPermissionsMap as Record<string, unknown>)[PROBE];
+    const permissions = requiredEndpointPermissionsMap as Record<
+      string,
+      unknown
+    >;
+    delete permissions[PROBE];
+    delete permissions[ADMIN_PROBE];
   });
 
-  test("the program logs in with one consent, and the API takes its token as the user", async () => {
+  test("the desktop app signs in with one consent, and the API takes its token as the user", async () => {
     const issued = await logIn();
 
     expect(issued.statusCode).toBe(200);
@@ -76,14 +94,14 @@ describe("archestra login with OAuth", () => {
     expect(tokens.refresh_token).toEqual(expect.any(String));
     expect(tokens.expires_in).toBeGreaterThan(0);
     expect(tokens.scope.split(" ").sort()).toEqual(
-      [...CLI_OAUTH_SCOPES].sort(),
+      [...DESKTOP_OAUTH_SCOPES].sort(),
     );
 
     const probed = await probe(`Bearer ${tokens.access_token}`);
     expect(probed.statusCode).toBe(200);
     expect(probed.json()).toEqual({ userId: user.id, authMethod: "oauth" });
 
-    // The program asks who it is logged in as.
+    // The app asks who it is signed in as.
     const me = await app.inject({
       url: "/api/user/me",
       headers: { host: HOST, authorization: `Bearer ${tokens.access_token}` },
@@ -95,13 +113,25 @@ describe("archestra login with OAuth", () => {
     });
   });
 
+  test("the token has the permissions of its user, and no more", async () => {
+    const tokens = (await logIn()).json();
+
+    // The user is a member, not an admin.
+    const refused = await app.inject({
+      url: "/api/api-oauth-admin-probe",
+      headers: { host: HOST, authorization: `Bearer ${tokens.access_token}` },
+    });
+
+    expect(refused.statusCode).toBe(403);
+  });
+
   test("a refresh gives a new token and ends the one before it", async () => {
     const first = (await logIn()).json();
 
     const refreshed = await token({
       grant_type: "refresh_token",
       refresh_token: first.refresh_token,
-      client_id: CLI_OAUTH_CLIENT_ID,
+      client_id: DESKTOP_OAUTH_CLIENT_ID,
     });
 
     expect(refreshed.statusCode).toBe(200);
@@ -125,11 +155,11 @@ describe("archestra login with OAuth", () => {
 
     // Signing out of the browser ends the access token of that session...
     expect((await probe(`Bearer ${first.access_token}`)).statusCode).toBe(401);
-    // ...and the program gets a new one with its refresh token.
+    // ...and the app gets a new one with its refresh token.
     const refreshed = await token({
       grant_type: "refresh_token",
       refresh_token: first.refresh_token,
-      client_id: CLI_OAUTH_CLIENT_ID,
+      client_id: DESKTOP_OAUTH_CLIENT_ID,
     });
     expect(refreshed.statusCode).toBe(200);
     expect(
@@ -137,14 +167,14 @@ describe("archestra login with OAuth", () => {
     ).toBe(200);
   });
 
-  test("archestra logout revokes the refresh token and its access token", async () => {
+  test("a sign-out revokes the refresh token and its access token", async () => {
     const tokens = (await logIn()).json();
     expect(
       await OAuthClientModel.listWithUserTokens({
         userId: user.id,
         activeOnly: true,
       }),
-    ).toMatchObject([{ clientId: CLI_OAUTH_CLIENT_ID, name: "Archestra CLI" }]);
+    ).toMatchObject([{ clientId: DESKTOP_OAUTH_CLIENT_ID, name: "Desktop app" }]);
 
     const revoked = await app.inject({
       method: "POST",
@@ -153,12 +183,12 @@ describe("archestra login with OAuth", () => {
       payload: new URLSearchParams({
         token: tokens.refresh_token,
         token_type_hint: "refresh_token",
-        client_id: CLI_OAUTH_CLIENT_ID,
+        client_id: DESKTOP_OAUTH_CLIENT_ID,
       }).toString(),
     });
 
     expect(revoked.statusCode).toBe(200);
-    // The program is not one of the user's connected apps any more.
+    // The app is not one of the user's connected apps any more.
     expect(
       await OAuthClientModel.listWithUserTokens({
         userId: user.id,
@@ -169,7 +199,7 @@ describe("archestra login with OAuth", () => {
     const refreshed = await token({
       grant_type: "refresh_token",
       refresh_token: tokens.refresh_token,
-      client_id: CLI_OAUTH_CLIENT_ID,
+      client_id: DESKTOP_OAUTH_CLIENT_ID,
     });
     expect(refreshed.statusCode).toBe(400);
   });
@@ -179,9 +209,9 @@ describe("archestra login with OAuth", () => {
       method: "GET",
       url: `/api/auth/oauth2/authorize?${new URLSearchParams({
         response_type: "code",
-        client_id: CLI_OAUTH_CLIENT_ID,
+        client_id: DESKTOP_OAUTH_CLIENT_ID,
         redirect_uri: REDIRECT_URI,
-        scope: CLI_SCOPE,
+        scope: DESKTOP_SCOPE,
         state: "state",
       })}`,
       headers: { host: HOST, cookie },
@@ -231,7 +261,7 @@ describe("archestra login with OAuth", () => {
 
   describe("what the API takes as a login token", () => {
     beforeEach(async () => {
-      await OAuthClientModel.ensureCliClient();
+      await OAuthClientModel.ensureDesktopClient();
     });
 
     async function tokenRow(
@@ -240,24 +270,24 @@ describe("archestra login with OAuth", () => {
       const raw = randomBytes(24).toString("base64url");
       await OAuthAccessTokenModel.create({
         tokenHash: OAuthAccessTokenModel.hashTokenForLookup(raw),
-        clientId: CLI_OAUTH_CLIENT_ID,
+        clientId: DESKTOP_OAUTH_CLIENT_ID,
         userId: user.id,
         expiresAt: new Date(Date.now() + 60_000),
-        scopes: [...CLI_OAUTH_SCOPES],
+        scopes: [...DESKTOP_OAUTH_SCOPES],
         ...overrides,
       });
       return raw;
     }
 
-    test("a token of the command-line client with the api scope", async () => {
+    test("a token of the desktop client with the api scope", async () => {
       const raw = await tokenRow({});
 
-      expect(await verifyCliAccessToken(`Bearer ${raw}`)).toMatchObject({
+      expect(await verifyApiAccessToken(`Bearer ${raw}`)).toMatchObject({
         userId: user.id,
       });
       expect((await probe(`Bearer ${raw}`)).statusCode).toBe(200);
       // Not without `Bearer`: that form is for API keys.
-      expect(await verifyCliAccessToken(raw)).toBeNull();
+      expect(await verifyApiAccessToken(raw)).toBeNull();
       expect((await probe(raw)).statusCode).toBe(401);
     });
 
@@ -291,7 +321,7 @@ describe("archestra login with OAuth", () => {
         scopes: ["mcp", "api"],
       });
 
-      expect(await verifyCliAccessToken(`Bearer ${raw}`)).toBeNull();
+      expect(await verifyApiAccessToken(`Bearer ${raw}`)).toBeNull();
       expect((await probe(`Bearer ${raw}`)).statusCode).toBe(401);
     });
 
@@ -301,16 +331,16 @@ describe("archestra login with OAuth", () => {
     });
   });
 
-  /** What `archestra login` does: authorize with PKCE, consent, token. */
+  /** What the desktop app does: authorize with PKCE, consent, token. */
   async function logIn() {
     const verifier = randomBytes(32).toString("base64url");
     const authorize = await app.inject({
       method: "GET",
       url: `/api/auth/oauth2/authorize?${new URLSearchParams({
         response_type: "code",
-        client_id: CLI_OAUTH_CLIENT_ID,
+        client_id: DESKTOP_OAUTH_CLIENT_ID,
         redirect_uri: REDIRECT_URI,
-        scope: CLI_SCOPE,
+        scope: DESKTOP_SCOPE,
         state: "state",
         code_challenge: challenge(verifier),
         code_challenge_method: "S256",
@@ -327,12 +357,12 @@ describe("archestra login with OAuth", () => {
       headers: { ...BROWSER_HEADERS, cookie },
       payload: {
         accept: true,
-        scope: CLI_SCOPE,
+        scope: DESKTOP_SCOPE,
         oauth_query: consentLocation.slice(consentLocation.indexOf("?") + 1),
       },
     });
     const redirect = new URL(consent.json().redirectTo);
-    // The code goes to the listener of the program, on the port it chose.
+    // The code goes to the listener of the app, on the port it chose.
     expect(redirect.origin + redirect.pathname).toBe(REDIRECT_URI);
     expect(redirect.searchParams.get("state")).toBe("state");
 
@@ -340,7 +370,7 @@ describe("archestra login with OAuth", () => {
       grant_type: "authorization_code",
       code: redirect.searchParams.get("code") ?? "",
       code_verifier: verifier,
-      client_id: CLI_OAUTH_CLIENT_ID,
+      client_id: DESKTOP_OAUTH_CLIENT_ID,
       redirect_uri: REDIRECT_URI,
     });
   }
@@ -356,13 +386,14 @@ describe("archestra login with OAuth", () => {
 
   function probe(authorization: string) {
     return app.inject({
-      url: "/api/cli-login-probe",
+      url: "/api/api-oauth-probe",
       headers: { host: HOST, authorization },
     });
   }
 });
 
-const PROBE = "__cliLoginProbe__";
+const PROBE = "__apiOAuthProbe__";
+const ADMIN_PROBE = "__apiOAuthAdminProbe__";
 const HOST = "localhost:3000";
 const BROWSER_HEADERS = { host: HOST, origin: `http://${HOST}` };
 const FORM_HEADERS = {
@@ -371,7 +402,7 @@ const FORM_HEADERS = {
 };
 /** The registered loopback redirect, on a port only this login uses. */
 const REDIRECT_URI = "http://127.0.0.1:49152/callback";
-const CLI_SCOPE = CLI_OAUTH_SCOPES.join(" ");
+const DESKTOP_SCOPE = DESKTOP_OAUTH_SCOPES.join(" ");
 
 function challenge(verifier: string) {
   return createHash("sha256").update(verifier).digest("base64url");

@@ -1,7 +1,7 @@
 // This file contains Enterprise regions licensed under LICENSE_ENTERPRISE.
 import {
   API_OAUTH_SCOPE,
-  CLI_OAUTH_CLIENT_ID,
+  DESKTOP_OAUTH_CLIENT_ID,
   DEFAULT_ADMIN_EMAIL,
   IDENTITY_PROVIDER_ID,
   OAUTH_GRANT_TYPE,
@@ -331,13 +331,13 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
         "[auth:oauth2/authorize] Authorization request received",
       );
 
-      // The command-line client is first-party: its row is made on first use.
-      if (clientId === CLI_OAUTH_CLIENT_ID) {
-        await OAuthClientModel.ensureCliClient();
+      // The desktop client is first-party: its row is made on first use.
+      if (clientId === DESKTOP_OAUTH_CLIENT_ID) {
+        await OAuthClientModel.ensureDesktopClient();
       } else if ((query.scope ?? "").split(" ").includes(API_OAUTH_SCOPE)) {
         // Only that client may act as the user in the REST API. Any other
         // client that asks is refused here, before a consent page could show
-        // the scope; the API also refuses such a token (auth/cli-oauth-token).
+        // the scope; the API also refuses such a token (auth/api-oauth-token).
         return reply.status(400).send({
           error: "invalid_scope",
           error_description: `The ${API_OAUTH_SCOPE} scope is not available to this client`,

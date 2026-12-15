@@ -534,7 +534,7 @@ pub(crate) async fn poll_sign_in(
     .await
 }
 
-pub(crate) async fn post_json<T: serde::de::DeserializeOwned>(
+async fn post_json<T: serde::de::DeserializeOwned>(
     http: &reqwest::Client,
     url: String,
     body: &Value,

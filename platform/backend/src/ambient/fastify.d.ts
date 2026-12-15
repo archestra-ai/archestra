@@ -21,7 +21,7 @@ declare module "fastify" {
     user: User;
     organizationId: string;
     /** Auth method used for this request; set by Authnz.populateUserInfo. */
-    /** `oauth`: an access token of `archestra login` (auth/cli-oauth-token). */
+    /** `oauth`: an access token of the desktop app (auth/api-oauth-token). */
     authMethod?: "session" | "api_key" | "service_account" | "oauth";
     /**
      * Session bookkeeping for org auth-policy enforcement (session max age);

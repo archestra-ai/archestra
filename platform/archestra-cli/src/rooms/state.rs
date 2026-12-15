@@ -25,12 +25,9 @@ const SESSION_SECONDS: u64 = 30 * 24 * 60 * 60;
 #[serde(default)]
 pub(crate) struct Connection {
     pub url: String,
-    /// The API key. "" when `login` is set.
     pub key: String,
     /// The person's name there.
     pub user: String,
-    /// The calls use the login of `archestra login`, not a key.
-    pub login: bool,
 }
 
 /// A session that joined a room.

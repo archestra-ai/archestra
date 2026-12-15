@@ -115,36 +115,11 @@ pub fn run(command: DreamerCommand) -> Result<ExitCode> {
     })
 }
 
-/// Forgets the connection when it used the login, which ended. One made
-/// with a key stays. What the dreamer has of each session stays.
-pub(crate) fn forget_login(home: &Path) -> io::Result<()> {
-    let store = Store::new(home);
-    match store.connection() {
-        Ok(Some(connection)) if connection.login => store.remove_connection(),
-        _ => Ok(()),
-    }
-}
-
-/// Connects with the login of `archestra login`: no key.
-pub(crate) async fn connect_with_login(home: &Path, url: &str) -> Result<()> {
-    connect_as(home, url, None).await
-}
-
-/// Connects to an Archestra with the person's API key.
+/// Connects to an Archestra with the person's API key. The key is tried
+/// before it is kept.
 async fn connect(home: &Path, url: &str, key: &str) -> Result<()> {
-    connect_as(home, url, Some(key)).await
-}
-
-/// `key`: the API key, or `None` to use the login. Either is tried before
-/// it is kept.
-async fn connect_as(home: &Path, url: &str, key: Option<&str>) -> Result<()> {
     let url = crate::rooms::api::base(url).map_err(DreamerError::Message)?;
-    let connection = Connection {
-        url: url.clone(),
-        key: key.unwrap_or_default().to_owned(),
-        login: key.is_none(),
-    };
-    match Archestra::of(home, &connection).await?.check().await {
+    match Archestra::new(&url, key)?.check().await {
         Ok(()) => {}
         Err(failure) if failure.is_status(404) => {
             return fail(format!(
@@ -153,7 +128,10 @@ async fn connect_as(home: &Path, url: &str, key: Option<&str>) -> Result<()> {
         }
         Err(failure) => return Err(failure.into()),
     }
-    Store::new(home).save_connection(&connection)?;
+    Store::new(home).save_connection(&Connection {
+        url: url.clone(),
+        key: key.to_owned(),
+    })?;
     println!(
         "Connected to {url}. `archestra dreamer mine` sends it the records of your Claude Code sessions."
     );
@@ -203,9 +181,11 @@ struct Counts {
 async fn mine(home: &Path, limit: usize, jobs: usize) -> Result<ExitCode> {
     let store = Store::new(home);
     let Some(connection) = store.connection()? else {
-        return fail("not connected to Archestra; run `archestra login --url <url>`");
+        return fail(
+            "not connected to Archestra; run `archestra dreamer connect --url <url>` with the API key on standard input",
+        );
     };
-    let archestra = Archestra::of(home, &connection).await?;
+    let archestra = Archestra::new(&connection.url, &connection.key)?;
     let Some(_lock) = store.lock_mining()? else {
         return fail("`archestra dreamer mine` runs already on this device");
     };

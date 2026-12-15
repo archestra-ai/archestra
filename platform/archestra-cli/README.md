@@ -9,8 +9,6 @@ The computer opens every connection: the client polls Archestra for MCP messages
 ## Commands
 
 ```bash
-archestra login --url https://archestra.example.com
-archestra logout
 archestra bridge start --url https://archestra.example.com
 archestra bridge stop
 archestra bridge status
@@ -24,8 +22,6 @@ The commands of a component are `archestra <component> <action>`. `update` and `
 
 | Command | What it does | What it leaves alone |
 | --- | --- | --- |
-| `login` | Logs the program in as the person: one approval in the browser, then OAuth tokens of theirs in `~/.archestra/login.json`. | The MCP bridge and its device key. |
-| `logout` | Revokes those tokens in Archestra and deletes them on the device. | The MCP bridge and its device key. |
 | `bridge start` | Starts the MCP bridge in the background. | Auto-start, except at the first start. |
 | `bridge stop` | Stops the MCP bridge that runs in the background. | Auto-start, the config file and the device key. |
 | `bridge status` | Shows if the MCP bridge runs, if auto-start is on, which Archestra the device is linked to, the version, the log file and, while it runs, the update that waits and the state of each MCP server. | Everything: it only reads. |
@@ -41,28 +37,6 @@ The commands of a component are `archestra <component> <action>`. `update` and `
 - An MCP bridge started with `--foreground` runs in the terminal; stop it there with Ctrl-C.
 
 Options of `bridge start`: `--url <url>`, `--config <path>`, `--foreground` (stay in the terminal), `--no-open`, `--background` (the OS sets it). The other commands have no options.
-
-### Login
-
-`archestra login` makes the program act as the person in their Archestra. It is not the sign-in of the MCP bridge: that one links the device and gives it a device key, which only the tunnel endpoints take.
-
-The program is an OAuth client of Archestra: the public client `archestra-cli`, which Archestra knows without a registration. It uses the authorization code flow with PKCE and a loopback redirect (RFC 8252).
-
-1. The program listens on a free port of `127.0.0.1`, and makes a PKCE verifier and a `state`, both random.
-2. It prints the authorization URL (`/api/auth/oauth2/authorize`, scopes `api offline_access`, challenge method `S256`, redirect `http://127.0.0.1:<port>/callback`) and opens it (`--no-open`: it only prints it). The person signs in and approves on the consent page.
-3. The browser comes back to the listener with the code. A request with another `state` or path is refused, and the wait goes on, for ten minutes at most.
-4. The program gives the code and the verifier to `/api/auth/oauth2/token`, and gets an access token (about an hour) and a refresh token (30 days from its last use).
-5. It asks `GET /api/user/me` who it is, and writes `~/.archestra/login.json` (mode `0600`): the address, both tokens, when the access token ends, and who the person is.
-
-- The address is `--url`, else the one of the login before, else the one of `archestra install`.
-- The API takes `Authorization: Bearer <access token>` only for a token of this client with the `api` scope. The request has the permissions the person has at that moment. No other client can ask for the `api` scope.
-- `login::authorization` gives the header of a call. An access token with less than a minute left is replaced first, with the refresh token; each use of a refresh token gives a new one. A call that gets a 401 is made again one time with a new access token: signing out of the browser that approved the login ends its access token, not its refresh token.
-- Two programs that replace the tokens at the same time take turns with `~/.archestra/login.lock`: the second one reads what the first one got.
-- A login on a device that is logged in already revokes the login before it.
-- Where rooms or the dreamer are on (`~/.archestra/config.yaml`), the login connects them: their connection has `login: true` and no key. `rooms connect` and `dreamer connect` with a pasted key still work.
-- `archestra logout` revokes the refresh token with `/api/auth/oauth2/revoke` (RFC 7009), which ends its access token too. Then it deletes the file, and the connection of the rooms and of the dreamer when they used the login. If Archestra does not answer, the device is logged out all the same and the terminal says where to disconnect the program by hand.
-- `archestra uninstall` logs out too.
-- The browser has to run on the computer of the program. A shell on another computer has no login yet.
 
 ### The `archestra` command on the PATH
 
@@ -111,18 +85,16 @@ The downloaded program stops the MCP bridge that started it. So each system star
 
 1. It stops the MCP bridge and removes all that the OS keeps for it. If this fails, nothing more is removed.
 2. It asks Archestra to remove the device (`DELETE /v1/tunnels/<tunnel id>` with the device key), so the Device tab does not show the computer any more. If Archestra does not answer, the uninstall goes on and the terminal shows where to remove the device by hand.
-3. It logs out, as `archestra logout` does: the login of `archestra login` is revoked in Archestra and deleted on the device.
-4. It deletes `~/.archestra/mcp-bridge`: the config file with the device key, and the log files.
-5. It deletes `~/.archestra/bin/archestra`. Windows cannot delete the file of a running program, so a hidden `cmd` deletes it a few seconds after the command ends.
-6. It removes `~/.archestra/bin` and `~/.archestra` only when they are empty: other Archestra tools can keep files there.
-7. It takes the `archestra` command off the `PATH` of the user.
+3. It deletes `~/.archestra/mcp-bridge`: the config file with the device key, and the log files.
+4. It deletes `~/.archestra/bin/archestra`. Windows cannot delete the file of a running program, so a hidden `cmd` deletes it a few seconds after the command ends.
+5. It removes `~/.archestra/bin` and `~/.archestra` only when they are empty: other Archestra tools can keep files there.
+6. It takes the `archestra` command off the `PATH` of the user.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | `~/.archestra/bin/archestra` | The program that runs in the background. |
-| `~/.archestra/login.json` | The login: the address of Archestra and the OAuth tokens of the person. `login.lock` beside it is held while they are replaced. |
 | `~/.archestra/mcp-bridge/config.yaml` | The config file of the MCP bridge. |
 | `~/.archestra/mcp-bridge/mcp-bridge.log` | The log file. It also gets the stderr lines of the MCP servers. |
 | `~/.archestra/mcp-bridge/mcp-bridge.log.1` | The log file before it, put aside when it grew over 5 MB. |
@@ -219,7 +191,6 @@ launchd runs the MCP bridge also when it is not in the start at login, so the ba
 
 - `src/main.rs` and `src/cli.rs`: the command line, `archestra <command> <component> [options]`. A new component is one more `Command` variant and a module in the library.
 - `src/layout.rs`: the files in the home folder.
-- `src/login.rs`: `archestra login` and `archestra logout`.
 - `src/bridge/`: the MCP bridge. `start.rs` and `stop.rs` are its two commands.
 - The OS-specific code: `src/bridge/autostart/` (`mod.rs` has the two commands and what the systems share, then one file per OS), `src/bridge/instance.rs` (the lock and the stop request, Windows and Linux), `src/bridge/process_tree.rs` (Windows job objects), `src/bridge/command_line.rs` (the split and the `PATHEXT` lookup), `src/bridge/open_url.rs`.
 

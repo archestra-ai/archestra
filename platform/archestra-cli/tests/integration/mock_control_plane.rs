@@ -70,21 +70,6 @@ struct Inner {
     device_removal_failure: Option<StatusCode>,
     sign_in_starts: Vec<Value>,
     sign_in_polls: u32,
-    /// The queries of the authorization requests of `archestra login`.
-    authorizations: Vec<HashMap<String, String>>,
-    /// The person denies the next login.
-    login_denied: bool,
-    /// The authorization codes not used yet, with the PKCE challenge and the
-    /// redirect of each.
-    codes: HashMap<String, (String, String)>,
-    /// How many token pairs were given: `access-1` and `refresh-1`, ...
-    token_pairs: usize,
-    /// The refresh tokens that work now, each with its access token.
-    grants: Vec<(String, String)>,
-    /// `expires_in` of the next access tokens. `None`: an hour.
-    expires_in: Option<u64>,
-    /// The revocation of a token answers with this status.
-    revocation_failure: Option<StatusCode>,
 }
 
 type Shared = Arc<Mutex<Inner>>;
@@ -111,10 +96,6 @@ impl MockControlPlane {
             .route("/api/archestra-cli/{target}/info", get(program_info))
             .route("/api/desktop-devices/sign-in", post(sign_in_start))
             .route("/api/desktop-devices/sign-in/poll", post(sign_in_poll))
-            .route("/api/auth/oauth2/authorize", get(oauth_authorize))
-            .route("/api/auth/oauth2/token", post(oauth_token))
-            .route("/api/auth/oauth2/revoke", post(oauth_revoke))
-            .route("/api/user/me", get(current_user))
             .with_state(Arc::clone(&inner));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -355,39 +336,6 @@ impl MockControlPlane {
         self.lock().metadata_calls
     }
 
-    /// The queries of the authorization requests of `archestra login`.
-    pub fn authorizations(&self) -> Vec<HashMap<String, String>> {
-        self.lock().authorizations.clone()
-    }
-
-    /// The person denies the next login.
-    pub fn deny_the_login(&self) {
-        self.lock().login_denied = true;
-    }
-
-    /// The refresh tokens that work now.
-    pub fn refresh_tokens(&self) -> Vec<String> {
-        let inner = self.lock();
-        inner.grants.iter().map(|grant| grant.0.clone()).collect()
-    }
-
-    /// The access tokens end this many seconds after they are given.
-    pub fn access_tokens_last(&self, seconds: u64) {
-        self.lock().expires_in = Some(seconds);
-    }
-
-    /// The access tokens that work now end, as when the person signs out of
-    /// the browser that approved the login. The refresh tokens stay.
-    pub fn end_the_access_tokens(&self) {
-        for grant in &mut self.lock().grants {
-            grant.1.clear();
-        }
-    }
-
-    pub fn fail_revocation(&self, status: StatusCode) {
-        self.lock().revocation_failure = Some(status);
-    }
-
     pub fn sign_in_starts(&self) -> Vec<Value> {
         self.lock().sign_in_starts.clone()
     }
@@ -603,145 +551,4 @@ async fn sign_in_poll(State(inner): State<Shared>, Json(body): Json<Value>) -> R
     }
     inner.accepted_key = DEVICE_KEY.to_owned();
     Json(json!({"status": "approved", "tunnelId": TUNNEL_ID})).into_response()
-}
-
-/// The fields of a form body, or of a query.
-fn fields(text: &str) -> HashMap<String, String> {
-    reqwest::Url::parse(&format!("http://form.invalid/?{text}"))
-        .expect("a form")
-        .query_pairs()
-        .into_owned()
-        .collect()
-}
-
-/// The S256 challenge of a PKCE verifier: base64url of its SHA-256.
-fn challenge_of(verifier: &str) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, verifier.as_bytes());
-    let mut out = String::new();
-    for chunk in digest.as_ref().chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, byte)| n | (u32::from(*byte) << (16 - 8 * i)));
-        for i in 0..=chunk.len() {
-            out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
-        }
-    }
-    out
-}
-
-fn oauth_error(error: &str) -> Response {
-    (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response()
-}
-
-/// The authorization endpoint, with the consent of the person already
-/// given (or denied): it sends the browser back to the program.
-async fn oauth_authorize(
-    State(inner): State<Shared>,
-    Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    let mut inner = inner.lock().expect("the mock state");
-    inner.authorizations.push(query.clone());
-    let get = |name: &str| query.get(name).cloned().unwrap_or_default();
-    let known = get("client_id") == "archestra-cli"
-        && get("response_type") == "code"
-        && get("code_challenge_method") == "S256"
-        && !get("code_challenge").is_empty()
-        && get("redirect_uri").starts_with("http://127.0.0.1:")
-        && get("redirect_uri").ends_with("/callback");
-    if !known {
-        return oauth_error("invalid_request");
-    }
-    let answer = if inner.login_denied {
-        "error=access_denied".to_owned()
-    } else {
-        let code = format!("code-{}", inner.authorizations.len());
-        inner
-            .codes
-            .insert(code.clone(), (get("code_challenge"), get("redirect_uri")));
-        format!("code={code}")
-    };
-    let location = format!("{}?{answer}&state={}", get("redirect_uri"), get("state"));
-    (StatusCode::FOUND, [("location", location)]).into_response()
-}
-
-/// The token endpoint: a code with its PKCE verifier, or a refresh token,
-/// gives a new pair. A refresh token works one time.
-async fn oauth_token(State(inner): State<Shared>, body: String) -> Response {
-    let mut inner = inner.lock().expect("the mock state");
-    let form = fields(&body);
-    let get = |name: &str| form.get(name).cloned().unwrap_or_default();
-    if get("client_id") != "archestra-cli" {
-        return oauth_error("invalid_client");
-    }
-    match get("grant_type").as_str() {
-        "authorization_code" => {
-            let Some((challenge, redirect_uri)) = inner.codes.remove(&get("code")) else {
-                return oauth_error("invalid_grant");
-            };
-            if challenge_of(&get("code_verifier")) != challenge
-                || get("redirect_uri") != redirect_uri
-            {
-                return oauth_error("invalid_grant");
-            }
-        }
-        "refresh_token" => {
-            let before = inner.grants.len();
-            inner.grants.retain(|grant| grant.0 != get("refresh_token"));
-            if inner.grants.len() == before {
-                return oauth_error("invalid_grant");
-            }
-        }
-        _ => return oauth_error("unsupported_grant_type"),
-    }
-    inner.token_pairs += 1;
-    let (access, refresh) = token_pair(inner.token_pairs);
-    inner.grants.push((refresh.clone(), access.clone()));
-    Json(json!({
-        "access_token": access,
-        "refresh_token": refresh,
-        "token_type": "Bearer",
-        "expires_in": inner.expires_in.unwrap_or(3600),
-        "scope": "api offline_access",
-    }))
-    .into_response()
-}
-
-/// The access token and the refresh token of the pair number `n`.
-pub fn token_pair(n: usize) -> (String, String) {
-    (format!("access-{n}"), format!("refresh-{n}"))
-}
-
-/// RFC 7009: the refresh token ends, and its access token with it.
-async fn oauth_revoke(State(inner): State<Shared>, body: String) -> Response {
-    let mut inner = inner.lock().expect("the mock state");
-    if let Some(status) = inner.revocation_failure {
-        return status.into_response();
-    }
-    let form = fields(&body);
-    if form.get("client_id").map(String::as_str) != Some("archestra-cli") {
-        return oauth_error("invalid_client");
-    }
-    let token = form.get("token").cloned().unwrap_or_default();
-    inner.grants.retain(|grant| grant.0 != token);
-    Json(json!({})).into_response()
-}
-
-/// Whether `Authorization` is `Bearer` and an access token that works now.
-fn is_logged_in(inner: &Shared, headers: &HeaderMap) -> bool {
-    let given = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .unwrap_or("");
-    let inner = inner.lock().expect("the mock state");
-    !given.is_empty() && inner.grants.iter().any(|grant| grant.1 == given)
-}
-
-async fn current_user(State(inner): State<Shared>, headers: HeaderMap) -> Response {
-    if !is_logged_in(&inner, &headers) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    Json(json!({"id": "u1", "email": "anna@example.com", "name": "Anna"})).into_response()
 }

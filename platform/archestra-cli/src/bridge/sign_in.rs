@@ -120,14 +120,14 @@ fn fallback_text(approval_url: &str) -> String {
     format!("Or approve it here: {approval_url}")
 }
 
-pub(crate) fn poll_interval(seconds: f64) -> Duration {
+fn poll_interval(seconds: f64) -> Duration {
     Duration::try_from_secs_f64(seconds)
         .unwrap_or(MIN_POLL_INTERVAL)
         .clamp(MIN_POLL_INTERVAL, MAX_POLL_INTERVAL)
 }
 
 /// The name of the device in Archestra: the hostname, with no domain.
-pub(crate) fn device_name() -> String {
+fn device_name() -> String {
     #[cfg(unix)]
     let hostname = rustix::system::uname()
         .nodename()

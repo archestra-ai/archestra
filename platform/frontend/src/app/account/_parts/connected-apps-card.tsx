@@ -17,8 +17,8 @@ export const CONNECTED_APPS_ANCHOR = "connected-apps";
 
 /**
  * The apps and agents signed in as the user: coding agents connected on the
- * Connect page, MCP clients signed in to a gateway, and the command-line
- * program. They sit under the browser sessions because both answer the same
+ * Connect page, MCP clients signed in to a gateway, and the desktop
+ * app. They sit under the browser sessions because both answer the same
  * question: what is signed in as me, and how do I end it.
  */
 export function ConnectedAppsCard() {

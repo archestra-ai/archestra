@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_cli"
-version = "0.1.17"
+version = "0.1.16"
 edition = "2024"
 publish = false
 
@@ -43,7 +43,6 @@ tokio = { version = "1", features = [
     "time",
     "sync",
     "signal",
-    "net",
 ] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = [

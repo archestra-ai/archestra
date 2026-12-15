@@ -49,7 +49,7 @@ const userRoutes: FastifyPluginAsyncZod = async (fastify) => {
       schema: {
         operationId: RouteId.GetCurrentUser,
         description:
-          "Who the caller is. A program that signed in, such as `archestra login`, shows it to its user.",
+          "Who the caller is. A program that signed in, such as the desktop app, shows it to its user.",
         tags: ["User"],
         response: constructResponseSchema(
           z.object({ id: z.string(), name: z.string(), email: z.string() }),

@@ -1,5 +1,5 @@
 //! `archestra`: the command line of the Archestra program for a user's
-//! computer. `archestra login`, `archestra logout`, `archestra install`, the actions of the MCP bridge (`archestra
+//! computer. `archestra install`, the actions of the MCP bridge (`archestra
 //! bridge start`, `stop`, `status`), `archestra enable-auto-start`,
 //! `archestra disable-auto-start`, `archestra update` and `archestra
 //! uninstall`. Where rooms are on, also
@@ -10,7 +10,7 @@ mod cli;
 
 use std::process::ExitCode;
 
-use archestra_cli::{background, bridge, dreamer, install, login, rooms, uninstall, update};
+use archestra_cli::{background, bridge, dreamer, install, rooms, uninstall, update};
 use cli::{Command, Enabled, Invocation};
 use tracing::error;
 
@@ -83,8 +83,6 @@ fn main() -> ExitCode {
     }
 
     match command {
-        Command::Login(args) => or_report(login::login(args)),
-        Command::Logout => or_report(login::logout()),
         Command::Install(args) => or_report(install::run(args)),
         Command::Background(args) => background::run(args).unwrap_or_else(|error| {
             error!(%error, "archestra cannot run in the background");

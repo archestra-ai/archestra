@@ -18,11 +18,7 @@ use crate::rooms::state::write_private;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Connection {
     pub url: String,
-    /// The API key. "" when `login` is set.
     pub key: String,
-    /// The calls use the login of `archestra login`, not a key.
-    #[serde(default)]
-    pub login: bool,
 }
 
 /// What the dreamer has of one session.
@@ -121,13 +117,6 @@ impl Store {
 
     /// What the dreamer has of a session. A file that cannot be read is
     /// none: the session is reviewed again.
-    pub(crate) fn remove_connection(&self) -> io::Result<()> {
-        match fs::remove_file(self.dir.join("state.json")) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
-    }
-
     pub(crate) fn mined(&self, id: &str) -> Option<Mined> {
         read_json(&self.sessions_dir().join(format!("{id}.json")))
             .ok()
@@ -273,7 +262,6 @@ mod tests {
         let connection = Connection {
             url: "https://archestra.example.com".into(),
             key: "key".into(),
-            login: false,
         };
         store.save_connection(&connection).unwrap();
         store.save_mined("s1", &mined(12)).unwrap();

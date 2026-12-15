@@ -196,34 +196,6 @@ pub fn remove_from_device(home: &Path) -> io::Result<bool> {
     Store::new(home).remove()
 }
 
-/// Connects the rooms with the login of `archestra login`: no key.
-pub(crate) async fn connect_with_login(home: &Path, url: &str) -> Result<()> {
-    let rooms = Rooms {
-        store: Store::new(home),
-        home: home.to_owned(),
-        caller: Caller::from_env(None),
-    };
-    rooms.connect_as(url, None).await
-}
-
-/// Forgets the connection when it used the login, which ended. One made
-/// with a key stays. What the coding agents have about rooms stays: the next
-/// login connects again.
-pub(crate) fn forget_login(home: &Path) -> io::Result<()> {
-    if !crate::layout::rooms_dir(home).exists() {
-        return Ok(());
-    }
-    Store::new(home).update(|state| {
-        if state
-            .connection
-            .as_ref()
-            .is_some_and(|connection| connection.login)
-        {
-            state.connection = None;
-        }
-    })
-}
-
 /// Who runs a command: read from the command's own surroundings, so that an
 /// agent passes nothing.
 struct Caller {
@@ -421,19 +393,10 @@ impl Rooms {
     /// address or key the sessions leave their rooms: those were another
     /// account's.
     async fn connect(&self, url: &str) -> Result<()> {
-        // A wrong address is said before the key is asked for.
-        api::base(url).map_err(RoomsError::Message)?;
-        self.connect_as(url, Some(api_key()?)).await
-    }
-
-    /// `key`: the API key, or `None` to use the login of `archestra login`.
-    async fn connect_as(&self, url: &str, key: Option<String>) -> Result<()> {
         let url = api::base(url).map_err(RoomsError::Message)?;
-        // The key, or the login, is tried before it is kept.
-        let client = match &key {
-            Some(key) => Client::new(&url, key, WRITE)?,
-            None => Client::with_login("/api/rooms", &self.home, &url, WRITE).await?,
-        };
+        let key = api_key()?;
+        // The key is tried before it is kept.
+        let client = Client::new(&url, &key, WRITE)?;
         let user = match client.rooms().await {
             Ok(list) => list.me.user_name,
             Err(failure) if failure.is_status(404) => {
@@ -446,24 +409,12 @@ impl Rooms {
         if user.trim().is_empty() {
             return fail("Archestra did not say who the key belongs to; nothing was changed");
         }
-        let connection = Connection {
-            url,
-            login: key.is_none(),
-            key: key.unwrap_or_default(),
-            user,
-        };
+        let connection = Connection { url, key, user };
         self.store.update(|state| {
-            // The same person as before: the same key, or a login as the
-            // same name.
-            let same = state.connection.as_ref().is_some_and(|before| {
-                before.url == connection.url
-                    && before.login == connection.login
-                    && if connection.login {
-                        before.user == connection.user
-                    } else {
-                        before.key == connection.key
-                    }
-            });
+            let same = state
+                .connection
+                .as_ref()
+                .is_some_and(|before| before.url == connection.url && before.key == connection.key);
             if !same {
                 state.sessions.clear();
             }
@@ -518,18 +469,13 @@ impl Rooms {
     fn connection(state: &State) -> Result<&Connection> {
         state.connection.as_ref().ok_or_else(|| {
             RoomsError::Message(
-                "not connected to Archestra; run `archestra login --url <url>`".to_owned(),
+                "not connected to Archestra; run `archestra rooms connect --url <url>` with the API key on standard input".to_owned(),
             )
         })
     }
 
-    async fn client(&self, state: &State, deadline: Duration) -> Result<Client> {
+    fn client(state: &State, deadline: Duration) -> Result<Client> {
         let connection = Self::connection(state)?;
-        if connection.login {
-            return Ok(
-                Client::with_login("/api/rooms", &self.home, &connection.url, deadline).await?,
-            );
-        }
         Ok(Client::new(&connection.url, &connection.key, deadline)?)
     }
 
@@ -624,7 +570,7 @@ impl Rooms {
 
     async fn list(&self) -> Result<()> {
         let state = self.store.load()?;
-        let client = self.client(&state, READ).await?;
+        let client = Self::client(&state, READ)?;
         let mine = client.rooms().await?;
         let session = state.sessions.get(&self.caller.session);
         println!(
@@ -655,7 +601,7 @@ impl Rooms {
             topic: description,
             private: Some(private),
         };
-        let made = match self.client(&state, WRITE).await?.create(&fields).await {
+        let made = match Self::client(&state, WRITE)?.create(&fields).await {
             Ok(room) => room,
             Err(failure) if failure.is_status(409) => {
                 return fail(format!("there is a room {name:?} already"));
@@ -681,15 +627,12 @@ impl Rooms {
             return fail("say what to set: --description");
         }
         let state = self.store.load()?;
-        let room = Self::mine(&self.client(&state, READ).await?, name).await?;
+        let room = Self::mine(&Self::client(&state, READ)?, name).await?;
         let fields = Fields {
             topic: description,
             ..Fields::default()
         };
-        self.client(&state, WRITE)
-            .await?
-            .set(&room.id, &fields)
-            .await?;
+        Self::client(&state, WRITE)?.set(&room.id, &fields).await?;
         println!("Room {} is changed.", one_line(name, 100));
         Ok(())
     }
@@ -705,7 +648,7 @@ impl Rooms {
         }
         let state = self.store.load()?;
         let connection = Self::connection(&state)?.clone();
-        let client = self.client(&state, WRITE).await?;
+        let client = Self::client(&state, WRITE)?;
         let room = Self::mine(&client, name).await?;
         let shown = one_line(&room.name, 100);
         let me = self.sender(&state);
@@ -783,7 +726,7 @@ impl Rooms {
         }
         let state = self.store.load()?;
         self.check_joined(&state, name)?;
-        let reader = self.client(&state, READ).await?;
+        let reader = Self::client(&state, READ)?;
         let room = Self::mine(&reader, name).await?;
         let me = self.sender(&state);
         let session = state.sessions.get(&self.caller.session);
@@ -795,7 +738,7 @@ impl Rooms {
             Self::message(&reader, &room, to).await?;
         }
         let request_id = request_id.unwrap_or_else(new_id);
-        let client = self.client(&state, WRITE).await?;
+        let client = Self::client(&state, WRITE)?;
         let sent = async {
             let mut ids = Vec::new();
             for (place, upload) in uploads.into_iter().enumerate() {
@@ -854,7 +797,7 @@ impl Rooms {
     async fn read(&self, name: &str, thread: Option<u64>, after: Option<u64>) -> Result<()> {
         let state = self.store.load()?;
         self.check_joined(&state, name)?;
-        let client = self.client(&state, READ).await?;
+        let client = Self::client(&state, READ)?;
         let room = Self::mine(&client, name).await?;
         let shown = one_line(name, 100);
         if thread.is_none() && after.is_none() {
@@ -922,7 +865,7 @@ impl Rooms {
     async fn wait(&self, wait: &Wait<'_>, limit: Duration) -> Result<ExitCode> {
         let state = self.store.load()?;
         let connection = Self::connection(&state)?.clone();
-        let client = self.client(&state, READ).await?;
+        let client = Self::client(&state, READ)?;
         let me = self.sender(&state);
         // Each place to watch: the room, the thread in it, and the message
         // after which to look.
@@ -1031,7 +974,7 @@ impl Rooms {
         let Some(connection) = state.connection.clone() else {
             return Ok(String::new());
         };
-        let client = self.client(&state, HOOK).await?;
+        let client = Self::client(&state, HOOK)?;
         let rooms = client.rooms().await?.rooms;
         let me = self.sender(&state);
         let session = state
@@ -1135,7 +1078,7 @@ impl Rooms {
             if session.waiter != token {
                 return None;
             }
-            let client = self.client(&state, HOOK).await.ok()?;
+            let client = Self::client(&state, HOOK).ok()?;
             let me = self.sender(&state);
             let names = [squash(&me), squash(&self.short_name(&state))];
             let mut found = false;
@@ -1166,12 +1109,8 @@ impl Rooms {
     async fn file(&self, name: &str, id: &str, out: &Path) -> Result<()> {
         let state = self.store.load()?;
         self.check_joined(&state, name)?;
-        let room = Self::mine(&self.client(&state, READ).await?, name).await?;
-        let bytes = self
-            .client(&state, WRITE)
-            .await?
-            .download(&room.id, id)
-            .await?;
+        let room = Self::mine(&Self::client(&state, READ)?, name).await?;
+        let bytes = Self::client(&state, WRITE)?.download(&room.id, id).await?;
         let mut file = match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1194,11 +1133,8 @@ impl Rooms {
     /// Takes a message out of the list of the person. Only that person may.
     async fn close(&self, name: &str, seq: u64) -> Result<()> {
         let state = self.store.load()?;
-        let room = Self::mine(&self.client(&state, READ).await?, name).await?;
-        self.client(&state, WRITE)
-            .await?
-            .close(&room.id, seq)
-            .await?;
+        let room = Self::mine(&Self::client(&state, READ)?, name).await?;
+        Self::client(&state, WRITE)?.close(&room.id, seq).await?;
         println!(
             "Message #{seq} of room {} is out of your list.",
             one_line(name, 100)
@@ -1524,7 +1460,6 @@ mod tests {
                     url: url.to_owned(),
                     key: "key".to_owned(),
                     user: "Grace Hopper".to_owned(),
-                    login: false,
                 });
             })
             .unwrap();

@@ -107,19 +107,6 @@ impl Archestra {
         })
     }
 
-    /// The Archestra of a connection: with its key, or with the login.
-    pub(crate) async fn of(
-        home: &std::path::Path,
-        connection: &super::state::Connection,
-    ) -> Result<Self, Failure> {
-        if !connection.login {
-            return Self::new(&connection.url, &connection.key);
-        }
-        Ok(Self {
-            client: Client::with_login("/api/dreamer", home, &connection.url, DEADLINE).await?,
-        })
-    }
-
     /// Reads one record of the person: the key works and the dreamer is on.
     pub(crate) async fn check(&self) -> Result<(), Failure> {
         self.client

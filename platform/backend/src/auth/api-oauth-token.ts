@@ -1,6 +1,6 @@
 import {
   API_OAUTH_SCOPE,
-  CLI_OAUTH_CLIENT_ID,
+  DESKTOP_OAUTH_CLIENT_ID,
   hasArchestraTokenPrefix,
 } from "@archestra/shared";
 import OAuthAccessTokenModel from "@/models/oauth-access-token";
@@ -12,8 +12,8 @@ import OAuthAccessTokenModel from "@/models/oauth-access-token";
  * - it comes as `Authorization: Bearer <token>`, and is an opaque token of the
  *   authorization server (no platform prefix: those are API keys, gateway
  *   tokens and service-account tokens, which have their own checks);
- * - the first-party command-line client got it ({@link CLI_OAUTH_CLIENT_ID}):
- *   `archestra login`;
+ * - the first-party desktop client got it
+ *   ({@link DESKTOP_OAUTH_CLIENT_ID});
  * - it carries the `api` scope;
  * - it belongs to a user, is not expired, and neither it nor the refresh token
  *   it came from is revoked.
@@ -22,9 +22,9 @@ import OAuthAccessTokenModel from "@/models/oauth-access-token";
  * passes: the API is not what its user consented to. The request then acts as
  * the token's user, with that user's current permissions, as an API key does.
  */
-export async function verifyCliAccessToken(
+export async function verifyApiAccessToken(
   authorizationHeader: string,
-): Promise<CliAccessToken | null> {
+): Promise<ApiAccessToken | null> {
   const token = bearerToken(authorizationHeader);
   if (!token || hasArchestraTokenPrefix(token)) return null;
 
@@ -33,7 +33,7 @@ export async function verifyCliAccessToken(
   );
   if (
     !accessToken ||
-    accessToken.clientId !== CLI_OAUTH_CLIENT_ID ||
+    accessToken.clientId !== DESKTOP_OAUTH_CLIENT_ID ||
     !accessToken.userId ||
     !accessToken.scopes?.includes(API_OAUTH_SCOPE) ||
     accessToken.refreshTokenRevoked ||
@@ -44,7 +44,7 @@ export async function verifyCliAccessToken(
   return { userId: accessToken.userId, tokenId: accessToken.id };
 }
 
-export interface CliAccessToken {
+export interface ApiAccessToken {
   userId: string;
   tokenId: string;
 }

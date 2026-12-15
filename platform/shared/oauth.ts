@@ -50,26 +50,30 @@ export const OFFLINE_ACCESS_OAUTH_SCOPE = "offline_access";
 
 /**
  * Scope for the REST API (`/api/*`): the holder acts as the user there, with
- * the user's own permissions. Only the first-party command-line client
- * ({@link CLI_OAUTH_CLIENT_ID}) may ask for it, and the API takes a token with
- * this scope only from that client.
+ * the user's own permissions. Only the first-party desktop client
+ * ({@link DESKTOP_OAUTH_CLIENT_ID}) may ask for it, and the API takes a token
+ * with this scope only from that client.
  */
 export const API_OAUTH_SCOPE = "api";
 
 /**
- * The `archestra` command-line program as an OAuth client: a public client
- * (no secret, PKCE) that `archestra login` signs in with. The server makes
- * its row on first use; nobody registers it.
+ * The program on a user's device (the desktop app and its `archestra`
+ * command) as an OAuth client: a public client with no secret, which signs
+ * in with the authorization code flow and PKCE. The server makes its row on
+ * first use; nobody registers it.
  */
-export const CLI_OAUTH_CLIENT_ID = "archestra-cli";
+export const DESKTOP_OAUTH_CLIENT_ID = "archestra-desktop";
 /**
- * Where the authorization code goes: a listener the program opens on this
- * computer for the length of the login. The provider lets the port differ
+ * Where the authorization code goes: a listener the program opens on its
+ * device for the length of the sign-in. The provider lets the port differ
  * for a loopback address (RFC 8252 section 7.3).
  */
-export const CLI_OAUTH_REDIRECT_URI = "http://127.0.0.1/callback";
+export const DESKTOP_OAUTH_REDIRECT_URI = "http://127.0.0.1/callback";
 /** `offline_access` gives the program a refresh token. */
-export const CLI_OAUTH_SCOPES = [API_OAUTH_SCOPE, "offline_access"] as const;
+export const DESKTOP_OAUTH_SCOPES = [
+  API_OAUTH_SCOPE,
+  "offline_access",
+] as const;
 
 export const OAUTH_SCOPES = [
   API_OAUTH_SCOPE,

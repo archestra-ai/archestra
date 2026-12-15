@@ -8,9 +8,9 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { hasPermission } from "@/auth";
 import { auth as betterAuth } from "@/auth/better-auth";
 import {
-  type CliAccessToken,
-  verifyCliAccessToken,
-} from "@/auth/cli-oauth-token";
+  type ApiAccessToken,
+  verifyApiAccessToken,
+} from "@/auth/api-oauth-token";
 import { requestScope } from "@/auth/request-scope";
 import { serviceAccountEmail } from "@/auth/service-account-user-id";
 import config from "@/config";
@@ -343,10 +343,10 @@ export class Authnz {
       return true;
     }
 
-    // An access token of `archestra login`. It goes before the session lookup
+    // An OAuth access token for the API. It goes before the session lookup
     // for the same reason: Better Auth would throw on it.
-    if (authHeader && (await this.verifyCliAccessToken(request, authHeader))) {
-      logger.trace("[Authnz] CLI access token verification succeeded");
+    if (authHeader && (await this.verifyApiAccessToken(request, authHeader))) {
+      logger.trace("[Authnz] API access token verification succeeded");
       return true;
     }
 
@@ -579,28 +579,28 @@ export class Authnz {
    * the request for populateUserInfo and the route handlers.
    */
   /**
-   * One lookup of the CLI access token per request: `isAuthenticated` and
+   * One lookup of the API access token per request: `isAuthenticated` and
    * `populateUserInfo` both ask.
    */
-  private cliTokenResults = new WeakMap<
+  private apiTokenResults = new WeakMap<
     FastifyRequest,
-    Promise<CliAccessToken | null>
+    Promise<ApiAccessToken | null>
   >();
 
-  private verifyCliAccessToken = (
+  private verifyApiAccessToken = (
     request: FastifyRequest,
     authHeader: string,
   ) => {
-    const cached = this.cliTokenResults.get(request);
+    const cached = this.apiTokenResults.get(request);
     if (cached) return cached;
-    const result = verifyCliAccessToken(authHeader).catch((error: unknown) => {
+    const result = verifyApiAccessToken(authHeader).catch((error: unknown) => {
       logger.debug(
         { error: error instanceof Error ? error.message : "unknown" },
-        "[Authnz] CLI access token verification failed",
+        "[Authnz] API access token verification failed",
       );
       return null;
     });
-    this.cliTokenResults.set(request, result);
+    this.apiTokenResults.set(request, result);
     return result;
   };
 
@@ -656,22 +656,22 @@ export class Authnz {
         return;
       }
 
-      // An access token of `archestra login` acts as its user, with that
+      // An OAuth access token for the API acts as its user, with that
       // user's current permissions, as an API key does.
       const bearer = headers.get("authorization");
-      const cliToken = bearer
-        ? await this.verifyCliAccessToken(request, bearer)
+      const apiToken = bearer
+        ? await this.verifyApiAccessToken(request, bearer)
         : null;
-      if (cliToken) {
+      if (apiToken) {
         const { organizationId, ...user } = await UserModel.getById(
-          cliToken.userId,
+          apiToken.userId,
         );
         request.user = user;
         request.organizationId = organizationId;
         request.authMethod = "oauth";
         logger.trace(
           { userId: user.id, organizationId },
-          "[Authnz] populateUserInfo: populated from CLI access token",
+          "[Authnz] populateUserInfo: populated from API access token",
         );
         return;
       }

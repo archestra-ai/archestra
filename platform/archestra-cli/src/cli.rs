@@ -1,5 +1,5 @@
 //! The command line: `archestra <component> <action> [options]`, and
-//! `archestra login`, `logout`, `install`, `enable-auto-start`, `disable-auto-start`, `update`
+//! `archestra install`, `enable-auto-start`, `disable-auto-start`, `update`
 //! and `uninstall` for the program as a whole.
 //!
 //! A new component is one more word next to `bridge`, with its own actions,
@@ -12,7 +12,6 @@ use archestra_cli::background::BackgroundArgs;
 use archestra_cli::bridge::start::StartArgs;
 use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
 use archestra_cli::install::InstallArgs;
-use archestra_cli::login::LoginArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 
 const MAIN_HELP: &str = "\
@@ -21,9 +20,6 @@ Usage: archestra <command> [options]
 Connects this device to Archestra.
 
 Commands:
-  login             Log in to your Archestra, with one approval in the
-                    browser. The program then acts as you.
-  logout            Log out: end the login of this device.
   install           Install archestra on this device. It runs in the
                     background and keeps itself up to date.
   bridge <action>   The MCP bridge. It connects MCP servers on this device
@@ -158,41 +154,6 @@ at once.
 Options:
   -h, --help        Show this text.";
 
-const LOGIN_HELP: &str = "\
-Usage: archestra login [options]
-
-Logs the program in to your Archestra. It then acts as you:
-- Opens the authorization page in the browser. You approve there, one time.
-- Archestra gives the program an access token, which works for about an
-  hour, and a refresh token, which gets the next one. The program keeps
-  them in ~/.archestra/login.json, which only you can read.
-- Where rooms or the dreamer are on, they connect with this login.
-
-The browser sends the answer to the program on this computer: open the
-page in a browser on the same computer. The login ends when it is not used
-for 30 days, or when you disconnect \"Archestra CLI\" in your settings in
-Archestra. A new login on this device takes the place of the one before it.
-
-Options:
-  --url <url>       The address of Archestra. Necessary for the first login
-                    only.
-  --no-open         Print the authorization URL; do not open the browser.
-  -h, --help        Show this text.";
-
-const LOGOUT_HELP: &str = "\
-Usage: archestra logout
-
-Logs the program out of your Archestra:
-- Revokes the tokens of this device in Archestra.
-- Deletes ~/.archestra/login.json.
-- Rooms and the dreamer that used this login are not connected any more.
-
-The MCP bridge has a key of its own and keeps running: `archestra bridge
-stop` stops it.
-
-Options:
-  -h, --help        Show this text.";
-
 const INSTALL_HELP: &str = "\
 Usage: archestra install [options]
 
@@ -217,7 +178,6 @@ Usage: archestra uninstall
 Removes Archestra from this device:
 - Stops the MCP bridge and turns its auto-start off.
 - Asks Archestra to unlink this device.
-- Logs out, as `archestra logout` does.
 - Deletes ~/.archestra/mcp-bridge (the config file with the device key, and
   the log files) and the program in ~/.archestra/bin.
 - Takes the `archestra` command off your PATH.
@@ -241,10 +201,8 @@ Rooms are feeds of messages, with files, that your coding sessions and your
 teammates' sessions share. Archestra keeps them.
 
 Actions:
-  connect --url <url>     Connect this device to Archestra for rooms with an
-                          API key, read from standard input or
-                          ARCHESTRA_API_KEY. `archestra login` connects with
-                          no key to paste.
+  connect --url <url>     Connect this device to Archestra for rooms. The API
+                          key is read from standard input or ARCHESTRA_API_KEY.
                           It writes a few lines about rooms into the rule
                           files of Claude Code, Codex and Antigravity, where
                           they are installed, and the archestra-rooms skill
@@ -311,10 +269,9 @@ to your agent setup. This device reviews your Claude Code sessions with
 `claude -p` and sends Archestra a record of each, and your agent setup.
 
 Actions:
-  connect --url <url>     Connect this device to Archestra for the dreamer
-                          with an API key, read from standard input or
-                          ARCHESTRA_API_KEY. `archestra login` connects with
-                          no key to paste.
+  connect --url <url>     Connect this device to Archestra for the dreamer.
+                          The API key is read from standard input or
+                          ARCHESTRA_API_KEY.
   mine                    Review your newest Claude Code sessions, one
                           `claude -p` call (Sonnet) for each 10 prompts, and
                           send Archestra their records and your agent setup:
@@ -345,8 +302,6 @@ pub enum Invocation {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    Login(LoginArgs),
-    Logout,
     Install(InstallArgs),
     /// `archestra background`: the process that the OS runs. Not in the help.
     Background(BackgroundArgs),
@@ -365,8 +320,6 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Help {
     Main,
-    Login,
-    Logout,
     Install,
     Bridge,
     BridgeStart,
@@ -384,8 +337,6 @@ impl Help {
     pub fn text(self) -> &'static str {
         match self {
             Self::Main => MAIN_HELP,
-            Self::Login => LOGIN_HELP,
-            Self::Logout => LOGOUT_HELP,
             Self::Install => INSTALL_HELP,
             Self::Bridge => BRIDGE_HELP,
             Self::BridgeStart => START_HELP,
@@ -459,8 +410,6 @@ impl std::fmt::Display for Help {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Main => "",
-            Self::Login => LOGIN,
-            Self::Logout => LOGOUT,
             Self::Install => INSTALL,
             Self::Bridge => BRIDGE,
             Self::BridgeStart => "bridge start",
@@ -476,8 +425,6 @@ impl std::fmt::Display for Help {
     }
 }
 
-const LOGIN: &str = "login";
-const LOGOUT: &str = "logout";
 const INSTALL: &str = "install";
 const BACKGROUND: &str = "background";
 const BRIDGE: &str = "bridge";
@@ -499,8 +446,6 @@ pub fn parse(
     let command = arguments.next().ok_or(CliError::NoCommand)?;
     match command.as_str() {
         "-h" | "--help" => Ok(Invocation::Help(Help::Main)),
-        LOGIN => parse_login(arguments),
-        LOGOUT => no_more_arguments(Help::Logout, Command::Logout, arguments),
         INSTALL => parse_install(arguments),
         BACKGROUND => parse_background(arguments),
         BRIDGE => parse_bridge(arguments),
@@ -586,29 +531,6 @@ fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
         "status" => no_more_arguments(Help::BridgeStatus, Command::BridgeStatus, arguments),
         _ => Err(CliError::UnknownBridgeAction(action)),
     }
-}
-
-fn parse_login(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
-    let mut args = LoginArgs::default();
-    while let Some(argument) = arguments.next() {
-        match argument.as_str() {
-            "--url" => {
-                args.url = Some(arguments.next().ok_or(CliError::MissingValueOf {
-                    command: Help::Login,
-                    option: "--url",
-                })?);
-            }
-            "--no-open" => args.no_open = true,
-            "-h" | "--help" => return Ok(Invocation::Help(Help::Login)),
-            _ => {
-                return Err(CliError::UnknownArgument {
-                    command: Help::Login,
-                    argument,
-                });
-            }
-        }
-    }
-    Ok(Invocation::Run(Command::Login(args)))
 }
 
 fn parse_install(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -1044,53 +966,6 @@ mod tests {
         );
         // The user does not run it: the main help does not name it.
         assert!(!MAIN_HELP.contains("\n  background"));
-    }
-
-    #[test]
-    fn login_takes_the_address_and_logout_takes_nothing() {
-        assert_eq!(
-            parse_strs(&[
-                "login",
-                "--url",
-                "https://archestra.example.com",
-                "--no-open"
-            ]),
-            Ok(Invocation::Run(Command::Login(LoginArgs {
-                url: Some("https://archestra.example.com".to_owned()),
-                no_open: true,
-            })))
-        );
-        // A later login: the address is the one of the login before.
-        assert_eq!(
-            parse_strs(&["login"]),
-            Ok(Invocation::Run(Command::Login(LoginArgs::default())))
-        );
-        assert_eq!(
-            parse_strs(&["login", "--url"]),
-            Err(CliError::MissingValueOf {
-                command: Help::Login,
-                option: "--url",
-            })
-        );
-        assert_eq!(
-            parse_strs(&["logout"]),
-            Ok(Invocation::Run(Command::Logout))
-        );
-        // An argument that logout does not know is an error, not a logout.
-        let error = parse_strs(&["logout", "--all"]).expect_err("not a logout");
-        assert_eq!(
-            error.to_string(),
-            "unknown argument of `archestra logout`: --all"
-        );
-        assert_eq!(error.help(), Help::Logout);
-        for (command, help) in [("login", Help::Login), ("logout", Help::Logout)] {
-            assert_eq!(parse_strs(&[command, "--help"]), Ok(Invocation::Help(help)));
-            assert!(MAIN_HELP.contains(&format!("\n  {command} ")));
-            assert!(
-                help.text()
-                    .starts_with(&format!("Usage: archestra {command}"))
-            );
-        }
     }
 
     #[test]

@@ -73,7 +73,7 @@ pub fn logout(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
     let Some(origin) = deployment_of(args, &home, host) else {
         return Exit::Usage;
     };
-    let shown = host_of(&origin);
+    let shown = contexts::host_of(&origin);
     if grant::signed_in(&home, &origin).is_none() {
         host.terminal
             .say(&format!("archestra is not signed in to {shown}."));
@@ -137,7 +137,7 @@ pub fn status(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
     let Some(origin) = deployment_of(args, &home, host) else {
         return Exit::Usage;
     };
-    let shown = host_of(&origin);
+    let shown = contexts::host_of(&origin);
     match grant::signed_in(&home, &origin) {
         None => host.terminal.say(&format!(
             "archestra is not signed in to {shown}. Run `archestra login` to sign in and connect your apps."
@@ -160,7 +160,7 @@ pub fn status(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
                 )),
             }
             host.terminal.say(&format!(
-                "The sign-in is kept in the {}.",
+                "The sign-in is kept in {}.",
                 held.store.label()
             ));
         }
@@ -309,13 +309,6 @@ fn apps_of_grant(home: &Path, origin: &str) -> Vec<String> {
         })
         .map(|receipt| receipt.client_id)
         .collect()
-}
-
-fn host_of(origin: &str) -> String {
-    reqwest::Url::parse(origin)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .unwrap_or_else(|| origin.to_owned())
 }
 
 fn runtime() -> tokio::runtime::Runtime {

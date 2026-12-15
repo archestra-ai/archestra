@@ -25,10 +25,11 @@ pub enum Store {
 
 impl Store {
     /// The name a person reads.
-    pub fn label(self) -> &'static str {
+    /// Where the sign-in is kept, as a sentence names it.
+    pub fn label(self) -> String {
         match self {
-            Self::System => SYSTEM_LABEL,
-            Self::File => "a file only you can read",
+            Self::System => format!("the {SYSTEM_LABEL}"),
+            Self::File => "a file only you can read".to_owned(),
         }
     }
 }

@@ -217,23 +217,20 @@ it.each([
     query: "",
     shown: [],
     hidden: ["Source", "Filter by consult outcome", "Yell status"],
-    agent: false,
   },
   {
     query: "type=consult",
     shown: ["Source", "Filter by consult outcome"],
     hidden: ["Yell status"],
-    agent: false,
   },
   {
     query: "type=yell",
     shown: ["Yell status"],
     hidden: ["Source", "Filter by consult outcome"],
-    agent: true,
   },
 ])(
   "shows only the filters of the listed kind ($query)",
-  async ({ query, shown, hidden, agent }) => {
+  async ({ query, shown, hidden }) => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams(query) as unknown as ReturnType<
         typeof useSearchParams
@@ -253,7 +250,8 @@ it.each([
       expect(screen.getByRole("combobox", { name })).toBeInTheDocument();
     for (const name of hidden)
       expect(screen.queryByRole("combobox", { name })).toBeNull();
-    expect(screen.queryByText("All Agents") !== null).toBe(agent);
+    // Consults and yells both name an agent, so its filter is always there.
+    expect(screen.getByText("All Agents")).toBeInTheDocument();
   },
 );
 
@@ -282,8 +280,9 @@ it("drops the filters a new type hides", async () => {
   const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
   expect(destination.searchParams.has("type")).toBe(false);
   expect(destination.searchParams.has("yellStatus")).toBe(false);
-  expect(destination.searchParams.has("agentId")).toBe(false);
   expect(destination.searchParams.has("userId")).toBe(false);
+  // The agent filter applies to every kind, so it stays.
+  expect(destination.searchParams.get("agentId")).toBe(CONSULT.id);
 });
 
 it.each(["externalName=github", "type=yell&externalName=github"])(
@@ -508,7 +507,7 @@ it.each(["not-a-uuid", "11111111-1111-4111-0111-111111111111"])(
   },
 );
 
-it("clears yell filters and the cursor when choosing a consult outcome", async () => {
+it("clears yell-only filters and the cursor when choosing a consult outcome, and keeps the agent", async () => {
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(
       `type=consult&agentId=${CONSULT.id}&userId=u1&yellStatus=unresolved&cursor=older`,
@@ -532,7 +531,7 @@ it("clears yell filters and the cursor when choosing a consult outcome", async (
 
   const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
   expect(destination.searchParams.get("outcome")).toBe("answered");
-  expect(destination.searchParams.has("agentId")).toBe(false);
+  expect(destination.searchParams.get("agentId")).toBe(CONSULT.id);
   expect(destination.searchParams.has("userId")).toBe(false);
   expect(destination.searchParams.has("yellStatus")).toBe(false);
   expect(destination.searchParams.has("cursor")).toBe(false);

@@ -56,10 +56,7 @@ export async function listGuardrailEvents(params: {
 }> {
   const { organizationId, userId, query, limit, cursor } = params;
   const wantConsults =
-    query.type !== "yell" &&
-    query.yellStatus === "all" &&
-    !query.agentId &&
-    !query.userId;
+    query.type !== "yell" && query.yellStatus === "all" && !query.userId;
   const wantYells =
     query.type !== "consult" && !query.outcome && !query.externalName;
 
@@ -74,6 +71,7 @@ export async function listGuardrailEvents(params: {
             to: query.to,
             outcome: query.outcome,
             externalName: query.externalName,
+            agentId: query.agentId,
           },
           limit,
           cursor,

@@ -504177,7 +504177,7 @@
             "in": "query",
             "name": "agentId",
             "required": false,
-            "description": "Only yells raised by this agent; leaves consults out"
+            "description": "Only consults whose request came through this agent, and yells it raised"
           },
           {
             "schema": {

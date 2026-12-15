@@ -72,7 +72,9 @@ const EventsQuerySchema = z
     agentId: z
       .uuid()
       .optional()
-      .describe("Only yells raised by this agent; leaves consults out"),
+      .describe(
+        "Only consults whose request came through this agent, and yells it raised",
+      ),
     userId: z
       .string()
       .min(1)

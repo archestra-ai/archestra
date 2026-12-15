@@ -129466,7 +129466,7 @@ export type GetOpenappaGuardrailEventsData = {
     path?: never;
     query?: {
         /**
-         * Only yells raised by this agent; leaves consults out
+         * Only consults whose request came through this agent, and yells it raised
          */
         agentId?: string;
         /**

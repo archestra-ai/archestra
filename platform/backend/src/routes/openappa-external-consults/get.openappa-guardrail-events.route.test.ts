@@ -57,7 +57,7 @@ describe("GET /api/openappa/guardrail-events", () => {
       })
     ).json();
 
-  test("agent and user filters narrow yells without bypassing caller scope, and old rows have no agent", async ({
+  test("the agent filter narrows yells and consults, the user filter narrows yells, neither bypasses caller scope, and old rows have no agent", async ({
     makeUser,
     makeMember,
     makeAgent,
@@ -84,8 +84,21 @@ describe("GET /api/openappa/guardrail-events", () => {
       secondsAgo: 3,
     });
     await seedConsult({ organizationId, secondsAgo: 4 });
+    const consult = await seedConsult({
+      organizationId,
+      secondsAgo: 5,
+      agentId: agent.id,
+    });
     const byAgent = await list(`?agentId=${agent.id}`);
-    expect(ids(byAgent)).toEqual([`yell:${first}`, `yell:${second}`]);
+    // The agent narrows both kinds: its yells and the consults it made.
+    expect(ids(byAgent)).toEqual([
+      `yell:${first}`,
+      `yell:${second}`,
+      `consult:${consult}`,
+    ]);
+    expect(ids(await list(`?type=consult&agentId=${agent.id}`))).toEqual([
+      `consult:${consult}`,
+    ]);
     expect(byAgent.data[0].yell).toMatchObject({
       agentId: agent.id,
       agent: { id: agent.id, name: agent.name, agentType: agent.agentType },

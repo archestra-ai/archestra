@@ -145,8 +145,7 @@ export function recoveredShortNameNotice(
   return (
     `Note: "${requestedName}" is not an exact tool name; it was interpreted as ` +
     `"${fullName}". Call ${runToolName} with the exact full name "${fullName}" ` +
-    "(the server__tool form) next time — short names are accepted only as a " +
-    "fallback and may stop resolving if another tool matches the same short name."
+    "(the server__tool form) next time."
   );
 }
 

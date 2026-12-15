@@ -6,11 +6,13 @@ import {
 } from "@archestra/shared";
 import { z } from "zod";
 import logger from "@/logging";
+import OpenAppaSpawnCorrelationModel from "@/models/openappa-spawn-correlation";
 import {
   CurrentTrajectorySchema,
   parseCurrentTrajectory,
 } from "@/openappa/current-trajectory";
 import {
+  BACKGROUND_CHILD_REVIEW_MESSAGE,
   getHitlAskUserArguments,
   getHitlInspectableAskUserArguments,
   getHitlInspectionResult,
@@ -71,6 +73,21 @@ const AskUserOptionSchema = z
   })
   .strict();
 
+// A plain string is the label alone; models often write options that way.
+const AskUserOptionsSchema = z
+  .array(
+    z.union([
+      AskUserOptionSchema,
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .transform((label) => ({ label })),
+    ]),
+  )
+  .min(2)
+  .max(12);
+
 const AskUserOutputSchema = z.object({
   action: z
     .enum(["accept", "decline", "cancel"])
@@ -105,11 +122,9 @@ const AskUserSchema = z.object({
     .describe(
       "A very short label shown as the question's tab, e.g. 'Visibility'.",
     ),
-  options: z
-    .array(AskUserOptionSchema)
-    .min(2)
-    .max(12)
-    .describe("The options the user can pick. Labels must be unique."),
+  options: AskUserOptionsSchema.optional().describe(
+    "The options the user can pick, each a label string or an object with a label and description. Labels must be unique. Required for an ordinary question. With remedy_offer_ids, the platform shows its own fixed choices and ignores these.",
+  ),
   allowMultiple: z
     .boolean()
     .optional()
@@ -125,6 +140,10 @@ const AskUserSchema = z.object({
     ),
 });
 
+const OrdinaryAskUserSchema = AskUserSchema.extend({
+  options: AskUserOptionsSchema,
+});
+
 const AskUserExecutionSchema = AskUserSchema.extend({
   // SPDX-SnippetBegin
   // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -134,13 +153,11 @@ const AskUserExecutionSchema = AskUserSchema.extend({
   // scoped, server-held review before allowing that exception.
   question: z.string().min(1),
   // SPDX-SnippetEnd
-  // Earlier proxy versions attached option previews to staged review calls.
-  // Bound reviews use server-held arguments; ordinary questions still use
-  // the public option schema.
-  options: z
-    .array(AskUserOptionSchema.extend({ preview: z.string().optional() }))
-    .min(2)
-    .max(12),
+  // A live review shows server-held options and ignores these, including the
+  // previews earlier proxy versions attached. An ordinary question checks
+  // them against the public schema in the handler.
+  // An array, so a JSON-encoded one is still repaired before the handler.
+  options: z.array(z.unknown()).optional(),
   trajectory: CurrentTrajectorySchema.optional(),
 });
 
@@ -209,12 +226,26 @@ const registry = defineArchestraTools([
             presentation: "form",
           })
         : undefined;
+      // The live review text is gone once the review is closed. The offer id
+      // still identifies that closure, so do not open another form,
+      // and do not ask the model for the options it may omit.
+      if (session && liveOffers.length === 1) {
+        const closed = await peekHitlDecision({
+          session,
+          offerId: liveOffers[0],
+        });
+        if (closed?.ruling === "none" || closed?.ruling === "deny") {
+          return errorResult(
+            "This review is already closed. Keep the call blocked. Do not ask again.",
+          );
+        }
+      }
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
       // An offer ID or trajectory alone must not relax ordinary validation.
       // Only a live review supplies the canonical text shown to the user.
-      if (!hitlArgs) AskUserSchema.parse(args);
+      const promptArgs = hitlArgs ?? OrdinaryAskUserSchema.parse(args);
       // SPDX-SnippetEnd
       // A client whose form shows one paragraph gets the short review with
       // Inspect, Allow and Deny. A review that is already ruled on has no
@@ -229,7 +260,7 @@ const registry = defineArchestraTools([
           : undefined;
       // A staged HITL review owns its copy and fixed choices. The model can
       // route the offer to ask_user, but it cannot soften or replace the review.
-      const effectiveArgs = inspectable?.card ?? hitlArgs ?? args;
+      const effectiveArgs = inspectable?.card ?? promptArgs;
       const labels = effectiveArgs.options.map((option) => option.label);
       if (new Set(labels).size !== labels.length) {
         return errorResult("Give each option a different label.");
@@ -244,20 +275,13 @@ const registry = defineArchestraTools([
         (hitlArgs || (args.remedy_offer_ids?.length ?? 0) > 0
           ? undefined
           : context.questionElicitation);
-      // The live review text is gone once the review is closed. The offer id
-      // still identifies that closure, so do not open another form.
-      if (session && liveOffers.length === 1) {
-        const closed = await peekHitlDecision({
-          session,
-          offerId: liveOffers[0],
-        });
-        if (closed?.ruling === "none" || closed?.ruling === "deny") {
-          return errorResult(
-            "This review is already closed. Keep the call blocked. Do not ask again.",
-          );
-        }
-      }
-      if (!elicitation) {
+      // A form shown to a background subagent waits for nobody until its
+      // transport drops or the question expires, so its review closes now.
+      const background =
+        hitlArgs !== undefined &&
+        session !== undefined &&
+        (await OpenAppaSpawnCorrelationModel.isBackgroundChild(session));
+      if (!elicitation || background) {
         if (hitlArgs && session) {
           const stored = await sealOrReturnStoredRuling({
             session,
@@ -267,7 +291,11 @@ const registry = defineArchestraTools([
           if (stored) return stored;
         }
         return errorResult(
-          hitlArgs ? HITL_NO_VIEWER_MESSAGE : NO_VIEWER_MESSAGE,
+          background
+            ? BACKGROUND_CHILD_REVIEW_MESSAGE
+            : hitlArgs
+              ? HITL_NO_VIEWER_MESSAGE
+              : NO_VIEWER_MESSAGE,
         );
       }
 

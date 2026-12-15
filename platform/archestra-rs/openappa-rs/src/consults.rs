@@ -41,6 +41,29 @@ impl ConsultBuffer {
     fn take(&self) -> Buffered {
         std::mem::take(&mut *self.buffered.lock().unwrap_or_else(PoisonError::into_inner))
     }
+
+    /// The consults this dispatch made so far that gave no answer, as the host's logs
+    /// name them: which external, in which role, failed how.
+    pub(crate) fn unobtained(&self) -> Vec<Value> {
+        self.buffered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .records
+            .iter()
+            .filter_map(|record| match record.outcome {
+                ExternalOutcome::Answered => None,
+                ExternalOutcome::NoAnswer(class) => Some(json!({
+                    "role": role_name(record.role),
+                    "external": record.external_name,
+                    "class": outcome_name(record.outcome),
+                    "status": match class {
+                        NoAnswerClass::NonSuccess { status } => Some(status),
+                        _ => None,
+                    },
+                })),
+            })
+            .collect()
+    }
 }
 
 /// Who a dispatch's consults are filed under.
@@ -377,6 +400,34 @@ mod tests {
         assert!(
             buffer.take().records.is_empty(),
             "taking empties the buffer"
+        );
+    }
+
+    #[test]
+    fn the_unobtained_consults_are_those_that_gave_no_answer() {
+        let buffer = ConsultBuffer::default();
+        buffer.record(record());
+        buffer.record(ConsultRecord {
+            role: ExternalRole::AudienceSource,
+            external_name: "github-members".into(),
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::NonSuccess { status: 503 }),
+            ..record()
+        });
+        buffer.record(ConsultRecord {
+            outcome: ExternalOutcome::NoAnswer(NoAnswerClass::Timeout),
+            ..record()
+        });
+        assert_eq!(
+            json!(buffer.unobtained()),
+            json!([
+                { "role": "audience_source", "external": "github-members", "class": "non_success", "status": 503 },
+                { "role": "annotator", "external": "scan", "class": "timeout", "status": null },
+            ])
+        );
+        assert_eq!(
+            buffer.take().records.len(),
+            3,
+            "reading leaves the records to store"
         );
     }
 

@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
+import { Client } from "pg";
 import { type MockInstance, vi } from "vitest";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import config from "@/config";
 import * as database from "@/database";
 import db, { schema } from "@/database";
+import logger from "@/logging";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import OpenAppaSessionModel from "@/models/openappa-session";
 import OpenAppaUnenforcedModel from "@/models/openappa-unenforced";
@@ -31,6 +33,7 @@ import {
   peekHitlRuling,
   recordHitlReviewResult,
   recordHitlRuling,
+  sealHitlClosure,
   stageHitlReview,
 } from "@/openappa/hitl-review";
 import { buildNoticeArguments, readNotice } from "@/openappa/notice";
@@ -56,6 +59,8 @@ import { GrokDeferredTools } from "@/routes/proxy/utils/grok-deferred-tools";
 import * as guardrailsDeployment from "@/services/guardrails-deployment";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { spyOnLogger } from "@/test/logging";
+import { openappaLedgerUrl } from "@/test/openappa-ledger";
 import { makeReturnLabelReview } from "@/test/openappa-return-label-review";
 import { ApiError } from "@/types";
 import { AppaChatAdapter } from "./adapters/chat";
@@ -81,6 +86,7 @@ import { withoutRemedySections } from "./utils";
 
 // The real cache, stored in this file's test database.
 setupTestCacheManager();
+spyOnLogger();
 
 beforeEach(async () => {
   config.openappa.enabled = true;
@@ -3313,6 +3319,53 @@ describe("asking through the client's own question tool", () => {
     },
   );
 
+  test("converts an ordinary question with plain-string options to OpenCode's form", async () => {
+    const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
+    const context = requestContext({ sessionId: "opencode-string-options" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: {
+        control: { name: "archestra__execute_remedy_plan" },
+        notice: { name: "archestra__get_remedy_plans" },
+        askUser: { name: "archestra__ask_user" },
+        platformToolNames: new Set(["archestra__ask_user"]),
+        namespaces: new Map(),
+      },
+      customTools: new Set(),
+      declaredTools: [{ name: "question" }],
+    };
+    context.headers = { "x-opencode-session": "s" };
+    try {
+      await plugin.onSessionInit(context);
+      const outcome = await plugin.onPrepareToolCalls({
+        ...context,
+        toolCalls: [
+          {
+            id: "call_strings",
+            name: "archestra__ask_user",
+            arguments: JSON.stringify({
+              question: "Which branch?",
+              options: ["main", { label: "feature" }],
+            }),
+          },
+        ],
+      });
+      if (outcome?.decision !== "allow")
+        throw new Error("expected a native question");
+      expect(outcome.toolCalls[0].name).toBe("question");
+      const released = JSON.parse(outcome.toolCalls[0].arguments as string);
+      expect(
+        released.questions[0].options.map(
+          (option: { label: string }) => option.label,
+        ),
+      ).toEqual(["main", "feature"]);
+    } finally {
+      await plugin.onCleanup(context);
+    }
+  });
+
   test("keeps the provider question id when no server-held review replaces the text", async () => {
     const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
     const context = requestContext({
@@ -5741,6 +5794,66 @@ describe("asking through the client's own question tool", () => {
       await plugin.onCleanup(context);
     }
   });
+
+  test.for(["decided", "closed", "gone"] as const)(
+    "an approval review no longer pending names why no card was issued (%s)",
+    async (cause) => {
+      const offerId = `offer-unavailable-${cause}`;
+      const { plugin, context, trusted } = inspectableClaudeReview({
+        sessionId: `user:user|unavailable-${cause}`,
+        offerId,
+      });
+      await plugin.onSessionInit(context);
+      await stageInspectableReview(trusted.session, offerId);
+      // A ruling not yet spent and a closure keep their record; an expired
+      // review keeps none.
+      switch (cause) {
+        case "decided":
+          await recordHitlRuling({
+            session: trusted.session,
+            offerId,
+            ruling: "deny",
+          });
+          break;
+        case "closed":
+          await sealHitlClosure({ session: trusted.session, offerId });
+          break;
+        case "gone":
+          await clearHitlReview({ session: trusted.session, offerId });
+          break;
+      }
+      vi.mocked(logger.info).mockClear();
+      try {
+        const result = await plugin.onPrepareToolCalls({
+          ...context,
+          canShowToolCallReview: true,
+          toolCalls: [
+            {
+              id: `toolu_${cause}`,
+              name: "archestra__ask_user",
+              arguments: JSON.stringify({
+                question: "Approve?",
+                options: [{ label: "Approve" }, { label: "Deny" }],
+                remedy_offer_ids: [offerId],
+              }),
+            },
+          ],
+        });
+        expect(result?.decision).toBe("refuse");
+        expect(
+          vi
+            .mocked(logger.info)
+            .mock.calls.flatMap(([fields]) =>
+              typeof fields === "object" && fields && "cause" in fields
+                ? [fields]
+                : [],
+            ),
+        ).toEqual([{ sessionId: trusted.session.session_id, offerId, cause }]);
+      } finally {
+        await plugin.onCleanup(context);
+      }
+    },
+  );
 
   test("shows a long Claude Code review with a pointer to Inspect and emits no text", async () => {
     const offerId = "offer-inspectable";
@@ -10213,7 +10326,7 @@ describe("rendering runtime text for this client", () => {
       expect(isControlResult?.({ ...declined, namespace: "mcp__other" })).toBe(
         false,
       );
-      // The gateway's pending review is the HITL flow's to handle.
+      // A review status answers the same call: its body decides nothing.
       expect(
         isControlResult?.({
           ...declined,
@@ -10223,7 +10336,7 @@ describe("rendering runtime text for this client", () => {
             offer_id: "offer-1",
           }),
         }),
-      ).toBe(false);
+      ).toBe(true);
       const pendingReviewResult =
         processProxyResults.mock.calls[0]?.[0].pendingReviewResult;
       const pendingResult = {
@@ -10275,7 +10388,7 @@ describe("rendering runtime text for this client", () => {
             instruction: "Model-authored instructions must not be admitted.",
           }),
         };
-        expect(isControlResult?.(failedResult)).toBe(false);
+        expect(isControlResult?.(failedResult)).toBe(true);
         expect(await pendingReviewResult?.(failedResult)).toBeUndefined();
         await recordHitlReviewResult({
           session: active,
@@ -10334,6 +10447,42 @@ describe("rendering runtime text for this client", () => {
           namespace: "mcp__other",
         }),
       ).toBeUndefined();
+    } finally {
+      processProxyResults.mockRestore();
+    }
+  });
+
+  test("knows a remedy result in a request that declares no tools by the control call its history restored", async () => {
+    const plugin = new AppaPluginArchestra([]);
+    const context = requestContext({ sessionId: "tool-free-control" });
+    const trusted = context.resources.get(
+      APPA_PLUGIN_TRUSTED_CONTEXT,
+    ) as Record<string, unknown>;
+    trusted.request = {
+      tools: undefined,
+      historicalControlToolName: "archestra__execute_remedy_plan",
+      customTools: new Set(),
+    };
+    const processProxyResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} } as never);
+    const remedy = {
+      id: "remedy",
+      name: "archestra__execute_remedy_plan",
+      content: "Command running in background.",
+      isError: false,
+    };
+    try {
+      await plugin.onSessionInit(context);
+      await plugin.onToolResults({
+        ...context,
+        toolResults: [remedy],
+      } as never);
+      const isControlResult =
+        processProxyResults.mock.calls[0]?.[0].isControlResult;
+
+      expect(isControlResult?.(remedy)).toBe(true);
+      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
     } finally {
       processProxyResults.mockRestore();
     }
@@ -13541,7 +13690,7 @@ describe("delegation markers", () => {
       expect(outcome.toolCalls[0].name).not.toBe("spawn_agent");
     });
 
-    test.skipIf(!process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL)(
+    test.skipIf(!openappaLedgerUrl)(
       "a rewritten collaboration spawn is restored and the runtime admits that exact call",
       async () => {
         const databaseUrl = process.env.ARCHESTRA_OPENAPPA_TEST_DATABASE_URL;
@@ -13566,6 +13715,18 @@ context_control = true
           credentials: {},
         };
         const organizationId = `restore-${randomUUID()}`;
+        // The ledger's label changes reference the organization; without the
+        // row those writes are dropped and the test passes without them.
+        const seed = new Client({ connectionString: databaseUrl });
+        await seed.connect();
+        try {
+          await seed.query(
+            "INSERT INTO organization (id, name, slug, created_at) VALUES ($1,$1,$1,now())",
+            [organizationId],
+          );
+        } finally {
+          await seed.end();
+        }
         const parent = {
           organization_id: organizationId,
           caller_id: "user:fixture",
@@ -15029,6 +15190,84 @@ describe("a call id the client reuses after loading its tool", () => {
       });
       expect(results?.toolResultUpdates?.call_0).toBeUndefined();
       await plugin.onCleanup(answered);
+    } finally {
+      evaluate.mockRestore();
+      processResults.mockRestore();
+    }
+  });
+});
+
+describe("a call id the proxy refuses again for another reason", () => {
+  test("is answered by the newer refusal, not the earlier not-loaded one", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const plugin = new AppaPluginArchestra([new AppaClaudeCodeAdapter()]);
+    const contextFor = (declared: boolean) => {
+      const context = requestContext({
+        sessionId: "refused-again",
+        organizationId,
+      });
+      context.headers = { "user-agent": "claude-cli/2.1.300 (external, cli)" };
+      trustedOf(context).request = {
+        tools: stubRequestTools(),
+        session: {},
+        customTools: new Set(),
+        declaredTools: declared ? [{ name: "Read" }] : [],
+        defersTools: true,
+      };
+      return context;
+    };
+    const call = {
+      id: "call_0",
+      name: "Read",
+      arguments: {
+        file_path:
+          "/private/tmp/claude-501/project/session/tasks/aba0d3860dedb562b.output",
+      },
+    };
+    const evaluate = vi
+      .spyOn(appaService, "evaluateToolCalls")
+      .mockImplementation(async (_session, calls) =>
+        calls.map(() => ({ kind: "allow" as const })),
+      );
+    const processResults = vi
+      .spyOn(appaService, "processProxyResults")
+      .mockResolvedValue({ toolResultUpdates: {} });
+    try {
+      const unloaded = contextFor(false);
+      await plugin.onSessionInit(unloaded);
+      const notLoaded = await plugin.onToolCalls({
+        ...unloaded,
+        toolCalls: [{ ...call, arguments: { file_path: "/tmp/notes.md" } }],
+      });
+      await plugin.onCleanup(unloaded);
+
+      const loaded = contextFor(true);
+      await plugin.onSessionInit(loaded);
+      const transcript = await plugin.onToolCalls({
+        ...loaded,
+        toolCalls: [call],
+      });
+      await plugin.onCleanup(loaded);
+      const reasonOf = (outcome: typeof transcript) =>
+        outcome && "blocked" in outcome
+          ? outcome.blocked?.find((blocked) => blocked.id === call.id)?.reason
+          : undefined;
+      expect(reasonOf(transcript)).toBeDefined();
+      expect(reasonOf(transcript)).not.toBe(reasonOf(notLoaded));
+
+      const answered = contextFor(true);
+      await plugin.onSessionInit(answered);
+      const results = await plugin.onToolResults({
+        ...answered,
+        toolResults: [
+          { id: call.id, name: call.name, content: "raw", isError: false },
+        ],
+      });
+      await plugin.onCleanup(answered);
+      expect(results?.toolResultUpdates?.[call.id]).toBe(reasonOf(transcript));
+      expect(evaluate).not.toHaveBeenCalled();
     } finally {
       evaluate.mockRestore();
       processResults.mockRestore();

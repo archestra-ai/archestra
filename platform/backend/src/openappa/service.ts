@@ -92,11 +92,12 @@ import type {
   OpenAppaReviewPresenter,
   OpenAppaSession,
 } from "@/types/openappa-session";
+import { policyCallId } from "./call-id";
 import { argumentSpellingConflict } from "./command-normalization";
 import { policyArguments, previewAppToolTarget } from "./policy-arguments";
 import {
   archestraAnnotatorMissingFactNotice,
-  type MissingFactSchema,
+  MissingFactSchema,
   NoRefusalOutcomeFields,
   type RefusalAction,
   type RefusalOutcome,
@@ -695,7 +696,13 @@ async function dispatchWithPrincipal(params: {
   principal: { principal?: string };
 }) {
   const { session, event, policy, principal } = params;
-  return traceOpenappaDispatch(
+  const missingFactContext = {
+    organizationId: session.organization_id,
+    sessionId: session.session_id,
+    hook: event.event,
+    toolCallId: event.tool_call_id ?? event.operation_id,
+  };
+  const decision = await traceOpenappaDispatch(
     getActiveSessionId() ?? clientSessionId(session.session_id),
     event.event,
     () =>
@@ -707,23 +714,31 @@ async function dispatchWithPrincipal(params: {
               session.organization_id,
               session.session_id,
               (encryption) =>
-                module.dispatchHook(
-                  JSON.stringify({
-                    ...session,
-                    presenter: session.presenter ?? "unknown",
-                    ...event,
-                    ...principal,
-                    // Last, so nothing spread above can override the host's reading.
-                    withhold_consult_content: withholdConsultContent(),
-                  }),
-                  policy,
-                  encryption,
+                notingMissingFact(
+                  module.dispatchHook(
+                    JSON.stringify({
+                      ...session,
+                      presenter: session.presenter ?? "unknown",
+                      ...event,
+                      ...principal,
+                      // Last, so nothing spread above can override the host's reading.
+                      withhold_consult_content: withholdConsultContent(),
+                    }),
+                    policy,
+                    encryption,
+                  ),
+                  missingFactContext,
                 ),
             ),
           policy,
         ),
       ),
   );
+  logMissingFact(
+    "missing_fact" in decision ? decision.missing_fact : undefined,
+    missingFactContext,
+  );
+  return decision;
 }
 
 /**
@@ -1130,7 +1145,14 @@ async function approveToolResult(params: {
     policy: params.policy,
     principal: params.principal,
   });
-  const content = extractApprovedOutput(decision, params.output);
+  return processedResult(decision, params.output);
+}
+
+function processedResult(
+  decision: NativeDecision,
+  output: string,
+): ProcessedToolResult {
+  const content = extractApprovedOutput(decision, output);
   const outputSource =
     ("output_source" in decision ? decision.output_source : undefined) ??
     ("reason" in decision && decision.reason ? "runtime" : "tool");
@@ -1200,18 +1222,92 @@ const INTEGRITY: RefusalOutcome = { kind: "integrity" };
 export const UNRELEASED_CALL_CODE = "unreleased_call";
 
 /**
- * A remedy result the runtime did not release: the client declined the remedy
- * (a permission prompt the user rejected, a classifier block), or the gateway
- * refused it before the remedy ran. Nothing proves the remedy ran, so the body
- * is neither passed on nor read: every such result gets this one notice, which
- * neither asks for approval nor invites a retry of what the user declined.
+ * The answer to this session's own remedy call. The gateway's dispatch of the
+ * remedy is the one writer of its records, and may still run or finish after
+ * this result arrives, so the result's body is never read: the remedy's
+ * operation receipt is, and nothing is claimed. A placeholder, a client's
+ * decline and a background run's early result all read the same record.
  */
-const UNEXECUTED_CONTROL_RESULT: ProcessedToolResult = {
+async function controlResult(params: {
+  session: OpenAppaSession;
+  result: CommonToolResult;
+  pendingReviewResult?: (
+    result: CommonToolResult,
+  ) => Promise<string | undefined>;
+}): Promise<ProcessedToolResult> {
+  const recorded = await readRemedyOutcome(
+    params.session,
+    policyCallId(params.result.id),
+  );
+  switch (recorded.state) {
+    case "complete":
+      return processedResult(recorded.decision, "");
+    case "pending":
+      return REMEDY_OUTCOME_PENDING;
+    case "absent": {
+      // The gateway staged a review instead of running the remedy.
+      const review = await params.pendingReviewResult?.(params.result);
+      return review
+        ? { content: review, outputSource: "runtime" }
+        : REMEDY_OUTCOME_UNCONFIRMED;
+    }
+  }
+}
+
+const REMEDY_OUTCOME_PENDING: ProcessedToolResult = {
   content:
-    "[appa] The remedy did not run, so the plan is not applied. If the user has not decided on it, you may ask them; if they declined, do not retry it.",
+    "[appa] This remedy's outcome is pending; its result arrives separately.",
   outputSource: "runtime",
-  code: UNRELEASED_CALL_CODE,
+  code: "remedy_outcome_pending",
 };
+
+/**
+ * No dispatch of this remedy is on record: it may not have reached the
+ * gateway yet, or the client never sent it. Neither is a reason to run it
+ * again under another id.
+ */
+const REMEDY_OUTCOME_UNCONFIRMED: ProcessedToolResult = {
+  content: "[appa] There is no confirmed outcome for this remedy.",
+  outputSource: "runtime",
+  code: "remedy_outcome_unconfirmed",
+};
+
+const RecordedRemedySchema = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("absent") }),
+  z.object({ state: z.literal("pending") }),
+  z.object({
+    state: z.literal("complete"),
+    decision: z
+      .string()
+      .transform((raw) => NativeDecisionSchema.parse(JSON.parse(raw))),
+  }),
+]);
+
+async function readRemedyOutcome(
+  session: OpenAppaSession,
+  toolCallId: string,
+): Promise<z.infer<typeof RecordedRemedySchema>> {
+  try {
+    const module = await binding();
+    return RecordedRemedySchema.parse(
+      await withNativeStorageRetry(() =>
+        withOpenappaContentEncryption(
+          session.organization_id,
+          session.session_id,
+          (encryption) =>
+            module.readRemedyOutcome(
+              session.organization_id,
+              session.session_id,
+              toolCallId,
+              encryption,
+            ),
+        ),
+      ),
+    );
+  } catch (error) {
+    throw openappaFailure(error);
+  }
+}
 
 function statedOutcomeOf(
   decision: NativeDecision,
@@ -1239,6 +1335,54 @@ function refusalOutcomeOf(
   const stated = statedOutcomeOf(decision);
   return "outcome" in stated ? stated.outcome : undefined;
 }
+
+/**
+ * Logs a missing fact the runtime decided in this dispatch: the binding names
+ * one only when it drove the runtime to it, never when a receipt replays it.
+ * The ruling names no source by design, so this line is where an operator
+ * learns which external gave no answer and how. An empty `unobtained` means no
+ * consult of this dispatch failed, such as a source no external is registered
+ * for.
+ */
+type MissingFactContext = {
+  organizationId: string;
+  sessionId: string;
+  hook: unknown;
+  toolCallId?: unknown;
+};
+
+function logMissingFact(
+  missingFact: z.infer<typeof MissingFactSchema> | undefined,
+  context: MissingFactContext,
+): void {
+  if (!missingFact) return;
+  logger.warn(
+    { ...context, ...missingFact },
+    "OpenAPPA refused unjudged: a fact its check needs was not obtained",
+  );
+}
+
+/** What a native dispatch reports, the fresh missing fact logged whether it answers or fails. */
+async function notingMissingFact(
+  dispatch: Promise<string>,
+  context: MissingFactContext,
+): Promise<string> {
+  try {
+    return await dispatch;
+  } catch (error) {
+    // A retry answers from the decision already stored and names nothing.
+    logMissingFact(
+      FailedDispatchSchema.safeParse(error).data?.details.missing_fact,
+      context,
+    );
+    throw error;
+  }
+}
+
+/** The loader's `details` on a binding failure that decided before failing. */
+const FailedDispatchSchema = z.object({
+  details: z.object({ missing_fact: MissingFactSchema }),
+});
 
 function isOutputDecision(
   decision: NativeDecision,
@@ -1268,9 +1412,8 @@ export async function processProxyResults(params: {
   isUserQuestion?: (result: CommonToolResult) => boolean;
   controlToolName?: string;
   /**
-   * Whether a result answers this request's own remedy call, and is not a
-   * pending review. When the runtime has no record of such a result, its
-   * remedy never ran, and the model reads what the client returned.
+   * Whether a result answers this session's own remedy call. Its answer is
+   * the outcome the gateway recorded for that remedy, never the result's body.
    */
   isControlResult?: (result: CommonToolResult) => boolean;
   /**
@@ -1278,7 +1421,10 @@ export async function processProxyResults(params: {
    * crossing the runtime retained, and replaced its content with that return.
    */
   isVerifiedChildReturn?: (result: CommonToolResult) => boolean;
-  /** Canonical status for this session's server-staged, still-pending review. */
+  /**
+   * Canonical status for this session's server-staged, still-pending review,
+   * read for a remedy result the gateway recorded no outcome for.
+   */
   pendingReviewResult?: (
     result: CommonToolResult,
   ) => Promise<string | undefined>;
@@ -1326,6 +1472,14 @@ export async function processProxyResults(params: {
       continue;
     // The runtime released no question call, so it would withhold the answer.
     if (params.isUserQuestion?.(result) === true) continue;
+    if (params.isControlResult?.(result) === true) {
+      updates[result.id] = await controlResult({
+        session: params.session,
+        result,
+        pendingReviewResult: params.pendingReviewResult,
+      });
+      continue;
+    }
     const spawn = params.classifySpawnResult?.(result);
     if (spawn === "pending") continue;
     const error =
@@ -1360,16 +1514,7 @@ export async function processProxyResults(params: {
       };
       continue;
     }
-    const pendingReview =
-      approved.code === UNRELEASED_CALL_CODE
-        ? await params.pendingReviewResult?.(result)
-        : undefined;
-    updates[result.id] = pendingReview
-      ? { content: pendingReview, outputSource: "runtime" }
-      : approved.code === UNRELEASED_CALL_CODE &&
-          params.isControlResult?.(result) === true
-        ? UNEXECUTED_CONTROL_RESULT
-        : approved;
+    updates[result.id] = approved;
   }
   return {
     toolResultUpdates: updates,
@@ -2359,35 +2504,48 @@ export async function executeRemedyByOffer(params: {
   /** Existing session route, not proof that the offer remains spendable. */
   known: boolean;
 }> {
+  const missingFactContext = {
+    organizationId: params.organizationId,
+    sessionId: params.sessionId,
+    hook: "remedy",
+    toolCallId: params.toolCallId,
+  };
   const decision = await withRuntime(params.organizationId, (module, policy) =>
     withOpenappaContentEncryption(
       params.organizationId,
       params.sessionId,
       (encryption) =>
-        module.executeRemedyByOffer(
-          JSON.stringify({
-            organization_id: params.organizationId,
-            presenter: params.presenter,
-            trajectory: currentTrajectory({
-              session_id: params.sessionId,
-              ...(params.parentId ? { parent_id: params.parentId } : {}),
+        notingMissingFact(
+          module.executeRemedyByOffer(
+            JSON.stringify({
+              organization_id: params.organizationId,
+              presenter: params.presenter,
+              trajectory: currentTrajectory({
+                session_id: params.sessionId,
+                ...(params.parentId ? { parent_id: params.parentId } : {}),
+              }),
+              ...(params.callerId ? { caller_id: params.callerId } : {}),
+              execution_mode: params.toolCallId ? "tracked" : "untracked",
+              ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
+              original_arguments: params.originalArguments,
+              arguments: params.args,
+              presentation: nativePresentation(params.controlToolName),
+              ...(params.ruling ? { ruling: params.ruling } : {}),
+              ...(params.precheckRefusal
+                ? { precheck_refusal: params.precheckRefusal }
+                : {}),
+              withhold_consult_content: withholdConsultContent(),
             }),
-            ...(params.callerId ? { caller_id: params.callerId } : {}),
-            execution_mode: params.toolCallId ? "tracked" : "untracked",
-            ...(params.toolCallId ? { tool_call_id: params.toolCallId } : {}),
-            original_arguments: params.originalArguments,
-            arguments: params.args,
-            presentation: nativePresentation(params.controlToolName),
-            ...(params.ruling ? { ruling: params.ruling } : {}),
-            ...(params.precheckRefusal
-              ? { precheck_refusal: params.precheckRefusal }
-              : {}),
-            withhold_consult_content: withholdConsultContent(),
-          }),
-          policy,
-          encryption,
+            policy,
+            encryption,
+          ),
+          missingFactContext,
         ),
     ),
+  );
+  logMissingFact(
+    "missing_fact" in decision ? decision.missing_fact : undefined,
+    missingFactContext,
   );
   if (decision.decision !== "mcp_result" || !decision.offer) {
     throw new ApiError(503, "OpenAPPA returned no offer lookup state");

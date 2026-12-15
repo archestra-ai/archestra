@@ -1198,6 +1198,8 @@ class TeamModel {
         ),
       )
       .where(inArray(schema.teamMembersTable.teamId, subtree))
+      // Digested as a list by the audience source, like the member roster.
+      .orderBy(schema.usersTable.email)
       .limit(params.limit);
     return { kind: "found", emails: rows.map((row) => row.email) };
   }

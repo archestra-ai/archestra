@@ -100,6 +100,9 @@ function normalizeNativeError(error) {
 
   const normalized = new Error(payload.message);
   normalized.code = payload.code;
+  // What the failed call decided before failing, for the host's logs.
+  if (payload.details && typeof payload.details === "object")
+    normalized.details = payload.details;
   normalized.cause = error;
   return normalized;
 }

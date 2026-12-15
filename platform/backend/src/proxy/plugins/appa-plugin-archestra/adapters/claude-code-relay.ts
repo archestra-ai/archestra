@@ -1,6 +1,10 @@
 import { withoutChildReturnMarker } from "@/openappa/child-return";
 import { asRecord } from "@/utils/as-record";
-import type { AppaPeerTrailer, AppaRelayArrival } from "../types";
+import type {
+  AppaPeerTrailer,
+  AppaRelayArrival,
+  AppaRelayUnmatched,
+} from "../types";
 
 const PEER_MESSAGE_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -145,7 +149,11 @@ type Envelope = {
   escape: RegExp;
 };
 
-type Admission = { text: string; withheld: boolean };
+type Admission = {
+  text: string;
+  withheld: boolean;
+  unmatched?: AppaRelayUnmatched;
+};
 
 /** Lookups over one list of records, built once for every message it admits. */
 type RecordLookups = {
@@ -241,6 +249,10 @@ const RELAY_CLOSINGS = [
 
 /** More messages than one delivery holds: the text is read as one arrival. */
 const MAX_MESSAGES_PER_TEXT = 64;
+
+/** What one withheld body's diagnostic may search for its closest record. */
+const MAX_VISITED_CANDIDATES = 16;
+const MAX_COMPARED_CHARACTERS = 64 * 1024;
 
 const ATTRIBUTE = /([A-Za-z_-]+)="([^"]*)"/g;
 const COORDINATOR =
@@ -410,7 +422,7 @@ function collectEnvelopes(
                 ),
               });
         this.replace(admitted.text);
-        return { withheld: admitted.withheld };
+        return { withheld: admitted.withheld, unmatched: admitted.unmatched };
       },
     });
   }
@@ -459,7 +471,7 @@ function collectCoordinatorMessages(
           ),
         });
         this.replace(admitted.text);
-        return { withheld: admitted.withheld };
+        return { withheld: admitted.withheld, unmatched: admitted.unmatched };
       },
     });
   }
@@ -560,12 +572,77 @@ function admitBody(params: {
   if (report !== undefined && crossed(withoutChildReturnMarker(report))) {
     return { text: body, withheld: false };
   }
-  return (
-    admitTeamProtocol(body, records) ?? {
-      text: WITHHELD_MESSAGE,
-      withheld: true,
+  const protocol = admitTeamProtocol(body, records);
+  if (protocol && !protocol.withheld) return protocol;
+  const unmatched = unmatchedBody({
+    step: protocol
+      ? "team_protocol"
+      : report !== undefined
+        ? "handback_report"
+        : unmarked !== body
+          ? "unmarked"
+          : "exact",
+    compared:
+      report !== undefined ? withoutChildReturnMarker(report) : unmarked,
+    records: records.exact,
+    enveloped,
+  });
+  return {
+    ...(protocol ?? { text: WITHHELD_MESSAGE, withheld: true }),
+    unmatched,
+  };
+}
+
+/**
+ * Where the compared text parts from its closest record; nothing of either
+ * text. The search runs on the request path, so it visits a bounded number of
+ * candidates and characters, and names no closest record past that budget.
+ */
+function unmatchedBody(params: {
+  step: AppaRelayUnmatched["step"];
+  compared: string;
+  records: ReadonlySet<string>;
+  enveloped: ReadonlySet<string>;
+}): AppaRelayUnmatched {
+  const { compared, records, enveloped } = params;
+  const candidateCount = records.size + enveloped.size;
+  let budget = MAX_COMPARED_CHARACTERS;
+  let exhausted = candidateCount > MAX_VISITED_CANDIDATES;
+  let closest: { record: string; shared: number } | undefined;
+  for (const record of exhausted ? [] : [...records, ...enveloped]) {
+    let shared = 0;
+    while (
+      shared < record.length &&
+      shared < compared.length &&
+      record[shared] === compared[shared]
+    ) {
+      shared++;
+      if (--budget <= 0) break;
     }
-  );
+    if (budget <= 0) {
+      exhausted = true;
+      break;
+    }
+    if (!closest || shared > closest.shared) closest = { record, shared };
+  }
+  return {
+    step: params.step,
+    recordCount: records.size,
+    candidateCount,
+    recordLengths: [...records]
+      .slice(0, MAX_VISITED_CANDIDATES)
+      .map((record) => record.length),
+    ...(exhausted
+      ? { budgetExhausted: true }
+      : closest
+        ? {
+            closestRecordLength: closest.record.length,
+            firstDiffByteOffset: Buffer.byteLength(
+              compared.slice(0, closest.shared),
+            ),
+          }
+        : {}),
+  };
 }
 
 /**

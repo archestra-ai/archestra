@@ -629,6 +629,11 @@ builtin = "hitl"
     assert.equal(nestedReplay.approved_output, processed.approved_output, JSON.stringify(nestedReplay));
     const replayed = await result(fork, 'taint-run', 'restricted contents');
     assert.equal(replayed.approved_output, processed.approved_output, JSON.stringify(replayed));
+    // A remedy the parent ran before the fork is the forks' record of it too.
+    const remedyRecord = (session, id) => native.readRemedyOutcome(organization_id, session.session_id, id);
+    const parentRemedy = await remedyRecord(parent, 'taint-run-accept');
+    assert.equal(parentRemedy.state, 'complete', JSON.stringify(parentRemedy));
+    assert.deepEqual(await remedyRecord(nestedFork, 'taint-run-accept'), parentRemedy);
     const { rows } = await client.query('SELECT forked_from, root <> $2 AS own_root FROM openappa_sessions WHERE session_id=$1', [fork.session_id, (await client.query('SELECT root FROM openappa_sessions WHERE session_id=$1', [parent.session_id])).rows[0].root]);
     assert.deepEqual(rows, [{ forked_from: parent.session_id, own_root: true }]);
 
@@ -651,6 +656,8 @@ builtin = "hitl"
     await result(early, 'early-after-sibling', 'ok');
     await taint(clean, 'clean-taint');
     assert.equal(await writes(early, 'early-after-parent'), true, 'the parent\'s later taint never reaches a fork');
+    assert.equal((await remedyRecord(clean, 'clean-taint-accept')).state, 'complete');
+    assert.equal((await remedyRecord(early, 'clean-taint-accept')).state, 'absent', 'nor does a remedy it ran after the fork');
 
     await call(clean, 'parent-after-fork', 'read_plain');
     await result(clean, 'parent-after-fork', 'parent-only result');

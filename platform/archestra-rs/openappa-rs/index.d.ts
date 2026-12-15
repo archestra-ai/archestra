@@ -422,6 +422,20 @@ export interface PolicyEditInput {
 export declare function readPeerMessage(input: string, policy: DispatchPolicy): Promise<string>
 
 /**
+ * The outcome the gateway's dispatch recorded for a session's tracked remedy call. Read
+ * only: that dispatch is the receipt's one writer, so this claims, recovers and repairs
+ * neither the operation nor the call's processed result.
+ */
+export declare function readRemedyOutcome(organizationId: string, sessionId: string, toolCallId: string, encryption?: ContentEncryption | undefined | null): Promise<RecordedRemedy>
+
+/** What a tracked remedy's operation receipt holds. */
+export interface RecordedRemedy {
+  state: 'absent' | 'pending' | 'complete'
+  /** The remedy's answer as JSON, once its dispatch completed the receipt. */
+  decision?: string
+}
+
+/**
  * Evaluate bounded `.appa` scenarios against the supplied effective policy with the
  * credential values the host resolved for it. Every consult the policy declares is
  * made live, as a dispatch makes it; no tool runs and every trajectory stays in memory.

@@ -18,8 +18,9 @@ use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBackingStoreType, NSButton, NSColor, NSFont, NSImageView, NSLayoutAttribute,
-    NSLayoutConstraintOrientation, NSStackView, NSStackViewGravity, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSLayoutConstraintOrientation, NSLayoutPriorityRequired, NSStackView, NSStackViewGravity,
+    NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSEdgeInsets, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -213,6 +214,13 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
         bottom: MARGIN,
         right: MARGIN,
     });
+    // With the default (low) hugging, the fitting size of a vertical stack
+    // leaves out the inset on the trailing side: the window ends where the
+    // buttons end. Required hugging keeps the margin on the right too.
+    stack.setHuggingPriority_forOrientation(
+        NSLayoutPriorityRequired,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
     let title = text(mtm, &view.title, &NSFont::boldSystemFontOfSize(15.0), None);
     stack.addArrangedSubview(&title);
     if let Some(body) = &view.body {

@@ -5918,9 +5918,12 @@ class McpClient {
   async resolveToolInstallsForCaller(params: {
     agentId: string;
     tokenAuth?: TargetInstallCaller;
-    /** Active assignments after the listing's access and exclusion checks. */
-    assignedToolNames?: ReadonlySet<string>;
-    exclusionSets?: AgentToolExclusionSets;
+    /** Search can list both assigned and dynamically discoverable tools. */
+    search?: {
+      assignedNames: ReadonlySet<string>;
+      exclusionSets: AgentToolExclusionSets;
+      visibleCatalogIds: ReadonlySet<string | null>;
+    };
     tools: Array<{
       name: string;
       catalogId: string | null;
@@ -5938,17 +5941,11 @@ class McpClient {
       return resolved;
     }
 
-    // An excluded assignment can share a name with a discoverable tool
-    // from another catalog. As in run_tool, let the dynamic row resolve
-    // its own connection when no visible assignment won that name.
-    const assignedNames = tools
-      .map((tool) => tool.name)
-      .filter(
-        (name) =>
-          !params.assignedToolNames || params.assignedToolNames.has(name),
-      );
     const [assigned, accessAllTools] = await Promise.all([
-      ToolModel.getMcpToolsAssignedToAgent(assignedNames, agentId),
+      ToolModel.getMcpToolsAssignedToAgent(
+        tools.map((tool) => tool.name),
+        agentId,
+      ),
       AgentModel.getAccessAllTools(agentId),
     ]);
     // tools/call routes through the first assignment row for a name.
@@ -5956,6 +5953,22 @@ class McpClient {
     for (const assignment of assigned) {
       if (!assignmentByName.has(assignment.toolName)) {
         assignmentByName.set(assignment.toolName, assignment);
+      }
+    }
+    // Mirror dispatch when two catalogs share a name. Only an excluded
+    // assignment can yield to a dynamically discovered row. Otherwise the
+    // first assignment wins, and its own catalog must be visible.
+    const { search } = params;
+    if (search) {
+      for (const [name, assignment] of assignmentByName) {
+        if (
+          !search.assignedNames.has(name) &&
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name },
+            search.exclusionSets,
+          )
+        )
+          assignmentByName.delete(name);
       }
     }
     const assignments = tools.map((tool): McpToolAssignment => {
@@ -6004,16 +6017,16 @@ class McpClient {
     // connection log does not repeat for every tool on the same server.
     const installs = new Map<string, string | null>();
     for (const assignment of assignments) {
-      // A visible assignment can share its name with an excluded one.
-      // Dispatch refuses the call if the first assignment is excluded.
       if (
-        params.exclusionSets &&
-        isToolIdentityExcluded(
-          { catalogId: assignment.catalogId, name: assignment.toolName },
-          params.exclusionSets,
-        )
-      )
+        search &&
+        (!search.visibleCatalogIds.has(assignment.catalogId) ||
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name: assignment.toolName },
+            search.exclusionSets,
+          ))
+      ) {
         continue;
+      }
       const catalogItem = assignment.catalogId
         ? catalogItems.get(assignment.catalogId)
         : undefined;

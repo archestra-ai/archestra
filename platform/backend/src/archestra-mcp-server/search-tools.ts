@@ -544,8 +544,11 @@ async function getSearchableTools(params: {
     installByToolName = await mcpClient.resolveToolInstallsForCaller({
       ...listing,
       tools: mcpTools,
-      assignedToolNames: assignedNames,
-      exclusionSets,
+      search: {
+        assignedNames,
+        exclusionSets,
+        visibleCatalogIds: new Set(tools.map((tool) => tool.catalogId)),
+      },
     });
   }
   const describedTools = await describeToolsForCaller({

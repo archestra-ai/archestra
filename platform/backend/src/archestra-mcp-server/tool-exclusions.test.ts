@@ -222,14 +222,30 @@ describe("Auto-tool-mode exclusions", () => {
   });
 
   describe("search_tools (point 5)", () => {
-    test.for([false, true])(
-      "an excluded connection cannot supply a same-named tool (assigned: %s)",
+    test.for([
+      { assignMirror: false, hidden: false },
+      { assignMirror: true, hidden: false },
+      { assignMirror: true, hidden: true },
+    ])(
+      "a hidden or excluded connection cannot supply a same-named tool (assigned: $assignMirror, hidden: $hidden)",
       async (
-        assignMirror,
-        { makeAgentTool, makeInternalMcpCatalog, makeMcpServer },
+        { assignMirror, hidden },
+        {
+          makeAgentTool,
+          makeInternalMcpCatalog,
+          makeMcpServer,
+          makeUser,
+          makeMember,
+        },
       ) => {
         const name = "weather__forecast";
-        const original = await makeInternalMcpCatalog({ organizationId });
+        const caller = await makeUser();
+        await makeMember(caller.id, organizationId, { role: "member" });
+        const original = await makeInternalMcpCatalog({
+          organizationId,
+          authorId: userId,
+          access: hidden ? "personal" : "org",
+        });
         const assigned = await ToolModel.create({
           id: "00000000-0000-4000-8000-000000000001",
           name,
@@ -243,11 +259,12 @@ describe("Auto-tool-mode exclusions", () => {
           scope: "org",
           localInstallationStatus: "success",
         });
-        await agentToolExclusionsService.replaceExclusions({
-          agentId: agent.id,
-          organizationId,
-          excludedToolIds: [assigned.id],
-        });
+        if (!hidden)
+          await agentToolExclusionsService.replaceExclusions({
+            agentId: agent.id,
+            organizationId,
+            excludedToolIds: [assigned.id],
+          });
         const mirror = await makeInternalMcpCatalog({ organizationId });
         const visible = await ToolModel.create({
           name,
@@ -267,8 +284,9 @@ describe("Auto-tool-mode exclusions", () => {
             { query: "forecast" },
             {
               ...context,
+              userId: caller.id,
               tokenAuth: {
-                userId,
+                userId: caller.id,
                 organizationId,
                 tokenId: "test-token",
                 teamId: null,
@@ -288,7 +306,7 @@ describe("Auto-tool-mode exclusions", () => {
 
         // With both rows visible and connected, the newest listing and
         // lowest-id dispatch winner differ. The call still has a connection.
-        if (assignMirror) {
+        if (assignMirror && !hidden) {
           await makeMcpServer({
             catalogId: mirror.id,
             scope: "org",

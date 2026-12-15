@@ -500,6 +500,7 @@ function Overview({
         <ResourceAccessSection
           resource="oauthClient"
           id={client.id}
+          labels={client.labels}
           standalone
         />
       </SettingsSection>

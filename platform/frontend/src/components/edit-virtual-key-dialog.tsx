@@ -361,6 +361,7 @@ export function EditVirtualKeyDialog({
           <ResourceAccessSection
             resource="llmVirtualKey"
             id={virtualKey.id}
+            labels={virtualKey.labels}
             registerSave={registerPermissionsSave}
             onDirtyChange={setPermissionsDirty}
           />

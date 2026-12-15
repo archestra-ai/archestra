@@ -1756,6 +1756,7 @@ export function LlmProviderApiKeyForm({
               <ResourceAccessSection
                 resource="llmProviderApiKey"
                 id={existingKey.id}
+                labels={existingKey.labels}
               />
             )}
 

@@ -71,7 +71,8 @@ impl Environment {
 
     /// The home folder given, the variables of this process that a run
     /// reads, and the user's Documents folder as Windows knows it (a folder
-    /// moved to OneDrive too).
+    /// moved to OneDrive too). In a run that the OS started, `PATH` is the
+    /// one of the user's shell ([`crate::user_path`]).
     pub fn of_this_process(home: impl Into<PathBuf>) -> Self {
         let mut environment = Self::new(home);
         // `XDG_STATE_HOME` and `LOCALAPPDATA`: where the startup guard of
@@ -84,7 +85,11 @@ impl Environment {
             "XDG_STATE_HOME",
             "LOCALAPPDATA",
         ] {
-            if let Some(value) = std::env::var_os(name) {
+            let value = match name {
+                "PATH" => crate::user_path::path().or_else(|| std::env::var_os(name)),
+                _ => std::env::var_os(name),
+            };
+            if let Some(value) = value {
                 environment.variables.insert(name.to_owned(), value);
             }
         }

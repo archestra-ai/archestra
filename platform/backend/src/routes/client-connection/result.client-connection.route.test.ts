@@ -46,7 +46,7 @@ describe("POST /api/client-connections/result: disconnected on this computer", (
     makeOAuthClient,
     makeOAuthAccessToken,
   }) => {
-    const skill = await makeSkill(organizationId);
+    const skill = await makeSkill(organizationId, { authorId: user.id });
     const setup = await redeemed({ includeSkills: true, skillIds: [skill.id] });
     const { link } = await SkillShareLinkModel.create({
       organizationId,

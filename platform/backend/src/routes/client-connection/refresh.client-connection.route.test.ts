@@ -181,7 +181,7 @@ describe("POST /api/client-connections/refresh", () => {
   test("a plan that cannot be built leaves the token and the skills credential as they were", async ({
     makeSkill,
   }) => {
-    const skill = await makeSkill(organizationId);
+    const skill = await makeSkill(organizationId, { authorId: user.id });
     const setup = await redeemed({
       includeSkills: true,
       skillIds: [skill.id],
@@ -203,7 +203,7 @@ describe("POST /api/client-connections/refresh", () => {
   test("the fresh plan replaces the setup's skills credential and its skills link", async ({
     makeSkill,
   }) => {
-    const skill = await makeSkill(organizationId);
+    const skill = await makeSkill(organizationId, { authorId: user.id });
     const setup = await redeemed({
       includeSkills: true,
       skillIds: [skill.id],

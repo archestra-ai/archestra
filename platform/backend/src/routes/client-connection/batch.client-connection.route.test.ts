@@ -192,7 +192,7 @@ describe("archestra connect: one approval for several apps", () => {
       makeMember,
       makeSkill,
     }) => {
-      const skill = await makeSkill(organizationId);
+      const skill = await makeSkill(organizationId, { authorId: user.id });
       const receipt = await redeemed({
         clientId: "claude-code",
         includeSkills: true,
@@ -795,7 +795,7 @@ describe("archestra connect: one approval for several apps", () => {
       makeOAuthClient,
       makeOAuthAccessToken,
     }) => {
-      const skill = await makeSkill(organizationId);
+      const skill = await makeSkill(organizationId, { authorId: user.id });
       const key = await makeVirtualApiKey(organizationId);
       const grant = await makeOAuthAccessToken(
         (await makeOAuthClient({ userId: user.id })).clientId,
@@ -839,7 +839,7 @@ describe("archestra connect: one approval for several apps", () => {
   test("revoking a setup revokes its skills share link and drops its repo", async ({
     makeSkill,
   }) => {
-    const skill = await makeSkill(organizationId);
+    const skill = await makeSkill(organizationId, { authorId: user.id });
     const redeemedSetup = await redeemedPlan();
     const { link } = await SkillShareLinkModel.create({
       organizationId,

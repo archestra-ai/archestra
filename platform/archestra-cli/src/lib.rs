@@ -16,6 +16,7 @@
 //! program to the one that Archestra serves, [`tray`] is the tray icon with
 //! its menu, and [`uninstall`] removes the program with all its components.
 
+mod agent_files;
 pub mod background;
 pub mod bridge;
 pub mod connect;

@@ -123,7 +123,7 @@ const AskUserSchema = z.object({
       "A very short label shown as the question's tab, e.g. 'Visibility'.",
     ),
   options: AskUserOptionsSchema.optional().describe(
-    "The options the user can pick, each a label string or an object with a label and description. Labels must be unique. Required for an ordinary question. With remedy_offer_ids, the platform shows its own fixed choices and ignores these.",
+    "The options the user can pick, each a label string or an object with a label and description. Labels must be unique. Required unless remedy_offer_ids names exactly one review awaiting approval; then the platform shows its own fixed choices and ignores these.",
   ),
   allowMultiple: z
     .boolean()

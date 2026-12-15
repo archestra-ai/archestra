@@ -5920,6 +5920,7 @@ class McpClient {
     tokenAuth?: TargetInstallCaller;
     /** Active assignments after the listing's access and exclusion checks. */
     assignedToolNames?: ReadonlySet<string>;
+    exclusionSets?: AgentToolExclusionSets;
     tools: Array<{
       name: string;
       catalogId: string | null;
@@ -5957,13 +5958,7 @@ class McpClient {
         assignmentByName.set(assignment.toolName, assignment);
       }
     }
-    // An assigned name can still resolve to an excluded sibling. Dispatch
-    // would refuse that row, so never attribute its install to this catalog.
-    const matchingTools = tools.filter((tool) => {
-      const selected = assignmentByName.get(tool.name);
-      return !selected || selected.catalogId === tool.catalogId;
-    });
-    const assignments = matchingTools.map((tool): McpToolAssignment => {
+    const assignments = tools.map((tool): McpToolAssignment => {
       // An unassigned tool reached through Auto mode resolves its connection
       // at call time, exactly as executeToolCall shapes it.
       const assignment: McpToolAssignment = assignmentByName.get(tool.name) ?? {
@@ -6009,6 +6004,16 @@ class McpClient {
     // connection log does not repeat for every tool on the same server.
     const installs = new Map<string, string | null>();
     for (const assignment of assignments) {
+      // A visible assignment can share its name with an excluded one.
+      // Dispatch refuses the call if the first assignment is excluded.
+      if (
+        params.exclusionSets &&
+        isToolIdentityExcluded(
+          { catalogId: assignment.catalogId, name: assignment.toolName },
+          params.exclusionSets,
+        )
+      )
+        continue;
       const catalogItem = assignment.catalogId
         ? catalogItems.get(assignment.catalogId)
         : undefined;

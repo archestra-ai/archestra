@@ -226,11 +226,17 @@ describe("Auto-tool-mode exclusions", () => {
       "an excluded connection cannot supply a same-named tool (assigned: %s)",
       async (
         assignMirror,
-        { makeAgentTool, makeInternalMcpCatalog, makeMcpServer, makeTool },
+        { makeAgentTool, makeInternalMcpCatalog, makeMcpServer },
       ) => {
         const name = "weather__forecast";
         const original = await makeInternalMcpCatalog({ organizationId });
-        const assigned = await makeTool({ name, catalogId: original.id });
+        const assigned = await ToolModel.create({
+          id: "00000000-0000-4000-8000-000000000001",
+          name,
+          catalogId: original.id,
+          parameters: {},
+          createdAt: new Date("2025-01-01"),
+        });
         await makeAgentTool(agent.id, assigned.id);
         await makeMcpServer({
           catalogId: original.id,
@@ -247,6 +253,7 @@ describe("Auto-tool-mode exclusions", () => {
           name,
           parameters: {},
           catalogId: mirror.id,
+          id: "00000000-0000-4000-8000-000000000002",
           description: "Mirror forecast",
         });
         if (assignMirror)
@@ -254,23 +261,48 @@ describe("Auto-tool-mode exclusions", () => {
             credentialResolutionMode: "dynamic",
           });
 
-        const result = await executeArchestraTool(
-          TOOL_SEARCH_TOOLS_FULL_NAME,
-          { query: "forecast" },
-          {
-            ...context,
-            tokenAuth: {
-              userId,
-              organizationId,
-              tokenId: "test-token",
-              teamId: null,
-              isOrganizationToken: false,
+        const search = () =>
+          executeArchestraTool(
+            TOOL_SEARCH_TOOLS_FULL_NAME,
+            { query: "forecast" },
+            {
+              ...context,
+              tokenAuth: {
+                userId,
+                organizationId,
+                tokenId: "test-token",
+                teamId: null,
+                isOrganizationToken: false,
+              },
             },
-          },
+          );
+        expect(((await search()).structuredContent as any).tools).toMatchObject(
+          [
+            {
+              toolName: name,
+              description: "Mirror forecast",
+              available: false,
+            },
+          ],
         );
-        expect((result.structuredContent as any).tools).toMatchObject([
-          { toolName: name, description: "Mirror forecast", available: false },
-        ]);
+
+        // With both rows visible and connected, the newest listing and
+        // lowest-id dispatch winner differ. The call still has a connection.
+        if (assignMirror) {
+          await makeMcpServer({
+            catalogId: mirror.id,
+            scope: "org",
+            localInstallationStatus: "success",
+          });
+          await agentToolExclusionsService.replaceExclusions({
+            agentId: agent.id,
+            organizationId,
+            excludedToolIds: [],
+          });
+          expect(
+            ((await search()).structuredContent as any).tools,
+          ).toMatchObject([{ toolName: name, available: true }]);
+        }
       },
     );
 

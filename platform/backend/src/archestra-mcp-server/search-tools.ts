@@ -545,6 +545,7 @@ async function getSearchableTools(params: {
       ...listing,
       tools: mcpTools,
       assignedToolNames: assignedNames,
+      exclusionSets,
     });
   }
   const describedTools = await describeToolsForCaller({

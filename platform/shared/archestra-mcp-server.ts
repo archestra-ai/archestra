@@ -153,6 +153,27 @@ export const TOOL_GET_LLM_INTERACTION_SHORT_NAME = "get_llm_interaction";
 export const TOOL_LIST_LLM_SESSIONS_SHORT_NAME = "list_llm_sessions";
 export const TOOL_GET_TEAM_STATISTICS_SHORT_NAME = "get_team_statistics";
 export const TOOL_GET_LLM_USAGE_SHORT_NAME = "get_llm_usage";
+export const TOOL_GET_LLM_PROXY_STATISTICS_SHORT_NAME =
+  "get_llm_proxy_statistics";
+export const TOOL_GET_AGENT_STATISTICS_SHORT_NAME = "get_agent_statistics";
+export const TOOL_GET_MODEL_STATISTICS_SHORT_NAME = "get_model_statistics";
+export const TOOL_GET_USER_STATISTICS_SHORT_NAME = "get_user_statistics";
+export const TOOL_GET_MY_STATISTICS_SHORT_NAME = "get_my_statistics";
+export const TOOL_GET_MY_USAGE_BREAKDOWN_SHORT_NAME = "get_my_usage_breakdown";
+export const TOOL_GET_APP_STATISTICS_SHORT_NAME = "get_app_statistics";
+export const TOOL_GET_SKILL_STATISTICS_SHORT_NAME = "get_skill_statistics";
+export const TOOL_GET_OVERVIEW_STATISTICS_SHORT_NAME =
+  "get_overview_statistics";
+export const TOOL_GET_COST_STATISTICS_SHORT_NAME = "get_cost_statistics";
+export const TOOL_GET_COST_SAVINGS_STATISTICS_SHORT_NAME =
+  "get_cost_savings_statistics";
+export const TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME =
+  "get_mcp_tool_call_usage";
+export const TOOL_GET_AGENT_USAGE_SHORT_NAME = "get_agent_usage";
+export const TOOL_GET_APP_USAGE_SHORT_NAME = "get_app_usage";
+export const TOOL_GET_SKILL_USAGE_SHORT_NAME = "get_skill_usage";
+export const TOOL_GET_MODEL_USAGE_SHORT_NAME = "get_model_usage";
+export const TOOL_GET_MY_MODEL_USAGE_SHORT_NAME = "get_my_model_usage";
 export const TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME = "get_llm_session_logs";
 export const TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME =
   "bulk_assign_tools_to_agents";
@@ -459,6 +480,23 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
   TOOL_GET_TEAM_STATISTICS_SHORT_NAME,
   TOOL_GET_LLM_USAGE_SHORT_NAME,
+  TOOL_GET_LLM_PROXY_STATISTICS_SHORT_NAME,
+  TOOL_GET_AGENT_STATISTICS_SHORT_NAME,
+  TOOL_GET_MODEL_STATISTICS_SHORT_NAME,
+  TOOL_GET_USER_STATISTICS_SHORT_NAME,
+  TOOL_GET_MY_STATISTICS_SHORT_NAME,
+  TOOL_GET_MY_USAGE_BREAKDOWN_SHORT_NAME,
+  TOOL_GET_APP_STATISTICS_SHORT_NAME,
+  TOOL_GET_SKILL_STATISTICS_SHORT_NAME,
+  TOOL_GET_OVERVIEW_STATISTICS_SHORT_NAME,
+  TOOL_GET_COST_STATISTICS_SHORT_NAME,
+  TOOL_GET_COST_SAVINGS_STATISTICS_SHORT_NAME,
+  TOOL_GET_MCP_TOOL_CALL_USAGE_SHORT_NAME,
+  TOOL_GET_AGENT_USAGE_SHORT_NAME,
+  TOOL_GET_APP_USAGE_SHORT_NAME,
+  TOOL_GET_SKILL_USAGE_SHORT_NAME,
+  TOOL_GET_MODEL_USAGE_SHORT_NAME,
+  TOOL_GET_MY_MODEL_USAGE_SHORT_NAME,
   TOOL_GET_LLM_SESSION_LOGS_SHORT_NAME,
   TOOL_BULK_ASSIGN_TOOLS_TO_AGENTS_SHORT_NAME,
   TOOL_BULK_REMOVE_TOOLS_FROM_AGENTS_SHORT_NAME,
@@ -762,6 +800,23 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   list_llm_sessions: "logs",
   get_team_statistics: "logs",
   get_llm_usage: "logs",
+  get_llm_proxy_statistics: "logs",
+  get_agent_statistics: "logs",
+  get_model_statistics: "logs",
+  get_user_statistics: "logs",
+  get_my_statistics: "logs",
+  get_my_usage_breakdown: "logs",
+  get_app_statistics: "logs",
+  get_skill_statistics: "logs",
+  get_overview_statistics: "logs",
+  get_cost_statistics: "logs",
+  get_cost_savings_statistics: "logs",
+  get_mcp_tool_call_usage: "logs",
+  get_agent_usage: "logs",
+  get_app_usage: "logs",
+  get_skill_usage: "logs",
+  get_model_usage: "logs",
+  get_my_model_usage: "logs",
   get_llm_session_logs: "logs",
 
   bulk_assign_tools_to_agents: "tool_assignment",

@@ -102,6 +102,11 @@ pid, master = os.forkpty()
 if pid == 0:
     os.execvp(argv[0], argv)
 fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+# A key typed before the check reads it would be echoed wherever the cursor
+# is at that moment, so the same run draws it in different places.
+attrs = termios.tcgetattr(master)
+attrs[3] &= ~termios.ECHO
+termios.tcsetattr(master, termios.TCSANOW, attrs)
 out = b""
 end = time.time() + 40
 while time.time() < end:

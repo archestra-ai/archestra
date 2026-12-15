@@ -336,13 +336,24 @@ mod tests {
         )
         .expect("take");
         touch(&path, SystemTime::now() - Duration::from_secs(30)).expect("age");
-        std::thread::sleep(Duration::from_millis(100));
-        // Refreshed: another run does not take it over.
+        // The refresher brings the time of the folder back. It runs every
+        // 20 ms; a busy computer may wake it much later, so the test waits
+        // for the refresh, not for a fixed time.
+        let waited = Instant::now();
+        while is_stale(&path, Duration::from_secs(5)) {
+            assert!(
+                waited.elapsed() < Duration::from_secs(30),
+                "the lock was not refreshed"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Refreshed: another run, for which a folder of 5 seconds is stale
+        // (this one was 30 seconds old), does not take it over.
         assert!(matches!(
             AppLock::acquire(
                 &path,
                 Duration::from_millis(50),
-                Duration::from_millis(300),
+                Duration::from_secs(5),
                 LONG
             ),
             Err(LockError::Busy(_))

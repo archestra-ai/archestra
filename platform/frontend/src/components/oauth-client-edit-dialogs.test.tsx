@@ -17,7 +17,7 @@ import {
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
 import { useModelsWithApiKeys } from "@/lib/llm-models.query";
 import { useOrganization } from "@/lib/organization.query";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { EditManagedOAuthClientDialog } from "./edit-managed-oauth-client-dialog";
 
 vi.mock("@/lib/auth/auth.query");
@@ -34,6 +34,7 @@ vi.mock("@/lib/llm-models.query", () => ({
 vi.mock("@/lib/teams/team.query", () => ({
   useTeams: vi.fn(),
   useMyTeams: vi.fn(),
+  useManagedTeams: vi.fn(),
 }));
 
 Element.prototype.scrollIntoView = vi.fn();
@@ -69,6 +70,9 @@ beforeEach(() => {
   vi.mocked(useModelsWithApiKeys).mockReturnValue({
     data: [],
   } as unknown as ReturnType<typeof useModelsWithApiKeys>);
+  vi.mocked(useManagedTeams).mockReturnValue({
+    data: [],
+  } as unknown as ReturnType<typeof useManagedTeams>);
   vi.mocked(useMyTeams).mockReturnValue({
     data: [],
   } as unknown as ReturnType<typeof useMyTeams>);

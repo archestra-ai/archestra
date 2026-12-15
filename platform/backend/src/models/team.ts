@@ -272,8 +272,14 @@ class TeamModel {
      * the ones they hold `read` on. Omitted for a caller who sees every team.
      */
     readableBy?: { userId: string; subjects: PermissionSubject[] };
+    /**
+     * Keeps only the teams this caller holds `update` on, through a grant on
+     * the team or on every team. Membership plays no part.
+     */
+    managedBy?: { subjects: PermissionSubject[] };
   }): Promise<{ data: TeamListItem[]; total: number }> {
     const { organizationId, limit, offset, name, labels, readableBy } = params;
+    const { managedBy } = params;
     logger.debug(
       { organizationId, limit, offset, name, labels },
       "TeamModel.findByOrganizationPaginated: fetching teams",
@@ -294,21 +300,17 @@ class TeamModel {
         ? [inArray(schema.teamsTable.id, labelFilteredIds)]
         : []),
       ...(readableBy
+        ? [TeamModel.readableCondition({ organizationId, ...readableBy })]
+        : []),
+      ...(managedBy
         ? [
-            or(
-              sql<boolean>`EXISTS (
-                SELECT 1 FROM team_member own_membership
-                WHERE own_membership.team_id = ${schema.teamsTable.id}
-                  AND own_membership.user_id = ${readableBy.userId}
-              )`,
-              ResourcePermissionPolicyModel.grantCondition({
-                organizationId,
-                subjects: readableBy.subjects,
-                resource: "team",
-                scopeColumn: schema.teamsTable.id,
-                action: "read",
-              }),
-            ),
+            ResourcePermissionPolicyModel.grantCondition({
+              organizationId,
+              subjects: managedBy.subjects,
+              resource: "team",
+              scopeColumn: schema.teamsTable.id,
+              action: "update",
+            }),
           ]
         : []),
     ];
@@ -1026,6 +1028,56 @@ class TeamModel {
       "TeamModel.getUserTeamIds: completed",
     );
     return teamIds;
+  }
+
+  /** A team the user belongs to, or holds `read` on through a grant. */
+  private static readableCondition(params: {
+    organizationId: string;
+    userId: string;
+    subjects: PermissionSubject[];
+  }) {
+    return or(
+      sql<boolean>`EXISTS (
+        SELECT 1 FROM team_member own_membership
+        WHERE own_membership.team_id = ${schema.teamsTable.id}
+          AND own_membership.user_id = ${params.userId}
+      )`,
+      ResourcePermissionPolicyModel.grantCondition({
+        organizationId: params.organizationId,
+        subjects: params.subjects,
+        resource: "team",
+        scopeColumn: schema.teamsTable.id,
+        action: "read",
+      }),
+    );
+  }
+
+  /**
+   * The organization's teams the caller may see without managing every team:
+   * the ones they belong to and the ones they hold `read` on.
+   */
+  static async getReadableTeamIds(
+    userId: string,
+    organizationId: string,
+  ): Promise<string[]> {
+    const principal = await ResourcePermissionSubjectModel.resolvePrincipal({
+      userId,
+      organizationId,
+    });
+    const teams = await db
+      .select({ id: schema.teamsTable.id })
+      .from(schema.teamsTable)
+      .where(
+        and(
+          eq(schema.teamsTable.organizationId, organizationId),
+          TeamModel.readableCondition({
+            organizationId,
+            userId,
+            subjects: principal.subjects,
+          }),
+        ),
+      );
+    return teams.map((team) => team.id);
   }
 
   /**

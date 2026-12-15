@@ -1533,6 +1533,52 @@ describe("TeamModel", () => {
     });
   });
 
+  describe("teams by permission grant", () => {
+    test("lists the teams a caller can edit and can read, member or not", async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeTeam,
+      makeTeamMember,
+    }) => {
+      const org = await makeOrganization();
+      const owner = await makeUser();
+      const user = await makeUser();
+      await makeMember(user.id, org.id);
+      const edits = await makeTeam(org.id, owner.id, { name: "Edits" });
+      const reads = await makeTeam(org.id, owner.id, { name: "Reads" });
+      const belongs = await makeTeam(org.id, owner.id, { name: "Belongs" });
+      await makeTeam(org.id, owner.id, { name: "Neither" });
+      await makeTeamMember(belongs.id, user.id);
+      const grant = (scope: string, actions: ("read" | "update")[]) =>
+        ResourcePermissionPolicyModel.addSubjectGrant({
+          organizationId: org.id,
+          resource: "team",
+          scope,
+          subject: { type: "user", id: user.id },
+          actions,
+        });
+      await grant(edits.id, ["read", "update"]);
+      await grant(reads.id, ["read"]);
+
+      const managed = await TeamModel.findByOrganizationPaginated({
+        organizationId: org.id,
+        limit: 10,
+        offset: 0,
+        managedBy: { subjects: [{ type: "user", id: user.id }] },
+      });
+      expect(managed.total).toBe(1);
+      expect(managed.data.map((team) => team.name)).toEqual(["Edits"]);
+      // Membership alone never makes a team one the caller manages.
+      expect(await TeamModel.getManagedTeamIds(user.id, org.id)).toEqual([
+        edits.id,
+      ]);
+      expect(
+        (await TeamModel.getReadableTeamIds(user.id, org.id)).sort(),
+      ).toEqual([edits.id, reads.id, belongs.id].sort());
+    });
+  });
+
   describe("getUserTeamsPaginated", () => {
     test("returns only teams the user belongs to", async ({
       makeOrganization,

@@ -4,10 +4,11 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::{FdSetElement, Timespec, fd_set_insert, fd_set_num_elements, select};
 use rustix::termios::{
     InputModes, LocalModes, OptionalActions, QueueSelector, SpecialCodeIndex, Termios, isatty,
     tcflush, tcgetattr, tcgetwinsize, tcsetattr,
@@ -87,6 +88,11 @@ impl Tty {
     }
 
     /// Waits up to `timeout` (forever: None) for input.
+    ///
+    /// `select`, not `poll`: macOS does not poll terminal devices. Its
+    /// `poll` answers `POLLNVAL` for `/dev/tty` at once, which reads as
+    /// input, and the read after it then waits for a key: the screen stood
+    /// still until the person pressed one.
     fn ready(&self, timeout: Option<Duration>) -> io::Result<bool> {
         let timespec = timeout.map(|timeout| {
             Timespec::try_from(timeout).unwrap_or(Timespec {
@@ -94,9 +100,14 @@ impl Tty {
                 tv_nsec: 0,
             })
         });
-        let mut fds = [PollFd::new(&self.file, PollFlags::IN)];
+        let fd = self.file.as_raw_fd();
+        let mut fds = vec![FdSetElement::default(); fd_set_num_elements(1, fd + 1)];
         loop {
-            match poll(&mut fds, timespec.as_ref()) {
+            fds.fill(FdSetElement::default());
+            fd_set_insert(&mut fds, fd);
+            // SAFETY: the one file descriptor in the set is the open file of
+            // this value, and the set has room for it.
+            match unsafe { select(fd + 1, Some(&mut fds), None, None, timespec.as_ref()) } {
                 Ok(count) => return Ok(count > 0),
                 Err(rustix::io::Errno::INTR) => continue,
                 Err(error) => return Err(error.into()),

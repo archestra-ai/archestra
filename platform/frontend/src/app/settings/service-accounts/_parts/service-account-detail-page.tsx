@@ -427,6 +427,7 @@ function Overview({ account }: { account: ServiceAccountDetail }) {
         <ResourceAccessSection
           resource="serviceAccount"
           id={account.id}
+          labels={account.labels}
           standalone
         />
       </SettingsSection>

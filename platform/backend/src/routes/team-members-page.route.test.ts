@@ -60,7 +60,6 @@ describe("single team and team member pages", () => {
     ]);
     expect(first.json().data[0]).toMatchObject({
       teamId: team.id,
-      role: "member",
       email: "ada@example.com",
     });
 

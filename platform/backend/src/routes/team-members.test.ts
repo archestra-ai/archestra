@@ -2,7 +2,7 @@ import { vi } from "vitest";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
-import { AgentToolModel, TeamModel } from "@/models";
+import { AgentToolModel, MemberModel, TeamModel } from "@/models";
 import AgentTeamModel from "@/models/agent-team";
 import AuditLogModel from "@/models/audit-log";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -418,6 +418,9 @@ describe("team routes", () => {
     }) => {
       const parent = await makeTeam(organizationId, adminUser.id);
       await makeTeamMember(parent.id, adminUser.id);
+      // An Admin has Full access to every team through the organization-wide
+      // team policy, whatever the mocked role actions say.
+      await MemberModel.updateRole(adminUser.id, organizationId, "member");
       vi.mocked(hasPermission).mockResolvedValue({
         success: false,
         error: null,
@@ -1298,6 +1301,9 @@ describe("team routes", () => {
       makeTeam,
     }) => {
       const team = await makeTeam(organizationId, adminUser.id);
+      // An Admin has Full access to every team through the organization-wide
+      // team policy, whatever the mocked role actions say.
+      await MemberModel.updateRole(adminUser.id, organizationId, "member");
       vi.mocked(hasPermission).mockResolvedValue({
         success: false,
         error: null,
@@ -1315,6 +1321,9 @@ describe("team routes", () => {
       makeTeam,
     }) => {
       const team = await makeTeam(organizationId, adminUser.id);
+      // An Admin has Full access to every team through the organization-wide
+      // team policy, whatever the mocked role actions say.
+      await MemberModel.updateRole(adminUser.id, organizationId, "member");
       vi.mocked(hasPermission).mockImplementation(async (permissions) =>
         "identityProvider" in permissions
           ? { success: true, error: null }

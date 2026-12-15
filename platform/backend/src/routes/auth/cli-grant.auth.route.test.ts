@@ -288,6 +288,45 @@ describe("Archestra CLI OAuth grants", () => {
     expect(mcp.json().error).toBe("invalid_target");
   });
 
+  test("mints gateway tokens for the endpoint the setup was approved on, and no other", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    const gateway = await makeAgent({
+      organizationId: organization.id,
+      agentType: "mcp_gateway",
+      access: "org",
+    });
+    // The Connect page offered an API host besides the app's own.
+    const grant = await makeGrant({
+      organizationId: organization.id,
+      userId: user.id,
+      baseUrl: "https://api.example.com/v1",
+    });
+    const onApiHost = await exchange({
+      subjectToken: grant.access_token,
+      scope: MCP_GATEWAY_OAUTH_SCOPE,
+      resource: `https://api.example.com/v1/mcp/${gateway.id}`,
+    });
+    expect(onApiHost.statusCode, onApiHost.body).toBe(200);
+    expect(
+      await validateOAuthToken(gateway.id, onApiHost.json().access_token),
+    ).not.toBeNull();
+
+    const elsewhere = await exchange({
+      subjectToken: grant.access_token,
+      scope: MCP_GATEWAY_OAUTH_SCOPE,
+      resource: `https://other.example.com/v1/mcp/${gateway.id}`,
+    });
+    expect(elsewhere.statusCode).toBe(400);
+    expect(elsewhere.json().error).toBe("invalid_target");
+  });
+
   test("adds the setups of a later approval to the grant the program holds", async ({
     makeMember,
     makeOrganization,
@@ -399,19 +438,24 @@ describe("Archestra CLI OAuth grants", () => {
     organizationId: string;
     userId: string;
     clientId?: "claude-code" | "codex";
+    baseUrl?: string;
   }) {
     const { setup } = await ConnectionSetupModel.create({
       organizationId: params.organizationId,
       userId: params.userId,
       clientId: params.clientId ?? "claude-code",
       platform: "linux",
-      baseUrl: "http://localhost:3000/v1",
+      baseUrl: params.baseUrl ?? "http://localhost:3000/v1",
       expiresAt: new Date(Date.now() + 600_000),
     });
     return setup;
   }
 
-  async function makeGrant(params: { organizationId: string; userId: string }) {
+  async function makeGrant(params: {
+    organizationId: string;
+    userId: string;
+    baseUrl?: string;
+  }) {
     const grant = await issueArchestraCliGrantForSetups([
       await makeSetup(params),
     ]);

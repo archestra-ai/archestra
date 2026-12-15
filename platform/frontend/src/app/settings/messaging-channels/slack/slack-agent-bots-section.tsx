@@ -44,6 +44,7 @@ import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SecretInput } from "@/components/ui/secret-input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -214,6 +215,10 @@ export function SlackAgentBotsSection({
       needsAppLevelToken: bot.needsAppLevelToken,
       addTeam: Boolean(userId) && bot.createdBy?.id === userId,
     });
+
+  // Nothing is known yet: a placeholder, rather than the "Add Slack bot"
+  // button and the Advanced panel that the loaded page then rearranges.
+  if (isLoading) return <Skeleton className="h-56 w-full" />;
 
   return (
     <section className="flex flex-col gap-6">

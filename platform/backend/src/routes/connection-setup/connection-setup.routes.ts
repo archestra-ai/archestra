@@ -885,10 +885,19 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (skills) {
         assertConnectSkillsEnabled(organization);
         await requireSkillRead({ userId: user.id, organizationId });
-        await assertSkillsBelongToOrg({
-          skillIds: skills.skillIds,
-          organizationId,
-        });
+        if (
+          !(await SkillModel.canReadAll({
+            userId: user.id,
+            organizationId,
+            skillIds: skills.skillIds,
+          }))
+        ) {
+          reply.log.warn(
+            { userId: user.id, organizationId },
+            "Connection skills unavailable",
+          );
+          throw new ApiError(404, "Skill not found");
+        }
       }
 
       let plugins: Awaited<
@@ -1281,12 +1290,6 @@ async function requireLlmProxyAccess(params: {
   return proxy;
 }
 
-/**
- * Installing shared skills needs only `skill:read`: the setup script registers
- * the deployment's shared marketplace URL, which serves each caller exactly the
- * skills they may already read. Publishing a *snapshot* of a chosen set is
- * still admin-only, and is enforced where a share link is actually minted.
- */
 async function requireSkillRead(params: {
   userId: string;
   organizationId: string;
@@ -1299,21 +1302,6 @@ async function requireSkillRead(params: {
   );
   if (!canReadSkills) {
     throw new ApiError(403, "Skill read permission required to install skills");
-  }
-}
-
-async function assertSkillsBelongToOrg(params: {
-  skillIds: string[];
-  organizationId: string;
-}): Promise<void> {
-  const skills = await SkillModel.findByIds(params.skillIds);
-  const skillMap = new Map(skills.map((s) => [s.id, s]));
-  for (const skillId of params.skillIds) {
-    const skill = skillMap.get(skillId);
-    if (!skill || skill.organizationId !== params.organizationId) {
-      // 404 (not 403) so org membership is not leaked
-      throw new ApiError(404, "Skill not found");
-    }
   }
 }
 

@@ -1098,7 +1098,7 @@ trust = { from = "suspicious", to = "trusted" }
 
 The underlying implementation is responsible for removing sensitive content or verifying data integrity before returning it. The integration must withhold the raw payload until sanitization succeeds.
 
-The optional `hint` instructs the sanitizer on what data to redact or validate. Hints cannot expand authority beyond `permits`.
+The optional `hint` (maximum 512 characters) instructs the sanitizer on what data to redact or validate. Hints cannot expand authority beyond `permits`.
 
 ### Tool outputs and inputs
 
@@ -1233,7 +1233,7 @@ trust_below = "trusted"
 
 Each tag in `except_tags` MUST exist on at least one tool and MUST NOT appear in the authority's own `tags` list. OpenAPPA rejects policies that violate these constraints.
 
-The optional `hint` provides guidance for reviewers or automated classification models. Hints cannot expand authority beyond `permits`.
+The optional `hint` (maximum 512 characters) provides guidance for reviewers or automated classification models. Hints cannot expand authority beyond `permits`.
 
 ### Implementing an authority
 

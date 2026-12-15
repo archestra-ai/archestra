@@ -60,9 +60,10 @@ describe("single team and team member pages", () => {
     ]);
     expect(first.json().data[0]).toMatchObject({
       teamId: team.id,
-      role: "member",
+      userId: users[1].id,
       email: "ada@example.com",
     });
+    expect(first.json().data[0]).not.toHaveProperty("role");
 
     const search = await ctx.app.inject({
       method: "GET",

@@ -67,9 +67,10 @@ const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   llm: 16,
   limits: 17,
   logs: 18,
-  teams: 19,
-  permissions: 20,
-  plugins: 21,
+  usage: 19,
+  teams: 20,
+  permissions: 21,
+  plugins: 22,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",
@@ -95,6 +96,36 @@ const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
     "Requires a user or service account token. Reading every team requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the teams they administer and their sub-teams.",
   get_llm_usage:
     "Requires a user or service account token. Grouped by agent, person or credential, or filtered by credential, a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_cost_statistics:
+    "Requires a user or service account token. Reading the whole organization requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a person reads the requests charged to the teams they manage and their sub-teams.",
+  get_overview_statistics:
+    "Requires a user or service account token. Without [`member:read`](/docs/reference/permissions#member:read), the top agent reflects only the caller's own usage.",
+  get_agent_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_user_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_llm_proxy_statistics:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_model_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_my_statistics:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_my_usage_breakdown:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_my_model_usage:
+    "Requires a user or service account token. Reports only the caller's own usage.",
+  get_agent_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_mcp_tool_call_usage:
+    "Requires a user or service account token. A caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_app_statistics:
+    "Requires a user or service account token. Also requires [`app:read`](/docs/reference/permissions#app:read). Apps the caller cannot see are left out.",
+  get_app_usage:
+    "Requires a user or service account token. Also requires [`app:read`](/docs/reference/permissions#app:read). Apps the caller cannot see are left out, and a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
+  get_skill_statistics:
+    "Requires a user or service account token. Also requires [`skill:read`](/docs/reference/permissions#skill:read). Skills outside the caller's scope are left out.",
+  get_skill_usage:
+    "Requires a user or service account token. Also requires [`skill:read`](/docs/reference/permissions#skill:read). Skills outside the caller's scope are left out, and a caller without [`member:read`](/docs/reference/permissions#member:read) gets only their own usage.",
   get_resource_permissions:
     "Requires a user or service account token. Reading the grants for every object of a type requires [`accessPolicies:read`](/docs/reference/permissions#accessPolicies:read). Reading one object's grants requires read or manage access to that object.",
   update_resource_permissions:
@@ -425,6 +456,7 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   Teams: { slug: "organization", title: "Organization" },
   Permissions: { slug: "organization", title: "Organization" },
   Plugins: { slug: "organization", title: "Organization" },
+  Usage: { slug: "usage", title: "Usage" },
 };
 
 function splitToolReference(markdown: string): {
@@ -485,6 +517,8 @@ function splitToolReference(markdown: string): {
     guardrails:
       "Inspect policy decisions, request reviews, and resolve blocked actions.",
     organization: "Manage limits, teams, and plugins.",
+    usage:
+      "Read usage and cost reports for teams, agents, models, MCP tools, apps, and skills.",
   };
   const cards = [...pages]
     .map(

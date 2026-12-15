@@ -523,10 +523,7 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
 
   let skillIds: string[] = [];
   if (setup.includeSkills) {
-    // Reading is enough to install: the shared marketplace URL serves each
-    // caller exactly the skills they may already read. Publishing a *snapshot*
-    // of a chosen set is still admin-only, and is re-checked below for the
-    // plugin path, which is the only one that still mints a share link.
+    // Recheck the selection before issuing either kind of marketplace credential.
     const canReadSkills = await userHasPermission(
       setup.userId,
       setup.organizationId,
@@ -538,11 +535,12 @@ async function buildScriptContext(setup: ConnectionSetup): Promise<{
     skillIds = await ConnectionSetupModel.getSkillIds({
       connectionSetupId: setup.id,
     });
-    if (skillIds.length === 0) throw GONE();
-    const skillRows = await SkillModel.findByIds(skillIds);
     if (
-      skillRows.length !== skillIds.length ||
-      skillRows.some((s) => s.organizationId !== setup.organizationId)
+      !(await SkillModel.canReadAll({
+        userId: setup.userId,
+        organizationId: setup.organizationId,
+        skillIds,
+      }))
     ) {
       throw GONE();
     }

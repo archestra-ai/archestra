@@ -36,7 +36,6 @@ import { getProviderConfiguredBaseUrl } from "@/config";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import {
-  AgentModel,
   CreatedByModel,
   LlmOauthClientModel,
   LlmProviderApiKeyLabelModel,
@@ -63,6 +62,7 @@ import {
   AzureIdentitySchema,
   LabelWithDetailsSchema,
   type LlmProviderApiKey,
+  type LlmProviderApiKeyWithScopeInfo,
   type ResourceVisibilityScope,
 } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
@@ -832,6 +832,38 @@ export function validateProviderAllowed(provider: SupportedProvider): void {
 // Reads shared with the new-chat bootstrap (routes/bootstrap.ts). Each returns
 // exactly what its endpoint sends.
 
+// SPDX-SnippetBegin
+// SPDX-SnippetCopyrightText: 2026 Archestra Inc.
+// SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
+/** Apply the same personal ownership and update grants as authorizeApiKeyAccess. */
+async function filterProviderKeySettings(
+  keys: LlmProviderApiKeyWithScopeInfo[],
+  caller: { organizationId: string; userId: string },
+) {
+  const editable = await ResourcePermissions.getPermittedIds({
+    organizationId: caller.organizationId,
+    userId: caller.userId,
+    resource: "llmProviderApiKey",
+    action: "update",
+    scopes: keys
+      .filter((key) => key.userId === null || key.userId === caller.userId)
+      .map((key) => key.id),
+  });
+  return keys.map((key) =>
+    editable.has(key.id)
+      ? key
+      : {
+          ...key,
+          secretId: null,
+          extraHeaders: null,
+          baseUrl: null,
+          inferenceBaseUrl: null,
+          azureIdentity: null,
+        },
+  );
+}
+// SPDX-SnippetEnd
+
 /** `GET /api/llm-provider-api-keys` */
 export async function getVisibleLlmProviderApiKeys(params: {
   query: {
@@ -857,7 +889,7 @@ export async function getVisibleLlmProviderApiKeys(params: {
     action: "update",
   });
 
-  return LlmProviderApiKeyModel.getVisibleKeys(
+  const keys = await LlmProviderApiKeyModel.getVisibleKeys(
     organizationId,
     userId,
     userTeamIds,
@@ -876,6 +908,7 @@ export async function getVisibleLlmProviderApiKeys(params: {
     },
     { includeSubscriptionInfo: true },
   );
+  return filterProviderKeySettings(keys, params);
 }
 
 /** `GET /api/llm-provider-api-keys/available` */
@@ -895,61 +928,50 @@ export async function getAvailableLlmProviderApiKeys(params: {
     { includeSubscriptionInfo: true },
   );
 
-  // Chat needs the pinned key's provider and subscription kind to prompt
-  // for a personal connection. Check the pin before resolving that metadata.
-  if (
-    query.includeKeyId &&
-    !apiKeys.some((key) => key.id === query.includeKeyId) &&
-    (await AgentModel.hasReadableAgentWithProviderKey({
-      organizationId,
-      userId,
-      providerApiKeyId: query.includeKeyId,
-      provider: query.provider,
-    }))
-  ) {
-    const key = await LlmProviderApiKeyModel.findByIdWithSubscriptionInfo(
+  // If includeKeyId is provided and not already in results, fetch it separately.
+  // Subscription metadata rides along so the chat/agent preflight can tell
+  // that the pinned key is somebody's personal subscription (and which one)
+  // even though the viewer can't list the key itself.
+  if (query.includeKeyId && !apiKeys.some((k) => k.id === query.includeKeyId)) {
+    // Check organization membership before resolving secret-derived
+    // subscription metadata for an agent-pinned key.
+    const storedAgentKey = await LlmProviderApiKeyModel.findById(
       query.includeKeyId,
     );
-    if (key) {
-      // Keep the selector's response shape without copying connection settings.
+    const agentKey =
+      storedAgentKey?.organizationId === organizationId
+        ? await LlmProviderApiKeyModel.findByIdWithSubscriptionInfo(
+            storedAgentKey.id,
+          )
+        : null;
+    if (agentKey) {
       apiKeys.push({
-        id: key.id,
-        name: key.name,
-        provider: key.provider,
-        subscriptionKind: key.subscriptionKind,
-        plan: key.plan,
-        isGithubAppKey: key.isGithubAppKey,
+        ...agentKey,
+        // The viewer authenticates with their own subscription, never this owner's.
+        requiresReauthentication:
+          agentKey.userId !== null && agentKey.userId !== userId
+            ? undefined
+            : agentKey.requiresReauthentication,
+        createdBy: await CreatedByModel.resolveOne(
+          CreatedByModel.id(agentKey, agentKey.createdBy),
+        ),
+        teamName: null,
+        userName: null,
         isAgentKey: true,
-        organizationId,
-        scope: key.scope,
-        createdAt: key.createdAt,
-        updatedAt: key.updatedAt,
-        isPrimary: false,
-        isSystem: key.isSystem,
-        userId: null,
-        teamId: null,
-        createdBy: null,
-        createdByServiceAccountId: null,
-        secretId: null,
-        baseUrl: null,
-        inferenceBaseUrl: null,
-        azureIdentity: null,
-        extraHeaders: null,
       });
     }
   }
 
-  const bestModelsByApiKeyId =
-    await LlmProviderApiKeyModelLinkModel.getBestModelsForApiKeys(
+  const [keys, bestModelsByApiKeyId] = await Promise.all([
+    filterProviderKeySettings(apiKeys, params),
+    LlmProviderApiKeyModelLinkModel.getBestModelsForApiKeys(
       apiKeys.map((key) => key.id),
-    );
-
-  const apiKeysWithBestModel = apiKeys.map((key) => ({
+    ),
+  ]);
+  return keys.map((key) => ({
     ...key,
-    extraHeaders: null,
     bestModelId: bestModelsByApiKeyId.get(key.id)?.id ?? null,
   }));
-  return apiKeysWithBestModel;
 }
 
 /**
@@ -1011,13 +1033,15 @@ export async function getLlmProviderApiKey(params: {
     throw new ApiError(404, "LLM provider API key not found");
   }
 
-  return {
+  const key = {
     ...apiKey,
     labels: await LlmProviderApiKeyLabelModel.getLabelsFor(apiKey.id),
     createdBy: await CreatedByModel.resolveOne(
       CreatedByModel.id(apiKey, apiKey.createdBy),
     ),
   };
+  const [result] = await filterProviderKeySettings([key], params);
+  return result;
 }
 
 export async function updateLlmProviderApiKey(params: {

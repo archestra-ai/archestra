@@ -1,4 +1,4 @@
-//! The Claude Code sessions in the tray icon: "Upload", under Claude Code,
+//! The Claude Code sessions in the tray icon: "Dreamer upload" in the menu
 //! opens their window. Its wizard chooses the sessions, its last step runs
 //! the upload as `archestra sessions upload` and shows how it goes, and the
 //! window shows an upload that runs when it opens. What goes and what stays
@@ -8,7 +8,7 @@ use super::{
     Cancel, Job, Notice, Question, Ran, Seams, current, end, no_current, plain, product, product_of,
 };
 use crate::sessions::{self, Outcome, Progress, Review, SessionState, UPLOAD_ARGS};
-use crate::tray::model::UPLOAD;
+use crate::tray::model::DREAMER_UPLOAD;
 use crate::tray::status::{End, RunStatus};
 
 /// The key of the status window of the upload among the windows of the
@@ -54,7 +54,7 @@ pub trait UploadView: Send {
     fn is_open(&self) -> bool;
 }
 
-/// "Upload": the window of the sessions. What the person confirms in its
+/// "Dreamer upload": the window of the sessions. What the person confirms in its
 /// wizard is kept, and the sessions that it approved go at once, in its
 /// last step. The window itself shows an upload that runs when it opens,
 /// and comes to the front when it is open already.
@@ -112,7 +112,7 @@ fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
         return view.ended(&End::operation_failed(
             "Another upload runs".to_owned(),
             Some(format!(
-                "Close this window and choose {UPLOAD} again to see how far it is."
+                "Close this window and choose {DREAMER_UPLOAD} again to see how far it is."
             )),
         ));
     };
@@ -261,16 +261,22 @@ fn sessions_word(count: usize) -> String {
 /// context: the question whether to choose
 /// the sessions to upload now ([`sessions::take_offer`] says when).
 pub fn offer(seams: &Seams<'_>) {
-    let product = product(seams.env.home());
-    let question = Question {
+    if seams
+        .desktop
+        .ask(&offer_question(&product(seams.env.home())))
+    {
+        review(seams);
+    }
+}
+
+/// The question of [`offer`].
+pub fn offer_question(product: &str) -> Question {
+    Question {
         text: format!(
-            "{product} can keep your Claude Code sessions, so that it learns from them. Nothing goes before you choose. Choose the sessions to upload now? Later, choose Clients → Claude Code → {UPLOAD} in the menu."
+            "{product} can learn from your Claude Code sessions. Choose the ones to upload?"
         ),
         yes: "Choose sessions".to_owned(),
         no: "Later".to_owned(),
-    };
-    if seams.desktop.ask(&question) {
-        review(seams);
     }
 }
 

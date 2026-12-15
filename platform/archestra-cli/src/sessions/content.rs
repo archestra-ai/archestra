@@ -1,145 +1,103 @@
 //! The content of a line of a session, for the search and the preview of
-//! the review: what the person and Claude said and did (prompts, answers,
-//! thinking, tool calls and their results, attachments, titles), each text
-//! with what it is.
+//! the review: what the person typed and what Claude answered, each text
+//! with who wrote it.
 //!
-//! Every line of a transcript also carries a record of where and how it was
-//! written: the folder (`cwd`), the branch, ids, the version, the model, the
-//! usage. They are the same on every line, so a search in them finds every
-//! session (the name of the person is in the folder): they are left out.
+//! Nothing else is content:
+//!
+//! - The record of each line: the folder (`cwd`), the branch, ids, the
+//!   version, the model, the usage. They are the same on every line, so a
+//!   search in them finds every session (the name of the person is in the
+//!   folder).
+//! - What Claude Code writes into a turn of the person: system reminders,
+//!   notices of the IDE, the output of commands and hooks, the summary of a
+//!   compacted conversation.
+//! - Tool calls and their results, attachments, the thinking of Claude,
+//!   titles and summaries, and the lines of subagents.
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// A prompt of the person.
 pub(crate) const YOU: &str = "You";
 /// An answer of Claude.
 pub(crate) const CLAUDE: &str = "Claude";
 
-/// The fields of a line with content, and what they are when the field
-/// does not say more.
-const CONTENT_FIELDS: [(&str, &str); 9] = [
-    ("message", ""),
-    ("toolUseResult", "Tool result"),
-    ("attachment", "Attachment"),
-    ("content", "Note"),
-    ("summary", "Summary"),
-    ("lastPrompt", YOU),
-    ("aiTitle", "Title"),
-    ("customTitle", "Title"),
-    ("wakeupText", "Note"),
+/// The tags of what Claude Code writes into a turn of the person: the
+/// block of each tag, with its text, is no content.
+const INSERTED_TAGS: [&str; 16] = [
+    "system-reminder",
+    "ide_opened_file",
+    "ide_selection",
+    "ide_diagnostics",
+    "command-name",
+    "command-message",
+    "command-args",
+    "command-contents",
+    "local-command-stdout",
+    "local-command-stderr",
+    "local-command-caveat",
+    "bash-stdout",
+    "bash-stderr",
+    "user-prompt-submit-hook",
+    "task-notification",
+    "pasted_content_meta",
 ];
 
-/// Keys of the record inside the content: ids, types, hashes, signatures.
-const RECORD_KEYS: [&str; 11] = [
-    "id",
-    "type",
-    "uuid",
-    "signature",
-    "hash",
-    "cwd",
-    "sessionId",
-    "session_id",
-    "tool_use_id",
-    "cache_control",
-    "caller",
-];
-
-/// The texts of a line with what each is: `None` when the line is not JSON
-/// (a file of a tool result is plain text).
-pub(crate) fn texts(line: &str) -> Option<Vec<(String, String)>> {
-    let value: Value = serde_json::from_str(line.trim()).ok()?;
-    let Value::Object(fields) = &value else {
-        return Some(Vec::new());
+/// The texts of a line with who wrote each: none for a line that is not
+/// a message of the person or an answer of Claude.
+pub(crate) fn texts(line: &str) -> Vec<(String, String)> {
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line.trim()) else {
+        return Vec::new();
     };
-    let role = match fields.get("type").and_then(Value::as_str) {
-        Some("user") => YOU,
-        Some("assistant") => CLAUDE,
-        _ => "",
+    let flag = |name: &str| fields.get(name).and_then(Value::as_bool) == Some(true);
+    if flag("isSidechain") || flag("isMeta") || flag("isCompactSummary") {
+        return Vec::new();
+    }
+    let Some(message) = fields.get("message") else {
+        return Vec::new();
     };
-    let mut out = Vec::new();
-    for (field, kind) in CONTENT_FIELDS {
-        let Some(value) = fields.get(field) else {
-            continue;
-        };
-        match field {
-            "message" => message(value, role, &mut out),
-            _ => strings(value, kind, &mut out),
+    let (who, own): (&str, fn(&str) -> String) = match fields.get("type").and_then(Value::as_str) {
+        Some("user") => (YOU, without_inserted),
+        // An answer that Claude Code made up, such as an error of the
+        // API, is not Claude's.
+        Some("assistant")
+            if message.get("model").and_then(Value::as_str) != Some("<synthetic>") =>
+        {
+            (CLAUDE, |text: &str| text.to_owned())
         }
-    }
-    Some(out)
+        _ => return Vec::new(),
+    };
+    let parts: Vec<&str> = match message.get("content") {
+        Some(Value::String(text)) => vec![text],
+        // The text parts only: no tool call, tool result, image or thinking.
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect(),
+        _ => Vec::new(),
+    };
+    parts
+        .into_iter()
+        .map(own)
+        .filter(|text| !text.trim().is_empty())
+        .map(|text| (who.to_owned(), text))
+        .collect()
 }
 
-/// The content of a message: its text, or its parts.
-fn message(message: &Value, role: &str, out: &mut Vec<(String, String)>) {
-    let role = if role.is_empty() { "Message" } else { role };
-    match message.get("content") {
-        Some(Value::String(text)) => out.push((role.to_owned(), text.clone())),
-        Some(Value::Array(parts)) => {
-            for part in parts {
-                let Value::Object(part) = part else {
-                    continue;
-                };
-                part_texts(part, role, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn part_texts(part: &Map<String, Value>, role: &str, out: &mut Vec<(String, String)>) {
-    match part.get("type").and_then(Value::as_str) {
-        Some("text") => strings(part.get("text").unwrap_or(&Value::Null), role, out),
-        Some("thinking") => strings(
-            part.get("thinking").unwrap_or(&Value::Null),
-            &format!("{CLAUDE}, thinking"),
-            out,
-        ),
-        Some("tool_use") => {
-            let name = part.get("name").and_then(Value::as_str).unwrap_or("tool");
-            strings(
-                part.get("input").unwrap_or(&Value::Null),
-                &format!("Tool call · {name}"),
-                out,
-            );
-        }
-        Some("tool_result") => strings(
-            part.get("content").unwrap_or(&Value::Null),
-            "Tool result",
-            out,
-        ),
-        _ => {
-            let value = Value::Object(part.clone());
-            strings(&value, role, out);
+/// The text of the person without the blocks that Claude Code wrote into
+/// it.
+fn without_inserted(text: &str) -> String {
+    let mut text = text.to_owned();
+    for tag in INSERTED_TAGS {
+        let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
+        while let Some(start) = text.find(&open) {
+            let end = text[start..]
+                .find(&close)
+                .map_or(text.len(), |at| start + at + close.len());
+            text.replace_range(start..end, "");
         }
     }
-}
-
-/// Every string of a value, but those of the record.
-fn strings(value: &Value, kind: &str, out: &mut Vec<(String, String)>) {
-    match value {
-        Value::String(text) => out.push((kind.to_owned(), text.clone())),
-        Value::Array(items) => {
-            for item in items {
-                strings(item, kind, out);
-            }
-        }
-        Value::Object(fields) => {
-            for (key, item) in fields {
-                if !is_record_key(key) {
-                    strings(item, kind, out);
-                }
-            }
-        }
-        Value::Number(_) | Value::Bool(_) | Value::Null => {}
-    }
-}
-
-fn is_record_key(key: &str) -> bool {
-    RECORD_KEYS.contains(&key)
-        || key.ends_with("Uuid")
-        || key.ends_with("UUID")
-        || key.ends_with("Id")
-        || key.ends_with("_id")
+    text.trim().to_owned()
 }
 
 #[cfg(test)]
@@ -147,7 +105,14 @@ mod tests {
     use super::*;
 
     fn kinds_and_texts(line: Value) -> Vec<(String, String)> {
-        texts(&line.to_string()).unwrap()
+        texts(&line.to_string())
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(kind, text)| ((*kind).to_owned(), (*text).to_owned()))
+            .collect()
     }
 
     #[test]
@@ -157,57 +122,60 @@ mod tests {
             "gitBranch": "mark/feature", "version": "2.1.0", "slug": "mark-s-work",
             "message": {"role": "user", "content": "Fix the build"},
         });
-        assert_eq!(
-            kinds_and_texts(line),
-            [("You".to_owned(), "Fix the build".to_owned())]
-        );
+        assert_eq!(kinds_and_texts(line), pairs(&[("You", "Fix the build")]));
     }
 
     #[test]
-    fn the_parts_of_a_message_say_what_they_are() {
+    fn an_answer_is_its_text_without_thinking_or_tool_calls() {
         let line = serde_json::json!({
             "type": "assistant",
             "message": {"id": "msg_1", "model": "m", "role": "assistant", "usage": {"input_tokens": 1},
                 "content": [
                     {"type": "thinking", "thinking": "Plan", "signature": "c2ln"},
                     {"type": "text", "text": "Done"},
-                    {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls", "description": "List"}},
+                    {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}},
                 ]},
         });
-        let got = kinds_and_texts(line);
-        let expected = [
-            ("Claude, thinking", "Plan"),
-            ("Claude", "Done"),
-            ("Tool call · Bash", "ls"),
-            ("Tool call · Bash", "List"),
-        ];
-        assert_eq!(
-            got,
-            expected
-                .iter()
-                .map(|(kind, text)| ((*kind).to_owned(), (*text).to_owned()))
-                .collect::<Vec<_>>()
-        );
+        assert_eq!(kinds_and_texts(line), pairs(&[("Claude", "Done")]));
     }
 
     #[test]
-    fn tool_results_and_attachments_are_content_without_their_ids() {
-        let line = serde_json::json!({
-            "type": "user", "sourceToolAssistantUUID": "a1",
+    fn what_claude_code_writes_into_a_turn_is_not_content() {
+        let typed = serde_json::json!({
+            "type": "user",
             "message": {"role": "user", "content": [
-                {"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "out"}]},
+                {"type": "text", "text": "<ide_opened_file>The user opened C:\\Users\\mark\\a.rs</ide_opened_file>"},
+                {"type": "text", "text": "Fix the login\n<system-reminder>The user's email is mark@example.com</system-reminder>"},
             ]},
-            "toolUseResult": {"stdout": "out", "interrupted": false},
-            "attachment": {"type": "mcp", "needsAuthMcpServers": ["archestra_staging"]},
         });
-        let got = kinds_and_texts(line);
-        let kinds: Vec<&str> = got.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds, ["Tool result", "Tool result", "Attachment"]);
-        assert_eq!(got[2].1, "archestra_staging");
+        assert_eq!(kinds_and_texts(typed), pairs(&[("You", "Fix the login")]));
+        let not_content = [
+            // A tool result, with what the tool gave.
+            serde_json::json!({"type": "user", "toolUseResult": {"stdout": "mark"},
+                "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "mark"}]}}),
+            serde_json::json!({"type": "attachment", "attachment": {"type": "skill_listing", "content": "mark"}}),
+            serde_json::json!({"type": "user", "isMeta": true,
+                "message": {"role": "user", "content": "Caveat: mark"}}),
+            serde_json::json!({"type": "user", "isCompactSummary": true,
+                "message": {"role": "user", "content": "Summary: mark"}}),
+            serde_json::json!({"type": "user",
+                "message": {"role": "user", "content": "<command-name>/mark</command-name><command-args></command-args>"}}),
+            serde_json::json!({"type": "assistant", "isSidechain": true,
+                "message": {"role": "assistant", "content": [{"type": "text", "text": "mark"}]}}),
+            serde_json::json!({"type": "assistant",
+                "message": {"model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "API Error: mark"}]}}),
+            serde_json::json!({"type": "summary", "summary": "mark", "leafUuid": "u1"}),
+            serde_json::json!({"type": "ai-title", "aiTitle": "mark"}),
+            serde_json::json!({"type": "last-prompt", "lastPrompt": "mark"}),
+        ];
+        for line in not_content {
+            assert_eq!(kinds_and_texts(line.clone()), [], "{line}");
+        }
     }
 
     #[test]
-    fn a_line_that_is_not_json_has_no_parsed_content() {
-        assert!(texts("plain text of a tool result").is_none());
+    fn a_line_that_is_not_json_has_no_content() {
+        assert!(texts("plain text of a tool result").is_empty());
     }
 }

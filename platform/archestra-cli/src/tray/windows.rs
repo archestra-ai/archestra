@@ -1541,12 +1541,20 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
     });
     let font = message_font(dpi);
     let text_height = |width| measure(&text, width, font);
+    // The width of each label: a long one makes its button wider.
+    let labels: Vec<i32> = (0..buttons)
+        .map(|index| {
+            // SAFETY: plain call; null for a control that is not there.
+            let control = unsafe { GetDlgItem(window, (FIRST_BUTTON + index) as i32) };
+            text_width(&wide(control_text(control)), font)
+        })
+        .collect();
     let layout = if field {
         // The height of a line of the font: of the text in the field.
         let line = measure_with(&wide("Ag"), 0, font, DT_SINGLELINE).1;
-        look::field_layout(dpi, buttons, note, line, text_height)
+        look::field_layout(dpi, &labels, note, line, text_height)
     } else {
-        look::dialog_layout(dpi, details, buttons, text_height)
+        look::dialog_layout(dpi, details, &labels, text_height)
     };
     // No borrow while a control is moved: Windows sends messages then.
     let before = DIALOG.with_borrow_mut(|state| {
@@ -2315,4 +2323,27 @@ fn class_icons() -> (HICON, HICON) {
         }
     });
     (or_stock_icon(large as HICON), or_stock_icon(small as HICON))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The offer of the review of the sessions, in its dialog: for a look
+    /// (`--ignored`), not for a check.
+    #[test]
+    #[ignore = "opens a dialog on the desktop"]
+    fn offer_dialog_for_a_look() {
+        let question = actions::sessions::offer_question("Archestra");
+        let pressed = dialog(&Dialog {
+            title: "Archestra".to_owned(),
+            text: question.text,
+            details: None,
+            field: None,
+            note: None,
+            buttons: vec![question.yes, question.no],
+            copy: None,
+        });
+        println!("pressed: {pressed:?}");
+    }
 }

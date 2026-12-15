@@ -7,7 +7,8 @@
 //!    sign-in of this computer.
 //!
 //! On the first two steps a search field finds the sessions with words the
-//! person names, in all their files, and "Leave out found" unchecks them.
+//! person names, in their messages and Claude's answers, and "Leave out
+//! found" unchecks them.
 //! The totals of what goes show under the list. Nothing goes before the
 //! person confirms the second step; [`crate::sessions::Review`] keeps what
 //! they choose.
@@ -83,7 +84,7 @@ use crate::tray::actions::sessions::{
     Confirmed, ReviewWindow, UploadView, state_line, watched_end,
 };
 use crate::tray::look::{self, Area, ReviewPiece, ReviewRows, scaled};
-use crate::tray::model::UPLOAD;
+use crate::tray::model::DREAMER_UPLOAD;
 use crate::tray::status::End;
 
 const CLASS_NAME: &str = "ArchestraTraySessions";
@@ -155,7 +156,7 @@ const SESSION_COLUMNS: [(&str, i32, bool); 6] = [
 ];
 const SESSION_STATE_COLUMN: usize = 4;
 const LIMIT_LABEL: &str = "Propose";
-const SEARCH_CUE: &str = "Search the sessions for private words";
+const SEARCH_CUE: &str = "Search your messages and Claude's replies";
 const READING: &str = "Reading your Claude Code sessions. The first time takes a while.";
 const NO_SESSIONS: &str = "This computer has no Claude Code sessions.";
 
@@ -225,6 +226,11 @@ struct State {
     preview_number: usize,
     preview_stop: Option<Arc<AtomicBool>>,
     previewed: Previewed,
+    /// What the preview shows, and the scale of its font: a font sent to
+    /// RichEdit takes the colours of its text away, so it gets one only
+    /// when the scale changes, and its text again then.
+    preview_parts: Vec<(String, PreviewLook)>,
+    preview_dpi: u32,
     progress: Box<dyn Fn() -> Option<Progress> + Send>,
     upload: Arc<Mutex<UploadShared>>,
     /// The lines of the upload that the window shows.
@@ -400,6 +406,8 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
             preview_number: 0,
             preview_stop: None,
             previewed: Arc::default(),
+            preview_parts: Vec::new(),
+            preview_dpi: 0,
             progress: window_of.progress,
             upload,
             shown_lines: 0,
@@ -860,7 +868,7 @@ fn step_view() -> Option<StepView> {
                 heading: format!("Step 1 of 3: Choose the projects to upload to {target}"),
                 text: match review {
                     Some(review) => format!(
-                        "{}\n\nLeave out whole projects and folders here. In the next step you can leave out single sessions. The search finds private words in the files of the sessions.",
+                        "{}\n\nLeave out whole projects and folders here. In the next step you can leave out single sessions. The search finds words in your messages and Claude's replies.",
                         state_line(review, (state.progress)().as_ref())
                     ),
                     None => state.text.clone(),
@@ -930,7 +938,7 @@ fn step_view() -> Option<StepView> {
                         "This upload started in a terminal. You can close this window: the upload goes on.".to_owned()
                     }
                     _ => format!(
-                        "You can close this window: the upload goes on. {UPLOAD} in the menu opens it again."
+                        "You can close this window: the upload goes on. {DREAMER_UPLOAD} in the menu opens it again."
                     ),
                 };
                 StepView {
@@ -1135,7 +1143,7 @@ fn lay_out(window: HWND) {
     place(LOG_ID, layout.list, font);
     place(PROGRESS_ID, layout.progress, font);
     place(STATUS_ID, layout.status, font);
-    place(PREVIEW_ID, layout.preview, font);
+    place_preview(window, layout.preview, font, dpi);
     let margin = scaled(8, dpi) as usize;
     // SAFETY: a control of ours: the room between its edge and its text.
     unsafe {
@@ -1633,7 +1641,45 @@ fn previewed(window: HWND, number: usize) {
     }
 }
 
+/// Places the preview. Its font only when the scale changed: then its
+/// text again, with its colours.
+fn place_preview(window: HWND, area: Area, font: HFONT, dpi: u32) {
+    let preview = control(window, PREVIEW_ID);
+    if preview.is_null() {
+        return;
+    }
+    // SAFETY: a control of this window.
+    unsafe {
+        MoveWindow(
+            preview,
+            area.left,
+            area.top,
+            area.right - area.left,
+            area.bottom - area.top,
+            1,
+        )
+    };
+    let parts = WIZARD.with_borrow_mut(|state| {
+        let state = state.as_mut()?;
+        (state.preview_dpi != dpi).then(|| {
+            state.preview_dpi = dpi;
+            state.preview_parts.clone()
+        })
+    });
+    if let Some(parts) = parts {
+        // SAFETY: a control of ours; RichEdit copies what it needs of the
+        // font.
+        unsafe { SendMessageW(preview, WM_SETFONT, font as usize, 0) };
+        show_preview(window, &parts);
+    }
+}
+
 fn show_preview(window: HWND, parts: &[(String, PreviewLook)]) {
+    WIZARD.with_borrow_mut(|state| {
+        if let Some(state) = state {
+            state.preview_parts = parts.to_vec();
+        }
+    });
     let colours = DIALOG.with_borrow(|state| {
         let colours = state.colours.as_ref()?;
         // The panel of the details, as the log of the upload has it.

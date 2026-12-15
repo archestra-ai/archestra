@@ -41,10 +41,10 @@ pub enum Look {
     Note,
 }
 
-/// One place of a session: a message, or a value of its data.
+/// One place of a session: a message of the person or an answer of Claude.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
-    /// What it is: "You", "Claude", "Tool call · Bash", "Data · cwd".
+    /// Who wrote it: "You" or "Claude".
     pub kind: String,
     /// When, as the person reads it, or "".
     pub time: String,
@@ -221,10 +221,6 @@ fn read_file(
     found: &mut Found,
 ) -> io::Result<Option<()>> {
     let mut reader = BufReader::with_capacity(256 * 1024, File::open(path)?);
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
     let mut line = Vec::new();
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -242,17 +238,9 @@ fn read_file(
         if !terms.is_empty() && !contains_any(&text, terms) {
             continue;
         }
-        match content::texts(&text) {
-            Some(texts) => read_line(&text, texts, terms, found),
-            // A file of a tool result is text.
-            None if !found.start => {
-                let text = text.trim();
-                if let Some(place) = place_of(format!("File · {name}"), String::new(), text, terms)
-                {
-                    found.add(place);
-                }
-            }
-            None => {}
+        let texts = content::texts(&text);
+        if !texts.is_empty() {
+            read_line(&text, texts, terms, found);
         }
     }
 }
@@ -466,7 +454,8 @@ mod tests {
             .iter()
             .map(|place| place.kind.as_str())
             .collect();
-        assert_eq!(kinds, ["You", "Claude", "Tool call · Bash", "Tool result"]);
+        // Not the tool call or the tool result.
+        assert_eq!(kinds, ["You", "Claude"]);
         assert_eq!(marked(&preview.places[0]), ["Hunter2"]);
         assert_eq!(preview.places[0].text, "The API key is Hunter2, keep it");
         assert!(!preview.places[0].time.is_empty());
@@ -474,7 +463,7 @@ mod tests {
         assert_eq!(
             parts[0],
             (
-                "“hunter2”: 4 places in this session.\n".to_owned(),
+                "“hunter2”: 2 places in this session.\n".to_owned(),
                 Look::Note
             )
         );
@@ -486,21 +475,12 @@ mod tests {
         let line = serde_json::json!({"type": "user", "cwd": "C:\\Users\\mark\\secret-project",
             "gitBranch": "mark/x", "attachment": {"type": "mcp", "servers": ["mark-server"]},
             "message": {"role": "user", "content": "hello"}});
-        let preview = run(&[line.clone(), line.clone(), line], "mark");
+        let preview = run(&[line.clone(), line.clone(), line.clone()], "mark");
+        assert!(preview.places.is_empty());
+        let preview = run(&[line.clone(), line.clone(), line], "hello");
         assert_eq!(preview.places.len(), 1);
-        assert_eq!(preview.places[0].kind, "Attachment");
         assert_eq!(preview.places[0].times, 3);
-        assert_eq!(marked(&preview.places[0]), ["mark"]);
-    }
-
-    #[test]
-    fn a_tool_result_in_the_message_and_its_record_is_on_one_line() {
-        let line = serde_json::json!({"type": "user",
-            "message": {"role": "user", "content": [{"type": "tool_result", "content": "token abc"}]},
-            "toolUseResult": {"stdout": "token abc"}});
-        let preview = run(&[line], "abc");
-        assert_eq!(preview.places.len(), 1);
-        assert_eq!(preview.places[0].times, 1);
+        assert_eq!(marked(&preview.places[0]), ["hello"]);
     }
 
     #[test]
@@ -541,15 +521,14 @@ mod tests {
     }
 
     #[test]
-    fn a_text_file_of_a_tool_result_shows_its_lines() {
+    fn a_text_file_of_a_tool_result_has_no_place() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("toolu_1.txt");
         fs::write(&path, "line one\nthe token is abc123\n").unwrap();
         let preview = PreviewJob::new(0, "abc123", vec![path])
             .run(&AtomicBool::new(false))
             .unwrap();
-        assert_eq!(preview.places.len(), 1);
-        assert_eq!(preview.places[0].kind, "File · toolu_1.txt");
+        assert!(preview.places.is_empty());
     }
 
     #[test]

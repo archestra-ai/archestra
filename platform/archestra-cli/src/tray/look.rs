@@ -227,11 +227,13 @@ pub struct DialogLayout {
 }
 
 /// The layout of a dialog at `dpi`. `text_height` gives the height of the
-/// text broken into lines of the width it gets.
+/// text broken into lines of the width it gets. `buttons`: the width of
+/// the text of each button, in pixels at `dpi`: a long one makes its button
+/// wider.
 pub fn dialog_layout(
     dpi: u32,
     details: bool,
-    buttons: usize,
+    buttons: &[i32],
     text_height: impl FnOnce(i32) -> i32,
 ) -> DialogLayout {
     let px = |value: i32| scaled(value, dpi);
@@ -253,7 +255,7 @@ pub fn dialog_layout(
     });
     let content_bottom = details.map_or(text.bottom, |area| area.bottom);
     let footer_top = content_bottom + px(22);
-    let (buttons, height) = footer(dpi, width, footer_top, &vec![0; buttons], px(12));
+    let (buttons, height) = footer(dpi, width, footer_top, buttons, px(12));
     DialogLayout {
         width,
         height,
@@ -287,10 +289,11 @@ pub fn field_frame(dpi: u32, focused: bool) -> (i32, i32) {
 /// The field is one line under it, as wide as the window without its
 /// padding, and the buttons end where the field ends. `note`: one more line
 /// under the field. `line` is the height of a line of the font; the text of
-/// the field is in the middle of its frame.
+/// the field is in the middle of its frame. `buttons`: the width of the
+/// text of each button, as [`dialog_layout`] has it.
 pub fn field_layout(
     dpi: u32,
-    buttons: usize,
+    buttons: &[i32],
     note: bool,
     line: i32,
     text_height: impl FnOnce(i32) -> i32,
@@ -326,7 +329,7 @@ pub fn field_layout(
     });
     let content_bottom = note.map_or(field.bottom, |area| area.bottom);
     let footer_top = content_bottom + padding;
-    let (buttons, height) = footer(dpi, width, footer_top, &vec![0; buttons], padding);
+    let (buttons, height) = footer(dpi, width, footer_top, buttons, padding);
     DialogLayout {
         width,
         height,
@@ -990,9 +993,27 @@ mod tests {
     }
 
     #[test]
+    fn a_long_label_makes_its_button_of_a_dialog_wider() {
+        // "Choose sessions" is about 100 px wide at 100%: wider than the
+        // smallest button.
+        let layout = dialog_layout(96, false, &[100, 30], |_| 20);
+        let widths: Vec<i32> = layout
+            .buttons
+            .iter()
+            .map(|area| area.right - area.left)
+            .collect();
+        assert_eq!(widths, [100 + 2 * BUTTON_TEXT_INSET, BUTTON_WIDTH]);
+        let field = field_layout(96, &[100], false, 15, |_| 15);
+        assert_eq!(
+            field.buttons[0].right - field.buttons[0].left,
+            100 + 2 * BUTTON_TEXT_INSET
+        );
+    }
+
+    #[test]
     fn a_dialog_at_150_percent_is_the_one_at_100_percent_made_larger() {
         let at = |dpi: u32| {
-            dialog_layout(dpi, false, 2, |width| {
+            dialog_layout(dpi, false, &[0, 0], |width| {
                 assert_eq!(width, scaled(420 - 48, dpi));
                 // Two lines of the message font.
                 scaled(32, dpi)
@@ -1037,7 +1058,7 @@ mod tests {
 
     #[test]
     fn the_details_go_between_the_text_and_the_buttons() {
-        let layout = dialog_layout(96, true, 2, |_| 20);
+        let layout = dialog_layout(96, true, &[0, 0], |_| 20);
         let details = layout.details.expect("the box of the details");
         assert_eq!(layout.width, 560);
         assert_eq!(
@@ -1048,12 +1069,12 @@ mod tests {
         assert_eq!(layout.footer_top, details.bottom + 22);
         assert_eq!(layout.height, layout.footer_top + 50);
         // A text of no height still gets one line.
-        assert_eq!(dialog_layout(96, false, 1, |_| 0).text.bottom, 22 + 20);
+        assert_eq!(dialog_layout(96, false, &[0], |_| 0).text.bottom, 22 + 20);
     }
 
     #[test]
     fn the_field_of_a_dialog_is_one_line_under_its_text() {
-        let layout = field_layout(96, 2, false, 15, |width| {
+        let layout = field_layout(96, &[0, 0], false, 15, |width| {
             assert_eq!(width, 420 - 48);
             15
         });
@@ -1073,7 +1094,7 @@ mod tests {
         assert_eq!(layout.buttons[1].right, field.right);
 
         // A line that the person only reads is under the field.
-        let noted = field_layout(96, 2, true, 15, |_| 15);
+        let noted = field_layout(96, &[0, 0], true, 15, |_| 15);
         let note = noted.note.expect("the note");
         assert_eq!((note.left, note.right), (24, 396));
         assert_eq!((note.top, note.bottom), (77, 92));
@@ -1081,10 +1102,10 @@ mod tests {
 
         // At twice the scale everything is twice as large, and a font that
         // is higher than the field makes the field higher.
-        let large = field_layout(192, 2, false, 30, |_| 30);
+        let large = field_layout(192, &[0, 0], false, 30, |_| 30);
         let field = large.field.expect("the field");
         assert_eq!(field.bottom - field.top, 56);
-        let tall = field_layout(96, 2, false, 40, |_| 40);
+        let tall = field_layout(96, &[0, 0], false, 40, |_| 40);
         let field = tall.field.expect("the field");
         assert_eq!(field.bottom - field.top, 48);
         // The round of a corner grows with the scale; the line under the
@@ -1093,7 +1114,7 @@ mod tests {
         assert_eq!(field_frame(96, true), (8, 2));
         assert_eq!(field_frame(144, false), (12, 1));
         assert_eq!(field_frame(144, true), (12, 3));
-        assert_eq!(dialog_layout(96, false, 2, |_| 16).field, None);
+        assert_eq!(dialog_layout(96, false, &[0, 0], |_| 16).field, None);
     }
 
     #[test]

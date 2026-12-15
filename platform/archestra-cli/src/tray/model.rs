@@ -62,7 +62,7 @@ pub struct State {
     /// disconnected, and connects it again with no approval.
     pub keeps_setups: bool,
     /// This desktop has the window of the upload of the Claude Code
-    /// sessions: Claude Code has the line that opens it.
+    /// sessions: the menu has the line that opens it.
     pub upload: bool,
     /// The menu of this desktop draws a picture before a line: a line says
     /// its state with its [`Sign`], and not with words. The renderer sets
@@ -312,9 +312,8 @@ pub enum Action {
     AtLogin {
         on: bool,
     },
-    /// "Upload", under Claude Code: the window of the Claude Code
-    /// sessions, which chooses them, uploads them and shows how the upload
-    /// goes.
+    /// "Dreamer upload": the window of the Claude Code sessions, which
+    /// chooses them, uploads them and shows how the upload goes.
     UploadSessions,
     Quit,
 }
@@ -443,7 +442,7 @@ pub fn menu(state: &State) -> Vec<Entry> {
             },
             detail: None,
             icon: state.signs.then_some(Icon::sign(clients_sign)),
-            entries: clients_entries(state, state.upload && current.connected),
+            entries: clients_entries(state),
         });
         entries.push(Entry::Submenu {
             label: "Local MCP bridge".to_owned(),
@@ -453,6 +452,14 @@ pub fn menu(state: &State) -> Vec<Entry> {
                 .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
+        // One line for the upload: its window does the rest.
+        if state.upload && current.connected {
+            entries.push(item(
+                DREAMER_UPLOAD.to_owned(),
+                Action::UploadSessions,
+                Mark::None,
+            ));
+        }
         entries.push(Entry::Separator);
     }
     // One line for the update: the update that the check of every minute
@@ -683,13 +690,12 @@ fn any_in_work(apps: &[AppLine]) -> bool {
 /// connects here, then the line that opens the Connect page, where the
 /// other clients are set up. A client that the program cannot connect to
 /// the current deployment has no line: one that the deployment does not
-/// offer, and one that it sets up on its Connect page only. With `upload`,
-/// Claude Code has the line that opens the window of its sessions.
-fn clients_entries(state: &State, upload: bool) -> Vec<Entry> {
+/// offer, and one that it sets up on its Connect page only.
+fn clients_entries(state: &State) -> Vec<Entry> {
     let mut entries: Vec<Entry> = state
         .apps
         .iter()
-        .filter_map(|app| app_entry(app, state.signs, upload && app.id == CLAUDE_CODE))
+        .filter_map(|app| app_entry(app, state.signs))
         .collect();
     if !entries.is_empty() {
         entries.push(Entry::Separator);
@@ -708,10 +714,8 @@ pub const MORE_CLIENTS: &str = "More clients…";
 
 /// The line of a client. `None`: the program cannot connect it to the
 /// current deployment, so the menu does not list it. With `signs`, the
-/// state is the badge on the logo, and the line has no words for it. With
-/// `upload`, its last line opens the window of the upload of its sessions,
-/// whatever its state: the upload needs no client connected.
-fn app_entry(app: &AppLine, signs: bool, upload: bool) -> Option<Entry> {
+/// state is the badge on the logo, and the line has no words for it.
+fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
     let action = |label: &str, action: Action| item(label.to_owned(), action, Mark::None);
     let connect = |label: &str| action(label, Action::Connect { app: app.id });
     let disconnect = || action("Disconnect", Action::Disconnect { app: app.id });
@@ -809,12 +813,6 @@ fn app_entry(app: &AppLine, signs: bool, upload: bool) -> Option<Entry> {
             (Sign::Working, "Cancelling…")
         }
     };
-    if upload {
-        if !entries.is_empty() {
-            entries.push(Entry::Separator);
-        }
-        entries.push(action(UPLOAD, Action::UploadSessions));
-    }
     Some(Entry::Submenu {
         label: app.label.to_owned(),
         detail: (!signs).then(|| detail.to_owned()),
@@ -1054,12 +1052,9 @@ fn quit() -> Entry {
     item("Quit".to_owned(), Action::Quit, Mark::None)
 }
 
-/// The id of Claude Code among the apps.
-const CLAUDE_CODE: &str = "claude-code";
-
-/// The line under Claude Code that opens the window of the upload of its
-/// sessions.
-pub const UPLOAD: &str = "Upload";
+/// The line that opens the window of the upload of the sessions, which
+/// the Dreamer of the deployment reads.
+pub const DREAMER_UPLOAD: &str = "Dreamer upload";
 
 fn item(label: String, action: Action, mark: Mark) -> Entry {
     Entry::Item {
@@ -1200,57 +1195,26 @@ mod tests {
         (detail, drawn(&entries))
     }
 
-    /// The lines under Claude Code in the clients.
-    fn claude_code_lines(state: &State) -> Vec<String> {
-        let (_, lines) = clients(state);
-        let start = lines
-            .iter()
-            .position(|line| line.contains("Claude Code") && line.ends_with('>'))
-            .expect("the line of Claude Code");
-        lines[start + 1..]
-            .iter()
-            .take_while(|line| line.starts_with(' '))
-            .map(|line| line.trim().to_owned())
-            .collect()
-    }
-
     #[test]
-    fn claude_code_has_the_upload_of_its_sessions_and_the_top_has_no_line_for_them() {
+    fn the_top_of_the_menu_has_the_dreamer_upload_and_no_client_has_it() {
         let mut state = state();
-        assert!(!claude_code_lines(&state).contains(&"Upload -> UploadSessions".to_owned()));
-        state.upload = true;
-        assert_eq!(
-            claude_code_lines(&state),
-            [
-                "Disconnect -> Disconnect { app: \"claude-code\" }",
-                "---",
-                "Upload -> UploadSessions"
-            ]
+        assert!(
+            !top(&state)
+                .iter()
+                .any(|line| line.contains("UploadSessions"))
         );
+        state.upload = true;
+        let lines = top(&state);
+        let bridge = lines
+            .iter()
+            .position(|line| line.starts_with("Local MCP bridge"))
+            .expect("the line of the bridge");
+        assert_eq!(lines[bridge + 1], "Dreamer upload -> UploadSessions");
         // The upload needs no client connected.
         state.apps[0].status = AppStatus::NotConnected;
-        assert_eq!(
-            claude_code_lines(&state),
-            [
-                "Connect -> Connect { app: \"claude-code\" }",
-                "---",
-                "Upload -> UploadSessions"
-            ]
-        );
-        // Another client has no such line, and the top of the menu has none.
-        let (_, lines) = clients(&state);
-        assert_eq!(
-            lines
-                .iter()
-                .filter(|line| line.contains("UploadSessions"))
-                .count(),
-            1
-        );
-        assert!(
-            !drawn(&menu(&state))
-                .iter()
-                .any(|line| !line.starts_with(' ') && line.contains("sessions"))
-        );
+        assert!(top(&state).contains(&"Dreamer upload -> UploadSessions".to_owned()));
+        let (_, clients) = clients(&state);
+        assert!(!clients.iter().any(|line| line.contains("UploadSessions")));
     }
 
     #[test]

@@ -470,7 +470,7 @@ impl Wizard<'_> {
         } else if self.editing {
             "Type words to find. Quotes keep a phrase.".to_owned()
         } else {
-            "Press / to find private words in the sessions.".to_owned()
+            "Press / to find words in your messages and Claude's replies.".to_owned()
         };
         format!("Search: [{field}]  {state}")
     }
@@ -829,7 +829,7 @@ mod tests {
         assert_eq!(checked(&review), ["s1", "s2", "s4", "s5"]);
         // Esc clears the search: all the sessions show again.
         let (_, screen) = play(&mut review, &keys(&[Key::Char('/'), Key::Esc, Key::Q]));
-        assert!(screen.contains("Press / to find private words"), "{screen}");
+        assert!(screen.contains("Press / to find words"), "{screen}");
         assert!(review.search().is_none());
     }
 

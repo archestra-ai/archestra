@@ -8,7 +8,7 @@
 //!    leaves out single sessions.
 //! 3. The upload ([`super::upload`]).
 //!
-//! On both first steps, a search of the files of the sessions
+//! On both first steps, a search of the messages of the sessions
 //! ([`super::search`]) shows the sessions with words the person names, so
 //! that they can leave out what is private. The totals show what goes.
 //!

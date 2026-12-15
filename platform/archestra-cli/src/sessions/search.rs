@@ -1,9 +1,10 @@
-//! The search of the review: words in the files of the sessions, so that the
-//! person finds the sessions with private or sensitive content and leaves
-//! them out. A session matches when every word of the search is in the
-//! content of one of its files (the transcript, its subagents and the
-//! results of its tools: [`content`]), in any case. The record of each line
-//! (its folder, ids) is not searched. Words in quotes are one phrase.
+//! The search of the review: words in what the person typed and what Claude
+//! answered, so that the person finds the sessions with private or
+//! sensitive content and leaves them out. A session matches when every word
+//! of the search is in its messages ([`content`]), in any case. Nothing
+//! else is searched: not the record of each line (its folder, ids), not
+//! what Claude Code wrote into a turn, not tool calls and their results.
+//! Words in quotes are one phrase.
 //!
 //! A search reads every file of the sessions it covers, so it runs off the
 //! window's thread and stops when the person changes the search.
@@ -145,12 +146,12 @@ fn search_file(
         if !terms.iter().any(|term| raw.contains(term.as_str())) {
             continue;
         }
-        // Then the content only: the record of each line (its folder, ids)
-        // is the same on every line.
-        let texts = match content::texts(&text) {
-            Some(texts) => texts.into_iter().map(|(_, text)| text).collect(),
-            None => vec![text.into_owned()],
-        };
+        // Then what the person typed and what Claude answered only
+        // ([`content::texts`]).
+        let texts: Vec<String> = content::texts(&text)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
         let mut any = false;
         for text in &texts {
             let lower = text.to_lowercase();
@@ -207,7 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_matches_when_its_files_have_every_word() {
+    fn a_session_matches_when_its_messages_have_every_word() {
         let dir = tempfile::tempdir().unwrap();
         let main = dir.path().join("a.jsonl");
         let tool = dir.path().join("a-tool.txt");
@@ -216,16 +217,20 @@ mod tests {
                 "message": {"role": "user", "content": text}})
             .to_string()
         };
+        let answered = serde_json::json!({"type": "assistant",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "Customer ACME contract"}]}})
+        .to_string();
         fs::write(
             &main,
             format!(
-                "{}\n{}\n",
+                "{}\n{}\n{answered}\n",
                 said("the password is \"hunter2\"\nnext"),
                 said("nothing")
             ),
         )
         .unwrap();
-        fs::write(&tool, "Customer ACME contract\n").unwrap();
+        // The output of a tool is not searched.
+        fs::write(&tool, "toolsecret\n").unwrap();
         let other = dir.path().join("b.jsonl");
         fs::write(&other, format!("{}\n", said("PASSWORD only"))).unwrap();
         let sessions = vec![
@@ -256,6 +261,14 @@ mod tests {
         // The folder of every line is the record, not the content.
         let name = SearchJob::new("mark", vec![(0, vec![main]), (1, vec![other])]).unwrap();
         assert!(name.run(&AtomicBool::new(false)).unwrap().hits.is_empty());
+        let tool_output = SearchJob::new("toolsecret", vec![(0, vec![tool])]).unwrap();
+        assert!(
+            tool_output
+                .run(&AtomicBool::new(false))
+                .unwrap()
+                .hits
+                .is_empty()
+        );
     }
 
     #[test]

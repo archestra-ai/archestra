@@ -67,9 +67,10 @@ const docsGroupOrder: Record<ArchestraToolGroupId, number> = {
   llm: 16,
   limits: 17,
   logs: 18,
-  teams: 19,
-  permissions: 20,
-  plugins: 21,
+  usage: 19,
+  teams: 20,
+  permissions: 21,
+  plugins: 22,
 };
 const docsGroupLabelOverrides: Partial<Record<ArchestraToolGroupId, string>> = {
   meta: "Tool Discovery",
@@ -457,6 +458,7 @@ const toolPageGroups: Record<string, { slug: string; title: string }> = {
   Teams: { slug: "organization", title: "Organization" },
   Permissions: { slug: "organization", title: "Organization" },
   Plugins: { slug: "organization", title: "Organization" },
+  Usage: { slug: "usage", title: "Usage" },
 };
 
 function splitToolReference(markdown: string): {
@@ -517,6 +519,8 @@ function splitToolReference(markdown: string): {
     guardrails:
       "Inspect policy decisions, request reviews, and resolve blocked actions.",
     organization: "Manage limits, teams, and plugins.",
+    usage:
+      "Read usage and cost reports for teams, agents, models, MCP tools, apps, and skills.",
   };
   const cards = [...pages]
     .map(

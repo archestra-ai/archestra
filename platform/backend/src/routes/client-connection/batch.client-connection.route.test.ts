@@ -218,6 +218,7 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "claude-code",
           mode: "update",
           revokedInArchestra: false,
+          fromPage: null,
           previous: expect.objectContaining({
             setupId: receipt.id,
             source: "receipt",
@@ -231,6 +232,7 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "codex",
           mode: "update",
           revokedInArchestra: false,
+          fromPage: null,
           previous: expect.objectContaining({
             setupId: latest.id,
             source: "latest",

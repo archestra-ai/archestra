@@ -59,11 +59,15 @@ describe("connect runs: the page follows the approval and the result", () => {
     await app.close();
   });
 
-  async function takenRun(clientId: ConnectionSetupClientId = "claude-code") {
+  /** `choices`: what the page's "Choose what to include" asked for. */
+  async function takenRun(
+    clientId: ConnectionSetupClientId = "claude-code",
+    choices: Record<string, unknown> = {},
+  ) {
     const made = await app.inject({
       method: "POST",
       url: "/api/client-connections/runs",
-      payload: { clientId, platform: "windows" },
+      payload: { clientId, platform: "windows", ...choices },
     });
     expect(made.statusCode, made.body).toBe(200);
     const { id } = made.json<{ id: string }>();
@@ -213,6 +217,46 @@ describe("connect runs: the page follows the approval and the result", () => {
         signIn: { state: "done", at: "2026-12-12T10:00:00Z" },
       }),
     );
+  });
+
+  test("the approval starts the run's app from the page's choices", async () => {
+    const run = await takenRun("claude-code", {
+      exclude: ["proxy"],
+      gateway: "my-gateway",
+      plugins: ["review"],
+    });
+    const request = await startApproval({
+      run,
+      clients: [
+        { clientId: "claude-code", mode: "update" },
+        { clientId: "codex", mode: "new" },
+      ],
+    });
+    const review = await app.inject({
+      url: `/api/client-connections/${request.id}`,
+    });
+    expect(review.statusCode, review.body).toBe(200);
+    expect(review.json().clients).toEqual([
+      expect.objectContaining({
+        clientId: "claude-code",
+        fromPage: {
+          exclude: ["proxy"],
+          gateway: "my-gateway",
+          plugins: ["review"],
+        },
+      }),
+      expect.objectContaining({ clientId: "codex", fromPage: null }),
+    ]);
+
+    // A run that names no choices leaves the row where it starts.
+    const plain = await takenRun();
+    const plainRequest = await startApproval({ run: plain });
+    const plainReview = await app.inject({
+      url: `/api/client-connections/${plainRequest.id}`,
+    });
+    expect(plainReview.json().clients).toEqual([
+      expect.objectContaining({ clientId: "claude-code", fromPage: null }),
+    ]);
   });
 
   test("a failed setup fails the run; a program of before reports no parts", async () => {

@@ -215534,6 +215534,41 @@
                             ],
                             "additionalProperties": false
                           },
+                          "fromPage": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "exclude": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tools",
+                                    "skills",
+                                    "proxy",
+                                    "plugins"
+                                  ]
+                                }
+                              },
+                              "gateway": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "plugins": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "exclude",
+                              "gateway",
+                              "plugins"
+                            ],
+                            "additionalProperties": false
+                          },
                           "revokedInArchestra": {
                             "type": "boolean"
                           }
@@ -215542,6 +215577,7 @@
                           "clientId",
                           "mode",
                           "previous",
+                          "fromPage",
                           "revokedInArchestra"
                         ],
                         "additionalProperties": false

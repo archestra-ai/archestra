@@ -87,10 +87,30 @@ export type PreviousConnectionSetup = z.infer<
   typeof PreviousConnectionSetupSchema
 >;
 
+/**
+ * What the Connect page's "Choose what to include" asked for, from the
+ * connect run that started the request. The approval row starts from it.
+ */
+export const ConnectPageChoicesSchema = z.object({
+  /** Parts the page left out. */
+  exclude: z.array(z.enum(CONNECT_SETUP_PARTS)),
+  /** Gateway slug or id picked on the page; null: the default gateway. */
+  gateway: z.string().nullable(),
+  /** Plugin slugs kept on the page; null: every plugin on offer. */
+  plugins: z.array(z.string()).nullable(),
+});
+
+export type ConnectPageChoices = z.infer<typeof ConnectPageChoicesSchema>;
+
 export const ConnectionRequestClientSchema = z.object({
   clientId: ConnectionSetupClientIdSchema,
   mode: ConnectClientModeSchema,
   previous: PreviousConnectionSetupSchema.nullable(),
+  /**
+   * The Connect page's choices, when its click started the request for this
+   * app. They win over `previous`: the person just made them.
+   */
+  fromPage: ConnectPageChoicesSchema.nullable(),
   /**
    * A `current` app whose setup the user revoked in Manage: the page shows it
    * as disconnected, ticked. A `current` app that is not revoked is not shown.

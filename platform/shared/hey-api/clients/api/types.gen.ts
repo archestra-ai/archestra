@@ -57110,6 +57110,11 @@ export type GetClientConnectionResponses = {
                 skillIds: Array<string> | null;
                 pluginIds: Array<string> | null;
             } | null;
+            fromPage: {
+                exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
+                gateway: string | null;
+                plugins: Array<string> | null;
+            } | null;
             revokedInArchestra: boolean;
         }>;
     };

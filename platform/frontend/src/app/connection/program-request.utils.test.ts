@@ -32,6 +32,41 @@ describe("rowStart", () => {
       },
       gatewayId: "gw-earlier",
       provider: "anthropic",
+      pluginSlugs: null,
+    });
+  });
+
+  test("the Connect page's choices win over the earlier setup's", () => {
+    const start = rowStart({
+      ...app("claude-code", {
+        provider: "anthropic",
+        model: "claude-sonnet",
+        includeSkills: false,
+        pluginIds: [],
+      }),
+      // Skills turned on, the LLM proxy left out, and one plugin kept.
+      fromPage: {
+        exclude: ["proxy"],
+        gateway: "gw-page",
+        plugins: ["review"],
+      },
+    });
+    expect(start).toMatchObject({
+      exclude: ["proxy"],
+      gatewayId: "gw-page",
+      pluginSlugs: ["review"],
+      preset: { pluginIds: null },
+    });
+    // A page that left out nothing gets everything, whatever the setup had.
+    expect(
+      rowStart({
+        ...app("claude-code", { includeSkills: false, pluginIds: [] }),
+        fromPage: { exclude: [], gateway: null, plugins: null },
+      }),
+    ).toMatchObject({
+      exclude: [],
+      gatewayId: "gw-earlier",
+      pluginSlugs: null,
     });
   });
 });
@@ -98,6 +133,7 @@ function app(
           ...previous,
         } as RequestedApp["previous"])
       : null,
+    fromPage: null,
     revokedInArchestra: false,
   };
 }

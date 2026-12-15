@@ -135,8 +135,11 @@ can show the connect as it goes:
 2. The program takes it once: `POST /api/client-connections/runs/take` `{ run }`
    (public) answers `{ clientId }`; 409 when taken, 410 when expired, 404 when
    unknown.
-3. The program names it in the batch start (`run`). The request keeps the run;
-   the run then follows the decision and the result of its app, both reports
+3. The program names it in the batch start (`run`). The request keeps the run
+   and the page's choices for the run's app (`gateway`, `plugins`, `exclude`);
+   the review reports them on that app as `fromPage`, and the approval row
+   starts from them rather than from the earlier setup. The run then follows
+   the decision and the result of its app, both reports
    (after the setup, after the sign-in). Another account's decision declines
    the run; its approval also sets `approvedByAnotherAccount`.
 4. `GET /api/client-connections/runs/:id` (the same user) answers its state:
@@ -151,7 +154,9 @@ can show the connect as it goes:
    `reconnect: true`, and then follows the result. The page leaves the
    approval step out for such a run and waits for no sign-in tab. A run of
    another account refuses the refresh (410), so that the click gets its own
-   approval.
+   approval. So does a run whose choices differ from the kept setup: a part
+   left out that the setup has or kept that it lacks, another gateway, or
+   other plugins. That approval starts from the page's choices.
 
 A run is no credential: it never stands in for the approval. A run that does
 not fit a request (not taken, expired, of another app or system) is left out,

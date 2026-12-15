@@ -46,14 +46,33 @@ export interface RowStart {
   gatewayId: string | null;
   /** The earlier setup's provider; null: the page's default provider. */
   provider: SupportedProvider | null;
+  /** Plugins kept on the Connect page, by slug; null: every plugin on offer. */
+  pluginSlugs: string[] | null;
 }
 
 /**
- * The row starts from the app's earlier setup when the request has one, else
- * from the Connect page defaults. How models authenticate and the base URL
- * are not carried over: an admin decides the first, and the page the second.
+ * The row starts from the choices the person made on the Connect page when
+ * its click started the request: they just made them. Else from the app's
+ * earlier setup when the request has one, else from the Connect page
+ * defaults. How models authenticate and the base URL are not carried over:
+ * an admin decides the first, and the page the second.
  */
 export function rowStart(app: RequestedApp): RowStart {
+  const earlier = earlierStart(app);
+  const page = app.fromPage;
+  if (!page) return earlier;
+  return {
+    exclude: OPTIONAL_PARTS.filter((part) => page.exclude.includes(part)),
+    // The page picks no skills one by one, nor a model: those stay the
+    // earlier setup's. Its plugins are its own, by slug.
+    preset: { ...earlier.preset, pluginIds: null },
+    gatewayId: page.gateway ?? earlier.gatewayId,
+    provider: earlier.provider,
+    pluginSlugs: page.plugins,
+  };
+}
+
+function earlierStart(app: RequestedApp): RowStart {
   const previous = app.previous;
   if (!previous) {
     const defaults = defaultConnectChoices(app.clientId);
@@ -62,6 +81,7 @@ export function rowStart(app: RequestedApp): RowStart {
       preset: { model: null, skillIds: null, pluginIds: null },
       gatewayId: null,
       provider: null,
+      pluginSlugs: null,
     };
   }
   // The server sends no provider for a setup that did not route its models.
@@ -85,6 +105,7 @@ export function rowStart(app: RequestedApp): RowStart {
     },
     gatewayId: previous.mcpGatewayId,
     provider,
+    pluginSlugs: null,
   };
 }
 
@@ -103,10 +124,11 @@ export function rowStartsFrom(params: {
 }): string | null {
   const { app, label, deviceName, appName } = params;
   if (app.revokedInArchestra)
-    return app.previous
+    return app.previous && !app.fromPage
       ? `You revoked its access in ${appName}. Approving connects it again, starting from its earlier choices.`
       : `You revoked its access in ${appName}. Approving connects it again.`;
   if (app.mode !== "update") return null;
+  if (app.fromPage) return "Starts from your choices on the Connect page.";
   if (!app.previous) return "Starts from the default choices.";
   return app.previous.source === "receipt"
     ? "Starts from the choices of its current setup."

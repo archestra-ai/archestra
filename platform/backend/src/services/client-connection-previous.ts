@@ -108,6 +108,7 @@ export async function reviewConnectClients(params: {
       clientId: client.clientId,
       mode: client.mode,
       previous,
+      fromPage: null,
       revokedInArchestra:
         client.mode === "current" &&
         picked?.source === "receipt" &&

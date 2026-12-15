@@ -1698,6 +1698,7 @@ describe("ConnectionPage (a request of the archestra program)", () => {
             clientId,
             mode: "new",
             previous: null,
+            fromPage: null,
             revokedInArchestra: false,
           })),
         }),
@@ -2909,7 +2910,12 @@ describe("ConnectPage with the archestra program", () => {
     // The run carries the setup's choices.
     await waitFor(() =>
       expect(runStarts).toEqual([
-        { clientId: "claude-code", platform: "windows", exclude: [] },
+        {
+          clientId: "claude-code",
+          platform: "windows",
+          // The deployment offers neither the LLM proxy nor skills.
+          exclude: ["proxy", "skills"],
+        },
       ]),
     );
     // The link opens in a hidden frame; the page stays where it is.
@@ -3104,7 +3110,8 @@ describe("ConnectPage with the archestra program", () => {
           clientId: "claude-code",
           platform: "windows",
           gateway: "gw-1",
-          exclude: ["proxy"],
+          // Skills are not on offer here: left out too.
+          exclude: ["proxy", "skills"],
         },
       ]),
     );
@@ -3505,7 +3512,12 @@ describe("ConnectPage with the archestra program", () => {
       await userEvent.click(await findConnectButton());
       await waitFor(() =>
         expect(runStarts).toEqual([
-          { clientId: "claude-code", platform: "macos", exclude: [] },
+          {
+            clientId: "claude-code",
+            platform: "macos",
+            // The deployment offers neither the LLM proxy nor skills.
+            exclude: ["proxy", "skills"],
+          },
         ]),
       );
       await waitFor(() => expect(openedLinks()).toEqual([connectLink()]));

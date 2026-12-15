@@ -272,6 +272,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       if (run === "anotherAccount") {
         throw new ApiError(410, SETUP_OF_ANOTHER_ACCOUNT);
       }
+      // The page asked for other parts than the setup gives: the click gets
+      // its own approval, which starts from the page's choices.
+      if (run === "otherChoices") {
+        throw new ApiError(410, SETUP_OF_OTHER_CHOICES);
+      }
       const baseUrl = getPublicRequestOrigin(request);
       const deploymentId = await connectDeploymentId();
       const next = mintRevokeToken();
@@ -496,6 +501,8 @@ const UNKNOWN_SETUP_TOKEN = "Unknown setup token";
 const SETUP_REVOKED = "This setup is revoked. Connect the app again.";
 const SETUP_OF_ANOTHER_ACCOUNT =
   "This setup is of another account. Connect the app again.";
+const SETUP_OF_OTHER_CHOICES =
+  "The Connect page asked for other choices than this setup has. Approve the new setup.";
 
 /**
  * The plan of a setup from its app's builder, with `token` as the setup's

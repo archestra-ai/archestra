@@ -445,6 +445,7 @@ const programRequest = {
       clientId: "claude-code",
       mode: "new",
       previous: null,
+      fromPage: null,
       revokedInArchestra: false,
     },
   ],

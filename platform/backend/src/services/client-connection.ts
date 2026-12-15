@@ -21,6 +21,7 @@ import type {
   BoundConnectClient,
   ClientConnectionReview,
   ConnectClientMode,
+  ConnectPageChoices,
 } from "@/types/client-connection";
 import type {
   ConnectionSetupClientId,
@@ -188,7 +189,7 @@ class ClientConnectionService {
     const deviceCode = randomBytes(32).toString("base64url");
     const expiresAt = Date.now() + TTL;
     // The Connect page follows this approval when the program names its run.
-    const runHash = params.run
+    const linked = params.run
       ? await clientConnectionRunService.linkApproval({
           run: params.run,
           requestId: id,
@@ -212,7 +213,10 @@ class ClientConnectionService {
       expiresAt,
       pollHash: sha256Hex(deviceCode),
       tokens,
-      ...(runHash ? { runHash } : {}),
+      ...(linked ? { runHash: linked.runHash } : {}),
+      ...(linked?.choices
+        ? { fromPage: { clientId: linked.clientId, choices: linked.choices } }
+        : {}),
     };
     await cacheManager.set(pendingKey(id), pending, TTL);
     await cacheManager.set(
@@ -355,6 +359,8 @@ class ClientConnectionService {
             clientId: pending.clientId,
             mode: "new",
             previous: null,
+            // The page's choices are the request's own, above.
+            fromPage: null,
             revokedInArchestra: false,
           },
         ],
@@ -367,11 +373,17 @@ class ClientConnectionService {
       gateway: null,
       plugins: null,
       kind: "batch",
-      clients: await reviewConnectClients({
-        clients: pending.clients,
-        deviceName: pending.deviceName ?? null,
-        ...viewer(),
-      }),
+      clients: (
+        await reviewConnectClients({
+          clients: pending.clients,
+          deviceName: pending.deviceName ?? null,
+          ...viewer(),
+        })
+      ).map((client) =>
+        pending.fromPage?.clientId === client.clientId
+          ? { ...client, fromPage: pending.fromPage.choices }
+          : client,
+      ),
     };
   }
 }
@@ -427,6 +439,11 @@ interface BatchPending {
   >;
   /** The connect run the program named, when the Connect page follows it. */
   runHash?: string;
+  /** The Connect page's choices for the app of that run. */
+  fromPage?: {
+    clientId: ConnectionSetupClientId;
+    choices: ConnectPageChoices;
+  };
 }
 
 type Pending = SinglePending | BatchPending;

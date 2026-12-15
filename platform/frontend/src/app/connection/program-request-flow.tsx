@@ -66,6 +66,7 @@ export function ProgramRequestFlow({
     referenceIds: [
       ...Object.values(gatewayPicks),
       ...apps.map((app) => app.previous?.mcpGatewayId),
+      ...apps.map((app) => app.fromPage?.gateway),
       adminDefaultMcpGatewayId,
       defaultMcpGatewayId,
     ],
@@ -97,7 +98,8 @@ export function ProgramRequestFlow({
               };
             const start = rowStart(app);
             const picked = gatewayPicks[app.clientId] ?? null;
-            // The earlier setup's gateway, while the person can still use it.
+            // The gateway the Connect page named, else the earlier setup's,
+            // while the person can still use it.
             const earlierGateway =
               start.gatewayId &&
               gateways.gateways.some((g) => g.id === start.gatewayId)
@@ -116,6 +118,7 @@ export function ProgramRequestFlow({
               panel: {
                 client,
                 exclude: start.exclude,
+                pluginSlugs: start.pluginSlugs ?? undefined,
                 preset: start.preset,
                 mcpGateways: gateways.canRead ? gateways.gateways : null,
                 mcpGatewaysLoading: gateways.loading,

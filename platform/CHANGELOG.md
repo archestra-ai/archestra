@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.5.3](https://github.com/archestra-ai/archestra/compare/platform-v1.5.2...platform-v1.5.3) (2026-12-15)
+
+
+### Features
+
+* **apps:** add built-in usage report tools that apps can call (backport release/1.5) ([#12173](https://github.com/archestra-ai/archestra/issues/12173)) ([bd9d7a9](https://github.com/archestra-ai/archestra/commit/bd9d7a98ede72a1e809609bad3eb963018f8fed0))
+* **mcp:** add built-in tools for the remaining statistics and usage reports (backport release/1.5) ([#12209](https://github.com/archestra-ai/archestra/issues/12209)) ([638aad9](https://github.com/archestra-ai/archestra/commit/638aad98501c6620a0ffa78b8c5d637f5fa9ccff))
+* **usage:** break LLM usage down by subagent delegation (backport release/1.5) ([#12178](https://github.com/archestra-ai/archestra/issues/12178)) ([77885c3](https://github.com/archestra-ai/archestra/commit/77885c3aaa974bbbeb1208791443fc58e5c281da))
+
+
+### Bug Fixes
+
+* **azure:** default reasoning_effort on Entra ID connections (backport release/1.5) ([#12168](https://github.com/archestra-ai/archestra/issues/12168)) ([2169994](https://github.com/archestra-ai/archestra/commit/21699941f5cfcda9afba72c92603d318d579ecc4))
+* **connect:** keep PowerShell 7 module folders out of the Windows setup (backport release/1.5) ([#12140](https://github.com/archestra-ai/archestra/issues/12140)) ([dfb0854](https://github.com/archestra-ai/archestra/commit/dfb0854566ea3b516491c102d8a89667ae3a1a41))
+* **deps:** bump the agent-base image digest for the expat fix (release/1.5) ([#12215](https://github.com/archestra-ai/archestra/issues/12215)) ([dac8d07](https://github.com/archestra-ai/archestra/commit/dac8d07226641ec3919fdfa1b3c6990a2a6d8386))
+* **deps:** bump the Go modules pinned in Dockerfiles (release/1.5) ([#12164](https://github.com/archestra-ai/archestra/issues/12164)) ([751d218](https://github.com/archestra-ai/archestra/commit/751d218b02becb0d7692ba9788b53f94eaf6492b))
+* **frontend:** keep offline API write failures out of error reports (backport release/1.5) ([#12193](https://github.com/archestra-ai/archestra/issues/12193)) ([23311ee](https://github.com/archestra-ai/archestra/commit/23311ee1c739e1744e5fc7afa7945bc11cf57099))
+* **frontend:** keep refused sidebar run actions retryable (backport release/1.5) ([#12194](https://github.com/archestra-ai/archestra/issues/12194)) ([b9e6cea](https://github.com/archestra-ai/archestra/commit/b9e6cea0a7d4ac2563ae8b85a8fe20c27cda5a65))
+* **frontend:** release xterm's mouse listeners when a terminal unmounts mid-p (backport release/1.5) ([#12167](https://github.com/archestra-ai/archestra/issues/12167)) ([c77c157](https://github.com/archestra-ai/archestra/commit/c77c157312530198a32566723139ece68c7bfda3))
+* **llm-proxy:** omit empty turns after child return replay (backport release/1.5) ([#12151](https://github.com/archestra-ai/archestra/issues/12151)) ([0b68cad](https://github.com/archestra-ai/archestra/commit/0b68cadc21a73b56bcc0e6247811b8c4f57911f7))
+* **mcp-registry:** stop counting All-tools agents as users of a server (backport release/1.5) ([#12172](https://github.com/archestra-ai/archestra/issues/12172)) ([7aa4eec](https://github.com/archestra-ai/archestra/commit/7aa4eec10ed3d863c40bbc90c431e31027ac1e53))
+* **model-providers:** tidy the Edit API Key dialog layout (backport release/1.5) ([#12145](https://github.com/archestra-ai/archestra/issues/12145)) ([7dfe3c3](https://github.com/archestra-ai/archestra/commit/7dfe3c35c8acf036c778d259c4b13850393a5605))
+* **openappa:** backport run_tool exact names and subagent spawn, review, remedy and missing-fact fixes (release/1.5) ([#12196](https://github.com/archestra-ai/archestra/issues/12196)) ([ea509fc](https://github.com/archestra-ai/archestra/commit/ea509fcdff0d0f5e52e4610c0f1cc72745727d61))
+* **openappa:** stop the replay file editor crashing on two-part tool calls (backport release/1.5) ([#12139](https://github.com/archestra-ai/archestra/issues/12139)) ([135034b](https://github.com/archestra-ai/archestra/commit/135034be54291c9610a5b65efaddeff68648f4bd))
+* **security:** harden MCP install environment input (backport release/1.5) ([#12154](https://github.com/archestra-ai/archestra/issues/12154)) ([b2c6023](https://github.com/archestra-ai/archestra/commit/b2c60239a19f04ae8e8bfd7410742dc90182f101))
+
+
+### Dependencies
+
+* bump the rust-dependencies group across 1 directory with 5 updates ([#12176](https://github.com/archestra-ai/archestra/issues/12176)) ([312f2aa](https://github.com/archestra-ai/archestra/commit/312f2aab3ee4adbfa3799e74b92a293aa6ab0842))
+
+
+### Miscellaneous Chores
+
+* **deps:** bump node to 26.15.0 in agent-hermes and refresh OS packages (backport release/1.5) ([#12169](https://github.com/archestra-ai/archestra/issues/12169)) ([6f6e733](https://github.com/archestra-ai/archestra/commit/6f6e733908a14d150eee1f0727dba73daa140264))
+* **deps:** refresh the OS packages in the release images (release/1.5) ([#12163](https://github.com/archestra-ai/archestra/issues/12163)) ([df632a6](https://github.com/archestra-ai/archestra/commit/df632a64b6173b6cd225ea7f7f5aca4fa611701d))
+* update client versions (release/1.5) ([#12134](https://github.com/archestra-ai/archestra/issues/12134)) ([5907383](https://github.com/archestra-ai/archestra/commit/5907383d68e023e2637a0297eb50fbf2438ae160))
+* update client versions (release/1.5) ([#12214](https://github.com/archestra-ai/archestra/issues/12214)) ([c4abdb6](https://github.com/archestra-ai/archestra/commit/c4abdb602de99f8a50d7eb235d8496f4b425e771))
+
 ## [1.5.2](https://github.com/archestra-ai/archestra/compare/platform-v1.5.1...platform-v1.5.2) (2026-12-12)
 
 

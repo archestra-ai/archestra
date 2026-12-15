@@ -11,12 +11,14 @@ import {
 } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ConnectionSetupModel from "@/models/connection-setup";
+import OAuthClientModel from "@/models/oauth-client";
 import OrganizationModel from "@/models/organization";
 import SkillShareLinkModel from "@/models/skill-share-link";
 import {
   CONNECT_PLAN_BUILDERS,
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
+import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
 import { connectTicket } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -38,10 +40,14 @@ describe("archestra connect: one approval for several apps", () => {
   let user: User;
   let viewer: User;
   let organizationId: string;
+  let connectToken: string;
+  const setupIdByToken = new Map<string, string>();
   beforeEach(async ({ makeUser, makeOrganization, makeMember }) => {
     user = await makeUser();
     viewer = user;
     organizationId = (await makeOrganization()).id;
+    connectToken = "";
+    setupIdByToken.clear();
     await makeMember(user.id, organizationId);
     vi.mocked(userHasPermission).mockResolvedValue(true);
     CONNECT_PLAN_BUILDERS["claude-code"] = testBuilder;
@@ -125,12 +131,23 @@ describe("archestra connect: one approval for several apps", () => {
       clients?: Array<{ clientId: string; expiresAt: string }>;
     }>();
   }
-  function plan(ticket: string) {
+  function plan(ticket: string, token = connectToken) {
     return app.inject({
       method: "POST",
       url: "/api/client-connections/plan",
-      payload: { ticket, programVersion: "0.2.0" },
+      payload: { ticket, token, programVersion: "0.2.0" },
     });
+  }
+  async function redeemGrant(deviceCode: string) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/grant",
+      payload: { deviceCode },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    connectToken = response.json<{ access_token: string }>().access_token;
+    expect(connectToken).toMatch(/^cli_at_/);
+    return response.json();
   }
   function review(id: string) {
     return app.inject({ url: `/api/client-connections/${id}` });
@@ -414,6 +431,7 @@ describe("archestra connect: one approval for several apps", () => {
         expect(answer.clients?.map((client) => client.clientId)).toEqual([
           ...INSTALLER_CLIENT_IDS,
         ]);
+        await redeemGrant(pending.deviceCode);
 
         const tokens = new Set<string>();
         for (const { clientId, setupId } of setups) {
@@ -427,7 +445,7 @@ describe("archestra connect: one approval for several apps", () => {
           expect(redeemedPlan.json().plan).toMatchObject({ clientId, setupId });
           tokens.add(redeemedPlan.json().plan.revokeToken);
         }
-        expect(tokens.size).toBe(INSTALLER_CLIENT_IDS.length);
+        expect(tokens.size).toBe(1);
       } finally {
         for (const clientId of INSTALLER_CLIENT_IDS) {
           if (before[clientId])
@@ -588,6 +606,53 @@ describe("archestra connect: one approval for several apps", () => {
     });
   });
 
+  describe("grant", () => {
+    test("redeems one approval for one shared CLI grant, exactly once", async () => {
+      const pending = await started();
+      const claude = await setup();
+      const codex = await setup({ clientId: "codex" });
+      await approve(pending.id, [
+        { clientId: "claude-code", setupId: claude.setup.id },
+        { clientId: "codex", setupId: codex.setup.id },
+      ]);
+
+      const grant = await redeemGrant(pending.deviceCode);
+      expect(grant).toMatchObject({
+        token_type: "Bearer",
+        expires_in: 900,
+        scope: "connect mcp llm:proxy offline_access",
+      });
+      expect(grant.refresh_token).toMatch(/^cli_at_/);
+      const client = await OAuthClientModel.findByClientId("archestra-cli");
+      expect(client).toMatchObject({
+        public: true,
+        clientSecret: null,
+        disabled: false,
+      });
+      const first = await ConnectionSetupModel.findById(claude.setup.id);
+      const second = await ConnectionSetupModel.findById(codex.setup.id);
+      expect(first?.oauthGrantId).not.toBeNull();
+      expect(second?.oauthGrantId).toBe(first?.oauthGrantId);
+
+      const again = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/grant",
+        payload: { deviceCode: pending.deviceCode },
+      });
+      expect(again.statusCode).toBe(410);
+    });
+
+    test("does not redeem a grant before approval", async () => {
+      const pending = await started();
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/grant",
+        payload: { deviceCode: pending.deviceCode },
+      });
+      expect(response.statusCode).toBe(409);
+    });
+  });
+
   describe("plan", () => {
     test("redeems one app's ticket once, for the plan of its builder", async () => {
       const ticket = await boundTicket();
@@ -607,13 +672,10 @@ describe("archestra connect: one approval for several apps", () => {
       });
       // The origin the program redeemed on, without /v1.
       expect(body.plan.baseUrl).toMatch(/^http:\/\/localhost(:80)?$/);
-      expect(body.plan.revokeToken).toMatch(
-        /^archestra_cst_[A-Za-z0-9_-]{43}$/,
-      );
+      expect(body.plan.revokeToken).toMatch(/^cli_at_[A-Za-z0-9_-]{43}$/);
       const row = await ConnectionSetupModel.findById(ticket.setupId);
-      expect(row?.revokeTokenHash).toBe(
-        createHash("sha256").update(body.plan.revokeToken).digest("hex"),
-      );
+      expect(row?.revokeTokenHash).toBeNull();
+      expect(row?.oauthGrantId).not.toBeNull();
       expect(row?.consumedAt).not.toBeNull();
       expect((await plan(ticket.value)).statusCode).toBe(410);
     });
@@ -633,6 +695,8 @@ describe("archestra connect: one approval for several apps", () => {
 
     test("an app without a builder is refused before the claim; an unknown ticket is not found", async () => {
       const cursor = await setup({ clientId: "cursor" });
+      connectToken = (await issueArchestraCliGrantForSetups([cursor.setup]))
+        .access_token;
       const refused = await plan(cursor.rawToken);
       expect(refused.statusCode).toBe(409);
       expect(refused.json().error.message).toBe(
@@ -737,7 +801,12 @@ describe("archestra connect: one approval for several apps", () => {
       const reported = await app.inject({
         method: "POST",
         url: "/api/client-connections/result",
-        payload: { token: applied.revokeToken, outcome: "applied", ...details },
+        payload: {
+          token: applied.revokeToken,
+          setupId: applied.setupId,
+          outcome: "applied",
+          ...details,
+        },
       });
       expect(reported.statusCode, reported.body).toBe(204);
       expect(await storedResult(applied.setupId)).toEqual({
@@ -750,6 +819,7 @@ describe("archestra connect: one approval for several apps", () => {
         url: "/api/client-connections/result",
         payload: {
           token: applied.revokeToken,
+          setupId: applied.setupId,
           outcome: "applied",
           signIn: { state: "done", at: "2026-12-12T10:00:00Z" },
         },
@@ -890,7 +960,7 @@ describe("archestra connect: one approval for several apps", () => {
           ["/api/client-connections/revoke", { token: "x".repeat(40) }],
         ] as const) {
           const response = await open.inject({ method: "POST", url, payload });
-          expect([404, 410]).toContain(response.statusCode);
+          expect([400, 401, 404, 410]).toContain(response.statusCode);
         }
         expect(
           (
@@ -916,7 +986,13 @@ describe("archestra connect: one approval for several apps", () => {
     return app.inject({
       method: "POST",
       url: "/api/client-connections/result",
-      payload: { token, outcome },
+      payload: {
+        token,
+        outcome,
+        ...(token.startsWith("archestra_cst_")
+          ? {}
+          : { setupId: setupIdByToken.get(token) }),
+      },
     });
   }
   function revoke(token: string) {
@@ -930,8 +1006,9 @@ describe("archestra connect: one approval for several apps", () => {
   async function boundTicket(
     overrides: Partial<Parameters<typeof ConnectionSetupModel.create>[0]> = {},
   ) {
+    const clientId = overrides.clientId ?? "claude-code";
     const pending = await started({
-      clients: [{ clientId: "claude-code", mode: "new" }],
+      clients: [{ clientId, mode: "new" }],
     });
     const { setup: row } = await ConnectionSetupModel.create({
       organizationId,
@@ -942,14 +1019,13 @@ describe("archestra connect: one approval for several apps", () => {
       expiresAt: new Date(Date.now() + 900_000),
       ...overrides,
     });
-    const approved = await approve(pending.id, [
-      { clientId: "claude-code", setupId: row.id },
-    ]);
+    const approved = await approve(pending.id, [{ clientId, setupId: row.id }]);
     expect(approved.statusCode, approved.body).toBe(200);
+    await redeemGrant(pending.deviceCode);
     return {
       value: connectTicket({
         deviceCode: pending.deviceCode,
-        clientId: "claude-code",
+        clientId,
       }),
       deviceCode: pending.deviceCode,
       setupId: row.id,
@@ -961,10 +1037,12 @@ describe("archestra connect: one approval for several apps", () => {
     const ticket = await boundTicket(overrides);
     const response = await plan(ticket.value);
     expect(response.statusCode, response.body).toBe(200);
+    const revokeToken = response.json<{ plan: { revokeToken: string } }>().plan
+      .revokeToken;
+    setupIdByToken.set(revokeToken, ticket.setupId);
     return {
       setupId: ticket.setupId,
-      revokeToken: response.json<{ plan: { revokeToken: string } }>().plan
-        .revokeToken,
+      revokeToken,
     };
   }
   async function storedResult(setupId: string) {

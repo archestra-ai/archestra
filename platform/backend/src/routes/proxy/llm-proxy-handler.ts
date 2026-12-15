@@ -213,6 +213,7 @@ import {
   readPassthroughAuthenticationSnapshot,
   resolveAgent,
   validateLlmOAuthAccessToken,
+  validateLlmProxyIdentityToken,
   validatePassthroughVirtualKey,
   validateVirtualApiKey,
   virtualKeyRateLimiter,
@@ -700,6 +701,7 @@ async function handleObservedLLMProxy<
     : null;
   let virtualKeyId = authOverride?.virtualKeyId;
   let passthroughVirtualKeyId: string | undefined;
+  let identityTokenAuthenticated = false;
   // The first credential that names a billing team pays; the passthrough key
   // resolves first, matching its precedence for per-key limits.
   let billingTeamId = authOverride?.billingTeamId;
@@ -829,6 +831,7 @@ async function handleObservedLLMProxy<
   const authenticationSnapshot =
     !agentId &&
     passthroughVirtualKeyToken &&
+    hasArchestraTokenPrefix(passthroughVirtualKeyToken) &&
     !authOverride &&
     virtualKeyRateLimiter.hasRecentValidation(passthroughVirtualKeyToken)
       ? await readPassthroughAuthenticationSnapshot({
@@ -879,22 +882,34 @@ async function handleObservedLLMProxy<
       credential: passthroughVirtualKeyToken,
     });
     try {
-      const passthroughResult = await validatePassthroughVirtualKey({
+      const identityResult = await validateLlmProxyIdentityToken({
         tokenValue: passthroughVirtualKeyToken,
+        expectedProvider: providerName,
         agent: resolvedAgent,
-        oauthTokenCandidate,
-        authenticationSnapshot,
       });
+      if (identityResult?.userId) {
+        identityTokenAuthenticated = true;
+        passthroughUserId = identityResult.userId;
+        userId = identityResult.userId;
+        resolvedUser = await UserModel.getById(identityResult.userId);
+      } else {
+        const passthroughResult = await validatePassthroughVirtualKey({
+          tokenValue: passthroughVirtualKeyToken,
+          agent: resolvedAgent,
+          oauthTokenCandidate,
+          authenticationSnapshot,
+        });
+        passthroughVirtualKeyId = passthroughResult.passthroughVirtualKeyId;
+        passthroughUserId = passthroughResult.userId;
+        nonOAuthTokenHash = passthroughResult.nonOAuthTokenHash;
+        billingTeamId ??= passthroughResult.billingTeamId;
+        // Authenticated identity → overrides the unauthenticated X-Archestra-User-Id.
+        userId = passthroughResult.userId;
+        resolvedUser = passthroughResult.user;
+      }
       await virtualKeyRateLimiter.recordSuccess({
         credential: passthroughVirtualKeyToken,
       });
-      passthroughVirtualKeyId = passthroughResult.passthroughVirtualKeyId;
-      passthroughUserId = passthroughResult.userId;
-      nonOAuthTokenHash = passthroughResult.nonOAuthTokenHash;
-      billingTeamId ??= passthroughResult.billingTeamId;
-      // Authenticated identity → overrides the unauthenticated X-Archestra-User-Id.
-      userId = passthroughResult.userId;
-      resolvedUser = passthroughResult.user;
     } catch (error) {
       if (error instanceof ApiError && error.statusCode === 401) {
         await virtualKeyRateLimiter.recordFailure({
@@ -911,6 +926,7 @@ async function handleObservedLLMProxy<
   if (
     !authOverride &&
     !passthroughVirtualKeyId &&
+    !identityTokenAuthenticated &&
     provider.provider === "openai" &&
     provider.interactionType === "openai:responses" &&
     (isCodexOriginator(readSingleHeader(request.raw.headers, "originator")) ||
@@ -931,12 +947,13 @@ async function handleObservedLLMProxy<
   // The client owns refresh and rotation for this access token. Keep the
   // credential in request-local client options. Never resolve or save it as
   // an Archestra-managed provider credential.
-  const openAiCodexPassthrough = passthroughVirtualKeyId
-    ? resolveOpenAiCodexPassthrough({
-        provider,
-        headers: request.raw.headers,
-      })
-    : undefined;
+  const openAiCodexPassthrough =
+    passthroughVirtualKeyId || identityTokenAuthenticated
+      ? resolveOpenAiCodexPassthrough({
+          provider,
+          headers: request.raw.headers,
+        })
+      : undefined;
 
   // Authenticate and resolve API key (JWKS → virtual key → header extraction → keyless check)
   let apiKey: string | undefined;
@@ -957,7 +974,9 @@ async function handleObservedLLMProxy<
   /** A pool the virtual key or OAuth client was granted for the requested model. */
   let grantedPoolId: string | undefined;
   let wasOAuthAuthenticated = false;
-  let authMethod = authOverride?.authMethod;
+  let authMethod =
+    authOverride?.authMethod ??
+    (identityTokenAuthenticated ? ("oauth_user" as const) : undefined);
   let authenticatedApp = authOverride?.authenticatedApp;
   if (authOverride?.userId) {
     userId = authOverride.userId;
@@ -1309,6 +1328,7 @@ async function handleObservedLLMProxy<
       wasOAuthAuthenticated ||
       personalTokenUserId !== undefined,
     wasPassthroughKeyValidated: passthroughVirtualKeyId !== undefined,
+    wasIdentityTokenValidated: identityTokenAuthenticated,
     wasJwksAuthenticated,
     isInternalCall: internalCall,
     providerSuppliesServerCredential:

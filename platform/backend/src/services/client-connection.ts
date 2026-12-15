@@ -7,6 +7,7 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import { withDbTransaction } from "@/database";
 import ConnectionSetupModel from "@/models/connection-setup";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
+import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
 import { reviewConnectClients } from "@/services/client-connection-previous";
 import { clientConnectionRunService } from "@/services/client-connection-run";
 import {
@@ -24,6 +25,7 @@ import type {
   ConnectPageChoices,
 } from "@/types/client-connection";
 import type {
+  ConnectionSetup,
   ConnectionSetupClientId,
   ConnectionSetupPlatform,
 } from "@/types/connection-setup";
@@ -32,8 +34,9 @@ import type {
  * Browser approval of a client connection. The Node installer starts a
  * request for one app; `archestra connect` starts one for several apps of one
  * computer (a batch). The user approves in the browser, binding a setup they
- * prepared to each app's ticket; the terminal polls, then redeems each
- * ticket. See `routes/client-connection/README.md`.
+ * prepared to each app's ticket; the terminal polls, redeems one CLI grant,
+ * then redeems each ticket with the grant's connect token. See
+ * `routes/client-connection/README.md`.
  */
 class ClientConnectionService {
   async start(params: SingleStart | BatchClientConnectionStart) {
@@ -154,6 +157,50 @@ class ClientConnectionService {
       if (error instanceof ApiError) throw error;
     }
     return { status: "approved" };
+  }
+
+  /** Redeem one browser approval for the CLI's only long-lived grant. */
+  async redeemGrant(deviceCode: string) {
+    const state = await readConnectionState<PollState>(
+      pollKey(sha256Hex(deviceCode)),
+    );
+    if (!state || state.expiresAt <= Date.now() || state.status === "denied") {
+      throw requestGone();
+    }
+
+    let setups: ConnectionSetup[];
+    if ("tokens" in state) {
+      const boundClientIds = state.bound?.map(({ clientId }) => clientId);
+      const hashes = Object.entries(state.tokens).flatMap(
+        ([clientId, tokenHash]) =>
+          boundClientIds &&
+          !boundClientIds.includes(clientId as ConnectionSetupClientId)
+            ? []
+            : [tokenHash],
+      );
+      setups = await ConnectionSetupModel.findBoundRowsByTokenHashes(hashes);
+      if (boundClientIds && setups.length !== boundClientIds.length) {
+        throw grantNotApproved();
+      }
+    } else {
+      const setup = await ConnectionSetupModel.findByToken(
+        singleAppTicket(deviceCode),
+      );
+      setups = setup ? [setup] : [];
+    }
+    if (setups.length === 0) throw grantNotApproved();
+    if (
+      setups.some(
+        (setup) =>
+          setup.revokedAt ||
+          setup.consumedAt ||
+          setup.oauthGrantId ||
+          setup.expiresAt <= new Date(),
+      )
+    ) {
+      throw requestGone();
+    }
+    return issueArchestraCliGrantForSetups(setups);
   }
 
   /**
@@ -491,6 +538,13 @@ function requestGone(): ApiError {
   return new ApiError(
     410,
     "Connection request expired or already answered. Start the installer again.",
+  );
+}
+
+function grantNotApproved(): ApiError {
+  return new ApiError(
+    409,
+    "This connection is not approved yet. Finish the browser approval first.",
   );
 }
 

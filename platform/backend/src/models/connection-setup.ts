@@ -285,6 +285,91 @@ class ConnectionSetupModel {
       );
   }
 
+  /** The unexpired setup rows bound to any of these ticket hashes. */
+  static async findBoundRowsByTokenHashes(
+    tokenHashes: string[],
+  ): Promise<ConnectionSetup[]> {
+    if (tokenHashes.length === 0) return [];
+    const table = schema.connectionSetupsTable;
+    const rows = await db
+      .select()
+      .from(table)
+      .where(
+        and(
+          inArray(table.tokenHash, tokenHashes),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      );
+    return rows as ConnectionSetup[];
+  }
+
+  /** Link an unredeemed setup to a CLI grant exactly once. */
+  static async attachOAuthGrant(params: {
+    id: string;
+    grantId: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({ oauthGrantId: params.grantId })
+      .where(
+        and(
+          eq(table.id, params.id),
+          isNull(table.oauthGrantId),
+          isNull(table.consumedAt),
+          isNull(table.revokedAt),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  static async findByIdAndGrantId(params: {
+    id: string;
+    grantId: string;
+    tx?: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await (params.tx ?? db)
+      .select()
+      .from(table)
+      .where(
+        and(eq(table.id, params.id), eq(table.oauthGrantId, params.grantId)),
+      )
+      .limit(1);
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
+  static async findByGrantId(
+    grantId: string,
+    tx?: Transaction,
+  ): Promise<ConnectionSetup[]> {
+    const rows = await (tx ?? db)
+      .select()
+      .from(schema.connectionSetupsTable)
+      .where(eq(schema.connectionSetupsTable.oauthGrantId, grantId));
+    return rows as ConnectionSetup[];
+  }
+
+  /** Mark one setup revoked, keeping its original revocation time if present. */
+  static async revokeById(params: {
+    id: string;
+    tx: Transaction;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await params.tx
+      .update(table)
+      .set({
+        revokedAt: sql`coalesce(${table.revokedAt}, now())`,
+        revokedByUserId: sql`case when ${table.revokedAt} is null then ${table.userId} else ${table.revokedByUserId} end`,
+      })
+      .where(eq(table.id, params.id))
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
   /**
    * Extends an unredeemed, unrevoked ticket to ten minutes from now, but never
    * past an hour after its setup was created. Returns the new expiry, or null
@@ -309,7 +394,7 @@ class ConnectionSetupModel {
     return row?.expiresAt ?? null;
   }
 
-  /** Stores the hash of the revoke token minted with a setup's plan. */
+  /** Stores a legacy cst hash for old setup rows and compatibility fixtures. */
   static async setRevokeTokenHash(params: {
     id: string;
     revokeTokenHash: string;
@@ -319,33 +404,6 @@ class ConnectionSetupModel {
       .update(schema.connectionSetupsTable)
       .set({ revokeTokenHash: params.revokeTokenHash })
       .where(eq(schema.connectionSetupsTable.id, params.id));
-  }
-
-  /**
-   * Replaces the token of an unrevoked setup with a new one, for the holder
-   * of the one it has. Of two calls at once with the same token, one
-   * changes the setup. Returns the setup as it is now, or null when it is
-   * revoked or has another token.
-   */
-  static async rotateRevokeTokenHash(params: {
-    id: string;
-    from: string;
-    to: string;
-    tx: Transaction;
-  }): Promise<ConnectionSetup | null> {
-    const table = schema.connectionSetupsTable;
-    const [row] = await params.tx
-      .update(table)
-      .set({ revokeTokenHash: params.to })
-      .where(
-        and(
-          eq(table.id, params.id),
-          eq(table.revokeTokenHash, params.from),
-          isNull(table.revokedAt),
-        ),
-      )
-      .returning();
-    return (row as ConnectionSetup | undefined) ?? null;
   }
 
   /**

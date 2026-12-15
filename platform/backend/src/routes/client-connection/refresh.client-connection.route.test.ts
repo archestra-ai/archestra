@@ -15,7 +15,8 @@ import {
   CONNECT_PLAN_BUILDERS,
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
-import { mintRevokeToken, sha256Hex } from "@/services/connect-tickets";
+import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import { mintRevokeToken } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
@@ -37,10 +38,12 @@ describe("POST /api/client-connections/refresh", () => {
   let user: User;
   let viewer: User;
   let organizationId: string;
+  const setupIdByToken = new Map<string, string>();
   beforeEach(async ({ makeUser, makeOrganization, makeMember }) => {
     user = await makeUser();
     viewer = user;
     organizationId = (await makeOrganization()).id;
+    setupIdByToken.clear();
     await makeMember(user.id, organizationId);
     vi.mocked(userHasPermission).mockResolvedValue(true);
     CONNECT_PLAN_BUILDERS["claude-code"] = testBuilder;
@@ -60,7 +63,7 @@ describe("POST /api/client-connections/refresh", () => {
     await app.close();
   });
 
-  test("gives the setup's plan again with a new token, and the token sent stops working", async () => {
+  test("gives the setup's plan again with the same grant token", async () => {
     const setup = await redeemed();
     const response = await refresh(setup.token);
     expect(response.statusCode, response.body).toBe(200);
@@ -76,32 +79,15 @@ describe("POST /api/client-connections/refresh", () => {
       steps: [{ id: "note", type: "note", level: "ok", text: "Connected." }],
     });
     expect(plan.baseUrl).toMatch(/^http:\/\/localhost(:80)?$/);
-    expect(plan.revokeToken).toMatch(/^archestra_cst_[A-Za-z0-9_-]{43}$/);
-    expect(plan.revokeToken).not.toBe(setup.token);
+    expect(plan.revokeToken).toBe(setup.token);
+    expect(plan.revokeToken).toMatch(/^cli_at_[A-Za-z0-9_-]{43}$/);
 
     const row = await ConnectionSetupModel.findById(setup.id);
-    expect(row?.revokeTokenHash).toBe(sha256Hex(plan.revokeToken));
+    expect(row?.revokeTokenHash).toBeNull();
+    expect(row?.oauthGrantId).toBe(setup.grantId);
     expect(row?.revokedAt).toBeNull();
     expect(row?.consumedAt).toEqual(setup.consumedAt);
 
-    // The token of before names no setup any more, for any call.
-    expect((await refresh(setup.token)).statusCode).toBe(404);
-    for (const [url, payload] of [
-      ["/api/client-connections/result", { outcome: "applied" }],
-      ["/api/client-connections/revoke", {}],
-    ] as const) {
-      const old = await app.inject({
-        method: "POST",
-        url,
-        payload: { token: setup.token, ...payload },
-      });
-      expect(old.statusCode, url).toBe(404);
-    }
-    expect(
-      (await ConnectionSetupModel.findById(setup.id))?.revokedAt,
-    ).toBeNull();
-
-    // The new one is the setup's token: it gets the next plan.
     const again = await refresh(plan.revokeToken);
     expect(again.statusCode, again.body).toBe(200);
     expect(again.json().plan.setupId).toBe(setup.id);
@@ -115,6 +101,27 @@ describe("POST /api/client-connections/refresh", () => {
     expect(rows).toEqual([]);
   });
 
+  test("a legacy cst refresh is 410 while result and revoke keep working", async () => {
+    const setup = await legacyRedeemed();
+    expect((await refresh(setup.token)).statusCode).toBe(410);
+
+    const result = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/result",
+      payload: { token: setup.token, outcome: "applied" },
+    });
+    expect(result.statusCode, result.body).toBe(204);
+    const revoked = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/revoke",
+      payload: { token: setup.token },
+    });
+    expect(revoked.statusCode, revoked.body).toBe(204);
+    expect(
+      (await ConnectionSetupModel.findById(setup.id))?.revokedAt,
+    ).not.toBeNull();
+  });
+
   test("Claude Code's own builder makes the fresh plan", async () => {
     CONNECT_PLAN_BUILDERS["claude-code"] = claudeCodeBuilder;
     const setup = await redeemed();
@@ -125,7 +132,7 @@ describe("POST /api/client-connections/refresh", () => {
     expect(JSON.stringify(plan.steps)).not.toContain(setup.token);
     expect(
       (await ConnectionSetupModel.findById(setup.id))?.revokeTokenHash,
-    ).toBe(sha256Hex(plan.revokeToken));
+    ).toBeNull();
   });
 
   test("refuses a revoked setup, an unknown token and an app without a plan, and changes nothing", async () => {
@@ -137,9 +144,9 @@ describe("POST /api/client-connections/refresh", () => {
     });
     expect(revoked.statusCode).toBe(204);
     const refused = await refresh(byProgram.token);
-    expect(refused.statusCode).toBe(410);
+    expect(refused.statusCode).toBe(401);
     expect(refused.json().error.message).toBe(
-      "This setup is revoked. Connect the app again.",
+      "Your Archestra sign-in is not valid. Run archestra login again.",
     );
 
     // As the Connect page's own disconnect, or an admin's, leaves the setup.
@@ -151,10 +158,10 @@ describe("POST /api/client-connections/refresh", () => {
     expect((await refresh(onThePage.token)).statusCode).toBe(410);
     expect(
       (await ConnectionSetupModel.findById(onThePage.id))?.revokeTokenHash,
-    ).toBe(sha256Hex(onThePage.token));
+    ).toBeNull();
 
     expect((await refresh(`archestra_cst_${"C".repeat(43)}`)).statusCode).toBe(
-      404,
+      410,
     );
 
     const cursor = await redeemed({ clientId: "cursor" });
@@ -165,7 +172,7 @@ describe("POST /api/client-connections/refresh", () => {
     );
     expect(
       (await ConnectionSetupModel.findById(cursor.id))?.revokeTokenHash,
-    ).toBe(sha256Hex(cursor.token));
+    ).toBeNull();
   });
 
   test("a person who left the organization gets no plan, and the token stays", async () => {
@@ -176,7 +183,7 @@ describe("POST /api/client-connections/refresh", () => {
     expect((await refresh(setup.token)).statusCode).toBe(410);
     expect(
       (await ConnectionSetupModel.findById(setup.id))?.revokeTokenHash,
-    ).toBe(sha256Hex(setup.token));
+    ).toBeNull();
   });
 
   test("a plan that cannot be built leaves the token and the skills credential as they were", async ({
@@ -194,7 +201,7 @@ describe("POST /api/client-connections/refresh", () => {
     expect((await refresh(setup.token)).statusCode).toBe(500);
     expect(
       (await ConnectionSetupModel.findById(setup.id))?.revokeTokenHash,
-    ).toBe(sha256Hex(setup.token));
+    ).toBeNull();
     expect(await credentialsOf(setup.id)).toEqual([before]);
 
     CONNECT_PLAN_BUILDERS["claude-code"] = testBuilder;
@@ -261,7 +268,7 @@ describe("POST /api/client-connections/refresh", () => {
     expect(keyRow).toBeDefined();
     const untouched = await ConnectionSetupModel.findById(other.id);
     expect(untouched?.revokedAt).toBeNull();
-    expect(untouched?.revokeTokenHash).toBe(sha256Hex(other.token));
+    expect(untouched?.revokeTokenHash).toBeNull();
   });
 
   test("a setup the program had disconnected is connected again by its fresh plan", async () => {
@@ -280,15 +287,13 @@ describe("POST /api/client-connections/refresh", () => {
     });
   });
 
-  test("of two calls at once with one token, one gets the plan", async () => {
+  test("two calls at once with one grant token both get the plan", async () => {
     const setup = await redeemed();
     const answers = await Promise.all([
       refresh(setup.token),
       refresh(setup.token),
     ]);
-    expect(answers.map((answer) => answer.statusCode).sort()).toEqual([
-      200, 404,
-    ]);
+    expect(answers.map((answer) => answer.statusCode)).toEqual([200, 200]);
   });
 
   describe("the Connect page's run", () => {
@@ -308,6 +313,7 @@ describe("POST /api/client-connections/refresh", () => {
         url: "/api/client-connections/result",
         payload: {
           token: response.json().plan.revokeToken,
+          setupId: setup.id,
           outcome: "applied",
           signIn: { state: "needed" },
         },
@@ -337,7 +343,7 @@ describe("POST /api/client-connections/refresh", () => {
       );
       expect(
         (await ConnectionSetupModel.findById(setup.id))?.revokeTokenHash,
-      ).toBe(sha256Hex(setup.token));
+      ).toBeNull();
       // The run waits for the approval that the program starts next.
       expect(await runState(run)).toMatchObject({ state: "taken" });
     });
@@ -449,7 +455,7 @@ describe("POST /api/client-connections/refresh", () => {
   test("a computer gets 30 fresh plans a minute at most", async () => {
     const unknown = `archestra_cst_${"C".repeat(43)}`;
     for (let i = 0; i < 30; i++) {
-      expect((await refresh(unknown)).statusCode).toBe(404);
+      expect((await refresh(unknown)).statusCode).toBe(410);
     }
     const limited = await refresh(unknown);
     expect(limited.statusCode).toBe(429);
@@ -468,7 +474,7 @@ describe("POST /api/client-connections/refresh", () => {
       const response = await open.inject({
         method: "POST",
         url: "/api/client-connections/refresh",
-        payload: { token: setup.token },
+        payload: { token: setup.token, setupId: setup.id },
       });
       expect(response.statusCode, response.body).toBe(200);
       const short = await open.inject({
@@ -486,7 +492,12 @@ describe("POST /api/client-connections/refresh", () => {
     return app.inject({
       method: "POST",
       url: "/api/client-connections/refresh",
-      payload: { token, programVersion: "0.2.0", ...more },
+      payload: {
+        token,
+        setupId: setupIdByToken.get(token),
+        programVersion: "0.2.0",
+        ...more,
+      },
     });
   }
   /** A setup as a connect left it: redeemed, with the token its plan carried. */
@@ -503,15 +514,10 @@ describe("POST /api/client-connections/refresh", () => {
       expiresAt: new Date(Date.now() + 900_000),
       ...overrides,
     });
+    const grant = await issueArchestraCliGrantForSetups([setup]);
     const claimed = await ConnectionSetupModel.claimByToken({ rawToken });
     if (!claimed) throw new Error("setup was not claimed");
-    const { token, hash } = mintRevokeToken();
     await withDbTransaction(async (tx) => {
-      await ConnectionSetupModel.setRevokeTokenHash({
-        id: setup.id,
-        revokeTokenHash: hash,
-        tx,
-      });
       // As a redemption mints it for a setup with skills.
       if (setup.includeSkills) {
         await SkillMarketplaceCredentialModel.create({
@@ -522,8 +528,37 @@ describe("POST /api/client-connections/refresh", () => {
         });
       }
     });
-    return { id: setup.id, token, consumedAt: claimed.consumedAt };
+    const token = grant.access_token;
+    setupIdByToken.set(token, setup.id);
+    const row = await ConnectionSetupModel.findById(setup.id);
+    return {
+      id: setup.id,
+      token,
+      grantId: row?.oauthGrantId,
+      consumedAt: claimed.consumedAt,
+    };
   }
+  async function legacyRedeemed() {
+    const { setup, rawToken } = await ConnectionSetupModel.create({
+      organizationId,
+      userId: user.id,
+      clientId: "claude-code",
+      platform: "linux",
+      baseUrl: "http://localhost:3000/v1",
+      expiresAt: new Date(Date.now() + 900_000),
+    });
+    await ConnectionSetupModel.claimByToken({ rawToken });
+    const { token, hash } = mintRevokeToken();
+    await withDbTransaction((tx) =>
+      ConnectionSetupModel.setRevokeTokenHash({
+        id: setup.id,
+        revokeTokenHash: hash,
+        tx,
+      }),
+    );
+    return { id: setup.id, token };
+  }
+
   /** `choices`: what the page's "Choose what to include" asked for. */
   async function takenRun(choices: Record<string, unknown> = {}) {
     const made = await app.inject({

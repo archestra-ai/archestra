@@ -71,46 +71,63 @@ second body shape, and redeems a plan instead of a script.
    so the user can fix the row and approve again.
 5. The poll answers `clients: [{ clientId, expiresAt }]` on approval. If that
    answer was lost, the poll recovers it from the bound setups.
-6. Each app has its own ticket, derived by the program and the server:
+6. `POST /api/client-connections/grant` `{ deviceCode }` redeems the approval
+   once for the first-party `archestra-cli` grant. It returns a refresh token
+   and a 15-minute `connect` access token, with scopes
+   `connect mcp llm:proxy offline_access`. The refresh token is the CLI's only
+   long-lived credential. Every approved setup links to the same grant. A
+   pending request answers 409; a redeemed or expired one answers 410.
+7. Each app has its own ticket, derived by the program and the server:
    `"archestra_con_" + base64url(sha256("archestra-connect-ticket-v1\n" +
    deviceCode + "\n" + clientId))`. It does not reveal the device code or
    another app's ticket, and it travels only in POST bodies.
-   `POST /api/client-connections/plan` `{ ticket }` redeems it once, through the
-   same function as the script route (`routes/connection-setup/redemption.ts`).
+   `POST /api/client-connections/plan` `{ ticket, token }` redeems it once,
+   through the same function as the script route
+   (`routes/connection-setup/redemption.ts`). `token` is the grant's `connect`
+   access token, and the setup must belong to that grant.
    An app without a plan builder answers 409 and leaves the ticket unused.
    `POST /api/client-connections/reissue` `{ deviceCode, clientId }` extends an
    unredeemed ticket to ten minutes from now, at most an hour after its setup
    was prepared.
-7. The plan carries the setup's revoke token, `archestra_cst_` and 32 random
-   bytes; only its hash is stored (`connection_setups.revoke_token_hash`).
-   `POST /api/client-connections/result` `{ token, outcome, parts?, signIn? }`
-   reports one app's outcome; `failed` revokes the setup. An `applied` report
-   that carries parts or a sign-in is kept with the setup
+8. The plan carries the grant's `connect` access token as `revokeToken`.
+   `POST /api/client-connections/result`
+   `{ token, setupId, outcome, parts?, signIn? }` reports one app's outcome;
+   `failed` revokes that setup but leaves the grant and its other setups. An
+   `applied` report that carries parts or a sign-in is kept with the setup
    (`connection_setups.connect_result`, with `reportedAt`), each field replacing
    the stored one, so the report after the sign-in changes only the sign-in.
    Redeeming the plan stores how to sign in by hand (`signInHowTo`). The
    connected-clients list shows the newest setup's `parts` and `signIn`; a value
    a later version wrote is read leniently (unknown parts and states are left
-   out). `POST /api/client-connections/revoke`
-   `{ token }` revokes the setup, its skills share link and its marketplace
-   credentials, and answers 204 again for a revoked setup. The virtual key, the
-   passthrough key, OAuth grants and the user's other setups stay.
-8. `POST /api/archestra-cli/known-origins` `{ origins }` answers which of the
+   out). `POST /api/client-connections/revoke` `{ token }` revokes the whole
+   grant, every derived token and every linked setup, including their skills
+   links and marketplace credentials. It answers 204 again after revocation.
+   Other OAuth grants and unrelated setups stay.
+9. `POST /api/archestra-cli/known-origins` `{ origins }` answers which of the
    given URLs this deployment serves, for setups made before receipts.
-9. A setup connects again with no approval. The token of step 7 is the setup's
-   token: besides revoking and reporting, it gets the setup's fresh plan.
-   `POST /api/client-connections/refresh` `{ token, run?, programVersion? }`
-   answers `{ plan }` for the same person, app and setup, through the same
-   re-validation and builder as a redemption. The plan carries a new token
-   (`revokeToken`), and the one sent stops working for every call; of two
-   calls at once with one token, one gets the plan and the other 404. The
-   setup's marketplace credential and skills share link are replaced, and the
-   ones of before end. 404: the token names no setup. 410: the setup is
-   revoked, what it gives can no longer be given to its person, or `run` is a
-   run of another account. 409: the app has no plan builder. The program
-   treats 404 and 410 as a first connect, which needs the approval.
+10. A setup connects again with no approval.
+   `POST /api/client-connections/refresh`
+   `{ token, setupId, run?, programVersion? }` answers `{ plan }` for the same
+   person, app and setup, through the same re-validation and builder as a
+   redemption. The connect token must own the setup. The plan carries the same
+   token, so concurrent refreshes are safe. The setup's marketplace credential
+   and skills share link are replaced, and the ones of before end. 404: the
+   setup does not belong to the grant. 410: the setup is revoked, what it gives
+   can no longer be given to its person, or `run` is a run of another account.
+   409: the app has no plan builder.
+   `POST /api/auth/oauth2/token` with `grant_type=refresh_token`, the CLI's
+   client id and the grant's refresh token rotates the grant. Its new `connect`
+   access token also lasts 15 minutes. Derived tokens are requested separately
+   with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the
+   `connect` token as `subject_token`, and exactly one scope: `mcp` with the
+   gateway's `/v1/mcp/<profileId>` URL as `resource`, or `llm:proxy`. Exchange
+   tokens last 15 minutes, survive refresh rotation and die with the grant.
+   The parent `connect` token cannot call the MCP gateway or LLM proxy.
+   A legacy `archestra_cst_` token answers 410 on this refresh route, so an old
+   program approves again and gets a grant. Its `result` and `revoke` calls
+   keep working, so it can still report and disconnect its old setup.
    The manifest says `setupRefresh: true` where this route exists.
-10. `POST /api/client-connections/result` with `outcome: "disconnected"` says
+11. `POST /api/client-connections/result` with `outcome: "disconnected"` says
     that the program took the setup off its computer and kept it to connect
     again. Nothing is revoked: the setup, its token, its skills credentials,
     the virtual key and OAuth grants stay. The setup's stored result gets
@@ -222,8 +239,8 @@ logging field is redacted.
 A reverse proxy must allow unauthenticated access to `/connect.md`, `/llms.txt`,
 `GET /api/client-connections/installer`, `POST /api/client-connections`,
 `POST /api/client-connections/poll`, the `archestra` program's routes
-(`POST /api/client-connections/plan`, `/refresh`, `/reissue`, `/result` and
-`/revoke`), and
+(`POST /api/client-connections/grant`, `/plan`, `/refresh`, `/reissue`,
+`/result` and `/revoke`), and
 `/api/archestra-cli`. Script redemption uses the existing public, one-time-token
 endpoint. Review and decision must remain authenticated. Use the
 frontend origin for `--url`; it serves both browser routes and API rewrites.

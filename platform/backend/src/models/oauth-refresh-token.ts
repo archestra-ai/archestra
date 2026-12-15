@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 
 class OAuthRefreshTokenModel {
   /**
@@ -54,8 +54,10 @@ class OAuthRefreshTokenModel {
     authTime?: Date | null;
     scopes: string[];
     expiresAt: Date;
+    grantId?: string | null;
+    tx?: Transaction;
   }) {
-    const [row] = await db
+    const [row] = await (params.tx ?? db)
       .insert(schema.oauthRefreshTokensTable)
       .values({
         id: crypto.randomUUID(),
@@ -67,10 +69,25 @@ class OAuthRefreshTokenModel {
         authTime: params.authTime ?? null,
         scopes: params.scopes,
         expiresAt: params.expiresAt,
+        authorizationCodeId: params.grantId ?? null,
         createdAt: new Date(),
       })
       .returning();
     return row;
+  }
+
+  /** Delete every refresh row in a CLI grant's stable lineage. */
+  static async deleteByGrantId(params: {
+    grantId: string;
+    tx?: Transaction;
+  }): Promise<number> {
+    const rows = await (params.tx ?? db)
+      .delete(schema.oauthRefreshTokensTable)
+      .where(
+        eq(schema.oauthRefreshTokensTable.authorizationCodeId, params.grantId),
+      )
+      .returning({ id: schema.oauthRefreshTokensTable.id });
+    return rows.length;
   }
 
   /**

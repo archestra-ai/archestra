@@ -250,9 +250,9 @@ export const ConnectPlanSchema = z
     steps: z.array(ConnectStepSchema),
     ending: ConnectEndingSchema,
     /**
-     * The setup's token, the only secret the receipt keeps: it revokes the
-     * setup, reports its result and gets its fresh plan, and nothing else.
-     * A fresh plan carries a new one, and the one before it stops working.
+     * The CLI grant's connect access token. It reports this setup's result,
+     * refreshes its plan and revokes the grant. The long-lived refresh token
+     * stays in the CLI's own credential store, never in agent configuration.
      */
     revokeToken: z.string(),
   })

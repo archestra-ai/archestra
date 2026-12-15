@@ -349,13 +349,16 @@ class ClientConnectionRunService {
    */
   async recordResult(params: {
     revokeToken: string;
+    setupId?: string;
     outcome: "applied" | "failed";
     details?: ConnectResultDetails;
   }): Promise<void> {
     try {
-      const setup = await ConnectionSetupModel.findByRevokeTokenHash(
-        sha256Hex(params.revokeToken),
-      );
+      const setup = params.setupId
+        ? await ConnectionSetupModel.findById(params.setupId)
+        : await ConnectionSetupModel.findByRevokeTokenHash(
+            sha256Hex(params.revokeToken),
+          );
       if (!setup) return;
       const runHash = await cacheManager.get<string>(runOfSetupKey(setup.id));
       if (!runHash) return;

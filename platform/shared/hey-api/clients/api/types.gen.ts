@@ -56255,9 +56255,103 @@ export type PollClientConnectionResponses = {
 
 export type PollClientConnectionResponse = PollClientConnectionResponses[keyof PollClientConnectionResponses];
 
+export type RedeemClientConnectionGrantData = {
+    body: {
+        deviceCode: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/grant';
+};
+
+export type RedeemClientConnectionGrantErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RedeemClientConnectionGrantError = RedeemClientConnectionGrantErrors[keyof RedeemClientConnectionGrantErrors];
+
+export type RedeemClientConnectionGrantResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        access_token: string;
+        token_type: 'Bearer';
+        expires_in: number;
+        expires_at: number;
+        refresh_token: string;
+        scope: string;
+    };
+};
+
+export type RedeemClientConnectionGrantResponse = RedeemClientConnectionGrantResponses[keyof RedeemClientConnectionGrantResponses];
+
 export type GetClientConnectionPlanData = {
     body: {
         ticket: string;
+        token: string;
         programVersion?: string;
     };
     path?: never;
@@ -56498,6 +56592,7 @@ export type GetClientConnectionPlanResponse = GetClientConnectionPlanResponses[k
 export type RefreshClientConnectionPlanData = {
     body: {
         token: string;
+        setupId?: string;
         run?: string;
         programVersion?: string;
     };
@@ -56839,6 +56934,7 @@ export type ReportClientConnectionResultData = {
             at?: string;
         };
         token: string;
+        setupId?: string;
         outcome: 'applied' | 'failed' | 'disconnected';
     };
     path?: never;

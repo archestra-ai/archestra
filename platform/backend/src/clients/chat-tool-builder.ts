@@ -125,6 +125,8 @@ export interface ChatToolContext {
   scheduleTriggerRunId?: string;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container or chat. */
   runId?: string;
+  /** The A2A run the tool executions are recorded under; see A2AExecuteParams. */
+  usageRunId?: string;
   /** Child runtime run IDs already persisted as handoffs in this context, distinct from the caller's incoming `runId`. */
   launchedRunIds?: Set<string>;
   /** Explicit runtime tier of the calling instance, when available. */
@@ -313,6 +315,7 @@ export function buildMcpGatewayTool(params: {
                 sessionId: ctx.sessionId,
                 scheduleTriggerRunId: ctx.scheduleTriggerRunId,
                 runId: ctx.runId,
+                usageRunId: ctx.usageRunId,
                 agentRuntimeTier: ctx.agentRuntimeTier,
                 abortSignal: ctx.abortSignal,
                 elicitation: ctx.elicitation,
@@ -363,7 +366,7 @@ export function buildMcpGatewayTool(params: {
                   userId: ctx.userId,
                   llmSessionId: ctx.sessionId,
                   llmToolCallId: options.toolCallId,
-                  runId: ctx.runId,
+                  runId: ctx.usageRunId ?? ctx.runId,
                 }),
               },
             );
@@ -474,6 +477,7 @@ export function buildMcpGatewayTool(params: {
                 }),
               toolCallId: options.toolCallId,
               llmSessionId: ctx.sessionId,
+              usageRunId: ctx.usageRunId,
               isUiProvidingTool,
               suppressContentLogging: ctx.suppressContentLogging,
               encryptedChatAudit: ctx.encryptedChatAudit,
@@ -565,6 +569,7 @@ export function buildAgentDelegationTool(params: {
             sessionId: ctx.sessionId,
             scheduleTriggerRunId: ctx.scheduleTriggerRunId,
             runId: ctx.runId,
+            usageRunId: ctx.usageRunId,
             agentRuntimeTier: ctx.agentRuntimeTier,
             delegationChain: ctx.delegationChain,
             openappaSubagent: ctx.appaSubagent,
@@ -583,7 +588,7 @@ export function buildAgentDelegationTool(params: {
               userId: ctx.userId,
               llmSessionId: ctx.sessionId,
               llmToolCallId: options.toolCallId,
-              runId: ctx.runId,
+              runId: ctx.usageRunId ?? ctx.runId,
             }),
           };
 
@@ -1230,6 +1235,8 @@ interface ToolExecutionContext {
    * the run hands the LLM proxy), recorded on the persisted tool-call row.
    */
   llmSessionId?: string;
+  /** The A2A run this call is recorded under, when the run has one. */
+  usageRunId?: string;
   /**
    * Set when the tool's gateway-listed definition carries a `ui://` resource,
    * i.e. it may be advertised top-level while unassigned. Gates the dynamic
@@ -1279,6 +1286,7 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
     onQueueChange,
     toolCallId,
     llmSessionId,
+    usageRunId,
     isUiProvidingTool,
     suppressContentLogging,
     encryptedChatAudit,
@@ -1365,6 +1373,7 @@ async function executeMcpTool(ctx: ToolExecutionContext): Promise<{
         // model's id for this call (the row's tool_call.id stays our own).
         ...(llmSessionId && { llmSessionId }),
         ...(toolCallId && { llmToolCallId: toolCallId }),
+        ...(usageRunId && { runId: usageRunId }),
       }
     : undefined;
 

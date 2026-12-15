@@ -17158,6 +17158,600 @@ export type GetV2A2aByAgentIdTasksByTaskIdFilesByFileIdResponses = {
     200: unknown;
 };
 
+export type GetV2A2aByAgentIdRunsByRunIdUsageData = {
+    body?: never;
+    path: {
+        agentId: string;
+        runId: string;
+    };
+    query?: never;
+    url: '/v2/a2a/{agentId}/runs/{runId}/usage';
+};
+
+export type GetV2A2aByAgentIdRunsByRunIdUsageResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        /**
+         * The task id when the run has a task, otherwise the `messageId` of the message that started it.
+         */
+        runId: string;
+        kind: 'task' | 'message';
+        taskId: string | null;
+        contextId: string;
+        /**
+         * The agent the run was sent to. Null for a `message` run and for a task whose agent was deleted.
+         */
+        agentId: string | null;
+        /**
+         * The `messageId` of every message sent to this run, oldest first.
+         */
+        invocationIds: Array<string>;
+        /**
+         * The task's state. Null for a `message` run.
+         */
+        state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
+        startedAt: string;
+        /**
+         * When the run settled. Null while `coverage` is `partial`.
+         */
+        endedAt: string | null;
+        /**
+         * When these totals were read.
+         */
+        asOf: string;
+        /**
+         * `settled`: the work has ended and the totals will not change. `partial`: it may still be running, so the totals can grow.
+         */
+        coverage: 'settled' | 'partial';
+        usage: {
+            modelCalls: {
+                /**
+                 * Requests sent to a model, one per attempt: a request that a model pool retried on another member counts once for each member it tried.
+                 */
+                total: number;
+                /**
+                 * Requests whose final answer was an error. An attempt a model pool recovered from is in `failedOver`, not here.
+                 */
+                failed: number;
+                /**
+                 * Attempts that failed and were retried on another pool member.
+                 */
+                failedOver: number;
+                /**
+                 * Requests with no token counts at all, such as a refused attempt. They add nothing to `tokens`.
+                 */
+                usageUnavailable: number;
+                /**
+                 * Requests whose input token count is an estimate.
+                 */
+                inputEstimated: number;
+                /**
+                 * Requests made by the agent the run was sent to.
+                 */
+                direct: number;
+                /**
+                 * Requests made by subagents the run delegated to. Included in `total`.
+                 */
+                delegated: number;
+            };
+            tokens: {
+                /**
+                 * Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one.
+                 */
+                input: number;
+                /**
+                 * The part of `input` that the platform estimated because the provider reported no count.
+                 */
+                inputEstimated: number;
+                /**
+                 * Tokens read from the prompt cache.
+                 */
+                cacheRead: number;
+                /**
+                 * Tokens written to the prompt cache, at any lifetime.
+                 */
+                cacheWrite: number;
+                /**
+                 * The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition.
+                 */
+                cacheWrite1h: number;
+                /**
+                 * Output tokens, reasoning tokens included.
+                 */
+                output: number;
+                /**
+                 * Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.
+                 */
+                reasoning: number | null;
+                /**
+                 * `input` + `cacheRead` + `cacheWrite` + `output`.
+                 */
+                total: number;
+            };
+            toolCalls: {
+                /**
+                 * `succeeded` + `failed` + `blocked` + `unknown`.
+                 */
+                total: number;
+                succeeded: number;
+                /**
+                 * Executed tool calls that returned an error.
+                 */
+                failed: number;
+                /**
+                 * Tool calls a guardrail refused before they ran. They never executed, so they are in no other count.
+                 */
+                blocked: number;
+                /**
+                 * Executed tool calls recorded without an outcome.
+                 */
+                unknown: number;
+            };
+            /**
+             * Executed tool calls by tool. Blocked calls are not listed: their names are not stored.
+             */
+            tools: Array<{
+                /**
+                 * Null when the tool call was recorded without a name.
+                 */
+                toolName: string | null;
+                serverName: string;
+                succeeded: number;
+                failed: number;
+                unknown: number;
+            }>;
+            /**
+             * Model calls by the agent that made them.
+             */
+            agents: Array<{
+                /**
+                 * Null when the agent has since been deleted.
+                 */
+                agentId: string | null;
+                invocation: 'direct' | 'delegated';
+                /**
+                 * The agent that delegated to this one. Null for a direct call.
+                 */
+                parentAgentId: string | null;
+                /**
+                 * Agent ids from the agent the run was sent to down to this one. Empty when the path was not recorded.
+                 */
+                delegationPath: Array<string>;
+                modelCalls: number;
+                tokens: {
+                    /**
+                     * Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one.
+                     */
+                    input: number;
+                    /**
+                     * The part of `input` that the platform estimated because the provider reported no count.
+                     */
+                    inputEstimated: number;
+                    /**
+                     * Tokens read from the prompt cache.
+                     */
+                    cacheRead: number;
+                    /**
+                     * Tokens written to the prompt cache, at any lifetime.
+                     */
+                    cacheWrite: number;
+                    /**
+                     * The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition.
+                     */
+                    cacheWrite1h: number;
+                    /**
+                     * Output tokens, reasoning tokens included.
+                     */
+                    output: number;
+                    /**
+                     * Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.
+                     */
+                    reasoning: number | null;
+                    /**
+                     * `input` + `cacheRead` + `cacheWrite` + `output`.
+                     */
+                    total: number;
+                };
+            }>;
+            /**
+             * When the earliest counted model or tool call was recorded.
+             */
+            firstRecordAt: string | null;
+            lastRecordAt: string | null;
+        };
+    };
+};
+
+export type GetV2A2aByAgentIdRunsByRunIdUsageResponse = GetV2A2aByAgentIdRunsByRunIdUsageResponses[keyof GetV2A2aByAgentIdRunsByRunIdUsageResponses];
+
+export type GetV2A2aByAgentIdContextsByContextIdUsageData = {
+    body?: never;
+    path: {
+        agentId: string;
+        contextId: string;
+    };
+    query?: never;
+    url: '/v2/a2a/{agentId}/contexts/{contextId}/usage';
+};
+
+export type GetV2A2aByAgentIdContextsByContextIdUsageResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        contextId: string;
+        asOf: string;
+        /**
+         * `settled` only when every run of the conversation is settled.
+         */
+        coverage: 'settled' | 'partial';
+        /**
+         * Runs in the conversation.
+         */
+        runCount: number;
+        /**
+         * True when the conversation has more runs than one response lists. `usage` and `runs` then cover the most recent ones only.
+         */
+        runsTruncated: boolean;
+        /**
+         * The sum of `runs`. Each model and tool call belongs to one run, so nothing is counted twice.
+         */
+        usage: {
+            modelCalls: {
+                /**
+                 * Requests sent to a model, one per attempt: a request that a model pool retried on another member counts once for each member it tried.
+                 */
+                total: number;
+                /**
+                 * Requests whose final answer was an error. An attempt a model pool recovered from is in `failedOver`, not here.
+                 */
+                failed: number;
+                /**
+                 * Attempts that failed and were retried on another pool member.
+                 */
+                failedOver: number;
+                /**
+                 * Requests with no token counts at all, such as a refused attempt. They add nothing to `tokens`.
+                 */
+                usageUnavailable: number;
+                /**
+                 * Requests whose input token count is an estimate.
+                 */
+                inputEstimated: number;
+                /**
+                 * Requests made by the agent the run was sent to.
+                 */
+                direct: number;
+                /**
+                 * Requests made by subagents the run delegated to. Included in `total`.
+                 */
+                delegated: number;
+            };
+            tokens: {
+                /**
+                 * Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one.
+                 */
+                input: number;
+                /**
+                 * The part of `input` that the platform estimated because the provider reported no count.
+                 */
+                inputEstimated: number;
+                /**
+                 * Tokens read from the prompt cache.
+                 */
+                cacheRead: number;
+                /**
+                 * Tokens written to the prompt cache, at any lifetime.
+                 */
+                cacheWrite: number;
+                /**
+                 * The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition.
+                 */
+                cacheWrite1h: number;
+                /**
+                 * Output tokens, reasoning tokens included.
+                 */
+                output: number;
+                /**
+                 * Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.
+                 */
+                reasoning: number | null;
+                /**
+                 * `input` + `cacheRead` + `cacheWrite` + `output`.
+                 */
+                total: number;
+            };
+            toolCalls: {
+                /**
+                 * `succeeded` + `failed` + `blocked` + `unknown`.
+                 */
+                total: number;
+                succeeded: number;
+                /**
+                 * Executed tool calls that returned an error.
+                 */
+                failed: number;
+                /**
+                 * Tool calls a guardrail refused before they ran. They never executed, so they are in no other count.
+                 */
+                blocked: number;
+                /**
+                 * Executed tool calls recorded without an outcome.
+                 */
+                unknown: number;
+            };
+            /**
+             * Executed tool calls by tool. Blocked calls are not listed: their names are not stored.
+             */
+            tools: Array<{
+                /**
+                 * Null when the tool call was recorded without a name.
+                 */
+                toolName: string | null;
+                serverName: string;
+                succeeded: number;
+                failed: number;
+                unknown: number;
+            }>;
+            /**
+             * Model calls by the agent that made them.
+             */
+            agents: Array<{
+                /**
+                 * Null when the agent has since been deleted.
+                 */
+                agentId: string | null;
+                invocation: 'direct' | 'delegated';
+                /**
+                 * The agent that delegated to this one. Null for a direct call.
+                 */
+                parentAgentId: string | null;
+                /**
+                 * Agent ids from the agent the run was sent to down to this one. Empty when the path was not recorded.
+                 */
+                delegationPath: Array<string>;
+                modelCalls: number;
+                tokens: {
+                    /**
+                     * Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one.
+                     */
+                    input: number;
+                    /**
+                     * The part of `input` that the platform estimated because the provider reported no count.
+                     */
+                    inputEstimated: number;
+                    /**
+                     * Tokens read from the prompt cache.
+                     */
+                    cacheRead: number;
+                    /**
+                     * Tokens written to the prompt cache, at any lifetime.
+                     */
+                    cacheWrite: number;
+                    /**
+                     * The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition.
+                     */
+                    cacheWrite1h: number;
+                    /**
+                     * Output tokens, reasoning tokens included.
+                     */
+                    output: number;
+                    /**
+                     * Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.
+                     */
+                    reasoning: number | null;
+                    /**
+                     * `input` + `cacheRead` + `cacheWrite` + `output`.
+                     */
+                    total: number;
+                };
+            }>;
+            /**
+             * When the earliest counted model or tool call was recorded.
+             */
+            firstRecordAt: string | null;
+            lastRecordAt: string | null;
+        };
+        /**
+         * Newest first.
+         */
+        runs: Array<{
+            /**
+             * The task id when the run has a task, otherwise the `messageId` of the message that started it.
+             */
+            runId: string;
+            kind: 'task' | 'message';
+            taskId: string | null;
+            contextId: string;
+            /**
+             * The agent the run was sent to. Null for a `message` run and for a task whose agent was deleted.
+             */
+            agentId: string | null;
+            /**
+             * The `messageId` of every message sent to this run, oldest first.
+             */
+            invocationIds: Array<string>;
+            /**
+             * The task's state. Null for a `message` run.
+             */
+            state: 'TASK_STATE_UNSPECIFIED' | 'TASK_STATE_SUBMITTED' | 'TASK_STATE_WORKING' | 'TASK_STATE_COMPLETED' | 'TASK_STATE_FAILED' | 'TASK_STATE_CANCELED' | 'TASK_STATE_INPUT_REQUIRED' | 'TASK_STATE_REJECTED' | 'TASK_STATE_AUTH_REQUIRED';
+            startedAt: string;
+            /**
+             * When the run settled. Null while `coverage` is `partial`.
+             */
+            endedAt: string | null;
+            /**
+             * When these totals were read.
+             */
+            asOf: string;
+            /**
+             * `settled`: the work has ended and the totals will not change. `partial`: it may still be running, so the totals can grow.
+             */
+            coverage: 'settled' | 'partial';
+            usage: {
+                modelCalls: {
+                    /**
+                     * Requests sent to a model, one per attempt: a request that a model pool retried on another member counts once for each member it tried.
+                     */
+                    total: number;
+                    /**
+                     * Requests whose final answer was an error. An attempt a model pool recovered from is in `failedOver`, not here.
+                     */
+                    failed: number;
+                    /**
+                     * Attempts that failed and were retried on another pool member.
+                     */
+                    failedOver: number;
+                    /**
+                     * Requests with no token counts at all, such as a refused attempt. They add nothing to `tokens`.
+                     */
+                    usageUnavailable: number;
+                    /**
+                     * Requests whose input token count is an estimate.
+                     */
+                    inputEstimated: number;
+                    /**
+                     * Requests made by the agent the run was sent to.
+                     */
+                    direct: number;
+                    /**
+                     * Requests made by subagents the run delegated to. Included in `total`.
+                     */
+                    delegated: number;
+                };
+                tokens: {
+                    /**
+                     * Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one.
+                     */
+                    input: number;
+                    /**
+                     * The part of `input` that the platform estimated because the provider reported no count.
+                     */
+                    inputEstimated: number;
+                    /**
+                     * Tokens read from the prompt cache.
+                     */
+                    cacheRead: number;
+                    /**
+                     * Tokens written to the prompt cache, at any lifetime.
+                     */
+                    cacheWrite: number;
+                    /**
+                     * The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition.
+                     */
+                    cacheWrite1h: number;
+                    /**
+                     * Output tokens, reasoning tokens included.
+                     */
+                    output: number;
+                    /**
+                     * Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.
+                     */
+                    reasoning: number | null;
+                    /**
+                     * `input` + `cacheRead` + `cacheWrite` + `output`.
+                     */
+                    total: number;
+                };
+                toolCalls: {
+                    /**
+                     * `succeeded` + `failed` + `blocked` + `unknown`.
+                     */
+                    total: number;
+                    succeeded: number;
+                    /**
+                     * Executed tool calls that returned an error.
+                     */
+                    failed: number;
+                    /**
+                     * Tool calls a guardrail refused before they ran. They never executed, so they are in no other count.
+                     */
+                    blocked: number;
+                    /**
+                     * Executed tool calls recorded without an outcome.
+                     */
+                    unknown: number;
+                };
+                /**
+                 * Executed tool calls by tool. Blocked calls are not listed: their names are not stored.
+                 */
+                tools: Array<{
+                    /**
+                     * Null when the tool call was recorded without a name.
+                     */
+                    toolName: string | null;
+                    serverName: string;
+                    succeeded: number;
+                    failed: number;
+                    unknown: number;
+                }>;
+                /**
+                 * Model calls by the agent that made them.
+                 */
+                agents: Array<{
+                    /**
+                     * Null when the agent has since been deleted.
+                     */
+                    agentId: string | null;
+                    invocation: 'direct' | 'delegated';
+                    /**
+                     * The agent that delegated to this one. Null for a direct call.
+                     */
+                    parentAgentId: string | null;
+                    /**
+                     * Agent ids from the agent the run was sent to down to this one. Empty when the path was not recorded.
+                     */
+                    delegationPath: Array<string>;
+                    modelCalls: number;
+                    tokens: {
+                        /**
+                         * Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one.
+                         */
+                        input: number;
+                        /**
+                         * The part of `input` that the platform estimated because the provider reported no count.
+                         */
+                        inputEstimated: number;
+                        /**
+                         * Tokens read from the prompt cache.
+                         */
+                        cacheRead: number;
+                        /**
+                         * Tokens written to the prompt cache, at any lifetime.
+                         */
+                        cacheWrite: number;
+                        /**
+                         * The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition.
+                         */
+                        cacheWrite1h: number;
+                        /**
+                         * Output tokens, reasoning tokens included.
+                         */
+                        output: number;
+                        /**
+                         * Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.
+                         */
+                        reasoning: number | null;
+                        /**
+                         * `input` + `cacheRead` + `cacheWrite` + `output`.
+                         */
+                        total: number;
+                    };
+                }>;
+                /**
+                 * When the earliest counted model or tool call was recorded.
+                 */
+                firstRecordAt: string | null;
+                lastRecordAt: string | null;
+            };
+        }>;
+    };
+};
+
+export type GetV2A2aByAgentIdContextsByContextIdUsageResponse = GetV2A2aByAgentIdContextsByContextIdUsageResponses[keyof GetV2A2aByAgentIdContextsByContextIdUsageResponses];
+
 export type PostV2A2aByAgentIdData = {
     body: {
         jsonrpc: '2.0';

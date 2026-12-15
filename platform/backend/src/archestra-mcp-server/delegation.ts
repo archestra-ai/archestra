@@ -641,6 +641,7 @@ export async function handleDelegation(
       chatOpsPinnedAgentId: context.chatOpsPinnedAgentId,
       scheduleTriggerRunId: context.scheduleTriggerRunId,
       runId: context.runId,
+      usageRunId: context.usageRunId,
       abortSignal: context.abortSignal,
       // Surface the child's tool calls on the caller's conversation, attributed
       // to this delegation call. The shared bridge is threaded into the child

@@ -30,6 +30,7 @@ import {
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
   requiresResponsesApi,
+  RUN_ID_HEADER,
   SESSION_ID_HEADER,
   SOURCE_HEADER,
   SUBSCRIPTION_CREDENTIALS,
@@ -234,6 +235,8 @@ export function createLLMModel(params: {
   userId?: string;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the call is recorded under (`interactions.run_id`); see RUN_ID_HEADER. */
+  runId?: string;
   appaParentId?: string;
   /** Signed binding of an in-process subagent run to its child trajectory. */
   appaSubagentToken?: string;
@@ -299,6 +302,9 @@ export function createLLMModel(params: {
     // but must not become a turn of that chat's OpenAPPA trajectory.
     if (enterpriseTier.isOpenappaActive() && !params.internalCall)
       clientHeaders[APPA_SESSION_HEADER] = sessionId;
+  }
+  if (params.runId) {
+    clientHeaders[RUN_ID_HEADER] = params.runId;
   }
   if (enterpriseTier.isOpenappaActive() && params.appaParentId)
     clientHeaders[APPA_PARENT_HEADER] = params.appaParentId;
@@ -377,6 +383,8 @@ export async function createLLMModelForAgent(params: {
   conversationId?: string | null;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the calls are recorded under; see `createLLMModel`. */
+  runId?: string;
   source?: InteractionSource;
   agentLlmApiKeyId?: string | null;
   /** Explicit current selection, checked against the acting user's usable keys. */
@@ -540,6 +548,7 @@ export async function createLLMModelForAgent(params: {
     userId,
     externalAgentId,
     sessionId,
+    runId: params.runId,
     source,
     baseUrl,
     chatApiKeyId,

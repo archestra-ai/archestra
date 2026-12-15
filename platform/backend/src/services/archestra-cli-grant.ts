@@ -247,11 +247,17 @@ export async function exchangeArchestraCliToken(params: {
 
   let referenceId: string | null = null;
   if (scope === MCP_GATEWAY_OAUTH_SCOPE) {
+    const setups = await ConnectionSetupModel.findByGrantId(subject.grantId);
     const profileId = await resolveMcpResource({
       resource: params.resource,
-      tokenEndpointOrigin: params.tokenEndpointOrigin,
+      origins: [
+        params.tokenEndpointOrigin,
+        // The gateway URL of a setup is on the endpoint it was approved
+        // for, which can be another origin than this one (an API host).
+        ...setups.flatMap((setup) => originOf(setup.baseUrl)),
+      ],
     });
-    const organizationId = await grantOrganizationId(subject.grantId);
+    const organizationId = setups[0]?.organizationId ?? null;
     const agent = profileId ? await AgentModel.findById(profileId) : null;
     const accessible =
       agent && agent.organizationId === organizationId
@@ -435,16 +441,25 @@ function exchangeError(
   };
 }
 
+function originOf(url: string): string[] {
+  try {
+    return [new URL(url).origin];
+  } catch {
+    return [];
+  }
+}
+
 async function resolveMcpResource(params: {
   resource?: string;
-  tokenEndpointOrigin: string;
+  /** Origins of this deployment the grant uses, besides the frontend's. */
+  origins: string[];
 }): Promise<string | null> {
   if (!params.resource) return null;
   try {
     const url = new URL(params.resource);
     const allowedOrigins = new Set([
       new URL(config.frontendBaseUrl).origin,
-      params.tokenEndpointOrigin,
+      ...params.origins,
     ]);
     if (!allowedOrigins.has(url.origin)) return null;
     const match = url.pathname.match(/^\/v1\/mcp\/([^/]+)$/);

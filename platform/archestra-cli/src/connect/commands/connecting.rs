@@ -731,8 +731,8 @@ pub(super) fn stop_of(error: ContextError) -> Stop {
 /// taken: the page's button makes a new one.
 pub const RUN_NOT_TAKEN: &str = "Go back to the Connect page in your browser and press Connect.";
 
-/// [`RUN_NOT_TAKEN`], or where links do not open this program (macOS
-/// today) the command to run, with the context of the run.
+/// [`RUN_NOT_TAKEN`], or where links do not open this program (a system
+/// with no desktop) the command to run, with the context of the run.
 fn run_not_taken(links_open: bool, args: &ConnectArgs) -> String {
     let named = match (&args.context, &args.host) {
         (Some(context), _) => format!(" --context {}", shell_word(context)),

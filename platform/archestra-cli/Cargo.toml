@@ -84,6 +84,79 @@ zbus = { version = "6.6", default-features = false, features = [
     "tokio",
 ] }
 
+# macOS: the item in the menu bar and its menu, the dialogs, the window of
+# a run, the file dialog, the links that LaunchServices sends to the app as
+# Apple events, and the work of other threads on the main thread. The
+# AppKit and Foundation bindings, with only the classes that the program
+# uses, and the main queue of Grand Central Dispatch.
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "NSAlert",
+    "NSAppearance",
+    "NSApplication",
+    "NSAttributedString",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSButtonCell",
+    "NSCell",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSImage",
+    "NSImageRep",
+    "NSImageView",
+    "NSLayoutAnchor",
+    "NSLayoutConstraint",
+    "NSMenu",
+    "NSMenuItem",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSParagraphStyle",
+    "NSPasteboard",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSSavePanel",
+    "NSScrollView",
+    "NSStackView",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSText",
+    "NSTextField",
+    "NSTextView",
+    "NSUserInterfaceLayout",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSAppleEventDescriptor",
+    "NSAppleEventManager",
+    "NSArray",
+    "NSAttributedString",
+    "NSDate",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSGeometry",
+    "NSNotification",
+    "NSObjCRuntime",
+    "NSPathUtilities",
+    "NSRange",
+    "NSRunLoop",
+    "NSString",
+    "NSTimer",
+    "NSURL",
+    "NSValue",
+] }
+
 # Windows: the Run key, the `Path` value of the user, the job object that ends
 # the process tree of an MCP server, the stop request to the MCP bridge, the
 # browser for the sign-in (ShellExecute), the Documents folder of the

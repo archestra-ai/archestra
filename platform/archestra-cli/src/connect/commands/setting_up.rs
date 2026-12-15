@@ -14,7 +14,8 @@
 //! which says that the computer is set up, or takes the link of the
 //! download's run and shows that connect in its own window. Where the tray
 //! icon does not start, the setup goes on by itself and says its end in a
-//! dialog.
+//! dialog. On macOS the downloaded app does the same when it is opened with
+//! no link (`main.rs`).
 
 use std::time::{Duration, Instant};
 
@@ -27,21 +28,24 @@ use crate::links::download::{self, DownloadRun};
 
 /// The last line where links open this program.
 pub const SET_UP_PRESS_CONNECT: &str = "Archestra is set up on this computer. Go back to the Connect page in your browser and press Connect.";
-/// The last line where they do not (macOS today, or the entry could not be
-/// written).
+/// The last line where they do not (the entry could not be written).
 pub const SET_UP_RUN_CONNECT: &str =
     "Archestra is set up on this computer. Run `archestra connect` in a new terminal.";
 /// The line before the connect of a download's run, in the setup's window.
 pub const SET_UP: &str = "Archestra is set up on this computer.";
 /// The last line when the tray icon goes on with the connect of a
 /// download's run.
-pub const SET_UP_IN_TRAY: &str = "Archestra is set up on this computer. The icon in the notification area goes on with the connect.";
+pub const SET_UP_IN_TRAY: &str = if cfg!(target_os = "macos") {
+    "Archestra is set up on this computer. The icon in the menu bar goes on with the connect."
+} else {
+    "Archestra is set up on this computer. The icon in the notification area goes on with the connect."
+};
 
 /// How often a setup tries to hand its link to the tray icon it started.
 const TRAY_LINK_TICK: Duration = Duration::from_millis(100);
 
-/// Runs `archestra setup`. `by_double_click`: Windows started this run
-/// for a double-click, with no terminal. The tray icon then starts and says
+/// Runs `archestra setup`. `by_double_click`: Windows or macOS started
+/// this run for a double-click, with no terminal. The tray icon then starts and says
 /// that the computer is set up, or goes on with the connect of the
 /// download's run; when the tray icon cannot start, the person reads the
 /// end of the run before it goes.
@@ -228,14 +232,15 @@ pub fn opened_by_double_click(
 
 /// The OS started this process with no terminal. Windows: it has no
 /// console and nothing reads its output, or a console that no terminal
-/// shares. Linux: none of its standard streams is a terminal (the desktop
-/// started it for a link). `false` on the other systems.
+/// shares. Linux and macOS: none of its standard streams is a terminal (the
+/// desktop started it for a link, or the Finder opened the app). `false`
+/// on the other systems.
 pub fn started_without_terminal() -> bool {
     #[cfg(windows)]
     {
         crate::bridge::win32::started_without_terminal()
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::io::IsTerminal;
 
@@ -245,14 +250,17 @@ pub fn started_without_terminal() -> bool {
             std::io::stderr().is_terminal(),
         ])
     }
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         false
     }
 }
 
 /// None of the standard streams is a terminal.
-#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", test)),
+    allow(dead_code)
+)]
 fn no_terminal(streams: [bool; 3]) -> bool {
     !streams.contains(&true)
 }
@@ -287,9 +295,9 @@ mod tests {
         assert_eq!(asked.get(), 2);
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     #[test]
-    fn no_run_is_without_a_terminal_but_on_windows_and_linux() {
+    fn no_run_is_without_a_terminal_but_on_windows_linux_and_macos() {
         assert!(!started_without_terminal());
     }
 

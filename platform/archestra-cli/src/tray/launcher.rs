@@ -10,7 +10,11 @@
 //!   folder of the user, with `Name=<name>`. Its icon is the largest image
 //!   of the stored icon, written as a PNG beside that file; else the logo,
 //!   in the icons folder beside the entry.
-//! - macOS: none yet. macOS has no tray icon yet.
+//! - macOS: the app `~/Applications/Archestra.app` ([`AppBundle`]), with
+//!   the name of the product in its `Info.plist` and the stored icon of the
+//!   deployment as its icon, else the logo. It is also what macOS gives the
+//!   `archestra://` links to. Opened with no link, the app of the user runs
+//!   the tray icon, as the entries of the other systems do.
 //!
 //! Each start of the tray icon, and each change of the name or the icon,
 //! writes the entry when it is missing or differs. An entry of another
@@ -19,9 +23,7 @@
 //! `archestra tray --foreground --from-menu`: with a tray icon that runs
 //! already, that one says where it is.
 
-#[cfg(any(windows, target_os = "linux", test))]
 use std::io;
-#[cfg(any(windows, target_os = "linux", test))]
 use std::path::{Path, PathBuf};
 
 /// The words after the program in the entry.
@@ -31,7 +33,6 @@ pub const ARGUMENTS: [&str; 3] = ["tray", "--foreground", "--from-menu"];
 /// What the entry shows: the name of the desktop app, which the list of
 /// the apps shows (the shortcut of Windows has it as the name of its
 /// file), and its icon.
-#[cfg(any(windows, target_os = "linux", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Shown {
     pub name: String,
@@ -40,10 +41,9 @@ pub(crate) struct Shown {
     pub icon: Option<PathBuf>,
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
 impl Shown {
     /// What the entry of the current deployment of `home` shows.
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn of(home: &Path) -> Self {
         let brand = super::brand::Brand::read(home);
         Self {
@@ -66,6 +66,7 @@ impl Shown {
     }
 
     /// What the list of the apps says under the name.
+    #[cfg(any(windows, target_os = "linux", test))]
     fn comment(&self) -> String {
         format!("Connects your agents to {}", self.name())
     }
@@ -73,7 +74,6 @@ impl Shown {
 
 /// A name in one line, as an entry holds no line break. A name with no
 /// letter is the name of the program.
-#[cfg(any(windows, target_os = "linux", test))]
 fn one_line(name: &str) -> String {
     let name: String = name
         .chars()
@@ -101,14 +101,17 @@ pub(crate) fn entry_name(name: &str) -> String {
 /// Writes the entry of this user for the program that the tray icon starts
 /// from, with the name and the icon of the current deployment. A failure
 /// is only a line in the log: the tray icon runs without it.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn ensure(home: &Path) {
     let program = super::program_to_start(home);
+    #[cfg(any(windows, target_os = "linux"))]
     let shown = Shown::of(home);
     #[cfg(windows)]
     let written = StartMenu::new(windows::SystemShell, program, shown).ensure();
     #[cfg(target_os = "linux")]
     let written = DesktopEntry::of_this_user(home, program, shown).ensure();
+    #[cfg(target_os = "macos")]
+    let written = app_of_this_user(home, program).ensure();
     match written {
         Ok(true) => tracing::info!("the entry among the apps of this user is written"),
         Ok(false) => {}
@@ -118,7 +121,7 @@ pub fn ensure(home: &Path) {
 
 /// Removes the entry of this user, for `archestra uninstall`. `false`:
 /// there was none.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn remove(home: &Path) -> io::Result<bool> {
     #[cfg(windows)]
     {
@@ -133,6 +136,16 @@ pub fn remove(home: &Path) -> io::Result<bool> {
     #[cfg(target_os = "linux")]
     {
         DesktopEntry::of_this_user(home, PathBuf::new(), Shown::of_the_program()).remove()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        AppBundle::new(
+            app_path(home),
+            PathBuf::new(),
+            Shown::of_the_program(),
+            SystemLaunchServices,
+        )
+        .remove()
     }
 }
 
@@ -286,7 +299,7 @@ fn entry_text(text: &str) -> String {
 }
 
 /// Writes `content` to `path` unless the file holds it already.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn write_if_other(path: &Path, content: &[u8]) -> io::Result<bool> {
     if std::fs::read(path).is_ok_and(|before| before == content) {
         return Ok(false);
@@ -296,6 +309,344 @@ fn write_if_other(path: &Path, content: &[u8]) -> io::Result<bool> {
     }
     crate::bridge::files::replace_file(path, |temporary| std::fs::write(temporary, content))?;
     Ok(true)
+}
+
+// ---- macOS -----------------------------------------------------------------
+
+/// The folder of the app in `~/Applications`. Its name stays: the start at
+/// login and LaunchServices know the app by its path.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const APP: &str = "Archestra.app";
+
+/// The `Info.plist` of the app, with `{{VERSION}}` in place of the version:
+/// the file that the release's own app has too.
+#[cfg(any(target_os = "macos", test))]
+const INFO_PLIST: &str = include_str!("../../assets/macos/Info.plist");
+
+/// The icon of the app, from 16 to 1024 pixels.
+#[cfg(any(target_os = "macos", test))]
+const ICNS: &[u8] = include_bytes!("../../assets/archestra.icns");
+
+/// The app of this user: `~/Applications/Archestra.app`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn app_path(home: &Path) -> PathBuf {
+    home.join("Applications").join(APP)
+}
+
+/// The program in an app.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn app_program(app: &Path) -> PathBuf {
+    app.join("Contents").join("MacOS").join("archestra")
+}
+
+/// The app whose program `program` is: the folder `<name>.app` of
+/// `<name>.app/Contents/MacOS/<program>`. `None`: a program of no app.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn app_of_program(program: &Path) -> Option<&Path> {
+    let macos = program.parent()?;
+    let contents = macos.parent()?;
+    let app = contents.parent()?;
+    let is_app = app
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("app"));
+    (macos.file_name()? == "MacOS" && contents.file_name()? == "Contents" && is_app).then_some(app)
+}
+
+/// The program that the tray icon runs from on macOS: the one of the app
+/// when it is there, so that the tray icon is the app that macOS gives
+/// the links to; else the one that [`super::program_to_start`] names.
+#[cfg(target_os = "macos")]
+pub(crate) fn tray_program(home: &Path) -> PathBuf {
+    let program = app_program(&app_path(home));
+    if program.is_file() {
+        return program;
+    }
+    super::program_to_start(home)
+}
+
+/// A text as the content of an element of a property list.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn xml_text(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// What macOS does with an app that the program writes: the signature of
+/// the app, and the register of the apps, which knows which app opens
+/// `archestra://` links. [`SystemLaunchServices`] runs `codesign` and
+/// `lsregister`; a test gives a recorder.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) trait LaunchServices {
+    /// Signs the app at `app` for this computer (an ad-hoc signature), so
+    /// that its signature covers its `Info.plist`, its icon and its
+    /// program as they are now. It may change the program inside.
+    fn sign(&self, app: &Path) -> io::Result<()>;
+    /// Registers the app at `app`, as the Finder does when it sees one.
+    fn register(&self, app: &Path) -> io::Result<()>;
+    /// Takes the app at `app` out of the register.
+    fn unregister(&self, app: &Path) -> io::Result<()>;
+}
+
+/// `lsregister` of the system.
+#[cfg(target_os = "macos")]
+pub(crate) struct SystemLaunchServices;
+
+#[cfg(target_os = "macos")]
+impl SystemLaunchServices {
+    const LSREGISTER: &'static str = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister";
+    const CODESIGN: &'static str = "/usr/bin/codesign";
+
+    fn run(option: &str, app: &Path) -> io::Result<()> {
+        // The database of LaunchServices is the person's, whatever `HOME`
+        // says: an app in another home (a run of the tests, a home of a
+        // tool) stays out of it, or it would take the person's links.
+        if !Self::in_the_users_home(app) {
+            tracing::info!(app = %app.display(), "an app outside the home of the user: LaunchServices is left as it is");
+            return Ok(());
+        }
+        Self::status(Self::LSREGISTER, &[option.as_ref(), app.as_os_str()])
+    }
+
+    fn status(program: &str, arguments: &[&std::ffi::OsStr]) -> io::Result<()> {
+        let status = std::process::Command::new(program)
+            .args(arguments)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("{program} ended with {status}")))
+        }
+    }
+
+    /// `app` is in the home folder of the user of this process, as the
+    /// user database has it.
+    fn in_the_users_home(app: &Path) -> bool {
+        let user = objc2_foundation::NSUserName();
+        let Some(home) = objc2_foundation::NSHomeDirectoryForUser(Some(&user)) else {
+            return false;
+        };
+        let home = PathBuf::from(home.to_string());
+        let resolved =
+            |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+        resolved(app).starts_with(resolved(&home))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl LaunchServices for SystemLaunchServices {
+    fn sign(&self, app: &Path) -> io::Result<()> {
+        Self::status(
+            Self::CODESIGN,
+            &[
+                "--force".as_ref(),
+                "--sign".as_ref(),
+                "-".as_ref(),
+                app.as_os_str(),
+            ],
+        )
+    }
+
+    fn register(&self, app: &Path) -> io::Result<()> {
+        Self::run("-f", app)
+    }
+
+    fn unregister(&self, app: &Path) -> io::Result<()> {
+        Self::run("-u", app)
+    }
+}
+
+/// The app of the desktop app on macOS: `~/Applications/Archestra.app`,
+/// which the program writes itself, as the release's app is made
+/// (`scripts/make-macos-app.sh`): the `Info.plist` with the version of
+/// this program and the name of the current deployment's product, the icon
+/// of the deployment (else the logo), and a copy of the program of
+/// `~/.archestra/bin` as its program. The Finder, Launchpad and Spotlight
+/// list it; a click on it starts the tray icon, and macOS gives it the
+/// `archestra://` links (the `Info.plist` names the scheme).
+///
+/// The app is made on this computer, so it is not signed as the release's
+/// app is: each time a part changes, the program signs it again for this
+/// computer (ad hoc), and its signature covers what it holds then. The
+/// copy of the program is a new file, with none of the attributes of the
+/// download (its quarantine): macOS does not check a signature of a
+/// developer on it. `Contents/Resources/program.sha256` names the program
+/// that it is a copy of, since the signature changes the bytes of the copy.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug)]
+pub(crate) struct AppBundle<L> {
+    app: PathBuf,
+    program: PathBuf,
+    shown: Shown,
+    services: L,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl<L: LaunchServices> AppBundle<L> {
+    pub(crate) fn new(app: PathBuf, program: PathBuf, shown: Shown, services: L) -> Self {
+        Self {
+            app,
+            program,
+            shown,
+            services,
+        }
+    }
+
+    /// The text of `Contents/Info.plist`.
+    fn info_plist(&self) -> String {
+        let name = xml_text(&self.shown.name());
+        let version = xml_text(crate::connect::plan::PROGRAM_VERSION);
+        let mut text = INFO_PLIST.replace("{{VERSION}}", &version);
+        for key in ["CFBundleName", "CFBundleDisplayName"] {
+            text = text.replace(
+                &format!(
+                    "<key>{key}</key>\n\t<string>{}</string>",
+                    super::model::PRODUCT
+                ),
+                &format!("<key>{key}</key>\n\t<string>{name}</string>"),
+            );
+        }
+        text
+    }
+
+    /// The icon of the app: the deployment's stored icon as an `.icns`
+    /// when it has images that macOS takes, else the logo.
+    fn icns(&self) -> Vec<u8> {
+        self.shown
+            .icon
+            .as_ref()
+            .and_then(|stored| std::fs::read(stored).ok())
+            .and_then(|ico| icns_of_ico(&ico))
+            .unwrap_or_else(|| ICNS.to_vec())
+    }
+
+    /// Writes the app where a part is missing or differs, and signs and
+    /// registers it again then. `true`: something was written.
+    pub(crate) fn ensure(&self) -> io::Result<bool> {
+        let contents = self.app.join("Contents");
+        let mut wrote = write_if_other(&contents.join("Info.plist"), self.info_plist().as_bytes())?;
+        wrote |= write_if_other(&contents.join("PkgInfo"), b"APPL????")?;
+        wrote |= write_if_other(
+            &contents.join("Resources").join("archestra.icns"),
+            &self.icns(),
+        )?;
+        wrote |= self.ensure_program()?;
+        if wrote {
+            // An app with no signature of its own still starts: the
+            // program has its own.
+            if let Err(error) = self.services.sign(&self.app) {
+                tracing::warn!(%error, "the app is not signed for this computer");
+            }
+            self.services.register(&self.app)?;
+        }
+        Ok(wrote)
+    }
+
+    /// The program of the app is a copy of the program, and the stamp
+    /// beside its icon names the program it copies.
+    fn ensure_program(&self) -> io::Result<bool> {
+        let inside = app_program(&self.app);
+        let stamp = self.app.join("Contents/Resources/program.sha256");
+        let program = crate::program::file_sha256(&self.program)?;
+        let copied = std::fs::read_to_string(&stamp).ok();
+        if copied.as_deref() == Some(program.as_str()) && inside.is_file() {
+            return Ok(false);
+        }
+        crate::bridge::files::replace_file(&inside, |temporary| {
+            // The bytes only, into a new file: not the attributes of the
+            // program (its quarantine, from the download).
+            let mut from = std::fs::File::open(&self.program)?;
+            let mut to = std::fs::File::create(temporary)?;
+            io::copy(&mut from, &mut to)?;
+            to.sync_all()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(temporary, std::fs::Permissions::from_mode(0o755))?;
+            }
+            Ok(())
+        })?;
+        write_if_other(&stamp, program.as_bytes())?;
+        Ok(true)
+    }
+
+    /// Takes the app out of the register, for `archestra uninstall`.
+    /// `false`: there was no app.
+    pub(crate) fn unregister(&self) -> io::Result<bool> {
+        if !self.app.is_dir() {
+            return Ok(false);
+        }
+        self.services.unregister(&self.app)?;
+        Ok(true)
+    }
+
+    /// Removes the app, for `archestra uninstall`. `false`: there was none.
+    pub(crate) fn remove(&self) -> io::Result<bool> {
+        if !self.app.is_dir() {
+            return Ok(false);
+        }
+        // A register that keeps an app that is gone: no matter.
+        if let Err(error) = self.services.unregister(&self.app) {
+            tracing::debug!(%error, "the app stays in the register of the apps");
+        }
+        std::fs::remove_dir_all(&self.app)?;
+        Ok(true)
+    }
+}
+
+/// The app of this user for `program`, with what the current deployment
+/// shows.
+#[cfg(target_os = "macos")]
+pub(crate) fn app_of_this_user(home: &Path, program: PathBuf) -> AppBundle<SystemLaunchServices> {
+    AppBundle::new(
+        app_path(home),
+        program,
+        Shown::of(home),
+        SystemLaunchServices,
+    )
+}
+
+/// An `.icns` file of the PNG images of an `.ico` file that macOS takes as
+/// the images of an icon: the sizes from 16 to 1024 pixels. `None`: the
+/// icon has none of 128 pixels or more, which the Finder shows.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn icns_of_ico(ico: &[u8]) -> Option<Vec<u8>> {
+    const TYPES: [(&[u8; 4], u32); 7] = [
+        (b"icp4", 16),
+        (b"icp5", 32),
+        (b"icp6", 64),
+        (b"ic07", 128),
+        (b"ic08", 256),
+        (b"ic09", 512),
+        (b"ic10", 1024),
+    ];
+    let images = super::ico_images(ico)?;
+    let mut body = Vec::new();
+    let mut large = false;
+    for (kind, size) in TYPES {
+        let Some((_, image)) = images
+            .iter()
+            .find(|(width, image)| *width == size && super::is_png(image))
+        else {
+            continue;
+        };
+        large |= size >= 128;
+        let length = u32::try_from(8 + image.len()).ok()?;
+        body.extend_from_slice(kind);
+        body.extend_from_slice(&length.to_be_bytes());
+        body.extend_from_slice(image);
+    }
+    if !large {
+        return None;
+    }
+    let length = u32::try_from(8 + body.len()).ok()?;
+    let mut icns = b"icns".to_vec();
+    icns.extend_from_slice(&length.to_be_bytes());
+    icns.extend_from_slice(&body);
+    Some(icns)
 }
 
 // ---- Windows ---------------------------------------------------------------
@@ -1083,5 +1434,244 @@ mod tests {
             assert_eq!(shortcut_file(name), file, "{name:?}");
         }
         assert_eq!(shortcut_file(&"a".repeat(300)).chars().count(), 84);
+    }
+
+    /// The register of the apps, as a test sees it.
+    #[derive(Debug, Default)]
+    struct Register {
+        calls: RefCell<Vec<String>>,
+    }
+
+    impl LaunchServices for &Register {
+        /// As `codesign` does, it changes the program inside.
+        fn sign(&self, app: &Path) -> io::Result<()> {
+            use std::io::Write as _;
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(app_program(app))?
+                .write_all(b" signed")?;
+            self.calls
+                .borrow_mut()
+                .push(format!("sign {}", app.display()));
+            Ok(())
+        }
+
+        fn register(&self, app: &Path) -> io::Result<()> {
+            self.calls
+                .borrow_mut()
+                .push(format!("register {}", app.display()));
+            Ok(())
+        }
+
+        fn unregister(&self, app: &Path) -> io::Result<()> {
+            self.calls
+                .borrow_mut()
+                .push(format!("unregister {}", app.display()));
+            Ok(())
+        }
+    }
+
+    fn plist_value(text: &str, key: &str) -> Option<String> {
+        let after = text.split(&format!("<key>{key}</key>")).nth(1)?;
+        let value = after.split("<string>").nth(1)?.split("</string>").next()?;
+        Some(value.to_owned())
+    }
+
+    /// The app has what the release's app has: the `Info.plist` with the
+    /// link type and this version, the icon, and the program. It is written
+    /// and registered once, and the register knows it only while it is
+    /// there.
+    #[test]
+    fn the_app_has_the_program_its_icon_and_the_link_type_and_goes_again() {
+        let home = tempfile::tempdir().expect("home");
+        let program = home.path().join(".archestra/bin/archestra");
+        std::fs::create_dir_all(program.parent().expect("bin")).expect("bin");
+        std::fs::write(&program, b"the program").expect("program");
+        let app = app_path(home.path());
+        assert!(app.ends_with("Applications/Archestra.app"));
+        let register = Register::default();
+        let bundle = AppBundle::new(app.clone(), program.clone(), of_the_program(), &register);
+        assert!(bundle.ensure().expect("ensure"));
+        let info = std::fs::read_to_string(app.join("Contents/Info.plist")).expect("Info.plist");
+        let version = crate::connect::plan::PROGRAM_VERSION;
+        for (key, value) in [
+            ("CFBundleIdentifier", "ai.archestra.connect"),
+            ("CFBundleExecutable", "archestra"),
+            ("CFBundleIconFile", "archestra"),
+            ("CFBundleName", "Archestra"),
+            ("CFBundleDisplayName", "Archestra"),
+            ("CFBundleShortVersionString", version),
+            ("CFBundleVersion", version),
+            ("LSMinimumSystemVersion", "11.0"),
+        ] {
+            assert_eq!(plist_value(&info, key).as_deref(), Some(value), "{key}");
+        }
+        assert!(
+            info.contains("<string>archestra</string>\n\t\t\t</array>"),
+            "{info}"
+        );
+        assert!(info.contains("<key>LSUIElement</key>\n\t<true/>"), "{info}");
+        assert!(!info.contains("{{"), "{info}");
+        assert_eq!(
+            std::fs::read(app.join("Contents/PkgInfo")).expect("PkgInfo"),
+            b"APPL????"
+        );
+        assert_eq!(
+            std::fs::read(app.join("Contents/Resources/archestra.icns")).expect("icon"),
+            ICNS
+        );
+        let inside = app_program(&app);
+        assert_eq!(
+            std::fs::read(&inside).expect("the program"),
+            b"the program signed"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&inside)
+                .expect("mode")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        assert_eq!(
+            *register.calls.borrow(),
+            [
+                format!("sign {}", app.display()),
+                format!("register {}", app.display())
+            ]
+        );
+
+        // A second start writes nothing, though the signature changed the
+        // copy, and signs and registers nothing.
+        assert!(!bundle.ensure().expect("again"));
+        assert_eq!(register.calls.borrow().len(), 2);
+
+        // An update of the program: the app runs the new one.
+        std::fs::remove_file(&program).expect("old program");
+        std::fs::write(&program, b"the new program").expect("new program");
+        assert!(bundle.ensure().expect("update"));
+        assert_eq!(
+            std::fs::read(&inside).expect("the program"),
+            b"the new program signed"
+        );
+        assert_eq!(register.calls.borrow().len(), 4);
+
+        assert!(bundle.unregister().expect("unregister"));
+        assert!(app.is_dir(), "unregister leaves the app");
+        assert!(bundle.remove().expect("remove"));
+        assert!(!app.exists());
+        assert!(!bundle.remove().expect("again"));
+        assert!(!bundle.unregister().expect("again"));
+        assert_eq!(
+            register.calls.borrow()[4..],
+            [
+                format!("unregister {}", app.display()),
+                format!("unregister {}", app.display())
+            ]
+        );
+    }
+
+    /// The app has the name and the icon of the deployment, and the ones of
+    /// the program again when the deployment has none.
+    #[test]
+    fn the_app_has_the_name_and_the_icon_of_the_deployment() {
+        let home = tempfile::tempdir().expect("home");
+        let program = home.path().join("archestra");
+        std::fs::write(&program, b"the program").expect("program");
+        let stored = home.path().join("icon.ico");
+        std::fs::write(&stored, super::super::ICON).expect("icon");
+        let register = Register::default();
+        let app = app_path(home.path());
+        let shown = Shown {
+            name: "Acme <AI> & Co\n".to_owned(),
+            icon: Some(stored),
+        };
+        assert!(
+            AppBundle::new(app.clone(), program.clone(), shown, &register)
+                .ensure()
+                .expect("ensure")
+        );
+        let info = std::fs::read_to_string(app.join("Contents/Info.plist")).expect("Info.plist");
+        for key in ["CFBundleName", "CFBundleDisplayName"] {
+            assert_eq!(
+                plist_value(&info, key).as_deref(),
+                Some("Acme &lt;AI&gt; &amp; Co"),
+                "{key}"
+            );
+        }
+        let icns = std::fs::read(app.join("Contents/Resources/archestra.icns")).expect("icon");
+        assert_eq!(Some(icns), icns_of_ico(super::super::ICON));
+
+        assert!(
+            AppBundle::new(app.clone(), program, of_the_program(), &register)
+                .ensure()
+                .expect("back")
+        );
+        let info = std::fs::read_to_string(app.join("Contents/Info.plist")).expect("Info.plist");
+        assert_eq!(
+            plist_value(&info, "CFBundleName").as_deref(),
+            Some("Archestra")
+        );
+        assert_eq!(
+            std::fs::read(app.join("Contents/Resources/archestra.icns")).expect("icon"),
+            ICNS
+        );
+    }
+
+    #[test]
+    fn the_app_of_a_program_is_the_folder_around_contents() {
+        let program = Path::new("/Users/someone/Downloads/Archestra.app/Contents/MacOS/archestra");
+        assert_eq!(
+            app_of_program(program),
+            Some(Path::new("/Users/someone/Downloads/Archestra.app"))
+        );
+        assert_eq!(
+            app_of_program(&app_program(Path::new("/x/Y.APP"))),
+            Some(Path::new("/x/Y.APP"))
+        );
+        for other in [
+            "/Users/someone/.archestra/bin/archestra",
+            "/Users/someone/Archestra.app/MacOS/archestra",
+            "/Users/someone/Archestra/Contents/MacOS/archestra",
+            "archestra",
+            "/",
+        ] {
+            assert_eq!(app_of_program(Path::new(other)), None, "{other}");
+        }
+    }
+
+    /// An `.icns` holds the PNG images of an icon file under the types of
+    /// their sizes, and needs one that the Finder shows large.
+    #[test]
+    fn the_icns_of_an_icon_has_its_png_images() {
+        let icns = icns_of_ico(super::super::ICON).expect("an icns");
+        assert_eq!(&icns[..4], b"icns");
+        assert_eq!(
+            u32::from_be_bytes(icns[4..8].try_into().expect("length")) as usize,
+            icns.len()
+        );
+        let mut kinds = Vec::new();
+        let mut at = 8;
+        while at < icns.len() {
+            let length = u32::from_be_bytes(icns[at + 4..at + 8].try_into().expect("length"));
+            assert!(icns[at + 8..].starts_with(b"\x89PNG"));
+            kinds.push(String::from_utf8_lossy(&icns[at..at + 4]).into_owned());
+            at += length as usize;
+        }
+        assert_eq!(at, icns.len());
+        assert_eq!(kinds, ["icp6", "ic07", "ic08"]);
+        assert_eq!(icns_of_ico(b"not an icon"), None);
+
+        // The release's icon has every size up to 1024 pixels.
+        assert_eq!(&ICNS[..4], b"icns");
+        let mut kinds = Vec::new();
+        let mut at = 8;
+        while at < ICNS.len() {
+            let length = u32::from_be_bytes(ICNS[at + 4..at + 8].try_into().expect("length"));
+            kinds.push(String::from_utf8_lossy(&ICNS[at..at + 4]).into_owned());
+            at += length as usize;
+        }
+        assert!(kinds.contains(&"ic10".to_owned()) && kinds.contains(&"icp4".to_owned()));
     }
 }

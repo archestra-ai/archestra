@@ -1,11 +1,12 @@
 //! `archestra link <link>`: what the OS runs for an `archestra://` link. The
 //! help does not list it: a person clicks a link on a page of Archestra.
-//! Where the system has a tray icon (Windows, and a Linux desktop with a
-//! tray), the link goes to it, which asks its questions as dialogs and
-//! shows the run: no terminal window opens. On a Linux desktop with no tray
-//! the run asks in the dialogs and the notifications of the desktop, and
-//! opens a terminal window only where nothing else can ask. macOS runs it
-//! in a terminal window.
+//! Where the system has a tray icon (Windows, macOS, and a Linux desktop
+//! with a tray), the link goes to it, which asks its questions as dialogs
+//! and shows the run: no terminal window opens. On macOS the link comes to
+//! the app `Archestra.app` as an Apple event: the tray icon that runs
+//! takes it itself, else the app runs this with it. On a Linux desktop with
+//! no tray the run asks in the dialogs and the notifications of the
+//! desktop, and opens a terminal window only where nothing else can ask.
 
 use super::{Intent, intent, parse};
 use crate::connect::commands::{self, ConnectArgs, DisconnectArgs, Exit, Host};

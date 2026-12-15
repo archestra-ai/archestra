@@ -2130,7 +2130,7 @@ mod tests {
     }
 
     #[test]
-    fn tray_starts_the_tray_icon_and_only_windows_offers_it() {
+    fn tray_starts_the_tray_icon_where_the_system_has_one() {
         assert_eq!(
             parse_strs(&["tray"]),
             Ok(Invocation::Run(Command::Tray(TrayArgs::default())))

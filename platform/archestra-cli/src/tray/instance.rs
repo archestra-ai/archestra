@@ -20,13 +20,13 @@ use crate::layout;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// The lock of the tray icon that runs.
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 #[derive(Debug)]
 pub struct TrayLock {
     _file: File,
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 impl TrayLock {
     /// Takes the lock and writes the process id. It tries for `wait`: a
     /// tray icon that starts again after an update waits for the one before
@@ -69,14 +69,14 @@ impl TrayLock {
 /// The tray icon that runs is of another program than `to_start`, the one
 /// a start would start from: a setup replaced the program file while it
 /// ran. A tray icon of before `tray.program` is one too.
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub fn is_outdated(home: &Path, to_start: &Path) -> bool {
     let running = fs::read_to_string(layout::tray_program_path(home)).ok();
     let to_start = crate::program::file_sha256(to_start).ok();
     outdated(running.as_deref().map(str::trim), to_start.as_deref())
 }
 
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 fn outdated(running: Option<&str>, to_start: Option<&str>) -> bool {
     match (running, to_start) {
         // Nothing to start from: the one that runs stays.

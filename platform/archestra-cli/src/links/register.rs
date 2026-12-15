@@ -7,7 +7,11 @@
 //! - Linux: `archestra-link.desktop` in the applications folder of the
 //!   user, made the handler of `x-scheme-handler/archestra` with
 //!   `xdg-mime` where it is on the `PATH`.
-//! - macOS: not yet. macOS gives links to an app bundle, not to a program.
+//! - macOS: the app `~/Applications/Archestra.app`, whose `Info.plist`
+//!   names the scheme, registered with LaunchServices
+//!   ([`crate::tray::launcher::AppBundle`]). macOS gives links to an app,
+//!   not to a program: the app takes each link from an Apple event, and
+//!   hands it to the tray icon.
 //!
 //! `archestra connect` writes the entry when it installs the program, and
 //! again when the entry is missing or names another file. `archestra
@@ -44,8 +48,15 @@ pub fn register(home: &Path, program: &Path) -> io::Result<Registered> {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = (program, name);
-        Ok(Registered::NotOnThisSystem)
+        // The app has the name of the product of the current deployment
+        // by itself.
+        let _ = name;
+        let written = crate::tray::launcher::app_of_this_user(home, program.to_owned()).ensure()?;
+        Ok(if written {
+            Registered::Written
+        } else {
+            Registered::Unchanged
+        })
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -69,7 +80,7 @@ pub fn rename(home: &Path, program: &Path) -> io::Result<()> {
             .is_some()
     };
     #[cfg(target_os = "macos")]
-    let registered = false;
+    let registered = crate::tray::launcher::app_path(home).is_dir();
     #[cfg(all(unix, not(target_os = "macos")))]
     let registered =
         desktop::path(&desktop::data_home(home, std::env::var_os("XDG_DATA_HOME"))).is_file();
@@ -107,8 +118,7 @@ pub fn unregister(home: &Path) -> io::Result<bool> {
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = home;
-        Ok(false)
+        crate::tray::launcher::app_of_this_user(home, std::path::PathBuf::new()).unregister()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

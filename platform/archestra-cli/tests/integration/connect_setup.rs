@@ -144,11 +144,9 @@ fn the_real_program_sets_the_computer_up_and_uninstall_takes_it_away() {
             String::from_utf8_lossy(&output.stderr).into_owned(),
         )
     };
-    let closing = if cfg!(target_os = "macos") {
-        SET_UP_RUN_CONNECT
-    } else {
-        SET_UP_PRESS_CONNECT
-    };
+    // Every system with a desktop opens the links: macOS through the app
+    // in `~/Applications`.
+    let closing = SET_UP_PRESS_CONNECT;
 
     // With no arguments, out of a console of its own: the help, as before.
     let (code, out, err) = run(&program, &[]);

@@ -363,7 +363,7 @@ fn start_check(running: bool, ended: Option<bool>) -> StartCheck {
 
 /// Starts a process that outlives this one and the terminal: no console and
 /// no standard streams (it writes its own log file).
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn spawn_detached(
     program: &Path,
     arguments: &[OsString],
@@ -379,7 +379,7 @@ pub(crate) fn spawn_detached(
             .stderr(Stdio::null());
         command
     };
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::os::unix::process::CommandExt;
         // A process group of its own: the hangup of the terminal and its

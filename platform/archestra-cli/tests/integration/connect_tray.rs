@@ -1224,7 +1224,7 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
 
 /// An icon of a deployment: the one that the deployment's own tests write
 /// for this program, else the icon of the program with other pixels.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn brand_icon() -> Vec<u8> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Ok(icon) = std::fs::read(folder.join("tests/fixtures/brand-icon.ico")) {
@@ -1235,7 +1235,7 @@ fn brand_icon() -> Vec<u8> {
 
 /// The icon of the program with the first row of its first image in
 /// another colour: another file with the same images.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn another_icon(blue: u8) -> Vec<u8> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut icon = std::fs::read(folder.join("assets/archestra.ico")).expect("the icon");
@@ -1244,8 +1244,8 @@ fn another_icon(blue: u8) -> Vec<u8> {
     icon
 }
 
-// The deployment's name and icon are shown on Windows and Linux only.
-#[cfg(any(windows, target_os = "linux"))]
+// The deployment's name and icon are shown where there is a tray icon.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[test]
 fn the_check_takes_the_name_and_the_icon_of_the_deployment() {
     use archestra_cli::program::sha256_hex;
@@ -1554,10 +1554,10 @@ fn a_double_click_that_starts_the_tray_icon_closes_its_window_by_itself() {
     assert_eq!(person.questions, [PRESS_ENTER]);
 }
 
-/// Where there is no tray (macOS, and Linux with no desktop session, as
-/// here with no variables) the real program says so, ends with 0 and
-/// touches nothing: no lock, no log file, no start at login.
-#[cfg(not(windows))]
+/// Where there is no tray (Linux with no desktop session, as here with no
+/// variables) the real program says so, ends with 0 and touches nothing:
+/// no lock, no log file, no start at login.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_real_program_has_no_tray_icon_on_this_system() {
     use std::process::{Command, Stdio};
@@ -1574,12 +1574,10 @@ fn the_real_program_has_no_tray_icon_on_this_system() {
             .output()
             .expect("the program runs");
         assert_eq!(output.status.code(), Some(0));
-        let said = if cfg!(target_os = "linux") {
-            archestra_cli::tray::NO_TRAY
-        } else {
-            archestra_cli::tray::NOT_HERE
-        };
-        assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{said}\n"));
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{}\n", archestra_cli::tray::NO_TRAY)
+        );
         assert!(output.stderr.is_empty());
     }
     assert_eq!(world.computer.tree(), before);

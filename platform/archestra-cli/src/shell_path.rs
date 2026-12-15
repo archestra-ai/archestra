@@ -109,7 +109,11 @@ mod unix {
     impl Environment {
         pub(super) fn of_this_process() -> Self {
             Self {
-                shell: std::env::var_os("SHELL"),
+                // An app that the Finder opened may have no `SHELL`:
+                // terminals on macOS start zsh unless the person chose
+                // another shell.
+                shell: std::env::var_os("SHELL")
+                    .or_else(|| cfg!(target_os = "macos").then(|| OsString::from("/bin/zsh"))),
                 zdotdir: std::env::var_os("ZDOTDIR").filter(|value| !value.is_empty()),
                 macos: cfg!(target_os = "macos"),
             }

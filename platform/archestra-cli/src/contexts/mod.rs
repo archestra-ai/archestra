@@ -327,12 +327,36 @@ pub fn host_of(base_url: &str) -> String {
 
 // ---- The Archestra of a run ------------------------------------------------
 
-/// The context of a run: `name` (`--context`), else the current one.
-pub fn context_of_run(home: &Path, name: Option<&str>) -> Result<Context, ContextError> {
+/// How a run names its Archestra: by the name of a context on this
+/// computer (`--context <name>`), or by the host of its deployment
+/// (`--host <host>`). Neither: the current context.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Named<'a> {
+    pub context: Option<&'a str>,
+    pub host: Option<&'a str>,
+}
+
+impl<'a> Named<'a> {
+    pub fn new(context: Option<&'a str>, host: Option<&'a str>) -> Self {
+        Self { context, host }
+    }
+}
+
+/// The context of a run: the one that `named` names, else the current one.
+pub fn context_of_run(home: &Path, named: Named<'_>) -> Result<Context, ContextError> {
     let contexts = load(home).ready()?;
-    match name {
-        Some(name) => by_name(&contexts, name).cloned(),
-        None => current_of(&contexts).cloned(),
+    match named {
+        Named {
+            context: Some(name),
+            ..
+        } => by_name(&contexts, name).cloned(),
+        Named {
+            host: Some(host), ..
+        } => contexts
+            .by_host(host)
+            .cloned()
+            .ok_or_else(|| unknown(&contexts, host)),
+        Named { .. } => current_of(&contexts).cloned(),
     }
 }
 
@@ -359,11 +383,11 @@ pub fn current_of(contexts: &Contexts) -> Result<&Context, ContextError> {
 pub fn base_url_of_run(
     home: &Path,
     url: Option<&str>,
-    name: Option<&str>,
+    named: Named<'_>,
 ) -> Result<String, ContextError> {
     match url {
         Some(url) => Ok(origin_of(url)),
-        None => context_of_run(home, name).map(|context| context.base_url),
+        None => context_of_run(home, named).map(|context| context.base_url),
     }
 }
 

@@ -66,8 +66,11 @@ pub struct ConnectArgs {
     pub app: Option<String>,
     /// The address of the deployment, for this run.
     pub url: Option<String>,
-    /// The context of the run, when it is not the current one.
+    /// The context of the run, when it is not the current one: by its
+    /// name (`--context`).
     pub context: Option<String>,
+    /// The context of the run, by the host of its deployment (`--host`).
+    pub host: Option<String>,
     /// Accept the default ticks, or the named app, and ask nothing.
     pub yes: bool,
     /// Print the statuses and stop.

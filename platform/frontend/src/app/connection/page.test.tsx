@@ -2639,7 +2639,7 @@ describe("ConnectPage with the archestra program", () => {
   const commandHeading = "Run the command in your terminal";
   /** The setup card's command: it names this deployment by the page's host. */
   const programCommand =
-    "$ archestra connect claude-code --context localhost:3000";
+    "$ archestra connect claude-code --host localhost:3000";
   /** The link that saves the file that names this deployment: its profile. */
   const expectSavesProfile = (link: HTMLElement) => {
     expect(link).toHaveAttribute("href", "/api/archestra-cli/context");
@@ -3528,7 +3528,7 @@ describe("ConnectPage with the archestra program", () => {
     await showCommand();
     // The host alone: no scheme, and no port where the address has none.
     expect(command()).toBe(
-      "$ archestra connect claude-code --context acme.example.com",
+      "$ archestra connect claude-code --host acme.example.com",
     );
   });
 

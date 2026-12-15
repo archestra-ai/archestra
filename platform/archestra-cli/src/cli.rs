@@ -107,7 +107,11 @@ Apps:
 {apps}
 
 Options:
-  --context <name>  The Archestra of this context, for this run.
+  --host <host>     The Archestra at this host, with its port when it has
+                    one, for this run: the one whose profile this computer
+                    has.
+  --context <name>  The Archestra of this context, by the name it has on
+                    this computer, for this run.
   --url <url>       The address of Archestra, for this run. It is saved as
                     a context.
   --yes             Show no checklist: connect the apps that it would
@@ -199,6 +203,8 @@ that commands use (`archestra context`), at the first start there. One MCP
 bridge runs at a time.
 
 Options:
+  --host <host>     The Archestra at this host. Its context becomes the
+                    current context.
   --context <name>  The Archestra of this context. It becomes the current
                     context.
   --url <url>       The address of Archestra, for this run. Another
@@ -349,6 +355,7 @@ at once.
 Options:
   --check           Only ask which program Archestra serves. Nothing is
                     downloaded.
+  --host <host>     The Archestra at this host, for this run.
   --context <name>  The Archestra of this context, for this run.
   --url <url>       The address of Archestra, for this run.
   --events          Print the steps as JSON lines, for another program.
@@ -470,6 +477,7 @@ Actions:
                           Archestra of the current context (`archestra
                           context`). The API key is read from standard input
                           or ARCHESTRA_API_KEY. Options, for this run:
+                          --host <host>     The Archestra at this host.
                           --context <name>  The Archestra of this context.
                           --url <url>       The address of Archestra.
                           It writes a few lines about rooms into the rule
@@ -949,6 +957,9 @@ fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Inv
                         .ok_or(CliError::MissingValue("--context"))?,
                 );
             }
+            "--host" => {
+                args.host = Some(arguments.next().ok_or(CliError::MissingValue("--host"))?);
+            }
             "--config" => {
                 let path = arguments.next().ok_or(CliError::MissingValue("--config"))?;
                 args.config = Some(PathBuf::from(path));
@@ -972,7 +983,7 @@ fn parse_bridge_start(mut arguments: impl Iterator<Item = String>) -> Result<Inv
             }
         }
     }
-    if args.url.is_some() && args.context.is_some() {
+    if more_than_one(&args.url, &args.context, &args.host) {
         return Err(CliError::Apps {
             command: Help::BridgeStart,
             text: URL_AND_CONTEXT.to_owned(),
@@ -1041,6 +1052,9 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
                 let name = arguments.next();
                 args.context = Some(name.ok_or(refuse("--context needs a name"))?);
             }
+            "--host" => {
+                args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?);
+            }
             "--yes" | "-y" => args.yes = true,
             "--all" => args.all = true,
             "--again" => args.again = true,
@@ -1079,7 +1093,7 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
     if args.list && args.app.is_some() {
         return Err(refuse("--list shows every app: leave the app out"));
     }
-    if args.url.is_some() && args.context.is_some() {
+    if more_than_one(&args.url, &args.context, &args.host) {
         return Err(refuse(URL_AND_CONTEXT));
     }
     if args.all && args.again {
@@ -1111,18 +1125,28 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
         if args.no_sign_in {
             return Err(refuse("--sign-in and --no-sign-in do not go together"));
         }
-        if args.url.is_some() || args.context.is_some() || args.no_open {
+        if args.url.is_some() || args.context.is_some() || args.host.is_some() || args.no_open {
             return Err(refuse(
-                "--sign-in uses the Archestra that the app is connected to: leave out --url, --context and --no-open",
+                "--sign-in uses the Archestra that the app is connected to: leave out --url, --context, --host and --no-open",
             ));
         }
     }
     Ok(Invocation::Run(Command::Connect(args)))
 }
 
-const URL_AND_CONTEXT: &str = "--url and --context do not go together: give one of them";
+const URL_AND_CONTEXT: &str = "--url, --context and --host do not go together: give one of them";
 
-/// `archestra update [--check] [--context <name> | --url <url>] [--events]`.
+/// Two or more of `--url`, `--context` and `--host`.
+fn more_than_one(url: &Option<String>, context: &Option<String>, host: &Option<String>) -> bool {
+    [url, context, host]
+        .iter()
+        .filter(|value| value.is_some())
+        .count()
+        > 1
+}
+
+/// `archestra update [--check] [--context <name> | --host <host> | --url <url>]
+/// [--events]`.
 fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
     let refuse = |text: &str| CliError::Apps {
         command: Help::Update,
@@ -1135,6 +1159,7 @@ fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
             "--context" => {
                 args.context = Some(arguments.next().ok_or(refuse("--context needs a name"))?);
             }
+            "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
             "--check" => args.check = true,
             "--events" => args.events = true,
             "-h" | "--help" => return Ok(Invocation::Help(Help::Update)),
@@ -1146,7 +1171,7 @@ fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
             }
         }
     }
-    if args.url.is_some() && args.context.is_some() {
+    if more_than_one(&args.url, &args.context, &args.host) {
         return Err(refuse(URL_AND_CONTEXT));
     }
     Ok(Invocation::Run(Command::Update(args)))
@@ -1349,11 +1374,12 @@ struct RoomsWords {
 }
 
 /// The options of `archestra rooms` that take a value, and those that do not.
-const ROOMS_VALUES: [&str; 9] = [
+const ROOMS_VALUES: [&str; 10] = [
     "--timeout",
     "--session",
     "--url",
     "--context",
+    "--host",
     "--description",
     "--reply",
     "--file",
@@ -1491,11 +1517,15 @@ fn parse_rooms(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
     let number = |what: &str, value: Option<String>| value.map(|v| to_number(what, &v)).transpose();
     let command = match action {
         "connect" => {
-            let (url, context) = (words.value("--url"), words.value("--context"));
-            if url.is_some() && context.is_some() {
+            let (url, context, host) = (
+                words.value("--url"),
+                words.value("--context"),
+                words.value("--host"),
+            );
+            if more_than_one(&url, &context, &host) {
                 return Err(CliError::Rooms(URL_AND_CONTEXT.to_owned()));
             }
-            RoomsCommand::Connect { url, context }
+            RoomsCommand::Connect { url, context, host }
         }
         "disconnect" => RoomsCommand::Disconnect,
         "init" => RoomsCommand::Init,
@@ -2390,6 +2420,7 @@ mod tests {
                 RoomsCommand::Connect {
                     url: url.map(str::to_owned),
                     context: context.map(str::to_owned),
+                    host: None,
                 },
                 None,
             )
@@ -2442,6 +2473,15 @@ mod tests {
                 ..ConnectArgs::default()
             })))
         );
+        // The command of the Connect page names the deployment by its host.
+        assert_eq!(
+            parse_strs(&["connect", "claude-code", "--host", "127.0.0.1:3611"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                host: Some("127.0.0.1:3611".to_owned()),
+                ..ConnectArgs::default()
+            })))
+        );
         assert_eq!(
             parse_strs(&["connect", "--list", "--json"]),
             Ok(Invocation::Run(Command::Connect(ConnectArgs {
@@ -2466,6 +2506,15 @@ mod tests {
                 "https://a.example.com",
                 "--context",
                 "staging",
+            ],
+            &["connect", "--host"],
+            &["connect", "--context", "staging", "--host", "a.example.com"],
+            &[
+                "connect",
+                "--url",
+                "https://a.example.com",
+                "--host",
+                "a.example.com",
             ],
         ] {
             let error = parse_strs(wrong).expect_err("an error");

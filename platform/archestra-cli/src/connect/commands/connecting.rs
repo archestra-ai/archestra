@@ -140,7 +140,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             Taken::Yes(app) => (Some(app), Some(run.as_str())),
             Taken::No if args.app.is_some() => (args.app.clone(), None),
             Taken::No => {
-                terminal.say(&run_not_taken(links_open, args.context.as_deref()));
+                terminal.say(&run_not_taken(links_open, args));
                 return Ok(Exit::Done);
             }
         },
@@ -701,7 +701,7 @@ fn deployment(
     home: &Path,
     runtime: &Runtime,
 ) -> Result<Remote, Stop> {
-    if args.url.is_none() && args.context.is_none() && !args.list {
+    if args.url.is_none() && args.context.is_none() && args.host.is_none() && !args.list {
         contexts::commands::take_download(
             home,
             system.program_folder().as_deref(),
@@ -710,16 +710,16 @@ fn deployment(
             system.bridge(),
         );
     }
-    let base_url =
-        match contexts::base_url_of_run(home, args.url.as_deref(), args.context.as_deref()) {
-            Ok(base_url) => base_url,
-            // The Connect button of the page then works at once: its link
-            // starts this program.
-            Err(ContextError::NoContext) if register_links(system, home) => {
-                return Err(usage(format!("{}\n{PRESS_CONNECT}", contexts::NO_CONTEXT)));
-            }
-            Err(error) => return Err(stop_of(error)),
-        };
+    let named = contexts::Named::new(args.context.as_deref(), args.host.as_deref());
+    let base_url = match contexts::base_url_of_run(home, args.url.as_deref(), named) {
+        Ok(base_url) => base_url,
+        // The Connect button of the page then works at once: its link
+        // starts this program.
+        Err(ContextError::NoContext) if register_links(system, home) => {
+            return Err(usage(format!("{}\n{PRESS_CONNECT}", contexts::NO_CONTEXT)));
+        }
+        Err(error) => return Err(stop_of(error)),
+    };
     Remote::new(&base_url).map_err(|error| usage(error.to_string()))
 }
 
@@ -749,14 +749,16 @@ pub const RUN_NOT_TAKEN: &str = "Go back to the Connect page in your browser and
 
 /// [`RUN_NOT_TAKEN`], or where links do not open this program (macOS
 /// today) the command to run, with the context of the run.
-fn run_not_taken(links_open: bool, context: Option<&str>) -> String {
-    match (links_open, context) {
-        (true, _) => RUN_NOT_TAKEN.to_owned(),
-        (false, Some(context)) => format!(
-            "Run `archestra connect --context {}` in a terminal.",
-            shell_word(context)
-        ),
-        (false, None) => "Run `archestra connect` in a terminal.".to_owned(),
+fn run_not_taken(links_open: bool, args: &ConnectArgs) -> String {
+    let named = match (&args.context, &args.host) {
+        (Some(context), _) => format!(" --context {}", shell_word(context)),
+        (None, Some(host)) => format!(" --host {}", shell_word(host)),
+        (None, None) => String::new(),
+    };
+    if links_open {
+        RUN_NOT_TAKEN.to_owned()
+    } else {
+        format!("Run `archestra connect{named}` in a terminal.")
     }
 }
 

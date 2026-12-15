@@ -106,16 +106,16 @@ describe("connectsWithProgram", () => {
 describe("connectProgramCommand", () => {
   it("names the deployment by the host of the page, with its port when it has one", () => {
     expect(connectProgramCommand("claude-code", "127.0.0.1:3611")).toBe(
-      "archestra connect claude-code --context 127.0.0.1:3611",
+      "archestra connect claude-code --host 127.0.0.1:3611",
     );
     expect(connectProgramCommand("codex", "acme.example.com")).toBe(
-      "archestra connect codex --context acme.example.com",
+      "archestra connect codex --host acme.example.com",
     );
   });
 
   it("quotes a host that a shell would read as a pattern", () => {
     expect(connectProgramCommand("claude-code", "[::1]:3000")).toBe(
-      'archestra connect claude-code --context "[::1]:3000"',
+      'archestra connect claude-code --host "[::1]:3000"',
     );
   });
 });

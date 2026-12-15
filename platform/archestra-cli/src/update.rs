@@ -80,8 +80,10 @@ const IDLE_WAIT_MAX: Duration = Duration::from_secs(10 * 60);
 pub struct UpdateArgs {
     /// The address of Archestra, for this run.
     pub url: Option<String>,
-    /// The context, when it is not the current one.
+    /// The context, when it is not the current one: by its name.
     pub context: Option<String>,
+    /// The context, by the host of its deployment.
+    pub host: Option<String>,
     /// Only ask which program Archestra serves: nothing is downloaded.
     pub check: bool,
     /// Print the steps as JSON lines, for the tray icon.
@@ -583,14 +585,15 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
 }
 
 /// The address of the Archestra that the update asks: `--url`, else the
-/// context of `--context`, else the Archestra that this program comes from
-/// ([`archestra_url`]).
+/// context of `--context` or `--host`, else the Archestra that this program
+/// comes from ([`archestra_url`]).
 fn asked(home: &Path, args: &UpdateArgs) -> Result<String, UpdateCommandError> {
     if let Some(url) = &args.url {
         return Ok(origin_of(url));
     }
-    if let Some(name) = &args.context {
-        return Ok(contexts::context_of_run(home, Some(name))?.base_url);
+    if args.context.is_some() || args.host.is_some() {
+        let named = contexts::Named::new(args.context.as_deref(), args.host.as_deref());
+        return Ok(contexts::context_of_run(home, named)?.base_url);
     }
     archestra_url(home).ok_or(UpdateCommandError::NotSetUp)
 }

@@ -33,8 +33,10 @@ use crate::{layout, update};
 pub struct StartArgs {
     /// The address of Archestra, for the first run of a context.
     pub url: Option<String>,
-    /// The context to start for, as `--url` of its address.
+    /// The context to start for, as `--url` of its address: by its name.
     pub context: Option<String>,
+    /// The context to start for, by the host of its deployment.
+    pub host: Option<String>,
     /// The config file. Default: the current context's.
     pub config: Option<PathBuf>,
     /// Run in this terminal, not in the background.
@@ -74,14 +76,16 @@ pub fn run(args: StartArgs) -> Result<ExitCode, StartError> {
         .enable_all()
         .build()
         .map_err(StartError::Runtime)?;
-    // `--context <name>` is `--url` of that context's address.
-    let url = match (args.url, &args.context) {
+    // `--context <name>` and `--host <host>` are `--url` of that context's
+    // address.
+    let url = match (args.url, args.context.is_some() || args.host.is_some()) {
         (Some(url), _) => Some(url),
-        (None, Some(name)) => {
+        (None, true) => {
             let home = std::env::home_dir().ok_or(StartError::NoHome)?;
-            Some(contexts::context_of_run(&home, Some(name))?.base_url)
+            let named = contexts::Named::new(args.context.as_deref(), args.host.as_deref());
+            Some(contexts::context_of_run(&home, named)?.base_url)
         }
-        (None, None) => None,
+        (None, false) => None,
     };
     // With no `--config`: the config file of the current context, or of the
     // context of `--url`.

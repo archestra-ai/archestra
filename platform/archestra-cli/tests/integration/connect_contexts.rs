@@ -424,6 +424,21 @@ fn connect_context_uses_that_context_for_the_run() {
             "{value}"
         );
     }
+    // `--host`, the option of the Connect page's command, finds it by its
+    // host under the name that the person gave it; a name is no host.
+    let by_host = ConnectArgs {
+        host: Some(host.clone()),
+        ..ConnectArgs::default()
+    };
+    assert_eq!(
+        world.listed_deployment(by_host, &machine),
+        Some(other.base_url.clone())
+    );
+    let by_name = ConnectArgs {
+        host: Some("my company".to_owned()),
+        ..ConnectArgs::default()
+    };
+    assert_eq!(world.listed_deployment(by_name, &machine), None);
     let mut person = Person::away();
     assert_eq!(
         world.context(use_context(&host), &mut person, &machine),

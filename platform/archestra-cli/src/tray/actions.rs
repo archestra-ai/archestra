@@ -1708,7 +1708,7 @@ fn current(home: &Path) -> Option<Context> {
 /// Why no context is the current one, as a command says it: there is
 /// none yet, or the current one was removed.
 fn no_current(home: &Path) -> Notice {
-    let why = match contexts::context_of_run(home, None) {
+    let why = match contexts::context_of_run(home, contexts::Named::default()) {
         Err(error) => error.to_string(),
         Ok(_) => contexts::NO_CONTEXT.to_owned(),
     };

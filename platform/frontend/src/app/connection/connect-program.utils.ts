@@ -148,8 +148,8 @@ export function contextFileName(): string {
  */
 export function connectProgramCommand(clientId: string, host: string): string {
   // An IPv6 host has brackets, which zsh would read as a pattern.
-  const context = /^[A-Za-z0-9.:-]+$/.test(host) ? host : `"${host}"`;
-  return `archestra connect ${clientId} --context ${context}`;
+  const word = /^[A-Za-z0-9.:-]+$/.test(host) ? host : `"${host}"`;
+  return `archestra connect ${clientId} --host ${word}`;
 }
 
 /**

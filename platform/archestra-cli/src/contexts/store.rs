@@ -280,13 +280,18 @@ impl Contexts {
     /// So a context is still found under what the menu showed before a
     /// person renamed it. A host of several contexts names none.
     pub fn find(&self, value: &str) -> Option<&Context> {
-        if let Some(context) = self.by_name(value) {
-            return Some(context);
-        }
+        self.by_name(value).or_else(|| self.by_host(value))
+    }
+
+    /// The context of the deployment at `host` (`--host`): the one context
+    /// whose address has that host, with its port when it has one
+    /// (`127.0.0.1:3611`, `archestra.example.com`), or that default name
+    /// (`127.0.0.1-3611`). A host of several contexts names none.
+    pub fn by_host(&self, host: &str) -> Option<&Context> {
         let mut of_address = self.contexts.iter().filter(|context| {
             names::of_address(&context.base_url)
                 .iter()
-                .any(|known| names::same(known, value))
+                .any(|known| names::same(known, host))
         });
         match (of_address.next(), of_address.next()) {
             (Some(context), None) => Some(context),
@@ -796,6 +801,14 @@ mod tests {
             Some(&first)
         );
         assert_eq!(contexts.find("127.0.0.1"), None);
+        // `--host` goes by the address only: a context's name is no host.
+        assert_eq!(
+            contexts
+                .by_host("127.0.0.1:3611")
+                .map(|context| &context.id),
+            Some(&first)
+        );
+        assert_eq!(contexts.by_host("work"), None);
     }
 
     #[test]

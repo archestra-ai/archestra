@@ -3,7 +3,7 @@ import { McpServerModel } from "@/models";
 import { trackBackgroundWork } from "@/utils/background-work";
 
 /**
- * Re-syncs a catalog's tool snapshot when an installed MCP server announces
+ * Re-syncs an installation's tool snapshot when an installed MCP server announces
  * `notifications/tools/list_changed`.
  *
  * The platform's MCP client registers {@link onToolListChanged} on every
@@ -12,12 +12,9 @@ import { trackBackgroundWork } from "@/utils/background-work";
  * announces nothing; the reload endpoint and the periodic refresher still
  * cover those).
  *
- * Tool rows are shared per catalog item, and a multi-tenant catalog's shared
- * pod may announce the same change on every install's session. Notifications
- * are therefore coalesced per catalog: the first one opens a short window,
- * and everything that arrives inside it rides on the single re-sync that runs
- * when the window closes. Re-syncs of one catalog run one at a time, so a
- * change announced mid-sync is picked up by the next one rather than lost.
+ * Coalesce bursts only within one installation: two accounts on the
+ * same server can announce different lists. An announcement during a sync
+ * queues another sync for that installation.
  *
  * Re-syncing goes through `reloadToolsForServer` without waking a hibernated
  * deployment. Failures are logged and dropped; they never reach the
@@ -26,15 +23,15 @@ import { trackBackgroundWork } from "@/utils/background-work";
 class McpToolListChangedSync {
   private static readonly COALESCE_WINDOW_MS = 1_000;
 
-  // Catalogs with an open coalescing window. Scheduling state, not a cache:
-  // an entry lives for exactly one window and is bounded by catalog count.
-  private pendingCatalogIds = new Set<string>();
-  // Tail of each catalog's re-sync chain, so syncs of one catalog never
+  // Installations with an open coalescing window. Scheduling state, not a cache:
+  // an entry lives for exactly one window and is bounded by installation count.
+  private pendingServerIds = new Set<string>();
+  // Tail of each installation's re-sync chain, so syncs of one installation never
   // overlap. Removed once the chain drains.
   private syncChains = new Map<string, Promise<void>>();
 
   /**
-   * Schedule a coalesced re-sync of the catalog `mcpServerId` belongs to.
+   * Schedule a coalesced re-sync of one installation.
    * Never throws; the work is tracked for shutdown and test teardown.
    */
   onToolListChanged(mcpServerId: string): void {
@@ -43,15 +40,11 @@ class McpToolListChangedSync {
 
   private async coalesce(mcpServerId: string): Promise<void> {
     try {
-      const server = await McpServerModel.findById(mcpServerId);
-      const catalogId = server?.catalogId;
-      if (!catalogId || this.pendingCatalogIds.has(catalogId)) {
-        return;
-      }
-      this.pendingCatalogIds.add(catalogId);
+      if (this.pendingServerIds.has(mcpServerId)) return;
+      this.pendingServerIds.add(mcpServerId);
       await sleep(McpToolListChangedSync.COALESCE_WINDOW_MS);
-      this.pendingCatalogIds.delete(catalogId);
-      await this.enqueueSync({ catalogId, mcpServerId });
+      this.pendingServerIds.delete(mcpServerId);
+      await this.enqueueSync(mcpServerId);
     } catch (error) {
       logger.warn(
         { err: error, mcpServerId },
@@ -60,19 +53,15 @@ class McpToolListChangedSync {
     }
   }
 
-  private async enqueueSync(params: {
-    catalogId: string;
-    mcpServerId: string;
-  }): Promise<void> {
-    const { catalogId, mcpServerId } = params;
-    const previous = this.syncChains.get(catalogId) ?? Promise.resolve();
+  private async enqueueSync(mcpServerId: string): Promise<void> {
+    const previous = this.syncChains.get(mcpServerId) ?? Promise.resolve();
     const run = previous.then(() => this.resync(mcpServerId));
-    this.syncChains.set(catalogId, run);
+    this.syncChains.set(mcpServerId, run);
     try {
       await run;
     } finally {
-      if (this.syncChains.get(catalogId) === run) {
-        this.syncChains.delete(catalogId);
+      if (this.syncChains.get(mcpServerId) === run) {
+        this.syncChains.delete(mcpServerId);
       }
     }
   }

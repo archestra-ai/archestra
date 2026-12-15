@@ -348,7 +348,7 @@ function toOutcome(message: unknown): JsonRpcOutcome | undefined {
 }
 
 /** Most pages of tools one listing follows before giving up. */
-const MAX_TOOL_LIST_PAGES = 50;
+export const MAX_TOOL_LIST_PAGES = 50;
 
 /**
  * Every tool the server lists to a 2026-07-28 request declaring the given

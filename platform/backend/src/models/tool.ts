@@ -2905,8 +2905,8 @@ class ToolModel {
    * untouched. All inputs live on stored rows (`raw_name`,
    * with the legacy `unslugifyName` fallback), so no running pod is needed.
    *
-   * A dedicated tx-aware method rather than `syncToolsForCatalog`: sync is
-   * not transaction-aware and fires side effects (proxy-tool adoption,
+   * A dedicated tx-aware method rather than `syncToolsForCatalog`: sync
+   * fires side effects (proxy-tool adoption,
    * deletes), while the rename cascade must be atomic.
    *
    * Returns the `{oldName, newName}` pairs so the caller can cascade
@@ -2971,6 +2971,7 @@ class ToolModel {
       rawToolName?: string;
       meta?: Record<string, unknown>;
     }>,
+    install?: { mcpServerId: string; tx: Transaction },
   ): Promise<{
     created: Tool[];
     updated: Tool[];
@@ -2981,6 +2982,7 @@ class ToolModel {
       return { created: [], updated: [], unchanged: [], deleted: [] };
     }
 
+    const executor = install?.tx ?? db;
     const catalogId = tools[0].catalogId;
     const toolNames = tools.map((t) => t.name);
 
@@ -2988,15 +2990,18 @@ class ToolModel {
     // (slugifyName(catalogItem.name, rawToolName)); the legacy-format
     // grandfather check below recomputes the pre-hash slug from that same
     // name.
-    const [catalog] = await db
+    const [catalog] = await executor
       .select({ name: schema.internalMcpCatalogTable.name })
       .from(schema.internalMcpCatalogTable)
-      .where(eq(schema.internalMcpCatalogTable.id, catalogId));
+      .where(eq(schema.internalMcpCatalogTable.id, catalogId))
+      // Serialize sibling refreshes through the membership write. Otherwise
+      // two installations can race to insert (or prune) the same tool.
+      .for("update");
 
     // Upgrade proxy-discovered tools (catalogId=NULL) to this catalog.
     // Defensive: proxy tools could be created between install and reinstall.
     if (toolNames.length > 0) {
-      await db
+      await executor
         .update(schema.toolsTable)
         .set({ catalogId })
         .where(
@@ -3011,7 +3016,7 @@ class ToolModel {
 
     // Fetch ALL existing tools for this catalog (regardless of name)
     // This allows us to match by raw tool name even when catalog name changed
-    const existingTools = await db
+    const existingTools = await executor
       .select()
       .from(schema.toolsTable)
       .where(
@@ -3132,7 +3137,7 @@ class ToolModel {
           rawNameChanged
         ) {
           syncUpdatePromises.push(
-            db
+            executor
               .update(schema.toolsTable)
               .set({
                 name: targetName,
@@ -3173,7 +3178,7 @@ class ToolModel {
 
     // Bulk insert new tools if any
     if (toolsToInsert.length > 0) {
-      const insertedTools = await db
+      const insertedTools = await executor
         .insert(schema.toolsTable)
         .values(toolsToInsert)
         .onConflictDoNothing()
@@ -3200,7 +3205,40 @@ class ToolModel {
       syncedToolsByRawName.set(rawName, tool);
     }
 
-    const orphanedTools = existingTools.filter((t) => !syncedToolIds.has(t.id));
+    let orphanedTools = existingTools.filter((t) => !syncedToolIds.has(t.id));
+    if (install && orphanedTools.length) {
+      // Absence on one account doesn't retire a shared tool. Until every
+      // sibling has synced we cannot prove a tool is gone from the catalog.
+      const servers = schema.mcpServersTable;
+      const membership = schema.mcpServerToolDescriptionsTable;
+      const siblings = await executor
+        .selectDistinct({
+          pending: sql<boolean>`${servers.toolsDiscoveredAt} is null`,
+          toolId: membership.toolId,
+        })
+        .from(servers)
+        .leftJoin(
+          membership,
+          and(
+            eq(servers.id, membership.mcpServerId),
+            inArray(
+              membership.toolId,
+              orphanedTools.map((t) => t.id),
+            ),
+          ),
+        )
+        .where(
+          and(
+            eq(servers.catalogId, catalogId),
+            ne(servers.id, install.mcpServerId),
+            notDeleted(servers),
+          ),
+        );
+      const retained = new Set(siblings.map((row) => row.toolId));
+      orphanedTools = siblings.some((row) => row.pending)
+        ? []
+        : orphanedTools.filter((tool) => !retained.has(tool.id));
+    }
 
     if (orphanedTools.length > 0) {
       // Transfer agent_tools from orphaned tools to their matching synced tools
@@ -3222,14 +3260,14 @@ class ToolModel {
         if (targetTool && targetTool.id !== orphanedTool.id) {
           // Transfer agent_tools: update toolId to point to the synced tool
           // Use ON CONFLICT DO NOTHING to handle cases where assignment already exists
-          const agentToolsToTransfer = await db
+          const agentToolsToTransfer = await executor
             .select()
             .from(schema.agentToolsTable)
             .where(eq(schema.agentToolsTable.toolId, orphanedTool.id));
 
           for (const agentTool of agentToolsToTransfer) {
             // Check if the target tool already has an assignment for this agent
-            const existingAssignment = await db
+            const existingAssignment = await executor
               .select()
               .from(schema.agentToolsTable)
               .where(
@@ -3242,7 +3280,7 @@ class ToolModel {
 
             if (existingAssignment.length === 0) {
               // No existing assignment, create one for the target tool
-              await db.insert(schema.agentToolsTable).values({
+              await executor.insert(schema.agentToolsTable).values({
                 agentId: agentTool.agentId,
                 toolId: targetTool.id,
                 mcpServerId: agentTool.mcpServerId,
@@ -3254,7 +3292,7 @@ class ToolModel {
       }
 
       // Now safe to delete orphaned tools - agent_tools have been transferred
-      await db.delete(schema.toolsTable).where(
+      await executor.delete(schema.toolsTable).where(
         inArray(
           schema.toolsTable.id,
           orphanedTools.map((t) => t.id),

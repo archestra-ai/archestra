@@ -1,9 +1,9 @@
+import { withDbTransaction } from "@/database";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
 import { InternalMcpCatalogModel, McpServerModel, ToolModel } from "@/models";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { secretManager } from "@/secrets-manager";
-import { syncDesktopMcpTools } from "@/services/desktop-mcp/desktop-mcp-tools";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -11,8 +11,11 @@ import { syncDesktopMcpTools } from "@/services/desktop-mcp/desktop-mcp-tools";
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
-import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
-import { mintCatalogToolNames } from "@/services/mcp-tool-names";
+import {
+  syncToolsAdditively,
+  recordInstallToolDescriptions,
+  prepareInstallTools,
+} from "@/services/mcp-install-tool-sync";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import type {
   InternalMcpCatalog,
@@ -516,9 +519,9 @@ async function syncToolsForServer(
   // The installations of a desktop MCP server run on different computers:
   // one of them adds to the shared tools, and never rewrites or deletes them.
   if (catalogItem.serverType === "desktop_mcp") {
-    const { created, unchanged } = await syncDesktopMcpTools({
+    const { created, unchanged } = await syncToolsAdditively({
       mcpServerId: server.id,
-      catalogItem,
+      catalogId: catalogItem.id,
       tools,
     });
     if (created.length > 0) {
@@ -533,32 +536,19 @@ async function syncToolsForServer(
     return { created, updated: [], unchanged, deleted: [] };
   }
 
-  const toolNameFor = await mintCatalogToolNames({
-    catalogId: catalogItem.id,
-    rawToolNames: tools.map((tool) => tool.name),
-  });
-  const toolsToSync = tools.map((tool) => ({
-    name: toolNameFor(tool.name),
-    description: tool.description,
-    parameters: tool.inputSchema,
-    meta: {
-      _meta: tool._meta,
-      annotations: tool.annotations,
-      outputSchema: tool.outputSchema,
-    },
-    catalogId: catalogItem.id,
-    rawToolName: tool.name,
-  }));
-
-  const syncResult = await ToolModel.syncToolsForCatalog(toolsToSync);
-  await recordInstallToolDescriptions({
-    mcpServerId: server.id,
-    syncedTools: [
-      ...syncResult.created,
-      ...syncResult.updated,
-      ...syncResult.unchanged,
-    ],
-    reported: toolsToSync,
+  const toolsToSync = await prepareInstallTools(catalogItem.id, tools);
+  const syncResult = await withDbTransaction(async (tx) => {
+    const result = await ToolModel.syncToolsForCatalog(toolsToSync, {
+      mcpServerId: server.id,
+      tx,
+    });
+    await recordInstallToolDescriptions({
+      tx,
+      mcpServerId: server.id,
+      syncedTools: [...result.created, ...result.updated, ...result.unchanged],
+      reported: toolsToSync,
+    });
+    return result;
   });
   await refreshMcpSkillMetadata({
     catalogId: catalogItem.id,

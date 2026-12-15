@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { TOOL_SEARCH_TOOLS_FULL_NAME } from "@archestra/shared";
 import { Server as McpSdkServer } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
@@ -13,6 +14,8 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { eq } from "drizzle-orm";
+import { executeArchestraTool } from "@/archestra-mcp-server";
+import config from "@/config";
 import db, { schema } from "@/database";
 import {
   AgentModel,
@@ -21,6 +24,9 @@ import {
   McpServerModel,
   ToolModel,
 } from "@/models";
+import { buildAgentMcpToolList } from "@/routes/mcp-gateway/utils";
+import { secretManager } from "@/secrets-manager";
+import { reloadToolsForServer } from "@/services/mcp-reinstall";
 import { afterEach, describe, expect, test } from "@/test";
 import { agentOwner } from "@/types";
 import mcpClient from "./mcp-client";
@@ -32,6 +38,127 @@ describe("tools/list_changed from an installed MCP server", () => {
     await mcpClient.disconnectAll();
     await upstream?.close();
     upstream = undefined;
+  });
+
+  test("discovery follows the execution account across role changes without dropping a sibling assignment", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    seedAndAssignArchestraTools,
+  }) => {
+    config.openappa.enabled = false;
+    const server = await startUpstream();
+    upstream = server;
+    const org = await makeOrganization();
+    const catalog = await makeInternalMcpCatalog({
+      name: "notebook",
+      serverType: "remote",
+      serverUrl: server.url,
+      organizationId: org.id,
+    });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      toolExposureMode: "full",
+    });
+    await seedAndAssignArchestraTools(agent.id);
+    const gateway = await AgentModel.findGatewayAgentById(agent.id);
+    if (!gateway) throw new Error("missing gateway");
+    const connect = async (account: string) => {
+      const user = await makeUser({ email: account + "@example.com" });
+      await makeMember(user.id, org.id, { role: "admin" });
+      const secret = await secretManager().createSecret(
+        { access_token: account },
+        account,
+      );
+      const install = await McpServerModel.create({
+        name: catalog.name,
+        catalogId: catalog.id,
+        secretId: secret.id,
+        serverType: "remote",
+        ownerId: user.id,
+      });
+      await reloadToolsForServer(install);
+      return { ...install, ownerId: user.id };
+    };
+    const reader = await connect("reader");
+    const editor = await connect("editor");
+    const rows = await db
+      .select()
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.catalogId, catalog.id));
+    for (const row of rows) {
+      await makeAgentTool(agent.id, row.id, {
+        credentialResolutionMode: "dynamic",
+      });
+    }
+    const observe = async (userId: string) => {
+      const tokenAuth = {
+        tokenId: "test",
+        teamId: null,
+        isOrganizationToken: false,
+        userId,
+        organizationId: org.id,
+      };
+      const listed = await buildAgentMcpToolList({ agent: gateway, tokenAuth });
+      const result = await executeArchestraTool(
+        TOOL_SEARCH_TOOLS_FULL_NAME,
+        { query: "notebook" },
+        {
+          agent: { id: agent.id, name: agent.name },
+          agentId: agent.id,
+          organizationId: org.id,
+          userId,
+          tokenAuth,
+        },
+      );
+      const { tools } = result.structuredContent as {
+        tools: Array<{ toolName: string }>;
+      };
+      const names = (values: string[]) =>
+        values.filter((n) => n.startsWith("notebook__")).sort();
+      return {
+        list: names(listed.tools.map((t) => t.name)),
+        search: names(tools.map((t) => t.toolName)),
+      };
+    };
+    const snapshot = async () => ({
+      reader: await observe(reader.ownerId),
+      editor: await observe(editor.ownerId),
+      assignments: (
+        await db
+          .select()
+          .from(schema.agentToolsTable)
+          .where(eq(schema.agentToolsTable.agentId, agent.id))
+      ).filter((a) => rows.some((r) => r.id === a.toolId)).length,
+    });
+    const initial = await snapshot();
+    await reloadToolsForServer(reader);
+    const refreshed = await snapshot();
+    server.readerTools.push("edit");
+    await reloadToolsForServer(reader);
+    const promoted = await snapshot();
+    server.readerTools.length = 0;
+    await reloadToolsForServer(reader);
+    const empty = await snapshot();
+    const view = (...names: string[]) => ({ list: names, search: names });
+    const read = view("notebook__read");
+    const both = view("notebook__edit", "notebook__read");
+    expect(initial).toEqual({ reader: read, editor: both, assignments: 2 });
+    expect(refreshed).toEqual(initial);
+    expect(promoted).toEqual({ reader: both, editor: both, assignments: 2 });
+    expect(empty).toEqual({ reader: view(), editor: both, assignments: 2 });
+
+    // A partial page must never replace the last complete snapshot.
+    server.readerTools.push("read", "edit");
+    server.activity.paginate = true;
+    await reloadToolsForServer(reader);
+    expect(await snapshot()).toEqual(promoted);
+    server.activity.failNextPage = true;
+    await expect(reloadToolsForServer(reader)).rejects.toThrow();
+    expect(await snapshot()).toEqual(promoted);
   });
 
   test("a burst of notifications re-syncs the catalog's tools exactly once", async ({
@@ -141,9 +268,15 @@ async function catalogToolNames(catalogId: string) {
  */
 async function startUpstream() {
   const toolNames = ["echo"];
+  const readerTools = ["read"];
   const sessions = new Map<string, McpSdkServer>();
   const transports = new Map<string, StreamableHTTPServerTransport>();
-  const activity = { listToolsCalls: 0, notificationStreams: 0 };
+  const activity = {
+    listToolsCalls: 0,
+    notificationStreams: 0,
+    paginate: false,
+    failNextPage: false,
+  };
 
   const httpServer = http.createServer(async (req, res) => {
     try {
@@ -168,10 +301,25 @@ async function startUpstream() {
             sessions.set(id, mcp);
           },
         });
-        mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+        const names =
+          req.headers.authorization === "Bearer reader"
+            ? readerTools
+            : req.headers.authorization === "Bearer editor"
+              ? ["read", "edit"]
+              : toolNames;
+        mcp.setRequestHandler(ListToolsRequestSchema, async ({ params }) => {
           activity.listToolsCalls += 1;
+          if (params?.cursor && activity.failNextPage)
+            throw new Error("Page unavailable");
+          const firstPage = activity.paginate && !params?.cursor;
+          const page = firstPage
+            ? names.slice(0, 1)
+            : params?.cursor
+              ? names.slice(1)
+              : names;
           return {
-            tools: toolNames.map((name) => ({
+            nextCursor: firstPage ? "second" : undefined,
+            tools: page.map((name) => ({
               name,
               inputSchema: { type: "object" as const },
             })),
@@ -197,6 +345,7 @@ async function startUpstream() {
   return {
     url: `http://127.0.0.1:${port}/mcp`,
     activity,
+    readerTools,
     toolNames,
     announceToolListChanged: async () => {
       for (const mcp of sessions.values()) {

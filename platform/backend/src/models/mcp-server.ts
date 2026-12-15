@@ -16,14 +16,12 @@ import {
   lt,
   // SPDX-SnippetEnd
   ne,
-  notExists,
   notInArray,
   or,
   type SQL,
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
@@ -448,16 +446,12 @@ class McpServerModel {
   }
 
   /**
-   * Installations that have recorded no per-installation tool descriptions
-   * yet, in catalogs with more than one installation (only there can
-   * installations disagree). A random sample, so installations that keep
-   * failing cannot hold the rest back. Skips installations whose OAuth refresh
-   * failed and local installations that are not running.
+   * Backfill installations without a complete snapshot. Sample randomly so
+   * unreachable installations don't hold up the rest.
    */
   static async findMissingToolDescriptions(params: {
     limit: number;
   }): Promise<McpServer[]> {
-    const sibling = alias(schema.mcpServersTable, "sibling");
     return db
       .select()
       .from(schema.mcpServersTable)
@@ -473,45 +467,17 @@ class McpServerModel {
             ),
           ),
           isNull(schema.mcpServersTable.oauthRefreshError),
-          notExists(
-            db
-              .select({ one: sql`1` })
-              .from(schema.mcpServerToolDescriptionsTable)
-              .where(
-                eq(
-                  schema.mcpServerToolDescriptionsTable.mcpServerId,
-                  schema.mcpServersTable.id,
-                ),
-              ),
-          ),
-          exists(
-            db
-              .select({ one: sql`1` })
-              .from(sibling)
-              .where(
-                and(
-                  eq(sibling.catalogId, schema.mcpServersTable.catalogId),
-                  ne(sibling.id, schema.mcpServersTable.id),
-                  isNull(sibling.deletedAt),
-                ),
-              ),
-          ),
+          isNull(schema.mcpServersTable.toolsDiscoveredAt),
         ),
       )
       .orderBy(sql`random()`)
       .limit(params.limit);
   }
 
-  /**
-   * One installed server per catalog, for the periodic tools refresher. Tool
-   * rows are shared per catalog item, so re-syncing one install covers every
-   * install of that catalog. Only local/remote servers participate — app and
-   * builtin servers manage their tools in-process. Oldest install wins for a
-   * stable pick across ticks.
-   */
-  static async findOnePerCatalogForToolsRefresh(): Promise<McpServer[]> {
+  /** Local and remote installations can each advertise a different list. */
+  static async findForToolsRefresh(): Promise<McpServer[]> {
     return db
-      .selectDistinctOn([schema.mcpServersTable.catalogId])
+      .select()
       .from(schema.mcpServersTable)
       .where(
         and(

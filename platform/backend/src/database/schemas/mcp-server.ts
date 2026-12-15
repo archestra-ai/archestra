@@ -94,6 +94,9 @@ const mcpServerTable = softDeletablePgTable(
       .$type<ResourceVisibilityScope>()
       .notNull()
       .default("personal"),
+    // A successful empty tools/list is authoritative. Null means discovery
+    // has not completed since per-installation membership was introduced.
+    toolsDiscoveredAt: timestamp("tools_discovered_at", { mode: "date" }),
     reinstallRequired: boolean("reinstall_required").notNull().default(false),
     // Null iff `reinstallRequired` is false — enforced by McpServerModel.update.
     reinstallReason: text("reinstall_reason").$type<McpServerReinstallReason>(),

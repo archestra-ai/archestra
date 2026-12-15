@@ -27,6 +27,7 @@ import { beforeEach, describe, expect, test } from "@/test";
 import type { McpServer } from "@/types";
 import { reloadToolsForServer } from "./mcp-reinstall";
 import { backfillMcpToolDescriptions } from "./mcp-tool-description-backfill";
+import { mcpToolListChangedSync } from "./mcp-tools-list-changed";
 
 // The upstream server describes its tool for the account each installation
 // authenticated as, the way some hosted servers name the signed-in user.
@@ -48,6 +49,41 @@ beforeEach(() => {
 });
 
 describe("per-installation tool descriptions", () => {
+  test("notifications from sibling accounts in one burst refresh both snapshots", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { aliceInstall, bobInstall } = await seedTwoPersonalInstalls({
+      makeUser,
+      makeOrganization,
+      makeMember,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+    });
+    for (const install of [aliceInstall, bobInstall]) {
+      mcpToolListChangedSync.onToolListChanged(install.id);
+    }
+    await expect
+      .poll(
+        async () => {
+          const rows = await db
+            .select()
+            .from(schema.mcpServerToolDescriptionsTable);
+          return rows.map((row) => row.description).sort();
+        },
+        { timeout: 5000 },
+      )
+      .toEqual(
+        [
+          describeFor(aliceInstall.ownerId),
+          describeFor(bobInstall.ownerId),
+        ].sort(),
+      );
+  });
+
   test("each caller's gateway tools/list describes the tool as their own installation does", async ({
     makeUser,
     makeOrganization,
@@ -232,6 +268,60 @@ describe("per-installation tool descriptions", () => {
 });
 
 describe("backfill of installations that predate per-installation descriptions", () => {
+  test("an unrefreshed sibling keeps its assignments until backfill, including a successful empty list", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeAgent,
+    makeAgentTool,
+    makeTool,
+  }) => {
+    const { aliceInstall, bobInstall, bob, org, catalog } =
+      await seedTwoPersonalInstalls({
+        makeUser,
+        makeOrganization,
+        makeMember,
+        makeInternalMcpCatalog,
+        makeMcpServer,
+      });
+    const existing = await makeTool({
+      catalogId: catalog.id,
+      name: "messaging__edit",
+      rawName: "edit",
+    });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      toolExposureMode: "full",
+    });
+    await makeAgentTool(agent.id, existing.id, {
+      credentialResolutionMode: "dynamic",
+    });
+    const gateway = await AgentModel.findGatewayAgentById(agent.id);
+    if (!gateway) throw new Error("missing gateway");
+    const seesEdit = async () =>
+      (
+        await buildAgentMcpToolList({
+          agent: gateway,
+          tokenAuth: { userId: bob.id, organizationId: org.id },
+        })
+      ).tools.some((tool) => tool.name === existing.name);
+    await reloadToolsForServer(aliceInstall);
+    expect(await seesEdit()).toBe(true);
+    vi.spyOn(McpServerModel, "getToolsFromServer").mockResolvedValue([]);
+    await backfillMcpToolDescriptions();
+    expect(await seesEdit()).toBe(false);
+    expect(
+      await McpServerModel.findMissingToolDescriptions({ limit: 10 }),
+    ).toEqual([]);
+    vi.spyOn(McpServerModel, "getToolsFromServer").mockResolvedValue([
+      { name: "edit", description: "Edit", inputSchema: { type: "object" } },
+    ]);
+    await reloadToolsForServer(bobInstall);
+    expect(await seesEdit()).toBe(true);
+  });
+
   test("records each existing installation's own description without touching the shared rows", async ({
     makeUser,
     makeOrganization,

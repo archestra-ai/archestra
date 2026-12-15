@@ -66,11 +66,14 @@ import {
   updateMcpCatalogItem,
 } from "@/services/mcp-catalog-update";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
-import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
+import {
+  recordInstallToolDescriptions,
+  prepareInstallTools,
+} from "@/services/mcp-install-tool-sync";
 import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
 import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
-import { mintCatalogToolNames } from "@/services/mcp-tool-names";
+
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import {
@@ -1871,39 +1874,11 @@ async function discoverLocalMcpServerTools(params: {
     });
     broadcastMcpInstallationStatus(mcpServer.id, "discovering-tools", null);
 
-    const discoveredTools = await McpServerModel.getToolsFromServer(mcpServer);
-    const toolNameFor = await mintCatalogToolNames({
-      catalogId: catalogItem.id,
-      rawToolNames: discoveredTools.map((tool) => tool.name),
+    await discoverAndAssignTools({
+      mcpServer,
+      catalogItem,
+      agentIds: args.agentIds ?? [],
     });
-    const toolsToCreate = discoveredTools.map((tool) => ({
-      name: toolNameFor(tool.name),
-      rawToolName: tool.name,
-      description: tool.description,
-      parameters: tool.inputSchema,
-      meta: {
-        _meta: tool._meta,
-        annotations: tool.annotations,
-        outputSchema: tool.outputSchema,
-      },
-      catalogId: catalogItem.id,
-    }));
-
-    if (toolsToCreate.length > 0) {
-      const createdTools =
-        await ToolModel.bulkCreateToolsIfNotExists(toolsToCreate);
-      await recordInstallToolDescriptions({
-        mcpServerId: mcpServer.id,
-        syncedTools: createdTools,
-        reported: toolsToCreate,
-      });
-      await assignDiscoveredToolsToAgents({
-        agentIds: args.agentIds ?? [],
-        toolIds: createdTools.map((tool) => tool.id),
-        mcpServerId: mcpServer.id,
-        enterpriseManaged: catalogItem.enterpriseManagedConfig != null,
-      });
-    }
 
     await McpServerModel.update(mcpServer.id, {
       localInstallationStatus: "success",
@@ -1946,38 +1921,11 @@ async function discoverRemoteMcpServerTools(params: {
   const { args, mcpServer, catalogItem } = params;
 
   try {
-    const discoveredTools = await McpServerModel.getToolsFromServer(mcpServer);
-    if (discoveredTools.length > 0) {
-      const toolNameFor = await mintCatalogToolNames({
-        catalogId: catalogItem.id,
-        rawToolNames: discoveredTools.map((tool) => tool.name),
-      });
-      const toolsToCreate = discoveredTools.map((tool) => ({
-        name: toolNameFor(tool.name),
-        rawToolName: tool.name,
-        description: tool.description,
-        parameters: tool.inputSchema,
-        meta: {
-          _meta: tool._meta,
-          annotations: tool.annotations,
-          outputSchema: tool.outputSchema,
-        },
-        catalogId: catalogItem.id,
-      }));
-      const createdTools =
-        await ToolModel.bulkCreateToolsIfNotExists(toolsToCreate);
-      await recordInstallToolDescriptions({
-        mcpServerId: mcpServer.id,
-        syncedTools: createdTools,
-        reported: toolsToCreate,
-      });
-      await assignDiscoveredToolsToAgents({
-        agentIds: args.agentIds ?? [],
-        toolIds: createdTools.map((tool) => tool.id),
-        mcpServerId: mcpServer.id,
-        enterpriseManaged: catalogItem.enterpriseManagedConfig != null,
-      });
-    }
+    await discoverAndAssignTools({
+      mcpServer,
+      catalogItem,
+      agentIds: args.agentIds ?? [],
+    });
     await refreshMcpSkillMetadata({
       catalogId: catalogItem.id,
       mcpServerId: mcpServer.id,
@@ -1995,14 +1943,27 @@ async function discoverRemoteMcpServerTools(params: {
   }
 }
 
-async function assignDiscoveredToolsToAgents(params: {
+async function discoverAndAssignTools({
+  mcpServer,
+  catalogItem,
+  agentIds,
+}: {
+  mcpServer: Awaited<ReturnType<typeof McpServerModel.create>>;
+  catalogItem: NonNullable<
+    Awaited<ReturnType<typeof InternalMcpCatalogModel.findById>>
+  >;
   agentIds: string[];
-  toolIds: string[];
-  mcpServerId: string;
-  enterpriseManaged: boolean;
-}): Promise<void> {
-  const { agentIds, toolIds, mcpServerId } = params;
-
+}) {
+  const tools = await McpServerModel.getToolsFromServer(mcpServer);
+  const reported = await prepareInstallTools(catalogItem.id, tools);
+  const syncedTools = await ToolModel.bulkCreateToolsIfNotExists(reported);
+  await recordInstallToolDescriptions({
+    mcpServerId: mcpServer.id,
+    syncedTools,
+    reported,
+  });
+  const mcpServerId = mcpServer.id;
+  const toolIds = syncedTools.map((tool) => tool.id);
   if (agentIds.length === 0 || toolIds.length === 0) {
     return;
   }
@@ -2011,9 +1972,10 @@ async function assignDiscoveredToolsToAgents(params: {
   // their credentials through the identity provider.
   await AgentToolModel.bulkCreateForAgentsAndTools(agentIds, toolIds, {
     mcpServerId,
-    credentialResolutionMode: params.enterpriseManaged
-      ? "enterprise_managed"
-      : "static",
+    credentialResolutionMode:
+      catalogItem.enterpriseManagedConfig != null
+        ? "enterprise_managed"
+        : "static",
   });
 }
 

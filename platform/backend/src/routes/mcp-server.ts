@@ -70,7 +70,7 @@ import {
   findExternalIdentityProviderByProviderId,
 } from "@/services/identity-providers/oidc";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
-import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
+import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-sync";
 import {
   assertLifecycleRoutePermission,
   assertScopedLifecycleAuthorization,
@@ -3085,7 +3085,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Only local/remote servers have a live upstream to re-discover from;
       // app and builtin servers manage their tools in-process (mirrors the
-      // periodic refresher's findOnePerCatalogForToolsRefresh filter).
+      // periodic refresher's findForToolsRefresh filter).
       if (
         mcpServer.serverType === "app" ||
         mcpServer.serverType === "builtin"

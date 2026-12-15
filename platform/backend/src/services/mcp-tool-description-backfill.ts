@@ -4,29 +4,18 @@
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 // SPDX-SnippetEnd
 import logger from "@/logging";
-import {
-  McpServerModel,
-  McpServerToolDescriptionModel,
-  ToolModel,
-} from "@/models";
+import { McpServerModel } from "@/models";
 import type { McpServer } from "@/types";
+import { syncToolsAdditively } from "./mcp-install-tool-sync";
 
 /**
- * Records per-installation tool descriptions for installations that have none
- * yet: every installation that existed before they were recorded and has not
- * synced since. Until an installation records its own, its callers are served
- * the catalog's shared description, which is whichever installation synced
- * last.
- *
- * Asks each installation for its `tools/list` and records what it reports
- * against the catalog's existing tool rows. It never writes those rows or
- * removes tools, so a pass cannot change what tools a catalog has. Idempotent:
- * concurrent passes and normal syncs write the same installation's own report.
+ * Existing description rows may predate complete snapshots. Rediscover
+ * each installation once, adding any tools missing from the shared catalog
+ * without pruning the tools and assignments from other installations.
  *
  * Driven by the `mcp_tool_description_backfill` periodic task. Each pass takes
  * a random batch, so installations that keep failing are retried on later
- * passes without holding the rest back. Once every installation in a
- * multi-installation catalog has recorded, a pass is one empty read.
+ * passes without holding the rest back. Once every installation has recorded, a pass is one empty read.
  */
 export async function backfillMcpToolDescriptions(): Promise<void> {
   try {
@@ -83,24 +72,12 @@ async function recordForServer(server: McpServer): Promise<Outcome> {
   }
   // SPDX-SnippetEnd
   try {
-    const [reported, rows] = await Promise.all([
-      McpServerModel.getToolsFromServer(server),
-      ToolModel.findSyncedByCatalogId(server.catalogId),
-    ]);
-    const rowByUpstreamName = new Map(
-      rows.map((row) => [
-        row.rawName ?? ToolModel.unslugifyName(row.name),
-        row,
-      ]),
-    );
-    await McpServerToolDescriptionModel.replaceForServer({
+    const tools = await McpServerModel.getToolsFromServer(server);
+    await syncToolsAdditively({
       mcpServerId: server.id,
-      descriptions: reported.flatMap((tool) => {
-        const row = rowByUpstreamName.get(tool.name);
-        return row
-          ? [{ toolId: row.id, description: tool.description ?? null }]
-          : [];
-      }),
+      catalogId: server.catalogId,
+      backfill: true,
+      tools,
     });
     return "recorded";
   } catch (error) {

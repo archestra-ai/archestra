@@ -1,5 +1,5 @@
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
+import { and, eq, inArray, notInArray, sql, isNull } from "drizzle-orm";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 
 /**
  * Tool descriptions as each MCP server installation reported them. See the
@@ -13,11 +13,32 @@ class McpServerToolDescriptionModel {
    */
   static async replaceForServer(params: {
     mcpServerId: string;
+    tx?: Transaction;
+    backfill?: boolean;
     descriptions: Array<{ toolId: string; description: string | null }>;
   }): Promise<void> {
     const { mcpServerId, descriptions } = params;
     const toolIds = descriptions.map((entry) => entry.toolId);
-    await db.transaction(async (tx) => {
+    const replace = async (tx: Transaction) => {
+      // Serialize replacements, including empty lists. Keep updatedAt stable:
+      // background discovery must not change which connection wins selection.
+      const [updated] = await tx
+        .update(schema.mcpServersTable)
+        .set({
+          toolsDiscoveredAt: new Date(),
+          updatedAt: sql`${schema.mcpServersTable.updatedAt}`,
+        })
+        .where(
+          and(
+            eq(schema.mcpServersTable.id, mcpServerId),
+            params.backfill
+              ? isNull(schema.mcpServersTable.toolsDiscoveredAt)
+              : undefined,
+          ),
+        )
+        .returning({ id: schema.mcpServersTable.id });
+      // A slow backfill must not replace a more recent manual refresh.
+      if (!updated) return;
       await tx
         .delete(schema.mcpServerToolDescriptionsTable)
         .where(
@@ -53,74 +74,54 @@ class McpServerToolDescriptionModel {
             updatedAt: new Date(),
           },
         });
-    });
+    };
+    return params.tx ? replace(params.tx) : withDbTransaction(replace);
   }
 
-  /**
-   * The subset of `toolIds` for which at least one installation reported a
-   * description that differs from the shared `tools` row. Only these tools
-   * need a per-caller description; for every other tool the shared row
-   * already says what each installation says.
-   */
-  static async findToolIdsWithDivergentDescriptions(
-    toolIds: string[],
-  ): Promise<Set<string>> {
-    if (toolIds.length === 0) {
-      return new Set();
-    }
-    const rows = await db
-      .selectDistinct({ toolId: schema.mcpServerToolDescriptionsTable.toolId })
-      .from(schema.mcpServerToolDescriptionsTable)
-      .innerJoin(
-        schema.toolsTable,
-        eq(schema.toolsTable.id, schema.mcpServerToolDescriptionsTable.toolId),
-      )
-      .where(
-        and(
-          inArray(schema.mcpServerToolDescriptionsTable.toolId, toolIds),
-          sql`${schema.mcpServerToolDescriptionsTable.description} is distinct from ${schema.toolsTable.description}`,
-        ),
-      );
-    return new Set(rows.map((row) => row.toolId));
-  }
-
-  /**
-   * Recorded descriptions for the given (installation, tool) pairs, as
-   * installation id -> tool id -> description. Pairs with no recorded
-   * description are absent.
+  /** Read the snapshot and its completeness in one statement. A left join
+   * distinguishes a successful empty list from an installation awaiting backfill.
    */
   static async findForPairs(
     pairs: Array<{ mcpServerId: string; toolId: string }>,
-  ): Promise<Map<string, Map<string, string | null>>> {
-    const byServer = new Map<string, Map<string, string | null>>();
-    if (pairs.length === 0) {
-      return byServer;
-    }
-    const wanted = new Set(
-      pairs.map((pair) => `${pair.mcpServerId}:${pair.toolId}`),
-    );
+  ) {
+    const byServer = new Map<
+      string,
+      { complete: boolean; descriptions: Map<string, string | null> }
+    >();
+    if (!pairs.length) return byServer;
+    const servers = schema.mcpServersTable;
+    const descriptions = schema.mcpServerToolDescriptionsTable;
+    const catalogs = schema.internalMcpCatalogTable;
     const rows = await db
       .select({
-        mcpServerId: schema.mcpServerToolDescriptionsTable.mcpServerId,
-        toolId: schema.mcpServerToolDescriptionsTable.toolId,
-        description: schema.mcpServerToolDescriptionsTable.description,
+        mcpServerId: servers.id,
+        toolId: descriptions.toolId,
+        description: descriptions.description,
+        // With caller-specific credentials a shared install's discovery
+        // identity need not be the principal making this request.
+        complete: sql<boolean>`${servers.toolsDiscoveredAt} is not null and ${isNull(catalogs.enterpriseManagedConfig)} and ${isNull(catalogs.awsIamConfig)}`,
       })
-      .from(schema.mcpServerToolDescriptionsTable)
-      .where(
+      .from(servers)
+      .innerJoin(catalogs, eq(catalogs.id, servers.catalogId))
+      .leftJoin(
+        descriptions,
         and(
-          inArray(schema.mcpServerToolDescriptionsTable.mcpServerId, [
-            ...new Set(pairs.map((pair) => pair.mcpServerId)),
-          ]),
-          inArray(schema.mcpServerToolDescriptionsTable.toolId, [
-            ...new Set(pairs.map((pair) => pair.toolId)),
+          eq(servers.id, descriptions.mcpServerId),
+          inArray(descriptions.toolId, [
+            ...new Set(pairs.map((p) => p.toolId)),
           ]),
         ),
+      )
+      .where(
+        inArray(servers.id, [...new Set(pairs.map((p) => p.mcpServerId))]),
       );
     for (const row of rows) {
-      if (!wanted.has(`${row.mcpServerId}:${row.toolId}`)) continue;
-      const forServer = byServer.get(row.mcpServerId) ?? new Map();
-      forServer.set(row.toolId, row.description);
-      byServer.set(row.mcpServerId, forServer);
+      const snapshot = byServer.get(row.mcpServerId) ?? {
+        complete: row.complete,
+        descriptions: new Map<string, string | null>(),
+      };
+      if (row.toolId) snapshot.descriptions.set(row.toolId, row.description);
+      byServer.set(row.mcpServerId, snapshot);
     }
     return byServer;
   }

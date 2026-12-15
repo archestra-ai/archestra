@@ -683,6 +683,12 @@ export const UpdateConnectionSettingsSchema = z.object({
   connectionLlmProxyEnabled: z.boolean().optional(),
   connectionPluginsEnabled: z.boolean().optional(),
   connectionRuntimeHandoffEnabled: z.boolean().optional(),
+  connectionAppEnabled: z
+    .boolean()
+    .optional()
+    .describe(
+      "Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
+    ),
   connectionRuntimeHandoffInstructions: z
     .string()
     .trim()

@@ -20,14 +20,15 @@ RUN cargo build --release --locked \
 FROM ${PLATFORM_IMAGE} AS runner
 USER root
 
-# uv runs the pytest verifiers in ephemeral environments; python3 is the venv base.
+# uv runs the pytest verifiers in ephemeral environments, and installs the Python they and the
+# reporting venv use: the platform image ships without apk, so no package manager can add one.
 COPY --from=uv /uv /usr/local/bin/uv
-# hadolint ignore=DL3018
-RUN apk add --no-cache python3
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 # Bake the reporting deps into a venv so the pod exports TensorBoard + uploads to GCS offline — no
 # runtime package resolution at the critical post-run reporting step (a cold/failed fetch there would
 # silently lose a whole run's results). PATH-prepended so plain `python3` resolves them.
-RUN uv venv /opt/bench-venv \
+RUN uv python install 3.12.13 \
+    && uv venv --python 3.12.13 /opt/bench-venv \
     && uv pip install --python /opt/bench-venv/bin/python \
        tensorboard==2.20.0 google-cloud-storage==3.12.0
 ENV PATH="/opt/bench-venv/bin:${PATH}"

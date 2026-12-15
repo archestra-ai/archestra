@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use archestra_cli::background::BackgroundArgs;
 use archestra_cli::bridge::start::StartArgs;
 use archestra_cli::connect::apps::APPS;
+use archestra_cli::connect::cancel::CANCEL_OPTION;
 use archestra_cli::connect::commands::{ConnectArgs, DisconnectArgs};
 use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
@@ -595,6 +596,9 @@ pub enum Command {
         command: ContextCommand,
         /// One JSON object per line on stdout, for the tray icon.
         events: bool,
+        /// The line `cancel` on stdin asks `use`, `connect` or `disconnect`
+        /// to cancel (`--cancel-on-stdin`, for the tray icon).
+        cancel_on_stdin: bool,
     },
     Tray(TrayArgs),
     Update(UpdateArgs),
@@ -1065,9 +1069,9 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--sign-in" => args.sign_in = true,
             // For the tray icon: not in the help.
             "--events" => args.events = true,
-            // For the tray icon: its Cancel asks a run over several clients
-            // to take itself back. Not in the help.
-            archestra_cli::connect::cancel::CANCEL_OPTION => args.cancel_on_stdin = true,
+            // For the tray icon: its Cancel asks the run to take itself
+            // back. Not in the help.
+            CANCEL_OPTION => args.cancel_on_stdin = true,
             // The connect run of a link of the Connect page, for the tray
             // icon: not in the help.
             "--run" => {
@@ -1186,6 +1190,7 @@ fn parse_context(arguments: impl Iterator<Item = String>) -> Result<Invocation, 
     };
     let mut words = Vec::new();
     let (mut json, mut name, mut use_it, mut events) = (false, None, false, false);
+    let mut cancel_on_stdin = false;
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
@@ -1194,6 +1199,9 @@ fn parse_context(arguments: impl Iterator<Item = String>) -> Result<Invocation, 
             "--use" => use_it = true,
             // For the tray icon: not in the help.
             "--events" => events = true,
+            // For the tray icon: its Cancel asks a move of the clients to
+            // take itself back. Not in the help.
+            CANCEL_OPTION => cancel_on_stdin = true,
             // Accepted, as by the commands that once asked: nothing asks.
             "--yes" | "-y" => {}
             "--name" => {
@@ -1261,12 +1269,19 @@ fn parse_context(arguments: impl Iterator<Item = String>) -> Result<Invocation, 
             | ContextCommand::Disconnect { .. }
             | ContextCommand::Add { .. }
     );
+    let cancels = matches!(
+        command,
+        ContextCommand::Use { .. }
+            | ContextCommand::Connect { .. }
+            | ContextCommand::Disconnect { .. }
+    );
     let fits = used(json, matches!(command, ContextCommand::List { .. }))
         && used(
             name.is_some() || use_it,
             matches!(command, ContextCommand::Add { .. }),
         )
-        && used(events, moves);
+        && used(events, moves)
+        && used(cancel_on_stdin, cancels);
     if let Some(extra) = given.flatten().next().or_else(|| words.next()) {
         return Err(CliError::UnknownArgument {
             command: Help::Context,
@@ -1278,7 +1293,11 @@ fn parse_context(arguments: impl Iterator<Item = String>) -> Result<Invocation, 
             "--json goes with `list`, and --name and --use go with `add`".to_owned(),
         ));
     }
-    Ok(Invocation::Run(Command::Context { command, events }))
+    Ok(Invocation::Run(Command::Context {
+        command,
+        events,
+        cancel_on_stdin,
+    }))
 }
 
 fn parse_disconnect(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -1296,6 +1315,9 @@ fn parse_disconnect(arguments: impl Iterator<Item = String>) -> Result<Invocatio
             "--json" => args.json = true,
             // For the tray icon: not in the help.
             "--events" => args.events = true,
+            // For the tray icon: its Cancel asks the run to take itself
+            // back. Not in the help.
+            CANCEL_OPTION => args.cancel_on_stdin = true,
             "-h" | "--help" => return Ok(Invocation::Help(Help::Disconnect)),
             app if !app.starts_with('-') && args.app.is_none() => args.app = Some(argument),
             _ => {
@@ -1908,6 +1930,7 @@ mod tests {
             Ok(Invocation::Run(Command::Context {
                 command,
                 events: false,
+                cancel_on_stdin: false,
             }))
         };
         assert_eq!(parse_strs(&["context"]), run(ContextCommand::Show));
@@ -1983,6 +2006,7 @@ mod tests {
                     name: Some("staging".to_owned())
                 },
                 events: true,
+                cancel_on_stdin: false,
             }))
         );
         for help in [&["context", "--help"][..], &["context", "use", "a", "-h"]] {
@@ -1998,6 +2022,14 @@ mod tests {
             &["context", "list", "--events"],
             &["context", "rename", "a", "b", "--events"],
             &["context", "add", "https://a.example.com", "--name"],
+            &["context", "list", "--cancel-on-stdin"],
+            &["context", "remove", "a", "--cancel-on-stdin"],
+            &[
+                "context",
+                "add",
+                "https://a.example.com",
+                "--cancel-on-stdin",
+            ],
         ] {
             let error = parse_strs(wrong).expect_err("an error");
             assert!(
@@ -2612,6 +2644,76 @@ mod tests {
             })))
         );
         assert!(parse_strs(&["disconnect", "--list", "--events"]).is_err());
+    }
+
+    /// `--cancel-on-stdin`: the tray icon's Cancel of a connect, a
+    /// disconnect, and a move of the clients of a deployment. Not in the
+    /// help.
+    #[test]
+    fn the_runs_of_the_tray_icon_take_the_cancel_on_stdin() {
+        assert_eq!(
+            parse_strs(&["connect", "claude-code", "--yes", CANCEL_OPTION]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                yes: true,
+                cancel_on_stdin: true,
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["disconnect", "claude-code", "--forget", CANCEL_OPTION]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                forget: true,
+                cancel_on_stdin: true,
+                ..DisconnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["disconnect", "--all", "--yes", CANCEL_OPTION]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                all: true,
+                yes: true,
+                cancel_on_stdin: true,
+                ..DisconnectArgs::default()
+            })))
+        );
+        let staging = || Some("staging".to_owned());
+        for (words, command) in [
+            (
+                &["context", "use", "staging", "--events", CANCEL_OPTION][..],
+                ContextCommand::Use {
+                    name: "staging".to_owned(),
+                },
+            ),
+            (
+                &["context", "connect", "staging", "--events", CANCEL_OPTION],
+                ContextCommand::Connect { name: staging() },
+            ),
+            (
+                &[
+                    "context",
+                    "disconnect",
+                    "staging",
+                    "--events",
+                    CANCEL_OPTION,
+                ],
+                ContextCommand::Disconnect { name: staging() },
+            ),
+        ] {
+            assert_eq!(
+                parse_strs(words),
+                Ok(Invocation::Run(Command::Context {
+                    command,
+                    events: true,
+                    cancel_on_stdin: true,
+                })),
+                "{words:?}"
+            );
+        }
+        for help in [CONNECT_HELP, DISCONNECT_HELP, CONTEXT_HELP] {
+            assert!(!help.contains(CANCEL_OPTION), "{help}");
+        }
     }
 
     /// `--run`: the connect run of a link, as the tray icon passes it on.

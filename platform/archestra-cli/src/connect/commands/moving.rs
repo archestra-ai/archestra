@@ -12,12 +12,12 @@
 //! - [`connect_context`] and [`disconnect_context`]: `archestra context
 //!   connect`, `archestra context use` and `archestra context disconnect`.
 //!
-//! The engine is a transaction for one client. A run over several clients
-//! keeps a [`Trail`] of what it did, and [`undo`] takes it back in reverse
-//! order when a client fails: a client that was taken off is connected
-//! again from what was kept, one that was put on is disconnected, and the
-//! contexts are what they were. A client that cannot be put back is named
-//! with its state.
+//! The engine is a transaction for one client. A run keeps a [`Trail`] of
+//! what it did, and [`undo`] takes it back in reverse order when a client
+//! of a run over several fails, or when the person cancels the run: a
+//! client that was taken off is connected again from what was kept, one
+//! that was put on is disconnected, and the contexts are what they were. A
+//! client that cannot be put back is named with its state.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -271,8 +271,8 @@ pub(super) enum Done {
     },
 }
 
-/// What a run over several clients did, in order, and the contexts as they
-/// were before it.
+/// What a run did to the clients, in order, and the contexts as they were
+/// before it.
 pub(super) struct Trail {
     home: PathBuf,
     before: Option<contexts::Before>,
@@ -321,6 +321,12 @@ impl Undone {
             put_back: Vec::new(),
             not_put_back: Vec::new(),
         }
+    }
+
+    /// A client that the run changed and that the trail cannot put back,
+    /// with its state.
+    pub(super) fn also_not_put_back(&mut self, line: String) {
+        self.not_put_back.push(line);
     }
 
     /// What the run says of it.
@@ -438,6 +444,38 @@ pub(super) fn undo(
         config::forget_when_unused(&home);
     }
     undone
+}
+
+/// Says that the person cancelled the run, before the run takes itself
+/// back.
+pub(super) fn say_cancelled(terminal: &mut dyn Terminal) {
+    terminal.say("");
+    terminal.say(&format!("{CANCELLED}."));
+}
+
+/// Says what came of taking a run back, in the last lines of the run: the
+/// tray icon reads them ([`PUT_BACK`], [`NOT_PUT_BACK`]).
+pub(super) fn say_undone(terminal: &mut dyn Terminal, undone: &Undone) {
+    terminal.say("");
+    for line in undone.lines() {
+        terminal.say(&line);
+    }
+}
+
+/// Ends a run that the person cancelled: it says so, takes back what it
+/// did, and says what came of that. A run that changed nothing says that
+/// every client is as it was before.
+pub(super) fn end_cancelled(
+    engine: &Engine<'_>,
+    runtime: &Runtime,
+    bridge: &dyn BridgeControl,
+    trail: Trail,
+    terminal: &mut dyn Terminal,
+) -> Exit {
+    say_cancelled(terminal);
+    let undone = undo(engine, runtime, bridge, trail, terminal);
+    say_undone(terminal, &undone);
+    Exit::Failed
 }
 
 /// Connects a client that a run took off again, from what its deployment
@@ -652,7 +690,11 @@ pub(super) fn make_connected(
     // connected any more.
     config::forget_when_unused(&home);
 
-    // 2. The context, and the MCP bridge.
+    // 2. The context, and the MCP bridge. A cancel comes first: the switch
+    // would start the MCP bridge only for the take-back to stop it.
+    if cancel.is_requested() {
+        return Err(CANCELLED.to_owned());
+    }
     let id = match known {
         Some(id) => id,
         None => contexts.add(remote.base_url(), None),
@@ -796,6 +838,9 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
 /// `archestra context connect [<name>]` and `archestra context use <name>`:
 /// the deployment is the connected one, with the clients that it
 /// remembers. `name`: `None` is the current context.
+///
+/// The person can cancel the run (`--cancel-on-stdin`): it stops before
+/// its next client, or after its last one, and takes back what it did.
 pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     let exit = match connect_deployment(name, host) {
         Ok(exit) => exit,
@@ -855,6 +900,7 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
         ),
     };
     let mut trail = Trail::start(&home);
+    let cancel = engine.options.cancel.clone();
     let made = match make_connected(
         &engine,
         bridge,
@@ -863,6 +909,11 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
         &mut trail,
         terminal,
     ) {
+        // The person cancelled, in the middle or after the last client:
+        // the run takes back what it did, as `connect --all` does.
+        _ if cancel.is_requested() => {
+            return Ok(end_cancelled(&engine, &runtime, bridge, trail, terminal));
+        }
         Ok(made) => made,
         Err(reason) => {
             let undone = undo(&engine, &runtime, bridge, trail, terminal);
@@ -907,6 +958,10 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
 /// deployment comes off this computer, kept by the deployment; its MCP
 /// bridge stops, and the context remembers that it ran. The context stays
 /// the current one, disconnected.
+///
+/// The person can cancel the run (`--cancel-on-stdin`): it stops before its
+/// next client, or before the context is marked disconnected, and connects
+/// again the clients that it took off.
 pub fn disconnect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     let exit = match disconnect_deployment(name, host) {
         Ok(exit) => exit,
@@ -949,10 +1004,14 @@ fn disconnect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit
         .map(|(app, _)| app)
         .collect();
     let mut trail = Trail::start(&home);
+    let cancel = engine.options.cancel.clone();
     let mut summary = Vec::new();
     let mut notes = Vec::new();
     let mut failure = None;
     for app in clients {
+        if cancel.is_requested() {
+            break;
+        }
         let Some(gone) = remove_client(app, How::Keep, &engine, terminal) else {
             continue;
         };
@@ -973,8 +1032,12 @@ fn disconnect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit
         }
     }
     // The contexts must take the change too: else the clients come back.
+    // A cancel comes before that, and puts the clients back.
     let marked = match failure {
         Some(reason) => Err(reason),
+        None if cancel.is_requested() => {
+            return Ok(end_cancelled(&engine, &runtime, bridge, trail, terminal));
+        }
         None => contexts::mark_disconnected(&home, &mut contexts, bridge)
             .map_err(|error| error.to_string()),
     };

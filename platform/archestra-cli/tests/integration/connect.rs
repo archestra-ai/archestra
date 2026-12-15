@@ -135,7 +135,6 @@ impl Computer {
     }
 
     /// Tells the stand-in the name the marketplace at `url` gives itself.
-    #[cfg(unix)]
     pub(crate) fn name_marketplace(&self, url: &str, name: &str) {
         let mut list = self.log().into_os_string();
         list.push(".marketplaces.json");

@@ -113,6 +113,9 @@ pub struct DisconnectArgs {
     /// End the setups for good: sign the apps out, revoke the setups, and
     /// delete what the contexts remember of the apps.
     pub forget: bool,
+    /// The line `cancel` on stdin asks the run to cancel
+    /// (`--cancel-on-stdin`, for the tray icon; not in the help).
+    pub cancel_on_stdin: bool,
 }
 
 /// How a command ended.

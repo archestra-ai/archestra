@@ -174,7 +174,7 @@ pub struct Hooks {
 pub struct Options {
     pub timings: Timings,
     pub hooks: Hooks,
-    /// The person's request to cancel a run over several clients
+    /// The person's request to cancel a connect or a disconnect
     /// ([`cancel`]). No one asks, unless the command listens for it.
     pub cancel: cancel::CancelRequest,
 }

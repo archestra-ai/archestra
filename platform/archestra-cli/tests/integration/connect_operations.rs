@@ -187,7 +187,103 @@ impl World {
             .map(|(_, outcome)| outcome)
             .collect()
     }
+
+    /// `archestra disconnect`, with the options of a test.
+    fn disconnect_with(&self, args: DisconnectArgs, person: &mut Person, options: Options) -> Exit {
+        let env = self.computer.env(false);
+        let progress = Recorder::default();
+        let mut host = Host {
+            env: &env,
+            runner: &SystemRunner,
+            progress: &progress,
+            terminal: person,
+            system: &Machine::default(),
+            options,
+        };
+        commands::disconnect(&args, &mut host)
+    }
+
+    /// The clients that the context of the deployment at `base_url`
+    /// remembers.
+    fn remembered_at(&self, base_url: &str) -> Vec<String> {
+        let stored = self.stored();
+        let context = stored
+            .by_address(base_url)
+            .expect("the context of the deployment");
+        remembered::of_context(&self.computer.home(), context)
+            .into_iter()
+            .map(|(app, _)| app.id.to_owned())
+            .collect()
+    }
+
+    /// The setup of each client that is connected: Claude Code, then
+    /// Cursor.
+    fn setups(&self) -> (Option<String>, Option<String>) {
+        (
+            self.receipt().map(|receipt| receipt.setup_id),
+            self.cursor().map(|receipt| receipt.setup_id),
+        )
+    }
 }
+
+/// A second deployment that keeps setups and sets up both clients, as a
+/// context of the computer of `world`. The stand-in `claude` names its
+/// marketplace as the repository does: as the one of the first.
+fn second_keeping(world: &World) -> MockDeployment {
+    let other = super::contexts_of_the_computer::second_deployment();
+    let mut manifest = manifest_with_cursor(true);
+    manifest["deploymentId"] = json!("deployment-2");
+    other.set_manifest(manifest);
+    let plan = plan_json(EVERYTHING, &other.base_url);
+    for step in plan["steps"].as_array().expect("steps") {
+        if step["type"] == json!("claudeCodeMarketplace") {
+            world.computer.name_marketplace(
+                step["cloneUrl"].as_str().expect("its address"),
+                step["name"].as_str().expect("its name"),
+            );
+        }
+    }
+    world.context_done(ContextCommand::Add {
+        target: other.base_url.clone(),
+        name: None,
+        use_it: false,
+    });
+    other
+}
+
+/// Options whose cancel the person asks for while the files of a client
+/// change: after a step of a connect. The run hears it after that client.
+fn cancelled_in_a_connect() -> Options {
+    let cancel = CancelRequest::default();
+    let mut options = Options {
+        cancel: cancel.clone(),
+        ..Options::default()
+    };
+    options.hooks.after_step = Some(std::sync::Arc::new(move |_| cancel.request()));
+    options
+}
+
+/// Options whose cancel the person asks for while a disconnect takes a
+/// setup out of the files of a client. The run hears it after that client.
+fn cancelled_in_a_disconnect() -> Options {
+    let cancel = CancelRequest::default();
+    let mut options = Options {
+        cancel: cancel.clone(),
+        ..Options::default()
+    };
+    options.hooks.before_journal_removal = Some(std::sync::Arc::new(move |_| cancel.request()));
+    options
+}
+
+/// Options of a run that the person cancelled before it began.
+fn cancelled_at_once() -> Options {
+    let options = Options::default();
+    options.cancel.request();
+    options
+}
+
+const PUT_BACK_LINE: &str =
+    "archestra put back what this run changed: every client is as it was before.";
 
 fn before_without_archestra(world: &World) -> BTreeMap<String, Option<Vec<u8>>> {
     world
@@ -1181,6 +1277,294 @@ fn connect_all_that_is_cancelled_between_two_first_clients_ends_the_new_setup() 
         1,
         "the second client is not started"
     );
+}
+
+/// A connect of one client that the person cancels takes itself back as
+/// "Connect all" does. Here it moved the clients off the connected
+/// deployment first: the first setup of the client at the other deployment
+/// ends for good, both clients are connected again where they were, and
+/// that deployment is the connected one again.
+#[test]
+fn a_cancelled_connect_of_one_client_puts_every_client_back() {
+    let world = World::keeping().both_connected();
+    let first = context_name(&world.mock.base_url);
+    let other = second_keeping(&world);
+    let files = world.client_files();
+    let contexts = world.stored();
+
+    let (mut person, machine) = (Person::away(), Machine::default());
+    let claude = ConnectArgs {
+        app: Some("claude-code".to_owned()),
+        url: Some(other.base_url.clone()),
+        yes: true,
+        ..ConnectArgs::default()
+    };
+    let exit = world.connect_with(claude, &mut person, &machine, cancelled_in_a_connect());
+    let text = person.text();
+    assert_eq!(exit, Exit::Failed, "{text}");
+    assert!(person.has_line("Cancelled."), "{text}");
+    assert!(person.has_line(PUT_BACK_LINE), "{text}");
+    assert!(person.warned.is_empty(), "{:?}", person.warned);
+    // Claude Code was set up at the other deployment, with its approval.
+    assert_eq!(other.starts().len(), 1);
+    assert_eq!(other.redeemed(), ["claude-code"]);
+    // No sign-in for a setup that is taken back.
+    assert!(machine.captured.borrow().is_empty() && machine.sign_ins.borrow().is_empty());
+
+    // Every client is as it was before the run.
+    assert_eq!(world.client_files(), files);
+    assert_eq!(
+        world.setups(),
+        (Some(FIRST_SETUP.to_owned()), Some(CURSOR_SETUP.to_owned()))
+    );
+    assert_eq!(world.connected_deployment(), Some(first));
+    assert_eq!(world.stored().current, contexts.current);
+    assert_eq!(world.stored().contexts.len(), contexts.contexts.len());
+    assert!(world.remembered().is_empty());
+    assert!(world.remembered_at(&other.base_url).is_empty());
+    assert_eq!(
+        archestra_cli::connect::config::base_url(&world.computer.home()),
+        Some(world.mock.base_url.clone())
+    );
+    // The first setup at the other deployment ends; the ones that are kept
+    // are never ended.
+    assert_eq!(other.revokes(), [SECOND_TOKEN]);
+    assert!(world.mock.revokes().is_empty());
+    assert!(!world.outcomes().contains(&"failed".to_owned()));
+
+    // The same connect, cancelled while its approval waits: nothing was set
+    // up at the other deployment, and the clients are back where they were.
+    let cancel = CancelRequest::default();
+    let machine = Machine {
+        cancels_at_the_approval: Some(cancel.clone()),
+        ..Machine::default()
+    };
+    let options = Options {
+        cancel,
+        ..Options::default()
+    };
+    let mut person = Person::away();
+    let claude = ConnectArgs {
+        app: Some("claude-code".to_owned()),
+        url: Some(other.base_url.clone()),
+        yes: true,
+        ..ConnectArgs::default()
+    };
+    let exit = world.connect_with(claude, &mut person, &machine, options);
+    let text = person.text();
+    assert_eq!(exit, Exit::Failed, "{text}");
+    assert!(person.has_line("Cancelled."), "{text}");
+    assert!(person.has_line(PUT_BACK_LINE), "{text}");
+    assert_eq!(other.starts().len(), 2);
+    assert_eq!(other.redeemed(), ["claude-code"], "nothing set up");
+    assert_eq!(other.revokes(), [SECOND_TOKEN]);
+    assert_eq!(world.client_files(), files);
+    assert_eq!(
+        world.setups(),
+        (Some(FIRST_SETUP.to_owned()), Some(CURSOR_SETUP.to_owned()))
+    );
+    assert_eq!(
+        world.connected_deployment(),
+        Some(context_name(&world.mock.base_url))
+    );
+    assert!(world.remembered().is_empty());
+}
+
+/// A switch that the person cancels after its last client takes itself
+/// back: the client that the other deployment connected again is
+/// remembered there again, the clients that came off are connected again,
+/// and the deployment of before is the connected one.
+#[test]
+fn a_cancelled_switch_puts_the_clients_back_where_they_were() {
+    let world = World::keeping().both_connected();
+    let first = context_name(&world.mock.base_url);
+    let other = second_keeping(&world);
+    let second = context_name(&other.base_url);
+    // The other deployment remembers Claude Code: it was connected there,
+    // and came off with the switch back.
+    world.context_done(ContextCommand::Use {
+        name: second.clone(),
+    });
+    let (mut person, machine) = (Person::away(), Machine::default());
+    let claude = ConnectArgs {
+        app: Some("claude-code".to_owned()),
+        yes: true,
+        ..ConnectArgs::default()
+    };
+    assert_eq!(world.connect(claude, &mut person, &machine), Exit::Done);
+    world.context_done(ContextCommand::Use {
+        name: first.clone(),
+    });
+    assert_eq!(world.remembered_at(&other.base_url), ["claude-code"]);
+    let files = world.client_files();
+    let refreshes = other.refreshes().len();
+
+    let mut person = Person::away();
+    let exit = world.in_context(
+        ContextCommand::Use {
+            name: second.clone(),
+        },
+        &mut person,
+        &Machine::default(),
+        cancelled_in_a_connect(),
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Failed, "{text}");
+    assert!(person.has_line("Cancelled."), "{text}");
+    assert!(person.has_line(PUT_BACK_LINE), "{text}");
+    assert!(person.warned.is_empty(), "{:?}", person.warned);
+    // The other deployment connected Claude Code again before the cancel.
+    assert_eq!(other.refreshes().len(), refreshes + 1);
+
+    assert_eq!(world.client_files(), files);
+    assert_eq!(
+        world.setups(),
+        (Some(FIRST_SETUP.to_owned()), Some(CURSOR_SETUP.to_owned()))
+    );
+    assert_eq!(world.connected_deployment(), Some(first));
+    assert!(!world.stored().disconnected);
+    assert!(world.remembered().is_empty());
+    assert_eq!(world.remembered_at(&other.base_url), ["claude-code"]);
+    // No setup ends: each is kept where it was.
+    assert!(world.mock.revokes().is_empty() && other.revokes().is_empty());
+    assert!(!world.outcomes().contains(&"failed".to_owned()));
+    assert!(
+        !other
+            .results()
+            .iter()
+            .any(|(_, outcome)| outcome == "failed")
+    );
+}
+
+/// A disconnect of a deployment that the person cancels after its first
+/// client connects that client again, and the deployment stays connected.
+/// One cancelled before it began changes nothing.
+#[test]
+fn a_cancelled_disconnect_of_a_deployment_puts_its_clients_back() {
+    let world = World::keeping().both_connected();
+    let name = context_name(&world.mock.base_url);
+    let files = world.client_files();
+
+    let mut person = Person::away();
+    let exit = world.in_context(
+        disconnect_context(),
+        &mut person,
+        &Machine::default(),
+        cancelled_in_a_disconnect(),
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Failed, "{text}");
+    assert!(person.has_line("Cancelled."), "{text}");
+    assert!(person.has_line(PUT_BACK_LINE), "{text}");
+    assert!(person.warned.is_empty(), "{:?}", person.warned);
+    assert!(!text.contains("Disconnected from"), "{text}");
+    // Claude Code came off, and is connected again from what was kept;
+    // Cursor was never touched.
+    assert_eq!(
+        world.outcomes(),
+        ["applied", "applied", "disconnected", "applied"]
+    );
+
+    assert_eq!(world.client_files(), files);
+    assert_eq!(
+        world.setups(),
+        (Some(FIRST_SETUP.to_owned()), Some(CURSOR_SETUP.to_owned()))
+    );
+    assert_eq!(world.connected_deployment(), Some(name.clone()));
+    assert!(!world.stored().disconnected);
+    assert!(world.remembered().is_empty());
+    assert!(world.mock.revokes().is_empty());
+
+    // Cancelled before the first client: nothing changes.
+    let (tree, outcomes) = (world.computer.tree(), world.outcomes());
+    let mut person = Person::away();
+    let exit = world.in_context(
+        disconnect_context(),
+        &mut person,
+        &Machine::default(),
+        cancelled_at_once(),
+    );
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(person.has_line("Cancelled."), "{}", person.text());
+    assert!(person.has_line(PUT_BACK_LINE), "{}", person.text());
+    assert_eq!(world.computer.tree(), tree);
+    assert_eq!(world.outcomes(), outcomes);
+    assert_eq!(world.connected_deployment(), Some(name));
+}
+
+/// A disconnect of one client that the person cancels: one that keeps its
+/// setup is connected again from it; one that ended its setup for good
+/// cannot be, and the run says so; one cancelled before it began changes
+/// nothing.
+#[test]
+fn a_cancelled_disconnect_of_a_client_puts_it_back_when_its_setup_is_kept() {
+    let world = World::keeping().both_connected();
+    let name = context_name(&world.mock.base_url);
+    let files = world.client_files();
+    let one = |app: &str, forget: bool| DisconnectArgs {
+        app: Some(app.to_owned()),
+        yes: true,
+        forget,
+        ..DisconnectArgs::default()
+    };
+
+    // Kept: the client is connected again, with the setup it had.
+    let mut person = Person::away();
+    let exit = world.disconnect_with(
+        one("claude-code", false),
+        &mut person,
+        cancelled_in_a_disconnect(),
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Failed, "{text}");
+    assert!(person.has_line("Cancelled."), "{text}");
+    assert!(person.has_line(PUT_BACK_LINE), "{text}");
+    assert!(person.warned.is_empty(), "{:?}", person.warned);
+    assert!(!text.contains("archestra keeps each setup"), "{text}");
+    assert_eq!(world.client_files(), files);
+    assert_eq!(
+        world.setups(),
+        (Some(FIRST_SETUP.to_owned()), Some(CURSOR_SETUP.to_owned()))
+    );
+    assert!(world.remembered().is_empty());
+    assert_eq!(world.connected_deployment(), Some(name.clone()));
+    assert!(world.mock.revokes().is_empty());
+    assert_eq!(
+        world.outcomes(),
+        ["applied", "applied", "disconnected", "applied"]
+    );
+
+    // Cancelled before it began: nothing changes.
+    let tree = world.computer.tree();
+    let mut person = Person::away();
+    let exit = world.disconnect_with(one("cursor", false), &mut person, cancelled_at_once());
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(person.has_line("Cancelled."), "{}", person.text());
+    assert!(person.has_line(PUT_BACK_LINE), "{}", person.text());
+    assert_eq!(world.computer.tree(), tree);
+    assert_eq!(world.outcomes().len(), 4);
+
+    // For good: the setup ended, and the run cannot put it back.
+    let token = world.receipt().expect("Claude Code").revoke_token;
+    let mut person = Person::away();
+    let exit = world.disconnect_with(
+        one("claude-code", true),
+        &mut person,
+        cancelled_in_a_disconnect(),
+    );
+    let text = person.text();
+    assert_eq!(exit, Exit::Failed, "{text}");
+    assert!(person.has_line("Cancelled."), "{text}");
+    assert!(
+        person.has_line(
+            "archestra could not put everything back. Claude Code is disconnected: its setup was ended, so it needs a new approval."
+        ),
+        "{text}"
+    );
+    assert!(!person.has_line(PUT_BACK_LINE), "{text}");
+    assert!(world.receipt().is_none() && world.cursor().is_some());
+    assert_eq!(world.mock.revokes(), [token]);
+    assert!(world.remembered().is_empty());
 }
 
 /// "Reconnect all": every client that is connected gets its setup anew,

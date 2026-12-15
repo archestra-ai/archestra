@@ -176,9 +176,9 @@ fn main() -> ExitCode {
         Command::Connect(args) => {
             let shown = Shown::events(args.events);
             let cancel = CancelRequest::default();
-            // A run over several clients takes itself back when the person
-            // cancels it: with Cancel in the window of the tray icon, or
-            // with Ctrl+C in a terminal.
+            // A run takes itself back when the person cancels it: with
+            // Cancel in the window of the tray icon, or with Ctrl+C in a
+            // terminal for a run over several clients.
             if args.cancel_on_stdin {
                 cancel.listen_on_stdin();
             } else if (args.all || args.again) && shown == Shown::Terminal {
@@ -186,9 +186,11 @@ fn main() -> ExitCode {
             }
             for_the_apps(shown, cancel, |host| commands::connect(&args, host))
         }
-        Command::Disconnect(args) => for_the_apps_with(Shown::events(args.events), |host| {
-            commands::disconnect(&args, host)
-        }),
+        Command::Disconnect(args) => for_the_apps(
+            Shown::events(args.events),
+            cancel_of_the_tray(args.cancel_on_stdin),
+            |host| commands::disconnect(&args, host),
+        ),
         Command::BridgeStart(args) => match bridge::start::run(args) {
             Ok(code) => code,
             // No Archestra to start for: the text says what to do.
@@ -205,9 +207,15 @@ fn main() -> ExitCode {
         Command::BridgeStatus => or_report(bridge::status::run()),
         Command::EnableAutoStart => or_report(bridge::at_login::enable()),
         Command::DisableAutoStart => or_report(bridge::at_login::disable()),
-        Command::Context { command, events } => for_the_apps_with(Shown::events(events), |host| {
-            contexts::commands::run(&command, host)
-        }),
+        Command::Context {
+            command,
+            events,
+            cancel_on_stdin,
+        } => for_the_apps(
+            Shown::events(events),
+            cancel_of_the_tray(cancel_on_stdin),
+            |host| contexts::commands::run(&command, host),
+        ),
         Command::Tray(args) => tray::run(args),
         Command::Update(args) => match update::run(&args) {
             Ok(code) => code,
@@ -287,6 +295,17 @@ impl Shown {
 /// says.
 fn for_the_apps_with(shown: Shown, run: impl FnOnce(&mut Host<'_>) -> Exit) -> ExitCode {
     for_the_apps(shown, CancelRequest::default(), run)
+}
+
+/// The cancel of a run that the tray icon can ask for: it writes the line
+/// `cancel` to stdin (`--cancel-on-stdin`). In a terminal no one asks:
+/// Ctrl+C ends such a run as before.
+fn cancel_of_the_tray(on_stdin: bool) -> CancelRequest {
+    let cancel = CancelRequest::default();
+    if on_stdin {
+        cancel.listen_on_stdin();
+    }
+    cancel
 }
 
 /// [`for_the_apps_with`], for a run that the person can ask to cancel

@@ -15,6 +15,12 @@
 //! `--all` disconnects every client of the connected deployment in one
 //! run: when one of them fails, the ones before it are connected again.
 //!
+//! The person can cancel a run (`--cancel-on-stdin`, for the tray icon). It
+//! stops before its next client and takes back what it did, also after its
+//! last client: a client whose setup is kept is connected again from it. A
+//! setup that ended for good (`--forget`, or a deployment that keeps none)
+//! cannot be put back, and the last lines say so.
+//!
 //! A setup that an earlier version's installer wrote has no receipt: it is
 //! found by [`legacy`] and removed by its built-in list, with no deployment
 //! and no revoke.
@@ -53,7 +59,7 @@ const EARLIER: &str = "Set up by an earlier version";
 pub fn disconnect(args: &DisconnectArgs, host: &mut Host<'_>) -> Exit {
     let exit = match run(args, host) {
         Ok(Ran::AllOut) => Exit::Done,
-        Ok(Ran::LeftBehind | Ran::StillConnected) => Exit::Failed,
+        Ok(Ran::LeftBehind | Ran::StillConnected | Ran::Cancelled) => Exit::Failed,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             stop.exit
@@ -76,7 +82,7 @@ pub fn disconnect_all(host: &mut Host<'_>) -> bool {
     };
     let out = match run(&everything, host) {
         Ok(Ran::AllOut | Ran::LeftBehind) => true,
-        Ok(Ran::StillConnected) => false,
+        Ok(Ran::StillConnected | Ran::Cancelled) => false,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             false
@@ -107,7 +113,7 @@ pub fn disconnect_app(app: &App, host: &mut Host<'_>) -> bool {
     // Only the setup that is connected: the records of other contexts stay.
     match run_with(&one, host, false) {
         Ok(Ran::AllOut | Ran::LeftBehind) => true,
-        Ok(Ran::StillConnected) => false,
+        Ok(Ran::StillConnected | Ran::Cancelled) => false,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             false
@@ -125,6 +131,8 @@ enum Ran {
     LeftBehind,
     /// An app could not be disconnected.
     StillConnected,
+    /// The person cancelled the run, and it took back what it could.
+    Cancelled,
 }
 
 fn run(args: &DisconnectArgs, host: &mut Host<'_>) -> Result<Ran, Stop> {
@@ -218,9 +226,16 @@ fn run_with(args: &DisconnectArgs, host: &mut Host<'_>, records: bool) -> Result
     let mut notes = Vec::new();
     let (mut any_failed, mut any_left_behind, mut any_kept) = (false, false, false);
     // `--all` is one operation: what it took off goes back when a client
-    // fails.
+    // fails. Any run takes it back when the person cancels it.
     let mut trail = Trail::start(&home);
+    let cancel = engine.options.cancel.clone();
+    // The clients that came out of their files with something left behind:
+    // a take-back cannot put them back.
+    let mut in_part = Vec::new();
     for row in &chosen {
+        if cancel.is_requested() {
+            break;
+        }
         let ended = remove_one(row, how, &engine, host.env, progress, terminal);
         match &ended.state {
             Gone::Whole { kept } => {
@@ -231,7 +246,13 @@ fn run_with(args: &DisconnectArgs, host: &mut Host<'_>, records: bool) -> Result
                     kept: *kept,
                 });
             }
-            Gone::Partly => any_left_behind = true,
+            Gone::Partly => {
+                any_left_behind = true;
+                in_part.push(format!(
+                    "{} is disconnected in part: some of its setup could not be removed.",
+                    row.app.label
+                ));
+            }
             Gone::Failed => any_failed = true,
         }
         summary.push((row.app.label.to_owned(), ended.summary));
@@ -239,6 +260,18 @@ fn run_with(args: &DisconnectArgs, host: &mut Host<'_>, records: bool) -> Result
         if args.all && !ended.state.is_whole() {
             break;
         }
+    }
+    // A cancel before the first removal changes nothing. One that came
+    // during a removal is heard after it: the run takes back what it did,
+    // and its last lines say what it could not put back.
+    if cancel.is_requested() {
+        moving::say_cancelled(terminal);
+        let mut undone = moving::undo(&engine, &runtime, host.system.bridge(), trail, terminal);
+        for line in in_part {
+            undone.also_not_put_back(line);
+        }
+        moving::say_undone(terminal, &undone);
+        return Ok(Ran::Cancelled);
     }
     let undone = if args.all && (any_failed || any_left_behind) && !trail.done.is_empty() {
         Some(moving::undo(
@@ -267,13 +300,11 @@ fn run_with(args: &DisconnectArgs, host: &mut Host<'_>, records: bool) -> Result
     for note in notes {
         terminal.say(&note);
     }
-    terminal.say("");
     if let Some(undone) = undone {
-        for line in undone.lines() {
-            terminal.say(&line);
-        }
+        moving::say_undone(terminal, &undone);
         return Ok(Ran::StillConnected);
     }
+    terminal.say("");
     if any_kept {
         terminal.say(
             "archestra keeps each setup: `archestra connect` connects the app again with no approval, and `archestra disconnect <app> --forget` ends its setup for good.",

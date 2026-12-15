@@ -115,11 +115,8 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             // The person cancelled while the newer program came: the run
             // changed no client.
             Ok(None) => {
-                say_cancelled(terminal);
-                terminal.say("");
-                for line in moving::Undone::of_nothing().lines() {
-                    terminal.say(&line);
-                }
+                moving::say_cancelled(terminal);
+                moving::say_undone(terminal, &moving::Undone::of_nothing());
                 Ok(Exit::Failed)
             }
             Err(reason) => Err(failed(format!(
@@ -181,7 +178,8 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     }
 
     // One operation over several clients: when one of them fails, the run
-    // takes back what it did.
+    // takes back what it did. Any run takes it back when the person
+    // cancels it.
     let whole = args.all || args.again;
     let ids: Vec<String> = match &app {
         Some(id) => vec![named(id, &manifest, &rows, &remote, env)?.app.id.clone()],
@@ -239,10 +237,11 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     // of another deployment come off, and the ones that this deployment
     // remembers are connected again.
     let mut trail = Trail::start(&home);
-    // A run over several clients that the person cancels stops before its
-    // next client, and takes back what it did.
+    // A run that the person cancels stops before its next client, and
+    // takes back what it did: a run for one client too, which then leaves
+    // the client and the deployments as they were before it.
     let cancel = host.options.cancel.clone();
-    let cancelled = || whole && cancel.is_requested();
+    let cancelled = || cancel.is_requested();
     let made = match moving::make_connected(
         &engine,
         bridge,
@@ -253,13 +252,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     ) {
         Ok(made) => made,
         Err(_) if cancel.is_requested() => {
-            say_cancelled(terminal);
-            let undone = moving::undo(&engine, &runtime, bridge, trail, terminal);
-            terminal.say("");
-            for line in undone.lines() {
-                terminal.say(&line);
-            }
-            return Ok(Exit::Failed);
+            return Ok(moving::end_cancelled(
+                &engine, &runtime, bridge, trail, terminal,
+            ));
         }
         Err(reason) => {
             let undone = moving::undo(&engine, &runtime, bridge, trail, terminal);
@@ -271,10 +266,6 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             return Ok(Exit::Failed);
         }
     };
-    if !whole {
-        // What a run for some clients did to the deployments stands.
-        trail.done.clear();
-    }
     // The statuses are other ones now.
     let moved_any = !made.already;
     let rows = if moved_any { look(false) } else { rows };
@@ -402,16 +393,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             terminal.say("archestra could not open the browser. Open the address by hand.");
         }
         // An approval that is not given is the person's answer: what the
-        // run connected again stays. A cancel of a run over several
-        // clients takes that back too.
-        let approved = wait_for_approval(
-            &remote,
-            &runtime,
-            &started,
-            progress,
-            nothing_else,
-            whole.then_some(&cancel),
-        )?;
+        // run connected again stays. A cancel takes that back too.
+        let approved =
+            wait_for_approval(&remote, &runtime, &started, progress, nothing_else, &cancel)?;
         stopped = approved.is_none();
         let approved = approved.unwrap_or_default();
         if !stopped {
@@ -457,7 +441,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             let mut one = apply(row, &started, &reporter, &engine, context.as_ref());
             match &mut one {
                 Ended::Connected(connected) => {
-                    if one_sign_in {
+                    // A cancel during the setup takes the setup back: a
+                    // sign-in would open its page for nothing.
+                    if one_sign_in && !cancelled() {
                         finish_sign_in(row, connected, args, &seams, terminal, &engine, &reporter);
                     } else {
                         leave_sign_in(row, connected, progress);
@@ -487,13 +473,14 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     let any_failed = ended
         .iter()
         .any(|(_, ended)| matches!(ended, Ended::Failed(_)));
-    // One operation: a client that failed takes the others back, and so
-    // does the person's cancel.
+    // One operation: a client that failed takes the others back. The
+    // person's cancel takes back any run, also one for some clients. A run
+    // for some clients that fails keeps what it did to the deployments.
     let cancelled = cancelled();
     if cancelled {
-        say_cancelled(terminal);
+        moving::say_cancelled(terminal);
     }
-    let undone = (whole && (any_failed || cancelled))
+    let undone = ((whole && any_failed) || cancelled)
         .then(|| moving::undo(&engine, &runtime, bridge, trail, terminal));
     let connected = undone.is_none()
         && ended
@@ -537,10 +524,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         }
     }
     if let Some(undone) = undone {
-        terminal.say("");
-        for line in undone.lines() {
-            terminal.say(&line);
-        }
+        moving::say_undone(terminal, &undone);
         return Ok(Exit::Failed);
     }
     if args.all
@@ -1374,13 +1358,6 @@ fn approval_text(started: &Started, approval_url: &str) -> String {
     )
 }
 
-/// Says that the person cancelled the run, before the run takes itself
-/// back.
-fn say_cancelled(terminal: &mut dyn Terminal) {
-    terminal.say("");
-    terminal.say(&format!("{}.", moving::CANCELLED));
-}
-
 /// How often a wait looks for the request to cancel.
 const CANCEL_TICK: Duration = Duration::from_millis(200);
 
@@ -1393,7 +1370,7 @@ fn wait_for_approval(
     started: &Started,
     progress: &dyn Progress,
     nothing_else: &str,
-    cancel: Option<&CancelRequest>,
+    cancel: &CancelRequest,
 ) -> Result<Option<Vec<String>>, Stop> {
     let answered = |state| {
         progress.event(&Event::Approval {
@@ -1409,7 +1386,7 @@ fn wait_for_approval(
             // The interval, in ticks: a cancel does not wait for its end.
             let mut left = interval;
             while !left.is_zero() {
-                if cancel.is_some_and(CancelRequest::is_requested) {
+                if cancel.is_requested() {
                     return Ok(None);
                 }
                 let tick = left.min(CANCEL_TICK);

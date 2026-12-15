@@ -1,10 +1,12 @@
-//! The cancel of a run over several clients (`archestra connect --all`).
+//! The cancel of a connect or a disconnect: `archestra connect`, `archestra
+//! disconnect`, and `archestra context use`, `connect` and `disconnect`.
 //!
 //! The person asks for it: with Cancel in the window of the tray icon,
 //! which writes the line `cancel` to the run's stdin (`--cancel-on-stdin`),
-//! or with Ctrl+C in a terminal. The run does not end where it stands: it
-//! finishes the client it works on, takes back what it did, and then ends.
-//! A second Ctrl+C ends it at once.
+//! or with Ctrl+C in a terminal for `archestra connect --all` and
+//! `--again`. The run does not end where it stands: it finishes the client
+//! it works on, takes back what it did, and then ends. A second Ctrl+C ends
+//! it at once.
 
 use std::io::BufRead;
 use std::sync::Arc;
@@ -13,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// The line on stdin that asks the run to cancel.
 pub const CANCEL_LINE: &str = "cancel";
 
-/// The option of `archestra connect` that makes the run read stdin for it.
+/// The option of those commands that makes the run read stdin for it.
 pub const CANCEL_OPTION: &str = "--cancel-on-stdin";
 
 /// The exit code of a run that a second Ctrl+C ended, as a shell gives it.

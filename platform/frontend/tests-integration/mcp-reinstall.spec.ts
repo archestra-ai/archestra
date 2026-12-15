@@ -10,7 +10,7 @@ test.describe("Reinstall remote MCP server", () => {
     mswControl,
   }) => {
     const remoteCatalog = makeCatalogItem({
-      id: "test-remote-with-header",
+      id: "12345678-1234-4234-8234-123456789040",
       name: "test-remote-with-header",
       serverType: "remote",
       serverUrl: "https://example.test/mcp",
@@ -96,7 +96,7 @@ test.describe("Reinstall remote MCP server", () => {
     // install is the (already-used) personal one had `canInstall=false`
     // for every scope and the Submit button was hidden.
     const remoteCatalog = makeCatalogItem({
-      id: "test-remote-member-reinstall",
+      id: "12345678-1234-4234-8234-123456789041",
       name: "test-remote-member-reinstall",
       serverType: "remote",
       serverUrl: "https://example.test/mcp",

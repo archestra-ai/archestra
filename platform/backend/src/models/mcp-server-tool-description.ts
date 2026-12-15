@@ -3,7 +3,9 @@ import {
   asc,
   eq,
   inArray,
+  isNotNull,
   isNull,
+  lt,
   ne,
   notInArray,
   or,
@@ -19,9 +21,9 @@ import { slugifyMcpServerNameSql } from "@/database/utils/slug-sql";
  * enough.
  */
 class McpServerToolDescriptionModel {
-  /** Only installations the background worker can query may protect
-   * unknown membership. A recorded membership always protects its tool.
-   */
+  private static readonly MAX_PROTECTED_FAILURES = 3;
+
+  /** Installations eligible for background discovery, including retries. */
   static canDiscover() {
     const servers = schema.mcpServersTable;
     return and(
@@ -34,6 +36,48 @@ class McpServerToolDescriptionModel {
         ),
       ),
     );
+  }
+
+  /** Allow transient failures during upgrade. Once three discovery attempts
+   * have failed, only positive evidence of membership protects a tool.
+   * This never stops retries or expires an existing complete snapshot.
+   */
+  static protectsUnknownTools() {
+    const servers = schema.mcpServersTable;
+    return and(
+      isNull(servers.toolsDiscoveredAt),
+      McpServerToolDescriptionModel.canDiscover(),
+      lt(
+        servers.toolDiscoveryFailures,
+        McpServerToolDescriptionModel.MAX_PROTECTED_FAILURES,
+      ),
+    );
+  }
+
+  static async recordDiscoveryFailure(
+    server: Pick<
+      typeof schema.mcpServersTable.$inferSelect,
+      "id" | "secretId" | "catalogId"
+    >,
+  ) {
+    const servers = schema.mcpServersTable;
+    await db
+      .update(servers)
+      .set({
+        toolDiscoveryFailures: sql`${servers.toolDiscoveryFailures} + 1`,
+        updatedAt: sql`${servers.updatedAt}`,
+      })
+      .where(
+        and(
+          eq(servers.id, server.id),
+          eq(servers.catalogId, server.catalogId),
+          isNull(servers.deletedAt),
+          server.secretId === null
+            ? isNull(servers.secretId)
+            : eq(servers.secretId, server.secretId),
+          McpServerToolDescriptionModel.protectsUnknownTools(),
+        ),
+      );
   }
 
   /** Acquire locks in the same order on every install, refresh and backfill.
@@ -80,6 +124,7 @@ class McpServerToolDescriptionModel {
       .update(servers)
       .set({
         toolsDiscoveredAt: new Date(),
+        toolDiscoveryFailures: 0,
         toolsRefreshRequestId: request
           ? sql`nullif(${servers.toolsRefreshRequestId}, ${request}::uuid)`
           : undefined,
@@ -127,6 +172,9 @@ class McpServerToolDescriptionModel {
           eq(servers.catalogId, catalogId),
           ne(servers.id, serverId),
           isNull(servers.deletedAt),
+          // Initial discovery is already queued. Do not invalidate another
+          // worker's first backfill when both discover the same new tool.
+          isNotNull(servers.toolsDiscoveredAt),
         ),
       );
   }

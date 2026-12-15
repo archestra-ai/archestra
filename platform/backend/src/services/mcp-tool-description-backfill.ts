@@ -4,12 +4,12 @@
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 // SPDX-SnippetEnd
 import logger from "@/logging";
-import { McpServerModel } from "@/models";
+import { McpServerModel, McpServerToolDescriptionModel } from "@/models";
 import type { McpServer } from "@/types";
 import { syncInstallTools } from "./mcp-install-tool-sync";
 
 /**
- * Fill missing snapshots and recheck siblings when a refresh adds tools.
+ * Fill missing snapshots and recheck siblings when discovery adds tools.
  * Use each installation's own credentials and keep serving its last complete
  * snapshot until the recheck succeeds, even when periodic refresh is off.
  *
@@ -72,7 +72,14 @@ async function recordForServer(server: McpServer): Promise<Outcome> {
   }
   // SPDX-SnippetEnd
   try {
-    const tools = await McpServerModel.getToolsFromServer(server);
+    // Count only upstream discovery failures. A failed database write must
+    // not weaken protection for a connection that responded successfully.
+    const tools = await McpServerModel.getToolsFromServer(server).catch(
+      async (error: unknown) => {
+        await McpServerToolDescriptionModel.recordDiscoveryFailure(server);
+        throw error;
+      },
+    );
     await syncInstallTools(server, tools, "backfill");
     return "recorded";
   } catch (error) {

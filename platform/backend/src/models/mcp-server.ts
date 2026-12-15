@@ -1668,7 +1668,11 @@ class McpServerModel {
         .set({
           ...serverData,
           ...(serverData.secretId !== undefined
-            ? { toolsDiscoveredAt: null, toolsRefreshRequestId: null }
+            ? {
+                toolsDiscoveredAt: null,
+                toolsRefreshRequestId: null,
+                toolDiscoveryFailures: 0,
+              }
             : {}),
         })
         .where(eq(schema.mcpServersTable.id, id))

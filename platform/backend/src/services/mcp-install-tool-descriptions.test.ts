@@ -406,6 +406,51 @@ describe("backfill of installations that predate per-installation descriptions",
     expect(memberships.map((m) => m.mcpServerId)).toEqual([ready.id]);
   });
 
+  test("new tools from installs and backfills recheck completed siblings only once", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      name: "messaging",
+      serverType: "remote",
+    });
+    const connect = () =>
+      makeMcpServer({ catalogId: catalog.id, serverType: "remote" });
+    const tools = (...names: string[]) =>
+      names.map((name) => ({ name, inputSchema: { type: "object" } }));
+    const a = await connect();
+    const b = await connect();
+    const pending = async () =>
+      (await McpServerModel.findMissingToolDescriptions({ limit: 10 }))
+        .map((s) => s.id)
+        .sort();
+    await syncInstallTools(a, tools("read"), "install");
+    await syncInstallTools(b, tools("read"), "install");
+    expect(await pending()).toEqual([]);
+    const c = await connect();
+    await syncInstallTools(c, tools("read", "share"), "install");
+    expect(await pending()).toEqual([a.id, b.id].sort());
+    const [first, second] = await McpServerModel.findMissingToolDescriptions({
+      limit: 10,
+    });
+    await syncInstallTools(
+      first,
+      tools("read", "share", "publish"),
+      "backfill",
+    );
+    expect(await pending()).toEqual([second.id, c.id].sort());
+    for (const server of await McpServerModel.findMissingToolDescriptions({
+      limit: 10,
+    })) {
+      await syncInstallTools(
+        server,
+        tools("read", "share", "publish"),
+        "backfill",
+      );
+    }
+    expect(await pending()).toEqual([]);
+  });
+
   test("a slow recheck cannot consume a newer tool addition", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

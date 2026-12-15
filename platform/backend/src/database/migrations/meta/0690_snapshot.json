@@ -1,5 +1,5 @@
 {
-  "id": "fdd90100-9247-493d-893b-1f30ca600210",
+  "id": "8089bb95-5daf-494d-ae13-f69ddb81bfc1",
   "prevId": "fded3c9f-88ae-4fc0-836f-86f776a65b6f",
   "version": "7",
   "dialect": "postgresql",
@@ -22281,6 +22281,13 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
+        },
+        "tool_discovery_failures": {
+          "name": "tool_discovery_failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "reinstall_required": {
           "name": "reinstall_required",

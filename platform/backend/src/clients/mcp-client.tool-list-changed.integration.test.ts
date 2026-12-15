@@ -233,6 +233,54 @@ describe("tools/list_changed from an installed MCP server", () => {
     ).toEqual([]);
   });
 
+  test("repeated failed discovery stops protecting unknown tools and recovery still backfills", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+  }) => {
+    const server = await startUpstream();
+    upstream = server;
+    const catalog = await makeInternalMcpCatalog({
+      name: "notebook",
+      serverType: "remote",
+      serverUrl: server.url,
+    });
+    const connect = () =>
+      makeMcpServer({ catalogId: catalog.id, serverType: "remote" });
+    const active = await connect();
+    await reloadToolsForServer(active);
+    const pending = await connect();
+    await makeTool({
+      catalogId: catalog.id,
+      name: "notebook__retired",
+      rawName: "retired",
+    });
+    // Only the pending installation is selected by the backfill. Make its
+    // upstream fail on the second page without setting an OAuth error.
+    for (let i = 1; i <= 3; i++) {
+      server.activity.paginate = true;
+      server.activity.failNextPage = true;
+      await backfillMcpToolDescriptions();
+      server.activity.paginate = false;
+      const result = await reloadToolsForServer(active);
+      expect(result.deleted).toBe(i === 3 ? 1 : 0);
+    }
+    expect(
+      (await McpServerModel.findMissingToolDescriptions({ limit: 10 })).map(
+        (s) => s.id,
+      ),
+    ).toEqual([pending.id]);
+    await backfillMcpToolDescriptions();
+    expect(
+      await McpServerModel.findMissingToolDescriptions({ limit: 10 }),
+    ).toEqual([]);
+    const rows = await db
+      .select()
+      .from(schema.mcpServerToolDescriptionsTable)
+      .where(eq(schema.mcpServerToolDescriptionsTable.mcpServerId, pending.id));
+    expect(rows).toHaveLength(1);
+  });
+
   test("a burst of notifications re-syncs the catalog's tools exactly once", async ({
     makeUser,
   }) => {

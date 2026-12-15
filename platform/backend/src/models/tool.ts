@@ -932,9 +932,9 @@ class ToolModel {
       /** The original tool name from the MCP server (e.g., "generate_text"). */
       rawToolName?: string;
     }>,
-    tx?: Transaction,
+    install?: { tx: Transaction; recheckSiblingsOf?: string },
   ): Promise<Tool[]> {
-    const executor = tx ?? db;
+    const executor = install?.tx ?? db;
     if (tools.length === 0) {
       return [];
     }
@@ -1061,6 +1061,16 @@ class ToolModel {
         .values(toolsToInsert)
         .onConflictDoNothing()
         .returning();
+
+      // The return value includes existing tools for assignment. Queue a
+      // recheck only for real insertions, so backfills cannot ping-pong.
+      if (insertedTools.length && install?.recheckSiblingsOf) {
+        await McpServerToolDescriptionModel.requestSiblingRefresh(
+          install.tx,
+          catalogId,
+          install.recheckSiblingsOf,
+        );
+      }
 
       // If some tools weren't inserted due to conflict, fetch them
       if (insertedTools.length < toolsToInsert.length) {
@@ -3206,7 +3216,7 @@ class ToolModel {
       const membership = schema.mcpServerToolDescriptionsTable;
       const siblings = await executor
         .selectDistinct({
-          pending: sql<boolean>`${isNull(servers.toolsDiscoveredAt)} and ${McpServerToolDescriptionModel.canDiscover()}`,
+          pending: sql<boolean>`${McpServerToolDescriptionModel.protectsUnknownTools()}`,
           toolId: membership.toolId,
         })
         .from(servers)

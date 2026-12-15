@@ -69,7 +69,11 @@ export async function syncInstallTools(
       const storedNames = new Set(unchanged.map((t) => t.name));
       const created = await ToolModel.bulkCreateToolsIfNotExists(
         reported.filter((t) => !storedNames.has(t.name)),
-        tx,
+        {
+          tx,
+          recheckSiblingsOf:
+            server.serverType === "desktop_mcp" ? undefined : mcpServerId,
+        },
       );
       changes = { created, updated: [], unchanged, deleted: [] };
     }

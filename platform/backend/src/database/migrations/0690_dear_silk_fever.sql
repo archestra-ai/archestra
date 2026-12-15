@@ -1,5 +1,5 @@
 -- drizzle-migration-linter: allow-breaking
--- drizzle-migration-linter: reason=All constraints and indexes target agent_setup_items, coding_sessions and coding_session_files, created empty in this migration. There are no existing rows to validate or deduplicate. Deleting an organization, a user or a session intentionally removes the rows that belong to it; deleting a connection setup only clears the session's link to it.
+-- drizzle-migration-linter: reason=All constraints and indexes target agent_setup_items, coding_sessions and coding_session_files, created empty in this migration. There are no existing rows to validate or deduplicate. Deleting an organization, a user or a session intentionally removes the rows that belong to it; deleting a desktop device only clears the session's link to it.
 CREATE TABLE "agent_setup_items" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"organization_id" text NOT NULL,
@@ -31,7 +31,7 @@ CREATE TABLE "coding_sessions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"organization_id" text NOT NULL,
 	"user_id" text NOT NULL,
-	"connection_setup_id" uuid,
+	"desktop_device_id" uuid,
 	"client_id" text NOT NULL,
 	"session_id" text NOT NULL,
 	"repo" text NOT NULL,
@@ -51,7 +51,7 @@ ALTER TABLE "agent_setup_items" ADD CONSTRAINT "agent_setup_items_user_id_user_i
 ALTER TABLE "coding_session_files" ADD CONSTRAINT "coding_session_files_coding_session_id_coding_sessions_id_fk" FOREIGN KEY ("coding_session_id") REFERENCES "public"."coding_sessions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "coding_sessions" ADD CONSTRAINT "coding_sessions_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "coding_sessions" ADD CONSTRAINT "coding_sessions_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "coding_sessions" ADD CONSTRAINT "coding_sessions_connection_setup_id_connection_setups_id_fk" FOREIGN KEY ("connection_setup_id") REFERENCES "public"."connection_setups"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "coding_sessions" ADD CONSTRAINT "coding_sessions_desktop_device_id_desktop_devices_id_fk" FOREIGN KEY ("desktop_device_id") REFERENCES "public"."desktop_devices"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "agent_setup_items_org_user_path_uidx" ON "agent_setup_items" USING btree ("organization_id","user_id","path");--> statement-breakpoint
 CREATE UNIQUE INDEX "coding_session_files_session_path_uidx" ON "coding_session_files" USING btree ("coding_session_id","path");--> statement-breakpoint
 CREATE UNIQUE INDEX "coding_sessions_org_user_client_session_uidx" ON "coding_sessions" USING btree ("organization_id","user_id","client_id","session_id");

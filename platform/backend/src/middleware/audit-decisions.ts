@@ -175,7 +175,7 @@ export const AUDIT_DECISIONS = {
   codingSessionsTable: {
     audited: false,
     reason:
-      "coding sessions each person's archestra program uploads with a connected client's token; their own content, not configuration",
+      "coding sessions each person's signed-in archestra program uploads; their own content, not configuration",
   },
   codingSessionFilesTable: {
     audited: false,

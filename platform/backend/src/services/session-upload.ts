@@ -5,9 +5,13 @@ import config from "@/config";
 import logger from "@/logging";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
-import ConnectionSetupModel from "@/models/connection-setup";
+import DesktopDeviceModel from "@/models/desktop-device";
 import DreamerSetupModel from "@/models/dreamer-setup";
-import { sha256Hex } from "@/services/connect-tickets";
+import {
+  DESKTOP_DEVICE_KEY_PREFIX,
+  desktopTunnelService,
+} from "@/services/desktop-mcp/desktop-tunnel";
+import { softDeletedUsers } from "@/services/soft-deleted-users";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type { DreamerAgentSetup } from "@/types/dreamer";
@@ -21,22 +25,28 @@ import {
 
 /**
  * The coding sessions, rule files and skills that a person's `archestra`
- * program uploads. The program signs each call with the token of a client
- * it connected (the setup's token); the session belongs to that setup's
- * person, and only they read it.
+ * program uploads. The program signs each call with its device key, which
+ * the sign-in of the computer gave it (the MCP bridge's sign-in): it needs no
+ * connected client. The session belongs to the device's person, and only
+ * they read it.
  */
 class SessionUploadService {
-  /** The person and the setup of the `Authorization: Bearer` token. */
+  /** The person and the device of the `Authorization: Bearer` device key. */
   async caller(authorization: string | undefined): Promise<Caller> {
-    const token = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
-    if (!token) throw new ApiError(401, NO_TOKEN);
-    const setup = await ConnectionSetupModel.findByRevokeTokenHash(
-      sha256Hex(token),
+    const key = authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    if (!key?.startsWith(DESKTOP_DEVICE_KEY_PREFIX)) {
+      throw new ApiError(401, NO_KEY);
+    }
+    const device = await DesktopDeviceModel.findByKeyHash(
+      desktopTunnelService.hashDeviceKey(key),
     );
-    if (!setup || setup.revokedAt) throw new ApiError(401, UNKNOWN_TOKEN);
+    if (!device) throw new ApiError(401, UNKNOWN_KEY);
+    if (await softDeletedUsers.isSoftDeleted(device.userId)) {
+      throw new ApiError(403, DEACTIVATED);
+    }
     return {
-      owner: { organizationId: setup.organizationId, userId: setup.userId },
-      connectionSetupId: setup.id,
+      owner: { organizationId: device.organizationId, userId: device.userId },
+      desktopDeviceId: device.id,
     };
   }
 
@@ -58,7 +68,7 @@ class SessionUploadService {
   }): Promise<string[]> {
     const missing = await CodingSessionModel.upsert({
       owner: params.caller.owner,
-      connectionSetupId: params.caller.connectionSetupId,
+      desktopDeviceId: params.caller.desktopDeviceId,
       clientId: params.clientId,
       sessionId: params.sessionId,
       body: params.body,
@@ -192,15 +202,16 @@ export const sessionUploadService = new SessionUploadService();
 
 export type Caller = {
   owner: { organizationId: string; userId: string };
-  connectionSetupId: string;
+  desktopDeviceId: string;
 };
 
 // === internal ===
 
-const NO_TOKEN =
-  "Send the token of a connected client: Authorization: Bearer <token>.";
-const UNKNOWN_TOKEN =
-  "This token does not belong to a connected client. Connect the client again.";
+const NO_KEY =
+  "Send the device key of the archestra program: Authorization: Bearer <key>.";
+const UNKNOWN_KEY =
+  "This device key is not valid. Sign in this computer again.";
+const DEACTIVATED = "The identity provider deactivated this device's user.";
 const NOT_NAMED =
   "This file is not one the session named. Send the session first.";
 

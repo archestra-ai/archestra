@@ -1,15 +1,17 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { withDbTransaction } from "@/database";
 import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
-import ConnectionSetupModel from "@/models/connection-setup";
-import { mintRevokeToken } from "@/services/connect-tickets";
+import DesktopDeviceModel from "@/models/desktop-device";
+import {
+  DESKTOP_DEVICE_KEY_PREFIX,
+  desktopTunnelService,
+} from "@/services/desktop-mcp/desktop-tunnel";
 import routes from "./session-upload.routes";
 
-/** The routes, with no session: the program signs its calls with a token. */
+/** The routes, with no session: the program signs its calls with its device key. */
 export async function sessionUploadApp(): Promise<FastifyInstanceWithZod> {
   const app = createFastifyInstance();
   await app.register(routes);
@@ -17,33 +19,22 @@ export async function sessionUploadApp(): Promise<FastifyInstanceWithZod> {
 }
 
 /**
- * A client that the person connected on a computer: a redeemed setup and the
- * token its receipt keeps.
+ * A computer whose `archestra` program the person signed in: its device and
+ * the device key it keeps.
  */
-export async function connectedClient(params: {
+export async function signedInDevice(params: {
   organizationId: string;
   userId: string;
-}): Promise<{ setupId: string; token: string }> {
-  const { setup, rawToken } = await ConnectionSetupModel.create({
+}): Promise<{ deviceId: string; token: string }> {
+  const token = `${DESKTOP_DEVICE_KEY_PREFIX}${randomBytes(32).toString("base64url")}`;
+  const device = await DesktopDeviceModel.replaceForUser({
     organizationId: params.organizationId,
     userId: params.userId,
-    clientId: "claude-code",
+    name: "work-laptop",
     platform: "windows",
-    deviceName: "work-laptop",
-    baseUrl: "http://localhost:3000/v1",
-    expiresAt: new Date(Date.now() + 900_000),
+    keyHash: desktopTunnelService.hashDeviceKey(token),
   });
-  const claimed = await ConnectionSetupModel.claimByToken({ rawToken });
-  if (!claimed) throw new Error("setup was not claimed");
-  const { token, hash } = mintRevokeToken();
-  await withDbTransaction((tx) =>
-    ConnectionSetupModel.setRevokeTokenHash({
-      id: setup.id,
-      revokeTokenHash: hash,
-      tx,
-    }),
-  );
-  return { setupId: setup.id, token };
+  return { deviceId: device.id, token };
 }
 
 /** A file of a session as the program announces it, with its gzip. */

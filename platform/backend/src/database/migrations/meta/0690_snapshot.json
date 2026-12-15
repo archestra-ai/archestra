@@ -1,5 +1,5 @@
 {
-  "id": "7235c344-ec8c-4a47-baf8-a7b7d420b3f1",
+  "id": "17bf9247-59a7-485c-8e8b-81cd379f187d",
   "prevId": "fded3c9f-88ae-4fc0-836f-86f776a65b6f",
   "version": "7",
   "dialect": "postgresql",
@@ -9395,8 +9395,8 @@
           "primaryKey": false,
           "notNull": true
         },
-        "connection_setup_id": {
-          "name": "connection_setup_id",
+        "desktop_device_id": {
+          "name": "desktop_device_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -9539,12 +9539,12 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "coding_sessions_connection_setup_id_connection_setups_id_fk": {
-          "name": "coding_sessions_connection_setup_id_connection_setups_id_fk",
+        "coding_sessions_desktop_device_id_desktop_devices_id_fk": {
+          "name": "coding_sessions_desktop_device_id_desktop_devices_id_fk",
           "tableFrom": "coding_sessions",
-          "tableTo": "connection_setups",
+          "tableTo": "desktop_devices",
           "columnsFrom": [
-            "connection_setup_id"
+            "desktop_device_id"
           ],
           "columnsTo": [
             "id"

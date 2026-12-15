@@ -5,7 +5,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   bearer,
-  connectedClient,
+  signedInDevice,
   sessionBody,
   sessionFile,
   sessionUploadApp,
@@ -28,7 +28,7 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId", () => {
   }) => {
     const organizationId = (await makeOrganization()).id;
     const user = await makeUser();
-    const client = await connectedClient({ organizationId, userId: user.id });
+    const client = await signedInDevice({ organizationId, userId: user.id });
     const transcript = sessionFile("s1.jsonl", "one\n");
     const result = sessionFile("s1/tool-results/r.txt", "out");
 
@@ -62,7 +62,7 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId", () => {
     expect(session).toMatchObject({
       organizationId,
       userId: user.id,
-      connectionSetupId: client.setupId,
+      desktopDeviceId: client.deviceId,
       clientId: "claude-code",
       sessionId: "s1",
       repo: "git@example.com:org/demo.git",
@@ -77,7 +77,7 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId", () => {
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const client = await connectedClient({
+    const client = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });
@@ -100,7 +100,7 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId", () => {
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const client = await connectedClient({
+    const client = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });

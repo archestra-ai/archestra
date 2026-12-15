@@ -11,7 +11,7 @@ import type {
   CodingSessionFileEntry,
   CodingSessionMinerState,
 } from "@/types/session-upload";
-import connectionSetupsTable from "./connection-setup";
+import desktopDevicesTable from "./desktop-device";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
@@ -27,13 +27,13 @@ const codingSessionsTable = pgTable(
     organizationId: text("organization_id")
       .notNull()
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
-    /** Whose session it is: the person of the setup that sent it. */
+    /** Whose session it is: the person of the device that sent it. */
     userId: text("user_id")
       .notNull()
       .references(() => usersTable.id, { onDelete: "cascade" }),
-    /** The setup whose token sent it last. */
-    connectionSetupId: uuid("connection_setup_id").references(
-      () => connectionSetupsTable.id,
+    /** The signed-in `archestra` program that sent it last. */
+    desktopDeviceId: uuid("desktop_device_id").references(
+      () => desktopDevicesTable.id,
       { onDelete: "set null" },
     ),
     clientId: text("client_id").$type<CodingSessionClientId>().notNull(),

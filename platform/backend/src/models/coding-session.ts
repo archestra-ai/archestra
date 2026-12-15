@@ -66,7 +66,7 @@ class CodingSessionModel {
    */
   static async upsert(params: {
     owner: Owner;
-    connectionSetupId: string;
+    desktopDeviceId: string;
     clientId: CodingSessionClientId;
     sessionId: string;
     body: PutCodingSessionBody;
@@ -76,7 +76,7 @@ class CodingSessionModel {
     const { body } = params;
     return db.transaction(async (tx) => {
       const fields = {
-        connectionSetupId: params.connectionSetupId,
+        desktopDeviceId: params.desktopDeviceId,
         repo: body.repo,
         project: body.project,
         title: body.title,

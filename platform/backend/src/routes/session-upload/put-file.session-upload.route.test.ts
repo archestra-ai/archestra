@@ -4,7 +4,7 @@ import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   bearer,
-  connectedClient,
+  signedInDevice,
   sessionBody,
   sessionFile,
   sessionUploadApp,
@@ -17,7 +17,7 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId/files", () => {
   beforeEach(async ({ makeUser, makeOrganization }) => {
     app = await sessionUploadApp();
     const organizationId = (await makeOrganization()).id;
-    ({ token } = await connectedClient({
+    ({ token } = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     }));
@@ -67,7 +67,7 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId/files", () => {
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const stranger = await connectedClient({
+    const stranger = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });

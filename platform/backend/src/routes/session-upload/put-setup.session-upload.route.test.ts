@@ -5,7 +5,7 @@ import DreamerSetupModel from "@/models/dreamer-setup";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   bearer,
-  connectedClient,
+  signedInDevice,
   sessionBody,
   sessionFile,
   sessionUploadApp,
@@ -28,7 +28,7 @@ describe("PUT /api/session-uploads/setup", () => {
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const { token } = await connectedClient({
+    const { token } = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });
@@ -58,7 +58,7 @@ describe("PUT /api/session-uploads/setup", () => {
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const { token } = await connectedClient({
+    const { token } = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });
@@ -76,7 +76,7 @@ describe("PUT /api/session-uploads/setup", () => {
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const { token } = await connectedClient({
+    const { token } = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });
@@ -93,7 +93,7 @@ describe("PUT /api/session-uploads/setup", () => {
     config.dreamer.enabled = true;
     const organizationId = (await makeOrganization()).id;
     const userId = (await makeUser()).id;
-    const { token } = await connectedClient({ organizationId, userId });
+    const { token } = await signedInDevice({ organizationId, userId });
     const transcript = sessionFile("s1.jsonl", "one\n");
     await app.inject({
       method: "PUT",

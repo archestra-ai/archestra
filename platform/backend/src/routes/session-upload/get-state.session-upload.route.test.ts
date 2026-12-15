@@ -1,11 +1,8 @@
-import { withDbTransaction } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
-import ConnectionSetupModel from "@/models/connection-setup";
-import { sha256Hex } from "@/services/connect-tickets";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   bearer,
-  connectedClient,
+  signedInDevice,
   sessionBody,
   sessionFile,
   sessionUploadApp,
@@ -25,11 +22,11 @@ describe("GET /api/session-uploads/state", () => {
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const alice = await connectedClient({
+    const alice = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });
-    const bob = await connectedClient({
+    const bob = await signedInDevice({
       organizationId,
       userId: (await makeUser()).id,
     });
@@ -72,26 +69,21 @@ describe("GET /api/session-uploads/state", () => {
     });
   });
 
-  test("refuses a call with no token, an unknown one, or one of a revoked setup", async ({
+  test("refuses a call with no key, an unknown one, or the key of a device that signed in again", async ({
     makeUser,
     makeOrganization,
   }) => {
     const organizationId = (await makeOrganization()).id;
-    const client = await connectedClient({
-      organizationId,
-      userId: (await makeUser()).id,
-    });
-    await withDbTransaction((tx) =>
-      ConnectionSetupModel.revokeByRevokeTokenHash({
-        revokeTokenHash: sha256Hex(client.token),
-        tx,
-      }),
-    );
+    const userId = (await makeUser()).id;
+    const before = await signedInDevice({ organizationId, userId });
+    // A user has one device: a new sign-in ends the key of the one before.
+    await signedInDevice({ organizationId, userId });
 
     for (const headers of [
       {},
-      bearer("archestra_cst_unknown"),
-      bearer(client.token),
+      bearer("archestra_cst_not_a_device_key"),
+      bearer("archestra_dev_unknown"),
+      bearer(before.token),
     ]) {
       const response = await app.inject({
         method: "GET",

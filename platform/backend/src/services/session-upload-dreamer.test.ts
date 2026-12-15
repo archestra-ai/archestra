@@ -10,7 +10,7 @@ import {
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
 import {
-  connectedClient,
+  signedInDevice,
   sha256,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { afterEach, describe, expect, test } from "@/test";
@@ -34,7 +34,7 @@ describe("handleCodingSessionMine", () => {
     makeLlmProviderApiKey,
   }) => {
     config.dreamer.enabled = true;
-    const { organizationId, userId, setupId } = await setup({
+    const { organizationId, userId, deviceId } = await setup({
       makeOrganization,
       makeUser,
       makeSecret,
@@ -43,7 +43,7 @@ describe("handleCodingSessionMine", () => {
     const model = serveModel(
       '{"tasks": [{"id": "", "did": "built the page", "steps": "ran the tests"}]}',
     );
-    const id = await upload({ organizationId, userId, setupId, prompts: 3 });
+    const id = await upload({ organizationId, userId, deviceId, prompts: 3 });
 
     await mine(id);
 
@@ -69,7 +69,7 @@ describe("handleCodingSessionMine", () => {
     });
 
     // The session grew to 12 prompts: two parts, from the fourth prompt on.
-    await upload({ organizationId, userId, setupId, prompts: 12 });
+    await upload({ organizationId, userId, deviceId, prompts: 12 });
     await mine(id);
 
     expect(model.prompts).toHaveLength(3);
@@ -177,15 +177,15 @@ async function setup(fixtures: {
     defaultLlmApiKeyId: key.id,
     defaultModelId: model.id,
   });
-  const { setupId } = await connectedClient({ organizationId, userId });
-  return { organizationId, userId, setupId };
+  const { deviceId } = await signedInDevice({ organizationId, userId });
+  return { organizationId, userId, deviceId };
 }
 
 /** Uploads session `s1` with `prompts` typed prompts, five minutes apart. */
 async function upload(params: {
   organizationId: string;
   userId: string;
-  setupId: string;
+  deviceId: string;
   prompts: number;
 }): Promise<string> {
   const lines = Array.from({ length: params.prompts }, (_, n) =>
@@ -207,7 +207,7 @@ async function upload(params: {
   };
   await CodingSessionModel.upsert({
     owner,
-    connectionSetupId: params.setupId,
+    desktopDeviceId: params.deviceId,
     clientId: "claude-code",
     sessionId: "s1",
     body: {

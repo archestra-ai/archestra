@@ -1,8 +1,8 @@
 //! What the review shows of one session, so that the person reads what the
 //! search found before they decide: each place with a word of the search,
-//! as readable text with the words marked, and what it is (a prompt of the
-//! person, an answer, a tool call, a tool result, other data). With no
-//! search it shows the start of the conversation.
+//! as readable text with the words marked, and who wrote it. With no
+//! search it shows the start of the conversation. A rule file or a skill
+//! shows the same way: its lines with the words, or its start.
 //!
 //! It reads every file of the session, so the window runs it off its
 //! thread, as the search.
@@ -27,6 +27,8 @@ const START_MESSAGES: usize = 40;
 const START_CHARS: usize = 600;
 /// The characters it shows on each side of a word it found.
 const CONTEXT_CHARS: usize = 160;
+/// The characters of the start of a rule file or a skill that it shows.
+const FILE_START_CHARS: usize = 6000;
 
 /// A part of the text of a preview, and how to show it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,8 @@ pub struct Place {
 pub struct Preview {
     /// The search it shows, or "" for the start of the conversation.
     pub query: String,
+    /// What it shows: "session", or "file" for a rule file or a skill.
+    pub subject: &'static str,
     pub places: Vec<Place>,
     /// Places it found and does not list.
     pub more: usize,
@@ -110,18 +114,60 @@ impl PreviewJob {
 }
 
 impl Preview {
+    /// What a rule file or a skill says: each line with a word of `query`,
+    /// or with none, the start of the file as it is.
+    pub(crate) fn of_file(query: &str, text: &str) -> Self {
+        let terms = terms(query);
+        if terms.is_empty() {
+            let mut start: String = text.chars().take(FILE_START_CHARS).collect();
+            if start.len() < text.len() {
+                start.push('…');
+            }
+            let places = (!start.trim().is_empty())
+                .then(|| Place {
+                    kind: "The file".to_owned(),
+                    time: String::new(),
+                    text: start.trim_end().to_owned(),
+                    marks: Vec::new(),
+                    times: 1,
+                })
+                .into_iter()
+                .collect();
+            return Self {
+                query: String::new(),
+                subject: "file",
+                places,
+                more: 0,
+            };
+        }
+        let mut found = Found::new(false);
+        for (number, line) in text.lines().enumerate() {
+            found.line = number + 1;
+            if let Some(place) =
+                place_of(format!("Line {}", number + 1), String::new(), line, &terms)
+            {
+                found.add(place);
+            }
+        }
+        Self {
+            subject: "file",
+            ..found.into_preview(query.trim().to_owned())
+        }
+    }
+
     /// The preview as parts of text to draw one after another, with a line
     /// break as "\n".
     pub fn parts(&self) -> Vec<(String, Look)> {
         let mut parts = Vec::new();
         let total = self.places.len() + self.more;
+        let subject = self.subject;
         let head = if self.query.is_empty() {
-            "The start of the session. Search to see where it has the words.".to_owned()
+            format!("The start of the {subject}. Search to see where it has the words.")
         } else if total == 0 {
-            format!("“{}” is not in the text of this session.", self.query)
+            format!("“{}” is not in the text of this {subject}.", self.query)
         } else {
             format!(
-                "“{}”: {} in this session.",
+                "“{}”: {} in this {subject}.",
                 self.query,
                 progress::plural(total, "place")
             )
@@ -207,6 +253,7 @@ impl Found {
     fn into_preview(self, query: String) -> Preview {
         Preview {
             query,
+            subject: "session",
             places: self.places,
             more: self.more,
         }

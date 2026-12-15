@@ -42,7 +42,9 @@ pub(crate) use self::progress::size as shown_size;
 pub use self::progress::{Outcome, Progress};
 #[cfg(test)]
 pub(crate) use self::review::tests::sample_review;
-pub use self::review::{LIMITS, Limit, ProjectRow, Review, ReviewRow, Totals};
+pub use self::review::{
+    LIMITS, Limit, ProjectRow, Review, ReviewRow, SetupRow, SetupSearch, Totals,
+};
 pub use self::search::{Hit, SearchJob, SearchResult};
 pub use self::store::SessionState;
 pub use self::upload::UploadError;

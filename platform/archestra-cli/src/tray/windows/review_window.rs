@@ -1,14 +1,16 @@
-//! The review wizard of the Claude Code sessions, in three steps:
+//! The review wizard of the Claude Code sessions, in four steps:
 //!
 //! 1. The projects, each with a check box, and how many sessions to
 //!    propose. The text says that single sessions come in the next step.
 //! 2. The sessions of the selected projects, each with a check box.
-//! 3. The upload: a bar, how far it is, and what it printed, such as the
+//! 3. The rule files and skills that go with those sessions, each with a
+//!    check box.
+//! 4. The upload: a bar, how far it is, and what it printed, such as the
 //!    sign-in of this computer.
 //!
 //! On the first two steps a search field finds the sessions with words the
-//! person names, in their messages and Claude's answers, and "Leave out
-//! found" unchecks them.
+//! person names, in their messages and Claude's answers; on the third it
+//! finds the files with the words. "Leave out found" unchecks them.
 //! The totals of what goes show under the list. Nothing goes before the
 //! person confirms the second step; [`crate::sessions::Review`] keeps what
 //! they choose.
@@ -125,6 +127,7 @@ const PROGRESS_ID: usize = 39;
 const STATUS_ID: usize = 40;
 const PREVIEW_ID: usize = 42;
 const TOTALS_ID: usize = 43;
+const SETUP_ID: usize = 44;
 const SEARCH_ID: usize = FIELD_ID;
 const LOG_ID: usize = DETAILS_ID;
 /// The buttons: three on the left, three on the right. Next is the default.
@@ -154,9 +157,17 @@ const SESSION_COLUMNS: [(&str, i32, bool); 6] = [
     ("State", 10, false),
     ("Found", 9, true),
 ];
+const SETUP_COLUMNS: [(&str, i32, bool); 5] = [
+    ("Rule file or skill", 34, false),
+    ("Kind", 10, false),
+    ("Path", 38, false),
+    ("Size", 9, true),
+    ("Found", 9, true),
+];
 const SESSION_STATE_COLUMN: usize = 4;
 const LIMIT_LABEL: &str = "Propose";
 const SEARCH_CUE: &str = "Search your messages and Claude's replies";
+const SETUP_SEARCH_CUE: &str = "Search the rule files and skills";
 const READING: &str = "Reading your Claude Code sessions. The first time takes a while.";
 const NO_SESSIONS: &str = "This computer has no Claude Code sessions.";
 
@@ -164,6 +175,7 @@ const NO_SESSIONS: &str = "This computer has no Claude Code sessions.";
 enum Step {
     Projects,
     Sessions,
+    Setup,
     Upload,
 }
 
@@ -212,6 +224,11 @@ struct State {
     loaded: Loaded,
     /// The rows of the review that the list of sessions shows, in order.
     shown: Vec<usize>,
+    /// The rule files and skills that the list of the third step shows, in
+    /// order.
+    setup_shown: Vec<usize>,
+    /// The search of the sessions, while the third step has the field.
+    sessions_query: String,
     /// The tray action waits for the review here; `None` once it has it.
     confirm: Option<Sender<Option<Confirmed>>>,
     /// A list is filled or changed by the window: its changes of the check
@@ -391,6 +408,8 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
             review: None,
             loaded: Arc::clone(&loaded),
             shown: Vec::new(),
+            setup_shown: Vec::new(),
+            sessions_query: String::new(),
             confirm: if attached {
                 // The tray action has nothing to wait for.
                 let _ = confirm.send(None);
@@ -443,6 +462,7 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     }
     make_list(window, PROJECTS_ID, &PROJECT_COLUMNS);
     make_list(window, SESSIONS_ID, &SESSION_COLUMNS);
+    make_list(window, SETUP_ID, &SETUP_COLUMNS);
     let progress = create(window, PROGRESS_CLASSW, "", 0, PROGRESS_ID);
     // SAFETY: a bar of ours.
     unsafe { SendMessageW(progress, PBM_SETRANGE32, 0, PROGRESS_RANGE) };
@@ -790,7 +810,7 @@ fn style_controls(window: HWND) {
             SendMessageW(bar, PBM_SETBARCOLOR, 0, accent as isize);
         }
     }
-    for id in [PROJECTS_ID, SESSIONS_ID] {
+    for id in [PROJECTS_ID, SESSIONS_ID, SETUP_ID] {
         let list = control(window, id);
         if list.is_null() {
             continue;
@@ -865,7 +885,7 @@ fn step_view() -> Option<StepView> {
         let view = match state.step {
             Step::Projects => StepView {
                 step: state.step,
-                heading: format!("Step 1 of 3: Choose the projects to upload to {target}"),
+                heading: format!("Step 1 of 4: Choose the projects to upload to {target}"),
                 text: match review {
                     Some(review) => format!(
                         "{}\n\nLeave out whole projects and folders here. In the next step you can leave out single sessions. The search finds words in your messages and Claude's replies.",
@@ -890,9 +910,9 @@ fn step_view() -> Option<StepView> {
             },
             Step::Sessions => StepView {
                 step: state.step,
-                heading: format!("Step 2 of 3: Choose the sessions to upload to {target}"),
+                heading: format!("Step 2 of 4: Choose the sessions to upload to {target}"),
                 text: format!(
-                    "Nothing goes before you confirm. Leave out what {target} must not have. A checked session goes with the rule files and skills of its folder."
+                    "Nothing goes before you confirm. Leave out what {target} must not have. The next step shows the rule files and skills that go with the sessions."
                 ),
                 search_state,
                 status: String::new(),
@@ -903,12 +923,48 @@ fn step_view() -> Option<StepView> {
                     Some("Select none".to_owned()),
                     leave_out,
                     Some("Back".to_owned()),
-                    Some(review.map_or_else(|| "Upload".to_owned(), Review::confirm_label)),
+                    Some("Next".to_owned()),
                     Some("Cancel".to_owned()),
                 ],
                 has_rows,
                 log: false,
             },
+            Step::Setup => {
+                let search = review.and_then(Review::setup_search);
+                let search_state = match search.map(|search| search.hits.len()) {
+                    None => String::new(),
+                    Some(0) => "No file has the words.".to_owned(),
+                    Some(1) => "1 file has the words.".to_owned(),
+                    Some(hits) => format!("{hits} files have the words."),
+                };
+                let leave_out = search
+                    .is_some_and(|search| !search.hits.is_empty())
+                    .then(|| "Leave out found".to_owned());
+                let has_files = review.is_some_and(|review| !review.setup_shown().is_empty());
+                StepView {
+                    step: state.step,
+                    heading: format!(
+                        "Step 3 of 4: Choose the rule files and skills to upload to {target}"
+                    ),
+                    text: format!(
+                        "They go with the sessions you chose: your personal ones, and those of their repos and folders. Leave out what {target} must not have. A file you leave out also goes away from {target} if an earlier upload sent it."
+                    ),
+                    search_state,
+                    status: String::new(),
+                    preview: has_files || search.is_some(),
+                    totals,
+                    buttons: [
+                        Some("Select all".to_owned()),
+                        Some("Select none".to_owned()),
+                        leave_out,
+                        Some("Back".to_owned()),
+                        Some(review.map_or_else(|| "Upload".to_owned(), Review::confirm_label)),
+                        Some("Cancel".to_owned()),
+                    ],
+                    has_rows,
+                    log: false,
+                }
+            }
             Step::Upload => {
                 let (heading, status, close) = match &upload.end {
                     Some(end) => (
@@ -920,7 +976,7 @@ fn step_view() -> Option<StepView> {
                         if state.attached {
                             format!("Uploading to {target}")
                         } else {
-                            format!("Step 3 of 3: Upload to {target}")
+                            format!("Step 4 of 4: Upload to {target}")
                         },
                         upload_status((state.progress)().as_ref(), &upload),
                         if upload.watched {
@@ -1010,6 +1066,7 @@ fn show_step(window: HWND) {
     }
     set_shown(window, PROJECTS_ID, projects && view.has_rows);
     set_shown(window, SESSIONS_ID, view.step == Step::Sessions);
+    set_shown(window, SETUP_ID, view.step == Step::Setup);
     set_shown(window, PREVIEW_ID, view.preview);
     set_shown(window, TOTALS_ID, choosing);
     set_shown(window, PROGRESS_ID, !choosing);
@@ -1020,7 +1077,7 @@ fn show_step(window: HWND) {
     }
     let next_works = match view.step {
         Step::Projects => view.has_rows,
-        Step::Sessions | Step::Upload => true,
+        Step::Sessions | Step::Setup | Step::Upload => true,
     };
     set_enabled(window, FIRST_BUTTON + NEXT, next_works);
     set_enabled(
@@ -1140,6 +1197,7 @@ fn lay_out(window: HWND) {
     );
     place(PROJECTS_ID, layout.list, font);
     place(SESSIONS_ID, layout.list, font);
+    place(SETUP_ID, layout.list, font);
     place(LOG_ID, layout.list, font);
     place(PROGRESS_ID, layout.progress, font);
     place(STATUS_ID, layout.status, font);
@@ -1164,6 +1222,7 @@ fn lay_out(window: HWND) {
     let list_width = layout.list.right - layout.list.left - scaled(24, dpi);
     size_columns(window, PROJECTS_ID, &PROJECT_COLUMNS, list_width);
     size_columns(window, SESSIONS_ID, &SESSION_COLUMNS, list_width);
+    size_columns(window, SETUP_ID, &SETUP_COLUMNS, list_width);
     let font_before = DIALOG.with_borrow_mut(|state| {
         state.footer_top = layout.footer_top;
         state.field_frame = choosing.then_some(layout.search);
@@ -1425,8 +1484,8 @@ fn item_changed(window: HWND, id: usize, change: &NMLISTVIEW) {
     }
     let item = change.iItem as usize;
     let changed = change.uNewState ^ change.uOldState;
-    if id == SESSIONS_ID && changed & LVIS_SELECTED != 0 {
-        SELECTED.set(selected_in(control(window, SESSIONS_ID)));
+    if matches!(id, SESSIONS_ID | SETUP_ID) && changed & LVIS_SELECTED != 0 {
+        SELECTED.set(selected_in(control(window, id)));
         // SAFETY: a timer of this window; it replaces one that waits.
         unsafe { SetTimer(window, PREVIEW_TIMER, PREVIEW_DELAY_MS, None) };
     }
@@ -1444,6 +1503,13 @@ fn item_changed(window: HWND, id: usize, change: &NMLISTVIEW) {
                 review.toggle_project(item);
             }
             return Some((review.projects.get(item)?.selected, None));
+        }
+        if id == SETUP_ID {
+            let index = *state.setup_shown.get(item)?;
+            if review.setup.get(index)?.checked != checked {
+                review.toggle_setup(index);
+            }
+            return Some((review.setup.get(index)?.checked, None));
         }
         let index = *state.shown.get(item)?;
         if review.rows.get(index)?.checked != checked {
@@ -1485,6 +1551,11 @@ fn change_all(window: HWND, button: usize) {
         let step = state.step;
         let review = state.review.as_mut()?;
         match (button, step) {
+            (LEAVE_OUT, Step::Setup) => {
+                review.exclude_setup_hits();
+            }
+            (SELECT_ALL, Step::Setup) => review.select_setup_shown(true),
+            (SELECT_NONE, Step::Setup) => review.select_setup_shown(false),
             (LEAVE_OUT, _) => {
                 review.exclude_hits();
             }
@@ -1495,10 +1566,14 @@ fn change_all(window: HWND, button: usize) {
         }
         Some(step)
     });
-    if step == Some(Step::Projects) {
-        fill_projects(window);
+    match step {
+        Some(Step::Setup) => fill_setup(window),
+        Some(Step::Projects) => {
+            fill_projects(window);
+            fill_sessions(window);
+        }
+        _ => fill_sessions(window),
     }
-    fill_sessions(window);
     lay_out(window);
 }
 
@@ -1524,8 +1599,31 @@ fn start_search(window: HWND) {
     // SAFETY: a timer of this window, or none.
     unsafe { KillTimer(window, SEARCH_TIMER) };
     let query = text_of(window, SEARCH_ID);
+    // On the third step the files are read already: the search is at once.
+    let setup = WIZARD.with_borrow_mut(|state| {
+        let state = state.as_mut()?;
+        if state.step != Step::Setup {
+            return Some(false);
+        }
+        state.review.as_mut()?.search_setup(&query);
+        Some(true)
+    });
+    if setup == Some(true) {
+        fill_setup(window);
+        show_step(window);
+        return;
+    }
     let started = WIZARD.with_borrow_mut(|state| {
         let state = state.as_mut()?;
+        // The field shows the search of the sessions again: no new one.
+        let now = state
+            .review
+            .as_ref()?
+            .search()
+            .map(|search| search.query.clone());
+        if state.search_stop.is_none() && now.as_deref().unwrap_or("") == query.trim() {
+            return None;
+        }
         if let Some(stop) = state.search_stop.take() {
             stop.store(true, Ordering::Relaxed);
         }
@@ -1589,6 +1687,27 @@ fn searched(window: HWND, number: usize) {
 fn start_preview(window: HWND) {
     // SAFETY: a timer of this window, or none.
     unsafe { KillTimer(window, PREVIEW_TIMER) };
+    // A rule file or a skill is read already: its preview is at once.
+    let setup = WIZARD.with_borrow(|state| {
+        let state = state.as_ref()?;
+        if state.step != Step::Setup {
+            return None;
+        }
+        let index = SELECTED
+            .get()
+            .and_then(|item| state.setup_shown.get(item).copied());
+        Some(index.and_then(|index| state.review.as_ref()?.setup_preview(index)))
+    });
+    if let Some(preview) = setup {
+        let parts = match preview {
+            Some(preview) => preview.parts(),
+            None => vec![(
+                "Select a file to read what it says.".to_owned(),
+                PreviewLook::Note,
+            )],
+        };
+        return show_preview(window, &parts);
+    }
     let started = WIZARD.with_borrow_mut(|state| {
         let state = state.as_mut()?;
         if let Some(stop) = state.preview_stop.take() {
@@ -1707,8 +1826,99 @@ fn next(window: HWND) {
             // SAFETY: a control of this thread's window.
             unsafe { SetFocus(control(window, SESSIONS_ID)) };
         }
-        Some(Step::Sessions) => confirm(window),
+        Some(Step::Sessions) => {
+            // The field has the search of the files on this step; the
+            // search of the sessions comes back with Back.
+            let sessions_query = text_of(window, SEARCH_ID);
+            let setup_query = WIZARD.with_borrow_mut(|state| {
+                let state = state.as_mut()?;
+                state.sessions_query = sessions_query;
+                state.step = Step::Setup;
+                let review = state.review.as_ref()?;
+                Some(
+                    review
+                        .setup_search()
+                        .map(|search| search.query.clone())
+                        .unwrap_or_default(),
+                )
+            });
+            set_search_field(window, &setup_query.unwrap_or_default(), SETUP_SEARCH_CUE);
+            fill_setup(window);
+            show_step(window);
+            // SAFETY: a control of this thread's window.
+            unsafe { SetFocus(control(window, SETUP_ID)) };
+        }
+        Some(Step::Setup) => confirm(window),
         _ => {}
+    }
+}
+
+/// The search field with a text and a cue, set by the window: its change
+/// starts no search.
+fn set_search_field(window: HWND, text: &str, cue: &str) {
+    set_text(window, SEARCH_ID, text);
+    // SAFETY: a timer of this window, or none: the change of the text set
+    // it.
+    unsafe { KillTimer(window, SEARCH_TIMER) };
+    let cue = wide(cue);
+    // SAFETY: a field of ours; the text lives for the call, which copies it.
+    unsafe {
+        SendMessageW(
+            control(window, SEARCH_ID),
+            EM_SETCUEBANNER,
+            1,
+            cue.as_ptr() as isize,
+        )
+    };
+}
+
+/// Puts the rule files and skills that go in the list of the third step.
+fn fill_setup(window: HWND) {
+    let list = control(window, SETUP_ID);
+    let Some(rows) = WIZARD.with_borrow_mut(|state| {
+        let state = state.as_mut()?;
+        state.filling = true;
+        let review = state.review.as_ref()?;
+        let shown = review.setup_shown();
+        let hits = review.setup_search().map(|search| &search.hits);
+        let rows: Vec<([String; 5], bool)> = shown
+            .iter()
+            .map(|index| {
+                let row = &review.setup[*index];
+                let found = hits
+                    .and_then(|hits| hits.get(index))
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                (
+                    [
+                        row.label.clone(),
+                        row.kind_label().to_owned(),
+                        row.path.clone(),
+                        shown_size(row.size),
+                        found,
+                    ],
+                    row.checked,
+                )
+            })
+            .collect();
+        state.setup_shown = shown;
+        Some(rows)
+    }) else {
+        set_filling(false);
+        return;
+    };
+    SELECTED.set(None);
+    // SAFETY: a list of ours.
+    unsafe { SendMessageW(list, LVM_DELETEALLITEMS, 0, 0) };
+    for (index, (cells, checked)) in rows.iter().enumerate() {
+        insert_row(list, index, cells);
+        set_check(list, index, *checked);
+    }
+    set_filling(false);
+    if rows.is_empty() {
+        start_preview(window);
+    } else {
+        select(list, 0);
     }
 }
 
@@ -1751,8 +1961,23 @@ fn confirm(window: HWND) {
     unsafe { SetFocus(control(window, FIRST_BUTTON + CANCEL)) };
 }
 
-/// "Back": from the sessions to the projects.
+/// "Back": from the files to the sessions, with their search; from the
+/// sessions to the projects.
 fn back(window: HWND) {
+    let step = WIZARD.with_borrow(|state| state.as_ref().map(|state| state.step));
+    if step == Some(Step::Setup) {
+        let query = WIZARD.with_borrow_mut(|state| {
+            let state = state.as_mut()?;
+            state.step = Step::Sessions;
+            Some(std::mem::take(&mut state.sessions_query))
+        });
+        set_search_field(window, &query.unwrap_or_default(), SEARCH_CUE);
+        fill_sessions(window);
+        show_step(window);
+        // SAFETY: a control of this thread's window.
+        unsafe { SetFocus(control(window, SESSIONS_ID)) };
+        return;
+    }
     set_step(Step::Projects);
     fill_projects(window);
     show_step(window);
@@ -1957,7 +2182,8 @@ unsafe extern "system" fn review_procedure(
             // SAFETY: a notification comes with its header, and a change of
             // an item of a list with all of NMLISTVIEW.
             let header = unsafe { &*(lparam as *const NMHDR) };
-            if matches!(header.idFrom, PROJECTS_ID | SESSIONS_ID) && header.code == LVN_ITEMCHANGED
+            if matches!(header.idFrom, PROJECTS_ID | SESSIONS_ID | SETUP_ID)
+                && header.code == LVN_ITEMCHANGED
             {
                 item_changed(window, header.idFrom, unsafe {
                     &*(lparam as *const NMLISTVIEW)

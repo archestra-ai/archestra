@@ -1,4 +1,4 @@
-//! The review, a wizard in three steps before anything goes to Archestra:
+//! The review, a wizard before anything goes to Archestra:
 //!
 //! 1. The projects: each repo, or each folder that is no repo, with its
 //!    sessions. The person leaves out whole projects, and chooses how many
@@ -6,11 +6,15 @@
 //!    to a limit.
 //! 2. The sessions of the selected projects, up to the limit: the person
 //!    leaves out single sessions.
-//! 3. The upload ([`super::upload`]).
+//! 3. The rule files and skills that go with those sessions: the personal
+//!    ones and those of their repos and folders. The person leaves out
+//!    single files.
+//! 4. The upload ([`super::upload`]).
 //!
-//! On both first steps, a search of the messages of the sessions
+//! On the first two steps, a search of the messages of the sessions
 //! ([`super::search`]) shows the sessions with words the person names, so
-//! that they can leave out what is private. The totals show what goes.
+//! that they can leave out what is private; on the third, a search of the
+//! text of the files. The totals show what goes.
 //!
 //! Plain data with no terminal and no window in it: `archestra sessions
 //! review` draws it on the terminal, the tray in its window.
@@ -18,13 +22,13 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use super::preview::PreviewJob;
+use super::preview::{Preview, PreviewJob};
 use super::progress::{self, plural};
 use super::scan::Found;
-use super::search::{Hit, SearchJob, SearchResult};
+use super::search::{Hit, SearchJob, SearchResult, terms};
 use super::store::{DEFAULT_LIMIT, Decision, FileHash, SessionState, Store, StoreState};
 use crate::agent_files::claude_dir;
-use crate::agent_files::setup::{self, ItemKind, NO_REPO};
+use crate::agent_files::setup::{self, ItemKind, NO_REPO, SetupItem};
 
 /// How many sessions a review proposes: the newest of the selected
 /// projects.
@@ -179,15 +183,51 @@ impl ReviewRow {
     }
 }
 
+/// A rule file or a skill in the third step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupRow {
+    /// Its path from `~`: the key of the choice.
+    pub path: String,
+    /// Which file it is and whom it is for: `demo: AGENTS.md (shared with
+    /// the team)`, or the name of a skill.
+    pub label: String,
+    pub size: u64,
+    /// It goes with the next upload.
+    pub checked: bool,
+    kind: ItemKind,
+    text: String,
+}
+
+impl SetupRow {
+    /// "Rule file" or "Skill".
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            ItemKind::Rule => "Rule file",
+            ItemKind::Skill => "Skill",
+        }
+    }
+}
+
+/// A search of the rule files and skills: the query, and how many lines of
+/// each file found have a word of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetupSearch {
+    pub query: String,
+    pub hits: HashMap<usize, usize>,
+}
+
 /// The sessions to review, the newest first, by project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     pub rows: Vec<ReviewRow>,
     /// The projects, the one with the newest session first.
     pub projects: Vec<ProjectRow>,
-    /// The rule files and skills of each folder of a session: they go with
-    /// the sessions of that folder.
-    folders: Vec<Vec<(ItemKind, String)>>,
+    /// The rule files and skills of every folder of a session, each once.
+    pub setup: Vec<SetupRow>,
+    /// The rule files and skills of each folder of a session, in
+    /// [`Review::setup`]: they go with the sessions of that folder.
+    folders: Vec<Vec<usize>>,
+    setup_search: Option<SetupSearch>,
     limit: Limit,
     search: Option<SearchResult>,
     /// The hits of the search by row.
@@ -204,9 +244,10 @@ impl Review {
         uploading: bool,
         home: &Path,
         saved: &StoreState,
-        mut setup_of: impl FnMut(&str, &str) -> Vec<(ItemKind, String)>,
+        mut setup_of: impl FnMut(&str, &str) -> Vec<SetupItem>,
     ) -> Self {
         let mut folders = Vec::new();
+        let mut setup: Vec<SetupRow> = Vec::new();
         let mut folder_index: HashMap<(String, String), usize> = HashMap::new();
         let mut projects: Vec<ProjectRow> = Vec::new();
         let mut project_index: HashMap<String, usize> = HashMap::new();
@@ -215,7 +256,11 @@ impl Review {
             let scanned = &session.entry.scanned;
             let key = (scanned.cwd.clone(), scanned.project.clone());
             let folder = *folder_index.entry(key).or_insert_with(|| {
-                folders.push(setup_of(&scanned.cwd, &scanned.project));
+                let items = setup_of(&scanned.cwd, &scanned.project)
+                    .into_iter()
+                    .map(|item| setup_index(&mut setup, item, saved))
+                    .collect();
+                folders.push(items);
                 folders.len() - 1
             });
             let is_folder = scanned.project == NO_REPO;
@@ -266,7 +311,9 @@ impl Review {
         Self {
             rows,
             projects,
+            setup,
             folders,
+            setup_search: None,
             limit: Limit::of(saved.limit),
             search: None,
             hits: HashMap::new(),
@@ -445,31 +492,136 @@ impl Review {
         }
     }
 
-    /// The rule files and skills that go along: those of the folders of the
-    /// sessions on Archestra after the upload. With no session there, none.
-    pub fn setup_line(&self) -> String {
+    // The third step: the rule files and skills.
+
+    /// The rule files and skills of the folders of the sessions on
+    /// Archestra after the upload, by index, in the order they were found:
+    /// the personal ones first. With a search, those it found.
+    pub fn setup_shown(&self) -> Vec<usize> {
+        let mut shown = self.setup_going();
+        if let Some(search) = &self.setup_search {
+            shown.retain(|index| search.hits.contains_key(index));
+        }
+        shown
+    }
+
+    fn setup_going(&self) -> Vec<usize> {
         let proposed: BTreeSet<usize> = self.proposed().into_iter().collect();
-        let mut items: BTreeSet<&(ItemKind, String)> = BTreeSet::new();
+        let mut going = BTreeSet::new();
         for (index, row) in self.rows.iter().enumerate() {
-            let goes = (row.checked && proposed.contains(&index))
+            let goes = (row.checked && row.can_change() && proposed.contains(&index))
                 || matches!(row.state, SessionState::Uploaded | SessionState::Uploading);
             if goes && let Some(folder) = self.folders.get(row.folder) {
-                items.extend(folder);
+                going.extend(folder.iter().copied());
             }
         }
-        let rules = items
+        going.into_iter().collect()
+    }
+
+    /// Checks a rule file or a skill, or leaves it out.
+    pub fn toggle_setup(&mut self, index: usize) {
+        if let Some(row) = self.setup.get_mut(index) {
+            row.checked = !row.checked;
+        }
+    }
+
+    /// Checks every rule file and skill the list shows, or none.
+    pub fn select_setup_shown(&mut self, checked: bool) {
+        for index in self.setup_shown() {
+            self.setup[index].checked = checked;
+        }
+    }
+
+    /// Searches the text of the rule files and skills that go: a file is
+    /// found when it has every word. The files are small and already read,
+    /// so it runs at once. A query with no words ends the search.
+    pub fn search_setup(&mut self, query: &str) {
+        let terms = terms(query);
+        if terms.is_empty() {
+            self.setup_search = None;
+            return;
+        }
+        let hits = self
+            .setup_going()
+            .into_iter()
+            .filter_map(|index| {
+                let text = self.setup[index].text.to_lowercase();
+                if !terms.iter().all(|term| text.contains(term.as_str())) {
+                    return None;
+                }
+                let lines = text
+                    .lines()
+                    .filter(|line| terms.iter().any(|term| line.contains(term.as_str())))
+                    .count();
+                Some((index, lines))
+            })
+            .collect();
+        self.setup_search = Some(SetupSearch {
+            query: query.trim().to_owned(),
+            hits,
+        });
+    }
+
+    pub fn setup_search(&self) -> Option<&SetupSearch> {
+        self.setup_search.as_ref()
+    }
+
+    /// Leaves out every rule file and skill the search found. How many were
+    /// checked.
+    pub fn exclude_setup_hits(&mut self) -> usize {
+        let Some(search) = &self.setup_search else {
+            return 0;
+        };
+        let mut excluded = 0;
+        for index in search.hits.keys() {
+            let row = &mut self.setup[*index];
+            if row.checked {
+                row.checked = false;
+                excluded += 1;
+            }
+        }
+        excluded
+    }
+
+    /// What a rule file or skill says: the lines with the words of the
+    /// search, or its start.
+    pub fn setup_preview(&self, index: usize) -> Option<Preview> {
+        let row = self.setup.get(index)?;
+        let query = self
+            .setup_search
+            .as_ref()
+            .map_or("", |search| search.query.as_str());
+        Some(Preview::of_file(query, &row.text))
+    }
+
+    /// The rule files and skills that go along, of those the third step
+    /// shows.
+    pub fn setup_line(&self) -> String {
+        let going = self.setup_going();
+        let checked: Vec<&SetupRow> = going
             .iter()
-            .filter(|(kind, _)| *kind == ItemKind::Rule)
-            .count();
-        let skills = items.len() - rules;
-        if items.is_empty() {
+            .map(|index| &self.setup[*index])
+            .filter(|row| row.checked)
+            .collect();
+        if checked.is_empty() {
             return "It sends no rule files or skills.".to_owned();
         }
-        format!(
-            "It also sends {} and {} from the folders of the sessions.",
+        let rules = checked
+            .iter()
+            .filter(|row| row.kind == ItemKind::Rule)
+            .count();
+        let skills = checked.len() - rules;
+        let left_out = going.len() - checked.len();
+        let mut line = format!(
+            "It also sends {} and {} from the folders of the sessions",
             plural(rules, "rule file"),
             plural(skills, "skill")
-        )
+        );
+        if left_out > 0 {
+            line.push_str(&format!(", without {} left out", left_out));
+        }
+        line.push('.');
+        line
     }
 
     /// Writes what the person decided. A proposed session that is checked
@@ -516,6 +668,13 @@ impl Review {
             .filter(|project| !project.selected)
             .map(|project| project.name.clone())
             .collect();
+        // A file this review did not show keeps its choice.
+        for row in &self.setup {
+            state.excluded_items.retain(|path| *path != row.path);
+            if !row.checked {
+                state.excluded_items.push(row.path.clone());
+            }
+        }
         store.save_state(&state)
     }
 }
@@ -529,16 +688,32 @@ fn shown_folder(home: &Path, cwd: &str) -> String {
     }
 }
 
-/// The rule files and skills of one folder, by kind and path.
-pub(crate) fn setup_of(home: &Path) -> impl FnMut(&str, &str) -> Vec<(ItemKind, String)> {
+/// The rule files and skills of one folder.
+pub(crate) fn setup_of(home: &Path) -> impl FnMut(&str, &str) -> Vec<SetupItem> {
     let claude = claude_dir(home);
     let home = home.to_path_buf();
-    move |cwd, project| {
-        setup::collect(&home, &claude, &[(cwd, project)])
-            .into_iter()
-            .map(|item| (item.kind, item.path))
-            .collect()
+    move |cwd, project| setup::collect(&home, &claude, &[(cwd, project)])
+}
+
+/// The index of an item among the rows of the third step: a file of two
+/// folders is one row. It is checked unless the person left it out.
+fn setup_index(setup: &mut Vec<SetupRow>, item: SetupItem, saved: &StoreState) -> usize {
+    if let Some(index) = setup.iter().position(|row| row.path == item.path) {
+        return index;
     }
+    let label = match item.kind {
+        ItemKind::Rule => item.label,
+        ItemKind::Skill => item.name,
+    };
+    setup.push(SetupRow {
+        checked: !saved.excluded_items.contains(&item.path),
+        size: item.text.len() as u64,
+        path: item.path,
+        label,
+        kind: item.kind,
+        text: item.text,
+    });
+    setup.len() - 1
 }
 
 #[cfg(test)]
@@ -603,11 +778,35 @@ pub(crate) mod tests {
         review_of(&sample(), &StoreState::default())
     }
 
-    fn setup(cwd: &str, _: &str) -> Vec<(ItemKind, String)> {
+    fn item(kind: ItemKind, path: String, text: &str) -> SetupItem {
+        SetupItem {
+            kind,
+            label: path.clone(),
+            name: "a".to_owned(),
+            path,
+            scope: dreamer_core::SkillScope::Personal,
+            description: String::new(),
+            text: text.to_owned(),
+        }
+    }
+
+    fn setup(cwd: &str, _: &str) -> Vec<SetupItem> {
         vec![
-            (ItemKind::Rule, "~/.claude/CLAUDE.md".to_owned()),
-            (ItemKind::Rule, format!("~{cwd}/CLAUDE.md")),
-            (ItemKind::Skill, format!("~{cwd}/.claude/skills/a/SKILL.md")),
+            item(
+                ItemKind::Rule,
+                "~/.claude/CLAUDE.md".to_owned(),
+                "Be brief.\nNo secrets.",
+            ),
+            item(
+                ItemKind::Rule,
+                format!("~{cwd}/CLAUDE.md"),
+                "Run the tests.",
+            ),
+            item(
+                ItemKind::Skill,
+                format!("~{cwd}/.claude/skills/a/SKILL.md"),
+                "Deploy with the token in the vault.",
+            ),
         ]
     }
 
@@ -857,5 +1056,74 @@ pub(crate) mod tests {
         let mut entry = store.entry("b").unwrap();
         entry.scanned.files = vec![file("b.jsonl", "b2")];
         assert_eq!(entry.state(), SessionState::New);
+    }
+
+    #[test]
+    fn the_third_step_shows_the_files_of_the_sessions_that_go_and_keeps_what_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::for_folder(dir.path());
+        let mut review = review_of(&sample(), &StoreState::default());
+        // The personal file is one row for every folder.
+        let paths = |review: &Review| -> Vec<String> {
+            review
+                .setup_shown()
+                .into_iter()
+                .map(|index| review.setup[index].path.clone())
+                .collect()
+        };
+        assert_eq!(
+            paths(&review),
+            [
+                "~/.claude/CLAUDE.md",
+                "~/w/demo/CLAUDE.md",
+                "~/w/demo/.claude/skills/a/SKILL.md",
+                "~/home/me/notes/CLAUDE.md",
+                "~/home/me/notes/.claude/skills/a/SKILL.md",
+                "~/w/other/CLAUDE.md",
+                "~/w/other/.claude/skills/a/SKILL.md",
+            ]
+        );
+        assert_eq!(review.setup[0].kind_label(), "Rule file");
+
+        // The search finds the files with every word, and leaves them out.
+        review.search_setup("TOKEN vault");
+        let found = paths(&review);
+        assert_eq!(found.len(), 3);
+        assert!(found.iter().all(|path| path.ends_with("SKILL.md")));
+        let preview = review.setup_preview(review.setup_shown()[0]).unwrap();
+        assert_eq!(preview.places[0].kind, "Line 1");
+        assert_eq!(
+            preview.parts()[0].0,
+            "“TOKEN vault”: 1 place in this file.\n"
+        );
+        assert_eq!(review.exclude_setup_hits(), 3);
+        review.search_setup("  ");
+        assert_eq!(paths(&review).len(), 7);
+        assert_eq!(
+            review.setup_line(),
+            "It also sends 4 rule files and 0 skills from the folders of the sessions, without 3 left out."
+        );
+
+        // The next review has them left out, the others checked.
+        review.apply(&store).unwrap();
+        let saved = store.state();
+        assert_eq!(saved.excluded_items.len(), 3);
+        let next = review_of(&sample(), &saved);
+        let left_out: Vec<&str> = next
+            .setup
+            .iter()
+            .filter(|row| !row.checked)
+            .map(|row| row.path.as_str())
+            .collect();
+        assert_eq!(left_out.len(), 3);
+        assert!(left_out.iter().all(|path| path.ends_with("SKILL.md")));
+    }
+
+    #[test]
+    fn a_file_shows_its_start_with_no_search() {
+        let review = review_of(&sample(), &StoreState::default());
+        let preview = review.setup_preview(0).unwrap();
+        assert_eq!(preview.places[0].text, "Be brief.\nNo secrets.");
+        assert!(preview.parts()[0].0.starts_with("The start of the file."));
     }
 }

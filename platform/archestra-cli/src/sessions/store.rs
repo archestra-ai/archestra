@@ -175,6 +175,11 @@ pub(crate) struct StoreState {
     /// The most sessions the last review proposed; none: all.
     #[serde(default = "default_limit")]
     pub limit: Option<usize>,
+    /// The rule files and skills the person left out, by their path from
+    /// `~`: no upload sends them, and the next one takes them away from
+    /// Archestra.
+    #[serde(default)]
+    pub excluded_items: Vec<String>,
 }
 
 fn default_limit() -> Option<usize> {
@@ -189,6 +194,7 @@ impl Default for StoreState {
             offered: false,
             excluded_projects: Vec::new(),
             limit: default_limit(),
+            excluded_items: Vec::new(),
         }
     }
 }

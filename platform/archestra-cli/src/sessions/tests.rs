@@ -519,6 +519,46 @@ async fn an_excluded_session_never_goes() {
 }
 
 #[tokio::test]
+async fn a_rule_file_or_skill_left_out_never_goes_and_leaves_archestra() {
+    let (url, mock) = mock_archestra(&["tok"]).await;
+    let home = Home::new(&url, Some("tok"));
+    let skill = home.path().join(".claude/skills/deploy");
+    fs::create_dir_all(&skill).unwrap();
+    fs::write(
+        skill.join("SKILL.md"),
+        "description: Deploy.\nThe token is in the vault.\n",
+    )
+    .unwrap();
+    home.session("s1", "Fix the build");
+
+    // The search finds the skill, and the person leaves it out.
+    let mut review = load_review(home.path()).unwrap();
+    review.search_setup("token");
+    assert_eq!(review.exclude_setup_hits(), 1);
+    apply_review(home.path(), &review).unwrap();
+    home.upload().await;
+    let paths = |mock: &Shared| -> Vec<String> { lock(mock).setup.keys().cloned().collect() };
+    assert_eq!(paths(&mock), ["~/.claude/CLAUDE.md"]);
+
+    // A later review keeps it out.
+    home.approve_all();
+    home.upload().await;
+    assert_eq!(paths(&mock), ["~/.claude/CLAUDE.md"]);
+
+    // A file left out after an upload goes away from Archestra.
+    let mut review = load_review(home.path()).unwrap();
+    let rule = review
+        .setup
+        .iter()
+        .position(|row| row.path == "~/.claude/CLAUDE.md")
+        .unwrap();
+    review.toggle_setup(rule);
+    apply_review(home.path(), &review).unwrap();
+    home.upload().await;
+    assert!(paths(&mock).is_empty());
+}
+
+#[tokio::test]
 async fn upload_again_sends_every_file_again() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));

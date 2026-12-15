@@ -28,6 +28,12 @@ aws-lc-rs = { version = "1.18", default-features = false }
 # The Miner of the dreamer: reads Claude Code sessions, builds the prompts of
 # the model calls and reads their answers. It needs no crate the program lacks.
 dreamer_core = { path = "../archestra-rs/dreamer-core" }
+# The body of a session file that goes to Archestra: sent again after a
+# refused token without a copy. reqwest has it already.
+bytes = "1"
+# gzip of a session file that goes to Archestra (`archestra sessions`), with
+# the pure-Rust backend: nothing to link.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # jitter for the retry backoff, and the request id of a state report.
 fastrand = "2"
 # rustls with the OS trust store (a company CA works), no native-tls/openssl.

@@ -6,6 +6,10 @@
 //! ~/.archestra/contexts/<id>/mcp-bridge.yaml the config file of the MCP bridge for one context
 //! ~/.archestra/contexts/<id>/icon.ico     the icon of the deployment of one context, for the tray icon
 //! ~/.archestra/contexts/<id>/icon-dark.ico its icon for dark surfaces
+//! ~/.archestra/contexts/<id>/sessions/state.json  the upload of sessions: whether the first review happened
+//! ~/.archestra/contexts/<id>/sessions/items/<id>.json  one Claude Code session: its files, the person's choice, what Archestra has
+//! ~/.archestra/contexts/<id>/sessions/progress.json  how the upload that runs, or ran last, stands
+//! ~/.archestra/contexts/<id>/sessions/upload.lock  held while an upload runs
 //! ~/.archestra/mcp-bridge/config.yaml      the config file of the MCP bridge from before contexts
 //! ~/.archestra/mcp-bridge/mcp-bridge.log   the log file of the MCP bridge
 //! ~/.archestra/mcp-bridge/mcp-bridge.log.1 the log file before it, put aside when it grew large

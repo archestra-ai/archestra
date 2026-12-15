@@ -30,7 +30,7 @@ use tracing::{info, warn};
 
 pub mod at_login;
 pub mod autostart;
-mod backoff;
+pub(crate) mod backoff;
 mod channels;
 pub(crate) mod command_line;
 pub mod config;

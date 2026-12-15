@@ -42,6 +42,20 @@ impl ReviewRow {
             .unwrap_or_default()
     }
 
+    /// Its state in one word: a session on Archestra that is checked goes
+    /// again.
+    pub fn state_label(&self) -> &'static str {
+        match self.state {
+            SessionState::New => "New",
+            SessionState::Changed => "Changed",
+            SessionState::Uploaded if self.checked => "Again",
+            SessionState::Uploaded => "Uploaded",
+            SessionState::Waiting => "Waiting",
+            SessionState::Excluded => "Excluded",
+            SessionState::Uploading => "Uploading",
+        }
+    }
+
     /// The person can change it: a session that uploads now cannot.
     pub fn can_change(&self) -> bool {
         self.state != SessionState::Uploading

@@ -6,7 +6,6 @@ use std::io;
 
 use super::progress::size;
 use super::review::{Review, ReviewRow};
-use super::store::SessionState;
 use crate::startup_check::screen::{Key, Palette, Renderer, Terminal};
 
 /// Lines above the rows: the heading, a line, a blank line.
@@ -158,21 +157,9 @@ fn row_text(row: &ReviewRow, at_cursor: bool) -> String {
         "{pointer} [{mark}] {activity}  {:<PROJECT_CHARS$}  {:>8}  {:<9}  {}",
         cut(&row.project, PROJECT_CHARS),
         size(row.size),
-        state_label(row),
+        row.state_label(),
         row.title
     )
-}
-
-fn state_label(row: &ReviewRow) -> &'static str {
-    match row.state {
-        SessionState::New => "New",
-        SessionState::Changed => "Changed",
-        SessionState::Uploaded if row.checked => "Again",
-        SessionState::Uploaded => "Uploaded",
-        SessionState::Waiting => "Waiting",
-        SessionState::Excluded => "Excluded",
-        SessionState::Uploading => "Uploading",
-    }
 }
 
 /// At most `width` characters.

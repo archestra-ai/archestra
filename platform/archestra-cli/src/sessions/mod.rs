@@ -32,6 +32,8 @@ use crate::contexts::{self, Context, ContextError};
 use crate::startup_check::screen::{Palette, Tty};
 
 pub use self::api::ApiError;
+#[cfg(windows)]
+pub(crate) use self::progress::size as shown_size;
 pub use self::progress::{Outcome, Progress};
 pub use self::review::{Review, ReviewRow};
 pub use self::store::SessionState;
@@ -355,6 +357,36 @@ fn upload_here(home: &Path, context: &Context) -> Result<ExitCode, SessionsError
     })
 }
 
+/// Whether to offer the review of the sessions of the current context now:
+/// once for each context, before any review, when a client of the context
+/// is connected and this computer has sessions. `true` keeps that it was
+/// offered, so neither the terminal nor the tray icon offers it again.
+pub fn take_offer(home: &Path) -> bool {
+    !cfg!(target_os = "linux")
+        && current_context(home).is_ok_and(|context| take_offer_of(home, &context))
+}
+
+fn take_offer_of(home: &Path, context: &Context) -> bool {
+    let store = Store::of(home, context);
+    let mut state = store.state();
+    if state.offered || state.reviewed {
+        return false;
+    }
+    // The upload needs a connected client.
+    if !api::Api::new(home, context).is_ok_and(|api| api.has_client()) {
+        return false;
+    }
+    if crate::agent_files::sessions::find(&crate::agent_files::claude_dir(home)).is_empty() {
+        return false;
+    }
+    state.offered = true;
+    if let Err(error) = store.save_state(&state) {
+        tracing::warn!(%error, "archestra could not keep that it asked about the sessions");
+        return false;
+    }
+    true
+}
+
 /// After the first `archestra connect` in a terminal that connected an app:
 /// asks once per context whether to review the sessions now.
 pub fn offer_after_connect() {
@@ -367,21 +399,7 @@ pub fn offer_after_connect() {
     let Ok(context) = current_context(&home) else {
         return;
     };
-    let store = Store::of(&home, &context);
-    let mut state = store.state();
-    if state.offered || state.reviewed {
-        return;
-    }
-    // Only a run that left an app connected: the upload needs one.
-    if !api::Api::new(&home, &context).is_ok_and(|api| api.has_client()) {
-        return;
-    }
-    if crate::agent_files::sessions::find(&crate::agent_files::claude_dir(&home)).is_empty() {
-        return;
-    }
-    state.offered = true;
-    if let Err(error) = store.save_state(&state) {
-        tracing::warn!(%error, "archestra could not keep that it asked about the sessions");
+    if !take_offer_of(&home, &context) {
         return;
     }
     print!(

@@ -110,7 +110,7 @@ pub(crate) fn apply(
         }
         Action::JsonSetProgramCommand(set) => {
             let file = cx.path(&set.file)?;
-            let value = serde_json::Value::String(program_command_line(cx, &set.args));
+            let value = set.value(program_command_line(cx, &set.args));
             set_key(step, cx, &file, &set.at, &value, false, false, record)
                 .map(|outcome| outcome.entries)
         }

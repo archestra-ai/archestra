@@ -525,16 +525,13 @@ describe("buildClaudeCodePlan with a CLI grant", () => {
 
   test("Claude Code gets the gateway's token from archestra token at each connection", () => {
     const built = plan(context({ proxy: null, skills: null }), GRANT);
-    expect(step(built, "claude-code.mcp", "jsonSet").value).toEqual({
-      type: "http",
-      url: MCP.url,
-    });
+    // One step writes the whole entry: two steps cannot change one place.
     expect(
-      step(built, "claude-code.mcp.headers-helper", "jsonSetProgramCommand"),
+      step(built, "claude-code.mcp", "jsonSetProgramCommand"),
     ).toMatchObject({
       part: "tools",
       file: CLAUDE_JSON,
-      at: ["mcpServers", MCP.serverName, "headersHelper"],
+      at: ["mcpServers", MCP.serverName],
       args: [
         "token",
         "--url",
@@ -546,6 +543,7 @@ describe("buildClaudeCodePlan with a CLI grant", () => {
         "--format",
         "headers",
       ],
+      within: { value: { type: "http", url: MCP.url }, key: "headersHelper" },
     });
     // No gateway sign-in to run or to undo.
     expect(built.ending.signIn).toBeNull();
@@ -580,9 +578,9 @@ describe("buildClaudeCodePlan with a CLI grant", () => {
         "Claude Code 2.1.341 or later",
       );
       expect(built.ending.parts.map((p) => p.name)).not.toContain("LLM proxy");
-      expect(built.steps.map((s) => s.id)).toContain(
-        "claude-code.mcp.headers-helper",
-      );
+      expect(
+        step(built, "claude-code.mcp", "jsonSetProgramCommand").within,
+      ).toBeDefined();
     }
   });
 

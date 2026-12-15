@@ -119,11 +119,21 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
      * or `cmd` on Windows), then each argument quoted. An app runs it to get a
      * short-lived credential. Undone like `jsonSet`. Only a program that
      * holds a CLI grant gets this step.
+     *
+     * With `within`, the value at `at` is the object `within.value` with the
+     * command line at its key `within.key`: one step writes the whole entry,
+     * because two steps cannot change one place.
      */
     type: z.literal("jsonSetProgramCommand"),
     file: ConnectPathRefSchema,
     at: KeyPathSchema,
     args: z.array(z.string().min(1)).min(1),
+    within: z
+      .strictObject({
+        value: z.record(z.string(), z.unknown()),
+        key: z.string().min(1),
+      })
+      .optional(),
   }),
   z.strictObject({
     ...StepBase,

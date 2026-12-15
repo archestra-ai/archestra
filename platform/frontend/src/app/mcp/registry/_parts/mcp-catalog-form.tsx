@@ -325,6 +325,7 @@ export function McpCatalogForm({
             scope: "personal",
             teams: [],
             environmentId: null,
+            sharedEnvironmentIds: [],
           }),
       mode,
     ),
@@ -392,6 +393,9 @@ export function McpCatalogForm({
   // A desktop MCP server runs on each user's own computer: none of the
   // connection, deployment or authentication sections apply to it.
   const isDesktopMcp = currentServerType === "desktop_mcp";
+  // Only a self-hosted or remote server can be shared with more environments.
+  const sharesWithEnvironments =
+    currentServerType === "local" || currentServerType === "remote";
   const currentTransportType = form.watch("localConfig.transportType");
   const isMultitenant = Boolean(form.watch("multitenant"));
   const isTenancyLocked = Boolean(initialValues);
@@ -2550,11 +2554,46 @@ export function McpCatalogForm({
                           <EnvironmentSelector
                             showLabel={false}
                             value={field.value ?? null}
-                            onChange={field.onChange}
+                            onChange={(environmentId) => {
+                              field.onChange(environmentId);
+                              // The server's own environment is never one it
+                              // is shared with.
+                              form.setValue(
+                                "sharedEnvironmentIds",
+                                (
+                                  form.getValues("sharedEnvironmentIds") ?? []
+                                ).filter((id) => id !== environmentId),
+                                { shouldDirty: true },
+                              );
+                            }}
                             resource="mcpRegistry"
                           />
                         )}
                       />
+                      {sharesWithEnvironments ? (
+                        <FormField
+                          control={form.control}
+                          name="sharedEnvironmentIds"
+                          render={({ field }) => (
+                            <EnvironmentSelector
+                              mode="multiple"
+                              className="mt-6"
+                              label="Also available in"
+                              helpText="Agents, MCP gateways and apps in these environments can use this server's tools too. The server keeps running in its own environment, under that environment's rules."
+                              placeholder="Its own environment only"
+                              value={field.value ?? []}
+                              onChange={field.onChange}
+                              excludedValues={
+                                watchedEnvironmentId
+                                  ? [watchedEnvironmentId]
+                                  : []
+                              }
+                              resource="mcpRegistry"
+                              hideWhenOnlyDefault
+                            />
+                          )}
+                        />
+                      ) : null}
                     </SettingsSection>
                     <SettingsSection
                       title="Labels"

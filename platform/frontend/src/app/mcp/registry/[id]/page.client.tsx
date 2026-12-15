@@ -93,7 +93,10 @@ import { useResourcePermissions } from "@/lib/resource-permissions.query";
 import { formatCompactNumber } from "@/lib/utils/format-compact-number";
 import { cn } from "@/lib/utils/tailwind";
 import { useCanModifyCatalogItem } from "../_parts/catalog-edit-access";
-import { resolveCatalogEnvironmentLabel } from "../_parts/catalog-environment-label";
+import {
+  resolveCatalogEnvironmentLabel,
+  resolveSharedEnvironmentNames,
+} from "../_parts/catalog-environment-label";
 import { shouldShowMcpCardChatButton } from "../_parts/chat-button-visibility";
 import { collapseMultitenantInstalls } from "../_parts/collapse-multitenant-installs";
 import { DeleteCatalogDialog } from "../_parts/delete-catalog-dialog";
@@ -490,6 +493,10 @@ function CatalogItemDetails({
       runsInEnvironment(item.serverType) && !isPlaywright
         ? (environmentLabel ?? defaultEnvironment.name)
         : null,
+    sharedEnvironmentNames: resolveSharedEnvironmentNames({
+      sharedEnvironmentIds: item.sharedEnvironmentIds,
+      environments: environmentList?.environments ?? [],
+    }),
   });
 
   const tabHref = (tab: DetailTab) =>
@@ -1021,10 +1028,12 @@ function useMcpServerSpec({
   item,
   appName,
   environmentName,
+  sharedEnvironmentNames,
 }: {
   item: CatalogItem;
   appName: string;
   environmentName: string | null;
+  sharedEnvironmentNames: string[];
 }): McpServerSpec {
   const values = useMemo(() => transformCatalogItemToFormValues(item), [item]);
   const _hibernation = useIdleHibernationFact(item);
@@ -1048,6 +1057,7 @@ function useMcpServerSpec({
             ? "User's device"
             : "External server",
     environment: environmentName,
+    sharedEnvironments: sharedEnvironmentNames,
     serverUrl:
       serverType === "remote" ? (item.serverUrl ?? undefined) : undefined,
     transport:

@@ -98,6 +98,7 @@ import { McpServerIssueBadge } from "./mcp-server-issue-badge";
 import { McpServerIssueNotice } from "./mcp-server-issue-notice";
 import { OAuthReauthIndicator } from "./oauth-reauth-indicator";
 import { useRegistryPageServers } from "./registry-page-servers";
+import { SharedEnvironmentsBadge } from "./shared-environments-badge";
 import { isOwnPersonalInstall } from "./uninstall-scope";
 import {
   UninstallServerDialog,
@@ -649,6 +650,11 @@ export function McpServerCard({
         <Badge variant="outline" className="shrink-0 text-muted-foreground">
           <span className="max-w-32 truncate">{environmentLabel}</span>
         </Badge>
+      )}
+      {variant === "builtin" ? null : (
+        <SharedEnvironmentsBadge
+          sharedEnvironmentIds={item.sharedEnvironmentIds}
+        />
       )}
       {statusIssue && (
         <span

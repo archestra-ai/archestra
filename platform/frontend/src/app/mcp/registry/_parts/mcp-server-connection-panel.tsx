@@ -35,6 +35,8 @@ export type McpServerSpec = {
   serverType: McpServerCardVariant;
   hosting: string;
   environment: string | null;
+  /** Names of the further environments the server is shared with. */
+  sharedEnvironments: string[];
   serverUrl?: string;
   /** A local server's launch command and its arguments, as passed to the process. */
   command?: string[];
@@ -276,6 +278,12 @@ function factsOf(spec: McpServerSpec, target: Target) {
   }
   if (spec.environment) {
     facts.push({ label: "Environment", value: spec.environment });
+  }
+  if (spec.sharedEnvironments.length > 0) {
+    facts.push({
+      label: "Also available in",
+      value: spec.sharedEnvironments.join(", "),
+    });
   }
   if (spec.deployment) {
     facts.push({

@@ -64,13 +64,28 @@ An agent or gateway sees resources from its own environment, with two shared-res
 
 | Resource | Available to an agent or gateway |
 | --- | --- |
-| MCP tools and registry entries | Only servers in the same environment. Two environments can each hold a server of the same name, and each agent's calls reach the server in its own environment. |
+| MCP tools and registry entries | Servers in the same environment, plus servers [shared with it](#sharing-an-mcp-server-with-more-environments). Two environments can each hold a server of the same name, and each agent's calls reach the server in its own environment. |
 | Knowledge connectors | Only connectors in the same environment. |
 | Subagents | Only delegation targets in the same environment. |
 | [Skills](/docs/agents/skills) | Skills restricted to that environment, or to no environments. A skill naming a subagent also needs that agent in the same environment. |
 | Built-in servers and skills | Always available, including Archestra's own tools and Playwright. |
 
 These rules apply to both manual assignments and execution. An app created from a chat uses its agent's environment.
+
+### Sharing an MCP Server With More Environments
+
+Sometimes two environments need the same server: one Google Drive connection that both the support team's agents and the engineering agents use. Without sharing you would add the server twice and keep the two copies in step by hand.
+
+Instead, open the server in the MCP registry, expand **Advanced**, and pick the extra environments under **Also available in**. Agents, MCP gateways, and apps in those environments can then use the server's tools. Nothing is shared until you pick an environment, so an environment you never pick stays sealed.
+
+A shared server still lives in one place:
+
+- It runs in its own environment. Its deployment, connections and credentials, configuration rules, and trusted image registries are that environment's, for every caller.
+- A self-hosted server's outbound traffic follows its own environment's network egress policy.
+- A remote server must be allowed by the network egress policy of every environment it is shared with. A call from a shared environment is checked against that environment's policy each time, so tightening the policy later takes effect at once.
+- Its name must be free in every environment it is shared with, because its tools carry the same names there.
+
+Sharing with an environment takes the same permission as adding a server to it. The Default environment cannot be picked: a server that Default and another environment both need belongs in Default, shared with the other. Deleting an environment removes the shares with it and leaves the servers where they are.
 
 ## Network Egress Policies
 

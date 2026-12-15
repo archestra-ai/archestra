@@ -24,3 +24,21 @@ export function resolveCatalogEnvironmentLabel({
 
   return environments.find((env) => env.id === environmentId)?.name ?? null;
 }
+
+/**
+ * Names of the further environments a server is shared with, in the order the
+ * environments list gives them. An id with no matching environment (deleted,
+ * or not loaded yet) is left out.
+ */
+export function resolveSharedEnvironmentNames({
+  sharedEnvironmentIds,
+  environments,
+}: {
+  sharedEnvironmentIds: string[] | undefined;
+  environments: Array<{ id: string; name: string }>;
+}): string[] {
+  if (!sharedEnvironmentIds || sharedEnvironmentIds.length === 0) return [];
+  return environments
+    .filter((env) => sharedEnvironmentIds.includes(env.id))
+    .map((env) => env.name);
+}

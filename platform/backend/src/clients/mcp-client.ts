@@ -762,6 +762,50 @@ class McpClient {
   >();
 
   /** Close an agent's Environment-bound Playwright session. */
+  /**
+   * Network-policy gate for a remote server reached from an environment it is
+   * shared with. The transport check holds every connection to the server's
+   * home environment's policy; a caller in a shared environment is held to
+   * its own environment's policy as well, on each call, so sharing a server
+   * never opens a host that environment blocks, also when the policy is
+   * tightened after the server was shared. Returns the refusal, or null.
+   *
+   * A self-hosted server's egress is its home namespace's NetworkPolicy and
+   * nothing here: the pod, not the backend, makes its outbound connections.
+   */
+  private async sharedEnvironmentEgressRefusal(params: {
+    catalogItem: Pick<
+      InternalMcpCatalog,
+      "serverType" | "serverUrl" | "environmentId" | "sharedEnvironmentIds"
+    >;
+    owner: ToolOwner;
+    organizationId: string | null | undefined;
+  }): Promise<string | null> {
+    const { catalogItem, owner, organizationId } = params;
+    if (
+      catalogItem.serverType !== "remote" ||
+      catalogItem.sharedEnvironmentIds.length === 0 ||
+      !organizationId
+    )
+      return null;
+    const callerEnvironmentId =
+      owner.type === "agent"
+        ? await AgentModel.findEnvironmentId(owner.id)
+        : ((await AppModel.findById(owner.id))?.environmentId ?? null);
+    if (
+      callerEnvironmentId === null ||
+      !catalogItem.sharedEnvironmentIds.includes(callerEnvironmentId)
+    )
+      return null;
+    const verdict = await evaluateRemoteServerUrlAgainstNetworkPolicy({
+      serverType: "remote",
+      serverUrl: catalogItem.serverUrl,
+      environmentId: callerEnvironmentId,
+      organizationId,
+    });
+    return verdict.allowed ? null : verdict.message;
+  }
+
   async closeAgentSession(params: {
     catalogId: string;
     agentId: string;
@@ -897,6 +941,23 @@ class McpClient {
         owner,
         error: "Playwright requires an authenticated caller identity",
         mcpServerName: catalogItem.name,
+        authInfo,
+        encryptedChatContent,
+        startedAt,
+      });
+    }
+
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner,
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) {
+      return this.createErrorResult({
+        toolCall,
+        owner,
+        error: sharedEnvironmentRefusal,
+        mcpServerName: tool.catalogName || catalogItem.name,
         authInfo,
         encryptedChatContent,
         startedAt,
@@ -6352,6 +6413,13 @@ class McpClient {
     // SPDX-SnippetEnd
   ): Promise<ResourceContents> {
     const { server, catalogItem } = mcpServer;
+
+    const sharedEnvironmentRefusal = await this.sharedEnvironmentEgressRefusal({
+      catalogItem,
+      owner: agentOwner(agentId),
+      organizationId: catalogItem.organizationId ?? tokenAuth?.organizationId,
+    });
+    if (sharedEnvironmentRefusal) throw new Error(sharedEnvironmentRefusal);
 
     const readFromServer = async (): Promise<ResourceContents> => {
       const secretResult = await this.getSecretsForMcpServer({

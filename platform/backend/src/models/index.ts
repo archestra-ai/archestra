@@ -87,6 +87,7 @@ export { default as InstanceUsageModel } from "./instance-usage";
 export { default as InteractionModel } from "./interaction";
 export { default as InteractionCostBackfillModel } from "./interaction-cost-backfill";
 export { default as InternalMcpCatalogModel } from "./internal-mcp-catalog";
+export { default as InternalMcpCatalogSharedEnvironmentModel } from "./internal-mcp-catalog-shared-environment";
 export { default as InvitationModel } from "./invitation";
 export { default as KbChunkModel } from "./kb-chunk";
 export { default as KbConnectorDocumentCountModel } from "./kb-connector-document-count";

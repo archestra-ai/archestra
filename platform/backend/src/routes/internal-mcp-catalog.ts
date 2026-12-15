@@ -91,6 +91,7 @@ import {
   moveEnterpriseManagedOverrideSecrets,
   upsertCatalogClientSecretValue,
 } from "@/services/mcp-catalog-secrets";
+import { assertSharedEnvironmentsAcceptable } from "@/services/mcp-catalog-shared-environments";
 import { refreshCatalogImage } from "@/services/mcp-image-refresh";
 import { flagImageApprovalRequired } from "@/services/mcp-install-policy";
 import {
@@ -273,6 +274,7 @@ const McpRegistryRowSchema = ListInternalMcpCatalogSchema.pick({
   labels: true,
   teams: true,
   environmentId: true,
+  sharedEnvironmentIds: true,
   toolCount: true,
   skillCount: true,
   providesUi: true,
@@ -1059,6 +1061,21 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         userId: request.user.id,
         resource: "mcpRegistry",
       });
+      // The same gate for each environment the server is shared with from
+      // the start, and their network policies for a remote server's URL.
+      await assertSharedEnvironmentsAcceptable({
+        organizationId: request.organizationId,
+        userId: request.user.id,
+        homeEnvironmentId: restBody.environmentId ?? null,
+        next: restBody.sharedEnvironmentIds ?? [],
+        previous: [],
+        server: {
+          serverType: restBody.serverType,
+          serverUrl: restBody.serverUrl ?? null,
+          isVariant: false,
+        },
+        urlChanged: false,
+      });
 
       // Same name check as rename, restore, and an environment move: unique
       // per environment, and a personal server only against its author's
@@ -1069,6 +1086,7 @@ const internalMcpCatalogRoutes: FastifyPluginAsyncZod = async (fastify) => {
         name: restBody.name,
         organizationId: request.organizationId,
         environmentId: restBody.environmentId ?? null,
+        sharedEnvironmentIds: restBody.sharedEnvironmentIds,
         audience: catalogNameAudienceFromGrants({
           grants: initialGrants,
           authorId: request.user.id,

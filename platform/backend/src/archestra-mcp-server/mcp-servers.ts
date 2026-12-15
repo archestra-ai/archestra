@@ -33,6 +33,7 @@ import {
   AgentModel,
   AgentToolModel,
   InternalMcpCatalogModel,
+  InternalMcpCatalogSharedEnvironmentModel,
   McpServerModel,
   PlaywrightRuntimeModel,
   TeamModel,
@@ -61,6 +62,7 @@ import {
   moveEnterpriseManagedOverrideSecrets,
   upsertCatalogClientSecretValue,
 } from "@/services/mcp-catalog-secrets";
+import { assertSharedEnvironmentsAcceptable } from "@/services/mcp-catalog-shared-environments";
 import {
   UpdateMcpCatalogItemBodySchema,
   updateMcpCatalogItem,
@@ -207,6 +209,12 @@ const CatalogMetadataToolSchema = z
       .optional()
       .describe(
         "ID of the environment this server belongs to. Pass null for the default environment. Omit it to use your own environment, or the organization's landing environment for new MCP servers when you have none.",
+      ),
+    sharedEnvironmentIds: z
+      .array(UuidIdSchema)
+      .optional()
+      .describe(
+        "IDs of further environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Leave out to keep it in its own environment alone. The default environment cannot be listed.",
       ),
   })
   .strict();
@@ -412,7 +420,12 @@ const EditMcpDescriptionToolArgsSchema = z
       `The catalog ID of the MCP server to edit. Use ${TOOL_GET_MCP_SERVERS_SHORT_NAME} to look it up by name.`,
     ),
   })
-  .merge(CatalogMetadataToolSchema.omit({ environmentId: true }).partial())
+  .merge(
+    CatalogMetadataToolSchema.omit({
+      environmentId: true,
+      sharedEnvironmentIds: true,
+    }).partial(),
+  )
   .strict();
 
 const EditMcpConfigToolArgsSchema = z
@@ -1187,6 +1200,24 @@ async function handleCreateMcpServer(
     }
 
     const serverType = args.serverType ?? "local";
+    try {
+      await assertSharedEnvironmentsAcceptable({
+        organizationId,
+        userId: context.userId,
+        homeEnvironmentId: targetEnvironmentId,
+        next: args.sharedEnvironmentIds ?? [],
+        previous: [],
+        server: {
+          serverType,
+          serverUrl: args.serverUrl ?? null,
+          isVariant: false,
+        },
+        urlChanged: false,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) return errorResult(error.message);
+      throw error;
+    }
     if (!["local", "remote", "builtin"].includes(serverType)) {
       return errorResult("serverType must be one of: local, remote, builtin.");
     }
@@ -1259,6 +1290,8 @@ async function handleCreateMcpServer(
     if (args.userConfig !== undefined)
       createParams.userConfig = args.userConfig;
     createParams.environmentId = targetEnvironmentId;
+    if (args.sharedEnvironmentIds !== undefined)
+      createParams.sharedEnvironmentIds = args.sharedEnvironmentIds;
     if (labels) createParams.labels = labels;
 
     const validatedParams = InsertInternalMcpCatalogSchema.parse(createParams);
@@ -1287,6 +1320,7 @@ async function handleCreateMcpServer(
         name,
         organizationId,
         environmentId: targetEnvironmentId,
+        sharedEnvironmentIds: args.sharedEnvironmentIds,
         audience: catalogNameAudienceFromGrants({
           grants: args.initialGrants,
           authorId: context.userId,
@@ -2030,7 +2064,11 @@ async function assignDiscoveredToolsToAgents(params: {
  * exists — the same rule `load_skill` applies to cross-environment skills.
  */
 async function catalogReachableByAgent(params: {
-  catalogItem: { id: string; environmentId: string | null };
+  catalogItem: {
+    id: string;
+    environmentId: string | null;
+    sharedEnvironmentIds: string[];
+  };
   agentId: string;
 }): Promise<boolean> {
   const agentEnvironmentId = await AgentModel.findEnvironmentId(params.agentId);
@@ -2039,7 +2077,8 @@ async function catalogReachableByAgent(params: {
 
 /**
  * Deployment counterpart of {@link catalogReachableByAgent}. An MCP server has
- * no environment of its own — it inherits its catalog item's — and a
+ * no environment of its own — it inherits its catalog item's, the shared ones
+ * included — and a
  * catalog-less (custom/legacy) deployment counts as the Default environment.
  */
 async function serverReachableByAgent(params: {
@@ -2056,7 +2095,14 @@ async function serverReachableByAgent(params: {
   // A dangling catalog reference leaves the deployment environment-less, which
   // is the Default environment — same rule as a catalog-less row above.
   return catalogVisibleInEnvironment(
-    { id: params.server.catalogId, environmentId: environmentId ?? null },
+    {
+      id: params.server.catalogId,
+      environmentId: environmentId ?? null,
+      sharedEnvironmentIds:
+        await InternalMcpCatalogSharedEnvironmentModel.getEnvironmentIds(
+          params.server.catalogId,
+        ),
+    },
     agentEnvironmentId,
   );
 }

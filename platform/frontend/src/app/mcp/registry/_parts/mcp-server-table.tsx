@@ -90,6 +90,7 @@ import { McpServerIssueBadge } from "./mcp-server-issue-badge";
 import { McpServerIssueNotice } from "./mcp-server-issue-notice";
 import { useRegistryPageServers } from "./registry-page-servers";
 import { SERVER_RULES_LABEL, useServerRulesHref } from "./server-rules-launch";
+import { SharedEnvironmentsBadge } from "./shared-environments-badge";
 import {
   UninstallServerDialog,
   type UninstallServerInstall,
@@ -883,6 +884,9 @@ function McpServerNameCell({
             <span className="max-w-32 truncate">{environmentLabel}</span>
           </Badge>
         )}
+        <SharedEnvironmentsBadge
+          sharedEnvironmentIds={item.sharedEnvironmentIds}
+        />
         <McpCapabilityBadges
           providesUi={item.providesUi}
           providesSkills={item.providesSkills}

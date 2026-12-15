@@ -98520,6 +98520,7 @@ export type GetInternalMcpCatalogResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -98693,6 +98694,10 @@ export type CreateInternalMcpCatalogItemData = {
             key: string;
             value: string;
         }>;
+        /**
+         * Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.
+         */
+        sharedEnvironmentIds?: Array<string>;
         scope?: unknown;
         teams?: unknown;
         initialGrants?: Array<{
@@ -98955,6 +98960,7 @@ export type CreateInternalMcpCatalogItemResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -99124,6 +99130,7 @@ export type SearchMcpRegistryResponses = {
                 level: 'use' | 'write';
             }>;
             environmentId: string | null;
+            sharedEnvironmentIds: Array<string>;
             toolCount: number;
             skillCount: number;
             providesUi?: boolean;
@@ -100064,6 +100071,7 @@ export type GetInternalMcpCatalogItemResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -100225,6 +100233,10 @@ export type UpdateInternalMcpCatalogItemData = {
             key: string;
             value: string;
         }>;
+        /**
+         * Additional environments whose agents, MCP gateways and apps may use this server's tools. The server keeps running under its own environment's rules. Omit to leave the current set unchanged; pass [] to stop sharing. The Default environment and the server's own environment cannot be listed.
+         */
+        sharedEnvironmentIds?: Array<string>;
         scope?: unknown;
         teams?: unknown;
         multitenant?: boolean;
@@ -100468,6 +100480,7 @@ export type UpdateInternalMcpCatalogItemResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -101189,6 +101202,7 @@ export type ListPendingImageApprovalCatalogItemsResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;
@@ -101442,6 +101456,7 @@ export type ApproveCatalogItemImageResponses = {
             name: string;
             level: 'use' | 'write';
         }>;
+        sharedEnvironmentIds: Array<string>;
         authorName?: string | null;
         createdBy?: {
             id: string;

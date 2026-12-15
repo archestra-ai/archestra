@@ -107,13 +107,18 @@ const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 const PUBLIC_FILE_CACHE = "public, max-age=3600";
 
 function configuredFrontend(): FrontendSource {
-  const { devServerUrl, sourceDir, distDir } = config.frontend;
+  const { devServerUrl, devServerStartCommand, sourceDir, distDir } =
+    config.frontend;
   if (devServerUrl) {
     logger.info(
-      { devServerUrl },
+      { devServerUrl, startedOnDemand: Boolean(devServerStartCommand) },
       "Serving page documents from the frontend dev server",
     );
-    return devServerFrontend({ devServerUrl, sourceDir });
+    return devServerFrontend({
+      devServerUrl,
+      sourceDir,
+      startCommand: devServerStartCommand,
+    });
   }
   return builtFrontend(distDir);
 }

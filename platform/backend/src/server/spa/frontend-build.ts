@@ -5,6 +5,7 @@ import {
   ROUTE_MANIFEST_FILE,
   type RouteManifest,
 } from "@archestra/shared/route-table";
+import { startingDevServerOnDemand } from "./dev-server-start";
 
 /**
  * The frontend the backend serves: its page URLs, its `index.html`, and the
@@ -60,23 +61,35 @@ export function builtFrontend(distDir: string): FrontendSource {
  * comes from the source folder as it is at each start of the backend. A page
  * added later still opens: its URL is not in the list, so the request falls
  * through to the dev server, which answers with the unfilled `index.html`.
+ *
+ * With `startCommand`, a dev server that is not running is started by the
+ * request for a page (see `dev-server-start.ts`).
  */
 export function devServerFrontend(params: {
   devServerUrl: string;
   sourceDir: string;
+  startCommand?: string;
 }): FrontendSource {
+  const fetchFromDevServer = params.startCommand
+    ? startingDevServerOnDemand({
+        devServerUrl: params.devServerUrl,
+        startCommand: params.startCommand,
+      })
+    : (path: string, init?: RequestInit) =>
+        fetch(new URL(path, params.devServerUrl), init);
   return {
     pages: pagePatterns(
       globSync("src/app/**/page.tsx", { cwd: params.sourceDir }),
     ),
     devServerUrl: params.devServerUrl,
     readTemplate: async () => {
-      const response = await fetch(
-        new URL("/index.html", params.devServerUrl),
-        {
-          signal: AbortSignal.timeout(DEV_TEMPLATE_TIMEOUT_MS),
-        },
-      );
+      // The time limit is for a running dev server's answer; a start on
+      // demand has its own.
+      const response = await fetchFromDevServer("/index.html", {
+        signal: params.startCommand
+          ? undefined
+          : AbortSignal.timeout(DEV_TEMPLATE_TIMEOUT_MS),
+      });
       if (!response.ok) {
         throw new Error(
           `The frontend dev server at ${params.devServerUrl} answered ${response.status} for index.html`,

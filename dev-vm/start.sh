@@ -1,10 +1,25 @@
 #!/usr/bin/env bash
 # Gives this worktree a stack of its own in the dev VM, so several worktrees
-# run side by side: a number, and from it its ports, its Kubernetes namespace
-# and its login cookies, written into platform/.env. Once per worktree, from
-# platform/, and again after the VM restarts (the bridge below stops with it):
+# run side by side: a number, and from it its ports, its database, its
+# Kubernetes namespace and its login cookies, written into platform/.env. Once
+# per worktree, from platform/, and again after the VM restarts (the swap, the
+# database server and the bridge below stop with it):
 #
 #   dev-vm run ../dev-vm/start.sh
+#
+# Then the stack itself. The lite one is plain processes, about a third of the
+# memory, and what most work needs:
+#
+#   dev-vm run scripts/dev-lite.sh up
+#
+# Work that needs Kubernetes (MCP server installs, nested Agent Runtime, the
+# code runtime) needs Tilt, with the same ports and database:
+#
+#   dev-vm run tilt up
+#
+# What every stack shares: the VM's memory and swap, one PostgreSQL server
+# (dev-vm/postgres.sh) and the watcher that stops the servers of a stack
+# nobody uses (dev-vm/idle-watch.sh).
 #
 # In a worktree whose platform/.env is a link to the main checkout's (what
 # `git worktree add` makes here), the link does not sync: pass the file in,
@@ -43,7 +58,9 @@ flock 9
 touch "$state/stacks"
 kept="$(while read -r n dir; do [ ! -d "$dir" ] || echo "$n $dir"; done < "$state/stacks")"
 stack="$(awk -v dir="$repo" '$2 == dir { print $1 }' <<< "$kept")"
+new_stack=
 if [ -z "$stack" ]; then
+  new_stack=1
   free_kib="$(awk '$1 == "MemAvailable:" { print $2; exit }' /proc/meminfo)"
   if [ "${free_kib:-$NEW_STACK_FREE_KIB}" -lt "$NEW_STACK_FREE_KIB" ]; then
     {
@@ -62,6 +79,27 @@ fi
 printf '%s\n' "$kept" > "$state/stacks"
 flock -u 9
 
+# The swap file provision.sh made is off again after a VM restart.
+if [ -f /swapfile ] && ! grep -q '^/swapfile ' /proc/swaps; then
+  sudo swapon /swapfile || { echo "start.sh: the kernel refused /swapfile as swap (sudo swapon /swapfile)." >&2; exit 1; }
+fi
+
+# The stack's database in the VM's one PostgreSQL server, and the lite stack's
+# state. Both are named by the stack's number, so a new stack first removes
+# what an earlier worktree with that number left behind: a worktree whose
+# folder was deleted without cleanup.sh.
+database="archestra_stack_$stack"
+lite_state="$state/lite/$stack"
+"$repo/dev-vm/postgres.sh" start
+if [ -n "$new_stack" ]; then
+  if [ -d "$lite_state" ]; then
+    ARCHESTRA_DEV_LITE_STATE_DIR="$lite_state" bash scripts/dev-lite.sh down >/dev/null 2>&1 || true
+    rm -rf "$lite_state"
+  fi
+  "$repo/dev-vm/postgres.sh" dropdb "$database"
+fi
+"$repo/dev-vm/postgres.sh" createdb "$database"
+
 # A port is the usual one, plus 10000, plus 1000 for each stack: 3000 is 13000
 # in stack 0 and 14000 in stack 1. The same number in the VM and on the Mac.
 port() { echo $(($1 + 10000 + 1000 * stack)); }
@@ -72,9 +110,14 @@ ARCHESTRA_FRONTEND_PORT=$(port 3000)
 ARCHESTRA_FRONTEND_INT_TESTS_PORT=$(port 3010)
 ARCHESTRA_INTERNAL_API_BASE_URL=http://localhost:$(port 9000)
 ARCHESTRA_METRICS_PORT=$(port 9050)
-ARCHESTRA_POSTGRES_HOST_PORT=$(port 5432)
-ARCHESTRA_POSTGRES_METRICS_HOST_PORT=$(port 9187)
-ARCHESTRA_DATABASE_URL=postgresql://archestra:archestra_dev_password@localhost:$(port 5432)/archestra_dev?schema=public
+ARCHESTRA_DATABASE_URL=$("$repo/dev-vm/postgres.sh" url "$database")
+ARCHESTRA_DEV_EXTERNAL_DATABASE=1
+ARCHESTRA_DEV_LITE_STATE_DIR=$lite_state
+ARCHESTRA_DEV_LITE_BACKEND_PORT=$(port 9000)
+ARCHESTRA_DEV_LITE_WIREMOCK_PORT=$(port 9092)
+ARCHESTRA_DEV_LITE_A2A_PORT=$(port 9191)
+ARCHESTRA_DEV_LITE_KEYCLOAK_PORT=$(port 30081)
+ARCHESTRA_DEV_LITE_KEYCLOAK_MANAGEMENT_PORT=$(port 30091)
 ARCHESTRA_TILT_PORT=$(port 10350)
 ARCHESTRA_FRONTEND_URL=http://localhost:$(port 3000)
 ARCHESTRA_API_BASE_URL=http://localhost:$(port 9000)
@@ -122,17 +165,30 @@ pnpm install --frozen-lockfile --reporter=append-only
 # does. CI's ready-made copies are x64 only, so on an ARM VM they compile; the
 # Tiltfile's shared cargo folder lets a new worktree reuse earlier work.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/archestra-rs-target}"
-for addon in app-runtime-rs image-rs openappa-rs router-rs; do
+for addon in app-runtime-rs dreamer-rs image-rs openappa-rs router-rs; do
   node scripts/napi-prebuilt.mjs "$addon" || pnpm --filter "@archestra/$addon" build:dev
 done
+
+# One watcher for the VM, whichever worktree starts it. It runs from a copy,
+# so removing this worktree does not take it away; a changed script replaces
+# the one that runs.
+if ! cmp -s "$repo/dev-vm/idle-watch.sh" "$state/idle-watch.sh"; then
+  pkill -f "^bash $state/idle-watch.sh" 2>/dev/null || true
+  cp "$repo/dev-vm/idle-watch.sh" "$state/idle-watch.sh"
+fi
+if ! pgrep -f "^bash $state/idle-watch.sh" >/dev/null; then
+  setsid nohup bash "$state/idle-watch.sh" >> "$state/idle-watch.log" 2>&1 < /dev/null &
+fi
 
 cat <<DONE
 
 Stack $stack for $(basename "$repo"):
-  App   http://localhost:$(port 3000)
-  API   http://localhost:$(port 9000)
-  Tilt  http://localhost:$(port 10350)
+  App       http://localhost:$(port 3000)
+  API       http://localhost:$(port 9000)
+  Database  $database in the VM's PostgreSQL (dev-vm/postgres.sh status)
 
-On the Mac, to open them:  dev-vm forward $(port 3000) $(port 9000) $(port 10350)
-Then the dev stack:        dev-vm run tilt up
+The stack:                 dev-vm run scripts/dev-lite.sh up
+On the Mac, to open it:    dev-vm forward $(port 3000) $(port 9000)
+For work that needs Kubernetes, Tilt in its place (http://localhost:$(port 10350)):
+                           dev-vm run tilt up
 DONE

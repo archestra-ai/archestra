@@ -143,6 +143,12 @@ jobs:
         run: |
           python3 -m unittest discover -s .github/scripts -p "test_*.py"
 
+      # The lite dev stack's decisions (platform/scripts/dev-lite.sh), with its
+      # processes stubbed.
+      - name: Test the lite dev stack's script
+        working-directory: platform
+        run: bash scripts/dev-lite.test.sh
+
       # The platform image's process supervisor, shutdown budget and backend
       # pruning (platform/docker/scripts); Node's built-in test runner, no
       # dependencies.

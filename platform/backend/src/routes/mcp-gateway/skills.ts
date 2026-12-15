@@ -1,5 +1,6 @@
 import { TimeInMs } from "@archestra/shared";
 import { LRUCacheManager } from "@/cache-manager";
+import type { TokenAuthContext } from "@/clients/mcp-client";
 import logger from "@/logging";
 import { SkillModel } from "@/models";
 import {
@@ -8,22 +9,30 @@ import {
   type SkillUriResolution,
 } from "@/services/agent-skill-resolution";
 import {
+  type PublishedMcpSkill,
+  resolvePublishedMcpSkill,
+  resolvePublishedMcpSkills,
+} from "@/services/gateway-mcp-skill-publication";
+import {
   findPublishedSkillFile,
   renderSkillManifest,
   resolveSkillPublicationArtifacts,
   type SkillPublicationArtifacts,
 } from "@/services/skill-publication";
+import { readVerifiedMcpSkillResource } from "@/skills/mcp-external";
 import { SKILL_MANIFEST_FILENAME } from "@/skills/parser";
 import {
+  buildMcpSkillUri,
   buildSkillManifestUri,
   buildSkillUri,
+  parseMcpSkillUri,
   parseSkillUri,
 } from "@/skills/skill-uri";
 import {
   hasPublishableFilePathSet,
   isPublishableSkillFilePath,
 } from "@/skills/validation";
-import type { PublishableSkill } from "@/types";
+import { agentOwner, type PublishableSkill } from "@/types";
 import { buildPrivateListCacheHint } from "./protocol";
 
 /**
@@ -43,6 +52,12 @@ import { buildPrivateListCacheHint } from "./protocol";
  * The published bytes and their digests come from services/skill-publication,
  * which reads them off the skill's own rows (written with the content they
  * cover) — this module never hashes anything itself.
+ *
+ * Skills that upstream MCP servers publish, republished by this gateway under
+ * the `skill://archestra/mcp/...` form, are served from the same surface:
+ * their listing from the upstream's synced metadata
+ * (services/gateway-mcp-skill-publication), their bytes read live from the
+ * upstream and verified against the digests that listing advertised.
  */
 
 const SKILL_METHODS = new Set([
@@ -116,11 +131,16 @@ export async function serveSkillResource(params: {
   agentId: string;
   /** The user behind the gateway token; null for a token with no user. */
   callerUserId: string | null;
+  /** The gateway token, for reading a republished upstream skill. */
+  tokenAuth?: TokenAuthContext;
 }): Promise<
   | { contents: Array<Record<string, unknown>> }
   | { error: { code: number; message: string } }
   | null
 > {
+  const mcp = parseMcpSkillUri(params.uri);
+  if (mcp) return await serveMcpSkillResource({ ...params, parsed: mcp });
+
   const parsed = parseSkillUri(params.uri);
   if (!parsed) return null;
 
@@ -183,6 +203,16 @@ export async function serveSkillResource(params: {
 // Internal helpers
 // =============================================================================
 
+/**
+ * List Archestra's own skills, then the upstream skills this gateway
+ * republishes, as one listing.
+ *
+ * Two keyset phases, one after the other: the cursor names the phase and the
+ * last id emitted in it. A page that exhausts the first phase is filled from
+ * the second, and a first phase that ends exactly on a page boundary still
+ * looks ahead into the second, so `nextCursor` is absent only when both are
+ * done.
+ */
 async function handleList(params: {
   agentId: string;
   bodyParams: Record<string, unknown>;
@@ -195,38 +225,70 @@ async function handleList(params: {
     return { error: { code: -32602, message: "Invalid cursor" } };
   }
 
-  // The page comes back already settled: everything a window could turn out to
-  // be entirely made of — excluded skills, skills with unnameable file paths,
-  // rows still missing their publication artifacts — is filtered inside the
-  // query the LIMIT sits on, so a page is full of skills that will render.
-  // Withholding after the window was cut is what used to answer
-  // empty-with-a-cursor, and plenty of clients stop on an empty page.
-  const exposure = await resolveExposedSkills({
-    agentId: params.agentId,
-    afterId: cursor.verdict === "resume" ? cursor.afterId : undefined,
-    limit: DEFAULT_PAGE_SIZE,
-  });
-  if (!exposure) {
-    return { error: { code: -32602, message: "Unknown agent" } };
+  const entries: Array<Record<string, unknown>> = [];
+  let mcpAfterId: string | undefined;
+  let remaining = DEFAULT_PAGE_SIZE;
+
+  if (cursor.verdict !== "resume-mcp") {
+    // The page comes back already settled: everything a window could turn out
+    // to be entirely made of — excluded skills, skills with unnameable file
+    // paths, rows still missing their publication artifacts — is filtered
+    // inside the query the LIMIT sits on, so a page is full of skills that
+    // will render. Withholding after the window was cut is what used to
+    // answer empty-with-a-cursor, and plenty of clients stop on an empty page.
+    const exposure = await resolveExposedSkills({
+      agentId: params.agentId,
+      afterId: cursor.verdict === "resume" ? cursor.afterId : undefined,
+      limit: DEFAULT_PAGE_SIZE,
+    });
+    if (!exposure) {
+      return { error: { code: -32602, message: "Unknown agent" } };
+    }
+
+    const artifacts = await resolveSkillPublicationArtifacts(exposure.skills);
+    // `buildSkillEntry` can still return null, but now only for a row deleted
+    // or invalidated between the two reads — a race that resolves itself on
+    // the next page (the backfill tick re-digests an invalidated row), never a
+    // systematic property of the catalog.
+    for (const skill of exposure.skills) {
+      const entry = buildSkillEntry(skill, artifacts.get(skill.id));
+      if (entry) entries.push(entry);
+    }
+
+    const lastScanned = exposure.skills.at(-1);
+    if (exposure.hasMore && lastScanned) {
+      return listResult(entries, encodeCursor({ afterId: lastScanned.id }));
+    }
+    remaining = DEFAULT_PAGE_SIZE - exposure.skills.length;
+  } else {
+    mcpAfterId = cursor.afterId;
   }
 
-  const artifacts = await resolveSkillPublicationArtifacts(exposure.skills);
-  // `buildSkillEntry` can still return null, but now only for a row deleted or
-  // invalidated between the two reads — a race that resolves itself on the next
-  // page (the backfill tick re-digests an invalidated row), never a systematic
-  // property of the catalog.
-  const entries = exposure.skills
-    .map((skill) => buildSkillEntry(skill, artifacts.get(skill.id)))
-    .filter((entry): entry is Record<string, unknown> => entry !== null);
+  const mcp = await resolvePublishedMcpSkills({
+    agentId: params.agentId,
+    afterId: mcpAfterId,
+    limit: remaining,
+  });
+  if (!mcp) {
+    return { error: { code: -32602, message: "Unknown agent" } };
+  }
+  entries.push(...mcp.skills.map(buildMcpSkillEntry));
 
-  const lastScanned = exposure.skills.at(-1);
+  if (!mcp.hasMore) return listResult(entries);
+  // With no room left on this page the MCP phase starts on the next one, from
+  // its beginning; otherwise it resumes after the last upstream skill emitted.
+  const lastMcp = mcp.skills.at(-1)?.publicationId ?? mcpAfterId;
+  return listResult(entries, encodeCursor({ phase: "mcp", afterId: lastMcp }));
+}
 
+function listResult(
+  entries: Array<Record<string, unknown>>,
+  nextCursor?: string,
+): { result: Record<string, unknown> } {
   return {
     result: {
       skills: entries,
-      ...(exposure.hasMore && lastScanned
-        ? { nextCursor: encodeCursor(lastScanned.id) }
-        : {}),
+      ...(nextCursor ? { nextCursor } : {}),
       ...buildPrivateListCacheHint(),
     },
   };
@@ -243,6 +305,18 @@ async function handleGet(params: {
   const uri = params.bodyParams.uri;
   if (typeof uri !== "string") {
     return { error: { code: -32602, message: "uri must be a string" } };
+  }
+
+  const mcp = parseMcpSkillUri(uri);
+  if (mcp) {
+    const skill =
+      mcp.filePath === SKILL_MANIFEST_FILENAME
+        ? await resolvePublishedMcpSkill({ agentId: params.agentId, ...mcp })
+        : null;
+    if (!skill) {
+      return { error: { code: -32602, message: `Unknown skill: ${uri}` } };
+    }
+    return { result: { skill: buildMcpSkillEntry(skill) } };
   }
 
   const parsed = parseSkillUri(uri);
@@ -295,6 +369,24 @@ async function handleDirectoryRead(params: {
     return { error: { code: -32602, message: "uri must be a string" } };
   }
 
+  const mcp = parseMcpSkillUri(uri);
+  if (mcp) {
+    const skill = await resolvePublishedMcpSkill({
+      agentId: params.agentId,
+      ...mcp,
+    });
+    const listing = skill
+      ? listSkillDirectory({
+          filePath: mcp.filePath,
+          paths: skill.layout.files.map((file) => file.path),
+          fileUri: (path) => buildMcpSkillFileUri(skill, path),
+        })
+      : null;
+    return listing
+      ? { result: listing }
+      : { error: { code: -32602, message: `Unknown directory: ${uri}` } };
+  }
+
   const parsed = parseSkillUri(uri);
   const resolution = parsed
     ? await resolveExposedSkill({
@@ -317,22 +409,45 @@ async function handleDirectoryRead(params: {
     return { error: { code: -32602, message: `Unknown directory: ${uri}` } };
   }
 
-  const prefix = parsed.filePath ? `${parsed.filePath}/` : "";
+  const listing = listSkillDirectory({
+    filePath: parsed.filePath,
+    paths: artifacts.files.map((file) => file.path),
+    fileUri: (path) => buildSkillFileUri(skill, path),
+  });
+  return listing
+    ? { result: listing }
+    : { error: { code: -32602, message: `Unknown directory: ${uri}` } };
+}
+
+/**
+ * Synthesize one directory of a skill from its flat file paths: direct
+ * children come out as files, deeper paths collapse into one synthetic
+ * `inode/directory` entry each, and the root additionally carries the
+ * `SKILL.md` no file list includes. Null when the path names no directory.
+ */
+function listSkillDirectory(params: {
+  /** The directory inside the skill; `""` for its root. */
+  filePath: string;
+  /** Every file of the skill except `SKILL.md`. */
+  paths: string[];
+  fileUri: (path: string) => string;
+}): Record<string, unknown> | null {
+  const prefix = params.filePath ? `${params.filePath}/` : "";
   const isRoot = prefix === "";
 
   const files: Array<Record<string, unknown>> = [];
   const directories = new Set<string>();
 
-  for (const file of artifacts.files) {
-    if (!file.path.startsWith(prefix)) continue;
-    const remainder = file.path.slice(prefix.length);
+  for (const path of params.paths) {
+    if (!path.startsWith(prefix)) continue;
+    const remainder = path.slice(prefix.length);
     const separator = remainder.indexOf("/");
 
     if (separator === -1) {
       files.push({
-        uri: buildSkillFileUri(skill, file.path),
+        uri: params.fileUri(path),
         name: remainder,
-        mimeType: guessMimeType(file.path),
+        mimeType: guessMimeType(path),
       });
     } else {
       directories.add(remainder.slice(0, separator));
@@ -341,14 +456,12 @@ async function handleDirectoryRead(params: {
 
   // A path that matched nothing is not a directory. The root always exists —
   // every skill has a SKILL.md — so it is exempt.
-  if (!isRoot && files.length === 0 && directories.size === 0) {
-    return { error: { code: -32602, message: `Unknown directory: ${uri}` } };
-  }
+  if (!isRoot && files.length === 0 && directories.size === 0) return null;
 
   const manifestChild = isRoot
     ? [
         {
-          uri: buildSkillFileUri(skill, SKILL_MANIFEST_FILENAME),
+          uri: params.fileUri(SKILL_MANIFEST_FILENAME),
           name: SKILL_MANIFEST_FILENAME,
           mimeType: "text/markdown",
         },
@@ -356,17 +469,92 @@ async function handleDirectoryRead(params: {
     : [];
 
   const directoryChildren = [...directories].sort().map((name) => ({
-    uri: buildSkillFileUri(skill, `${prefix}${name}`),
+    uri: params.fileUri(`${prefix}${name}`),
     name,
     mimeType: DIRECTORY_MIME_TYPE,
   }));
 
   return {
-    result: {
-      resources: [...manifestChild, ...files, ...directoryChildren],
-      ...buildPrivateListCacheHint(),
-    },
+    resources: [...manifestChild, ...files, ...directoryChildren],
+    ...buildPrivateListCacheHint(),
   };
+}
+
+/**
+ * Serve one file of a republished upstream skill: read live from the
+ * installation that serves it, with the gateway's identity, and verified
+ * against the digest the gateway's listing advertised for it.
+ *
+ * Bytes that no longer match fail the read (the upstream error propagates to
+ * the read handler, which answers it as a failed read) rather than being
+ * served under a digest that does not cover them; the next listing, after the
+ * upstream's metadata refreshes, advertises the new digest.
+ */
+async function serveMcpSkillResource(params: {
+  uri: string;
+  agentId: string;
+  tokenAuth?: TokenAuthContext;
+  parsed: NonNullable<ReturnType<typeof parseMcpSkillUri>>;
+}): Promise<{ contents: Array<Record<string, unknown>> } | null> {
+  const skill = await resolvePublishedMcpSkill({
+    agentId: params.agentId,
+    ...params.parsed,
+  });
+  if (!skill) return null;
+
+  const isManifest = params.parsed.filePath === SKILL_MANIFEST_FILENAME;
+  const resource = isManifest
+    ? skill.layout.manifest
+    : skill.layout.files.find((file) => file.path === params.parsed.filePath);
+  if (!resource) return null;
+
+  const file = await readVerifiedMcpSkillResource({
+    mcpServerId: skill.mcpServerId,
+    resource: { uri: resource.upstreamUri, digest: resource.digest },
+    manifestName: isManifest ? skill.name : undefined,
+    owner: agentOwner(params.agentId),
+    tokenAuth: params.tokenAuth,
+  });
+  return {
+    contents: [
+      {
+        uri: params.uri,
+        mimeType: isManifest
+          ? "text/markdown"
+          : guessMimeType(params.parsed.filePath),
+        ...(file.encoding === "base64"
+          ? { blob: file.content }
+          : { text: file.content }),
+      },
+    ],
+  };
+}
+
+/** Render a republished upstream skill as a SEP-2640 entry. */
+function buildMcpSkillEntry(skill: PublishedMcpSkill): Record<string, unknown> {
+  const manifestUri = buildMcpSkillFileUri(skill, SKILL_MANIFEST_FILENAME);
+  return {
+    uri: manifestUri,
+    frontmatter: skill.frontmatter,
+    resources: [
+      { uri: manifestUri, digest: skill.layout.manifest.digest },
+      ...skill.layout.files.map((file) => ({
+        uri: buildMcpSkillFileUri(skill, file.path),
+        digest: file.digest,
+      })),
+    ],
+  };
+}
+
+function buildMcpSkillFileUri(
+  skill: PublishedMcpSkill,
+  filePath: string,
+): string {
+  return buildMcpSkillUri({
+    publicationId: skill.publicationId,
+    name: skill.name,
+    filePath,
+  });
 }
 
 /**
@@ -505,7 +693,10 @@ function buildSkillFileUri(skill: PublishableSkill, filePath: string): string {
 }
 
 /**
- * The cursor is the last id emitted, and nothing else.
+ * The cursor is the listing phase and the last id emitted in it, and nothing
+ * else: `{afterId}` while Archestra's own skills are being listed, and
+ * `{phase: "mcp", afterId?}` once the listing has moved on to republished
+ * upstream skills (no `afterId` when that phase starts on the next page).
  *
  * Keyset paging needs no guard against the set changing underneath it: an id is
  * a position in the ordering rather than an offset into a materialized list, so
@@ -516,22 +707,24 @@ function buildSkillFileUri(skill: PublishableSkill, filePath: string): string {
  * Encoded rather than sent raw so it stays opaque: a client that reconstructs
  * a cursor by hand pins a format that is free to change.
  */
-function encodeCursor(afterId: string): string {
-  return Buffer.from(JSON.stringify({ afterId }), "utf8").toString("base64url");
+function encodeCursor(
+  cursor: { afterId: string } | { phase: "mcp"; afterId: string | undefined },
+): string {
+  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
 }
 
 /**
- * Absent, resumable, or invalid — three verdicts, not two, because MCP
- * pagination distinguishes them: no cursor starts a listing, and a cursor
- * this surface could never have issued answers `-32602` rather than silently
- * restarting from page one, which a client mid-listing would read as the
- * catalog beginning again.
+ * Absent, resumable (in one phase or the other), or invalid — distinct
+ * verdicts, because MCP pagination distinguishes them: no cursor starts a
+ * listing, and a cursor this surface could never have issued answers `-32602`
+ * rather than silently restarting from page one, which a client mid-listing
+ * would read as the catalog beginning again.
  *
- * Reads only `afterId`, ignoring any other field — so a cursor issued before
- * the fingerprint was dropped still resumes rather than erroring a listing
- * mid-flight.
+ * A cursor without `phase` reads only `afterId`, ignoring any other field — so
+ * a cursor issued before the fingerprint was dropped, or before upstream
+ * skills were listed, still resumes rather than erroring a listing mid-flight.
  *
- * The id must be a UUID, not merely a string: it lands in `"skills"."id" > $1`
+ * An id must be a UUID, not merely a string: it lands in an `id > $1` compare
  * against a `uuid` column, so any other spelling makes Postgres raise `invalid
  * input syntax for type uuid` from inside the listing query. A cursor is
  * client-held and therefore client-editable, so that is a reachable input —
@@ -545,6 +738,7 @@ function decodeCursor(
 ):
   | { verdict: "absent" }
   | { verdict: "resume"; afterId: string }
+  | { verdict: "resume-mcp"; afterId: string | undefined }
   | { verdict: "invalid" } {
   if (raw === undefined) return { verdict: "absent" };
   if (typeof raw !== "string") return { verdict: "invalid" };
@@ -552,8 +746,19 @@ function decodeCursor(
     const parsed: unknown = JSON.parse(
       Buffer.from(raw, "base64url").toString("utf8"),
     );
-    if (
+    if (isRecord(parsed) && parsed.phase === "mcp") {
+      if (parsed.afterId === undefined) {
+        return { verdict: "resume-mcp", afterId: undefined };
+      }
+      if (
+        typeof parsed.afterId === "string" &&
+        UUID_PATTERN.test(parsed.afterId)
+      ) {
+        return { verdict: "resume-mcp", afterId: parsed.afterId };
+      }
+    } else if (
       isRecord(parsed) &&
+      parsed.phase === undefined &&
       typeof parsed.afterId === "string" &&
       UUID_PATTERN.test(parsed.afterId)
     ) {

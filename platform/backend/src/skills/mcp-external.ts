@@ -12,7 +12,15 @@ import {
   MAX_FILES_PER_SKILL,
   MAX_SKILL_FILE_BYTES,
 } from "@/skills/github-import";
-import { deriveSkillFileKind, parseSkillManifest } from "@/skills/parser";
+import {
+  deriveSkillFileKind,
+  parseSkillManifest,
+  SKILL_MANIFEST_FILENAME,
+} from "@/skills/parser";
+import {
+  hasPublishableFilePathSet,
+  isPublishableSkillFilePath,
+} from "@/skills/validation";
 import {
   ApiError,
   type McpSkillMetadataInput,
@@ -179,6 +187,105 @@ export async function readExternalMcpSkill(params: {
   });
 }
 
+/**
+ * Where each of an upstream skill's resources lands inside the skill, as the
+ * gateway republishes it.
+ */
+export interface McpSkillLayout {
+  manifest: { upstreamUri: string; digest: string };
+  files: Array<{ path: string; upstreamUri: string; digest: string }>;
+}
+
+/**
+ * Lay an upstream skill's advertised resources out as a skill directory, or
+ * return null when the set cannot be republished faithfully.
+ *
+ * A host verifies a skill against the complete `resources` list it was given,
+ * so a set that cannot be mapped one-to-one onto gateway URIs is withheld
+ * whole rather than published partly: exactly one `SKILL.md` at the root,
+ * every resource under the skill's root, no two resources on the same path,
+ * and every path one a `skill://` URI can name and that can coexist with the
+ * others as one directory tree — the bar Archestra's own skills meet.
+ */
+export function layOutMcpSkillResources(params: {
+  uri: string;
+  resources: McpSkillResource[] | null;
+}): McpSkillLayout | null {
+  const { resources } = params;
+  if (!params.uri.endsWith(`/${SKILL_MANIFEST_FILENAME}`)) return null;
+  if (
+    !resources ||
+    resources.length === 0 ||
+    resources.length > MAX_FILES_PER_SKILL + 1
+  ) {
+    return null;
+  }
+
+  const root = skillRoot(params.uri);
+  let manifest: McpSkillLayout["manifest"] | null = null;
+  const files: McpSkillLayout["files"] = [];
+  const paths = new Set<string>();
+  for (const resource of resources) {
+    const path = relativeSkillPathOrNull(root, resource.uri);
+    if (path === null || paths.has(path)) return null;
+    paths.add(path);
+    // Published lowercase: the listing accepts either case, and a host
+    // comparing against its own lowercase hex must not see a mismatch.
+    const digest = resource.digest.toLowerCase();
+    if (path === SKILL_MANIFEST_FILENAME) {
+      manifest = { upstreamUri: resource.uri, digest };
+    } else if (isPublishableSkillFilePath(path)) {
+      files.push({ path, upstreamUri: resource.uri, digest });
+    } else {
+      return null;
+    }
+  }
+  if (!manifest || !hasPublishableFilePathSet([...paths])) return null;
+  return { manifest, files };
+}
+
+/**
+ * Read one resource of an upstream skill through the installation that
+ * serves it, verified against the digest the caller advertised for it.
+ *
+ * The digest is the one the gateway listed, not one the upstream re-declares
+ * now: bytes that changed since the listing fail rather than being served
+ * under a digest that no longer covers them.
+ */
+export async function readVerifiedMcpSkillResource(params: {
+  mcpServerId: string;
+  resource: McpSkillResource;
+  /**
+   * Set when the resource is the skill's `SKILL.md`: the name it is published
+   * under, which the manifest must itself declare. The digest only proves the
+   * bytes are the ones listed; a manifest naming another skill than its URI
+   * does would still be refused by a conforming host.
+   */
+  manifestName?: string;
+  owner?: ToolOwner;
+  tokenAuth?: TokenAuthContext;
+}): Promise<{ content: string; encoding: "utf8" | "base64" }> {
+  const file = await mcpClient.withSkillsSession({
+    caller: callerOf(params.tokenAuth),
+    mcpServerId: params.mcpServerId,
+    owner: params.owner,
+    tokenAuth: params.tokenAuth,
+    run: (client) => readVerifiedResource(client, params.resource),
+  });
+  if (params.manifestName !== undefined) {
+    if (
+      file.encoding !== "utf8" ||
+      parseSkillManifest(file.content).name !== params.manifestName
+    ) {
+      throw new ApiError(
+        502,
+        `The MCP server's SKILL.md does not declare the skill "${params.manifestName}" it is listed as`,
+      );
+    }
+  }
+  return { content: file.content, encoding: file.encoding };
+}
+
 // ===== Internal helpers =====
 
 async function listSkills(
@@ -232,7 +339,8 @@ async function readVerifiedResource(
     throw new ApiError(422, `Resource ${resource.uri} exceeds the file limit`);
   }
   const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
-  if (digest !== resource.digest) {
+  // Hex is case-insensitive, and the listing schema accepts either case.
+  if (digest !== resource.digest.toLowerCase()) {
     throw new ApiError(
       502,
       `Resource ${resource.uri} failed digest verification`,
@@ -254,9 +362,24 @@ function relativeSkillPath(root: string, uri: string): string {
   if (!uri.startsWith(`${root}/`)) {
     throw new ApiError(422, `Resource ${uri} is outside the skill namespace`);
   }
-  const path = decodeURIComponent(uri.slice(root.length + 1));
-  if (!path || path.split("/").some((part) => part === ".." || part === ".")) {
+  const path = relativeSkillPathOrNull(root, uri);
+  if (path === null) {
     throw new ApiError(422, `Resource ${uri} has an unsafe path`);
+  }
+  return path;
+}
+
+/** A resource's path inside the skill rooted at `root`, or null if unsafe. */
+function relativeSkillPathOrNull(root: string, uri: string): string | null {
+  if (!uri.startsWith(`${root}/`)) return null;
+  let path: string;
+  try {
+    path = decodeURIComponent(uri.slice(root.length + 1));
+  } catch {
+    return null;
+  }
+  if (!path || path.split("/").some((part) => part === ".." || part === ".")) {
+    return null;
   }
   return path;
 }

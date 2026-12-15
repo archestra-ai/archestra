@@ -3505,6 +3505,13 @@ describe("ConnectPage with the archestra program", () => {
       // The person picked the command before the CLI: it stays.
       expect(command()).toBe(programCommand);
       expect(connectButton()).toBeNull();
+
+      // A pick in the setup card while the CLI's command shows is the one
+      // that stays.
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      await userEvent.click(screen.getByRole("button", { name: useTheButton }));
+      await userEvent.click(screen.getByRole("button", { name: useTheApp }));
+      expect(connectButton()).toBeVisible();
     });
   });
 

@@ -737,17 +737,16 @@ function ConnectArea({
   // The person installs the CLI with a command in the download card. The
   // setup card follows that choice: its command is the CLI's next step. Its
   // own switch leaves the download card as it is. Back to the app, the setup
-  // card is again as the person had it.
+  // card is again as the person last picked it.
   const [programCli, setProgramCli] = useState(false);
-  const terminalBeforeCli = useRef(false);
+  const pickedTerminal = useRef(false);
+  const pickProgramTerminal = (terminal: boolean) => {
+    pickedTerminal.current = terminal;
+    setProgramTerminal(terminal);
+  };
   const pickProgramCli = (cli: boolean) => {
     setProgramCli(cli);
-    if (cli) {
-      terminalBeforeCli.current = programTerminal;
-      setProgramTerminal(true);
-    } else {
-      setProgramTerminal(terminalBeforeCli.current);
-    }
+    setProgramTerminal(cli || pickedTerminal.current);
   };
   useEffect(() => {
     if (program) setWindows(programOs === "windows");
@@ -940,7 +939,7 @@ function ConnectArea({
           // box of the longer one's width: the shorter one ends at the card's
           // edge too, where the heading line ends.
           <TextButton
-            onClick={() => setProgramTerminal(!programTerminal)}
+            onClick={() => pickProgramTerminal(!programTerminal)}
             className="text-xs text-muted-foreground"
           >
             <OneOf

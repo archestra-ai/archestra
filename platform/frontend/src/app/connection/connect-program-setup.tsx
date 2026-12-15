@@ -302,9 +302,9 @@ export function ProgramDownloadTile({
  * The CLI's install, for a person who prefers a terminal to the download:
  * one command for macOS and Linux, one for PowerShell on Windows. It installs
  * the program and adds this deployment to it, so the setup card's command
- * finds the deployment in a new terminal.
+ * finds the deployment in a new terminal. `windows`: the system picked for
+ * the download, the command's first one.
  */
-/** `windows`: the system picked for the download, the command's first one. */
 function CliInstall({
   addsContext,
   windows: windowsTarget,

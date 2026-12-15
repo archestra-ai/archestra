@@ -834,6 +834,7 @@ for (const held of ["replace", "keep"] as const)
     ).toEqual({
       state: "applied",
       pullRequest: { number: pull.number, url: expect.any(String) },
+      change: { kind: "move", from: "Explore", to: "Default" },
     });
     expect(runOf(pulls, pull)).toMatchObject(ACCEPTED);
     expect(pulls.merges).toEqual([{ number: pull.number, sha: pull.head }]);
@@ -935,6 +936,7 @@ test("under Git sync, a rename's preview shows the files its pull request writes
   ).toEqual({
     state: "applied",
     pullRequest: { number: pull.number, url: expect.any(String) },
+    change: { kind: "rename", from: "payments_api", to: "payments_ops" },
   });
 });
 

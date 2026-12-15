@@ -31,6 +31,7 @@ import {
   useTestConnectionTarget,
 } from "../../_parts/catalog-setup-wizard";
 import { EditCatalogContent } from "../../_parts/edit-catalog-dialog";
+import { GuardrailsChangeProgress } from "../../_parts/guardrails-change-progress";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -169,6 +170,7 @@ function SetupWizard({
 
   return (
     <div className="space-y-6">
+      <GuardrailsChangeProgress catalogId={item.id} server={item.name} />
       {step === "configuration" && (
         <div className="flex flex-col gap-4">
           {/* SPDX-SnippetBegin */}

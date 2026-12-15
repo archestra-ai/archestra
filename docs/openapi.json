@@ -507358,6 +507358,30 @@
                     },
                     "syncError": {
                       "type": "string"
+                    },
+                    "change": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "move",
+                            "rename"
+                          ]
+                        },
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "from",
+                        "to"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [

@@ -130498,6 +130498,11 @@ export type GetOpenappaServerRulesMoveProgressResponses = {
         };
         held?: string;
         syncError?: string;
+        change?: {
+            kind: 'move' | 'rename';
+            from: string;
+            to: string;
+        };
     } | null;
 };
 

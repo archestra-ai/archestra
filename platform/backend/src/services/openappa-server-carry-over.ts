@@ -627,6 +627,7 @@ export async function followServerGuardrailsMove(
       : undefined;
   const next: ServerRulesMoveProgress = {
     pullRequest: known.pullRequest,
+    ...(known.change ? { change: known.change } : {}),
     state: landed.state === "open" ? "opened" : landed.state,
     ...(held ? { held } : {}),
     ...(landed.state === "merged" && landed.syncError
@@ -2104,7 +2105,15 @@ async function carryThroughRepository(
     await recordMoveProgress({
       organizationId,
       catalogId: params.catalogId,
-      progress: { state, pullRequest, ...(syncError ? { syncError } : {}) },
+      progress: {
+        state,
+        pullRequest,
+        ...(syncError ? { syncError } : {}),
+        change:
+          kind === "move"
+            ? { kind, from: here, to: there }
+            : { kind, from: from.name, to: to.name },
+      },
     });
   };
   await progressed("opened");

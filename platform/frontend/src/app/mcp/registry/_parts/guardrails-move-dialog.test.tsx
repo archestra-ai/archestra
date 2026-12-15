@@ -366,6 +366,29 @@ describe("GuardrailsMoveDialog", () => {
     expect(onDone).toHaveBeenCalled();
   });
 
+  it("is not closed by Escape once the move is under way: only its own buttons end it", async () => {
+    found({
+      from: "Explore",
+      to: "Launch",
+      delivery: "pull_request",
+      outcome: "moves",
+      documents: [ARRIVES, LEAVES],
+    });
+    const { again, onDone, onCancel } = show();
+    progress({ state: "opened", pullRequest: PULL });
+    again({
+      state: "moved",
+      carried: { state: "pending", pullRequest: PULL },
+    });
+
+    await userEvent.keyboard("{Escape}");
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    await userEvent.click(footerClose());
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
   it("does not take an earlier move's pull request for this one's", () => {
     found({
       from: "Explore",

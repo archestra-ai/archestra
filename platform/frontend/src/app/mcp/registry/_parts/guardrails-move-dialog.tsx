@@ -191,6 +191,10 @@ export function GuardrailsMoveDialog({
           : undefined
       }
       size="medium"
+      // Once confirmed, only Close, Done or the close button end it: a click
+      // beside it or Escape would lose the progress by accident.
+      preventCloseOnInteractOutside={started}
+      preventCloseOnEscape={started}
       // Room for the close button: the title names two things and wraps.
       headerClassName="pr-10"
       onSubmit={(event) => {

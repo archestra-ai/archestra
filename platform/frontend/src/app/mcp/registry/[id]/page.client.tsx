@@ -111,6 +111,7 @@ import {
   DesktopMcpWaitingStatus,
 } from "../_parts/desktop-mcp-install-status";
 import { buildDetailTabHref } from "../_parts/detail-tab-href";
+import { GuardrailsChangeProgress } from "../_parts/guardrails-change-progress";
 import { InlineMcpReauthentication } from "../_parts/inline-mcp-reauthentication";
 import { getLocalInstallationCopy } from "../_parts/local-installation-copy";
 import { ManageUsersContent } from "../_parts/manage-users-dialog";
@@ -792,6 +793,7 @@ function CatalogItemDetails({
       }
     >
       <div className="space-y-4">
+        <GuardrailsChangeProgress catalogId={item.id} server={item.name} />
         {tabParam === "inspector" && !canUseRegistryEntry && (
           <InlineNotice variant="info">
             <Info />

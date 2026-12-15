@@ -38,6 +38,9 @@ vi.mock("../../_parts/catalog-setup-wizard", () => ({
 vi.mock("../../_parts/edit-catalog-dialog", () => ({
   EditCatalogContent: () => <div>Configuration form</div>,
 }));
+vi.mock("../../_parts/guardrails-change-progress", () => ({
+  GuardrailsChangeProgress: () => null,
+}));
 vi.mock("../../_parts/idle-hibernation-section", () => ({
   IdleHibernationSection: () => null,
 }));

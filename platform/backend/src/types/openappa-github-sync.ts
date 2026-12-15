@@ -617,6 +617,18 @@ export const ServerRulesMoveProgressSchema = z.object({
   held: z.string().optional(),
   /** What keeps Git sync from applying the merge. */
   syncError: z.string().optional(),
+  /**
+   * What the pull request carries the rules for, for a page that shows its
+   * progress again: a move between environments, by their names, or a
+   * rename, by the server's old name and new one.
+   */
+  change: z
+    .object({
+      kind: z.enum(["move", "rename"]),
+      from: z.string(),
+      to: z.string(),
+    })
+    .optional(),
 });
 export type ServerRulesMoveProgress = z.infer<
   typeof ServerRulesMoveProgressSchema

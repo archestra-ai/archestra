@@ -5,7 +5,11 @@ import {
   ROUTE_MANIFEST_FILE,
   type RouteManifest,
 } from "@archestra/shared/route-table";
-import { startingDevServerOnDemand } from "./dev-server-start";
+import {
+  type DevServerFetch,
+  fetchingDevServer,
+  startingDevServerOnDemand,
+} from "./dev-server-start";
 
 /**
  * The frontend the backend serves: its page URLs, its `index.html`, and the
@@ -20,6 +24,8 @@ export interface FrontendSource {
   staticRoot?: string;
   /** The frontend dev server that has the app's files, in development. */
   devServerUrl?: string;
+  /** Fetches a path of that dev server, starting it first where it is started on demand. */
+  fetchFromDevServer?: DevServerFetch;
   /** URL of the built font file for a font family, when the build has one. */
   fontUrl(family: string): string | undefined;
   /**
@@ -75,21 +81,17 @@ export function devServerFrontend(params: {
         devServerUrl: params.devServerUrl,
         startCommand: params.startCommand,
       })
-    : (path: string, init?: RequestInit) =>
-        fetch(new URL(path, params.devServerUrl), init);
+    : fetchingDevServer(params.devServerUrl);
   return {
     pages: pagePatterns(
       globSync("src/app/**/page.tsx", { cwd: params.sourceDir }),
     ),
     devServerUrl: params.devServerUrl,
+    fetchFromDevServer,
     readTemplate: async () => {
-      // The time limit is for a running dev server's answer; a start on
-      // demand has its own.
-      const response = await fetchFromDevServer("/index.html", {
-        signal: params.startCommand
-          ? undefined
-          : AbortSignal.timeout(DEV_TEMPLATE_TIMEOUT_MS),
-      });
+      const response = await fetchFromDevServer("/index.html", () => ({
+        signal: AbortSignal.timeout(DEV_TEMPLATE_TIMEOUT_MS),
+      }));
       if (!response.ok) {
         throw new Error(
           `The frontend dev server at ${params.devServerUrl} answered ${response.status} for index.html`,

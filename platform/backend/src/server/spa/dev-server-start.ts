@@ -16,23 +16,25 @@ export function startingDevServerOnDemand(params: {
   startCommand: string;
   /** How long the dev server may take to answer after the command returns. */
   readyTimeoutMs?: number;
-}): (path: string, init?: RequestInit) => Promise<Response> {
+}): DevServerFetch {
   const { devServerUrl, startCommand } = params;
   const readyTimeoutMs = params.readyTimeoutMs ?? READY_TIMEOUT_MS;
   let starting: Promise<void> | undefined;
 
   const start = async () => {
-    await promisify(execFile)("sh", ["-c", startCommand]).catch(
-      (error: Error & { stderr?: string }) => {
-        throw new Error(
-          `The frontend dev server's start command failed (${startCommand}): ${error.stderr?.trim() || error.message}`,
-        );
-      },
-    );
+    await promisify(execFile)("sh", ["-c", startCommand], {
+      timeout: START_COMMAND_TIMEOUT_MS,
+    }).catch((error: Error & { stderr?: string }) => {
+      throw new Error(
+        `The frontend dev server's start command failed (${startCommand}): ${error.stderr?.trim() || error.message}`,
+      );
+    });
     const deadline = Date.now() + readyTimeoutMs;
     for (;;) {
       try {
-        const response = await fetch(new URL("/index.html", devServerUrl));
+        const response = await fetch(new URL("/index.html", devServerUrl), {
+          signal: AbortSignal.timeout(READY_PROBE_TIMEOUT_MS),
+        });
         await response.body?.cancel();
         return;
       } catch (error) {
@@ -50,7 +52,7 @@ export function startingDevServerOnDemand(params: {
   return async (path, init) => {
     const target = new URL(path, devServerUrl);
     try {
-      return await fetch(target, init);
+      return await fetch(target, init?.());
     } catch (error) {
       if (!isConnectionRefused(error)) throw error;
     }
@@ -58,14 +60,32 @@ export function startingDevServerOnDemand(params: {
       starting = undefined;
     });
     await starting;
-    return fetch(target, init);
+    return fetch(target, init?.());
   };
+}
+
+/**
+ * Fetches a path of the dev server. `init` is called for each attempt, so a
+ * time limit in it is one attempt's, not also the start's.
+ */
+export type DevServerFetch = (
+  path: string,
+  init?: () => RequestInit,
+) => Promise<Response>;
+
+/** A dev server that runs beside the backend: asked as it is. */
+export function fetchingDevServer(devServerUrl: string): DevServerFetch {
+  return (path, init) => fetch(new URL(path, devServerUrl), init?.());
 }
 
 // === Internal helpers
 
 const READY_TIMEOUT_MS = 90_000;
+/** The command starts the dev server and returns; it does not run it. */
+const START_COMMAND_TIMEOUT_MS = 120_000;
 const READY_POLL_MS = 250;
+/** A dev server that accepts the connection and then says nothing. */
+const READY_PROBE_TIMEOUT_MS = 5_000;
 
 /** `fetch` reports a refused connection as a TypeError with this cause. */
 function isConnectionRefused(error: unknown): boolean {

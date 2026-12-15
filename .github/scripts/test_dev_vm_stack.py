@@ -23,6 +23,9 @@ http_request_duration_seconds_count{method="GET",route="/.well-known/oauth-autho
 """
 
 
+METRICS_BODY = METRICS.encode()
+
+
 def run(script, *args):
     return subprocess.run(
         ["bash", str(script), *args], capture_output=True, text=True, check=False
@@ -57,13 +60,11 @@ class StackDatabase(unittest.TestCase):
 
 class IdleWatch(unittest.TestCase):
     def setUp(self):
-        body = METRICS.encode()
-
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 self.send_response(200 if self.path == "/metrics" else 404)
                 self.end_headers()
-                self.wfile.write(body)
+                self.wfile.write(METRICS_BODY)
 
             def log_message(self, *args):
                 pass
@@ -76,6 +77,12 @@ class IdleWatch(unittest.TestCase):
     def test_requests_count_use_and_not_a_clients_discovery_probes(self):
         result = watch("requests", str(self.server.server_port))
         self.assertEqual(result.stdout, "12")
+
+    def test_a_backend_nobody_has_used_counts_zero(self):
+        global METRICS_BODY
+        METRICS_BODY = b"# no request yet\n"
+        self.addCleanup(globals().__setitem__, "METRICS_BODY", METRICS.encode())
+        self.assertEqual(watch("requests", str(self.server.server_port)).stdout, "0")
 
     def test_a_backend_that_does_not_answer_has_no_count(self):
         port = self.server.server_port

@@ -217,19 +217,26 @@ log() {
 # Without the stack lock's descriptor (stack_lock): the tmux server this
 # starts would otherwise hold the lock for as long as it lives.
 tmx() {
-  tmux -L "$TMUX_SOCKET" "$@" 7>&-
+  env -u ARCHESTRA_DEV_LITE_LOCK_HELD tmux -L "$TMUX_SOCKET" "$@" 7>&-
 }
 
-# One at a time per stack for what stops and starts its servers: `pause` and
-# `resume` (a memory-heavy command), `idle-stop` and `frontend stop` (the dev
-# VM's idle watcher), `frontend start` (the backend, at a page request). Held
-# until the script exits. Without flock (macOS) there is one stack and no
-# watcher.
+# One at a time per stack for what stops and starts its servers: `up`,
+# `down`, `restart` and `reload` (the developer), `pause` and `resume` (a
+# memory-heavy command), `idle-stop` and `frontend stop` (the dev VM's idle
+# watcher), `frontend start` (the backend, at a page request). Held until the
+# script exits. Without flock (macOS) there is one stack and no watcher.
+#
+# A command this script runs can run the script again: `up` installs through
+# the heavy lane, which pauses the stack when memory is short. That child is
+# part of the command that holds the lock and does not wait for it; the
+# servers, which tmux starts, are not (tmx).
 stack_lock() {
+  [ "${ARCHESTRA_DEV_LITE_LOCK_HELD:-}" != "$STATE_DIR" ] || return 0
   command -v flock >/dev/null 2>&1 || return 0
   mkdir -p "$STATE_DIR"
   exec 7>> "$STATE_DIR/stack.lock"
   flock 7
+  export ARCHESTRA_DEV_LITE_LOCK_HELD="$STATE_DIR"
 }
 
 # The dev VM (dev-vm/start.sh marks it): one machine for every worktree's
@@ -457,7 +464,7 @@ start_postgres() {
     pg_ctl -D "$PGDATA" -w -t 90 -l "$LOG_DIR/db.log" -o "-p $DB_PORT -k $STATE_DIR \
       -c listen_addresses=127.0.0.1 -c shared_buffers=${ARCHESTRA_DEV_LITE_PG_SHARED_BUFFERS:-64MB} \
       -c max_connections=${ARCHESTRA_DEV_LITE_PG_MAX_CONNECTIONS:-60} -c fsync=off -c synchronous_commit=off \
-      -c full_page_writes=off -c log_min_messages=warning -c log_checkpoints=off" start >> "$LOG_DIR/db-ctl.log" 2>&1
+      -c full_page_writes=off -c log_min_messages=warning -c log_checkpoints=off" start >> "$LOG_DIR/db-ctl.log" 2>&1 7>&-
   fi
   psql -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" -d postgres -tAc \
     "select 1 from pg_database where datname='$DB_NAME'" | grep -qx 1 \
@@ -558,15 +565,19 @@ free_ports() {
   done
 }
 
-# Whether a process runs from this checkout or this stack's state dir.
+# Whether a process runs from this checkout or this stack's state dir. A
+# process's folder is reported with its links resolved, so both are compared
+# that way too.
 own_process() {
-  local cwd
+  local cwd platform state
+  platform="$(cd "$PLATFORM_DIR" && pwd -P)"
+  state="$(cd "$STATE_DIR" 2>/dev/null && pwd -P || echo "$STATE_DIR")"
   cwd="$(readlink "/proc/$1/cwd" 2>/dev/null || lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p')"
   case "$cwd/" in
-    "$PLATFORM_DIR"/* | "$STATE_DIR"/*) return 0 ;;
+    "$platform"/* | "$state"/* | "$PLATFORM_DIR"/* | "$STATE_DIR"/*) return 0 ;;
   esac
   case "$(ps -o args= -p "$1" 2>/dev/null)" in
-    *"$PLATFORM_DIR"/* | *"$STATE_DIR"/*) return 0 ;;
+    *"$platform"/* | *"$state"/* | *"$PLATFORM_DIR"/* | *"$STATE_DIR"/*) return 0 ;;
   esac
   return 1
 }
@@ -613,6 +624,8 @@ start_backend() {
     log "backend already running"
     return 0
   fi
+  # However it is started, the stack is no longer stopped as unused.
+  rm -f "$IDLE_FILE"
   free_ports "$FRONTEND_PORT" "$BACKEND_PORT" "$METRICS_PORT"
   # It serves the frontend too: the build in build and e2e mode, the Vite dev
   # server's pages in dev and lazy mode. In lazy mode it also starts that
@@ -901,6 +914,9 @@ RESUMING=0
 
 require_sessions_alive() {
   local name servers="$WAIT_SERVERS"
+  if [ -f "$IDLE_FILE" ] && ! session_alive backend; then
+    die "the backend and frontend were stopped because nobody used the stack: run 'scripts/dev-lite.sh up'"
+  fi
   # Paused on purpose: the command that paused them resumes them.
   [ -f "$PAUSED_FILE" ] && [ "$RESUMING" = 0 ] && servers=""
   if [ -n "$servers" ] && [ ! -f "$SERVERS_FILE" ] && ! session_alive backend && ! frontend_alive; then
@@ -1340,6 +1356,16 @@ cmd_down() {
 
 cmd_reset() {
   cmd_down
+  if external_database; then
+    # The server is not this stack's to remove: its database is emptied.
+    local url name
+    url="$(database_url)"
+    url="${url%%\?*}"
+    name="${url##*/}"
+    psql "${url%/*}/postgres" -v ON_ERROR_STOP=1 -qc "drop database if exists \"$name\" with (force)" -c "create database \"$name\"" \
+      || die "the database $name was not reset"
+    echo "database emptied: $name"
+  fi
   rm -rf "$STATE_DIR"
   echo "state removed: $STATE_DIR"
 }
@@ -1495,10 +1521,10 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then
 fi
 
 case "${1:-}" in
-  up) shift; cmd_start 1 "$@" ;;
-  restart) shift; cmd_restart "$@" ;;
-  reload) shift; cmd_reload "$@" ;;
-  start) shift; cmd_start 0 "$@" ;;
+  up) shift; stack_lock; cmd_start 1 "$@" ;;
+  restart) shift; stack_lock; cmd_restart "$@" ;;
+  reload) shift; stack_lock; cmd_reload "$@" ;;
+  start) shift; stack_lock; cmd_start 0 "$@" ;;
   prepare) cmd_prepare ;;
   pause) cmd_pause ;;
   resume) cmd_resume ;;
@@ -1508,8 +1534,8 @@ case "${1:-}" in
   status) cmd_status ;;
   logs) shift; cmd_logs "$@" ;;
   e2e) shift; cmd_e2e "$@" ;;
-  down) cmd_down ;;
-  reset) cmd_reset ;;
+  down) stack_lock; cmd_down ;;
+  reset) stack_lock; cmd_reset ;;
   -h|--help|help) usage 0 ;;
   *) usage 1 ;;
 esac

@@ -21,11 +21,16 @@ stack="$(awk -v dir="$repo" '$2 == dir { print $1 }' "$state/stacks" 2>/dev/null
 
 lite_state="$state/lite/$stack"
 if [ -d "$lite_state" ]; then
-  ARCHESTRA_DEV_LITE_STATE_DIR="$lite_state" bash "$repo/platform/scripts/dev-lite.sh" down >/dev/null 2>&1 || true
+  # Servers that still run would keep the ports and the database of a number
+  # the next worktree gets: the number stays taken until they are stopped.
+  if ! ARCHESTRA_DEV_LITE_STATE_DIR="$lite_state" bash "$repo/platform/scripts/dev-lite.sh" down; then
+    echo "cleanup.sh: the lite stack did not stop (scripts/dev-lite.sh down). Stack $stack is kept." >&2
+    exit 1
+  fi
   rm -rf "$lite_state"
 fi
 
-bridge=$((19009 + 1000 * stack))
+if [ "$stack" -lt 6 ]; then bridge=$((19009 + 1000 * stack)); else bridge=$((39009 + 1000 * (stack - 6))); fi
 pkill -f "socat TCP-LISTEN:$bridge,bind=" 2>/dev/null || true
 name="archestra-dev-$(basename "$repo" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
 kubectl --context kind-archestra delete namespace "$name" --ignore-not-found --wait=false

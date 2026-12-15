@@ -82,12 +82,15 @@ export async function registerSpa(
     );
   }
 
-  const { devServerUrl } = frontend;
+  const { devServerUrl, fetchFromDevServer } = frontend;
   fastify.setNotFoundHandler((request, reply) => {
     if (isUnknownPageRequest(request)) {
-      return devServerUrl
-        ? proxyToDevServer(devServerUrl, request, reply, () =>
-            sendNotFound(fastify, frontend, request, reply),
+      return devServerUrl && fetchFromDevServer
+        ? proxyToDevServer(
+            { url: devServerUrl, fetch: fetchFromDevServer },
+            request,
+            reply,
+            () => sendNotFound(fastify, frontend, request, reply),
           )
         : sendNotFound(fastify, frontend, request, reply);
     }

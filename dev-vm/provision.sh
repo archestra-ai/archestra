@@ -147,8 +147,7 @@ if [ ! -f /swapfile ]; then
   mkswap /swapfile >/dev/null
 fi
 if ! grep -q '^/swapfile ' /proc/swaps && ! swapon /swapfile; then
-  echo "provision.sh: the kernel refused /swapfile as swap (swapon). The VM runs without swap." >&2
-  exit 1
+  echo "provision.sh: the kernel refused /swapfile as swap (swapon). The VM runs without swap: out of memory it stops answering." >&2
 fi
 
 # For login shells, which is how dev-vm runs every command: cargo, and in a

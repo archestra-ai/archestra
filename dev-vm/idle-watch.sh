@@ -49,12 +49,12 @@ connections() {
 # configured for the stack and merely checks whether it is there asks for `/`
 # and the OAuth discovery documents every few seconds, which is not use.
 requests() {
-  curl -fsS --max-time 5 "http://127.0.0.1:$1/metrics" 2>/dev/null \
-    | awk '/^http_request_duration_seconds_count/ {
-        seen = 1
-        if ($0 ~ /route="\/"/ || $0 ~ /route="\/\.well-known\//) next
-        sum += $NF
-      } END { if (seen) printf "%d", sum }'
+  local metrics
+  metrics="$(curl -fsS --max-time 5 "http://127.0.0.1:$1/metrics" 2>/dev/null)" || return 0
+  awk '/^http_request_duration_seconds_count/ {
+      if ($0 ~ /route="\/"/ || $0 ~ /route="\/\.well-known\//) next
+      sum += $NF
+    } END { printf "%d", sum }' <<< "$metrics"
 }
 
 # Processes working in the worktree that are not the stack's own: a shell, an

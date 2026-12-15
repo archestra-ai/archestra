@@ -37,10 +37,11 @@ case "${1:-}" in
   *) echo "usage: start.sh [--env < .env]" >&2; exit 1 ;;
 esac
 
-MAX_STACKS=10
-# The VM is one machine for every worktree's stack and has no swap: out of
-# memory it stalls for all of them. A stack's servers, database and Tilt hold
-# about 3 GiB, so a new one needs that and room for a check run.
+# What the port scheme below has room for.
+MAX_STACKS=12
+# The VM is one machine for every worktree's stack: short of memory it slows
+# down for all of them. Setting a stack up installs and builds, and a Tilt
+# stack holds about 3 GiB, so a new one needs that and room for a check run.
 NEW_STACK_FREE_KIB=$((4 * 1024 * 1024))
 # The kind network's gateway, which provision.sh fixes.
 KIND_GATEWAY=172.30.0.1
@@ -77,11 +78,10 @@ if [ -z "$stack" ]; then
   kept="${kept:+$kept$'\n'}$stack $repo"
 fi
 printf '%s\n' "$kept" > "$state/stacks"
-flock -u 9
 
 # The swap file provision.sh made is off again after a VM restart.
 if [ -f /swapfile ] && ! grep -q '^/swapfile ' /proc/swaps; then
-  sudo swapon /swapfile || { echo "start.sh: the kernel refused /swapfile as swap (sudo swapon /swapfile)." >&2; exit 1; }
+  sudo swapon /swapfile || echo "start.sh: the kernel refused /swapfile as swap (sudo swapon /swapfile). The VM runs without swap: out of memory it stops answering." >&2
 fi
 
 # The stack's database in the VM's one PostgreSQL server, and the lite stack's
@@ -90,7 +90,8 @@ fi
 # folder was deleted without cleanup.sh.
 database="archestra_stack_$stack"
 lite_state="$state/lite/$stack"
-"$repo/dev-vm/postgres.sh" start
+# Without the allocation lock's descriptor: the server outlives this script.
+"$repo/dev-vm/postgres.sh" start 9>&-
 if [ -n "$new_stack" ]; then
   if [ -d "$lite_state" ]; then
     ARCHESTRA_DEV_LITE_STATE_DIR="$lite_state" bash scripts/dev-lite.sh down >/dev/null 2>&1 || true
@@ -99,10 +100,22 @@ if [ -n "$new_stack" ]; then
   "$repo/dev-vm/postgres.sh" dropdb "$database"
 fi
 "$repo/dev-vm/postgres.sh" createdb "$database"
+# Held until here: a second start.sh for this worktree, or a cleanup.sh, must
+# not see the stack's number before its database is the stack's own.
+flock -u 9
 
 # A port is the usual one, plus 10000, plus 1000 for each stack: 3000 is 13000
 # in stack 0 and 14000 in stack 1. The same number in the VM and on the Mac.
-port() { echo $(($1 + 10000 + 1000 * stack)); }
+# Stack N's ports are the default ones moved up by 10000 + 1000 N. The app
+# (3000) and the API (9000) are 6000 apart, so that holds for six stacks;
+# stacks 6 to 11 are moved up by a further 20000, clear of the first six.
+port() {
+  if [ "$stack" -lt 6 ]; then
+    echo $(($1 + 10000 + 1000 * stack))
+  else
+    echo $(($1 + 30000 + 1000 * (stack - 6)))
+  fi
+}
 name="archestra-dev-$(basename "$repo" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9\n' '-')"
 
 settings="$(cat <<SETTINGS

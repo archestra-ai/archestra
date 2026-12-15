@@ -228,7 +228,95 @@ describe("GET /api/llm-provider-api-keys/available", () => {
     expect(getBestModelSpy).not.toHaveBeenCalled();
   });
 
-  test("includeKeyId carries subscription metadata for another user's SuperGrok key", async ({
+  test("includeKeyId ignores a private key even when a private agent uses it", async ({
+    makeUser,
+    makeMember,
+    makeSecret,
+    makeAgent,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await makeUser();
+    await makeMember(owner.id, organizationId);
+    const secret = await makeSecret();
+    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+      userId: owner.id,
+    });
+    await LlmProviderApiKeyModel.update(key.id, {
+      extraHeaders: { "x-example": "private-setting" },
+    });
+    const resolveMetadata = vi.spyOn(
+      LlmProviderApiKeyModel,
+      "findByIdWithSubscriptionInfo",
+    );
+    const list = () =>
+      app.inject({
+        method: "GET",
+        url: `/api/llm-provider-api-keys/available?includeKeyId=${key.id}`,
+      });
+    expect((await list()).json()).toEqual([]);
+    await makeAgent({
+      agentType: "agent",
+      organizationId,
+      authorId: owner.id,
+      access: "personal",
+      llmApiKeyId: key.id,
+    });
+    const response = await list();
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual([]);
+    expect(resolveMetadata).not.toHaveBeenCalled();
+  });
+
+  test("includeKeyId ignores keys from another organization", async ({
+    makeOrganization,
+    makeMember,
+    makeSecret,
+    makeLlmProviderApiKey,
+    makeAgent,
+  }) => {
+    const other = await makeOrganization();
+    await makeMember(user.id, other.id);
+    const secret = await makeSecret();
+    const key = await makeLlmProviderApiKey(other.id, secret.id, {
+      userId: user.id,
+    });
+    await makeAgent({
+      agentType: "agent",
+      organizationId: other.id,
+      authorId: user.id,
+      llmApiKeyId: key.id,
+    });
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/llm-provider-api-keys/available?includeKeyId=${key.id}`,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual([]);
+  });
+
+  test("available keys omit header values and keep the stored settings", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const secret = await makeSecret();
+    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+      userId: user.id,
+    });
+    const extraHeaders = { "x-example": "custom-setting" };
+    await LlmProviderApiKeyModel.update(key.id, { extraHeaders });
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/llm-provider-api-keys/available?includeKeyId=${key.id}`,
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject([{ id: key.id, extraHeaders: null }]);
+    expect(
+      (await LlmProviderApiKeyModel.findById(key.id))?.extraHeaders,
+    ).toEqual(extraHeaders);
+  });
+
+  test("includeKeyId carries subscription metadata for a readable agent's SuperGrok key", async ({
+    makeAgent,
     makeSecret,
     makeUser,
     makeLlmProviderApiKey,
@@ -248,6 +336,13 @@ describe("GET /api/llm-provider-api-keys/available", () => {
       name: "SuperGrok",
     });
 
+    await makeAgent({
+      agentType: "agent",
+      organizationId,
+      authorId: owner.id,
+      llmApiKeyId: ownerKey.id,
+      access: { users: [user.id] },
+    });
     await LlmProviderApiKeyModel.setRequiresReauthentication({
       id: ownerKey.id,
       requiresReauthentication: true,
@@ -271,7 +366,8 @@ describe("GET /api/llm-provider-api-keys/available", () => {
     });
   });
 
-  test("includeKeyId reports no subscription kind for a plain xAI key", async ({
+  test("includeKeyId returns only display settings for a readable agent's key", async ({
+    makeAgent,
     makeSecret,
     makeUser,
     makeLlmProviderApiKey,
@@ -284,7 +380,23 @@ describe("GET /api/llm-provider-api-keys/available", () => {
       provider: "xai",
       userId: owner.id,
       name: "Owner xAI Key",
+      baseUrl: "https://example.test",
     });
+    await LlmProviderApiKeyModel.update(ownerKey.id, {
+      extraHeaders: { "x-example": "private-setting" },
+    });
+    await makeAgent({
+      agentType: "agent",
+      organizationId,
+      authorId: owner.id,
+      llmApiKeyId: ownerKey.id,
+      access: { users: [user.id] },
+    });
+    const filtered = await app.inject({
+      method: "GET",
+      url: `/api/llm-provider-api-keys/available?provider=openai&includeKeyId=${ownerKey.id}`,
+    });
+    expect(filtered.json()).toEqual([]);
 
     const response = await app.inject({
       method: "GET",
@@ -295,7 +407,16 @@ describe("GET /api/llm-provider-api-keys/available", () => {
     const includedKey = response
       .json()
       .find((key: { id: string }) => key.id === ownerKey.id);
-    expect(includedKey).toMatchObject({ isAgentKey: true });
+    expect(includedKey).toMatchObject({
+      isAgentKey: true,
+      provider: "xai",
+      name: "Owner xAI Key",
+      secretId: null,
+      extraHeaders: null,
+      baseUrl: null,
+      createdBy: null,
+    });
+    expect(response.body).not.toContain("private-setting");
     expect(includedKey.subscriptionKind ?? null).toBeNull();
   });
 });

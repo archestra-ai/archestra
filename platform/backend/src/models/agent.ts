@@ -3456,6 +3456,38 @@ class AgentModel {
     return row !== undefined;
   }
 
+  /** A pinned key can appear in chat only through an agent the caller can read. */
+  static async hasReadableAgentWithProviderKey(params: {
+    organizationId: string;
+    userId: string;
+    providerApiKeyId: string;
+    provider?: SupportedProvider;
+  }): Promise<boolean> {
+    const { userId, organizationId, providerApiKeyId, provider } = params;
+    const keys = schema.llmProviderApiKeysTable;
+    const [row] = await db
+      .select({ id: schema.agentsTable.id })
+      .from(schema.agentsTable)
+      .innerJoin(keys, eq(keys.id, schema.agentsTable.llmApiKeyId))
+      .where(
+        and(
+          eq(keys.organizationId, organizationId),
+          provider ? eq(keys.provider, provider) : undefined,
+          await AgentModel.buildListWhereClause({
+            userId,
+            filters: {
+              organizationId,
+              agentType: "agent",
+              providerApiKeyId,
+              view: "chat",
+            },
+          }),
+        ),
+      )
+      .limit(1);
+    return row !== undefined;
+  }
+
   static async findAccessibleIdsForUser(
     userId: string,
     isAgentAdmin = false,

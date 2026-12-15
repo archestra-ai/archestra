@@ -149,7 +149,7 @@ const llmProviderApiKeyRoutes: FastifyPluginAsyncZod = async (fastify) => {
         tags: ["LLM Provider API Keys"],
         querystring: z.object({
           provider: SupportedProvidersSchema.optional(),
-          /** Include a specific key by ID even if user doesn't have direct access (e.g. agent's configured key) */
+          /** Also show a key pinned to an agent the caller can read. */
           includeKeyId: z.string().uuid().optional(),
         }),
         response: constructResponseSchema(

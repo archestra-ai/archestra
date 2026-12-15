@@ -36,6 +36,7 @@ import { getProviderConfiguredBaseUrl } from "@/config";
 import db, { schema } from "@/database";
 import logger from "@/logging";
 import {
+  AgentModel,
   CreatedByModel,
   LlmOauthClientModel,
   LlmProviderApiKeyLabelModel,
@@ -894,36 +895,46 @@ export async function getAvailableLlmProviderApiKeys(params: {
     { includeSubscriptionInfo: true },
   );
 
-  // If includeKeyId is provided and not already in results, fetch it separately.
-  // Subscription metadata rides along so the chat/agent preflight can tell
-  // that the pinned key is somebody's personal subscription (and which one)
-  // even though the viewer can't list the key itself.
-  if (query.includeKeyId && !apiKeys.some((k) => k.id === query.includeKeyId)) {
-    // Check organization membership before resolving secret-derived
-    // subscription metadata for an agent-pinned key.
-    const storedAgentKey = await LlmProviderApiKeyModel.findById(
+  // Chat needs the pinned key's provider and subscription kind to prompt
+  // for a personal connection. Check the pin before resolving that metadata.
+  if (
+    query.includeKeyId &&
+    !apiKeys.some((key) => key.id === query.includeKeyId) &&
+    (await AgentModel.hasReadableAgentWithProviderKey({
+      organizationId,
+      userId,
+      providerApiKeyId: query.includeKeyId,
+      provider: query.provider,
+    }))
+  ) {
+    const key = await LlmProviderApiKeyModel.findByIdWithSubscriptionInfo(
       query.includeKeyId,
     );
-    const agentKey =
-      storedAgentKey?.organizationId === organizationId
-        ? await LlmProviderApiKeyModel.findByIdWithSubscriptionInfo(
-            storedAgentKey.id,
-          )
-        : null;
-    if (agentKey) {
+    if (key) {
+      // Keep the selector's response shape without copying connection settings.
       apiKeys.push({
-        ...agentKey,
-        // The viewer authenticates with their own subscription, never this owner's.
-        requiresReauthentication:
-          agentKey.userId !== null && agentKey.userId !== userId
-            ? undefined
-            : agentKey.requiresReauthentication,
-        createdBy: await CreatedByModel.resolveOne(
-          CreatedByModel.id(agentKey, agentKey.createdBy),
-        ),
-        teamName: null,
-        userName: null,
+        id: key.id,
+        name: key.name,
+        provider: key.provider,
+        subscriptionKind: key.subscriptionKind,
+        plan: key.plan,
+        isGithubAppKey: key.isGithubAppKey,
         isAgentKey: true,
+        organizationId,
+        scope: key.scope,
+        createdAt: key.createdAt,
+        updatedAt: key.updatedAt,
+        isPrimary: false,
+        isSystem: key.isSystem,
+        userId: null,
+        teamId: null,
+        createdBy: null,
+        createdByServiceAccountId: null,
+        secretId: null,
+        baseUrl: null,
+        inferenceBaseUrl: null,
+        azureIdentity: null,
+        extraHeaders: null,
       });
     }
   }
@@ -935,6 +946,7 @@ export async function getAvailableLlmProviderApiKeys(params: {
 
   const apiKeysWithBestModel = apiKeys.map((key) => ({
     ...key,
+    extraHeaders: null,
     bestModelId: bestModelsByApiKeyId.get(key.id)?.id ?? null,
   }));
   return apiKeysWithBestModel;

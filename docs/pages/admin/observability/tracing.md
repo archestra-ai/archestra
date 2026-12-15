@@ -74,7 +74,7 @@ To group LLM Proxy calls into one trace, send [`X-Archestra-Session-Id`](/docs/l
 
 An application that calls an agent over [A2A](/docs/agents/triggers-and-channels/webhook-a2a) often traces its own work already. By default the agent's spans go to the session's trace, so the application's trace stops at the HTTP call and you match the two by hand. An OAuth client can ask for the agent's spans to be put in the application's own trace.
 
-Turn it on per [OAuth client](/docs/mcp/authentication/applications): set `a2aTraceMode` to `caller` when you create or update the client through the API or the `update_oauth_client` tool. The client needs the `a2a` scope. The default is `session`.
+Turn it on per [OAuth client](/docs/mcp/authentication/applications): set `a2aTraceMode` to `caller` when you create or update the client through the API or the [`update_oauth_client`](/docs/reference/archestra-mcp-server#update_oauth_client) tool. The client needs the `a2a` scope. The default is `session`.
 
 Then send a W3C `traceparent` header, and `tracestate` if you use one, with each A2A request:
 

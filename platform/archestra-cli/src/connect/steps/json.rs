@@ -621,7 +621,7 @@ pub(super) fn holds(step: &Step, _entries: &[JournalEntry], cx: &StepCx<'_>) -> 
             })
         }
         Action::JsonSetProgramCommand(set) => {
-            let line = Value::String(super::program_command_line(cx, &set.args));
+            let line = set.value(super::program_command_line(cx, &set.args));
             read(cx, &set.file).is_some_and(|(_, document)| {
                 document
                     .get(&set.at)

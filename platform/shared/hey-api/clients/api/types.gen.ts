@@ -56574,6 +56574,12 @@ export type GetClientConnectionPlanResponses = {
                 };
                 at: Array<string>;
                 args: Array<string>;
+                within?: {
+                    value: {
+                        [key: string]: unknown;
+                    };
+                    key: string;
+                };
             } | {
                 id: string;
                 say?: string;
@@ -56828,6 +56834,12 @@ export type RefreshClientConnectionPlanResponses = {
                 };
                 at: Array<string>;
                 args: Array<string>;
+                within?: {
+                    value: {
+                        [key: string]: unknown;
+                    };
+                    key: string;
+                };
             } | {
                 id: string;
                 say?: string;

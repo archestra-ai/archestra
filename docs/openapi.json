@@ -212946,6 +212946,24 @@
                                       "type": "string",
                                       "minLength": 1
                                     }
+                                  },
+                                  "within": {
+                                    "type": "object",
+                                    "properties": {
+                                      "value": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "value",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -214252,6 +214270,24 @@
                                       "type": "string",
                                       "minLength": 1
                                     }
+                                  },
+                                  "within": {
+                                    "type": "object",
+                                    "properties": {
+                                      "value": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "value",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [

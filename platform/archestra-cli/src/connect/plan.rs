@@ -202,6 +202,32 @@ pub struct JsonSetProgramCommand {
     pub file: PathRef,
     pub at: Vec<String>,
     pub args: Vec<String>,
+    /// The value is this object with the command line at its key: one step
+    /// writes the whole entry, as two steps cannot change one place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<Within>,
+}
+
+/// An object around the command line of [`JsonSetProgramCommand`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Within {
+    pub value: serde_json::Map<String, serde_json::Value>,
+    pub key: String,
+}
+
+impl JsonSetProgramCommand {
+    /// The value the step writes, with the command line `line`.
+    pub fn value(&self, line: String) -> serde_json::Value {
+        match &self.within {
+            Some(within) => {
+                let mut object = within.value.clone();
+                object.insert(within.key.clone(), serde_json::Value::String(line));
+                serde_json::Value::Object(object)
+            }
+            None => serde_json::Value::String(line),
+        }
+    }
 }
 
 /// Removes a key, when it is there and `when` matches.
@@ -837,6 +863,13 @@ impl Step {
                     return Err(
                         "an argument of its command is empty or cannot be quoted for every shell"
                             .to_owned(),
+                    );
+                }
+                if set.within.as_ref().is_some_and(|within| {
+                    within.key.is_empty() || within.value.contains_key(&within.key)
+                }) {
+                    return Err(
+                        "the key of its command is empty or already in its value".to_owned()
                     );
                 }
                 Ok(())

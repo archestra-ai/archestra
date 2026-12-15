@@ -383,27 +383,31 @@ function toolsSteps(
       at: ["mcpServers", name],
       owned: true,
     })),
-    {
-      id: "claude-code.mcp",
-      part: "tools",
-      say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
-      type: "jsonSet",
-      file: CLAUDE_JSON,
-      at: ["mcpServers", mcp.serverName],
-      value: { type: "http", url: mcp.url },
-    },
-    ...(grantBaseUrl
-      ? [
-          {
-            id: "claude-code.mcp.headers-helper",
-            part: "tools",
-            type: "jsonSetProgramCommand",
-            file: CLAUDE_JSON,
-            at: ["mcpServers", mcp.serverName, "headersHelper"],
-            args: mcpHelperArgs(grantBaseUrl, mcp.url),
-          } satisfies ConnectStep,
-        ]
-      : []),
+    // With a grant, Claude Code gets the gateway token from the program at
+    // each connection: one step writes the entry with its helper.
+    grantBaseUrl
+      ? {
+          id: "claude-code.mcp",
+          part: "tools",
+          say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
+          type: "jsonSetProgramCommand",
+          file: CLAUDE_JSON,
+          at: ["mcpServers", mcp.serverName],
+          args: mcpHelperArgs(grantBaseUrl, mcp.url),
+          within: {
+            value: { type: "http", url: mcp.url },
+            key: "headersHelper",
+          },
+        }
+      : {
+          id: "claude-code.mcp",
+          part: "tools",
+          say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
+          type: "jsonSet",
+          file: CLAUDE_JSON,
+          at: ["mcpServers", mcp.serverName],
+          value: { type: "http", url: mcp.url },
+        },
   ];
   if (!claudeCodeAppaPermissionsAreLiteral(mcp)) {
     steps.push({

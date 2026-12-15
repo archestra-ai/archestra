@@ -94,7 +94,10 @@ function textReply(text: string, reason: FinishReason): DoStreamResult {
   };
 }
 
-function toolCallReply(toolName: string): DoStreamResult {
+function toolCallReply(
+  toolName: string,
+  input = JSON.stringify({ path: "/tmp/a.txt" }),
+): DoStreamResult {
   return {
     stream: simulateReadableStream<ModelStreamPart>({
       chunks: [
@@ -103,7 +106,7 @@ function toolCallReply(toolName: string): DoStreamResult {
           type: "tool-call",
           toolCallId: "call_1",
           toolName,
-          input: JSON.stringify({ path: "/tmp/a.txt" }),
+          input,
         },
         finish("tool-calls"),
       ],
@@ -519,6 +522,48 @@ describe("POST /api/chat turn outcome", () => {
 
     expect(chunks.filter((chunk) => chunk.type === "error")).toHaveLength(1);
     await expect.poll(runStatus).toBe("failed");
+  });
+
+  test("keeps a later upstream failure fatal when it repeats a tool-input error message", async () => {
+    const execute = vi.fn(async (_input: { path: string }) => "file contents");
+    mockGetChatMcpTools.mockResolvedValue({
+      read_file: tool({
+        description: "Read a file",
+        inputSchema: z.object({ path: z.string() }),
+        execute,
+      }),
+    });
+    let calls = 0;
+    useModel(
+      new MockLanguageModelV3({
+        doGenerate: async () => {
+          throw new Error("Synthetic repair unavailable");
+        },
+        doStream: async ({ prompt }) => {
+          if (calls++ === 0) {
+            return toolCallReply("read_file", '{"path">"/tmp/a.txt"}');
+          }
+          const result = prompt
+            .flatMap((message) =>
+              message.role === "tool" ? message.content : [],
+            )
+            .find((part) => part.type === "tool-result");
+          if (result?.output.type !== "error-text") {
+            throw new Error("Expected an invalid tool result");
+          }
+          throw new Error(result.output.value);
+        },
+      }),
+    );
+
+    const chunks = await sendTurn("Read /tmp/a.txt");
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(chunks.filter((chunk) => chunk.type === "error")).toHaveLength(1);
+    await expect.poll(runStatus).toBe("failed");
+    expect(
+      await ConversationChatErrorModel.findByConversation(conversationId),
+    ).toHaveLength(1);
   });
 
   test.each(["length", "other"] as const)(

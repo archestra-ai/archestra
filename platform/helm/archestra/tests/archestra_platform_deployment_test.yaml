@@ -7,7 +7,7 @@ tests:
     asserts:
       - equal:
           path: spec.template.spec.terminationGracePeriodSeconds
-          value: 120
+          value: 150
 
   - it: accepts a longer deployment shutdown budget
     documentIndex: 1

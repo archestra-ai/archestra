@@ -123,7 +123,9 @@ Update `archestra.imageTag` in your values file too: an old values file or `--re
 
 Set `archestra.shutdown.requestDrainSeconds` above the longest request you want to preserve after shutdown starts. For example, `200` gives a request with 180 seconds remaining room to finish. Keep `archestra.terminationGracePeriodSeconds: null` to derive matching web and worker pod limits. See [shutdown settings](/docs/admin/deployment/configuration#shutdown) for cleanup budgets and environment overrides.
 
-During shutdown, readiness returns 503 and new work is rejected. Admitted LLM and MCP calls can finish within the drain budget, including their persistence work; MCP replies and cancellations for active calls remain available. Notification streams close after active calls settle. At the deadline, remaining HTTP connections close and unfinished work may be interrupted.
+A terminating web pod keeps serving for `archestra.shutdown.preStopSeconds` (default `30`) before it gets the stop signal. Load balancers and proxies stop routing to the pod in that time, so clients are not sent to a server that refuses them. Raise it if clients see `Server is shutting down` during a rollout. An explicit `archestra.terminationGracePeriodSeconds` must cover this delay too.
+
+After the stop signal, readiness returns 503 and new work is rejected. Admitted LLM and MCP calls can finish within the drain budget, including their persistence work; MCP replies and cancellations for active calls remain available. Notification streams close after active calls settle. At the deadline, remaining HTTP connections close and unfinished work may be interrupted.
 
 Reconnect notification streams to a live replica. An interrupted tool call can already have performed its side effect: retry only when the tool supports idempotency or after reconciling its result. The drain setting does not extend provider, MCP upstream or client timeouts; raise those separately when needed.
 

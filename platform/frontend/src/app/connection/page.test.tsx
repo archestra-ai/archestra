@@ -3025,8 +3025,7 @@ describe("ConnectPage with the archestra program", () => {
         .filter((line) => !line.closest("[inert]"))
         .map((line) => line.textContent),
     ).toEqual([]);
-    // The switch to the CLI's command names a terminal; no step does.
-    expect(tile()).not.toHaveTextContent(/in a terminal/);
+    expect(tile()).not.toHaveTextContent(/terminal/i);
 
     // The downloaded program starts and takes the run.
     runIs("taken");
@@ -3478,6 +3477,35 @@ describe("ConnectPage with the archestra program", () => {
       expect(command()).toBe(programCommand);
       expect(screen.queryByText(/First time with this deployment/)).toBeNull();
     });
+
+    it("gives the command of the system picked for the download", async () => {
+      onSystem(windowsBrowser);
+      mockProgram({ manifest: programManifest() });
+      show();
+      await findConnectButton();
+
+      await userEvent.click(
+        within(tile()).getByRole("combobox", { name: "Download for" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Linux, x86-64" }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      expect(pres(cliTile())[0]?.textContent).toBe(shellInstall);
+    });
+
+    it("leaves the setup card as the person had it on the way back to the app", async () => {
+      onSystem(windowsBrowser);
+      mockProgram({ manifest: programManifest() });
+      show();
+      await showCommand();
+
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      await userEvent.click(screen.getByRole("button", { name: useTheApp }));
+      // The person picked the command before the CLI: it stays.
+      expect(command()).toBe(programCommand);
+      expect(connectButton()).toBeNull();
+    });
   });
 
   it("switches between the Connect button and the one short command on the heading's line", async () => {
@@ -3647,8 +3675,7 @@ describe("ConnectPage with the archestra program", () => {
       expect(within(tile()).getByText(openInSafari)).toBeVisible();
       // No terminal on the way: the app opens with a double-click.
       expect(pres(document)).toHaveLength(0);
-      // The switch to the CLI's command names a terminal; no step does.
-      expect(tile()).not.toHaveTextContent(/in a terminal/);
+      expect(tile()).not.toHaveTextContent(/terminal/i);
       expect(connectButton()).toBeVisible();
       expect(download()).toHaveAttribute(
         "href",

@@ -1436,4 +1436,15 @@ fn install_says_how_to_add_a_context_that_it_could_not_add() {
         "{line}"
     );
     assert!(!home.path().join(".archestra/contexts.json").exists());
+
+    // A contexts file that stops `context add` too: no command to retry.
+    let line = not_added_line(&gone.base_url, &ContextError::Newer);
+    assert!(!line.contains("context add"), "{line}");
+    assert!(
+        line.starts_with(&format!(
+            "archestra: cannot add the context of {}. ",
+            gone.base_url
+        )),
+        "{line}"
+    );
 }

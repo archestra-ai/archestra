@@ -736,11 +736,18 @@ function ConnectArea({
   const commandShown = !oneButton || programTerminal;
   // The person installs the CLI with a command in the download card. The
   // setup card follows that choice: its command is the CLI's next step. Its
-  // own switch leaves the download card as it is.
+  // own switch leaves the download card as it is. Back to the app, the setup
+  // card is again as the person had it.
   const [programCli, setProgramCli] = useState(false);
+  const terminalBeforeCli = useRef(false);
   const pickProgramCli = (cli: boolean) => {
     setProgramCli(cli);
-    setProgramTerminal(cli);
+    if (cli) {
+      terminalBeforeCli.current = programTerminal;
+      setProgramTerminal(true);
+    } else {
+      setProgramTerminal(terminalBeforeCli.current);
+    }
   };
   useEffect(() => {
     if (program) setWindows(programOs === "windows");

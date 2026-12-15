@@ -107,13 +107,17 @@ pub fn added_line(added: &Added) -> Option<String> {
     })
 }
 
-/// The warning for a context that the install could not add, with the
-/// command that adds it later.
+/// The warning for a context that the install could not add. When the
+/// Archestra did not answer, the command that adds it later; an error of the
+/// contexts file itself would stop that command too, and is the whole text.
 pub fn not_added_line(url: &str, error: &ContextError) -> String {
-    format!(
-        "archestra: cannot add the context of {url} ({error}). \
-         To add it, run in a new terminal: archestra context add {url}"
-    )
+    match error {
+        ContextError::Address(_) => format!(
+            "archestra: cannot add the context of {url} ({error}). \
+             To add it, run in a new terminal: archestra context add {url}"
+        ),
+        _ => format!("archestra: cannot add the context of {url}. {error}"),
+    }
 }
 
 /// What the terminal shows after the install. The command is for a new

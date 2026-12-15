@@ -195,7 +195,10 @@ export function ProgramDownloadTile({
         </TextButton>
       </div>
       {cli ? (
-        <CliInstall addsContext={installAddsContext} />
+        <CliInstall
+          addsContext={installAddsContext}
+          windows={programTargetOs(target) === "windows"}
+        />
       ) : (
         <>
           {/* The box of the next cards: the text at the left, the action at the right. */}
@@ -301,8 +304,15 @@ export function ProgramDownloadTile({
  * the program and adds this deployment to it, so the setup card's command
  * finds the deployment in a new terminal.
  */
-function CliInstall({ addsContext }: { addsContext: boolean }) {
-  const [windows, setWindows] = useState(() => detectPlatform() === "windows");
+/** `windows`: the system picked for the download, the command's first one. */
+function CliInstall({
+  addsContext,
+  windows: windowsTarget,
+}: {
+  addsContext: boolean;
+  windows: boolean;
+}) {
+  const [windows, setWindows] = useState(windowsTarget);
   const { copied, copy } = useCopy();
   const command = installCliCommand(
     window.location.origin,

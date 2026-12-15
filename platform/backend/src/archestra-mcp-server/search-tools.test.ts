@@ -35,6 +35,17 @@ const {
   findUnmatchedQueryTerms,
 } = __test;
 
+function personalToken(userId: string, organizationId: string) {
+  return {
+    userId,
+    organizationId,
+    tokenId: "test-token",
+    isUserToken: true,
+    isOrganizationToken: false,
+    teamId: null,
+  };
+}
+
 function rank(
   candidates: Parameters<typeof makeRankingCandidate>[0][],
   query: string,
@@ -244,6 +255,7 @@ describe("search_tools", () => {
       agent: { id: agent.id, name: agent.name },
       agentId: agent.id,
       organizationId: org.id,
+      tokenAuth: personalToken(user.id, org.id),
       userId: user.id,
     };
 
@@ -329,6 +341,7 @@ describe("search_tools", () => {
           agentId: agent.id,
           organizationId: org.id,
           userId: user.id,
+          tokenAuth: personalToken(user.id, org.id),
           ...(accepted && {
             files: {
               accepted: true,
@@ -735,6 +748,7 @@ describe("search_tools", () => {
       agent: { id: agent.id, name: agent.name },
       agentId: agent.id,
       organizationId: org.id,
+      tokenAuth: personalToken(user.id, org.id),
       userId: user.id,
     };
 
@@ -770,6 +784,146 @@ describe("search_tools", () => {
       truncated.structuredContent as SearchToolsStructuredContent;
     expect(truncatedContent.tools).toHaveLength(1);
     expect(truncatedContent.tools[0].toolName).toBe("installed__do_thing");
+  });
+
+  test("All tools ranks only connections the caller can use ahead of unavailable tools", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeMember,
+    makeOrganization,
+    makeTeam,
+    makeTeamMember,
+    makeTool,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const owner = await makeUser();
+    const caller = await makeUser();
+    await makeMember(owner.id, org.id, { role: "member" });
+    await makeMember(caller.id, org.id, { role: "member" });
+    const team = await makeTeam(org.id, owner.id);
+    await makeTeamMember(team.id, owner.id);
+    const agent = await makeAgent({
+      agentType: "mcp_gateway",
+      organizationId: org.id,
+      authorId: caller.id,
+      access: "personal",
+      accessAllTools: true,
+    });
+
+    // Equal matches sort by name. The caller's connection would come last.
+    for (const [name, connection] of [
+      ["atlas", { scope: "personal", ownerId: owner.id }],
+      ["group", { scope: "team", teamId: team.id }],
+      ["zephyr", { scope: "personal", ownerId: caller.id }],
+    ] as const) {
+      const catalog = await makeInternalMcpCatalog({
+        organizationId: org.id,
+        name,
+        requiresAuth: true,
+      });
+      await makeTool({
+        name: `${name}__list_widgets`,
+        description: "List widgets",
+        catalogId: catalog.id,
+      });
+      await makeMcpServer({
+        catalogId: catalog.id,
+        serverType: "remote",
+        ...connection,
+      });
+    }
+
+    const search = async (limit: number) => {
+      const result = await executeArchestraTool(
+        TOOL_SEARCH_TOOLS_FULL_NAME,
+        { query: "list widgets", limit },
+        {
+          agent: { id: agent.id, name: agent.name },
+          agentId: agent.id,
+          organizationId: org.id,
+          userId: caller.id,
+          tokenAuth: personalToken(caller.id, org.id),
+        },
+      );
+      return (result.structuredContent as SearchToolsStructuredContent).tools;
+    };
+
+    expect(await search(3)).toMatchObject([
+      {
+        toolName: "zephyr__list_widgets",
+        available: true,
+        unavailableReason: null,
+      },
+      {
+        toolName: "atlas__list_widgets",
+        available: false,
+        unavailableReason: expect.stringMatching(/connect/i),
+      },
+      {
+        toolName: "group__list_widgets",
+        available: false,
+        unavailableReason: expect.stringMatching(/connect/i),
+      },
+    ]);
+    expect((await search(1))[0].toolName).toBe("zephyr__list_widgets");
+
+    await makeTeamMember(team.id, caller.id);
+    expect((await search(1))[0]).toMatchObject({
+      toolName: "group__list_widgets",
+      available: true,
+      unavailableReason: null,
+    });
+  });
+
+  test("a pinned connection makes only its assigned tool available", async ({
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeMember,
+    makeOrganization,
+    makeTool,
+    makeUser,
+  }) => {
+    const { id: organizationId } = await makeOrganization();
+    const { id: userId } = await makeUser();
+    await makeMember(userId, organizationId, { role: "member" });
+    const agent = await makeAgent({ organizationId, accessAllTools: false });
+    const { id: catalogId } = await makeInternalMcpCatalog({ organizationId });
+    const server = await makeMcpServer({
+      catalogId,
+      scope: "personal",
+      ownerId: (await makeUser()).id,
+    });
+    const pinned = await makeTool({ name: "widget__pinned", catalogId });
+    const dynamic = await makeTool({ name: "widget__dynamic", catalogId });
+    await makeAgentTool(agent.id, pinned.id, {
+      credentialResolutionMode: "static",
+      mcpServerId: server.id,
+    });
+    await makeAgentTool(agent.id, dynamic.id, {
+      credentialResolutionMode: "dynamic",
+    });
+
+    const result = await executeArchestraTool(
+      TOOL_SEARCH_TOOLS_FULL_NAME,
+      { query: "widget" },
+      {
+        agent: { id: agent.id, name: agent.name },
+        agentId: agent.id,
+        organizationId,
+        userId,
+        tokenAuth: personalToken(userId, organizationId),
+      },
+    );
+    expect(
+      (result.structuredContent as SearchToolsStructuredContent).tools,
+    ).toMatchObject([
+      { toolName: pinned.name, available: true },
+      { toolName: dynamic.name, available: false },
+    ]);
   });
 
   test("a desktop MCP tool is available only to a user who added the server to their own computer", async ({
@@ -819,6 +973,7 @@ describe("search_tools", () => {
           agent: { id: agent.id, name: agent.name },
           agentId: agent.id,
           organizationId: org.id,
+          tokenAuth: personalToken(userId, org.id),
           userId,
         },
       );

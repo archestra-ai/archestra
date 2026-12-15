@@ -35,7 +35,6 @@ import {
   AgentModel,
   ConversationEnabledToolModel,
   InternalMcpCatalogModel,
-  McpServerModel,
   ToolSearchTextModel,
 } from "@/models";
 import {
@@ -220,8 +219,7 @@ const SearchToolsOutputSchema = z.object({
       available: z
         .boolean()
         .describe(
-          "False when the tool's MCP connection is not installed; it stays " +
-            "discoverable but cannot run until reconnected.",
+          "False when the caller has no usable MCP connection for this tool. It stays discoverable and ranks after available tools.",
         ),
       unavailableReason: z
         .string()
@@ -528,12 +526,31 @@ async function getSearchableTools(params: {
     organizationId,
     exclusionSets,
   });
-  // Describe each third-party tool the way the installation its run_tool call
-  // would use describes it, before ranking reads the descriptions.
+  // Resolve the same row that run_tool dispatches and use it for both
+  // availability and descriptions. An older duplicate must not supply a
+  // connection for the first (newest) discoverable tool of the same name.
+  const tools = [...assignedTools, ...discoverableTools];
+  const seenNames = new Set<string>();
+  const mcpTools = tools.filter((tool) => {
+    if (seenNames.has(tool.name)) return false;
+    seenNames.add(tool.name);
+    return tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID;
+  });
+  const listing = { agentId, tokenAuth: params.tokenAuth };
+  let installByToolName = new Map<string, string>();
+  if (mcpTools.length) {
+    // Dynamic import: mcp-client reaches the built-in tools that call it.
+    const { default: mcpClient } = await import("@/clients/mcp-client");
+    installByToolName = await mcpClient.resolveToolInstallsForCaller({
+      ...listing,
+      tools: mcpTools,
+      assignedToolNames: assignedNames,
+    });
+  }
   const describedTools = await describeToolsForCaller({
-    tools: [...assignedTools, ...discoverableTools],
-    agentId,
-    tokenAuth: params.tokenAuth,
+    ...listing,
+    tools,
+    installByToolName,
   });
   // OpenAPPA runtime and policy read tools are reachable on every agent when
   // the feature is on, except single-agent-scoped Agent Runtime OAuth tokens
@@ -666,11 +683,6 @@ async function getSearchableTools(params: {
       : [];
 
   const catalogsById = await getCatalogsById(filteredTools);
-  const catalogsWithInstalls = await getCatalogIdsWithInstalls({
-    tools: filteredTools,
-    catalogsById,
-    userId,
-  });
   const candidates = new Map<string, SearchCandidate>();
   // First occurrence wins on duplicate names: assigned tools come before the
   // discoverable ones, and the discoverable set is ordered newest-first — the
@@ -716,7 +728,7 @@ async function getSearchableTools(params: {
           tool.catalogId != null
             ? (catalogsById.get(tool.catalogId) ?? null)
             : null,
-        catalogsWithInstalls,
+        hasInstall: installByToolName.has(tool.name),
         includeFileArguments: params.includeFileArguments,
       }),
     );
@@ -747,20 +759,20 @@ function toAssignedToolCandidate(params: {
     catalogId: string | null;
   };
   catalog: SearchCatalogMeta | null;
-  catalogsWithInstalls: Set<string>;
+  hasInstall: boolean;
   includeFileArguments: boolean;
 }): SearchCandidate {
-  const { catalog, catalogsWithInstalls, tool } = params;
+  const { catalog, hasInstall, tool } = params;
   const source = archestraMcpBranding.isToolName(tool.name)
     ? "archestra"
     : "mcp";
-  // Built-in Archestra tools and proxy-sniffed tools (no catalog) are always
-  // available; a third-party tool is available only while its catalog still
-  // has an installed connection.
+  // Hosted apps run in-process. Like built-ins and proxy-sniffed tools,
+  // they do not need an upstream installation.
   const available =
-    source === "archestra" || tool.catalogId == null
-      ? true
-      : catalogsWithInstalls.has(tool.catalogId);
+    source === "archestra" ||
+    tool.catalogId == null ||
+    catalog?.serverType === "app" ||
+    hasInstall;
   const parsedToolName =
     source === "mcp"
       ? parseFullToolName(tool.name)
@@ -793,7 +805,7 @@ function toAssignedToolCandidate(params: {
       ? null
       : catalog?.serverType === "desktop_mcp"
         ? `${catalog.name} runs on the user's own computer, and the user has not added it to their computer yet. Ask them to add it from the MCP registry.`
-        : "MCP connection not installed — reconnect the server to use this tool.",
+        : "No MCP connection is available for this account. Ask the user to connect the server in the MCP registry.",
     inputParameters,
     definitionHash:
       source === "mcp" && tool.catalogId != null
@@ -925,37 +937,6 @@ async function getCatalogsById(
         serverType: catalog.serverType,
       },
     ]),
-  );
-}
-
-// A tool is runnable only while its catalog still has an installed connection;
-// this resolves, in one query, which of the given tools' catalogs do. A desktop
-// MCP server runs on the caller's own computer, so only the caller's own
-// installation counts for it: a colleague's does not make the tool runnable.
-async function getCatalogIdsWithInstalls(params: {
-  tools: Array<{ catalogId: string | null }>;
-  catalogsById: Map<string, SearchCatalogMeta>;
-  userId?: string;
-}): Promise<Set<string>> {
-  const { tools, catalogsById, userId } = params;
-  const catalogIds = Array.from(
-    new Set(
-      tools
-        .map((tool) => tool.catalogId)
-        .filter((catalogId): catalogId is string => catalogId != null),
-    ),
-  );
-  const installs = await McpServerModel.findByCatalogIds(catalogIds);
-  return new Set(
-    installs
-      .filter(
-        (server) =>
-          catalogsById.get(server.catalogId ?? "")?.serverType !==
-            "desktop_mcp" ||
-          (server.scope === "personal" && server.ownerId === userId),
-      )
-      .map((server) => server.catalogId)
-      .filter((catalogId): catalogId is string => catalogId != null),
   );
 }
 

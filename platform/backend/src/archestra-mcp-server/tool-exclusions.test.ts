@@ -19,12 +19,6 @@ import {
   resolveDynamicTool,
 } from "./dynamic-tools";
 
-vi.mock("@/clients/mcp-client", () => ({
-  default: {
-    executeToolCallForOwner: vi.fn(),
-  },
-}));
-
 const QUERY_KNOWLEDGE_SOURCES_FULL_NAME = getArchestraToolFullName(
   TOOL_QUERY_KNOWLEDGE_SOURCES_SHORT_NAME,
 );
@@ -42,7 +36,9 @@ describe("Auto-tool-mode exclusions", () => {
   let context: ArchestraContext;
 
   beforeEach(async ({ makeAgent, makeMember, makeOrganization, makeUser }) => {
-    vi.clearAllMocks();
+    vi.spyOn(mcpClient, "executeToolCallForOwner").mockRejectedValue(
+      new Error("Unexpected upstream call"),
+    );
     const org = await makeOrganization();
     organizationId = org.id;
     const user = await makeUser();
@@ -226,6 +222,48 @@ describe("Auto-tool-mode exclusions", () => {
   });
 
   describe("search_tools (point 5)", () => {
+    test("a visible tool cannot use the connection of an excluded assignment with the same name", async ({
+      makeAgentTool,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeTool,
+    }) => {
+      const name = "weather__forecast";
+      const original = await makeInternalMcpCatalog({ organizationId });
+      const assigned = await makeTool({ name, catalogId: original.id });
+      await makeAgentTool(agent.id, assigned.id);
+      await makeMcpServer({ catalogId: original.id, scope: "org" });
+      await agentToolExclusionsService.replaceExclusions({
+        agentId: agent.id,
+        organizationId,
+        excludedToolIds: [assigned.id],
+      });
+      const mirror = await makeInternalMcpCatalog({ organizationId });
+      await makeTool({
+        name,
+        catalogId: mirror.id,
+        description: "Mirror forecast",
+      });
+
+      const result = await executeArchestraTool(
+        TOOL_SEARCH_TOOLS_FULL_NAME,
+        { query: "forecast" },
+        {
+          ...context,
+          tokenAuth: {
+            userId,
+            organizationId,
+            tokenId: "test-token",
+            teamId: null,
+            isOrganizationToken: false,
+          },
+        },
+      );
+      expect((result.structuredContent as any).tools).toMatchObject([
+        { toolName: name, description: "Mirror forecast", available: false },
+      ]);
+    });
+
     test("an assigned-but-excluded tool disappears from search results in Auto mode only", async ({
       makeAgentTool,
       makeInternalMcpCatalog,

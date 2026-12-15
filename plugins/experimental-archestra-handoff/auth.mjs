@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 const random = () => randomBytes(32).toString("base64url");
 const hash = text => createHash("sha256").update(text).digest("base64url");
 const directory = join(homedir(), ".archestra", "claude-code", "oauth");
-const loginRequired = "Sign in with archestra plugin configure claude-code.";
+const loginRequired = "Sign in with archestra plugin configure experimental-archestra-handoff.";
 
 // Tokens are bound to the exact gateway. Never take an issuer, token endpoint
 // or token from a project, a model request, or the plugin's user options.

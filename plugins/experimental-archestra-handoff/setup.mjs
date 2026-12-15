@@ -82,7 +82,7 @@ async function main() {
   } });
   if (values.install) install();
   const { inputs, schema } = JSON.parse(configure());
-  if (!schema.gateway) throw new Error("Run archestra plugin install claude-code first.");
+  if (!schema.gateway) throw new Error("Run archestra plugin install experimental-archestra-handoff first.");
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   const lines = terminal[Symbol.asyncIterator]();
   async function ask(question) {

@@ -105,11 +105,11 @@ async function runSetup(t, splitPorts) {
 case "$2 $4" in
   'install --marketplace')
     test -f "$5/.claude-plugin/marketplace.json" && test "$6" = --json || exit 1
-    echo '{"outcome":"ok","installedVersion":"0.6.0","availableVersion":"0.6.1","message":"3 userConfig options not yet set"}' ;;
+    echo '{"outcome":"ok","installedVersion":"0.6.0","availableVersion":"0.6.2","message":"3 userConfig options not yet set"}' ;;
   'update --scope')
     test "$3" = experimental-archestra-handoff@archestra-cli && test "$5" = user && test "$6" = --json || exit 1
     echo updated > "$HOME/update"
-    echo '{"outcome":"ok","newVersion":"0.6.1"}' ;;
+    echo '{"outcome":"ok","newVersion":"0.6.2"}' ;;
   'configure --json') echo '{"schema":{"gateway":{},"prompt":{"default":"English default"}},"inputs":{}}' ;;
   'configure --values-stdin') cat > "$HOME/settings.json" ;;
   *) exit 1 ;;
@@ -120,7 +120,7 @@ esac
   const setup = fileURLToPath(new URL("./setup.mjs", import.meta.url));
   function run(action) {
     const binary = process.env.TEST_ARCHESTRA_CLI;
-    const args = binary ? ["plugin", action, "claude-code"] : [setup, ...(action === "install" ? ["--install"] : [])];
+    const args = binary ? ["plugin", action, "experimental-archestra-handoff"] : [setup, ...(action === "install" ? ["--install"] : [])];
     return new Promise((resolve, reject) => {
       const child = spawn(binary || process.execPath, args, { cwd: home, env, timeout: 15000 });
       let log = "";

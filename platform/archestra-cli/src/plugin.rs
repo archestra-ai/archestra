@@ -65,7 +65,7 @@ pub fn run(action: PluginAction) -> io::Result<ExitCode> {
         unpack(&root)?;
     } else if !picker.is_file() {
         return Err(io::Error::other(
-            "Run archestra plugin install claude-code first.",
+            "Run archestra plugin install experimental-archestra-handoff first.",
         ));
     }
     let mut command = Command::new("node");

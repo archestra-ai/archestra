@@ -87,7 +87,7 @@ test("requires gateway settings and selected agent IDs, and keeps gateway detail
   const agents = "review=" + id;
   await setOptions({ agents: "review=https://example.org/agents/" + id });
   assert.equal(run("instructions"), "");
-  assert.throws(() => run("settings"), /plugin configure claude-code/);
+  assert.throws(() => run("settings"), /plugin configure experimental-archestra-handoff/);
   await setOptions({ gateway, agents: "review=https://example.org/agents/" + id });
   assert.throws(() => run("settings"), /name=UUID/);
   await setOptions({ gateway, agents });

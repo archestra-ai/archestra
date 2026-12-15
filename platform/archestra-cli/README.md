@@ -12,19 +12,19 @@ The computer opens every connection: the client polls Archestra for MCP messages
 
 ## Claude Code plugin
 
-Run `archestra plugin install claude-code` to install the bundled
-`experimental-archestra-handoff` plugin. Choose an MCP Gateway, approve
-access in the browser and select runtime agents by number. Use
-`archestra plugin configure claude-code` to change agents or the routing
-prompt. See the [setup guide](../../plugins/experimental-archestra-handoff/README.md).
+Run `archestra plugin install experimental-archestra-handoff`.
+Choose an MCP Gateway, approve access in the browser and select runtime
+agents by number. To change agents or edit the routing prompt later, run
+`archestra plugin configure experimental-archestra-handoff`.
+See the [setup guide](../../plugins/experimental-archestra-handoff/README.md).
 
 ## Commands
 
 ```bash
 archestra connect
 archestra disconnect
-archestra plugin install claude-code
-archestra plugin configure claude-code
+archestra plugin install experimental-archestra-handoff
+archestra plugin configure experimental-archestra-handoff
 archestra context
 archestra bridge start
 archestra bridge stop

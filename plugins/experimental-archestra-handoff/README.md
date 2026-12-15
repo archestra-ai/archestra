@@ -21,7 +21,7 @@ You need the Archestra CLI on your PATH, Node.js 20+ and a signed-in Claude Code
 Run this from any directory in your terminal.
 
 ```sh
-archestra plugin install claude-code
+archestra plugin install experimental-archestra-handoff
 ```
 
 Before making any changes, the CLI asks for confirmation.
@@ -86,7 +86,7 @@ Use a general-purpose subagent to review the public README at https://github.com
 ### 6. Change settings later
 
 ```sh
-archestra plugin configure claude-code
+archestra plugin configure experimental-archestra-handoff
 ```
 
 Press Enter to keep the current selection. A new list replaces it. Use `+` to add an agent. Enter `/default` at the routing prompt to restore the English default. You can also edit **Routing prompt** under `/config` in Claude Code. Finish active runs before changing gateways or removing agents.

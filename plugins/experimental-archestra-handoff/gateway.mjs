@@ -49,7 +49,7 @@ export function gateway(value, options) {
         "io.modelcontextprotocol/clientCapabilities": {},
       } } }),
     });
-    if (response.status === 401) throw new Error("Sign in again with archestra plugin configure claude-code.");
+    if (response.status === 401) throw new Error("Sign in again with archestra plugin configure experimental-archestra-handoff.");
     if (!response.ok) throw new Error("Archestra Gateway returned HTTP " + response.status);
     const reply = await response.json();
     if (reply.error) throw new Error("Gateway error: " + reply.error.message);

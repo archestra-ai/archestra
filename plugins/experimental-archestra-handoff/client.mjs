@@ -20,7 +20,7 @@ function agentList(value, url) {
   for (const entry of value.split(",")) {
     const [name, id, extra] = entry.split("=").map(part => part.trim().toLowerCase());
     if (!alias.test(name) || !uuid.test(id) || extra !== undefined) {
-      throw new Error("Use name=UUID pairs in Archestra agents. Run archestra plugin configure claude-code to select agents.");
+      throw new Error("Use name=UUID pairs in Archestra agents. Run archestra plugin configure experimental-archestra-handoff to select agents.");
     }
     if (name === "local" || agents.some(agent => agent.name === name || agent.id === id)) {
       throw new Error("Select unique agents and names. LOCAL is reserved.");
@@ -41,7 +41,7 @@ async function main() {
   const address = options?.gateway?.trim();
   if (!address || !list) {
     if (command === "instructions") return;
-    throw new Error("Run archestra plugin configure claude-code before starting Claude.");
+    throw new Error("Run archestra plugin configure experimental-archestra-handoff before starting Claude.");
   }
   const agents = agentList(list, gatewayUrl(address));
   const prompt = options.prompt?.trim() || manifest.userConfig.prompt.default;

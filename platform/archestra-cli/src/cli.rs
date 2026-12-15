@@ -35,7 +35,8 @@ Connects this device to Archestra.
 Commands:
   install           Install archestra on this device. It runs in the
                     background and keeps itself up to date.
-  plugin <action>   Install or configure the Claude Code plugin.
+  plugin <action> <name>
+                    Install or configure the Claude Code plugin.
   connect [<app>]   Connect the apps on this device to Archestra: Claude
                     Code and more.
   disconnect [<app>]
@@ -78,9 +79,10 @@ fn main_help_tray() -> String {
 /// Where the help of `connect` lists the apps.
 const APPS_PLACE: &str = "{apps}";
 
+const HANDOFF_PLUGIN: &str = "experimental-archestra-handoff";
 const PLUGIN_HELP: &str = "\
-Usage: archestra plugin install claude-code
-       archestra plugin configure claude-code
+Usage: archestra plugin install experimental-archestra-handoff
+       archestra plugin configure experimental-archestra-handoff
 
 Installs the bundled Claude Code plugin or changes its settings.
 Choose an MCP gateway, sign in through your browser, select runtime
@@ -861,12 +863,12 @@ fn parse_plugin(arguments: impl Iterator<Item = String>) -> Result<Invocation, C
     }
     let invalid = || CliError::Apps {
         command: Help::Plugin,
-        text: "Choose plugin install claude-code or plugin configure claude-code.".into(),
+        text: format!("Use archestra plugin <install|configure> {HANDOFF_PLUGIN}."),
     };
-    let [action, app] = words.as_slice() else {
+    let [action, name] = words.as_slice() else {
         return Err(invalid());
     };
-    if app != "claude-code" {
+    if name != HANDOFF_PLUGIN {
         return Err(invalid());
     }
     let action = match action.as_str() {
@@ -1715,8 +1717,9 @@ mod tests {
             ("install", PluginAction::Install),
             ("configure", PluginAction::Configure),
         ] {
+            assert!(PLUGIN_HELP.contains(&format!("archestra plugin {action} {HANDOFF_PLUGIN}")));
             assert_eq!(
-                parse_strs(&["plugin", action, "claude-code"]),
+                parse_strs(&["plugin", action, HANDOFF_PLUGIN]),
                 Ok(Invocation::Run(Command::Plugin(expected)))
             );
         }
@@ -1725,8 +1728,8 @@ mod tests {
             Ok(Invocation::Help(Help::Plugin))
         );
         assert!(parse_strs(&["plugin", "install"]).is_err());
-        assert!(parse_strs(&["plugin", "install", "other"]).is_err());
-        assert!(parse_strs(&["plugin", "configure", "claude-code", "extra"]).is_err());
+        assert!(parse_strs(&["plugin", "install", "claude-code"]).is_err());
+        assert!(parse_strs(&["plugin", "configure", HANDOFF_PLUGIN, "extra"]).is_err());
     }
 
     #[test]

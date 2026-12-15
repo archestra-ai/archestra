@@ -1,5 +1,5 @@
 {
-  "id": "9b41c49f-e0eb-4108-8cae-590cf87eb763",
+  "id": "fdd90100-9247-493d-893b-1f30ca600210",
   "prevId": "fded3c9f-88ae-4fc0-836f-86f776a65b6f",
   "version": "7",
   "dialect": "postgresql",
@@ -22273,6 +22273,12 @@
         "tools_discovered_at": {
           "name": "tools_discovered_at",
           "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tools_refresh_request_id": {
+          "name": "tools_refresh_request_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },

@@ -115,6 +115,7 @@ import { McpServerHibernationModeSchema } from "./mcp-hibernation";
 
 const publicServerFields = createSelectSchema(schema.mcpServersTable).omit({
   toolsDiscoveredAt: true,
+  toolsRefreshRequestId: true,
 });
 export const SelectMcpServerSchema = publicServerFields.extend({
   serverType: InternalMcpCatalogServerTypeSchema,
@@ -200,6 +201,7 @@ export const InsertMcpServerSchema = createInsertSchema(schema.mcpServersTable)
   })
   .omit({
     toolsDiscoveredAt: true,
+    toolsRefreshRequestId: true,
     id: true,
     createdAt: true,
     updatedAt: true,
@@ -236,6 +238,7 @@ export const InsertMcpServerSchema = createInsertSchema(schema.mcpServersTable)
 export const UpdateMcpServerSchema = createUpdateSchema(schema.mcpServersTable)
   .omit({
     toolsDiscoveredAt: true,
+    toolsRefreshRequestId: true,
     serverType: true, // serverType should not be updated after creation
     scope: true, // scope is install-time only; to change scope, uninstall + reinstall
     // Frozen at creation/adopt time — renames must never touch it

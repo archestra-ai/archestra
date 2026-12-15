@@ -6,6 +6,7 @@ import {
   isNull,
   ne,
   notInArray,
+  or,
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -18,6 +19,23 @@ import { slugifyMcpServerNameSql } from "@/database/utils/slug-sql";
  * enough.
  */
 class McpServerToolDescriptionModel {
+  /** Only installations the background worker can query may protect
+   * unknown membership. A recorded membership always protects its tool.
+   */
+  static canDiscover() {
+    const servers = schema.mcpServersTable;
+    return and(
+      isNull(servers.oauthRefreshError),
+      or(
+        eq(servers.serverType, "remote"),
+        and(
+          inArray(servers.serverType, ["local", "desktop_mcp"]),
+          eq(servers.localInstallationStatus, "success"),
+        ),
+      ),
+    );
+  }
+
   /** Acquire locks in the same order on every install, refresh and backfill.
    * Shared tools have nullable unique-key columns, so concurrent insertions
    * cannot rely on ON CONFLICT to select the same tool id. The marker commits
@@ -28,7 +46,7 @@ class McpServerToolDescriptionModel {
     server: Pick<
       typeof schema.mcpServersTable.$inferSelect,
       "id" | "catalogId" | "secretId"
-    >,
+    > & { toolsRefreshRequestId?: string | null },
     backfill: boolean,
   ) {
     const catalogs = schema.internalMcpCatalogTable;
@@ -55,10 +73,16 @@ class McpServerToolDescriptionModel {
       .for("update");
     // Discard discovery that raced with a credential swap or uninstall, and
     // don't let a slow backfill overwrite a completed refresh.
+    // Each addition replaces the request id. Discovery already in flight
+    // must never acknowledge a later request it could not have observed.
+    const request = server.toolsRefreshRequestId;
     const [updated] = await tx
       .update(servers)
       .set({
         toolsDiscoveredAt: new Date(),
+        toolsRefreshRequestId: request
+          ? sql`nullif(${servers.toolsRefreshRequestId}, ${request}::uuid)`
+          : undefined,
         updatedAt: sql`${servers.updatedAt}`,
       })
       .where(
@@ -69,11 +93,42 @@ class McpServerToolDescriptionModel {
           server.secretId === null
             ? isNull(servers.secretId)
             : eq(servers.secretId, server.secretId),
-          backfill ? isNull(servers.toolsDiscoveredAt) : undefined,
+          backfill
+            ? request
+              ? eq(servers.toolsRefreshRequestId, request)
+              : and(
+                  isNull(servers.toolsDiscoveredAt),
+                  isNull(servers.toolsRefreshRequestId),
+                )
+            : undefined,
         ),
       )
       .returning({ id: servers.id });
     return Boolean(updated);
+  }
+
+  /** Coalesce catalog additions into one retryable backfill per sibling.
+   * Clearing the discovery marker instead would expose other accounts' tools.
+   */
+  static async requestSiblingRefresh(
+    tx: Transaction,
+    catalogId: string,
+    serverId: string,
+  ) {
+    const servers = schema.mcpServersTable;
+    await tx
+      .update(servers)
+      .set({
+        toolsRefreshRequestId: sql`gen_random_uuid()`,
+        updatedAt: sql`${servers.updatedAt}`,
+      })
+      .where(
+        and(
+          eq(servers.catalogId, catalogId),
+          ne(servers.id, serverId),
+          isNull(servers.deletedAt),
+        ),
+      );
   }
 
   static async replaceForServer(params: {

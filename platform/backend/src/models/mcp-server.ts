@@ -54,6 +54,7 @@ import CreatedByModel from "./created-by";
 import InternalMcpCatalogModel from "./internal-mcp-catalog";
 import McpCatalogTeamModel from "./mcp-catalog-team";
 import McpHttpSessionModel from "./mcp-http-session";
+import McpServerToolDescriptionModel from "./mcp-server-tool-description";
 import McpServerUserModel from "./mcp-server-user";
 import { port } from "./ports";
 import TeamModel from "./team";
@@ -446,12 +447,12 @@ class McpServerModel {
   }
 
   /**
-   * Backfill installations without a complete snapshot. Sample randomly so
+   * Backfill missing snapshots and recheck newly added tools. Sample randomly so
    * unreachable installations don't hold up the rest.
    */
   static async findMissingToolDescriptions(params: {
     limit: number;
-  }): Promise<McpServer[]> {
+  }): Promise<Array<McpServer & { toolsRefreshRequestId: string | null }>> {
     return db
       .select()
       .from(schema.mcpServersTable)
@@ -459,18 +460,11 @@ class McpServerModel {
         and(
           notDeleted(schema.mcpServersTable),
           ne(schema.mcpServersTable.catalogId, ARCHESTRA_MCP_CATALOG_ID),
+          McpServerToolDescriptionModel.canDiscover(),
           or(
-            eq(schema.mcpServersTable.serverType, "remote"),
-            and(
-              inArray(schema.mcpServersTable.serverType, [
-                "local",
-                "desktop_mcp",
-              ]),
-              eq(schema.mcpServersTable.localInstallationStatus, "success"),
-            ),
+            isNull(schema.mcpServersTable.toolsDiscoveredAt),
+            isNotNull(schema.mcpServersTable.toolsRefreshRequestId),
           ),
-          isNull(schema.mcpServersTable.oauthRefreshError),
-          isNull(schema.mcpServersTable.toolsDiscoveredAt),
         ),
       )
       .orderBy(sql`random()`)
@@ -1674,7 +1668,7 @@ class McpServerModel {
         .set({
           ...serverData,
           ...(serverData.secretId !== undefined
-            ? { toolsDiscoveredAt: null }
+            ? { toolsDiscoveredAt: null, toolsRefreshRequestId: null }
             : {}),
         })
         .where(eq(schema.mcpServersTable.id, id))

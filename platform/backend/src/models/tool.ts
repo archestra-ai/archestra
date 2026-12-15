@@ -95,6 +95,7 @@ import AgentToolModel from "./agent-tool";
 import InternalMcpCatalogModel from "./internal-mcp-catalog";
 import McpCatalogTeamModel from "./mcp-catalog-team";
 import McpServerModel from "./mcp-server";
+import McpServerToolDescriptionModel from "./mcp-server-tool-description";
 import OrganizationModel from "./organization";
 import { port } from "./ports";
 
@@ -3198,13 +3199,14 @@ class ToolModel {
 
     let orphanedTools = existingTools.filter((t) => !syncedToolIds.has(t.id));
     if (install && orphanedTools.length) {
-      // Absence on one account doesn't retire a shared tool. Until every
-      // sibling has synced we cannot prove a tool is gone from the catalog.
+      // Keep positively reported tools even during an outage. A failed
+      // install or terminal OAuth error with no snapshot must not protect
+      // every unrelated tool in the catalog indefinitely.
       const servers = schema.mcpServersTable;
       const membership = schema.mcpServerToolDescriptionsTable;
       const siblings = await executor
         .selectDistinct({
-          pending: sql<boolean>`${servers.toolsDiscoveredAt} is null`,
+          pending: sql<boolean>`${isNull(servers.toolsDiscoveredAt)} and ${McpServerToolDescriptionModel.canDiscover()}`,
           toolId: membership.toolId,
         })
         .from(servers)

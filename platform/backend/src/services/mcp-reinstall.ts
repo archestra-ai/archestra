@@ -570,9 +570,9 @@ async function syncToolsForServer(
  * Re-discover an installed MCP server's tools from the LIVE server and
  * reconcile the `tools` table for its catalog — without recreating the pod.
  * Updates changed schemas/descriptions/raw names, inserts newly-advertised
- * tools, and removes tools the server no longer exposes. Like any tool sync
- * it operates per-catalog, so it cascades to every install sharing the
- * catalog. Throws if the catalog item is missing; propagates the connection
+ * tools, and retires unreported tools. New shared tools queue a background
+ * recheck of other accounts without changing their visible lists.
+ * Throws if the catalog item is missing; propagates the connection
  * error if the live server is unreachable.
  *
  * SPDX-SnippetBegin

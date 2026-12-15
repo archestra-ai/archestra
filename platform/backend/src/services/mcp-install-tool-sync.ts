@@ -73,6 +73,13 @@ export async function syncInstallTools(
       );
       changes = { created, updated: [], unchanged, deleted: [] };
     }
+    if (mode === "refresh" && changes.created.length > 0) {
+      await McpServerToolDescriptionModel.requestSiblingRefresh(
+        tx,
+        catalogId,
+        mcpServerId,
+      );
+    }
     const synced = [
       ...changes.created,
       ...changes.updated,

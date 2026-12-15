@@ -406,6 +406,84 @@ describe("backfill of installations that predate per-installation descriptions",
     expect(memberships.map((m) => m.mcpServerId)).toEqual([ready.id]);
   });
 
+  test("a slow recheck cannot consume a newer tool addition", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      name: "messaging",
+      serverType: "remote",
+    });
+    const connect = () =>
+      makeMcpServer({ catalogId: catalog.id, serverType: "remote" });
+    const a = await connect();
+    const b = await connect();
+    const tools = (...names: string[]) =>
+      names.map((name) => ({ name, inputSchema: { type: "object" } }));
+    await syncInstallTools(a, tools("read"), "install");
+    await syncInstallTools(b, tools("read"), "install");
+    await syncInstallTools(a, tools("read", "share"), "refresh");
+    const [slow] = await McpServerModel.findMissingToolDescriptions({
+      limit: 10,
+    });
+    expect(slow.id).toBe(b.id);
+    await syncInstallTools(a, tools("read", "share", "edit"), "refresh");
+    await syncInstallTools(slow, tools("read", "share"), "backfill");
+    const [latest] = await McpServerModel.findMissingToolDescriptions({
+      limit: 10,
+    });
+    expect(latest.id).toBe(b.id);
+    expect(latest.toolsRefreshRequestId).not.toBe(slow.toolsRefreshRequestId);
+    await syncInstallTools(latest, tools("read", "share", "edit"), "backfill");
+    expect(
+      await McpServerModel.findMissingToolDescriptions({ limit: 10 }),
+    ).toEqual([]);
+  });
+
+  test("a failed sibling protects its recorded tools but cannot veto all pruning", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({
+      name: "messaging",
+      serverType: "remote",
+    });
+    const connect = () =>
+      makeMcpServer({ catalogId: catalog.id, serverType: "remote" });
+    const healthy = await connect();
+    const failed = await connect();
+    await syncInstallTools(
+      failed,
+      [{ name: "edit", inputSchema: { type: "object" } }],
+      "install",
+    );
+    // An installation from before the upgrade can have description rows
+    // without a complete discovery marker.
+    await db
+      .update(schema.mcpServersTable)
+      .set({ toolsDiscoveredAt: null, oauthRefreshError: "refresh_failed" })
+      .where(eq(schema.mcpServersTable.id, failed.id));
+    await makeTool({
+      catalogId: catalog.id,
+      name: "messaging__retired",
+      rawName: "retired",
+    });
+    const result = await reloadToolsForServer(healthy);
+    expect(result.deleted).toBe(1);
+    const rows = await db
+      .select()
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.catalogId, catalog.id));
+    expect(rows.map((t) => t.rawName).sort()).toEqual([
+      "edit",
+      "search_messages",
+    ]);
+    expect(
+      await McpServerModel.findMissingToolDescriptions({ limit: 10 }),
+    ).toEqual([]);
+  });
+
   test("an unrefreshed sibling keeps its assignments until backfill, including a successful empty list", async ({
     makeUser,
     makeOrganization,

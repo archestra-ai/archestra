@@ -137,7 +137,14 @@ describe("tools/list_changed from an installed MCP server", () => {
       ).filter((a) => rows.some((r) => r.id === a.toolId)).length,
     });
     const initial = await snapshot();
-    await reloadToolsForServer(reader);
+    // The reload route reads the installation anew, including any recheck
+    // queued by the editor's discovery.
+    const currentReader = await McpServerModel.findById(reader.id);
+    if (!currentReader) throw new Error("missing reader");
+    await reloadToolsForServer(currentReader);
+    expect(
+      await McpServerModel.findMissingToolDescriptions({ limit: 10 }),
+    ).toEqual([]);
     const refreshed = await snapshot();
     server.readerTools.push("edit");
     await reloadToolsForServer(reader);
@@ -180,6 +187,50 @@ describe("tools/list_changed from an installed MCP server", () => {
       editor: read,
       assignments: 2,
     });
+
+    // Restore the two distinct accounts. A reload can find a new shared
+    // tool and another editor-only tool in the same upstream response.
+    await McpServerModel.update(editor.id, { secretId: editor.secretId });
+    await reloadToolsForServer(editor);
+    await reloadToolsForServer(reader);
+    server.readerTools.push("share");
+    server.editorTools.push("share", "publish");
+    await reloadToolsForServer(editor);
+    const additions = await db
+      .select()
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.catalogId, catalog.id));
+    for (const row of additions.filter(
+      (t) => !rows.some((old) => old.id === t.id),
+    )) {
+      await makeAgentTool(agent.id, row.id, {
+        credentialResolutionMode: "dynamic",
+      });
+    }
+    const beforeRecheck = await observe(reader.ownerId);
+    expect(beforeRecheck).toEqual(read);
+    // With scheduled refresh off and no notifications the normal backfill
+    // must still check the reader. A failed attempt keeps the old snapshot.
+    server.activity.paginate = true;
+    server.activity.failNextPage = true;
+    await backfillMcpToolDescriptions();
+    expect(await observe(reader.ownerId)).toEqual(read);
+    server.activity.failNextPage = false;
+    await backfillMcpToolDescriptions();
+    const afterRecheck = await observe(reader.ownerId);
+    const editorAfterRecheck = await observe(editor.ownerId);
+    expect(afterRecheck).toEqual(view("notebook__read", "notebook__share"));
+    expect(editorAfterRecheck).toEqual(
+      view(
+        "notebook__edit",
+        "notebook__publish",
+        "notebook__read",
+        "notebook__share",
+      ),
+    );
+    expect(
+      await McpServerModel.findMissingToolDescriptions({ limit: 10 }),
+    ).toEqual([]);
   });
 
   test("a burst of notifications re-syncs the catalog's tools exactly once", async ({
@@ -290,6 +341,7 @@ async function catalogToolNames(catalogId: string) {
 async function startUpstream() {
   const toolNames = ["echo"];
   const readerTools = ["read"];
+  const editorTools = ["read", "edit"];
   const sessions = new Map<string, McpSdkServer>();
   const transports = new Map<string, StreamableHTTPServerTransport>();
   const activity = {
@@ -326,7 +378,7 @@ async function startUpstream() {
           req.headers.authorization === "Bearer reader"
             ? readerTools
             : req.headers.authorization === "Bearer editor"
-              ? ["read", "edit"]
+              ? editorTools
               : toolNames;
         mcp.setRequestHandler(ListToolsRequestSchema, async ({ params }) => {
           activity.listToolsCalls += 1;
@@ -367,6 +419,7 @@ async function startUpstream() {
     url: `http://127.0.0.1:${port}/mcp`,
     activity,
     readerTools,
+    editorTools,
     toolNames,
     announceToolListChanged: async () => {
       for (const mcp of sessions.values()) {

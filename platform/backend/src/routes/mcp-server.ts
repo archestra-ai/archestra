@@ -3005,10 +3005,9 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
   /**
    * Re-discover an MCP server's tools from the LIVE upstream server and
    * reconcile the stored tool snapshot — no pod restart, no reinstall.
-   * Adds newly-advertised tools, updates changed descriptions/input schemas,
-   * and removes tools the server no longer exposes, preserving agent
-   * assignments. Tools are shared per catalog item, so the refresh
-   * applies to every install of the same server.
+   * Refresh this installation's membership immediately. Newly added tools
+   * queue other connections for discovery with their own credentials.
+   * Their last complete lists remain in effect until they succeed.
    */
   fastify.post(
     "/api/mcp_server/:id/reload-tools",

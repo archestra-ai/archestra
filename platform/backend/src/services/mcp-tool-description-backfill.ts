@@ -9,13 +9,13 @@ import type { McpServer } from "@/types";
 import { syncInstallTools } from "./mcp-install-tool-sync";
 
 /**
- * Existing description rows may predate complete snapshots. Rediscover
- * each installation once, adding any tools missing from the shared catalog
- * without pruning the tools and assignments from other installations.
+ * Fill missing snapshots and recheck siblings when a refresh adds tools.
+ * Use each installation's own credentials and keep serving its last complete
+ * snapshot until the recheck succeeds, even when periodic refresh is off.
  *
  * Driven by the `mcp_tool_description_backfill` periodic task. Each pass takes
  * a random batch, so installations that keep failing are retried on later
- * passes without holding the rest back. Once every installation has recorded, a pass is one empty read.
+ * passes without holding the rest back. When caught up, a pass is one empty read.
  */
 export async function backfillMcpToolDescriptions(): Promise<void> {
   try {

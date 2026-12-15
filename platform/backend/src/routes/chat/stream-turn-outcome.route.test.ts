@@ -14,10 +14,17 @@ import {
   LoggerProvider,
   SimpleLogRecordProcessor,
 } from "@opentelemetry/sdk-logs";
-import { jsonSchema, simulateReadableStream, tool, type UIMessage } from "ai";
+import {
+  InvalidToolInputError,
+  jsonSchema,
+  simulateReadableStream,
+  tool,
+  type UIMessage,
+} from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { desc, eq, sql } from "drizzle-orm";
 import { vi } from "vitest";
+import { z } from "zod";
 import config from "@/config";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
@@ -26,6 +33,7 @@ import logger from "@/logging";
 import { createLogger } from "@/logging/create-logger";
 import { createLogObserverStream } from "@/logging/observer-stream";
 import { ModelModel } from "@/models";
+import ConversationChatErrorModel from "@/models/conversation-chat-error";
 import MessageModel from "@/models/message";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { ApiError, type User } from "@/types";
@@ -86,7 +94,10 @@ function textReply(text: string, reason: FinishReason): DoStreamResult {
   };
 }
 
-function toolCallReply(toolName: string): DoStreamResult {
+function toolCallReply(
+  toolName: string,
+  input = JSON.stringify({ path: "/tmp/a.txt" }),
+): DoStreamResult {
   return {
     stream: simulateReadableStream<ModelStreamPart>({
       chunks: [
@@ -95,7 +106,7 @@ function toolCallReply(toolName: string): DoStreamResult {
           type: "tool-call",
           toolCallId: "call_1",
           toolName,
-          input: JSON.stringify({ path: "/tmp/a.txt" }),
+          input,
         },
         finish("tool-calls"),
       ],
@@ -400,6 +411,159 @@ describe("POST /api/chat turn outcome", () => {
       ]),
     );
     await expect.poll(runStatus).toBe("completed");
+  });
+
+  test.each([
+    ["malformed JSON", '{"path">"/tmp/a.txt"}'],
+    ["invalid schema", '{"path":42}'],
+  ])(
+    "recovers from %s tool arguments without failing the turn",
+    async (_label, input) => {
+      const execute = vi.fn(
+        async (_input: { path: string }) => "synthetic file contents",
+      );
+      mockGetChatMcpTools.mockResolvedValue({
+        read_file: tool({
+          description: "Read a file from disk",
+          inputSchema: z.object({ path: z.string() }),
+          execute,
+        }),
+      });
+      let calls = 0;
+      useModel(
+        new MockLanguageModelV3({
+          doGenerate: async () => {
+            throw new Error("Synthetic repair unavailable");
+          },
+          doStream: async ({ prompt }) => {
+            calls++;
+            if (calls === 1) {
+              return {
+                stream: simulateReadableStream<ModelStreamPart>({
+                  chunks: [
+                    { type: "stream-start", warnings: [] },
+                    {
+                      type: "tool-call",
+                      toolCallId: "invalid_call",
+                      toolName: "read_file",
+                      input,
+                    },
+                    finish("tool-calls"),
+                  ],
+                }),
+              };
+            }
+            if (calls === 2) {
+              expect(execute).not.toHaveBeenCalled();
+              expect(JSON.stringify(prompt)).toContain(
+                "Invalid input for tool read_file",
+              );
+              return toolCallReply("read_file");
+            }
+            return textReply(
+              "The file was read after correcting the arguments.",
+              "stop",
+            );
+          },
+        }),
+      );
+
+      const chunks = await sendTurn("Read /tmp/a.txt");
+
+      expect(calls).toBe(3);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(execute.mock.calls[0]?.[0]).toEqual({ path: "/tmp/a.txt" });
+      expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+      expect(
+        chunks.find((chunk) => chunk.type === "tool-input-error"),
+      ).toMatchObject({
+        toolCallId: "invalid_call",
+        errorText: expect.stringContaining("Invalid input for tool read_file"),
+      });
+      expect(
+        chunks.find((chunk) => chunk.type === "tool-output-available"),
+      ).toMatchObject({
+        toolCallId: "call_1",
+        output: "synthetic file contents",
+      });
+      expect(await persistedAssistantParts()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            toolCallId: "invalid_call",
+            state: "output-error",
+          }),
+          expect.objectContaining({
+            type: "text",
+            text: "The file was read after correcting the arguments.",
+          }),
+        ]),
+      );
+      await expect.poll(runStatus).toBe("completed");
+      expect(
+        await ConversationChatErrorModel.findByConversation(conversationId),
+      ).toEqual([]);
+    },
+  );
+
+  test("keeps an upstream failure fatal even when it resembles invalid tool input", async () => {
+    useModel(
+      new MockLanguageModelV3({
+        doStream: async () => {
+          throw new InvalidToolInputError({
+            toolName: "read_file",
+            toolInput: "{}",
+            cause: new Error("Synthetic upstream failure"),
+          });
+        },
+      }),
+    );
+
+    const chunks = await sendTurn("Read /tmp/a.txt");
+
+    expect(chunks.filter((chunk) => chunk.type === "error")).toHaveLength(1);
+    await expect.poll(runStatus).toBe("failed");
+  });
+
+  test("keeps a later upstream failure fatal when it repeats a tool-input error message", async () => {
+    const execute = vi.fn(async (_input: { path: string }) => "file contents");
+    mockGetChatMcpTools.mockResolvedValue({
+      read_file: tool({
+        description: "Read a file",
+        inputSchema: z.object({ path: z.string() }),
+        execute,
+      }),
+    });
+    let calls = 0;
+    useModel(
+      new MockLanguageModelV3({
+        doGenerate: async () => {
+          throw new Error("Synthetic repair unavailable");
+        },
+        doStream: async ({ prompt }) => {
+          if (calls++ === 0) {
+            return toolCallReply("read_file", '{"path">"/tmp/a.txt"}');
+          }
+          const result = prompt
+            .flatMap((message) =>
+              message.role === "tool" ? message.content : [],
+            )
+            .find((part) => part.type === "tool-result");
+          if (result?.output.type !== "error-text") {
+            throw new Error("Expected an invalid tool result");
+          }
+          throw new Error(result.output.value);
+        },
+      }),
+    );
+
+    const chunks = await sendTurn("Read /tmp/a.txt");
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(chunks.filter((chunk) => chunk.type === "error")).toHaveLength(1);
+    await expect.poll(runStatus).toBe("failed");
+    expect(
+      await ConversationChatErrorModel.findByConversation(conversationId),
+    ).toHaveLength(1);
   });
 
   test.each(["length", "other"] as const)(

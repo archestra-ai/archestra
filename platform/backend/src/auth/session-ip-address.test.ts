@@ -1,6 +1,6 @@
 import { getIP } from "@better-auth/core/utils/ip";
+import { describe, expect, test } from "vitest";
 import { auth as betterAuth } from "@/auth/better-auth";
-import { describe, expect, test } from "@/test";
 
 /**
  * Better Auth stores the IP it resolves from the request on each new session,

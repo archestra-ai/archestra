@@ -917,6 +917,30 @@ class ToolModel {
     });
   }
 
+  /** A proxy tool entering the catalog is a new shared definition even
+   * though its existing ID and assignments are retained.
+   */
+  private static async adoptProxyTools(
+    catalogId: string,
+    toolNames: string[],
+    tx?: Transaction,
+  ) {
+    const executor = tx ?? db;
+    const adopted = await executor
+      .update(schema.toolsTable)
+      .set({ catalogId })
+      .where(
+        and(
+          isNull(schema.toolsTable.catalogId),
+          isNull(schema.toolsTable.agentId),
+          isNull(schema.toolsTable.delegateToAgentId),
+          inArray(schema.toolsTable.name, toolNames),
+        ),
+      )
+      .returning({ id: schema.toolsTable.id });
+    return adopted.length > 0;
+  }
+
   /**
    * Bulk create tools for an MCP server (catalog-based tools)
    * Fetches existing tools in a single query, then bulk inserts only new tools
@@ -967,19 +991,11 @@ class ToolModel {
       ...legacyNameByInputName.values(),
     ];
 
-    // Upgrade proxy-discovered tools (catalogId=NULL) to this catalog.
-    // Preserves existing tool IDs and agent_tools links.
-    await executor
-      .update(schema.toolsTable)
-      .set({ catalogId })
-      .where(
-        and(
-          isNull(schema.toolsTable.catalogId),
-          isNull(schema.toolsTable.agentId),
-          isNull(schema.toolsTable.delegateToAgentId),
-          inArray(schema.toolsTable.name, toolNames),
-        ),
-      );
+    let added = await ToolModel.adoptProxyTools(
+      catalogId,
+      toolNames,
+      install?.tx,
+    );
 
     // Fetch all existing tools for this catalog in a single query
     const existingTools = await executor
@@ -1062,15 +1078,7 @@ class ToolModel {
         .onConflictDoNothing()
         .returning();
 
-      // The return value includes existing tools for assignment. Queue a
-      // recheck only for real insertions, so backfills cannot ping-pong.
-      if (insertedTools.length && install?.recheckSiblingsOf) {
-        await McpServerToolDescriptionModel.requestSiblingRefresh(
-          install.tx,
-          catalogId,
-          install.recheckSiblingsOf,
-        );
-      }
+      added ||= insertedTools.length > 0;
 
       // If some tools weren't inserted due to conflict, fetch them
       if (insertedTools.length < toolsToInsert.length) {
@@ -1097,6 +1105,16 @@ class ToolModel {
       } else {
         resultTools.push(...insertedTools);
       }
+    }
+
+    // Existing tools also appear in the result for assignment. Only actual
+    // catalog additions should trigger another round of sibling checks.
+    if (added && install?.recheckSiblingsOf) {
+      await McpServerToolDescriptionModel.requestSiblingRefresh(
+        install.tx,
+        catalogId,
+        install.recheckSiblingsOf,
+      );
     }
 
     // Return tools in the same order as input (a grandfathered legacy row is
@@ -3000,21 +3018,11 @@ class ToolModel {
       .from(schema.internalMcpCatalogTable)
       .where(eq(schema.internalMcpCatalogTable.id, catalogId));
 
-    // Upgrade proxy-discovered tools (catalogId=NULL) to this catalog.
-    // Defensive: proxy tools could be created between install and reinstall.
-    if (toolNames.length > 0) {
-      await executor
-        .update(schema.toolsTable)
-        .set({ catalogId })
-        .where(
-          and(
-            isNull(schema.toolsTable.catalogId),
-            isNull(schema.toolsTable.agentId),
-            isNull(schema.toolsTable.delegateToAgentId),
-            inArray(schema.toolsTable.name, toolNames),
-          ),
-        );
-    }
+    const adopted = await ToolModel.adoptProxyTools(
+      catalogId,
+      toolNames,
+      install?.tx,
+    );
 
     // Fetch ALL existing tools for this catalog (regardless of name)
     // This allows us to match by raw tool name even when catalog name changed
@@ -3187,6 +3195,14 @@ class ToolModel {
         .returning();
 
       created.push(...insertedTools);
+    }
+
+    if (install && (adopted || created.length > 0)) {
+      await McpServerToolDescriptionModel.requestSiblingRefresh(
+        install.tx,
+        catalogId,
+        install.mcpServerId,
+      );
     }
 
     // Cleanup: Delete orphaned tools that weren't synced

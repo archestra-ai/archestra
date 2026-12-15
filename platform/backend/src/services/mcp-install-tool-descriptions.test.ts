@@ -451,6 +451,48 @@ describe("backfill of installations that predate per-installation descriptions",
     expect(await pending()).toEqual([]);
   });
 
+  test("a proxy-only catalog addition preserves the tool id and rechecks siblings", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+    makeTool,
+  }) => {
+    for (const mode of ["install", "backfill", "refresh"] as const) {
+      const name = "notebook_" + mode;
+      const catalog = await makeInternalMcpCatalog({
+        name,
+        serverType: "remote",
+      });
+      const connect = () =>
+        makeMcpServer({ catalogId: catalog.id, serverType: "remote" });
+      const a = await connect();
+      const b = await connect();
+      const read = { name: "read", inputSchema: { type: "object" } };
+      const share = { ...read, name: "share" };
+      await syncInstallTools(a, [read], "install");
+      const proxy = await makeTool({
+        name: ToolModel.slugifyName(name, "share"),
+        rawName: "share",
+        catalogId: null,
+      });
+      await syncInstallTools(b, [read, share], mode);
+      const rechecks = await McpServerModel.findMissingToolDescriptions({
+        limit: 10,
+      });
+      expect(rechecks.map((s) => s.id)).toEqual([a.id]);
+      await syncInstallTools(rechecks[0], [read, share], "backfill");
+      const members = await db
+        .select()
+        .from(schema.mcpServerToolDescriptionsTable)
+        .where(eq(schema.mcpServerToolDescriptionsTable.toolId, proxy.id));
+      expect(members.map((m) => m.mcpServerId).sort()).toEqual(
+        [a.id, b.id].sort(),
+      );
+      expect(
+        await McpServerModel.findMissingToolDescriptions({ limit: 10 }),
+      ).toEqual([]);
+    }
+  });
+
   test("a slow recheck cannot consume a newer tool addition", async ({
     makeInternalMcpCatalog,
     makeMcpServer,

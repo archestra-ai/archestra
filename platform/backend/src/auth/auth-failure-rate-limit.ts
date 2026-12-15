@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { RateLimiterMemory, RateLimiterRes } from "rate-limiter-flexible";
 import config from "@/config";
 import logger from "@/logging";
+import { registerProcessLocalCache } from "@/process-local-cache-registry";
 import { ApiError } from "@/types";
 
 /**
@@ -14,9 +15,20 @@ import { ApiError } from "@/types";
 const MAX_FAILURES = 300;
 const WINDOW_SECONDS = 60;
 
-const authFailureLimiter = new RateLimiterMemory({
+let authFailureLimiter = new RateLimiterMemory({
   points: MAX_FAILURES,
   duration: WINDOW_SECONDS,
+});
+
+// The counts live in this process: tests start each case with none, as they
+// do for the other process-local caches.
+registerProcessLocalCache({
+  clear() {
+    authFailureLimiter = new RateLimiterMemory({
+      points: MAX_FAILURES,
+      duration: WINDOW_SECONDS,
+    });
+  },
 });
 
 /**

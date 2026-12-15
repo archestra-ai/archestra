@@ -1,5 +1,5 @@
 import type { IncomingMessage, Server } from "node:http";
-import { PassThrough } from "node:stream";
+import { type Duplex, PassThrough } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
   type ClientWebSocketMessage,
@@ -112,9 +112,14 @@ type MessageHandler = (
   clientContext: WebSocketClientContext,
 ) => Promise<void> | void;
 
+/** How long stop() lets an upgraded socket close by itself before destroying it. */
+const UPGRADED_SOCKET_CLOSE_GRACE_MS = 1000;
+
 /** @public — exported for testability (one instance per simulated replica) */
 export class WebSocketService {
   private wss: WebSocketServer | null = null;
+  /** Every socket this service took over from an HTTP server and is still open. */
+  private readonly upgradedSockets = new Set<Duplex>();
   /**
    * Relays MCP status events to every replica. A browser holds its socket on
    * whichever pod the load balancer picked, which is rarely the pod doing the
@@ -301,6 +306,11 @@ export class WebSocketService {
     this.wss = new WSS({
       server: httpServer,
       path,
+    });
+    this.wss.on("connection", (_ws, request) => {
+      const socket = request.socket;
+      this.upgradedSockets.add(socket);
+      socket.once("close", () => this.upgradedSockets.delete(socket));
     });
     if (BrowserStreamSocketClientContext.isBrowserStreamEnabled()) {
       this.browserStreamContext = new BrowserStreamSocketClientContext({
@@ -1820,6 +1830,17 @@ export class WebSocketService {
         logger.info("WebSocket server closed");
       });
       this.wss = null;
+    }
+
+    // An upgraded socket is no longer an HTTP connection: closeAllConnections()
+    // skips it, and the HTTP server's close() waits for it. Clients get a
+    // moment to finish the close handshake; peers that do not answer are cut,
+    // so shutdown is not held until its deadline.
+    const stillOpen = [...this.upgradedSockets];
+    if (stillOpen.length > 0) {
+      setTimeout(() => {
+        for (const socket of stillOpen) socket.destroy();
+      }, UPGRADED_SOCKET_CLOSE_GRACE_MS).unref();
     }
   }
 

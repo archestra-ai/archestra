@@ -227,6 +227,25 @@ describe("handleApiError exception reporting", () => {
     expect(toast.error).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [
+      "an HTML error page",
+      "<!doctype html><html><head><title>502 - Bad Gateway</title></head></html>",
+    ],
+    [
+      "a plain-text error",
+      "upstream connect error or disconnect/reset before headers",
+    ],
+  ])("does not report %s from a proxy in front of the API", async (_, body) => {
+    // What the SDK hands over when the error body is not JSON.
+    handleApiError({ error: body });
+    await flush();
+
+    expect(captureException).not.toHaveBeenCalled();
+    // Still surfaced to the user.
+    expect(toast.error).toHaveBeenCalledTimes(1);
+  });
+
   it("reports a service outage", async () => {
     handleApiError({
       error: {

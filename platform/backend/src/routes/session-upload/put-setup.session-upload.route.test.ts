@@ -86,7 +86,7 @@ describe("PUT /api/session-uploads/setup", () => {
     expect(response.statusCode, response.body).toBe(422);
   });
 
-  test("gives the dreamer the setup, with the checkout of each repo, where the dreamer is on", async ({
+  test("gives the dreamer the setup, each file whole, with the checkout of each repo, where the dreamer is on", async ({
     makeUser,
     makeOrganization,
   }) => {
@@ -116,7 +116,7 @@ describe("PUT /api/session-uploads/setup", () => {
       ruleFiles: [
         {
           label: "~/.claude/CLAUDE.md (personal, every repo)",
-          text: "x".repeat(20_000),
+          text: "x".repeat(25_000),
         },
         {
           label: "demo: AGENTS.md (shared with the team)",

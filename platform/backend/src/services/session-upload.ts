@@ -215,8 +215,6 @@ const DEACTIVATED = "The identity provider deactivated this device's user.";
 const NOT_NAMED =
   "This file is not one the session named. Send the session first.";
 
-/** The characters of a file that the dreamer reads, as its CLI sends them. */
-const DREAMER_TEXT_CHARS = 20_000;
 /** The items of each kind that the dreamer takes. */
 const DREAMER_ITEMS_MAX = 500;
 
@@ -224,13 +222,12 @@ const gunzipAsync = promisify(gunzip);
 
 /**
  * The person's uploaded rule files and skills in the shape the dreamer
- * reads, with the newest checkout of each of their repos.
+ * reads, each file whole, with the newest checkout of each of their repos.
  */
 async function dreamerSetup(
   owner: Caller["owner"],
 ): Promise<DreamerAgentSetup> {
   const items = await AgentSetupItemModel.findForUser(owner);
-  const cut = (text: string) => [...text].slice(0, DREAMER_TEXT_CHARS).join("");
   const repos = new Set<string>();
   for (const { scope } of items) {
     if (typeof scope === "object" && "repo" in scope) repos.add(scope.repo);
@@ -239,7 +236,7 @@ async function dreamerSetup(
     ruleFiles: items
       .filter(({ kind }) => kind === "rule")
       .slice(0, DREAMER_ITEMS_MAX)
-      .map((item) => ({ label: item.label, text: cut(item.text) })),
+      .map((item) => ({ label: item.label, text: item.text })),
     skills: items
       .filter(({ kind }) => kind === "skill")
       .slice(0, DREAMER_ITEMS_MAX)
@@ -248,7 +245,7 @@ async function dreamerSetup(
         scope: item.scope,
         description: item.description,
         path: item.path,
-        text: cut(item.text),
+        text: item.text,
       })),
     repoRoots: await CodingSessionModel.findCheckouts({
       owner,

@@ -215,8 +215,10 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
         right: MARGIN,
     });
     // With the default (low) hugging, the fitting size of a vertical stack
-    // leaves out the inset on the trailing side: the window ends where the
-    // buttons end. Required hugging keeps the margin on the right too.
+    // leaves out the inset on the trailing side: the window ends where its
+    // widest view ends. Required hugging keeps the margin on the right too.
+    // A row wider than `WIDTH` still widens the window instead of being cut,
+    // because the button row below follows the width of the stack.
     stack.setHuggingPriority_forOrientation(
         NSLayoutPriorityRequired,
         NSLayoutConstraintOrientation::Horizontal,
@@ -272,7 +274,13 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
     if let Some(last) = stack.arrangedSubviews().lastObject() {
         stack.setCustomSpacing_afterView(18.0, &last);
     }
-    stack.addArrangedSubview(&button_row(mtm, id, view));
+    let buttons = button_row(mtm, id, view);
+    stack.addArrangedSubview(&buttons);
+    // The buttons end at the right margin, however wide the window is.
+    buttons
+        .widthAnchor()
+        .constraintEqualToAnchor_constant(&stack.widthAnchor(), -2.0 * MARGIN)
+        .setActive(true);
     Retained::into_super(stack)
 }
 
@@ -335,7 +343,8 @@ fn row_view(mtm: MainThreadMarker, row: &Row) -> Retained<NSView> {
 }
 
 /// The buttons at the right edge, the last one the default one (Enter)
-/// once the run ended.
+/// once the run ended. The row is at least as wide as the text; the caller
+/// pins it to the width of the window.
 fn button_row(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
     let target = target(mtm);
     let row = NSStackView::new(mtm);
@@ -362,7 +371,7 @@ fn button_row(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView>
     }
     row.setTranslatesAutoresizingMaskIntoConstraints(false);
     row.widthAnchor()
-        .constraintEqualToConstant(WIDTH)
+        .constraintGreaterThanOrEqualToConstant(WIDTH)
         .setActive(true);
     row.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
     Retained::into_super(row)

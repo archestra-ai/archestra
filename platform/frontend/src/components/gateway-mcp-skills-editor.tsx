@@ -1,6 +1,10 @@
 "use client";
 
-import type { archestraApiTypes } from "@archestra/shared";
+import {
+  type archestraApiTypes,
+  isSpecCompliantSkillDescription,
+  isSpecCompliantSkillName,
+} from "@archestra/shared";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import {
   SkillSelectionEditor,
@@ -10,6 +14,9 @@ import { useExternalMcpSkills } from "@/lib/skills/skill.query";
 
 type McpSkillSelection = NonNullable<
   archestraApiTypes.UpdateAgentSkillsData["body"]["mcpSkills"]
+>[number];
+type ExternalMcpSkill = NonNullable<
+  ReturnType<typeof useExternalMcpSkills>["data"]
 >[number];
 type AssignedMcpSkill =
   archestraApiTypes.GetAgentSkillsResponses["200"]["mcpSkills"][number];
@@ -68,8 +75,9 @@ export function GatewayMcpSkillsEditor({
       name: skill.name,
       description: skill.description,
       searchText: skill.serverName,
-      badge: `${skill.serverName} · MCP`,
+      badge: skill.serverName,
       removeLabel: `Remove ${skill.name} (${skill.serverName})`,
+      ...unpublishable(skill),
       icon: (
         <McpCatalogIcon
           icon={skill.icon}
@@ -95,19 +103,19 @@ export function GatewayMcpSkillsEditor({
 }
 
 function storedItem(skill: AssignedMcpSkill): SkillSelectionItem {
-  const name = skill.name ?? skill.uri;
+  const name = skill.name ?? nameFromSkillUri(skill.uri);
   const serverName = skill.serverName ?? "Removed connection";
   return {
     id: mcpSkillKey(skill),
     name,
     description: skill.description ?? undefined,
     searchText: serverName,
-    badge: `${serverName} · MCP`,
+    badge: serverName,
     removeLabel: `Remove ${name} (${serverName})`,
     // Shown on the chip's details: why a saved selection is not served.
     disabledReason: skill.published
       ? undefined
-      : "Not served right now: the MCP server no longer lists this skill in a form that can be published, or its connection is unavailable in this environment.",
+      : "Not served: the server stopped listing it, or its connection isn't available here. It returns once the server lists it again.",
     icon: (
       <McpCatalogIcon
         icon={null}
@@ -117,4 +125,50 @@ function storedItem(skill: AssignedMcpSkill): SkillSelectionItem {
       />
     ),
   };
+}
+
+/**
+ * Greys out a candidate MCP hosts would refuse, with the reason, instead of
+ * letting the save fail. The listing checks the UI can make; the API's
+ * check on save stays the authority (it also checks the resource layout).
+ */
+function unpublishable(
+  skill: Pick<ExternalMcpSkill, "name" | "description">,
+): Pick<SkillSelectionItem, "disabled" | "disabledReason"> {
+  if (!isSpecCompliantSkillName(skill.name)) {
+    return {
+      disabled: true,
+      disabledReason:
+        "Name breaks the Agent Skills naming rules (lowercase letters, digits, single hyphens), so MCP hosts would refuse it",
+    };
+  }
+  if (
+    skill.description != null &&
+    !isSpecCompliantSkillDescription(skill.description)
+  ) {
+    return {
+      disabled: true,
+      disabledReason:
+        "Description is outside the Agent Skills limits, so MCP hosts would refuse it",
+    };
+  }
+  return {};
+}
+
+/**
+ * A readable name for a saved skill the upstream no longer lists, so its
+ * listed name is unknown: the folder its `SKILL.md` sits in
+ * (`skill://acme/refunds/SKILL.md` → `refunds`), or the URI itself.
+ */
+function nameFromSkillUri(uri: string): string {
+  const folder = uri
+    .replace(/\/SKILL\.md$/, "")
+    .split("/")
+    .pop();
+  if (!folder || folder === uri) return uri;
+  try {
+    return decodeURIComponent(folder);
+  } catch {
+    return folder;
+  }
 }

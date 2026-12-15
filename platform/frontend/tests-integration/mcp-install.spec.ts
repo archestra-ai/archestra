@@ -6,7 +6,7 @@ import { expect, test } from "./fixtures";
 function makeConfidentialOAuthCatalog() {
   const serverUrl = "https://mcp.example.com/mcp";
   return makeCatalogItem({
-    id: "confidential-oauth-credentials-test",
+    id: "12345678-1234-4234-8234-123456789020",
     name: "Confidential OAuth MCP",
     serverType: "remote",
     serverUrl,
@@ -115,7 +115,7 @@ test.describe("Add Remote MCP Server", () => {
     mswControl,
   }) => {
     const newCatalogItem = makeCatalogItem({
-      id: "test-remote-no-auth",
+      id: "12345678-1234-4234-8234-123456789021",
       name: "test-remote-noauth",
       serverType: "remote",
       multitenant: true,
@@ -204,7 +204,7 @@ test.describe("Add Remote MCP Server", () => {
     mswControl,
   }) => {
     const newCatalogItem = makeCatalogItem({
-      id: "test-remote-bearer",
+      id: "12345678-1234-4234-8234-123456789022",
       name: "test-remote-bearer",
       serverType: "remote",
       multitenant: true,

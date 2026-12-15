@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::instance::RunningProgram;
 use super::model::{Action, AppStatus, PRODUCT, PROFILE_SOURCE, branded};
 use super::status::{Board, End, Found, Kind, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
@@ -234,6 +235,13 @@ pub trait Program {
         let ran = self.run(arguments, cancel);
         ran.lines.iter().for_each(each);
         ran
+    }
+
+    /// The program that this tray icon runs, as it was at its start. A
+    /// newer one in `~/.archestra/bin` is an update that it has not
+    /// started from yet.
+    fn running(&self) -> RunningProgram {
+        super::instance::started().cloned().unwrap_or_default()
     }
 }
 
@@ -1370,6 +1378,12 @@ fn check_for_updates(seams: &Seams<'_>) -> After {
     };
     let version = match found {
         Ok(Found::Newer(version)) => version,
+        // An update installed the program that Archestra serves while this
+        // tray icon ran: it starts again from it, and says the version
+        // then. This one is not the latest.
+        Ok(Found::Nothing) if seams.program.running().installed && installed_another(seams) => {
+            return After::Restart;
+        }
         Ok(Found::Nothing) => {
             seams
                 .desktop
@@ -1419,8 +1433,7 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         );
         return After::AskAgain;
     }
-    let installed = program::file_sha256(&layout::program_path(seams.env.home())).ok();
-    if installed.is_some() && installed.as_deref() != program::own_sha256() {
+    if installed_another(seams) {
         // The window says that the tray icon starts again, until it does.
         tracked.update(RunStatus::restarting);
         seams.desktop.status_changed(tracked);
@@ -1432,6 +1445,13 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     };
     end(seams, tracked, outcome, false);
     After::AskAgain
+}
+
+/// The program in `~/.archestra/bin` is another one than this tray icon
+/// runs: the tray icon starts again from it.
+fn installed_another(seams: &Seams<'_>) -> bool {
+    let installed = program::file_sha256(&layout::program_path(seams.env.home())).ok();
+    installed.is_some() && installed != seams.program.running().sha256
 }
 
 /// Why an update or its check failed: the step that failed says it, else
@@ -1869,6 +1889,14 @@ mod tests {
         home: std::path::PathBuf,
         runs: Mutex<Vec<String>>,
         effects: Mutex<VecDeque<Effect>>,
+        /// The program that the tray icon runs: the installed one, which
+        /// no test writes into `~/.archestra/bin` unless it says so.
+        running: RunningProgram,
+    }
+
+    /// The SHA-256 of the program that the tray icon of a test runs.
+    fn running_sha256() -> String {
+        program::sha256_hex(b"the program that runs")
     }
 
     impl Scripted {
@@ -1877,7 +1905,16 @@ mod tests {
                 home: home.to_owned(),
                 runs: Mutex::default(),
                 effects: Mutex::default(),
+                running: RunningProgram {
+                    sha256: Some(running_sha256()),
+                    installed: true,
+                },
             }
+        }
+
+        fn running(mut self, running: RunningProgram) -> Self {
+            self.running = running;
+            self
         }
 
         fn then(self, effect: impl FnOnce(&Path, &Cancel) -> Ran + Send + 'static) -> Self {
@@ -1895,6 +1932,10 @@ mod tests {
             self.runs.lock().unwrap().push(arguments.join(" "));
             let effect = self.effects.lock().unwrap().pop_front();
             effect.map_or_else(|| said(0, &[]), |effect| effect(&self.home, cancel))
+        }
+
+        fn running(&self) -> RunningProgram {
+            self.running.clone()
         }
     }
 
@@ -4143,6 +4184,57 @@ mod tests {
                 "Installation: Installed",
                 "Restart: Working…",
             ]
+        );
+    }
+
+    /// `archestra` in the background installed the program that Archestra
+    /// serves while the tray icon ran: the check finds nothing to download,
+    /// and the tray icon starts again from the new program, which says its
+    /// version. It does not call the program that runs the latest one.
+    #[test]
+    fn check_for_updates_starts_again_from_a_program_that_an_update_installed() {
+        let home = home();
+        let test = Test::new(home.path());
+        let installed = layout::program_path(home.path());
+        std::fs::create_dir_all(installed.parent().expect("bin")).expect("bin");
+        std::fs::write(&installed, b"the program that an update installed").expect("program");
+
+        let program = Scripted::new(home.path()).then(|_, _| said(0, &NOTHING_NEWER));
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(perform(&Action::CheckForUpdates, &seams), After::Restart);
+        assert_eq!(program.runs(), ["update --check --events"]);
+        assert!(person.told().is_empty());
+        assert!(person.asked().is_empty());
+
+        // A build of a developer stays as it is: it says what it is.
+        let program = Scripted::new(home.path())
+            .running(RunningProgram {
+                sha256: Some(running_sha256()),
+                installed: false,
+            })
+            .then(|_, _| said(0, &NOTHING_NEWER));
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
+        assert_eq!(
+            person.told(),
+            [format!(
+                "You're already using the latest version of Acme AI ({PROGRAM_VERSION})."
+            )]
+        );
+
+        // The program that runs is the installed one: the latest.
+        std::fs::write(&installed, b"the program that runs").expect("program");
+        let program = Scripted::new(home.path()).then(|_, _| said(0, &NOTHING_NEWER));
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
+        assert_eq!(
+            person.told(),
+            [format!(
+                "You're already using the latest version of Acme AI ({PROGRAM_VERSION})."
+            )]
         );
     }
 

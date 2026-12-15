@@ -1,0 +1,404 @@
+//! File operations of a run: what identifies the bytes of a file, writes
+//! through a temporary file, file modes, and the folders a run makes and
+//! removes.
+//!
+//! Modes are Unix permission bits. On Windows they are not set: files in
+//! the user's profile get the profile's own access list, which only the
+//! user (and the system's administrators) can read.
+
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::SystemTime;
+
+use crate::program::sha256_hex;
+
+/// The bytes of a file at one moment, and what identifies them.
+#[derive(Debug, Clone)]
+pub(crate) struct Snapshot {
+    /// `None`: there is no file.
+    pub bytes: Option<Vec<u8>>,
+    /// The permission bits (Unix).
+    pub mode: Option<u32>,
+    identity: Option<Identity>,
+}
+
+/// Length, modification time, the file's inode on Unix, and the SHA-256.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Identity {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    inode: (u64, u64),
+    sha256: String,
+}
+
+impl Snapshot {
+    pub fn missing() -> Self {
+        Self {
+            bytes: None,
+            mode: None,
+            identity: None,
+        }
+    }
+
+    /// Reads a file. No file is a snapshot with no bytes.
+    pub fn read(path: &Path) -> io::Result<Self> {
+        let mut file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::missing()),
+            Err(error) => return Err(error),
+        };
+        let metadata = file.metadata()?;
+        if metadata.is_dir() {
+            return Err(io::Error::other(format!("{} is a folder", path.display())));
+        }
+        let mut bytes = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+        file.read_to_end(&mut bytes)?;
+        let identity = Identity {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            inode: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+            sha256: sha256_hex(&bytes),
+        };
+        Ok(Self {
+            bytes: Some(bytes),
+            mode: Some(mode_of(&metadata)),
+            identity: Some(identity),
+        })
+    }
+
+    /// `true` when both are the same bytes of the same file (or both are no
+    /// file).
+    #[cfg(test)]
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.identity == other.identity
+    }
+
+    /// `true` when the file at `path` is still the one this snapshot read:
+    /// the same length, time and inode, and the same bytes. It runs under a
+    /// lock that Claude Code waits for, so it compares the bytes directly
+    /// rather than hashing them, and stops at the first difference.
+    pub fn still_at(&self, path: &Path) -> bool {
+        let Some(identity) = &self.identity else {
+            return matches!(fs::metadata(path), Err(error) if error.kind() == io::ErrorKind::NotFound);
+        };
+        let Ok(mut file) = fs::File::open(path) else {
+            return false;
+        };
+        let Ok(metadata) = file.metadata() else {
+            return false;
+        };
+        #[cfg(unix)]
+        let same_inode = {
+            use std::os::unix::fs::MetadataExt;
+            (metadata.dev(), metadata.ino()) == identity.inode
+        };
+        #[cfg(not(unix))]
+        let same_inode = true;
+        if !same_inode
+            || metadata.len() != identity.len
+            || metadata.modified().ok() != identity.modified
+        {
+            return false;
+        }
+        let Some(bytes) = &self.bytes else {
+            return false;
+        };
+        let mut now = Vec::with_capacity(bytes.len());
+        file.read_to_end(&mut now).is_ok() && now == *bytes
+    }
+
+    pub fn bytes(&self) -> Option<&[u8]> {
+        self.bytes.as_deref()
+    }
+}
+
+/// The permission bits of a file (Unix). On Windows: 0600, the mode a
+/// private file has in a receipt.
+pub(crate) fn mode_of(metadata: &fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o7777
+    }
+    #[cfg(windows)]
+    {
+        let _ = metadata;
+        0o600
+    }
+}
+
+/// Sets the permission bits of a file (Unix only).
+pub(crate) fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+    }
+    #[cfg(windows)]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
+}
+
+/// `true` when two modes are the same for this system (always on Windows).
+pub(crate) fn same_mode(a: u32, b: u32) -> bool {
+    cfg!(windows) || a == b
+}
+
+/// A new temporary file beside `path` with `bytes` and `mode`, synced to
+/// the disk.
+pub(crate) fn write_temporary(path: &Path, bytes: &[u8], mode: u32) -> io::Result<PathBuf> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(format!(
+        ".{}.{}.archestra-tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temporary = path.with_file_name(name);
+    let written = (|| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(bytes)?;
+        // The umask can take bits away at the open; set them exactly.
+        set_mode(&temporary, mode)?;
+        file.sync_all()
+    })();
+    match written {
+        Ok(()) => Ok(temporary),
+        Err(error) => {
+            let _ = fs::remove_file(&temporary);
+            Err(error)
+        }
+    }
+}
+
+/// Removes the temporary files in these folders that a process left when
+/// it died between the write and the rename. The file of a process that is
+/// still running stays, as does every file of this process.
+pub(crate) fn remove_dead_temporaries(folders: &[PathBuf]) {
+    let mut folders: Vec<&PathBuf> = folders.iter().collect();
+    folders.sort();
+    folders.dedup();
+    for folder in folders {
+        let Ok(entries) = fs::read_dir(folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(pid) = name.to_str().and_then(temporary_pid) else {
+                continue;
+            };
+            let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+            if is_file && pid != std::process::id() && !is_running(pid) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// The process in the name of a temporary file that
+/// [`write_temporary`] made: `<name>.<pid>.<n>.archestra-tmp`.
+fn temporary_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_suffix(".archestra-tmp")?;
+    let (rest, counter) = rest.rsplit_once('.')?;
+    let (file, pid) = rest.rsplit_once('.')?;
+    counter.parse::<u64>().ok()?;
+    (!file.is_empty()).then_some(())?;
+    pid.parse().ok()
+}
+
+/// `false` only when no process has this id.
+#[cfg(unix)]
+pub(crate) fn is_running(pid: u32) -> bool {
+    use rustix::process::{Pid, test_kill_process};
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return true;
+    };
+    // Another user's process answers "not permitted": it is running.
+    !matches!(test_kill_process(pid), Err(rustix::io::Errno::SRCH))
+}
+
+/// `false` only when no process has this id, or its process has ended.
+#[cfg(windows)]
+pub(crate) fn is_running(pid: u32) -> bool {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, FALSE, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    use crate::bridge::win32::owned_handle;
+
+    // SAFETY: plain values; the handle it returns is owned below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) };
+    let process = match owned_handle(handle) {
+        Ok(process) => process,
+        // No process has this id. Any other refusal, such as the process
+        // of another user, means it is there.
+        Err(error) => return error.raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32),
+    };
+    let mut code = 0u32;
+    // SAFETY: the handle is open for queries, and `code` is a valid place
+    // for the answer.
+    let answered = unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } != FALSE;
+    // A process that cannot be asked counts as running. One that ended
+    // with the code 259 does too: it is the code of a running process.
+    !answered || code == STILL_ACTIVE as u32
+}
+
+/// Puts a temporary file in the place of `path` in one rename, and syncs
+/// the folder (Unix) so that the rename survives a power loss.
+pub(crate) fn rename_into_place(temporary: &Path, path: &Path) -> io::Result<()> {
+    if let Err(error) = rename(temporary, path) {
+        let _ = fs::remove_file(temporary);
+        return Err(error);
+    }
+    sync_parent(path);
+    Ok(())
+}
+
+/// Puts a temporary file in the place of `path` in one rename. An edit
+/// does this under the file's lock, and syncs the folder after the lock.
+pub(crate) fn rename(temporary: &Path, path: &Path) -> io::Result<()> {
+    fs::rename(temporary, path)
+}
+
+/// Syncs the folder of `path` (Unix), so that a rename in it survives a
+/// power loss. Best effort: the rename is done either way.
+pub(crate) fn sync_parent(path: &Path) {
+    #[cfg(unix)]
+    if let Some(parent) = path.parent() {
+        let _ = fs::File::open(parent).and_then(|folder| folder.sync_all());
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Writes a file that only the user reads (receipts, the journal): a
+/// temporary file with mode 0600, a sync and a rename. Missing folders are
+/// made.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let temporary = write_temporary(path, bytes, 0o600)?;
+    rename_into_place(&temporary, path)
+}
+
+/// The folders from the top down that are missing above (and including)
+/// `folder`.
+pub(crate) fn missing_folders(folder: &Path) -> Vec<PathBuf> {
+    let mut missing: Vec<PathBuf> = folder
+        .ancestors()
+        .take_while(|ancestor| !ancestor.as_os_str().is_empty() && !ancestor.exists())
+        .map(Path::to_path_buf)
+        .collect();
+    missing.reverse();
+    missing
+}
+
+/// Removes the folders that are empty, the deepest first. A folder that has
+/// something in it, or is gone, stays as it is.
+pub(crate) fn remove_empty_folders(folders: &[PathBuf]) {
+    let mut folders: Vec<&PathBuf> = folders.iter().collect();
+    folders.sort_by_key(|folder| std::cmp::Reverse(folder.components().count()));
+    for folder in folders {
+        // `remove_dir` removes only an empty folder.
+        let _ = fs::remove_dir(folder);
+    }
+}
+
+/// The SHA-256 of bytes, as undo entries keep it.
+pub(crate) fn bytes_hash(bytes: &[u8]) -> String {
+    sha256_hex(bytes)
+}
+
+/// Why the file behind a symbolic link cannot be changed.
+#[derive(Debug)]
+pub(crate) enum LinkError {
+    /// The link points at a file that is not there (a dotfiles folder that
+    /// is not cloned or not mounted yet). Writing would replace the link.
+    Dangling {
+        target: PathBuf,
+    },
+    Io(io::Error),
+}
+
+/// The file a path names, through symbolic links, so that an edit
+/// replaces the file and keeps the link. A path that does not exist is
+/// its own. A link whose file is not there is an error: an edit must not
+/// put a file in the place of the user's link.
+pub(crate) fn real_path(path: &Path) -> Result<PathBuf, LinkError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => match fs::canonicalize(path) {
+            Ok(real) => Ok(real),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(LinkError::Dangling {
+                target: fs::read_link(path).unwrap_or_default(),
+            }),
+            Err(error) => Err(LinkError::Io(error)),
+        },
+        _ => Ok(path.to_path_buf()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snapshot_sees_a_replaced_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("a.json");
+        assert!(
+            Snapshot::read(&path)
+                .expect("read")
+                .same_as(&Snapshot::missing())
+        );
+        fs::write(&path, "{}").expect("write");
+        let first = Snapshot::read(&path).expect("read");
+        assert_eq!(first.bytes(), Some(&b"{}"[..]));
+        assert!(first.same_as(&Snapshot::read(&path).expect("read")));
+        // Same length, other bytes, put in place by a rename.
+        let temporary = write_temporary(&path, b"[]", 0o644).expect("temp");
+        rename_into_place(&temporary, &path).expect("rename");
+        assert!(!first.same_as(&Snapshot::read(&path).expect("read")));
+    }
+
+    #[test]
+    fn private_files_have_mode_0600_and_folders_are_tracked() {
+        let dir = tempfile::tempdir().expect("dir");
+        let folder = dir.path().join("a").join("b");
+        assert_eq!(
+            missing_folders(&folder),
+            vec![dir.path().join("a"), folder.clone()]
+        );
+        let file = folder.join("r.json");
+        write_private(&file, b"{}").expect("write");
+        #[cfg(unix)]
+        assert_eq!(mode_of(&fs::metadata(&file).expect("meta")), 0o600);
+        // Not empty: stays.
+        remove_empty_folders(&[dir.path().join("a"), folder.clone()]);
+        assert!(file.exists());
+        fs::remove_file(&file).expect("remove");
+        remove_empty_folders(&[dir.path().join("a"), folder.clone()]);
+        assert!(!dir.path().join("a").exists());
+        // No temporary file is left behind.
+        assert_eq!(fs::read_dir(dir.path()).expect("read").count(), 0);
+    }
+}

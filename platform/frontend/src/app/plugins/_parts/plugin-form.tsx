@@ -29,6 +29,7 @@ export function PluginForm({
   pluginSlug,
   isGithubPlugin = false,
   pluginId,
+  savedLabels,
   activeSection,
   nameTaken = null,
 }: {
@@ -52,6 +53,8 @@ export function PluginForm({
    * visibility fields, which nothing reads once the plugin has converted.
    */
   pluginId?: string;
+  /** The saved plugin's labels, for the IaC-managed lock on its access. */
+  savedLabels?: ReadonlyArray<{ key: string; value: string }>;
   activeSection: "general" | "permissions";
   /** Whose visible plugin for the same client carries this name, if any. */
   nameTaken?: "own" | "other" | null;
@@ -111,6 +114,7 @@ export function PluginForm({
         <ResourceAccessSection
           resource="plugin"
           id={pluginId}
+          labels={savedLabels}
           grants={draft.initialGrants}
           onGrantsChange={(initialGrants) => onChange({ initialGrants })}
           standalone

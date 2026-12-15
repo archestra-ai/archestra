@@ -36,6 +36,21 @@ pub(crate) fn configure(command: &mut Command) {
 #[cfg(not(windows))]
 pub(crate) fn configure(_command: &mut Command) {}
 
+/// For a program that shares the terminal of this process. Windows: when
+/// this process has no console window (a link or a double-click started it),
+/// a console program would open a window of its own, so it gets none.
+#[cfg(windows)]
+pub(crate) fn share_console(command: &mut std::process::Command) {
+    use std::os::windows::process::CommandExt;
+
+    if !super::win32::has_console_window() {
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn share_console(_command: &mut std::process::Command) {}
+
 /// Takes the process tree of a child that just started.
 #[cfg(windows)]
 pub(crate) fn attach(child: &Child) -> ProcessTree {
@@ -54,11 +69,35 @@ pub(crate) fn attach(_child: &Child) -> ProcessTree {
     ProcessTree {}
 }
 
+/// A job object that ends the process `process` (a handle of a child that
+/// was started suspended) when its handle closes, and only that process:
+/// the processes it starts are not in the job, so a browser that it opens
+/// lives on. For a command whose console processes end with its
+/// pseudo-console.
+#[cfg(windows)]
+pub(crate) fn program_only_job(
+    process: std::os::windows::io::RawHandle,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+
+    job_of(process, JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)
+}
+
 /// Makes a job object that ends its processes when its handle closes, and
 /// puts the process `process` (a handle of a child) in it.
 #[cfg(windows)]
 fn kill_on_close_job(
     process: std::os::windows::io::RawHandle,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    job_of(process, 0)
+}
+
+/// A job object that ends its processes when its handle closes, with the
+/// limits `more` too, with the process `process` in it.
+#[cfg(windows)]
+fn job_of(
+    process: std::os::windows::io::RawHandle,
+    more: windows_sys::Win32::System::JobObjects::JOB_OBJECT_LIMIT,
 ) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::AsRawHandle;
 
@@ -73,7 +112,7 @@ fn kill_on_close_job(
     // SAFETY: no attributes and no name: an anonymous job.
     let job = owned_handle(unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) })?;
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | more;
     // SAFETY: the job handle is valid, and the pointer and the size are
     // those of `limits`, which lives for the call.
     let limited = unsafe {

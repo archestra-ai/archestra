@@ -95,15 +95,19 @@ function showHandoff(params: {
       }
     >
       <ApprovedHandoff
-        clientId={params.clientId}
-        clientLabel={params.label}
+        apps={[
+          {
+            clientId: params.clientId,
+            clientLabel: params.label,
+            gateway: { id: "gateway-1", name: "My Gateway" },
+            mcpServerName: "archestra",
+            proxySelected: false,
+            skillsSelected: false,
+            clientSteps: null,
+          },
+        ]}
         appName="Archestra"
         platform={params.platform}
-        gateway={{ id: "gateway-1", name: "My Gateway" }}
-        mcpServerName="archestra"
-        proxySelected={false}
-        skillsSelected={false}
-        clientSteps={null}
       />
     </QueryClientProvider>,
   );

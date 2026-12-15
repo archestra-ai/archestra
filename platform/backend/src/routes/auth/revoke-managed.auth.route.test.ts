@@ -351,10 +351,11 @@ describe("managed OAuth access-token revocation", () => {
         token_type_hint: "refresh_token",
       });
       expect(activeResponse.statusCode, activeResponse.body).toBe(200);
+      // A revoked refresh token is dropped, so the rotation grace window
+      // cannot bring it back.
       expect(
-        (await OAuthRefreshTokenModel.getByTokenHash(hash(activeRefresh)))
-          ?.revoked,
-      ).toBeTruthy();
+        await OAuthRefreshTokenModel.getByTokenHash(hash(activeRefresh)),
+      ).toBeNull();
       expect(
         await OAuthAccessTokenModel.getByTokenHash(hash(other)),
       ).toBeDefined();

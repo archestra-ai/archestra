@@ -92,6 +92,8 @@ const oauthServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
             issuer: z.string(),
             authorization_endpoint: z.string(),
             token_endpoint: z.string(),
+            revocation_endpoint: z.string(),
+            revocation_endpoint_auth_methods_supported: z.array(z.string()),
             // Omitted when dynamic client registration is disabled.
             registration_endpoint: z.string().optional(),
             jwks_uri: z.string(),
@@ -130,6 +132,14 @@ const oauthServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         issuer,
         authorization_endpoint: `${browserBaseUrl}${OAUTH_ENDPOINTS.authorize}`,
         token_endpoint: `${baseUrl}${OAUTH_ENDPOINTS.token}`,
+        // RFC 7009. A client that signs out revokes its tokens here, so a
+        // copy of them stops working at once and not at their expiry.
+        revocation_endpoint: `${baseUrl}${OAUTH_ENDPOINTS.revoke}`,
+        revocation_endpoint_auth_methods_supported: [
+          "client_secret_basic",
+          "client_secret_post",
+          "none",
+        ],
         // Only advertise DCR when it is enabled.
         ...(config.auth.dynamicClientRegistrationEnabled
           ? {

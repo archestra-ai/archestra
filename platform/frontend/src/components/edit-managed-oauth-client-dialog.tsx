@@ -181,6 +181,7 @@ export function EditManagedOAuthClientDialog({
         <ResourceAccessSection
           resource="oauthClient"
           id={oauthClient.id}
+          labels={oauthClient.labels}
           registerSave={registerSave}
           onDirtyChange={setPermissionsDirty}
         />

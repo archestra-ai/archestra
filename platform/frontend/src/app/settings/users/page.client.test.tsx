@@ -286,6 +286,17 @@ describe("Users settings — invitations tab", () => {
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
   });
 
+  it("keeps the users table on invitation links for users with read access only", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({ data: false } as ReturnType<
+      typeof useHasPermissions
+    >);
+    renderPage({ members, total: 1, searchParams: "tab=invitations" });
+
+    expect(screen.getByText(members[0].email)).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByText("No invitations")).not.toBeInTheDocument();
+  });
+
   it("falls back to the users tab for a ?tab=invitations link when invitations are disabled", () => {
     renderPage({
       members,

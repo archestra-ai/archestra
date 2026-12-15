@@ -10,6 +10,10 @@ import type { FastifyRequest } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { RateLimiterRes } from "rate-limiter-flexible";
 import { z } from "zod";
+import {
+  countUnauthenticatedResponse,
+  refuseRepeatedAuthFailures,
+} from "@/auth/auth-failure-rate-limit";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { ensureCimdClientRegistered, isCimdClientId } from "@/auth/cimd";
 import config from "@/config";
@@ -46,6 +50,7 @@ import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-cred
 // SPDX-SnippetEnd
 import { revokeManagedOauthClientAccessToken } from "@/services/oauth-client-revocation";
 import {
+  dropRevokedRefreshToken,
   shieldRefreshTokenGrant,
   shieldRevocationRequest,
 } from "@/services/oauth-refresh-replay";
@@ -100,6 +105,12 @@ function hasTwoFactorChallengeCookie(cookieHeader: string | undefined) {
 }
 
 const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
+  // Sign-in, OAuth and the other better-auth routes check credentials in their
+  // handlers: an address that failed too often is refused first, and each
+  // 401 they answer counts as a failure.
+  fastify.addHook("onRequest", refuseRepeatedAuthFailures);
+  fastify.addHook("onResponse", countUnauthenticatedResponse);
+
   /**
    * Pre-authentication state for the auth pages. Unauthenticated by design:
    * it is read before any session exists.
@@ -890,6 +901,11 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
           body: serializedBody,
         }),
       );
+      if (response.ok) {
+        await dropRevokedRefreshToken({
+          token: typeof body?.token === "string" ? body.token : undefined,
+        });
+      }
       relayBetterAuthResponse({
         reply,
         response,

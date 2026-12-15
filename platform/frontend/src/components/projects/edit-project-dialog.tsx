@@ -319,6 +319,7 @@ function EditProjectDialogForm({
       <ResourceAccessSection
         resource="project"
         id={project.id}
+        labels={project.labels}
         registerSave={registerPermissionsSave}
         onDirtyChange={setPermissionsDirty}
       />

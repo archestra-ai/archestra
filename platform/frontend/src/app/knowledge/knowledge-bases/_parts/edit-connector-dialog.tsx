@@ -641,6 +641,7 @@ export function EditConnectorDialog({
         <ResourceAccessSection
           resource="knowledgeConnector"
           id={connector.id}
+          labels={connector.labels}
           registerSave={registerPermissionsSave}
           onDirtyChange={setPermissionsDirty}
         />

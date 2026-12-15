@@ -21,6 +21,9 @@ export const REDACTED_LOG_PATHS = [
   "ARCHESTRA_AGENT_RUNTIME_BINDING",
   "apiKey",
   "token",
+  // The `archestra` program's per-app ticket and a setup's revoke token.
+  "ticket",
+  "revokeToken",
   "accessToken",
   "refreshToken",
   "idToken",

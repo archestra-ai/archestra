@@ -515,6 +515,31 @@ class SkillModel {
     return result ?? null;
   }
 
+  static async canReadAll(params: {
+    userId: string;
+    organizationId: string;
+    skillIds: string[];
+  }): Promise<boolean> {
+    const ids = [...new Set(params.skillIds)];
+    if (ids.length === 0) return false;
+    const readable = await db
+      .select({ id: schema.skillsTable.id })
+      .from(schema.skillsTable)
+      .where(
+        and(
+          eq(schema.skillsTable.organizationId, params.organizationId),
+          inArray(schema.skillsTable.id, ids),
+          notDeleted(schema.skillsTable),
+          enabledSkillPredicate(),
+          await skillReadablePredicate({
+            organizationId: params.organizationId,
+            readableBy: { userId: params.userId },
+          }),
+        ),
+      );
+    return readable.length === ids.length;
+  }
+
   static async findByIds(
     ids: string[],
     options?: {

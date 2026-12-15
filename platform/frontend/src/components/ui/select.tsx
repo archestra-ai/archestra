@@ -64,10 +64,26 @@ function SelectTrigger({
   className,
   size = "default",
   children,
+  asChild,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: "sm" | "default";
 }) {
+  // `asChild`: the child is the trigger, with its own look and its own icon
+  // (the arrow half of a split button, say). It gets none of the field
+  // styles below.
+  if (asChild) {
+    return (
+      <SelectPrimitive.Trigger
+        data-slot="select-trigger"
+        asChild
+        className={className}
+        {...props}
+      >
+        {children}
+      </SelectPrimitive.Trigger>
+    );
+  }
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"

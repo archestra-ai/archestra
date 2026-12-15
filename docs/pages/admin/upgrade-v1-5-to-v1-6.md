@@ -41,11 +41,11 @@ Code sandboxes and Agent Runtime now run as plain pods, without Dagger or the Ag
 
 ## Upgrade With Helm
 
-<!-- Finish at the cut: the stop, the backup, the upgrade and the start, as in upgrade-v1-4-to-v1-5.md. -->
+<!-- Finish at the cut: the stop, the backup, the upgrade and the start, as in upgrade-v1-4-to-v1-5.md on release/1.5. -->
 
 ## Upgrade With Docker
 
-<!-- Finish at the cut: as in upgrade-v1-4-to-v1-5.md. -->
+<!-- Finish at the cut: as in upgrade-v1-4-to-v1-5.md on release/1.5. -->
 
 ## After You Upgrade
 

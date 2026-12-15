@@ -192,6 +192,7 @@
     {"source": "/docs/admin/deployment/upgrades", "destination": "/docs/admin/deployment/helm#upgrade", "permanent": true},
     {"source": "/docs/get-started/pricing-model", "destination": "/pricing", "permanent": true},
     {"source": "/docs/get-started/see-it-work", "destination": "/docs/get-started", "permanent": true},
-    {"source": "/docs/get-started/migrate", "destination": "/docs/agents/migrate-from-openclaw", "permanent": true}
+    {"source": "/docs/get-started/migrate", "destination": "/docs/agents/migrate-from-openclaw", "permanent": true},
+    {"source": "/docs/admin/upgrade-v1-4-to-v1-5", "destination": "/docs/v1.5/admin/upgrade-v1-4-to-v1-5", "permanent": true}
   ]
 }

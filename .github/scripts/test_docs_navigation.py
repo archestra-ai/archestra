@@ -79,11 +79,13 @@ class DocsTreeTest(unittest.TestCase):
             {"source": "/docs/old-quickstart", "destination": "/docs/get-started/quickstart#install"},
             {"source": "/docs/get-started/connect", "destination": "/docs/get-started"},
             {"source": "/docs/old", "destination": "/docs/nowhere"},
+            {"source": "/docs/old-upgrade", "destination": "/docs/v1.5/admin/upgrade"},
         ]}))
         errors = self.errors()
         self.assertIn("shadows a page: /docs/get-started/connect", errors)
         self.assertIn("no page: /docs/old -> /docs/nowhere", errors)
         self.assertNotIn("old-quickstart", errors)
+        self.assertNotIn("old-upgrade", errors)
 
     def test_invalid_tree_fails_the_cli_gate(self):
         self.write("stray.md", page())

@@ -9,13 +9,13 @@
 //! put the folders on its `PATH`. With the `PATH` of launchd, `claude plugin
 //! marketplace add` of a connect is not found.
 //!
-//! [`start`] asks the shell of the user for its `PATH`, once and off the
-//! thread that calls it, at the start of such a run. [`path`] gives the
-//! answer, and waits for it while the shell runs: the shell's `PATH` first,
-//! then the folders of this process that it does not have, then the usual
-//! install folders that are on this computer. A shell that fails or takes
-//! longer than [`SHELL_LIMIT`] leaves this process's `PATH` and those
-//! folders.
+//! [`start`] asks the shell of the user for its `PATH`, once, on a thread of
+//! its own, at the start of such a run. The answer is the shell's `PATH`
+//! first, then the folders of this process that it does not have, then the
+//! usual install folders that are on this computer. A shell that fails or
+//! takes longer than [`SHELL_LIMIT`](unix::SHELL_LIMIT) leaves this
+//! process's `PATH` and those folders. [`path`] waits for the answer;
+//! [`path_now`] does not, for the main thread of the tray icon.
 //!
 //! The answer is not put in the environment of this process: the tray icon
 //! knows it is one only after AppKit started its threads. The environment
@@ -32,8 +32,9 @@ pub fn start() {
     unix::start();
 }
 
-/// The `PATH` for the commands of this run, when [`start`] ran: it waits
-/// for the shell. `None`: this process's own `PATH` is the one.
+/// The `PATH` for the commands of this run, when [`start`] ran. It waits for
+/// the shell, at most a little longer than the shell may take, and never
+/// runs the shell itself. `None`: this process's own `PATH` is the one.
 pub fn path() -> Option<OsString> {
     #[cfg(unix)]
     {
@@ -45,16 +46,33 @@ pub fn path() -> Option<OsString> {
     }
 }
 
+/// [`path`] with no wait: while the shell runs, this process's `PATH` and
+/// the usual install folders. For the main thread of the tray icon, where
+/// AppKit builds the menu.
+pub fn path_now() -> Option<OsString> {
+    #[cfg(unix)]
+    {
+        unix::path_now()
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
+    use std::sync::{Condvar, Mutex, PoisonError};
+    use std::time::{Duration, Instant};
 
     /// How long the shell of the user may take to say its `PATH`.
-    const SHELL_LIMIT: Duration = Duration::from_secs(5);
+    pub(super) const SHELL_LIMIT: Duration = Duration::from_secs(5);
+
+    /// How much longer than [`SHELL_LIMIT`] [`path`] waits for the answer.
+    const WAIT_GRACE: Duration = Duration::from_secs(1);
 
     /// The line before and after the `PATH` in what the shell prints: its
     /// startup files may print more.
@@ -64,51 +82,115 @@ mod unix {
     const RESOLVING: &str = "ARCHESTRA_RESOLVING_ENVIRONMENT";
 
     static STARTED: AtomicBool = AtomicBool::new(false);
-    static RESOLVED: OnceLock<OsString> = OnceLock::new();
+    static ANSWER: Answer = Answer::new();
 
     pub(super) fn start() {
-        if !STARTED.swap(true, Ordering::SeqCst) {
-            let started = std::thread::Builder::new()
-                .name("user-path".to_owned())
-                .spawn(|| {
-                    RESOLVED.get_or_init(resolve);
-                });
-            if let Err(error) = started {
-                // [`path`] asks on the thread that needs it.
-                tracing::debug!(%error, "cannot ask the shell for its PATH in the background");
-            }
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let started = std::thread::Builder::new()
+            .name("user-path".to_owned())
+            .spawn(|| ANSWER.give(resolve()));
+        if let Err(error) = started {
+            tracing::warn!(%error, "cannot ask the shell for its PATH: the usual install folders are added");
+            ANSWER.give(fallback());
         }
     }
 
     pub(super) fn path() -> Option<OsString> {
         STARTED
             .load(Ordering::SeqCst)
-            .then(|| RESOLVED.get_or_init(resolve).clone())
+            .then(|| ANSWER.wait(SHELL_LIMIT + WAIT_GRACE, fallback))
+    }
+
+    pub(super) fn path_now() -> Option<OsString> {
+        STARTED.load(Ordering::SeqCst).then(|| ANSWER.now(fallback))
+    }
+
+    /// The answer of the thread that asks the shell, once it has one.
+    struct Answer {
+        value: Mutex<Option<OsString>>,
+        given: Condvar,
+    }
+
+    impl Answer {
+        const fn new() -> Self {
+            Self {
+                value: Mutex::new(None),
+                given: Condvar::new(),
+            }
+        }
+
+        fn give(&self, path: OsString) {
+            *self.value.lock().unwrap_or_else(PoisonError::into_inner) = Some(path);
+            self.given.notify_all();
+        }
+
+        /// The answer, or `instead` when none comes within `limit`.
+        fn wait(&self, limit: Duration, instead: impl FnOnce() -> OsString) -> OsString {
+            let until = Instant::now() + limit;
+            let mut value = self.value.lock().unwrap_or_else(PoisonError::into_inner);
+            loop {
+                if let Some(path) = value.as_ref() {
+                    return path.clone();
+                }
+                let left = until.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return instead();
+                }
+                value = self
+                    .given
+                    .wait_timeout(value, left)
+                    .map_or_else(|error| error.into_inner().0, |(value, _)| value);
+            }
+        }
+
+        /// The answer, or `instead` while there is none.
+        fn now(&self, instead: impl FnOnce() -> OsString) -> OsString {
+            self.value
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+                .unwrap_or_else(instead)
+        }
     }
 
     fn resolve() -> OsString {
-        let own = std::env::var_os("PATH").unwrap_or_default();
         let shell = login_shell();
         let from_shell = ask_shell(&shell, SHELL_LIMIT);
-        match &from_shell {
-            Ok(_) => {
-                tracing::info!(shell = %shell.display(), "the PATH of the user's shell is used")
+        let path = match from_shell {
+            Ok(from_shell) => {
+                tracing::info!(shell = %shell.display(), "the PATH of the user's shell is used");
+                with_known_folders(Some(from_shell))
             }
-            Err(reason) => tracing::warn!(
-                shell = %shell.display(),
-                reason,
-                "cannot get the PATH of the user's shell: the usual install folders are added"
-            ),
-        }
+            Err(reason) => {
+                tracing::warn!(
+                    shell = %shell.display(),
+                    reason,
+                    "cannot get the PATH of the user's shell: the usual install folders are added"
+                );
+                fallback()
+            }
+        };
+        tracing::debug!(path = %Path::new(&path).display(), "the PATH of the commands");
+        path
+    }
+
+    /// This process's `PATH` and the usual install folders: the answer while
+    /// the shell has not given one, and when it cannot.
+    fn fallback() -> OsString {
+        with_known_folders(None)
+    }
+
+    fn with_known_folders(from_shell: Option<OsString>) -> OsString {
+        let own = std::env::var_os("PATH").unwrap_or_default();
         let known = std::env::home_dir()
             .map(|home| known_folders(&home))
             .unwrap_or_default();
-        let path = merged(
-            [from_shell.unwrap_or_default(), own],
+        merged(
+            from_shell.into_iter().chain([own]),
             known.into_iter().filter(|folder| folder.is_dir()),
-        );
-        tracing::debug!(path = %Path::new(&path).display(), "the PATH of the commands");
-        path
+        )
     }
 
     /// Folders where the apps' commands are installed, after the shell's.
@@ -172,63 +254,101 @@ mod unix {
             .filter(|shell| shell.is_absolute())
     }
 
-    /// The `PATH` that `shell` has in a new terminal: a login shell that is
-    /// interactive reads the same startup files (`.zprofile` and `.zshrc`,
-    /// `.bash_profile`, fish's `config.fish`). It reads no input, and a shell
-    /// that takes longer than `limit` is ended with what it started.
+    /// How `shell` starts as in a new terminal, before the command. A login
+    /// shell that is interactive reads the startup files of a terminal
+    /// (`.zprofile` and `.zshrc`, `.bash_profile`, fish's `config.fish`,
+    /// nushell's `config.nu`). csh and tcsh take `-l` only as their one
+    /// flag, and read `.cshrc` for every shell.
+    fn shell_args(shell: &Path) -> &'static [&'static str] {
+        match shell.file_name().and_then(|name| name.to_str()) {
+            Some("csh" | "tcsh") => &["-c"],
+            _ => &["-l", "-i", "-c"],
+        }
+    }
+
+    /// The command for the shell: one program with quoted arguments, which
+    /// sh, zsh, bash, fish, csh and nushell all read the same way. `/bin/sh`
+    /// gets the `PATH` that the shell exports, and prints it between the
+    /// markers.
+    fn script() -> String {
+        format!("/bin/sh -c 'echo {MARKER}; echo \"$PATH\"; echo {MARKER}'")
+    }
+
+    /// The `PATH` that `shell` has in a new terminal. The shell reads no
+    /// input, and runs in a process group of its own: no terminal for the
+    /// interactive shell to take, and one signal ends what its startup
+    /// files started. The output is read on this thread up to `limit`.
     fn ask_shell(shell: &Path, limit: Duration) -> Result<OsString, String> {
-        use std::io::Read;
         use std::os::unix::process::CommandExt;
         use std::process::{Command, Stdio};
-        use std::sync::mpsc;
 
-        let script = format!("echo {MARKER}; printenv PATH; echo {MARKER}");
+        let until = Instant::now() + limit;
         let mut child = Command::new(shell)
-            .args(["-l", "-i", "-c", &script])
+            .args(shell_args(shell))
+            .arg(script())
             .env(RESOLVING, "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            // A group of its own: no terminal for the interactive shell to take,
-            // and one signal ends what its startup files started.
             .process_group(0)
             .spawn()
             .map_err(|error| format!("it did not start: {error}"))?;
-        let mut stdout = child.stdout.take().ok_or("it has no output")?;
-        let (sender, received) = mpsc::channel();
-        // Up to the second marker: a process that the startup files started may
-        // keep the output open after the shell ends.
-        std::thread::spawn(move || {
-            let mut text = Vec::new();
-            let mut chunk = [0_u8; 4096];
-            loop {
-                match stdout.read(&mut chunk) {
-                    Ok(0) | Err(_) => break,
-                    Ok(read) => {
-                        text.extend_from_slice(&chunk[..read]);
-                        if between_markers(&text).is_some() {
-                            break;
-                        }
-                    }
-                }
-            }
-            let _ = sender.send(text);
-        });
-        let answer = received.recv_timeout(limit);
-        end_group(&mut child);
-        let text = answer.map_err(|_| format!("it took longer than {} s", limit.as_secs()))?;
-        between_markers(&text).ok_or_else(|| "it printed no PATH".to_owned())
+        let read = match child.stdout.take() {
+            Some(stdout) => read_until_markers(&stdout, until, limit),
+            None => Err("it has no output".to_owned()),
+        };
+        end(&mut child);
+        between_markers(&read?).ok_or_else(|| "it printed no PATH".to_owned())
     }
 
-    /// Ends the shell and its group, and waits for the shell.
-    fn end_group(child: &mut std::process::Child) {
+    /// What `stdout` gives up to the second marker, the end of the output,
+    /// or `until`. A process that the startup files started may keep the
+    /// output open after the shell ends: the second marker is enough.
+    fn read_until_markers(
+        stdout: &std::process::ChildStdout,
+        until: Instant,
+        limit: Duration,
+    ) -> Result<Vec<u8>, String> {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        use rustix::io::Errno;
+
+        let mut text = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        while between_markers(&text).is_none() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("it took longer than {} s", limit.as_secs()));
+            }
+            let wait = Timespec {
+                tv_sec: left.as_secs().try_into().unwrap_or(i64::MAX),
+                tv_nsec: left.subsec_nanos().into(),
+            };
+            let mut fds = [PollFd::new(stdout, PollFlags::IN)];
+            match poll(&mut fds, Some(&wait)) {
+                Ok(0) | Err(Errno::INTR) => continue,
+                Ok(_) => {}
+                Err(error) => return Err(format!("its output cannot be read: {error}")),
+            }
+            match rustix::io::read(stdout, &mut chunk) {
+                Ok(0) => break,
+                Ok(read) => text.extend_from_slice(&chunk[..read]),
+                Err(Errno::INTR | Errno::AGAIN) => {}
+                Err(error) => return Err(format!("its output cannot be read: {error}")),
+            }
+        }
+        Ok(text)
+    }
+
+    /// Ends the shell and its process group, and waits for the shell. The
+    /// group goes first: until the wait, the shell's process id, which is
+    /// the group's, cannot be another process's.
+    fn end(child: &mut std::process::Child) {
         use rustix::process::{Pid, Signal, kill_process_group};
 
-        if matches!(child.try_wait(), Ok(None))
-            && let Some(group) = i32::try_from(child.id()).ok().and_then(Pid::from_raw)
-        {
+        if let Some(group) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) {
             let _ = kill_process_group(group, Signal::KILL);
         }
+        let _ = child.kill();
         let _ = child.wait();
     }
 
@@ -305,6 +425,64 @@ mod unix {
             assert!(folders.contains(&PathBuf::from("/opt/homebrew/bin")));
         }
 
+        #[test]
+        fn csh_and_tcsh_take_only_the_command_flag() {
+            assert_eq!(shell_args(Path::new("/bin/tcsh")), ["-c"]);
+            assert_eq!(shell_args(Path::new("/bin/csh")), ["-c"]);
+            for shell in [
+                "/bin/zsh",
+                "/bin/bash",
+                "/opt/homebrew/bin/fish",
+                "/usr/bin/nu",
+            ] {
+                assert_eq!(shell_args(Path::new(shell)), ["-l", "-i", "-c"], "{shell}");
+            }
+        }
+
+        mod answer {
+            use std::sync::Arc;
+            use std::time::Instant;
+
+            use super::super::*;
+
+            #[test]
+            fn now_does_not_wait_for_the_shell() {
+                let answer = Answer::new();
+                let began = Instant::now();
+                assert_eq!(answer.now(|| OsString::from("/fallback")), "/fallback");
+                assert!(began.elapsed() < Duration::from_millis(100));
+                answer.give(OsString::from("/from/the/shell"));
+                assert_eq!(
+                    answer.now(|| OsString::from("/fallback")),
+                    "/from/the/shell"
+                );
+            }
+
+            #[test]
+            fn wait_gives_the_fallback_when_no_answer_comes_in_time() {
+                let answer = Answer::new();
+                let began = Instant::now();
+                let path = answer.wait(Duration::from_millis(200), || OsString::from("/fallback"));
+                assert_eq!(path, "/fallback");
+                assert!(began.elapsed() >= Duration::from_millis(200));
+            }
+
+            #[test]
+            fn wait_wakes_when_the_answer_comes() {
+                let answer = Arc::new(Answer::new());
+                let giver = Arc::clone(&answer);
+                let given = std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(100));
+                    giver.give(OsString::from("/from/the/shell"));
+                });
+                let began = Instant::now();
+                let path = answer.wait(Duration::from_secs(10), || OsString::from("/fallback"));
+                assert_eq!(path, "/from/the/shell");
+                assert!(began.elapsed() < Duration::from_secs(5));
+                given.join().unwrap();
+            }
+        }
+
         mod shell {
             use std::os::unix::fs::PermissionsExt;
             use std::time::Instant;
@@ -356,6 +534,30 @@ mod unix {
                 let answer = ask_shell(&shell, Duration::from_millis(300));
                 assert!(answer.unwrap_err().contains("longer"));
                 assert!(began.elapsed() < Duration::from_secs(5));
+            }
+
+            /// A process in a group of its own keeps the output open after the
+            /// shell's group is ended: the read stops at the limit all the same.
+            #[test]
+            fn a_process_outside_the_group_does_not_hold_a_shell_that_takes_too_long() {
+                let folder = tempfile::tempdir().unwrap();
+                let shell = fake_shell(
+                    folder.path(),
+                    "perl -e 'setpgrp(0, 0); sleep 30' &\nsleep 30",
+                );
+                let began = Instant::now();
+                let answer = ask_shell(&shell, Duration::from_millis(300));
+                assert!(answer.unwrap_err().contains("longer"));
+                assert!(began.elapsed() < Duration::from_secs(5));
+            }
+
+            /// The shell of every Mac, with the flags and the command of a
+            /// real start.
+            #[cfg(target_os = "macos")]
+            #[test]
+            fn zsh_gives_its_path() {
+                let path = ask_shell(Path::new("/bin/zsh"), Duration::from_secs(10)).unwrap();
+                assert!(Path::new(&path).is_absolute(), "{path:?}");
             }
 
             #[test]

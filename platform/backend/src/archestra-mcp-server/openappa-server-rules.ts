@@ -22,7 +22,9 @@ import type { ArchestraContext } from "./types";
  * The tools an MCP server's editors use, through the APPA Keeper, to change
  * that server's Guardrails rules. Each change is a pull request on the policy
  * repository; who may propose one is the registry's edit rule for the server,
- * checked in the service, so none of them needs a Guardrails permission.
+ * checked in the service, so none of them needs a Guardrails permission. A
+ * server of another environment than the built-in one also takes the
+ * caller's own access to that environment.
  */
 
 const ServerSchema = UuidIdSchema.describe(
@@ -33,8 +35,24 @@ const FileSchema = z
   .string()
   .max(256 * 1024)
   .describe(
-    "The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named <tool prefix>.<name>.",
+    "The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools named under the file's `namespace` only (`<namespace>__<tool>`) and any [[policy.annotator]] they use, named <namespace>.<name>.",
   );
+
+const PathSchema = z
+  .string()
+  .max(512)
+  .optional()
+  .describe(
+    "One of the server's rules files, as `files` in get_guardrails_server_rules lists them. Omit it for the server's environment's own file (`environments/<environment>/<folder>/<tool prefix>.toml`), where its changes go. The organization's file beside appa.toml (`<folder>/<tool prefix>.toml`) can be read but not changed: a change to the environment's file takes its rules along.",
+  );
+
+/**
+ * The path a call names. A model that has no path to give often sends an empty
+ * one, which names no file: that is the default file, like an absent path.
+ */
+function pathGiven(path: string | undefined): { path?: string } {
+  return path ? { path } : {};
+}
 
 const ExpectedCommitSchema = z
   .string()
@@ -75,6 +93,7 @@ const BatterySchema = z
 const ServerChangeSchema = z
   .strictObject({
     mcpServerId: ServerSchema,
+    path: PathSchema,
     content: FileSchema.optional(),
     battery: BatterySchema.optional(),
     expectedCommit: ExpectedCommitSchema,
@@ -84,7 +103,10 @@ const ServerChangeSchema = z
     {
       message: "Pass either content or battery",
     },
-  );
+  )
+  .refine((args) => !args.path || args.battery === undefined, {
+    message: "A battery change takes no path",
+  });
 
 const registry = defineArchestraTools([
   defineArchestraTool({
@@ -92,13 +114,17 @@ const registry = defineArchestraTools([
     title: "Read an MCP server's Guardrails rules",
     annotations: { readOnlyHint: true },
     description:
-      "Read one MCP server's own Guardrails rules: its file in the Git sync policy repository's self-service folder (`path`, e.g. mcp/<tool prefix>.toml), as merged at the accepted commit, or null when it has none yet (then `starter` is a first version that names every tool, to write the file from), whether appa.toml includes it (by name or through mcp/*.toml), the server's tools, every rule the policy keeps for those tools wherever it keeps it (`rules`: each with the file it comes from, the root's first since they win, then each included file, the server's own among them), the names of the root's own (`rootRules`), and the organization's authorities and sanitizers the file can use but not declare (`organizationHelpers`: names, tags and permits). A file governs every MCP server whose tools carry its prefix: `sharedWith` lists the other servers the caller may see, and `hiddenCopies` counts members' personal copies they cannot. Anyone who may open the server in the MCP registry may read them; `canEdit` says whether the caller may propose a change, which takes edit access in the registry to each shared server that owns the file (members' personal copies only follow it), not a Guardrails permission. Use this, not get_guardrails_policy, when the user asks to change one server's rules.",
-    schema: z.strictObject({ mcpServerId: ServerSchema }),
+      "Read one MCP server's own Guardrails rules: by default its file in its environment's folder of the Git sync policy repository (`path`, e.g. environments/<environment>/mcp/<tool prefix>.toml), which that environment's appa.toml includes through mcp/*.toml, as merged at the accepted commit, or null when it has none yet. Then `starter` is the text to write the file from: the organization's file for the server beside appa.toml when one still holds its rules (`movesFrom` names it: the first change moves it into the environment's folder, with the edit, in the same pull request), else a first version that names every tool. It also returns the server's environment (`environment`), whether the environment's policy includes the file (`included`), the server's tools as this file's rules name them (`tools`, under `namespace`), every rule the policy keeps for the server's tools wherever it keeps it (`rules`: each with the file it comes from, in the order the environment reads them: its own appa.toml, the organization's, the environment's files, then the organization's), the names of the organization's own (`rootRules`), and the organization's authorities and sanitizers the file can use but not declare (`organizationHelpers`: names, tags and permits). `files` lists every rules file of the server: the environment's own (`kind: environment`), the organization's beside appa.toml, which every environment's server of its name follows until its rules move and which is read-only here (`kind: root`), and a file under an earlier name the policy still binds to a renamed server (`kind: alias`); each says whether it exists yet and whether the caller may change it. Pass a file's `path` to read it. An environment's file governs that environment's MCP servers of its name: `sharedWith` lists the other servers the caller may see, and `hiddenCopies` counts members' personal copies they cannot. Anyone who may open the server in the MCP registry may read them, a server of an environment other than the built-in one only with access to that environment; `canEdit` says whether the caller may propose a change, which takes edit access in the registry to each shared server of the environment that owns the file (members' personal copies only follow it), not a Guardrails permission. When `canEdit` is false, `reason` says why. Use this, not get_guardrails_policy, when the user asks to change one server's rules.",
+    schema: z.strictObject({ mcpServerId: ServerSchema, path: PathSchema }),
     handler: ({ args, context }) =>
       answered(async () => {
         const caller = callerOf(context);
         return result(
-          await getServerRules({ ...caller, catalogId: args.mcpServerId }),
+          await getServerRules({
+            ...caller,
+            catalogId: args.mcpServerId,
+            ...pathGiven(args.path),
+          }),
         );
       }),
   }),
@@ -107,7 +133,7 @@ const registry = defineArchestraTools([
     title: "Preview an MCP server's Guardrails rules change",
     annotations: { readOnlyHint: true },
     description:
-      "Check a proposed rules file for one MCP server, or attaching or detaching a bundled battery for it (`battery` instead of `content`), and return its `diff`, plus `rootChange` when appa.toml does not include the self-service folder yet and gains its `<folder>/*.toml` entry, once for every server. A battery change's diff is appa.toml's, limited to which batteries govern the server's tools. The whole organization policy is validated with the file folded in, as Git sync will compose it after the merge. This saves and opens nothing. Pass the complete file and `expectedCommit` from get_guardrails_server_rules. Rules may name only tools that carry the file's tool prefix, or all of them as `<tool prefix>__*` (each tool the file has no rule of its own for), annotators are named `<tool prefix>.<name>`, and the file declares no authority or sanitizer: it reaches the organization's through an attention mark an authority permits, or a tag, and a tool_output sanitizer also needs the tool under [policy.deployment] confined_results. Git sync refuses any other file, whoever merged it. Root rules for the same tool keep priority. The user sees the result as a diff. `autoMerge` says whether the pull request merges by itself once its checks pass. Follow the result's `instruction`.",
+      "Check a proposed rules file for one MCP server, or attaching or detaching a bundled battery for it (`battery` instead of `content`), and return its `diff`. A change to the server's environment's file also lists in `documents` every other file the pull request writes: the environment's appa.toml when it gains its servers' include, a new folder's files, and, when the change moves the organization's file for the server (`moved`), its unchanged copies into the other environments whose server of this name the user may change, and its removal once every such environment holds its rules. `warnings` names the environments that still follow the organization's file when it stays, and rules taken out of the environment's file that it still applies. A battery change's diff is appa.toml's, limited to which batteries govern the server's tools. The policy is validated with the files in place, as Git sync will compose it after the merge. This saves and opens nothing. Pass the complete file, the `path` it was read with when that is not the default file, and `expectedCommit` from get_guardrails_server_rules. Rules may name only tools under the file's `namespace` (`<namespace>__<tool>`), or all of them as `<namespace>__*` (each tool the file has no rule of its own for), annotators are named `<namespace>.<name>`, and the file declares no authority or sanitizer: it reaches the organization's through an attention mark an authority permits, or a tag, and a tool_output sanitizer also needs the tool under [policy.deployment] confined_results. Git sync refuses any other file, whoever merged it. Root rules for the same tool keep priority. The user sees the result as a diff. `autoMerge` says whether the pull request merges by itself once its checks pass. Follow the result's `instruction`.",
     schema: ServerChangeSchema,
     handler: ({ args, context }) =>
       answered(async () => {
@@ -132,6 +158,7 @@ const registry = defineArchestraTools([
             : await previewServerRulesChange({
                 ...caller,
                 catalogId: args.mcpServerId,
+                ...pathGiven(args.path),
                 content: args.content ?? "",
                 expectedCommit: args.expectedCommit,
               }),
@@ -141,10 +168,11 @@ const registry = defineArchestraTools([
   defineArchestraTool({
     shortName: "propose_guardrails_server_rules_change",
     title: "Propose an MCP server's Guardrails rules change",
-    description: `Open a pull request on the policy repository that changes one MCP server's rules file, which governs every server whose tools carry its prefix, and adds the self-service folder's \`<folder>/*.toml\` entry to appa.toml's include list when no server file is included yet; or, with \`battery\` instead of \`content\`, that attaches a bundled battery to the server or detaches it. Call preview_guardrails_server_rules_change first with the same content or battery and expectedCommit, then this. The built-in chat asks the user to approve this call before it runs, with the preview's diff in front of them, so do not also ask in text; in a client that shows no such approval, get the user's agreement first. Nothing applies until the request is merged and Git sync pulls it. Its ${config.openappa.policyCheckName} check verifies the policy and that the user may edit each shared server that owns the file, so the user's own merge is enough; no one else's approval is needed. Give the user the link from \`url\`.`,
+    description: `Open a pull request on the policy repository that changes one of an MCP server's rules files (\`path\`, its environment's own file unless given), which governs that environment's servers its name reaches, with every other file the preview's \`documents\` lists: when the organization's file for the server still holds its rules, the same pull request moves it into the environment's folder; or, with \`battery\` instead of \`content\`, that attaches a bundled battery to the server or detaches it. Call preview_guardrails_server_rules_change first with the same path, content or battery and expectedCommit, then this. The built-in chat asks the user to approve this call before it runs, with the preview's diff in front of them, so do not also ask in text; in a client that shows no such approval, get the user's agreement first. Nothing applies until the request is merged and Git sync pulls it. Its ${config.openappa.policyCheckName} check verifies the policy and that the user may edit each shared server that owns the file, so the user's own merge is enough; no one else's approval is needed. Give the user the link from \`url\`.`,
     schema: z
       .strictObject({
         mcpServerId: ServerSchema,
+        path: PathSchema,
         content: FileSchema.optional(),
         battery: BatterySchema.optional(),
         expectedCommit: ExpectedCommitSchema,
@@ -160,7 +188,10 @@ const registry = defineArchestraTools([
       .refine(
         (args) => (args.content === undefined) !== (args.battery === undefined),
         { message: "Pass either content or battery" },
-      ),
+      )
+      .refine((args) => !args.path || args.battery === undefined, {
+        message: "A battery change takes no path",
+      }),
     handler: ({ args, context }) =>
       answered(async () => {
         const caller = callerOf(context);
@@ -185,6 +216,7 @@ const registry = defineArchestraTools([
             : await proposeServerRulesChange({
                 ...caller,
                 catalogId: args.mcpServerId,
+                ...pathGiven(args.path),
                 content: args.content ?? "",
                 expectedCommit: args.expectedCommit,
                 summary: args.summary,
@@ -245,13 +277,22 @@ function result(value: object): CallToolResult {
   };
 }
 
-/** The model reads the diff; the full texts stay in structuredContent. */
+/** The model reads the diffs; the full texts stay in structuredContent. */
 function changeResult(
   value: { before: string; after: string } & Record<string, unknown>,
 ): CallToolResult {
   const { before: _before, after: _after, ...rest } = value;
+  const documents = Array.isArray(value.documents)
+    ? {
+        documents: (value.documents as Array<Record<string, unknown>>).map(
+          ({ before: _was, after: _now, ...document }) => document,
+        ),
+      }
+    : {};
   return {
-    content: [{ type: "text", text: JSON.stringify(rest) }],
+    content: [
+      { type: "text", text: JSON.stringify({ ...rest, ...documents }) },
+    ],
     structuredContent: { ...value },
   };
 }

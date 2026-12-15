@@ -22,12 +22,12 @@ order: 6
 | [`connect_guardrails_repository`](#connect_guardrails_repository) | Make a policy file in an existing GitHub repository or GitLab project the organization's OpenAPPA policy source, pull it now, and keep it in sync. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`sync_guardrails_repository`](#sync_guardrails_repository) | Pull the policy file from the connected Git repository now instead of waiting for the next scheduled sync, so a merged policy or validation pull request takes effect. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`yell`](#yell) | Send feedback about OpenAPPA, with a diagnostic archive for review in the Guardrails log. | None |
-| [`get_guardrails_policy`](#get_guardrails_policy) | Read organization.appa.toml and its revision before changing guardrails. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
+| [`get_guardrails_policy`](#get_guardrails_policy) | Read the policy (organization.appa.toml) and its revision before changing guardrails. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
 | [`inspect_guardrails_server`](#inspect_guardrails_server) | Inspect one caller-readable MCP catalog's stored tools and current policy coverage. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
 | [`list_guardrails_battery_fits`](#list_guardrails_battery_fits) | List the batteries that fit the MCP servers you can see and are not declared yet, or only those fitting one server when mcpServerId is a catalog ID. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
-| [`validate_guardrails_policy`](#validate_guardrails_policy) | Validate proposed organization.appa.toml without applying changes. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
-| [`preview_guardrails_policy_change`](#preview_guardrails_policy_change) | Validate a proposed change to organization.appa.toml and return its unified `diff` and `changed` line counts. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
-| [`update_guardrails_policy`](#update_guardrails_policy) | Publish a change to organization.appa.toml. | [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update) |
+| [`validate_guardrails_policy`](#validate_guardrails_policy) | Validate a proposed text of the policy (organization.appa.toml) without applying changes. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
+| [`preview_guardrails_policy_change`](#preview_guardrails_policy_change) | Validate a proposed change to the policy (organization.appa.toml) and return its unified `diff` and `changed` line counts. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
+| [`update_guardrails_policy`](#update_guardrails_policy) | Publish a change to the policy (organization.appa.toml), or with `environment`, to that environment's own policy. | [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update) |
 | [`bind_guardrails_credential`](#bind_guardrails_credential) | Bind one battery credential variable to a runtime credential key, or pass key null to unbind it. | [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update) |
 | [`get_openappa_policy_tests`](#get_openappa_policy_tests) | Read the authoritative .appa validation files, their version, configured directory and accepted Git commit. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
 | [`run_openappa_policy_tests`](#run_openappa_policy_tests) | Replay saved validations against the current policy and record the result in validation run history. | [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update) |
@@ -36,9 +36,9 @@ order: 6
 | [`get_guardrails_policy_change_status`](#get_guardrails_policy_change_status) | Check the review state of an OpenAPPA policy pull request, and once it merges whether Git sync applied it (`applied`), with an `instruction` for what to tell the user. | [`guardrailsPolicy:read`](/docs/reference/permissions#guardrailsPolicy:read) |
 | [`get_remedy_plans`](#get_remedy_plans) | Read why the organization's guardrails policy blocked a tool call, and which remedy plans the policy offers. | None |
 | [`execute_remedy_plan`](#execute_remedy_plan) | Apply a remedy plan that the organization's guardrails policy offers for a blocked call. | None |
-| [`get_guardrails_server_rules`](#get_guardrails_server_rules) | Read one MCP server's own Guardrails rules: its file in the Git sync policy repository's self-service folder (`path`, e.g. | [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read) |
-| [`preview_guardrails_server_rules_change`](#preview_guardrails_server_rules_change) | Check a proposed rules file for one MCP server, or attaching or detaching a bundled battery for it (`battery` instead of `content`), and return its `diff`, plus `rootChange` when appa.toml does not... | None |
-| [`propose_guardrails_server_rules_change`](#propose_guardrails_server_rules_change) | Open a pull request on the policy repository that changes one MCP server's rules file, which governs every server whose tools carry its prefix, and adds the self-service folder's `<folder>/*.toml` ... | None |
+| [`get_guardrails_server_rules`](#get_guardrails_server_rules) | Read one MCP server's own Guardrails rules: by default its file in its environment's folder of the Git sync policy repository (`path`, e.g. | [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read) |
+| [`preview_guardrails_server_rules_change`](#preview_guardrails_server_rules_change) | Check a proposed rules file for one MCP server, or attaching or detaching a bundled battery for it (`battery` instead of `content`), and return its `diff`. | None |
+| [`propose_guardrails_server_rules_change`](#propose_guardrails_server_rules_change) | Open a pull request on the policy repository that changes one of an MCP server's rules files (`path`, its environment's own file unless given), which governs that environment's servers its name rea... | None |
 | [`get_guardrails_server_rules_change_status`](#get_guardrails_server_rules_change_status) | Where a pull request propose_guardrails_server_rules_change opened for this server stands: `phase` (check_pending, check_failed, check_passed, merge_pending, merge_refused, merged, applied or close... | None |
 | [`list_runtime_credentials`](#list_runtime_credentials) | List reusable credential definitions visible to the caller, including whether a personal or organization connection is configured. | [`credential:read`](/docs/reference/permissions#credential:read) |
 | [`get_runtime_credential`](#get_runtime_credential) | Read one reusable credential definition and its usage. | None |
@@ -180,6 +180,7 @@ Required RBAC permission: [`guardrailsPolicy:read`](/docs/reference/permissions#
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `composed` | `boolean \| null` | No | Also return `effective.content`, the composed policy text. Omit it unless you need the included batteries' rules. |
+| `environment` | `string \| "default" \| "" \| null` | No | Omit it for the policy itself: the built-in environment's policy, with its batteries, which every other environment follows. Pass another environment's `id` from `environments` in get_guardrails_policy, or from `mcpServer.environment` in inspect_guardrails_server, for that environment's own policy: the rules for the tools of the MCP servers in it. The built-in environment's id, `default`, is refused here: its policy is the policy itself, read and changed without `environment`. |
 
 
 ### inspect_guardrails_server
@@ -216,6 +217,7 @@ Required RBAC permission: [`guardrailsPolicy:read`](/docs/reference/permissions#
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `content` | `string` | Yes |  |
+| `environment` | `string \| "default" \| "" \| null` | No | Omit it for the policy itself: the built-in environment's policy, with its batteries, which every other environment follows. Pass another environment's `id` from `environments` in get_guardrails_policy, or from `mcpServer.environment` in inspect_guardrails_server, for that environment's own policy: the rules for the tools of the MCP servers in it. The built-in environment's id, `default`, is refused here: its policy is the policy itself, read and changed without `environment`. |
 
 
 ### preview_guardrails_policy_change
@@ -231,8 +233,13 @@ Required RBAC permission: [`guardrailsPolicy:read`](/docs/reference/permissions#
 | `edits[].oldText` | `string` | Yes | Exact text copied from the current policy, including whitespace and line breaks. It must match one place unless replaceAll is true. |
 | `edits[].newText` | `string` | Yes | The text that replaces oldText. Empty deletes oldText. |
 | `edits[].replaceAll` | `boolean \| null` | No | Replace every match of oldText instead of exactly one. |
-| `expectedRevision` | `integer` | Yes | The revision get_guardrails_policy returned. |
+| `expectedRevision` | `integer` | No | The revision get_guardrails_policy returned. Leave it out with `move`. |
 | `allowUnknownTools` | `boolean \| null` | No | Set true only after the user approves rules for tools absent from the MCP registry and observed LLM proxy traffic. |
+| `environment` | `string \| "default" \| "" \| null` | No | Omit it for the policy itself: the built-in environment's policy, with its batteries, which every other environment follows. Pass another environment's `id` from `environments` in get_guardrails_policy, or from `mcpServer.environment` in inspect_guardrails_server, for that environment's own policy: the rules for the tools of the MCP servers in it. The built-in environment's id, `default`, is refused here: its policy is the policy itself, read and changed without `environment`. |
+| `move` | `object \| null` | No | Instead of a change to one policy's text: move the policy's rules for MCP servers' tools into the own policies of the environments those servers are in. `{}` moves every server's rules. Each rule is copied under the same name, after the environment's own rules, into each environment where its name reaches a server being moved, and leaves the policy once every environment with a server it reaches holds it. A rule stays while a rule that stays is read before it for the same calls, or an environment's policy cannot hold it. Annotators, `[aliases.mcp]` lines and `include` stay. The built-in environment's validations that call a server whose rules move are copied into that server's environment's own validations, and leave the built-in environment's once every environment with a server they call holds the same validation and the policy keeps no rule for their calls; an environment's own validation of the same file name that says something else stays, and so does the built-in environment's. Pass it alone, without edits, content, expectedRevision or environment. |
+| `move.mcpServerId` | `string \| "" \| null` | No | Move only this MCP server's rules: its catalog ID, as inspect_guardrails_server takes it. Omit it and `environment` to move every server's. |
+| `move.everyEnvironment` | `boolean \| null` | No | With `mcpServerId`, set true to move the rules for that server's name into every environment that has an MCP server of that name, in this one move. Use it when the user asks to move a server's rules to all the environments that have it: moved for one environment only, a rule stays in the policy while another environment's server of that name still follows it. |
+| `move.environment` | `string \| "default" \| "" \| null` | No | Move only the rules for the MCP servers in this environment: its `id` from `environments` in get_guardrails_policy (`default` is the built-in environment). Omit it and `mcpServerId` to move every server's. |
 
 
 ### update_guardrails_policy
@@ -248,9 +255,19 @@ Required RBAC permission: [`guardrailsPolicy:update`](/docs/reference/permission
 | `edits[].oldText` | `string` | Yes | Exact text copied from the current policy, including whitespace and line breaks. It must match one place unless replaceAll is true. |
 | `edits[].newText` | `string` | Yes | The text that replaces oldText. Empty deletes oldText. |
 | `edits[].replaceAll` | `boolean \| null` | No | Replace every match of oldText instead of exactly one. |
-| `expectedRevision` | `integer` | Yes | The revision get_guardrails_policy returned. |
+| `expectedRevision` | `integer` | No | The revision get_guardrails_policy returned. Leave it out with `move`. |
 | `title` | `string` | No |  |
 | `summary` | `string` | No |  |
+| `environment` | `string \| "default" \| "" \| null` | No | Omit it for the policy itself: the built-in environment's policy, with its batteries, which every other environment follows. Pass another environment's `id` from `environments` in get_guardrails_policy, or from `mcpServer.environment` in inspect_guardrails_server, for that environment's own policy: the rules for the tools of the MCP servers in it. The built-in environment's id, `default`, is refused here: its policy is the policy itself, read and changed without `environment`. |
+| `move` | `object \| null` | No | Instead of a change to one policy's text: the move preview_guardrails_policy_change previewed with `move`, with the same `mcpServerId`, `everyEnvironment` or `environment`. Pass it alone, without edits, content, expectedRevision or environment. |
+| `move.mcpServerId` | `string \| "" \| null` | No | Move only this MCP server's rules: its catalog ID, as inspect_guardrails_server takes it. Omit it and `environment` to move every server's. |
+| `move.everyEnvironment` | `boolean \| null` | No | With `mcpServerId`, set true to move the rules for that server's name into every environment that has an MCP server of that name, in this one move. Use it when the user asks to move a server's rules to all the environments that have it: moved for one environment only, a rule stays in the policy while another environment's server of that name still follows it. |
+| `move.environment` | `string \| "default" \| "" \| null` | No | Move only the rules for the MCP servers in this environment: its `id` from `environments` in get_guardrails_policy (`default` is the built-in environment). Omit it and `mcpServerId` to move every server's. |
+| `move.revisions` | `object[]` | Yes | One entry for each document in the preview's `documents`, unchanged. |
+| `move.revisions[].environment` | `string \| "default" \| null` | Yes | The document's `environment.id` from the preview; null for the policy itself. |
+| `move.revisions[].revision` | `integer` | Yes | The document's `revision` from the preview. |
+| `move.commit` | `string \| null` | No | With Git sync: the preview's `commit`, the policy repository's commit the move was planned on. Leave it out without Git sync. |
+| `move.validationsVersion` | `string \| null` | No | The preview's `validations.version`, when the preview has one: the saved validations the move takes along. Leave it out otherwise. |
 
 
 ### bind_guardrails_credential
@@ -377,6 +394,7 @@ Required RBAC permission: [`mcpRegistry:read`](/docs/reference/permissions#mcpRe
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
+| `path` | `string` | No | One of the server's rules files, as `files` in get_guardrails_server_rules lists them. Omit it for the server's environment's own file (`environments/<environment>/<folder>/<tool prefix>.toml`), where its changes go. The organization's file beside appa.toml (`<folder>/<tool prefix>.toml`) can be read but not changed: a change to the environment's file takes its rules along. |
 
 
 ### preview_guardrails_server_rules_change
@@ -388,7 +406,8 @@ Required RBAC permission: None
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
-| `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
+| `path` | `string` | No | One of the server's rules files, as `files` in get_guardrails_server_rules lists them. Omit it for the server's environment's own file (`environments/<environment>/<folder>/<tool prefix>.toml`), where its changes go. The organization's file beside appa.toml (`<folder>/<tool prefix>.toml`) can be read but not changed: a change to the environment's file takes its rules along. |
+| `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools named under the file's `namespace` only (`<namespace>__<tool>`) and any [[policy.annotator]] they use, named &lt;namespace&gt;.&lt;name&gt;. |
 | `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
 | `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |
@@ -407,7 +426,8 @@ Required RBAC permission: None
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `mcpServerId` | `string` | Yes | The MCP server's catalog ID, as the MCP registry shows it. |
-| `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools that carry the file's tool prefix only and any [[policy.annotator]] they use, named &lt;tool prefix&gt;.&lt;name&gt;. |
+| `path` | `string` | No | One of the server's rules files, as `files` in get_guardrails_server_rules lists them. Omit it for the server's environment's own file (`environments/<environment>/<folder>/<tool prefix>.toml`), where its changes go. The organization's file beside appa.toml (`<folder>/<tool prefix>.toml`) can be read but not changed: a change to the environment's file takes its rules along. |
+| `content` | `string` | No | The complete file: `[policy]` with `version = 2`, then [[policy.tool]] rules for tools named under the file's `namespace` only (`<namespace>__<tool>`) and any [[policy.annotator]] they use, named &lt;namespace&gt;.&lt;name&gt;. |
 | `battery` | `object` | No | Instead of `content`: attach a bundled battery to this server, or detach it. appa.toml then changes only in which batteries govern the servers' tools; a battery that governs every tool call in the organization is refused. |
 | `battery.name` | `string` | Yes | The bundled battery's name, such as microsoft-learn. |
 | `battery.change` | `"attach" \| "detach"` | Yes | Attach the battery to this server, or detach it. |

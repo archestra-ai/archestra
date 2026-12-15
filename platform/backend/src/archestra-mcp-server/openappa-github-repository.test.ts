@@ -14,10 +14,22 @@ import {
   initialPolicy,
 } from "@/services/guardrails-policy";
 import { beforeEach, describe, expect, test, vi } from "@/test";
+import { setupTestCacheManager } from "@/test/cache-manager";
 import { useMswServer } from "@/test/msw";
+import {
+  POLICY_REPOSITORY,
+  POLICY_REPOSITORY_API,
+  type PolicyRepository,
+  servePolicyPullRequests,
+  servePolicyRepository,
+} from "@/test/openappa-policy-repository";
 import { type ArchestraContext, executeArchestraTool } from ".";
 
 const server = useMswServer();
+// What Git sync proposes after a pull is kept in the shared cache: with it,
+// the pull requests for the template's files and the environments' folders
+// open beside what these tests connect and pull.
+setupTestCacheManager();
 const CONNECT = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}connect_guardrails_repository`;
 const SYNC = `${ARCHESTRA_MCP_SERVER_NAME}${MCP_SERVER_TOOL_NAME_SEPARATOR}sync_guardrails_repository`;
 const commit = "d".repeat(40);
@@ -88,23 +100,15 @@ describe("connect_guardrails_repository", () => {
   });
 
   test("makes an existing repository's policy file the policy and keeps syncing it", async () => {
-    server.use(
-      http.get(
-        "https://api.github.com/repos/example/existing-policy/contents/policies/appa.toml",
-        ({ request }) => {
-          expect(request.headers.get("authorization")).toBe(
-            "Bearer test-installation-token",
-          );
-          expect(new URL(request.url).searchParams.get("ref")).toBe(commit);
-          return HttpResponse.text(repositoryPolicy);
-        },
-      ),
-    );
+    const { requests } = serveRepository({
+      head: commit,
+      commits: { [commit]: { "policies/appa.toml": repositoryPolicy } },
+    });
 
     const response = await executeArchestraTool(
       CONNECT,
       {
-        repo: "example/existing-policy",
+        repo: POLICY_REPOSITORY,
         path: "policies/appa.toml",
         githubAppConfigId,
       },
@@ -112,9 +116,27 @@ describe("connect_guardrails_repository", () => {
     );
 
     expect(response.isError).toBeFalsy();
+    // No branch was named, so the repository's head is asked for, and the
+    // policy file is read at that commit with the App's token.
+    expect(
+      new Set(
+        requests
+          .map(({ path }) => path)
+          .filter((path) => /^commits\/[^/]+$/.test(path)),
+      ),
+    ).toEqual(new Set(["commits/HEAD"]));
+    const policyReads = requests.filter(
+      ({ path }) => path === "contents/policies/appa.toml",
+    );
+    expect(policyReads.length).toBeGreaterThan(0);
+    for (const read of policyReads)
+      expect(read).toMatchObject({
+        ref: commit,
+        authorization: "Bearer test-installation-token",
+      });
     expect(response.structuredContent).toMatchObject({
       source: {
-        repo: "example/existing-policy",
+        repo: POLICY_REPOSITORY,
         path: "policies/appa.toml",
         ref: null,
         // No schedule given: every 15 minutes, as in the settings.
@@ -137,7 +159,7 @@ describe("connect_guardrails_repository", () => {
       expect(data).toHaveLength(1);
       expect(data[0]).toMatchObject({
         action: "organization.updated",
-        after: { repo: "example/existing-policy", hasPolicy: true },
+        after: { repo: POLICY_REPOSITORY, hasPolicy: true },
       });
       expect(data[0].after).not.toHaveProperty("content");
     });
@@ -232,26 +254,31 @@ describe("connect_guardrails_repository", () => {
   });
 
   test("pulls the connected repository's policy on demand", async () => {
-    let served = repositoryPolicy;
-    server.use(
-      http.get(
-        "https://api.github.com/repos/example/existing-policy/contents/appa.toml",
-        () => HttpResponse.text(served),
-      ),
-    );
+    const { repo } = serveRepository({
+      head: commit,
+      commits: { [commit]: { "appa.toml": repositoryPolicy } },
+    });
     const connected = await executeArchestraTool(
       CONNECT,
-      { repo: "example/existing-policy", githubAppConfigId },
+      { repo: POLICY_REPOSITORY, githubAppConfigId },
       context,
     );
     expect(connected.isError).toBeFalsy();
 
-    served = `${repositoryPolicy}# Merged after the repository was connected\n`;
+    const served = `${repositoryPolicy}# Merged after the repository was connected\n`;
+    const merged = "e".repeat(40);
+    repo.commits[merged] = { "appa.toml": served };
+    repo.parents = { ...repo.parents, [merged]: commit };
+    repo.head = merged;
     const response = await executeArchestraTool(SYNC, {}, context);
 
     expect(response.isError).toBeFalsy();
     expect(response.structuredContent).toMatchObject({
-      source: { repo: "example/existing-policy", lastSyncError: null },
+      source: {
+        repo: POLICY_REPOSITORY,
+        sourceCommit: merged,
+        lastSyncError: null,
+      },
       hasPolicy: true,
     });
     expect((await guardrailsPolicyService.get(organizationId)).content).toBe(
@@ -271,3 +298,36 @@ describe("connect_guardrails_repository", () => {
     );
   });
 });
+
+// ===
+
+/**
+ * A repository as the App reads and writes it: its commits' files and
+ * folders, and the pull requests Git sync opens after a pull. Every request
+ * for it is noted, with the commit it reads and the credential it carries.
+ */
+function serveRepository(repo: PolicyRepository) {
+  const requests: Array<{
+    path: string;
+    ref: string | null;
+    authorization: string | null;
+  }> = [];
+  servePolicyRepository(server, repo);
+  servePolicyPullRequests(server, repo);
+  const api = new URL(POLICY_REPOSITORY_API).pathname;
+  server.use(
+    // Notes the request and leaves the answer to the repository.
+    http.get(
+      ({ request }) => request.url.startsWith(`${POLICY_REPOSITORY_API}/`),
+      ({ request }) => {
+        const url = new URL(request.url);
+        requests.push({
+          path: decodeURIComponent(url.pathname.slice(api.length + 1)),
+          ref: url.searchParams.get("ref"),
+          authorization: request.headers.get("authorization"),
+        });
+      },
+    ),
+  );
+  return { repo, requests };
+}

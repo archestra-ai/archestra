@@ -1,4 +1,5 @@
 import {
+  BUILT_IN_AGENT_IDS,
   ResourcePermissionGrantSchema,
   SKILL_TOOL_PREFIX,
   slugify,
@@ -41,6 +42,7 @@ import {
   authorizeSkillModify,
   deleteSkill,
 } from "@/services/skill-access";
+import { builtInSkillSourceRef } from "@/skills/built-in-skills";
 import {
   formatExternalSkillActivation,
   formatExternalSkillName,
@@ -414,7 +416,13 @@ const registry = defineArchestraTools([
       }
 
       const skill = resolved.skill;
-      if (ctx.userId) {
+      const ownGuide =
+        (await guideOfTheKeeper(
+          ctx.organizationId,
+          [skill],
+          context.agent.id,
+        )) !== null;
+      if (ctx.userId && !ownGuide) {
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
         // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1053,8 +1061,16 @@ async function findAccessibleSkill(
   }
   if (candidates.length === 0) return null;
 
+  const keeperGuide =
+    ctx.action === "update"
+      ? null
+      : await guideOfTheKeeper(ctx.organizationId, candidates, agentId);
   const accessible: Skill[] = [];
   for (const skill of candidates) {
+    if (skill.id === keeperGuide) {
+      accessible.push(skill);
+      continue;
+    }
     // SPDX-SnippetBegin
     // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
     // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -1084,6 +1100,32 @@ async function findAccessibleSkill(
       ctx.userId,
     )[0] ?? null
   );
+}
+
+/**
+ * The Guardrails guide, when the Guardrails configuration agent is the one
+ * asking for it. The guide is part of that agent: its instructions open by
+ * loading it. So whoever reached the agent reads the guide through it, even on
+ * a role the guide's own access list does not name. Asked for through any
+ * other agent, the guide answers to its access list like every skill.
+ */
+async function guideOfTheKeeper(
+  organizationId: string,
+  candidates: Skill[],
+  agentId: string | undefined,
+): Promise<string | null> {
+  if (agentId === undefined) return null;
+  const guide = candidates.find(
+    (skill) =>
+      skill.sourceType === "built_in" &&
+      skill.sourceRef === builtInSkillSourceRef("appa-guide"),
+  );
+  if (!guide) return null;
+  const keeper = await AgentModel.getBuiltInAgent(
+    BUILT_IN_AGENT_IDS.OPENAPPA_CONFIG,
+    organizationId,
+  );
+  return keeper?.id === agentId ? guide.id : null;
 }
 
 /**

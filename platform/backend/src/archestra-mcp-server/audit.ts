@@ -14,6 +14,7 @@ import AgentWorkspaceModel from "@/models/agent-workspace";
 import AppModel from "@/models/app";
 import AuditLogModel from "@/models/audit-log";
 import EnvironmentModel from "@/models/environment";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import HookFileModel from "@/models/hook-file";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -41,6 +42,7 @@ import TeamModel from "@/models/team";
 import UserModel from "@/models/user";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
 import { reportAuditWriteFailure } from "@/observability/metrics/audit";
+import { environmentKey } from "@/openappa/environment-key";
 import { parseSkillManifest, SkillParseError } from "@/skills/parser";
 import type { AuditEventName } from "@/types/audit-log";
 
@@ -292,6 +294,35 @@ export async function recordToolAudit(params: {
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /**
+ * The policy texts a rules move saved, as one snapshot: each by the
+ * environment whose policy it is (the organization's has none), its path and
+ * one of its revisions.
+ */
+function movedPolicyDocuments(
+  result: Record<string, unknown>,
+  revision: "revision" | "previousRevision",
+): Record<string, unknown> {
+  const documents = (
+    Array.isArray(result.documents) ? result.documents : []
+  ).flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const document = entry as Record<string, unknown>;
+    const environment = document.environment as { id?: unknown } | null;
+    return [
+      {
+        id: str(environment?.id) ?? "organization",
+        name: str(document.path),
+        revision: document[revision] ?? null,
+      },
+    ];
+  });
+  return {
+    name: documents.map((document) => document.name).join(", "),
+    documents,
+  };
+}
+
+/**
  * Resolve a skill by the name tools address it with. Only an unambiguous
  * match is used — with duplicate names across scopes the row still records
  * the action and actor, just without a snapshot.
@@ -364,6 +395,32 @@ const agentEditSpec: ArchestraToolAuditSpec = {
   fetchById: agentFetch,
 };
 
+/**
+ * A move of rules between the policies saves several of their texts: each is
+ * listed, with the revision it replaced and the one it saved.
+ */
+const policyMoveSpec: ArchestraToolAuditSpec = {
+  resourceType: "guardrailsPolicy",
+  action: "guardrailsPolicy.updated",
+  useOrganizationAsResource: true,
+  skipUnchanged: true,
+  beforeFromResult: (result) =>
+    movedPolicyDocuments(result, "previousRevision"),
+  afterFromResult: (result) => movedPolicyDocuments(result, "revision"),
+};
+
+/**
+ * The organization's policy. Under Git sync a change to it, or a move of
+ * rules (which names the commit its preview read), opens a pull request and
+ * saves nothing: its row's before and after are the same.
+ */
+const organizationPolicySpec: ArchestraToolAuditSpec = {
+  resourceType: "guardrailsPolicy",
+  action: "guardrailsPolicy.updated",
+  useOrganizationAsResource: true,
+  fetchById: (id, orgId) => GuardrailsPolicyModel.findByIdForAudit(id, orgId),
+};
+
 const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
   create_schedule_trigger: {
     resourceType: "scheduleTrigger",
@@ -415,11 +472,26 @@ const TOOL_AUDIT_SPECS: Record<string, ToolAuditSpecEntry> = {
     idFromArgs: (args) => str(args.id),
     fetchById: (id, orgId) => OpenAppaYellModel.findByIdForAudit(id, orgId),
   },
-  update_guardrails_policy: {
-    resourceType: "guardrailsPolicy",
-    action: "guardrailsPolicy.updated",
-    useOrganizationAsResource: true,
-    fetchById: (id, orgId) => GuardrailsPolicyModel.findByIdForAudit(id, orgId),
+  // The organization's policy, or with `environment`, that environment's own;
+  // with `move`, each of the policy's texts the move saved, or under Git
+  // sync, where the move is a pull request, the organization's policy.
+  update_guardrails_policy: (args) => {
+    if (args.move && typeof args.move === "object")
+      return str((args.move as { commit?: unknown }).commit)
+        ? organizationPolicySpec
+        : policyMoveSpec;
+    return str(args.environment)
+      ? {
+          resourceType: "guardrailsPolicy",
+          action: "guardrailsPolicy.updated",
+          idFromArgs: (a) => environmentKey(str(a.environment)),
+          fetchById: (environment, orgId) =>
+            GuardrailsEnvironmentPolicyModel.findByIdForAudit(
+              environment,
+              orgId,
+            ),
+        }
+      : organizationPolicySpec;
   },
   bind_guardrails_credential: {
     resourceType: "openappaCredentialBinding",

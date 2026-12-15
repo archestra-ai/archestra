@@ -35,7 +35,7 @@ Use this when the operator picks batteries to add: from a review, after the firs
 3. Call \`archestra__request_battery_credentials\` once with every battery that needs a token, and end the turn. The card shows what each battery does and how to get its token; do not repeat them.
    - On the operator's "Battery credentials: …" message, list the credentials again to confirm each named key is connected, then call \`archestra__bind_guardrails_credential\` once per pair with \`{ "variable": "<VARIABLE>", "key": "<key>" }\`. A skipped battery gets no call. The binding is stored beside the policy, not in its text; never add a \`[credentials]\` line.
    - Leave a skipped battery out of this change; its tools keep working as they do now.
-4. Preview one change that adds every battery with its \`include\` and \`[aliases.mcp]\` entries, and ask for approval. Describe each battery as **Propose a battery** says.
+4. Preview one change to the policy itself that adds every battery's \`include\` entry, and ask for approval. Describe each battery as **Propose a battery** says. A battery whose namespace is the server's tool prefix needs nothing more. For any other, write the \`[aliases.mcp]\` line where the server is: in the same change for a server of the built-in environment; for a server of another environment, after that change is published, preview the line in that environment's own policy, with its \`id\` as \`environment\`, and ask again, once per environment.
 5. After a local save, below the result banner, finish in at most five lines: which tools are now protected and how, which batteries were skipped, and that the operator can ask later to add them.
 
 ## Git sync
@@ -70,7 +70,7 @@ Use this to set up a policy that is not an unsaved local starter. Approval and p
 
 - Check which batteries \`include\` declares and which \`effective.batteries\` marks \`active\`.
 - Call \`archestra__list_guardrails_battery_fits\` without \`mcpServerId\`. Propose only the batteries it returns, described from the rules it returns. Never guess a battery name or what its rules do. Fits are incomplete inventory: servers with a declared battery or no matching battery are absent.
-- Declare a battery with its \`include\` entry, point each namespace at the server's \`toolPrefixes\` in \`[aliases.mcp]\`, and bind each \`credentials\` variable with \`archestra__bind_guardrails_credential\`; collect missing tokens as **Add batteries** in \`references/first-policy.md\` says.
+- Declare a battery with its \`include\` entry, point each namespace at the server's \`toolPrefixes\` with an \`[aliases.mcp]\` line where the server is (the policy itself for a server of the built-in environment, that environment's own policy for any other), and bind each \`credentials\` variable with \`archestra__bind_guardrails_credential\`; collect missing tokens as **Add batteries** in \`references/first-policy.md\` says.
 - An organization-wide annotator-only battery governs no server and stays \`unrouted\` until a tool rule names its annotator. If it needs a credential, calls routed to it are refused until the credential is bound.
 - If the root config changes a battery's default behavior, explain the result in plain English.
 

@@ -1,4 +1,5 @@
 import {
+  catalogToolPrefix,
   ImagePullPolicySchema,
   isBuiltInCatalogId,
   ResourcePermissionGrantSchema,
@@ -71,6 +72,7 @@ import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
 import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
 import { mintCatalogToolNames } from "@/services/mcp-tool-names";
+import { assertServerNameUnbound } from "@/services/openappa-server-carry-over";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import {
@@ -575,6 +577,10 @@ const registry = defineArchestraTools([
         return structuredSuccessResult({
           success: change !== null,
           id: args.id,
+          // What became of the entry's Guardrails rules, when it had any.
+          ...(change?.guardrailsRules
+            ? { guardrailsRules: change.guardrailsRules }
+            : {}),
         });
       });
     },
@@ -1291,6 +1297,14 @@ async function handleCreateMcpServer(
           grants: args.initialGrants,
           authorId: context.userId,
         }),
+      });
+      // Nor a name the Guardrails policy's rules are written under for
+      // another server.
+      await assertServerNameUnbound({
+        organizationId,
+        name,
+        prefix: catalogToolPrefix({ name }),
+        environmentId: targetEnvironmentId ?? null,
       });
     } catch (error) {
       // A taken name is the caller's to correct. Anything else follows the

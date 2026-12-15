@@ -117,7 +117,17 @@ describe("inspect_guardrails_server", () => {
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent).toMatchObject({
       scope: "organization",
-      mcpServer: { id: catalogId, name: "Inspection target", environmentId },
+      mcpServer: {
+        id: catalogId,
+        name: "Inspection target",
+        environmentId,
+        // Its rules are written in this environment's own policy.
+        environment: {
+          id: environmentId,
+          name: "Production",
+          isDefault: false,
+        },
+      },
       total: 55,
       offset: 0,
       nextOffset: null,
@@ -367,6 +377,37 @@ describe("inspect_guardrails_server", () => {
           ],
         },
       ],
+    });
+  });
+
+  test("a server in the built-in environment is named with that environment as the organization calls it, and marked as the one whose policy is the policy itself", async ({
+    makeInternalMcpCatalog,
+  }) => {
+    const organizationId = context.organizationId as string;
+    const catalog = await makeInternalMcpCatalog({
+      organizationId,
+      environmentId: null,
+      name: "Ledger",
+    });
+    const environment = async () =>
+      (
+        (await inspect(context, catalog.id)).structuredContent as {
+          mcpServer: { environment: unknown };
+        }
+      ).mcpServer.environment;
+    expect(await environment()).toEqual({
+      id: "default",
+      name: "Default",
+      isDefault: true,
+    });
+    await db
+      .update(schema.organizationsTable)
+      .set({ defaultEnvironmentName: "Main" })
+      .where(eq(schema.organizationsTable.id, organizationId));
+    expect(await environment()).toEqual({
+      id: "default",
+      name: "Main",
+      isDefault: true,
     });
   });
 

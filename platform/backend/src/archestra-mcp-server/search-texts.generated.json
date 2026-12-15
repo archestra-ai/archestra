@@ -316,16 +316,16 @@
     "searchText": "Read a deployment environment by ID with labels and what uses it: agents, MCP gateways, MCP servers, MCP Apps, skills, knowledge connectors. Check whether each can move, and why a target environment would refuse it, before deleting the environment."
   },
   "get_guardrails_policy": {
-    "definitionHash": "18eb7a5d967d21ea22ad5a16946145a45d3990d34b3168b4c81e72a6a99d814f",
-    "searchText": "get read organization guardrails policy toml revision, included batteries, MCP server aliases, effective composed enforcement status, credential bindings, enforcement active check, Git sync setup, deployment hint, recover lost publish response, review policy before editing"
+    "definitionHash": "228da88de89ce2c7c21f199a51c2b6b16917c777bfbab38a6f4071c4d12a0d64",
+    "searchText": "get read guardrails policy toml revision, built-in default environment policy every environment follows, list environments, included batteries, MCP server aliases, effective composed enforcement status, credential bindings, enforcement active check, Git sync setup, deployment hint, recover lost publish response, review policy before editing"
   },
   "get_guardrails_policy_change_status": {
     "definitionHash": "f97196bdec3c38464ae7a165c16a6c82e199a7864e43c7e7140c27acd713e057",
     "searchText": "check guardrails policy change status, follow pull request phase, policy check passed failed, auto merge pending refused, merged applied, Git sync applied, queue sync, wait for next phase, track policy update approval"
   },
   "get_guardrails_server_rules": {
-    "definitionHash": "ab29784127e077516838501b9ac47d30276e365951d36c1cdfb1080b8b2cb200",
-    "searchText": "read one MCP server guardrails rules file, self-service policy repository folder, per-server toml, starter first version naming every tool, appa.toml include, server tools, existing rules from root and included files, organization authorities sanitizers tags, shared servers, edit permission, change one server's rules"
+    "definitionHash": "31468ed35af15520c54e3142bd8f6c167c3d000b4a20cc80ebdf0681776cfd41",
+    "searchText": "read one MCP server guardrails rules file, self-service policy repository folder, per-server toml, starter first version naming every tool, appa.toml include, server tools, existing rules, policy authorities sanitizers, shared servers and their environment, built-in environment's file beside appa.toml, edit permission and reason, change one server's rules"
   },
   "get_guardrails_server_rules_change_status": {
     "definitionHash": "62ee9a1653a3e86fabeee77e5ac61f1007d7c2074506e90d3f6a0332aee54843",
@@ -404,8 +404,8 @@
     "searchText": "read one OAuth client, client id, scopes, allowed gateways, provider keys, redirect URIs, sign-in mode"
   },
   "get_openappa_policy_tests": {
-    "definitionHash": "aceddd350b3e32a3f634ad0adf798875d0a2ee4f624f8ca2176a152653c6fddf",
-    "searchText": "read OpenAPPA policy test files, .appa validation tests, guardrails policy tests version, configured directory, Git commit, git sync repository, review policy tests before proposing changes, list validation test suite"
+    "definitionHash": "984e653711d28de88bf28d924fc4193e4b9534e9e64b8681cbcb9dc7085b87eb",
+    "searchText": "read OpenAPPA policy test files, .appa validation tests, environment each validation runs in, guardrails policy tests version, configured directory, Git commit, git sync repository, review policy tests before proposing changes, list validation test suite"
   },
   "get_openappa_yell": {
     "definitionHash": "7ad04e7c26fea52b0cb041ccb4190a73660827f9024f52de41fde61933f3c472",
@@ -468,8 +468,8 @@
     "searchText": "read one virtual API key, mapped provider keys, model pools, teams, labels, expiry"
   },
   "inspect_guardrails_server": {
-    "definitionHash": "e0d3e21a122f6a27eb460d065cb5d64dfaa740b2b9f82632a8189410e25e9046",
-    "searchText": "inspect MCP server catalog tools guardrail policy coverage, list tools with rules, read-only hints, descriptions, input schemas, rule details, audit security policies, check which tools are protected, paginated tool metadata by catalog ID"
+    "definitionHash": "3c3530b2aa1020e75a4902fbd1f0d9ec1731b1cb1ff30cda2e2bbce556a9a58c",
+    "searchText": "inspect MCP server catalog tools guardrail policy coverage, server's environment and whether it is the built-in one, list tools with rules, read-only hints, descriptions, input schemas, rule details, audit security policies, check which tools are protected, paginated tool metadata by catalog ID"
   },
   "link_app_to_project": {
     "definitionHash": "54dacbf4181c2bdc98d24dc1391f33ec3f3569200433f4b4a79f83162dabe397",
@@ -500,7 +500,7 @@
     "searchText": "list deployment environments for MCP servers, Kubernetes namespaces, network policy"
   },
   "list_guardrails_battery_fits": {
-    "definitionHash": "345caf06abeaa59ac5fb036f36981d051d175fc016bf451be14e0528fb2d088a",
+    "definitionHash": "9d254bab1b7a09705716728dc3fdbaee969c4f6019c55c045eef871a63cb87e6",
     "searchText": "list guardrail batteries compatible with MCP servers, undeclared battery suggestions, include entry, namespace aliases tool prefixes, credential variables to bind, newly covered tools, rule kinds read write approval neutral, current rule, policy setup, filter by server catalog ID"
   },
   "list_hooks": {
@@ -632,19 +632,19 @@
     "searchText": "preview run app assigned MCP tool server-side, test tool call with arguments, inspect real output response shape schema before writing app code, debug app authoring, check auth required, sample tool result"
   },
   "preview_guardrails_policy_change": {
-    "definitionHash": "4c878d839bcfa31c38beccbe3eb4c8ca97a7427b56ece434ef6d57950f4e80d5",
-    "searchText": "preview guardrails policy change, dry run validate proposed edits to organization policy TOML, show unified diff and changed line counts, replay saved validations pass fail, confirm unknown or unobserved MCP tools before previewing, allowUnknownTools, check rules before publishing, text replacement edits, full rewrite, expected revision"
+    "definitionHash": "a6e579ff1267f08aa590da11aa15940466141943041e62189675d3833fce80d7",
+    "searchText": "preview guardrails policy change, dry run validate proposed edits to the policy or a named environment's own policy TOML, unified diff and changed line counts, replay saved validations, confirm unknown MCP tools, allowUnknownTools, preview moving MCP server rules into other environments' own policies, per environment or one server, rules for the built-in environment's servers stay, expected revision"
   },
   "preview_guardrails_server_rules_change": {
-    "definitionHash": "3c4ab771ab659f014848acffc46c644f0ec5a3fde15eab50b9a39b24bd1491f8",
-    "searchText": "preview proposed MCP server guardrails rules file or battery attach detach for one or several servers, diff, validate whole organization policy, dry run check, appa.toml include change, tool prefix rules, annotators, tags, auto merge, expected commit, review before proposing"
+    "definitionHash": "099a132d09416b8b0e2a563dda7fafbe5b135eacced4eb24e2273c53aca3f090",
+    "searchText": "preview proposed MCP server guardrails rules file or battery attach detach for one or several servers, diff, validate whole policy, dry run check, appa.toml include change, tool prefix rules, annotators, tags, auto merge, expected commit, review before proposing"
   },
   "preview_guardrails_validation_change": {
     "definitionHash": "4739009787aaf4bc976c591f3f084c7f515629ae2669bda6752c8b1eb636b3aa",
     "searchText": "preview guardrails validation test suite change, dry run, check syntax of .appa test files, replay test cases against saved policy with live annotators, pass/fail results, add replace delete validation files, optimistic concurrency revision version"
   },
   "propose_guardrails_server_rules_change": {
-    "definitionHash": "4f84446e333082b26de20501c77cdf00c0ecb397c15aed2825bd5fa8eb568c60",
+    "definitionHash": "02879d2ba0d7470e0f9254aec56718a450329197ac7a41dbefdc419f3d582646",
     "searchText": "propose MCP server guardrails rules change, attach or detach battery for one or several servers in one pull request, open pull request on policy repository, update per-server rules file, self-service folder include, change summary for reviewers, auto merge, pull request link"
   },
   "publish_app": {
@@ -836,8 +836,8 @@
     "searchText": "edit deployment environment, rename, namespace, network policy, image validation, resource defaults"
   },
   "update_guardrails_policy": {
-    "definitionHash": "2df157c180637f00cb1021ff4728a2d6a7cf669314661e81976c3681ef29e0ce",
-    "searchText": "publish update guardrails policy organization.appa.toml, apply edits or full rewrite, save policy revision, open pull request or GitLab merge request via Git sync, auto merge after checks pass, diff changed lines, enable enforcement, AI safety rules configuration, expected revision"
+    "definitionHash": "d2081d33c91e214f793791df569574e66cd0c2637de6052470e79e5f15ed2da0",
+    "searchText": "publish update guardrails policy organization.appa.toml or a named environment's own policy, apply edits or full rewrite, save policy revision, open pull request or GitLab merge request via Git sync, auto merge, enable enforcement, move MCP server rules into other environments' own policies, previewed move revisions, expected revision"
   },
   "update_guardrails_validation": {
     "definitionHash": "41bb8456e1f529b971f6f8d3465c3a20b77a667fd03482c8b749d4bf2c700032",
@@ -940,8 +940,8 @@
     "searchText": "validate app before publish, pre-publish check, static structural validation findings, live render diagnostics, lint app errors, verify app head version ready to publish, check app for errors after editing"
   },
   "validate_guardrails_policy": {
-    "definitionHash": "f3876111d02295690800e000462e96519c8a9347d8ff5b54f753dd2e0f589cdf",
-    "searchText": "validate guardrails policy organization appa.toml dry run check proposed config before applying, batteries include list, errors and warnings, missing server credential package, lint policy content, preview security guardrail changes, verify policy update"
+    "definitionHash": "d3fcfc24c60486d2c306e86c300db409ab76711733004bb9d4406be7e35887ff",
+    "searchText": "validate guardrails policy appa.toml or a named environment's own policy dry run check proposed config before applying, batteries include list, errors and warnings, missing server credential package, lint policy content, preview security guardrail changes, verify policy update"
   },
   "whoami": {
     "definitionHash": "a6ccce60bd49617251adea84ffaaec602e43de46a1ce66d68be0b27e613d4c20",

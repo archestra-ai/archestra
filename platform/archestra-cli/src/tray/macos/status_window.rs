@@ -288,7 +288,8 @@ fn system_font() -> Retained<NSFont> {
     NSFont::systemFontOfSize(NSFont::systemFontSize())
 }
 
-/// A text that breaks into lines at the width of the window.
+/// A text that breaks into lines at `WIDTH`, the width of the window
+/// without its margins unless a long row widens it.
 fn text(
     mtm: MainThreadMarker,
     text: &str,

@@ -184,7 +184,10 @@ fn shown() -> std::sync::MutexGuard<'static, Shown> {
 /// `home`: its name and its stored icons. It reads the files again only
 /// when the context, its name or a file changed. Gives a number that is
 /// another one after each change.
-#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 pub fn follow(home: &Path) -> u64 {
     let stamp = Stamp::of(home);
     let mut shown = shown();
@@ -198,7 +201,10 @@ pub fn follow(home: &Path) -> u64 {
 
 /// The brand that [`follow`] read last: the one of the program before the
 /// first.
-#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+#[cfg_attr(
+    not(any(windows, target_os = "linux", target_os = "macos")),
+    allow(dead_code)
+)]
 pub fn current() -> Brand {
     shown().brand.clone()
 }

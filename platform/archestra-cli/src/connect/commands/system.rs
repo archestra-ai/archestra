@@ -137,6 +137,10 @@ impl System for ThisComputer {
         // person does not type.
         #[cfg(unix)]
         let program = std::fs::canonicalize(&program).unwrap_or(program);
+        #[cfg(target_os = "macos")]
+        if let Some(home) = std::env::home_dir() {
+            return folder_of_download(&program, &home);
+        }
         program.parent().map(Path::to_path_buf)
     }
 
@@ -238,8 +242,40 @@ impl System for ThisComputer {
         if install::same_file(&program, &layout::program_path(home)) {
             return Vec::new();
         }
-        links::download::record_of(&program)
+        let record = links::download::record_of(&program);
+        // The browser keeps the record with the archive of an app, and the
+        // Finder gives it to the app that it unpacks.
+        #[cfg(target_os = "macos")]
+        if record.is_empty()
+            && let Some(app) = crate::tray::launcher::app_of_program(&program)
+        {
+            return links::download::record_of(app);
+        }
+        record
     }
+}
+
+/// The folder where the download of `program` has its context file
+/// ([`crate::contexts::context_file`]): the folder of the program, or of
+/// its app. macOS runs a downloaded app that is still in quarantine from a
+/// copy in a folder of its own (App Translocation), where nothing is beside
+/// it: the Connect page saves the context file in the Downloads folder,
+/// beside the archive of the app, so a downloaded app with no context file
+/// beside it looks there. The app of this user in `~/Applications` does
+/// not.
+#[cfg(any(target_os = "macos", test))]
+fn folder_of_download(program: &Path, home: &Path) -> Option<PathBuf> {
+    use crate::contexts::context_file;
+    use crate::tray::launcher;
+
+    let Some(app) = launcher::app_of_program(program) else {
+        return program.parent().map(Path::to_path_buf);
+    };
+    let beside = app.parent()?.to_path_buf();
+    if context_file::find(&beside).is_some() || install::same_file(app, &launcher::app_path(home)) {
+        return Some(beside);
+    }
+    Some(home.join("Downloads"))
 }
 
 /// Puts a downloaded program into `~/.archestra/bin`. With `archestra` in
@@ -266,6 +302,40 @@ fn install_downloaded(home: &Path, downloaded: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// The context file of a download is beside the program, or beside its
+    /// app; a downloaded app with none there looks in the Downloads folder,
+    /// and the app of this user does not.
+    #[test]
+    fn the_context_file_of_a_download_is_beside_it_or_in_downloads() {
+        use super::folder_of_download;
+
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let program = home.join("somewhere/archestra");
+        assert_eq!(
+            folder_of_download(&program, home),
+            Some(home.join("somewhere"))
+        );
+
+        let unpacked = home.join("Downloads/archestra-darwin-arm64");
+        let downloaded = unpacked.join("Archestra.app/Contents/MacOS/archestra");
+        std::fs::create_dir_all(downloaded.parent().expect("MacOS")).expect("the app");
+        // Moved by the system to a folder of its own, with nothing beside.
+        assert_eq!(
+            folder_of_download(&downloaded, home),
+            Some(home.join("Downloads"))
+        );
+        std::fs::write(unpacked.join("archestra-context.json"), "{}").expect("context file");
+        assert_eq!(folder_of_download(&downloaded, home), Some(unpacked));
+
+        let installed = home.join("Applications/Archestra.app/Contents/MacOS/archestra");
+        std::fs::create_dir_all(installed.parent().expect("MacOS")).expect("the app");
+        assert_eq!(
+            folder_of_download(&installed, home),
+            Some(home.join("Applications"))
+        );
+    }
+
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
     use std::sync::mpsc;

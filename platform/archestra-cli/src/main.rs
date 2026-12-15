@@ -48,17 +48,8 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    // The downloaded program, opened from the folder or the downloads of the
-    // browser on Windows: it sets the computer up, so that the Connect
-    // button of the page works, with no terminal window.
-    let command = if commands::opened_by_double_click(
-        &arguments,
-        cfg!(windows),
-        commands::started_without_terminal,
-    ) {
-        Command::Setup {
-            by_double_click: true,
-        }
+    let command = if let Some(command) = opened_by_the_os(&arguments) {
+        command
     } else {
         match cli::parse(arguments, enabled) {
             Ok(Invocation::Run(command)) => command,
@@ -119,7 +110,7 @@ fn main() -> ExitCode {
     // The tray icon writes to its own log file: it has no console. On Linux
     // the file opens at the first line, so that a desktop with no tray
     // keeps no file.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let tray_log = match &command {
         Command::Tray(args) if args.foreground => {
             std::env::home_dir().and_then(|home| tray::open_log(&home).ok())
@@ -131,7 +122,7 @@ fn main() -> ExitCode {
         Command::Tray(args) if args.foreground => std::env::home_dir().map(tray::LazyLog::new),
         _ => None,
     };
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let tray_log: Option<std::fs::File> = None;
     // In a terminal the user reads plain sentences: only warnings and errors
     // show there, without a time or a module. The log file keeps everything
@@ -257,6 +248,49 @@ fn main() -> ExitCode {
     }
 }
 
+/// The command of a run that the OS started with no command, for a person
+/// who opened the program from the desktop. `None`: a run with a command
+/// line, or one typed in a terminal.
+///
+/// - Windows: the downloaded program, opened from the folder or the
+///   downloads of the browser, sets the computer up, so that the Connect
+///   button of the page works, with no terminal window.
+/// - macOS: an app (`Archestra.app`) that the Finder or LaunchServices
+///   opened. With a link that came with the start, the run follows it as
+///   `archestra link` does: it hands it to the tray icon, which it starts
+///   when none runs. With none, the app of this user in `~/Applications`
+///   is the tray icon, and the downloaded app sets the computer up, as the
+///   double-click on Windows does.
+fn opened_by_the_os(arguments: &[String]) -> Option<Command> {
+    if commands::opened_by_double_click(
+        arguments,
+        cfg!(windows),
+        commands::started_without_terminal,
+    ) {
+        return Some(Command::Setup {
+            by_double_click: true,
+        });
+    }
+    #[cfg(target_os = "macos")]
+    if arguments.is_empty() && tray::opened_as_app() && commands::started_without_terminal() {
+        return Some(match tray::launched() {
+            tray::Launched::Link(link) => Command::Link {
+                link,
+                from_os: true,
+            },
+            tray::Launched::Installed => Command::Tray(archestra_cli::tray::TrayArgs {
+                foreground: true,
+                from_menu: true,
+                ..archestra_cli::tray::TrayArgs::default()
+            }),
+            tray::Launched::Downloaded => Command::Setup {
+                by_double_click: true,
+            },
+        });
+    }
+    None
+}
+
 /// `archestra startup-check …`. Without a home folder there is no setup to
 /// check: the function then starts the app plainly.
 fn run_startup_check(words: impl Iterator<Item = String>) -> ExitCode {
@@ -358,9 +392,9 @@ fn for_the_apps(
 
 /// The end of a run with no terminal that no tray icon took: a dialog.
 fn show_end(home: &std::path::Path, end: &End) {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     tray::tell(home, &end.text, &end.details);
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = (home, end);
 }
 

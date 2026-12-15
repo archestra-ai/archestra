@@ -95,7 +95,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     };
     match runtime.block_on(manifest::fetch(&remote)) {
         Ok(manifest) => {
-            #[cfg(any(windows, target_os = "linux", test))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
             runtime.block_on(follow_brand(home, &remote, &manifest));
             let served = manifest.program_sha256.map(|sha256| ServedProgram {
                 version: manifest.program_version,
@@ -145,7 +145,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
 /// Takes the brand of the deployment from its manifest: the product name
 /// into its context, and its icon into the folder of the context
 /// ([`super::brand`]). The tray icon reads both again by itself.
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 async fn follow_brand(home: &Path, remote: &Remote, manifest: &manifest::Manifest) {
     let context = contexts::load(home)
         .ready()

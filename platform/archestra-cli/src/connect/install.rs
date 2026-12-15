@@ -64,7 +64,7 @@ pub fn install(home: &Path) -> io::Result<Installed> {
 /// As [`install`], with the program file and its version given.
 pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Result<Installed> {
     let target = layout::program_path(home);
-    if same_file(current, &target) {
+    if same_file(current, &target) || in_the_app_of_this_user(home, current) {
         return Ok(Installed::InPlace);
     }
     if target.is_file() {
@@ -108,6 +108,25 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
         to: target,
         on_path_now,
     })
+}
+
+/// `current` is the program of `~/Applications/Archestra.app` on macOS: a
+/// copy of the installed program, signed for this computer
+/// ([`crate::tray::launcher::AppBundle`]). It counts as the installed
+/// program: its bytes differ by the signature only, and the app follows
+/// the installed program, never the other way.
+fn in_the_app_of_this_user(home: &Path, current: &Path) -> bool {
+    #[cfg(any(target_os = "macos", test))]
+    {
+        use crate::tray::launcher;
+        launcher::app_of_program(current)
+            .is_some_and(|app| same_file(app, &launcher::app_path(home)))
+    }
+    #[cfg(not(any(target_os = "macos", test)))]
+    {
+        let _ = (home, current);
+        false
+    }
 }
 
 /// The `PATH` of the user got the folder of the program with this run. A
@@ -323,5 +342,21 @@ mod tests {
             install_from(&home, &target, "0.2.0").expect("in place"),
             Installed::InPlace
         );
+
+        // Nor from the app of this user on macOS, whose copy of the
+        // program has the signature of this computer: another build of
+        // the same version to the check of the bytes.
+        let in_app = home.join("Applications/Archestra.app/Contents/MacOS");
+        std::fs::create_dir_all(&in_app).expect("the app");
+        let in_app = program(
+            &in_app,
+            "archestra",
+            "#!/bin/sh\n# signed here\necho 'archestra 0.2.0'\n",
+        );
+        assert_eq!(
+            install_from(&home, &in_app, "0.2.0").expect("from the app"),
+            Installed::InPlace
+        );
+        assert!(same_bytes(&downloaded, &target));
     }
 }

@@ -198,7 +198,7 @@ describe("TeamSyncSection", () => {
 
     expect(await screen.findByText("engineering")).toBeInTheDocument();
     expect(
-      screen.getByText(/Team admins manage these links/),
+      screen.getByText(/People with edit access to the team manage these links/),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Link a group/ }),

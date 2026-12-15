@@ -139,10 +139,10 @@ describe("AccessSection", () => {
     // marker that says so.
     const platform = within(teams).getByText("Platform").closest("li");
     expect(
-      within(platform as HTMLElement).getByText("Team admin"),
+      within(platform as HTMLElement).getByText("You manage this team"),
     ).toBeInTheDocument();
     const design = within(teams).getByText("Design").closest("li");
-    expect(within(design as HTMLElement).queryByText("Team admin")).toBeNull();
+    expect(within(design as HTMLElement).queryByText("You manage this team")).toBeNull();
     expect(teams).not.toHaveTextContent("member");
   });
 

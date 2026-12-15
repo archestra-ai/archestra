@@ -272,6 +272,7 @@ async fn triage_completion(
         tool_choice: None,
         max_tokens: Some(MAP_MAX_TOKENS),
         additional_params: None,
+        reasoning: None,
     };
     client.completion(completion).await
 }

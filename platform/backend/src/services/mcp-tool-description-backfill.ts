@@ -6,7 +6,7 @@ import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
 import { McpServerModel } from "@/models";
 import type { McpServer } from "@/types";
-import { syncToolsAdditively } from "./mcp-install-tool-sync";
+import { syncInstallTools } from "./mcp-install-tool-sync";
 
 /**
  * Existing description rows may predate complete snapshots. Rediscover
@@ -73,12 +73,7 @@ async function recordForServer(server: McpServer): Promise<Outcome> {
   // SPDX-SnippetEnd
   try {
     const tools = await McpServerModel.getToolsFromServer(server);
-    await syncToolsAdditively({
-      mcpServerId: server.id,
-      catalogId: server.catalogId,
-      backfill: true,
-      tools,
-    });
+    await syncInstallTools(server, tools, "backfill");
     return "recorded";
   } catch (error) {
     logger.debug(

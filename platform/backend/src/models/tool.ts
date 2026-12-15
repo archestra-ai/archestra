@@ -931,7 +931,9 @@ class ToolModel {
       /** The original tool name from the MCP server (e.g., "generate_text"). */
       rawToolName?: string;
     }>,
+    tx?: Transaction,
   ): Promise<Tool[]> {
+    const executor = tx ?? db;
     if (tools.length === 0) {
       return [];
     }
@@ -943,7 +945,7 @@ class ToolModel {
     // by the pre-hash trimmed format are grandfathered: they must match under
     // their stored legacy name and keep it, never be re-inserted as duplicates
     // under the current format.
-    const [catalog] = await db
+    const [catalog] = await executor
       .select({ name: schema.internalMcpCatalogTable.name })
       .from(schema.internalMcpCatalogTable)
       .where(eq(schema.internalMcpCatalogTable.id, catalogId));
@@ -966,7 +968,7 @@ class ToolModel {
 
     // Upgrade proxy-discovered tools (catalogId=NULL) to this catalog.
     // Preserves existing tool IDs and agent_tools links.
-    await db
+    await executor
       .update(schema.toolsTable)
       .set({ catalogId })
       .where(
@@ -979,7 +981,7 @@ class ToolModel {
       );
 
     // Fetch all existing tools for this catalog in a single query
-    const existingTools = await db
+    const existingTools = await executor
       .select()
       .from(schema.toolsTable)
       .where(
@@ -1018,7 +1020,7 @@ class ToolModel {
           JSON.stringify(existingTool.meta) !== JSON.stringify(tool.meta);
         if (changed) {
           updatePromises.push(
-            db
+            executor
               .update(schema.toolsTable)
               .set({
                 rawName,
@@ -1053,7 +1055,7 @@ class ToolModel {
 
     // Bulk insert new tools if any
     if (toolsToInsert.length > 0) {
-      const insertedTools = await db
+      const insertedTools = await executor
         .insert(schema.toolsTable)
         .values(toolsToInsert)
         .onConflictDoNothing()
@@ -1067,7 +1069,7 @@ class ToolModel {
           .map((t) => t.name);
 
         if (missingNames.length > 0) {
-          const conflictTools = await db
+          const conflictTools = await executor
             .select()
             .from(schema.toolsTable)
             .where(
@@ -2307,21 +2309,12 @@ class ToolModel {
   }
 
   /** A catalog's live tool rows, with the upstream name each was synced from. */
-  static async findSyncedByCatalogId(catalogId: string): Promise<
-    Array<{
-      id: string;
-      name: string;
-      rawName: string | null;
-      description: string | null;
-    }>
-  > {
-    return db
-      .select({
-        id: schema.toolsTable.id,
-        name: schema.toolsTable.name,
-        rawName: schema.toolsTable.rawName,
-        description: schema.toolsTable.description,
-      })
+  static async findSyncedByCatalogId(
+    catalogId: string,
+    tx: Transaction,
+  ): Promise<Tool[]> {
+    return tx
+      .select()
       .from(schema.toolsTable)
       .where(
         and(
@@ -2993,10 +2986,7 @@ class ToolModel {
     const [catalog] = await executor
       .select({ name: schema.internalMcpCatalogTable.name })
       .from(schema.internalMcpCatalogTable)
-      .where(eq(schema.internalMcpCatalogTable.id, catalogId))
-      // Serialize sibling refreshes through the membership write. Otherwise
-      // two installations can race to insert (or prune) the same tool.
-      .for("update");
+      .where(eq(schema.internalMcpCatalogTable.id, catalogId));
 
     // Upgrade proxy-discovered tools (catalogId=NULL) to this catalog.
     // Defensive: proxy tools could be created between install and reinstall.

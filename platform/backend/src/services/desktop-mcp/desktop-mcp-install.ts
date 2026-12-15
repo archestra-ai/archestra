@@ -9,7 +9,7 @@ import DesktopDeviceServerModel from "@/models/desktop-device-server";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import McpServerModel from "@/models/mcp-server";
 import { port } from "@/models/ports";
-import { syncToolsAdditively } from "@/services/mcp-install-tool-sync";
+import { syncInstallTools } from "@/services/mcp-install-tool-sync";
 import {
   ApiError,
   type DesktopDevice,
@@ -289,11 +289,11 @@ class DesktopMcpInstallService {
     await this.setStatus(mcpServer.id, "discovering-tools");
     try {
       const tools = await McpServerModel.getToolsFromServer(mcpServer);
-      const { created, unchanged } = await syncToolsAdditively({
-        mcpServerId: mcpServer.id,
-        catalogId: catalogItem.id,
+      const { created, unchanged } = await syncInstallTools(
+        mcpServer,
         tools,
-      });
+        "desktop",
+      );
       const syncedTools = [...created, ...unchanged];
       // As each other personal install does: the tools go to the owner's
       // personal MCP gateway, bound to this install.

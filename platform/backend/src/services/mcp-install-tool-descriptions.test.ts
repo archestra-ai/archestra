@@ -268,6 +268,57 @@ describe("per-installation tool descriptions", () => {
 });
 
 describe("backfill of installations that predate per-installation descriptions", () => {
+  test("concurrent backfills of a missing tool record one shared identity", async ({
+    makeUser,
+    makeOrganization,
+    makeMember,
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const { catalog } = await seedTwoPersonalInstalls({
+      makeUser,
+      makeOrganization,
+      makeMember,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+    });
+    await backfillMcpToolDescriptions();
+    const tools = await db
+      .select()
+      .from(schema.toolsTable)
+      .where(eq(schema.toolsTable.catalogId, catalog.id));
+    expect(tools).toHaveLength(1);
+    const memberships = await db
+      .select()
+      .from(schema.mcpServerToolDescriptionsTable);
+    expect(memberships.map((m) => m.toolId)).toEqual([
+      tools[0].id,
+      tools[0].id,
+    ]);
+  });
+
+  test("upgraded desktop installations backfill only after reaching success", async ({
+    makeInternalMcpCatalog,
+    makeMcpServer,
+  }) => {
+    const catalog = await makeInternalMcpCatalog({ serverType: "desktop_mcp" });
+    const ready = await makeMcpServer({
+      catalogId: catalog.id,
+      serverType: "desktop_mcp",
+      localInstallationStatus: "success",
+    });
+    await makeMcpServer({
+      catalogId: catalog.id,
+      serverType: "desktop_mcp",
+      localInstallationStatus: "pending",
+    });
+    await backfillMcpToolDescriptions();
+    const memberships = await db
+      .select()
+      .from(schema.mcpServerToolDescriptionsTable);
+    expect(memberships.map((m) => m.mcpServerId)).toEqual([ready.id]);
+  });
+
   test("an unrefreshed sibling keeps its assignments until backfill, including a successful empty list", async ({
     makeUser,
     makeOrganization,

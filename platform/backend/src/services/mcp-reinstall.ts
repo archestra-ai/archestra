@@ -1,7 +1,10 @@
-import { withDbTransaction } from "@/database";
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
-import { InternalMcpCatalogModel, McpServerModel, ToolModel } from "@/models";
+import {
+  InternalMcpCatalogModel,
+  McpServerModel,
+  type ToolModel,
+} from "@/models";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { secretManager } from "@/secrets-manager";
 // SPDX-SnippetBegin
@@ -11,11 +14,7 @@ import { secretManager } from "@/secrets-manager";
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
-import {
-  syncToolsAdditively,
-  recordInstallToolDescriptions,
-  prepareInstallTools,
-} from "@/services/mcp-install-tool-sync";
+import { syncInstallTools } from "@/services/mcp-install-tool-sync";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import type {
   InternalMcpCatalog,
@@ -519,11 +518,11 @@ async function syncToolsForServer(
   // The installations of a desktop MCP server run on different computers:
   // one of them adds to the shared tools, and never rewrites or deletes them.
   if (catalogItem.serverType === "desktop_mcp") {
-    const { created, unchanged } = await syncToolsAdditively({
-      mcpServerId: server.id,
-      catalogId: catalogItem.id,
+    const { created, unchanged } = await syncInstallTools(
+      server,
       tools,
-    });
+      "desktop",
+    );
     if (created.length > 0) {
       await refreshMcpSkillMetadata({
         catalogId: catalogItem.id,
@@ -536,20 +535,7 @@ async function syncToolsForServer(
     return { created, updated: [], unchanged, deleted: [] };
   }
 
-  const toolsToSync = await prepareInstallTools(catalogItem.id, tools);
-  const syncResult = await withDbTransaction(async (tx) => {
-    const result = await ToolModel.syncToolsForCatalog(toolsToSync, {
-      mcpServerId: server.id,
-      tx,
-    });
-    await recordInstallToolDescriptions({
-      tx,
-      mcpServerId: server.id,
-      syncedTools: [...result.created, ...result.updated, ...result.unchanged],
-      reported: toolsToSync,
-    });
-    return result;
-  });
+  const syncResult = await syncInstallTools(server, tools, "refresh");
   await refreshMcpSkillMetadata({
     catalogId: catalogItem.id,
     mcpServerId: server.id,
@@ -751,13 +737,13 @@ export async function reinstallMultitenantCatalog(
   await Promise.allSettled(
     installs.map(async (install) => {
       try {
-        const syncInstallTools = () => syncToolsForServer(install, catalogItem);
-        let runToolSync = syncInstallTools;
+        const syncOneInstall = () => syncToolsForServer(install, catalogItem);
+        let runToolSync = syncOneInstall;
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
         // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
         runToolSync = () =>
-          mcpActiveUseTracker.trackActiveUse(install.id, syncInstallTools);
+          mcpActiveUseTracker.trackActiveUse(install.id, syncOneInstall);
         // SPDX-SnippetEnd
         await runToolSync();
         await McpServerModel.update(install.id, {

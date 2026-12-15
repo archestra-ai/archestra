@@ -462,7 +462,10 @@ class McpServerModel {
           or(
             eq(schema.mcpServersTable.serverType, "remote"),
             and(
-              eq(schema.mcpServersTable.serverType, "local"),
+              inArray(schema.mcpServersTable.serverType, [
+                "local",
+                "desktop_mcp",
+              ]),
               eq(schema.mcpServersTable.localInstallationStatus, "success"),
             ),
           ),
@@ -1645,6 +1648,13 @@ class McpServerModel {
     server: Partial<UpdateMcpServer>,
     tx?: Transaction,
   ): Promise<McpServer | null> {
+    // A new credential can represent another account. Forget its predecessor's
+    // descriptions and let the regular backfill discover the new account.
+    if (server.secretId !== undefined && !tx) {
+      return withDbTransaction((transaction) =>
+        McpServerModel.update(id, server, transaction),
+      );
+    }
     // Invariant: `reinstallReason` is null iff `reinstallRequired` is false.
     // Clearing the flag drops the reason; flagging without one defaults to
     // "new-input" so the UI errs toward collecting values.
@@ -1661,12 +1671,22 @@ class McpServerModel {
     if (Object.keys(serverData).length > 0) {
       [updatedServer] = await (tx ?? db)
         .update(schema.mcpServersTable)
-        .set(serverData)
+        .set({
+          ...serverData,
+          ...(serverData.secretId !== undefined
+            ? { toolsDiscoveredAt: null }
+            : {}),
+        })
         .where(eq(schema.mcpServersTable.id, id))
         .returning();
 
       if (!updatedServer) {
         return null;
+      }
+      if (serverData.secretId !== undefined && tx) {
+        await tx
+          .delete(schema.mcpServerToolDescriptionsTable)
+          .where(eq(schema.mcpServerToolDescriptionsTable.mcpServerId, id));
       }
     } else {
       // No fields to update, fetch the existing server

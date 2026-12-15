@@ -1,5 +1,5 @@
 import { and, eq, inArray, notInArray, sql, isNull } from "drizzle-orm";
-import db, { schema, type Transaction, withDbTransaction } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 
 /**
  * Tool descriptions as each MCP server installation reported them. See the
@@ -7,75 +7,88 @@ import db, { schema, type Transaction, withDbTransaction } from "@/database";
  * enough.
  */
 class McpServerToolDescriptionModel {
-  /**
-   * Replace an installation's recorded descriptions with the ones from its
-   * latest `tools/list`. Tools it no longer reports are forgotten.
+  /** Acquire locks in the same order on every install, refresh and backfill.
+   * Shared tools have nullable unique-key columns, so concurrent insertions
+   * cannot rely on ON CONFLICT to select the same tool id. The marker commits
+   * with the tools, even when the upstream list is empty.
    */
+  static async beginSnapshot(
+    tx: Transaction,
+    server: Pick<
+      typeof schema.mcpServersTable.$inferSelect,
+      "id" | "catalogId" | "secretId"
+    >,
+    backfill: boolean,
+  ) {
+    const catalogs = schema.internalMcpCatalogTable;
+    const servers = schema.mcpServersTable;
+    await tx
+      .select({ id: catalogs.id })
+      .from(catalogs)
+      .where(eq(catalogs.id, server.catalogId))
+      .for("update");
+    // Discard discovery that raced with a credential swap or uninstall, and
+    // don't let a slow backfill overwrite a completed refresh.
+    const [updated] = await tx
+      .update(servers)
+      .set({
+        toolsDiscoveredAt: new Date(),
+        updatedAt: sql`${servers.updatedAt}`,
+      })
+      .where(
+        and(
+          eq(servers.id, server.id),
+          eq(servers.catalogId, server.catalogId),
+          isNull(servers.deletedAt),
+          server.secretId === null
+            ? isNull(servers.secretId)
+            : eq(servers.secretId, server.secretId),
+          backfill ? isNull(servers.toolsDiscoveredAt) : undefined,
+        ),
+      )
+      .returning({ id: servers.id });
+    return Boolean(updated);
+  }
+
   static async replaceForServer(params: {
     mcpServerId: string;
-    tx?: Transaction;
-    backfill?: boolean;
+    tx: Transaction;
     descriptions: Array<{ toolId: string; description: string | null }>;
   }): Promise<void> {
-    const { mcpServerId, descriptions } = params;
+    const { mcpServerId, descriptions, tx } = params;
     const toolIds = descriptions.map((entry) => entry.toolId);
-    const replace = async (tx: Transaction) => {
-      // Serialize replacements, including empty lists. Keep updatedAt stable:
-      // background discovery must not change which connection wins selection.
-      const [updated] = await tx
-        .update(schema.mcpServersTable)
-        .set({
-          toolsDiscoveredAt: new Date(),
-          updatedAt: sql`${schema.mcpServersTable.updatedAt}`,
-        })
-        .where(
-          and(
-            eq(schema.mcpServersTable.id, mcpServerId),
-            params.backfill
-              ? isNull(schema.mcpServersTable.toolsDiscoveredAt)
-              : undefined,
-          ),
-        )
-        .returning({ id: schema.mcpServersTable.id });
-      // A slow backfill must not replace a more recent manual refresh.
-      if (!updated) return;
-      await tx
-        .delete(schema.mcpServerToolDescriptionsTable)
-        .where(
-          and(
-            eq(schema.mcpServerToolDescriptionsTable.mcpServerId, mcpServerId),
-            toolIds.length > 0
-              ? notInArray(
-                  schema.mcpServerToolDescriptionsTable.toolId,
-                  toolIds,
-                )
-              : undefined,
-          ),
-        );
-      if (descriptions.length === 0) {
-        return;
-      }
-      await tx
-        .insert(schema.mcpServerToolDescriptionsTable)
-        .values(
-          descriptions.map((entry) => ({
-            mcpServerId,
-            toolId: entry.toolId,
-            description: entry.description,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [
-            schema.mcpServerToolDescriptionsTable.mcpServerId,
-            schema.mcpServerToolDescriptionsTable.toolId,
-          ],
-          set: {
-            description: sql`excluded.description`,
-            updatedAt: new Date(),
-          },
-        });
-    };
-    return params.tx ? replace(params.tx) : withDbTransaction(replace);
+    await tx
+      .delete(schema.mcpServerToolDescriptionsTable)
+      .where(
+        and(
+          eq(schema.mcpServerToolDescriptionsTable.mcpServerId, mcpServerId),
+          toolIds.length > 0
+            ? notInArray(schema.mcpServerToolDescriptionsTable.toolId, toolIds)
+            : undefined,
+        ),
+      );
+    if (descriptions.length === 0) {
+      return;
+    }
+    await tx
+      .insert(schema.mcpServerToolDescriptionsTable)
+      .values(
+        descriptions.map((entry) => ({
+          mcpServerId,
+          toolId: entry.toolId,
+          description: entry.description,
+        })),
+      )
+      .onConflictDoUpdate({
+        target: [
+          schema.mcpServerToolDescriptionsTable.mcpServerId,
+          schema.mcpServerToolDescriptionsTable.toolId,
+        ],
+        set: {
+          description: sql`excluded.description`,
+          updatedAt: new Date(),
+        },
+      });
   }
 
   /** Read the snapshot and its completeness in one statement. A left join

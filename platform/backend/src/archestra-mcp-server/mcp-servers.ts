@@ -66,10 +66,7 @@ import {
   updateMcpCatalogItem,
 } from "@/services/mcp-catalog-update";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
-import {
-  recordInstallToolDescriptions,
-  prepareInstallTools,
-} from "@/services/mcp-install-tool-sync";
+import { syncInstallTools } from "@/services/mcp-install-tool-sync";
 import { assertScopedLifecycleAuthorization } from "@/services/mcp-installation-access";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
 import { uninstallMcpServer } from "@/services/mcp-server-uninstall";
@@ -1955,13 +1952,11 @@ async function discoverAndAssignTools({
   agentIds: string[];
 }) {
   const tools = await McpServerModel.getToolsFromServer(mcpServer);
-  const reported = await prepareInstallTools(catalogItem.id, tools);
-  const syncedTools = await ToolModel.bulkCreateToolsIfNotExists(reported);
-  await recordInstallToolDescriptions({
-    mcpServerId: mcpServer.id,
-    syncedTools,
-    reported,
-  });
+  const { created: syncedTools } = await syncInstallTools(
+    mcpServer,
+    tools,
+    "install",
+  );
   const mcpServerId = mcpServer.id;
   const toolIds = syncedTools.map((tool) => tool.id);
   if (agentIds.length === 0 || toolIds.length === 0) {

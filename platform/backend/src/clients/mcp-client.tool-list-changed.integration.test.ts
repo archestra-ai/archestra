@@ -26,7 +26,9 @@ import {
 } from "@/models";
 import { buildAgentMcpToolList } from "@/routes/mcp-gateway/utils";
 import { secretManager } from "@/secrets-manager";
+import { syncInstallTools } from "@/services/mcp-install-tool-sync";
 import { reloadToolsForServer } from "@/services/mcp-reinstall";
+import { backfillMcpToolDescriptions } from "@/services/mcp-tool-description-backfill";
 import { afterEach, describe, expect, test } from "@/test";
 import { agentOwner } from "@/types";
 import mcpClient from "./mcp-client";
@@ -159,6 +161,25 @@ describe("tools/list_changed from an installed MCP server", () => {
     server.activity.failNextPage = true;
     await expect(reloadToolsForServer(reader)).rejects.toThrow();
     expect(await snapshot()).toEqual(promoted);
+
+    // The old request finished after reauthentication. Only the replacement
+    // credential may establish the new snapshot.
+    server.activity.paginate = false;
+    server.readerTools.splice(1);
+    const replacement = await secretManager().createSecret(
+      { access_token: "reader" },
+      "rotated-reader",
+    );
+    await McpServerModel.update(editor.id, { secretId: replacement.id });
+    await expect(syncInstallTools(editor, [], "refresh")).rejects.toThrow(
+      "connection changed",
+    );
+    await backfillMcpToolDescriptions();
+    expect(await snapshot()).toEqual({
+      reader: both,
+      editor: read,
+      assignments: 2,
+    });
   });
 
   test("a burst of notifications re-syncs the catalog's tools exactly once", async ({

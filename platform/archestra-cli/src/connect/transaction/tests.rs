@@ -1785,6 +1785,16 @@ fn disconnect_parts_takes_out_the_launch_block_alone() {
 
 // Regressions of the engine review: one test per finding.
 
+// The marketplace passwords of two setups. Made at run time: they stand for
+// the server's credentials, which are never constants.
+fn one() -> String {
+    (u64::from(std::process::id()) * 2).to_string()
+}
+
+fn two() -> String {
+    (u64::from(std::process::id()) * 2 + 1).to_string()
+}
+
 fn marketplace_with(password: &str) -> Value {
     json!({"id": "marketplace", "type": "claudeCodeMarketplace", "part": "skills", "name": "org-skills",
         "cloneUrl": format!("https://user:{password}@archestra.example/skills/abc/org-skills.git"), "autoUpdate": true})
@@ -1840,13 +1850,13 @@ fn a_failed_reconnect_registers_the_earlier_marketplace_source_again() {
         let home = Home::new();
         let claude = FakeClaude::new(&home);
         let run = Run::new(&home, &claude);
-        run.connect(&plan_with("s1", steps("one"))).expect("first");
+        run.connect(&plan_with("s1", steps(&one()))).expect("first");
         let connected = home.tree();
         let mut run = Run::new(&home, &claude);
         run.hooks.fault = fault;
         run.hooks.crash = crash;
         let error = run
-            .connect(&plan_with("s2", steps("two")))
+            .connect(&plan_with("s2", steps(&two())))
             .expect_err("stopped");
         let rollback = match &error {
             ConnectError::Failed {
@@ -1869,7 +1879,10 @@ fn a_failed_reconnect_registers_the_earlier_marketplace_source_again() {
         assert!(rollback.is_complete(), "{fault:?} {crash:?}: {rollback:?}");
         assert_eq!(
             declared_source(&home),
-            "https://user:one@archestra.example/skills/abc/org-skills.git"
+            format!(
+                "https://user:{}@archestra.example/skills/abc/org-skills.git",
+                one()
+            )
         );
         assert_eq!(home.tree(), connected, "{fault:?} {crash:?}");
         let receipt = receipt::load(home.path(), "claude-code")
@@ -1905,7 +1918,7 @@ fn a_failed_reconnect_installs_the_plugins_of_the_marketplace_again() {
         let claude = FakeClaude::new(&home);
         claude.enables.store(true, Ordering::SeqCst);
         let run = Run::new(&home, &claude);
-        run.connect(&plan_with("s1", steps("one"))).expect("first");
+        run.connect(&plan_with("s1", steps(&one()))).expect("first");
         if turned_off {
             home.edit_json(
                 ".claude/settings.json",
@@ -1921,7 +1934,7 @@ fn a_failed_reconnect_installs_the_plugins_of_the_marketplace_again() {
             at: StopAt::AfterChange,
         });
         let error = run
-            .connect(&plan_with("s2", steps("two")))
+            .connect(&plan_with("s2", steps(&two())))
             .expect_err("stopped");
         match &error {
             ConnectError::Failed {
@@ -1957,7 +1970,7 @@ fn a_marketplace_that_cannot_be_registered_fails_the_run_in_plain_sentences() {
     claude.fail("marketplace add");
     let run = Run::new(&home, &claude);
     let error = run
-        .connect(&plan(json!([marketplace_with("one")])))
+        .connect(&plan(json!([marketplace_with(&one())])))
         .expect_err("failed");
     assert_eq!(
         error.to_string(),
@@ -1979,7 +1992,7 @@ fn a_plugin_that_cannot_be_installed_again_is_named() {
             install("install", "org-skills@org-skills"),
         ])
     };
-    run.connect(&plan_with("s1", steps("one"))).expect("first");
+    run.connect(&plan_with("s1", steps(&one()))).expect("first");
     claude.fail("plugin install");
     let mut run = Run::new(&home, &claude);
     run.hooks.fault = Some(Stop {
@@ -1987,7 +2000,7 @@ fn a_plugin_that_cannot_be_installed_again_is_named() {
         at: StopAt::AfterChange,
     });
     let error = run
-        .connect(&plan_with("s2", steps("two")))
+        .connect(&plan_with("s2", steps(&two())))
         .expect_err("stopped");
     let ConnectError::Failed {
         rollback, message, ..
@@ -2009,7 +2022,10 @@ fn a_plugin_that_cannot_be_installed_again_is_named() {
     );
     assert_eq!(
         declared_source(&home),
-        "https://user:one@archestra.example/skills/abc/org-skills.git"
+        format!(
+            "https://user:{}@archestra.example/skills/abc/org-skills.git",
+            one()
+        )
     );
 }
 
@@ -2027,15 +2043,15 @@ fn a_marketplace_that_cannot_get_its_earlier_source_keeps_this_runs() {
             {"id": "last", "type": "jsonSet", "file": settings_file(), "at": ["env", "LAST"], "value": password}
         ])
     };
-    run.connect(&plan_with("s1", steps("one"))).expect("first");
-    claude.fail("user:one@");
+    run.connect(&plan_with("s1", steps(&one()))).expect("first");
+    claude.fail(&format!("user:{}@", one()));
     let mut run = Run::new(&home, &claude);
     run.hooks.fault = Some(Stop {
         step: 1,
         at: StopAt::AfterChange,
     });
     let error = run
-        .connect(&plan_with("s2", steps("two")))
+        .connect(&plan_with("s2", steps(&two())))
         .expect_err("fault");
     let ConnectError::Failed {
         rollback, message, ..
@@ -2046,16 +2062,19 @@ fn a_marketplace_that_cannot_get_its_earlier_source_keeps_this_runs() {
     assert_eq!(rollback.kept.len(), 1, "{rollback:?}");
     assert!(!message.contains("Everything"), "{message}");
     assert!(message.contains("source of this run"), "{message}");
-    assert!(!message.contains("two@"), "{message}");
+    assert!(!message.contains(&format!("{}@", two())), "{message}");
     assert_eq!(
         declared_source(&home),
-        "https://user:two@archestra.example/skills/abc/org-skills.git"
+        format!(
+            "https://user:{}@archestra.example/skills/abc/org-skills.git",
+            two()
+        )
     );
     assert_eq!(
         home.json(".claude/settings.json")["extraKnownMarketplaces"]["org-skills"]["autoUpdate"],
         true
     );
-    assert!(!run.progress.text().contains("user:two@"));
+    assert!(!run.progress.text().contains(&format!("user:{}@", two())));
     // No journal is left: nothing waits to be put back.
     assert!(!journal::journal_path(home.path(), "claude-code").exists());
 }

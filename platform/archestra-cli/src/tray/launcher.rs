@@ -949,7 +949,7 @@ mod tests {
             .shortcuts
             .borrow()
             .keys()
-            .map(|path| path.display().to_string())
+            .map(|path| path.display().to_string().replace('\\', "/"))
             .collect()
     }
 

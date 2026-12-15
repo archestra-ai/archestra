@@ -1224,6 +1224,7 @@ fn the_check_asks_the_deployment_what_it_offers_and_serves() {
 
 /// An icon of a deployment: the one that the deployment's own tests write
 /// for this program, else the icon of the program with other pixels.
+#[cfg(any(windows, target_os = "linux"))]
 fn brand_icon() -> Vec<u8> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     if let Ok(icon) = std::fs::read(folder.join("tests/fixtures/brand-icon.ico")) {
@@ -1234,6 +1235,7 @@ fn brand_icon() -> Vec<u8> {
 
 /// The icon of the program with the first row of its first image in
 /// another colour: another file with the same images.
+#[cfg(any(windows, target_os = "linux"))]
 fn another_icon(blue: u8) -> Vec<u8> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut icon = std::fs::read(folder.join("assets/archestra.ico")).expect("the icon");
@@ -1242,6 +1244,8 @@ fn another_icon(blue: u8) -> Vec<u8> {
     icon
 }
 
+// The deployment's name and icon are shown on Windows and Linux only.
+#[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn the_check_takes_the_name_and_the_icon_of_the_deployment() {
     use archestra_cli::program::sha256_hex;

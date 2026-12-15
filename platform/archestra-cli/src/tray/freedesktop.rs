@@ -1545,6 +1545,8 @@ mod tests {
         assert_eq!(helper_answer(""), None);
     }
 
+    // Linux paths: on Windows, "/data/downloads" is not absolute.
+    #[cfg(not(windows))]
     #[test]
     fn the_file_dialog_opens_in_the_downloads_folder() {
         let home = Path::new("/home/me");

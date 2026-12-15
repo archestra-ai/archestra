@@ -181,6 +181,8 @@ mod tests {
 
     /// The entry of the start at login is written in the home folder it is
     /// given, next to the one of the MCP bridge, and goes again.
+    // The autostart entry is Linux only; it quotes a Windows path.
+    #[cfg(not(windows))]
     #[test]
     fn the_autostart_entry_starts_the_tray_icon_and_goes_again() {
         let home = tempfile::tempdir().expect("home");

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import { lockGuardrailsPolicy } from "@/models/guardrails-policy";
 import type { AppaGithubSource } from "@/types/openappa-github-sync";
 
@@ -135,7 +136,21 @@ class OpenAppaGithubSyncModel {
     revision: string;
     outcome:
       | { error: string | null }
-      | { content: string; contentHash: string; sourceCommit: string };
+      | {
+          content: string;
+          contentHash: string;
+          sourceCommit: string;
+          /**
+           * The levels of the environments the commit holds a folder for,
+           * each saved as its own revision when it changed. An environment
+           * the commit holds no folder for keeps the level it has.
+           */
+          levels?: ReadonlyArray<{
+            environmentRef: string;
+            content: string;
+            contentHash: string;
+          }>;
+        };
   }): Promise<boolean> {
     const { organizationId, revision, outcome } = params;
     return db.transaction(async (tx) => {
@@ -167,6 +182,13 @@ class OpenAppaGithubSyncModel {
       // A download racing a source edit or disconnect must not publish a policy revision.
       if (!source) return false;
       if ("error" in outcome) return true;
+      // In the root's transaction, under its lock: a commit's root and
+      // levels are saved together, or none of them.
+      for (const level of outcome.levels ?? [])
+        await GuardrailsEnvironmentPolicyModel.saveFromRepository(tx, {
+          organizationId,
+          ...level,
+        });
       const policies = schema.guardrailsPolicyRevisionsTable;
       const [current] = await tx
         .select()

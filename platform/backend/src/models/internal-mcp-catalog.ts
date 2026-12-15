@@ -23,6 +23,7 @@ import {
   isNull,
   ne,
   notExists,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -1342,6 +1343,53 @@ class InternalMcpCatalogModel {
         ),
       );
     return rows.map((row) => row.id);
+  }
+
+  /**
+   * The organization's live servers, with what gives their tools' prefix and
+   * the environment each is in: its id, or null for the built-in one.
+   * OpenAPPA tells each environment's server apart by it. The platform's own
+   * servers serve every environment, so none of them is listed.
+   */
+  static async findWithEnvironment(organizationId: string): Promise<
+    Array<{
+      id: string;
+      name: string;
+      toolPrefix: string | null;
+      environmentId: string | null;
+    }>
+  > {
+    const catalog = schema.internalMcpCatalogTable;
+    return db
+      .select({
+        id: catalog.id,
+        name: catalog.name,
+        toolPrefix: catalog.toolPrefix,
+        // Read from the environment's own row: an id that names no
+        // environment of this organization is the built-in one.
+        environmentId: schema.environmentsTable.id,
+      })
+      .from(catalog)
+      .leftJoin(
+        schema.environmentsTable,
+        and(
+          eq(schema.environmentsTable.id, catalog.environmentId),
+          eq(schema.environmentsTable.organizationId, organizationId),
+        ),
+      )
+      .where(
+        and(
+          or(
+            eq(catalog.organizationId, organizationId),
+            isNull(catalog.organizationId),
+          ),
+          notDeleted(catalog),
+          notInArray(catalog.id, [
+            ARCHESTRA_MCP_CATALOG_ID,
+            PLAYWRIGHT_MCP_CATALOG_ID,
+          ]),
+        ),
+      );
   }
 
   /**

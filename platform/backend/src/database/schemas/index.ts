@@ -156,7 +156,10 @@ export { default as externalMcpSkillUsageEventsTable } from "./external-mcp-skil
 export { default as filesTable } from "./file";
 export { default as githubAppAccountsTable } from "./github-app-account";
 export { default as guardrailsDeploymentTable } from "./guardrails-deployment";
-export { guardrailsPolicyRevisionsTable } from "./guardrails-policy";
+export {
+  guardrailsEnvironmentPolicyRevisionsTable,
+  guardrailsPolicyRevisionsTable,
+} from "./guardrails-policy";
 export { default as hookFilesTable } from "./hook-file";
 export { default as identityProvidersTable } from "./identity-provider";
 export { default as incomingEmailSubscriptionsTable } from "./incoming-email-subscription";

@@ -168,6 +168,8 @@ export const EnvironmentDependentBlockedCodeSchema = z.enum([
   "nameTaken",
   /** The caller may not deploy this kind of object to the destination. */
   "permission",
+  /** Its Guardrails rules could not go to the destination's policy with it. */
+  "guardrails",
 ]);
 export type EnvironmentDependentBlockedCode = z.infer<
   typeof EnvironmentDependentBlockedCodeSchema

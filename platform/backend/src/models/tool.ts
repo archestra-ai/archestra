@@ -2725,6 +2725,68 @@ class ToolModel {
       .where(visibleProxyToolNamesCondition(params));
   }
 
+  /**
+   * The names of the clients' own tools LLM proxy traffic has shown in the
+   * organization: tools a member's proxy requests carried that no MCP server
+   * in the organization's registry provides under the same name. Whoever
+   * observed them, so a caller that shows the names filters them first.
+   */
+  static async findClientToolNames(organizationId: string): Promise<string[]> {
+    const registryTool = alias(schema.toolsTable, "registry_tool");
+    const rows = await db
+      .selectDistinct({ name: schema.toolsTable.name })
+      .from(schema.toolsTable)
+      .where(
+        and(
+          proxyToolBaseCondition(),
+          isNull(schema.toolsTable.catalogId),
+          exists(
+            db
+              .select({ id: schema.toolObservationsTable.id })
+              .from(schema.toolObservationsTable)
+              .innerJoin(
+                schema.membersTable,
+                eq(
+                  schema.membersTable.userId,
+                  schema.toolObservationsTable.userId,
+                ),
+              )
+              .where(
+                and(
+                  eq(schema.toolObservationsTable.toolId, schema.toolsTable.id),
+                  eq(schema.membersTable.organizationId, organizationId),
+                ),
+              ),
+          ),
+          // A server installed after the proxy first saw the name provides it now.
+          notExists(
+            db
+              .select({ id: registryTool.id })
+              .from(registryTool)
+              .innerJoin(
+                schema.internalMcpCatalogTable,
+                eq(schema.internalMcpCatalogTable.id, registryTool.catalogId),
+              )
+              .where(
+                and(
+                  eq(registryTool.name, schema.toolsTable.name),
+                  notDeleted(registryTool),
+                  or(
+                    eq(
+                      schema.internalMcpCatalogTable.organizationId,
+                      organizationId,
+                    ),
+                    isNull(schema.internalMcpCatalogTable.organizationId),
+                  ),
+                  notDeleted(schema.internalMcpCatalogTable),
+                ),
+              ),
+          ),
+        ),
+      );
+    return rows.map((row) => row.name).sort();
+  }
+
   static async findDescribedProxyToolsByNames(params: {
     userId: string;
     isAgentAdmin: boolean;

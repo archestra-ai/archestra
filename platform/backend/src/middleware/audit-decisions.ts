@@ -14,6 +14,7 @@ import EnvironmentModel from "@/models/environment";
 import EnvironmentDefaultUserLimitModel from "@/models/environment-default-user-limit";
 import EnvironmentResourceDefaultModel from "@/models/environment-resource-default";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
+import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import HookFileModel from "@/models/hook-file";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -114,6 +115,10 @@ export const AUDIT_DECISIONS = {
   guardrailsPolicyRevisionsTable: {
     audited: true,
     model: GuardrailsPolicyModel,
+  },
+  guardrailsEnvironmentPolicyRevisionsTable: {
+    audited: true,
+    model: GuardrailsEnvironmentPolicyModel,
   },
   // =========================================================================
   // Audited resources — mutations captured via AUDITABLE_ROUTES

@@ -159,6 +159,27 @@ class EnvironmentModel {
     return row ?? null;
   }
 
+  /** The names of the organization's environments among `ids`, by id; unknown ids are left out. */
+  static async findNamesForOrganization(
+    organizationId: string,
+    ids: readonly string[],
+  ): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const rows = await db
+      .select({
+        id: schema.environmentsTable.id,
+        name: schema.environmentsTable.name,
+      })
+      .from(schema.environmentsTable)
+      .where(
+        and(
+          inArray(schema.environmentsTable.id, [...ids]),
+          eq(schema.environmentsTable.organizationId, organizationId),
+        ),
+      );
+    return new Map(rows.map((row) => [row.id, row.name]));
+  }
+
   static async findByIdForAudit(
     id: string,
     organizationId: string,

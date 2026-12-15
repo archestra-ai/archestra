@@ -437,6 +437,9 @@ function run(
     });
     child.on("error", reject);
     child.on("close", (status) => resolve({ status, stdout, stderr }));
+    // A shell that exits before reading its input closes the pipe. The run
+    // is judged by its status and output, not by that write.
+    child.stdin.on("error", () => {});
     child.stdin.end(options.input ?? "");
   });
 }

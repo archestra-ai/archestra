@@ -23,6 +23,11 @@ export function useTeams(params?: {
    * membership determines which teams can be assigned.
    */
   mine?: boolean;
+  /**
+   * When true, fetch only the teams the current user has edit access to,
+   * whether or not they are a member.
+   */
+  managed?: boolean;
   /** Omit members, labels and descendants when only team metadata is needed. */
   includeRelations?: boolean;
   /**
@@ -42,6 +47,7 @@ export function useTeams(params?: {
   labels?: string;
 }) {
   const mine = params?.mine ?? false;
+  const managed = !mine && (params?.managed ?? false);
   const firstPage = params?.firstPage ?? false;
   const name = params?.name?.trim() || undefined;
   const labels = params?.labels || undefined;
@@ -49,6 +55,7 @@ export function useTeams(params?: {
     queryKey: [
       "teams",
       ...(mine ? ["mine"] : []),
+      ...(managed ? ["managed"] : []),
       ...(firstPage ? ["first-page"] : []),
       ...(params?.includeRelations === false ? ["metadata"] : []),
       ...(params?.includeMembers === false ? ["without-members"] : []),
@@ -66,6 +73,7 @@ export function useTeams(params?: {
               ? { includeMembers: false }
               : {}),
             ...(mine ? { mine: true } : {}),
+            ...(managed ? { managed: true } : {}),
             ...(name ? { name } : {}),
             ...(labels ? { labels } : {}),
           },
@@ -140,6 +148,23 @@ export function useMyTeams(params?: {
 }) {
   return useTeams({
     mine: true,
+    includeRelations: params?.includeDescendants ?? false,
+    includeMembers: false,
+    enabled: params?.enabled,
+  });
+}
+
+/**
+ * The teams the current user has edit access to, member or not, with
+ * `memberCount` but without members. Who manages a team is a permission on
+ * it, so this never starts from the teams the user belongs to.
+ */
+export function useManagedTeams(params?: {
+  enabled?: boolean;
+  includeDescendants?: boolean;
+}) {
+  return useTeams({
+    managed: true,
     includeRelations: params?.includeDescendants ?? false,
     includeMembers: false,
     enabled: params?.enabled,

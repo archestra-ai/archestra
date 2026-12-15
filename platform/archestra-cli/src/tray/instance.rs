@@ -137,6 +137,31 @@ fn restarted_for_path(home: &Path) -> PathBuf {
     layout::tray_dir(home).join("restarted-for")
 }
 
+/// The SHA-256 of the program in `~/.archestra/bin`. Each check asks it:
+/// the file is read again only when its size or its time of change is
+/// another one than at the last read. An install puts a new file in place,
+/// with a new time.
+fn installed_sha256(home: &Path) -> Option<String> {
+    type Read = (PathBuf, u64, std::time::SystemTime, String);
+    static LAST: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let path = layout::program_path(home);
+    let metadata = fs::metadata(&path).ok()?;
+    let (len, modified) = (metadata.len(), metadata.modified().ok()?);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((read, read_len, read_modified, sha256)) = last.as_ref()
+        && *read == path
+        && *read_len == len
+        && *read_modified == modified
+    {
+        return Some(sha256.clone());
+    }
+    let sha256 = crate::program::file_sha256(&path).ok()?;
+    *last = Some((path, len, modified, sha256.clone()));
+    Some(sha256)
+}
+
 /// After each check of the tray icon: the program in `~/.archestra/bin` is
 /// another one than `running`, as an update that `archestra` in the
 /// background or in a terminal installed leaves it. `true`: the tray icon
@@ -150,7 +175,7 @@ pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) 
     let Some(running) = running.sha256.as_deref() else {
         return false;
     };
-    let Ok(installed) = crate::program::file_sha256(&layout::program_path(home)) else {
+    let Some(installed) = installed_sha256(home) else {
         return false;
     };
     if installed.eq_ignore_ascii_case(running) {
@@ -419,7 +444,7 @@ mod tests {
         // The program that runs is the installed one.
         assert!(!restart_for_installed(home, &running, true));
 
-        fs::write(&installed, b"0.2.2").expect("program");
+        fs::write(&installed, b"0.2.2 b").expect("program");
         // A run is in work: the next check looks again.
         assert!(!restart_for_installed(home, &running, false));
         // A build of a developer, or a program that is not known, stays.
@@ -438,7 +463,7 @@ mod tests {
         // A start that kept the old program is not tried again.
         assert!(!restart_for_installed(home, &running, true));
         // The next program is.
-        fs::write(&installed, b"0.2.3").expect("program");
+        fs::write(&installed, b"0.2.3 bc").expect("program");
         assert!(restart_for_installed(home, &running, true));
         assert!(!restart_for_installed(home, &running, true));
     }

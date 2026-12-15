@@ -350,6 +350,9 @@ impl Job {
 pub struct Runs {
     jobs: Mutex<Vec<(Job, Cancel)>>,
     statuses: Board,
+    /// The work of the menu in progress ([`Runs::work`]): a run, and also a
+    /// dialog that asks before one starts.
+    working: std::sync::atomic::AtomicUsize,
 }
 
 impl Runs {
@@ -403,6 +406,19 @@ impl Runs {
         self.lock().is_empty()
     }
 
+    /// A piece of work of the menu, on a worker, until the guard is
+    /// dropped. Its dialogs (a question, a message) are open in it.
+    pub fn work(&self) -> Working<'_> {
+        self.working.fetch_add(1, Ordering::SeqCst);
+        Working { runs: self }
+    }
+
+    /// No run, and no work of the menu with a dialog that the person may be
+    /// reading: the tray icon can start again by itself.
+    pub fn quiet(&self) -> bool {
+        self.idle() && self.working.load(Ordering::SeqCst) == 0
+    }
+
     fn has(&self, wanted: Job) -> bool {
         self.lock().iter().any(|(job, _)| *job == wanted)
     }
@@ -444,6 +460,17 @@ impl Runs {
     fn lock(&self) -> MutexGuard<'_, Vec<(Job, Cancel)>> {
         // A worker that panicked left the list whole.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A piece of work of the menu, in [`Runs`] until it is dropped.
+pub struct Working<'r> {
+    runs: &'r Runs,
+}
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        self.runs.working.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1380,9 +1407,16 @@ fn check_for_updates(seams: &Seams<'_>) -> After {
         Ok(Found::Newer(version)) => version,
         // An update installed the program that Archestra serves while this
         // tray icon ran: it starts again from it, and says the version
-        // then. This one is not the latest.
+        // then. This one is not the latest. It starts again one time for
+        // each program: when that did not bring the new program, it says
+        // so.
         Ok(Found::Nothing) if seams.program.running().installed && installed_another(seams) => {
-            return After::Restart;
+            let running = seams.program.running();
+            if super::instance::restart_for_installed(seams.env.home(), &running, true) {
+                return After::Restart;
+            }
+            seams.desktop.tell(&restart_to_use(&product));
+            return After::AskAgain;
         }
         Ok(Found::Nothing) => {
             seams
@@ -1414,6 +1448,12 @@ fn check_for_updates(seams: &Seams<'_>) -> After {
 }
 
 const CHECK_DID_NOT_FINISH: &str = "The check for updates did not finish.";
+
+/// What the tray icon says when an update is installed and it could not
+/// start again from it.
+pub fn restart_to_use(product: &str) -> String {
+    format!("The update is installed. Quit and start {product} again to use it.")
+}
 
 /// What "Check for updates" says when it found nothing to install.
 fn latest_version(product: &str, version: &str) -> String {
@@ -1449,9 +1489,13 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
 
 /// The program in `~/.archestra/bin` is another one than this tray icon
 /// runs: the tray icon starts again from it.
+/// `false` when the program that runs is not known.
 fn installed_another(seams: &Seams<'_>) -> bool {
-    let installed = program::file_sha256(&layout::program_path(seams.env.home())).ok();
-    installed.is_some() && installed != seams.program.running().sha256
+    let Some(running) = seams.program.running().sha256 else {
+        return false;
+    };
+    program::file_sha256(&layout::program_path(seams.env.home()))
+        .is_ok_and(|installed| !installed.eq_ignore_ascii_case(&running))
 }
 
 /// Why an update or its check failed: the step that failed says it, else
@@ -4187,6 +4231,23 @@ mod tests {
         );
     }
 
+    /// The restart after an update waits for the work of the menu: a run,
+    /// and also a dialog that asks before a run starts.
+    #[test]
+    fn the_tray_is_quiet_with_no_run_and_no_work_of_the_menu() {
+        let runs = Runs::default();
+        assert!(runs.quiet());
+        let working = runs.work();
+        assert!(runs.idle());
+        assert!(!runs.quiet());
+        drop(working);
+        assert!(runs.quiet());
+        let running = runs.begin(Job::Check, Cancel::default()).expect("free");
+        assert!(!runs.quiet());
+        drop(running);
+        assert!(runs.quiet());
+    }
+
     /// `archestra` in the background installed the program that Archestra
     /// serves while the tray icon ran: the check finds nothing to download,
     /// and the tray icon starts again from the new program, which says its
@@ -4206,6 +4267,31 @@ mod tests {
         assert_eq!(program.runs(), ["update --check --events"]);
         assert!(person.told().is_empty());
         assert!(person.asked().is_empty());
+
+        // The start did not bring the new program: a second check says so,
+        // and does not start the tray icon again and again.
+        let program = Scripted::new(home.path()).then(|_, _| said(0, &NOTHING_NEWER));
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
+        assert_eq!(
+            person.told(),
+            ["The update is installed. Quit and start Acme AI again to use it."]
+        );
+
+        // The program that runs is not known: it says what it is.
+        let program = Scripted::new(home.path())
+            .running(RunningProgram::default())
+            .then(|_, _| said(0, &NOTHING_NEWER));
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
+        assert_eq!(
+            person.told(),
+            [format!(
+                "You're already using the latest version of Acme AI ({PROGRAM_VERSION})."
+            )]
+        );
 
         // A build of a developer stays as it is: it says what it is.
         let program = Scripted::new(home.path())

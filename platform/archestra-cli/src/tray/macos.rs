@@ -528,11 +528,11 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
             *lock(&shared.check) = check;
             // An update installed another program while the tray icon ran:
-            // it starts again from it, when no run is in work.
+            // it starts again from it, when no run or dialog is open.
             if super::instance::restart_for_installed(
                 &shared.home,
                 super::instance::at_start(&shared.home),
-                shared.runs.idle(),
+                shared.runs.quiet(),
             ) {
                 DispatchQueue::main().exec_async(restart);
             }
@@ -880,6 +880,8 @@ fn picked(tag: isize) {
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
     std::thread::spawn(move || {
+        // The restart after an update waits for it ([`Runs::quiet`]).
+        let _working = shared.runs.work();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = MacDesktop {
@@ -919,10 +921,7 @@ fn restart() {
         Ok(_) => quit(),
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
-            let text = format!(
-                "The update is installed. Quit and start {} again to use it.",
-                shared.product()
-            );
+            let text = actions::restart_to_use(&shared.product());
             notify(
                 &shared,
                 Notice {

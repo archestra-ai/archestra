@@ -3450,7 +3450,7 @@ describe("ConnectPage with the archestra program", () => {
 
     it("is the install alone where the served program adds the deployment itself", async () => {
       onSystem(macBrowser);
-      mockProgram({ manifest: programManifest({ programVersion: "0.2.4" }) });
+      mockProgram({ manifest: programManifest({ programVersion: "0.2.5" }) });
       show();
       await screen.findByRole("heading", { name: commandHeading });
 

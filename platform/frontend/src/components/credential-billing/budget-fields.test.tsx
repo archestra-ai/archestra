@@ -8,8 +8,11 @@ import {
   useSession,
 } from "@/lib/auth/auth.query";
 import { useLimits } from "@/lib/limits.query";
-import { teamEditGrants } from "@/lib/teams/team-access.test-data";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { BudgetFields, type SpendCapValue } from "./budget-fields";
 
 vi.mock("@/lib/auth/auth.query");
@@ -17,6 +20,7 @@ vi.mock("@/lib/limits.query", () => ({ useLimits: vi.fn() }));
 vi.mock("@/lib/teams/team.query", () => ({
   useTeams: vi.fn(),
   useMyTeams: vi.fn(),
+  useManagedTeams: vi.fn(),
 }));
 
 // Radix Popper / floating-ui needs ResizeObserver as a real constructor
@@ -33,6 +37,9 @@ const TEAM = {
 };
 
 beforeEach(() => {
+  vi.mocked(useManagedTeams).mockImplementation(
+    managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+  );
   vi.mocked(useScopedCapabilities).mockReturnValue(
     teamEditGrants("team-support", "t-admin"),
   );

@@ -599340,6 +599340,15 @@
             "in": "query",
             "name": "mine",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "boolean"
+            },
+            "in": "query",
+            "name": "managed",
+            "required": false,
+            "description": "Return only the teams the caller has edit access to, whether or not they are a member. Ignored when mine is true."
           }
         ],
         "responses": {

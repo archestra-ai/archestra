@@ -154844,6 +154844,10 @@ export type GetTeamsData = {
         includeMembers?: boolean;
         labels?: string;
         mine?: boolean;
+        /**
+         * Return only the teams the caller has edit access to, whether or not they are a member. Ignored when mine is true.
+         */
+        managed?: boolean;
     };
     url: '/api/teams';
 };

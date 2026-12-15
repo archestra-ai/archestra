@@ -71,6 +71,9 @@ const teamRoutes: FastifyPluginAsyncZod = async (fastify) => {
           mine: z
             .preprocess((val) => val === "true" || val === true, z.boolean())
             .optional(),
+          managed: BooleanQueryParamSchema.describe(
+            "Return only the teams the caller has edit access to, whether or not they are a member. Ignored when mine is true.",
+          ).optional(),
         }),
         response: constructResponseSchema(
           createPaginatedResponseSchema(SelectTeamListItemSchema),

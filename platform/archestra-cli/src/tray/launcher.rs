@@ -339,6 +339,15 @@ pub(crate) fn app_program(app: &Path) -> PathBuf {
     app.join("Contents").join("MacOS").join("archestra")
 }
 
+/// The served program that the release's app carries beside its own
+/// executable, byte for byte (`scripts/make-macos-app.sh`). The signature
+/// of the app rewrites the executable of `Contents/MacOS`; this copy keeps
+/// the bytes, and so the SHA-256, of the program that Archestra serves.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn app_served_program(app: &Path) -> PathBuf {
+    app.join("Contents").join("Helpers").join("archestra")
+}
+
 /// The app whose program `program` is: the folder `<name>.app` of
 /// `<name>.app/Contents/MacOS/<program>`. `None`: a program of no app.
 #[cfg(any(target_os = "macos", test))]

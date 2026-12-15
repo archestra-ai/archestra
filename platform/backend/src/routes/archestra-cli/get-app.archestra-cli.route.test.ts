@@ -13,7 +13,7 @@ describe("GET /api/archestra-cli/:target/app", () => {
   beforeEach(async () => {
     downloadDir = await mkdtemp(path.join(tmpdir(), "archestra-cli-"));
     await writeFile(
-      path.join(downloadDir, "Archestra-darwin-arm64.zip"),
+      path.join(downloadDir, "Archestra-darwin-arm64.dmg"),
       "app for Apple silicon",
     );
     await writeFile(
@@ -26,15 +26,17 @@ describe("GET /api/archestra-cli/:target/app", () => {
     await rm(downloadDir, { recursive: true, force: true });
   });
 
-  test("serves the macOS app as a zip that the browser saves as Archestra.zip", async () => {
+  test("serves the macOS app as a disk image that the browser saves as Archestra.dmg", async () => {
     const response = await ctx.app.inject({
       url: "/api/archestra-cli/darwin-arm64/app",
     });
 
     expect(response.statusCode, response.body).toBe(200);
-    expect(response.headers["content-type"]).toBe("application/zip");
+    expect(response.headers["content-type"]).toBe(
+      "application/x-apple-diskimage",
+    );
     expect(response.headers["content-disposition"]).toBe(
-      'attachment; filename="Archestra.zip"',
+      'attachment; filename="Archestra.dmg"',
     );
     expect(response.headers["content-length"]).toBe(
       String("app for Apple silicon".length),
@@ -62,7 +64,7 @@ describe("GET /api/archestra-cli/:target/app", () => {
     });
     // An app file of another system is never served, even when present.
     await writeFile(
-      path.join(downloadDir, "Archestra-linux-x86_64.zip"),
+      path.join(downloadDir, "Archestra-linux-x86_64.dmg"),
       "not an app",
     );
     const linux = await ctx.app.inject({
@@ -71,7 +73,7 @@ describe("GET /api/archestra-cli/:target/app", () => {
     const windows = await ctx.app.inject({
       url: "/api/archestra-cli/windows-AMD64/app",
     });
-    await mkdir(path.join(downloadDir, "Archestra-darwin-x86_64.zip"));
+    await mkdir(path.join(downloadDir, "Archestra-darwin-x86_64.dmg"));
     const folder = await ctx.app.inject({
       url: "/api/archestra-cli/darwin-x86_64/app",
     });

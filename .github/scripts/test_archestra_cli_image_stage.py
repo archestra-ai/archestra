@@ -130,8 +130,21 @@ class StageTests(unittest.TestCase):
             calls, [f"-q -T 60 -O {name} {URL}/{name}" for name in sorted(writer.FILES + writer.APP_FILES)],
         )
 
+    def test_a_pinned_release_with_zipped_apps_still_builds(self):
+        # Releases up to 0.2.2 have the apps zipped; the backend serves none
+        # of them, but the image of such a lock still builds.
+        for name in writer.LEGACY_APP_FILES:
+            (self.served / name).write_bytes(content(name))
+        lock = writer.build("0.2.0", {
+            name: hashlib.sha256(content(name)).hexdigest()
+            for name in writer.FILES + writer.LEGACY_APP_FILES
+        })
+        result, _ = self.run_stage(lock)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.output(), sorted([*writer.FILES, *writer.LEGACY_APP_FILES, "manifest.json"]))
+
     def test_changed_app_bytes_fail(self):
-        (self.served / "Archestra-darwin-x86_64.zip").write_bytes(b"other bytes\n")
+        (self.served / "Archestra-darwin-x86_64.dmg").write_bytes(b"other bytes\n")
         result, _ = self.run_stage(self.lock(with_app=True))
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("manifest.json", self.output())
@@ -172,9 +185,10 @@ class StageTests(unittest.TestCase):
             ("path in a name", good | {"files": {"../archestra-linux-arm64": sha}}),
             ("unknown name", good | {"files": {"archestra-linux-riscv64": sha}}),
             ("exe for linux", good | {"files": {"archestra-linux-arm64.exe": sha}}),
-            ("app for linux", good | {"files": {"Archestra-linux-arm64.zip": sha}}),
-            ("app in lower case", good | {"files": {"archestra-darwin-arm64.zip": sha}}),
-            ("path in an app name", good | {"files": {"../Archestra-darwin-arm64.zip": sha}}),
+            ("app for linux", good | {"files": {"Archestra-linux-arm64.dmg": sha}}),
+            ("app in lower case", good | {"files": {"archestra-darwin-arm64.dmg": sha}}),
+            ("app of another kind", good | {"files": {"Archestra-darwin-arm64.pkg": sha}}),
+            ("path in an app name", good | {"files": {"../Archestra-darwin-arm64.dmg": sha}}),
             ("short checksum", good | {"files": {"archestra-linux-arm64": sha[:-1]}}),
             ("uppercase checksum", good | {"files": {"archestra-linux-arm64": sha.upper()}}),
             ("checksum is not a string", good | {"files": {"archestra-linux-arm64": 1}}),

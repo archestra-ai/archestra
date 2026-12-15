@@ -1084,7 +1084,7 @@ describe("deploy_mcp_server", () => {
     const teamMember = await makeUser();
     await makeMember(teamMember.id, org.id, { role: "editor" });
     const team = await makeTeam(org.id, teamMember.id);
-    await makeTeamMember(team.id, teamMember.id, { role: "member" });
+    await makeTeamMember(team.id, teamMember.id);
     const agent = await makeAgent({ organizationId: org.id });
     const ctx: ArchestraContext = {
       agent: { id: agent.id, name: agent.name },
@@ -1123,7 +1123,7 @@ describe("deploy_mcp_server", () => {
     const teamMember = await makeUser();
     await makeMember(teamMember.id, org.id, { role: "editor" });
     const team = await makeTeam(org.id, teamMember.id);
-    await makeTeamMember(team.id, teamMember.id, { role: "member" });
+    await makeTeamMember(team.id, teamMember.id);
     const agent = await makeAgent({ organizationId: org.id });
     const ctx: ArchestraContext = {
       agent: { id: agent.id, name: agent.name },
@@ -1508,7 +1508,7 @@ describe("mcp-server tools — team-scope RBAC", () => {
   }) => {
     const team = await makeTeam(organizationId, ctx.userId as string);
     await makeTeamMember(team.id, ctx.userId as string, {
-      role: ADMIN_ROLE_NAME,
+      manages: true,
     });
 
     const result = await executeArchestraTool(

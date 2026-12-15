@@ -609,7 +609,7 @@ describe("limit tool execution", () => {
     const lead = await makeUser();
     await makeMember(lead.id, organizationId, { role: "member" });
     const team = await makeTeam(organizationId, lead.id);
-    await makeTeamMember(team.id, lead.id, { role: "admin" });
+    await makeTeamMember(team.id, lead.id, { manages: true });
     const leadContext = { ...mockContext, userId: lead.id };
 
     const read = await executeArchestraTool(

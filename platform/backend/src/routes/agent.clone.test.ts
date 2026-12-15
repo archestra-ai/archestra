@@ -393,7 +393,7 @@ describe("clone agent route", () => {
     makeTeamMember,
   }) => {
     const team = await makeTeam(organizationId, user.id);
-    await makeTeamMember(team.id, user.id, { role: "member" }); // Not team-admin
+    await makeTeamMember(team.id, user.id); // Not team-admin
 
     const sourceAgent = await makeInternalAgent({
       organizationId,

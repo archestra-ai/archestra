@@ -136,7 +136,7 @@ it("requests the caller's teams without relations", async () => {
     http.get(`${origin}/api/teams`, ({ request }) => {
       requests.push(new URL(request.url).searchParams);
       return HttpResponse.json({
-        data: [{ ...team, memberCount: 4, myRole: "admin" }],
+        data: [{ ...team, memberCount: 4 }],
       });
     }),
   );
@@ -145,7 +145,7 @@ it("requests the caller's teams without relations", async () => {
   expect(requests).toHaveLength(1);
   expect(requests[0].get("mine")).toBe("true");
   expect(requests[0].get("includeRelations")).toBe("false");
-  expect(result.current.data?.[0].myRole).toBe("admin");
+  expect(result.current.data?.[0].memberCount).toBe(4);
 });
 for (const isAdmin of [true, false]) {
   it(`assignable-team selectors omit relations while preserving membership scope (admin=${isAdmin})`, async () => {

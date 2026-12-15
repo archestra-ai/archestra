@@ -1,12 +1,12 @@
 import { vi } from "vitest";
-import TeamModel from "@/models/team";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
-  canManageTeamMembers,
+  canManageTeam,
   canReadTeam,
-  checkLastAdminInvariant,
   cleanupCredentialSourcesAfterMemberRemoval,
   getTeamForOrg,
+  holdsTeamGrant,
 } from "./team-authorization";
 
 describe("team-authorization service", () => {
@@ -70,18 +70,19 @@ describe("team-authorization service", () => {
     });
   });
 
-  describe("canManageTeamMembers", () => {
+  describe("canManageTeam", () => {
     test("an org team manager can manage any team", async ({ makeTeam }) => {
       const team = await makeTeam(organizationId, creatorId);
-      const result = await canManageTeamMembers({
+      const result = await canManageTeam({
         isOrgTeamManager: true,
         userId: creatorId,
+        organizationId,
         teamId: team.id,
       });
       expect(result).toBe(true);
     });
 
-    test("a team admin can manage their team", async ({
+    test("someone given edit access to a team can manage it", async ({
       makeTeam,
       makeUser,
       makeMember,
@@ -90,10 +91,11 @@ describe("team-authorization service", () => {
       const team = await makeTeam(organizationId, creatorId);
       const user = await makeUser();
       await makeMember(user.id, organizationId, { role: "member" });
-      await makeTeamMember(team.id, user.id, { role: "admin" });
-      const result = await canManageTeamMembers({
+      await makeTeamMember(team.id, user.id, { manages: true });
+      const result = await canManageTeam({
         isOrgTeamManager: false,
         userId: user.id,
+        organizationId,
         teamId: team.id,
       });
       expect(result).toBe(true);
@@ -108,10 +110,11 @@ describe("team-authorization service", () => {
       const team = await makeTeam(organizationId, creatorId);
       const user = await makeUser();
       await makeMember(user.id, organizationId, { role: "member" });
-      await makeTeamMember(team.id, user.id, { role: "member" });
-      const result = await canManageTeamMembers({
+      await makeTeamMember(team.id, user.id);
+      const result = await canManageTeam({
         isOrgTeamManager: false,
         userId: user.id,
+        organizationId,
         teamId: team.id,
       });
       expect(result).toBe(false);
@@ -124,6 +127,7 @@ describe("team-authorization service", () => {
       const result = await canReadTeam({
         isOrgTeamManager: true,
         userId: creatorId,
+        organizationId,
         teamId: team.id,
       });
       expect(result).toBe(true);
@@ -138,10 +142,11 @@ describe("team-authorization service", () => {
       const team = await makeTeam(organizationId, creatorId);
       const user = await makeUser();
       await makeMember(user.id, organizationId, { role: "member" });
-      await makeTeamMember(team.id, user.id, { role: "member" });
+      await makeTeamMember(team.id, user.id);
       const result = await canReadTeam({
         isOrgTeamManager: false,
         userId: user.id,
+        organizationId,
         teamId: team.id,
       });
       expect(result).toBe(true);
@@ -156,132 +161,86 @@ describe("team-authorization service", () => {
       const result = await canReadTeam({
         isOrgTeamManager: false,
         userId: outsider.id,
+        organizationId,
         teamId: team.id,
       });
       expect(result).toBe(false);
     });
   });
 
-  describe("checkLastAdminInvariant", () => {
-    test("member_not_found when the target isn't on the team", async ({
+  describe("holdsTeamGrant", () => {
+    test("read access to a team lets someone outside it read it, and nothing more", async ({
       makeTeam,
+      makeUser,
+      makeMember,
     }) => {
       const team = await makeTeam(organizationId, creatorId);
-      const result = await checkLastAdminInvariant({
-        teamId: team.id,
-        userId: crypto.randomUUID(),
-        nextRole: "member",
+      const reader = await makeUser();
+      await makeMember(reader.id, organizationId, { role: "member" });
+      await ResourcePermissionPolicyModel.addSubjectGrant({
+        organizationId,
+        resource: "team",
+        scope: team.id,
+        subject: { type: "user", id: reader.id },
+        actions: ["read"],
       });
-      expect(result).toEqual({ ok: false, reason: "member_not_found" });
+      const caller = { userId: reader.id, organizationId, teamId: team.id };
+
+      expect(await canReadTeam({ ...caller, isOrgTeamManager: false })).toBe(
+        true,
+      );
+      expect(await canManageTeam({ ...caller, isOrgTeamManager: false })).toBe(
+        false,
+      );
+      expect(await holdsTeamGrant({ ...caller, action: "delete" })).toBe(false);
     });
 
-    test("ok when demoting a non-admin member", async ({
+    test("a grant on one team does not reach another", async ({
       makeTeam,
       makeUser,
       makeMember,
       makeTeamMember,
+    }) => {
+      const managed = await makeTeam(organizationId, creatorId);
+      const other = await makeTeam(organizationId, creatorId);
+      const user = await makeUser();
+      await makeMember(user.id, organizationId, { role: "member" });
+      await makeTeamMember(managed.id, user.id, { manages: true });
+
+      expect(
+        await holdsTeamGrant({
+          userId: user.id,
+          organizationId,
+          teamId: other.id,
+          action: "update",
+        }),
+      ).toBe(false);
+    });
+
+    test("ownOnly leaves out a grant held on every team", async ({
+      makeTeam,
+      makeUser,
+      makeMember,
     }) => {
       const team = await makeTeam(organizationId, creatorId);
       const user = await makeUser();
       await makeMember(user.id, organizationId, { role: "member" });
-      await makeTeamMember(team.id, user.id, { role: "member" });
-      const result = await checkLastAdminInvariant({
-        teamId: team.id,
+      await ResourcePermissionPolicyModel.addSubjectGrant({
+        organizationId,
+        resource: "team",
+        scope: "*",
+        subject: { type: "user", id: user.id },
+        actions: ["read", "update"],
+      });
+      const caller = {
         userId: user.id,
-        nextRole: null,
-      });
-      expect(result).toEqual({ ok: true });
-    });
-
-    test("last_admin when the sole admin would be demoted", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const team = await makeTeam(organizationId, creatorId);
-      const admin = await makeUser();
-      await makeMember(admin.id, organizationId, { role: "member" });
-      await makeTeamMember(team.id, admin.id, { role: "admin" });
-      const result = await checkLastAdminInvariant({
+        organizationId,
         teamId: team.id,
-        userId: admin.id,
-        nextRole: "member",
-      });
-      expect(result).toEqual({ ok: false, reason: "last_admin" });
-    });
+        action: "update" as const,
+      };
 
-    test("ok when another admin remains", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const team = await makeTeam(organizationId, creatorId);
-      const adminA = await makeUser();
-      const adminB = await makeUser();
-      await makeMember(adminA.id, organizationId, { role: "member" });
-      await makeMember(adminB.id, organizationId, { role: "member" });
-      await makeTeamMember(team.id, adminA.id, { role: "admin" });
-      await makeTeamMember(team.id, adminB.id, { role: "admin" });
-      const result = await checkLastAdminInvariant({
-        teamId: team.id,
-        userId: adminA.id,
-        nextRole: null,
-      });
-      expect(result).toEqual({ ok: true });
-    });
-
-    test("ok when the sole admin keeps the admin role", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const team = await makeTeam(organizationId, creatorId);
-      const admin = await makeUser();
-      await makeMember(admin.id, organizationId, { role: "member" });
-      await makeTeamMember(team.id, admin.id, { role: "admin" });
-      const result = await checkLastAdminInvariant({
-        teamId: team.id,
-        userId: admin.id,
-        nextRole: "admin",
-      });
-      expect(result).toEqual({ ok: true });
-    });
-
-    test("counts admins without loading the member list", async ({
-      makeTeam,
-      makeUser,
-      makeMember,
-      makeTeamMember,
-    }) => {
-      const soloTeam = await makeTeam(organizationId, creatorId);
-      const pairTeam = await makeTeam(organizationId, creatorId);
-      const adminA = await makeUser();
-      const adminB = await makeUser();
-      await makeMember(adminA.id, organizationId, { role: "member" });
-      await makeMember(adminB.id, organizationId, { role: "member" });
-      await makeTeamMember(soloTeam.id, adminA.id, { role: "admin" });
-      await makeTeamMember(pairTeam.id, adminA.id, { role: "admin" });
-      await makeTeamMember(pairTeam.id, adminB.id, { role: "admin" });
-      const loadMembers = vi.spyOn(TeamModel, "getTeamMembers");
-
-      expect(
-        await checkLastAdminInvariant({
-          teamId: soloTeam.id,
-          userId: adminA.id,
-          nextRole: "member",
-        }),
-      ).toEqual({ ok: false, reason: "last_admin" });
-      expect(
-        await checkLastAdminInvariant({
-          teamId: pairTeam.id,
-          userId: adminA.id,
-          nextRole: null,
-        }),
-      ).toEqual({ ok: true });
-      expect(loadMembers).not.toHaveBeenCalled();
+      expect(await holdsTeamGrant(caller)).toBe(true);
+      expect(await holdsTeamGrant({ ...caller, ownOnly: true })).toBe(false);
     });
   });
 

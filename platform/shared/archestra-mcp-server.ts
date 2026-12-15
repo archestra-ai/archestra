@@ -65,8 +65,6 @@ export const TOOL_EDIT_TEAM_SHORT_NAME = "edit_team";
 export const TOOL_DELETE_TEAM_SHORT_NAME = "delete_team";
 export const TOOL_LIST_TEAM_MEMBERS_SHORT_NAME = "list_team_members";
 export const TOOL_ADD_TEAM_MEMBER_SHORT_NAME = "add_team_member";
-export const TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME =
-  "update_team_member_role";
 export const TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME = "remove_team_member";
 export const TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME =
   "list_team_external_groups";
@@ -388,7 +386,6 @@ export const ARCHESTRA_TOOL_SHORT_NAMES = [
   TOOL_DELETE_TEAM_SHORT_NAME,
   TOOL_LIST_TEAM_MEMBERS_SHORT_NAME,
   TOOL_ADD_TEAM_MEMBER_SHORT_NAME,
-  TOOL_UPDATE_TEAM_MEMBER_ROLE_SHORT_NAME,
   TOOL_REMOVE_TEAM_MEMBER_SHORT_NAME,
   TOOL_LIST_TEAM_EXTERNAL_GROUPS_SHORT_NAME,
   TOOL_ADD_TEAM_EXTERNAL_GROUP_SHORT_NAME,
@@ -690,7 +687,6 @@ export const ARCHESTRA_TOOL_GROUP_BY_SHORT_NAME: Record<
   delete_team: "teams",
   list_team_members: "teams",
   add_team_member: "teams",
-  update_team_member_role: "teams",
   remove_team_member: "teams",
   list_team_external_groups: "teams",
   add_team_external_group: "teams",

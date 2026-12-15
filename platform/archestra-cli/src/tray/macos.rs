@@ -5,9 +5,9 @@
 //! thread-local of that thread. Each click runs on a thread of its own (a
 //! worker), so the menu never waits: a worker asks its questions in alerts
 //! that the main thread shows for it ([`dispatch2::run_on_main`]), and
-//! waits for the answer. The alerts, the menu and the status windows
-//! ([`status_window`]) are AppKit's own, in the person's appearance, light
-//! or dark.
+//! waits for the answer. The alerts and the menu are AppKit's own, in the
+//! person's appearance, light or dark. A run shows its steps in the submenu
+//! of its app, and the step that waits for the person is a notification.
 //!
 //! The tray icon is the app `~/Applications/Archestra.app`
 //! ([`super::launcher`]): macOS gives it the `archestra://` links as Apple
@@ -24,8 +24,6 @@
 //! macOS needs an app that is signed and allowed to notify, which this one
 //! may not be. A notice of a run that failed, with lines to read, is an
 //! alert with those lines.
-
-mod status_window;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -53,7 +51,8 @@ use objc2_foundation::{
 use tracing::{debug, info, warn};
 
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
+    TextQuestion,
 };
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
@@ -112,6 +111,8 @@ pub(super) struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// The steps that waited for the person, notified once each.
+    prompts: Prompts,
 }
 
 impl Shared {
@@ -414,6 +415,7 @@ fn show(
         login,
         check: Mutex::new(None),
         asked: Mutex::default(),
+        prompts: Prompts::default(),
         wake: Mutex::new(wake),
     });
     TRAY.with_borrow_mut(|tray| {
@@ -784,6 +786,27 @@ fn add_entries(
                 if *on {
                     item.setState(objc2_app_kit::NSControlStateValueOn);
                 }
+                item
+            }
+            Entry::Act {
+                label,
+                sign,
+                action,
+            } => {
+                // A step that a click does: its sign, and no check mark.
+                let item = titled(mtm, label);
+                if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                    item.setImage(Some(&picture));
+                }
+                actions.push(action.clone());
+                item.setTag(actions.len() as isize);
+                // SAFETY: as for an item above: the controller lives for the
+                // life of the process.
+                unsafe {
+                    item.setTarget(Some(controller));
+                    item.setAction(Some(sel!(picked:)));
+                }
+                item.setEnabled(true);
                 item
             }
             Entry::Stated { label, sign } => {
@@ -1168,18 +1191,12 @@ impl Desktop for MacDesktop {
         crate::bridge::open_url::open_url(url)
     }
 
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        let (shared, tracked) = (Arc::clone(&self.shared), Arc::clone(tracked));
-        run_on_main(move |mtm| status_window::show(mtm, &shared, &tracked));
-    }
-
+    /// The menu shows the steps when it opens; the step that waits for the
+    /// person is a notification.
     fn status_changed(&self, tracked: &Arc<Tracked>) {
-        let tracked = Arc::clone(tracked);
-        DispatchQueue::main().exec_async(move || {
-            if let Some(mtm) = MainThreadMarker::new() {
-                status_window::changed(mtm, &tracked);
-            }
-        });
+        if let Some(notice) = self.shared.prompts.notice(tracked) {
+            notify(&self.shared, notice);
+        }
     }
 }
 

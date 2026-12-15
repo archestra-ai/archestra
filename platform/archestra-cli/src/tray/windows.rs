@@ -10,8 +10,8 @@
 //! windows of that thread, and its notifications are balloons of the icon.
 //! A click on a balloon opens the details of its run.
 //!
-//! A connect, a sign-in and a disconnect show their steps in a status
-//! window ([`status_window`]), on a thread of its own for each window.
+//! A connect, a sign-in and a disconnect show their steps in the submenu
+//! of their app; the step that waits for the person is a balloon.
 //!
 //! Two more threads: one takes the messages of other runs
 //! ([`super::handover`]), one asks the current Archestra for its manifest
@@ -27,7 +27,6 @@
 
 mod menu_icons;
 mod menu_tip;
-mod status_window;
 mod theme;
 
 use std::cell::RefCell;
@@ -46,7 +45,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
     CreateFontIndirectW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DT_CALCRECT, DT_NOPREFIX,
     DT_SINGLELINE, DT_WORDBREAK, DeleteObject, DrawTextW, ExtSelectClipRgn, FillRect, GetDC,
-    GetMonitorInfoW, GetSysColor, GetSysColorBrush, GetTextFaceW, HBRUSH, HDC, HFONT, LOGFONTW,
+    GetMonitorInfoW, GetSysColor, GetSysColorBrush, HBRUSH, HDC, HFONT, LOGFONTW,
     MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, PS_SOLID, RDW_ALLCHILDREN, RDW_ERASE,
     RDW_FRAME, RDW_INVALIDATE, RGN_AND, RedrawWindow, ReleaseDC, RestoreDC, RoundRect, SaveDC,
     SelectObject, SetBkColor, SetTextColor,
@@ -94,7 +93,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
+    TextQuestion,
 };
 use super::badge;
 use super::brand;
@@ -176,8 +176,8 @@ struct Shared {
     details: Mutex<Option<(String, Vec<String>)>>,
     /// The program that the runs start: this one.
     program: PathBuf,
-    /// The status windows that are open.
-    status_windows: Mutex<Vec<status_window::Open>>,
+    /// The steps that waited for the person, notified once each.
+    prompts: Prompts,
     /// What the apps said of their setups the last time they were asked.
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
@@ -371,7 +371,7 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         check: Mutex::new(None),
         details: Mutex::new(None),
         program: std::env::current_exe()?,
-        status_windows: Mutex::default(),
+        prompts: Prompts::default(),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
     });
@@ -866,6 +866,17 @@ fn build_menu(
                 append(MF_STRING, actions.len(), Some(&text));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
+            Entry::Act {
+                label,
+                sign,
+                action,
+            } => {
+                // A step that a click does: its sign in the check-mark
+                // column.
+                actions.push(action.clone());
+                append(MF_STRING, actions.len(), Some(&menu_text(label)));
+                icons.set_on_last(menu, Icon::sign(*sign));
+            }
             Entry::Stated { label, sign } => {
                 // Not greyed and not disabled: Windows 11 draws the
                 // bitmap and the text of both in grey, and the sign is its
@@ -1105,12 +1116,12 @@ impl Desktop for WinDesktop {
         crate::bridge::open_url::open_url(url)
     }
 
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        status_window::show(&self.shared, tracked);
-    }
-
+    /// The menu shows the steps when it opens; the step that waits for the
+    /// person is a notification.
     fn status_changed(&self, tracked: &Arc<Tracked>) {
-        status_window::changed(&self.shared, tracked);
+        if let Some(notice) = self.shared.prompts.notice(tracked) {
+            balloon(&self.shared, notice);
+        }
     }
 }
 
@@ -1194,8 +1205,8 @@ thread_local! {
 struct Colours {
     content: Fill,
     text: COLORREF,
-    /// The second text of a status window: the notes, and the states that
-    /// need nothing of the person.
+    /// The second text of a dialog: the notes, and the texts that need
+    /// nothing of the person.
     secondary: COLORREF,
     details: Fill,
     details_text: COLORREF,
@@ -2174,35 +2185,6 @@ fn measure_with(text: &[u16], width: i32, font: HFONT, format: u32) -> (i32, i32
         ReleaseDC(std::ptr::null_mut(), context);
     }
     (rect.right - rect.left, rect.bottom - rect.top)
-}
-
-/// The width of `text` in `font`, on one line.
-fn text_width(text: &[u16], font: HFONT) -> i32 {
-    measure_with(text, 0, font, DT_SINGLELINE).0
-}
-
-/// The face that Windows gives for `font`: the one asked for, or the one
-/// it took in its place when the system does not have it.
-fn face_of(font: HFONT) -> String {
-    let mut name = [0u16; 32];
-    // SAFETY: the screen's device context, given back below; `name` has the
-    // room given.
-    let length = unsafe {
-        let context = GetDC(std::ptr::null_mut());
-        let before = SelectObject(context, font);
-        let length = GetTextFaceW(context, name.len() as i32, name.as_mut_ptr());
-        SelectObject(context, before);
-        ReleaseDC(std::ptr::null_mut(), context);
-        length
-    };
-    let end = name
-        .iter()
-        .position(|unit| *unit == 0)
-        .unwrap_or(name.len());
-    if length <= 0 {
-        return String::new();
-    }
-    String::from_utf16_lossy(&name[..end])
 }
 
 /// The icon of the current deployment for a window, at `size` pixels: its

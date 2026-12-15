@@ -10459,7 +10459,10 @@ describe("rendering runtime text for this client", () => {
     ) as Record<string, unknown>;
     trusted.request = {
       tools: undefined,
-      historicalControlToolName: "archestra__execute_remedy_plan",
+      historicalControl: {
+        toolName: "archestra__execute_remedy_plan",
+        callIds: new Set(["remedy"]),
+      },
       customTools: new Set(),
     };
     const processProxyResults = vi
@@ -10468,7 +10471,11 @@ describe("rendering runtime text for this client", () => {
     const remedy = {
       id: "remedy",
       name: "archestra__execute_remedy_plan",
-      content: "Command running in background.",
+      content: JSON.stringify({
+        ok: false,
+        outcome: "review_required",
+        offer_id: "offer-1",
+      }),
       isError: false,
     };
     try {
@@ -10477,11 +10484,29 @@ describe("rendering runtime text for this client", () => {
         ...context,
         toolResults: [remedy],
       } as never);
-      const isControlResult =
-        processProxyResults.mock.calls[0]?.[0].isControlResult;
+      const { isControlResult, pendingReviewResult } =
+        processProxyResults.mock.calls[0]?.[0] ?? {};
 
       expect(isControlResult?.(remedy)).toBe(true);
-      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
+      // Only the receipt binds a call: an ordinary result of the same name is
+      // not the remedy's.
+      expect(isControlResult?.({ ...remedy, id: "ordinary" })).toBe(false);
+
+      // The review the gateway staged for that call is still the answer.
+      await stageHitlReview({
+        session: trusted.session as AppaTrustedContext["session"],
+        review: { offerId: "offer-1", text: "Canonical pending review." },
+      });
+      expect(
+        JSON.parse((await pendingReviewResult?.(remedy)) ?? "null"),
+      ).toMatchObject({
+        ok: false,
+        outcome: "review_required",
+        offer_id: "offer-1",
+      });
+      expect(
+        await pendingReviewResult?.({ ...remedy, id: "ordinary" }),
+      ).toBeUndefined();
     } finally {
       processProxyResults.mockRestore();
     }

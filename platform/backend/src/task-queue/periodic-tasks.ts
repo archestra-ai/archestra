@@ -159,9 +159,8 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
     intervalSeconds: 30,
     payload: {},
   },
-  // Records each MCP installation's own tool descriptions for installations
-  // that predate them (or never synced since), so callers stop being served
-  // another installation's text. A tick rather than a boot-only run, so an
+  // Fill missing MCP tool snapshots and check new shared tools with each
+  // account's own credentials. A tick rather than a boot-only run, so an
   // installation that was unreachable or asleep is retried later. One empty
   // read once complete.
   {

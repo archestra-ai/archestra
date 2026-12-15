@@ -1,9 +1,12 @@
 import { McpServerRuntimeManager } from "@/k8s/mcp-server-runtime";
 import logger from "@/logging";
-import { InternalMcpCatalogModel, McpServerModel, ToolModel } from "@/models";
+import {
+  InternalMcpCatalogModel,
+  McpServerModel,
+  type ToolModel,
+} from "@/models";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { secretManager } from "@/secrets-manager";
-import { syncDesktopMcpTools } from "@/services/desktop-mcp/desktop-mcp-tools";
 // SPDX-SnippetBegin
 // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
@@ -11,8 +14,7 @@ import { syncDesktopMcpTools } from "@/services/desktop-mcp/desktop-mcp-tools";
 import { mcpActiveUseTracker } from "@/services/mcp-active-use.ee";
 // SPDX-SnippetEnd
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
-import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
-import { mintCatalogToolNames } from "@/services/mcp-tool-names";
+import { syncInstallTools } from "@/services/mcp-install-tool-sync";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import type {
   InternalMcpCatalog,
@@ -516,11 +518,11 @@ async function syncToolsForServer(
   // The installations of a desktop MCP server run on different computers:
   // one of them adds to the shared tools, and never rewrites or deletes them.
   if (catalogItem.serverType === "desktop_mcp") {
-    const { created, unchanged } = await syncDesktopMcpTools({
-      mcpServerId: server.id,
-      catalogItem,
+    const { created, unchanged } = await syncInstallTools(
+      server,
       tools,
-    });
+      "desktop",
+    );
     if (created.length > 0) {
       await refreshMcpSkillMetadata({
         catalogId: catalogItem.id,
@@ -533,33 +535,7 @@ async function syncToolsForServer(
     return { created, updated: [], unchanged, deleted: [] };
   }
 
-  const toolNameFor = await mintCatalogToolNames({
-    catalogId: catalogItem.id,
-    rawToolNames: tools.map((tool) => tool.name),
-  });
-  const toolsToSync = tools.map((tool) => ({
-    name: toolNameFor(tool.name),
-    description: tool.description,
-    parameters: tool.inputSchema,
-    meta: {
-      _meta: tool._meta,
-      annotations: tool.annotations,
-      outputSchema: tool.outputSchema,
-    },
-    catalogId: catalogItem.id,
-    rawToolName: tool.name,
-  }));
-
-  const syncResult = await ToolModel.syncToolsForCatalog(toolsToSync);
-  await recordInstallToolDescriptions({
-    mcpServerId: server.id,
-    syncedTools: [
-      ...syncResult.created,
-      ...syncResult.updated,
-      ...syncResult.unchanged,
-    ],
-    reported: toolsToSync,
-  });
+  const syncResult = await syncInstallTools(server, tools, "refresh");
   await refreshMcpSkillMetadata({
     catalogId: catalogItem.id,
     mcpServerId: server.id,
@@ -594,9 +570,9 @@ async function syncToolsForServer(
  * Re-discover an installed MCP server's tools from the LIVE server and
  * reconcile the `tools` table for its catalog — without recreating the pod.
  * Updates changed schemas/descriptions/raw names, inserts newly-advertised
- * tools, and removes tools the server no longer exposes. Like any tool sync
- * it operates per-catalog, so it cascades to every install sharing the
- * catalog. Throws if the catalog item is missing; propagates the connection
+ * tools, and retires unreported tools. New shared tools queue a background
+ * recheck of other accounts without changing their visible lists.
+ * Throws if the catalog item is missing; propagates the connection
  * error if the live server is unreachable.
  *
  * SPDX-SnippetBegin
@@ -761,13 +737,13 @@ export async function reinstallMultitenantCatalog(
   await Promise.allSettled(
     installs.map(async (install) => {
       try {
-        const syncInstallTools = () => syncToolsForServer(install, catalogItem);
-        let runToolSync = syncInstallTools;
+        const syncOneInstall = () => syncToolsForServer(install, catalogItem);
+        let runToolSync = syncOneInstall;
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
         // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
         runToolSync = () =>
-          mcpActiveUseTracker.trackActiveUse(install.id, syncInstallTools);
+          mcpActiveUseTracker.trackActiveUse(install.id, syncOneInstall);
         // SPDX-SnippetEnd
         await runToolSync();
         await McpServerModel.update(install.id, {

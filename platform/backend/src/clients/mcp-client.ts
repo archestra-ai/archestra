@@ -60,6 +60,7 @@ import {
   discoverUpstreamFilesSupport,
   GATEWAY_UPSTREAM_FILES_CAPABILITIES,
   listStatelessTools,
+  MAX_TOOL_LIST_PAGES,
   StatelessUpstreamError,
   type UpstreamHttpTarget,
 } from "@/clients/mcp-files/stateless-upstream";
@@ -5194,7 +5195,26 @@ class McpClient {
         30000,
         "List tools timeout after 30 seconds",
       );
-      return toolsResult.tools;
+      const tools = [...toolsResult.tools];
+      let cursor = toolsResult.nextCursor;
+      for (let page = 1; cursor; page++) {
+        if (page >= MAX_TOOL_LIST_PAGES)
+          throw new Error("MCP tool list exceeded the page limit");
+        // A later page's refusal is a failed discovery, never a resources-only
+        // or skills-only server. Don't commit a partial list.
+        const next = await this.raceWithTimeout(
+          client.listTools({ cursor }),
+          30000,
+          "List tools timeout after 30 seconds",
+        ).catch((cause: unknown) => {
+          throw new Error("Failed to retrieve the next MCP tool page", {
+            cause,
+          });
+        });
+        tools.push(...next.tools);
+        cursor = next.nextCursor;
+      }
+      return tools;
     } catch (error) {
       if (!isMethodNotFoundError(error)) {
         throw error;

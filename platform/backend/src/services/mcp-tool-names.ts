@@ -5,6 +5,7 @@ import {
   slugifyMcpServerName,
 } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import type { Transaction } from "@/database";
 import logger from "@/logging";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import ToolModel, { MCP_TOOL_NAME_MAX_LENGTH } from "@/models/tool";
@@ -25,6 +26,7 @@ import ToolModel, { MCP_TOOL_NAME_MAX_LENGTH } from "@/models/tool";
 export async function mintCatalogToolNames(params: {
   catalogId: string;
   rawToolNames: readonly string[];
+  tx?: Transaction;
 }): Promise<(rawToolName: string) => string> {
   const { prefix } = await ensureCatalogToolPrefix(params);
   return (rawToolName) => ToolModel.slugifyName(prefix, rawToolName);
@@ -97,11 +99,14 @@ type CatalogPrefixInput = Awaited<
 async function ensureCatalogToolPrefix(params: {
   catalogId: string;
   rawToolNames: readonly string[];
+  tx?: Transaction;
 }): Promise<{
   prefix: string;
   renamedTools: Array<{ oldName: string; newName: string }>;
 }> {
-  const catalogs = await InternalMcpCatalogModel.listToolPrefixInputs();
+  const catalogs = await InternalMcpCatalogModel.listToolPrefixInputs(
+    params.tx,
+  );
   const catalog = catalogs.find((item) => item.id === params.catalogId);
   if (!catalog) throw new Error(`Catalog item ${params.catalogId} not found`);
   const current = catalogToolPrefix(catalog);
@@ -112,7 +117,10 @@ async function ensureCatalogToolPrefix(params: {
 
   const group = prefixSharers(catalog, catalogs);
   const groupIds = new Set(group.map((item) => item.id));
-  const storedRawNames = await ToolModel.getRawNamesByCatalogIds([...groupIds]);
+  const storedRawNames = await ToolModel.getRawNamesByCatalogIds(
+    [...groupIds],
+    params.tx,
+  );
   const budget = prefixBudget([...params.rawToolNames, ...storedRawNames]);
   const groupPrefixes = new Set(group.map(catalogToolPrefix));
   const needsAllocation =
@@ -145,10 +153,13 @@ async function ensureCatalogToolPrefix(params: {
       budget,
       taken,
     });
-  const renamedTools = await InternalMcpCatalogModel.applyToolPrefix({
-    catalogIds: [...groupIds],
-    toolPrefix: prefix,
-  });
+  const renamedTools = await InternalMcpCatalogModel.applyToolPrefix(
+    {
+      catalogIds: [...groupIds],
+      toolPrefix: prefix,
+    },
+    params.tx,
+  );
   return { prefix, renamedTools };
 }
 

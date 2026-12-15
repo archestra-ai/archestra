@@ -12,11 +12,8 @@ import { reloadToolsForServer } from "@/services/mcp-reinstall";
  * Opt-in periodic re-discovery of installed MCP servers' tools.
  *
  * When `ARCHESTRA_MCP_SERVER_TOOLS_REFRESH_INTERVAL_MINUTES` is set (> 0),
- * every tick re-syncs each installed catalog's tool snapshot from the live
- * server — the same add/update/remove reconciliation as the reload-tools
- * endpoint, with no pod restart. Tool rows are shared per catalog item, so
- * one install per catalog is refreshed. A failing server is logged and
- * skipped; it never blocks the rest of the sweep.
+ * every tick refreshes each installation independently, without a pod
+ * restart. A failing server never blocks the rest of the sweep.
  *
  * The in-process sweepInProgress guard only prevents tick stacking within one
  * process. In a multi-replica deployment every backend pod sweeps
@@ -63,7 +60,7 @@ class McpToolsRefreshManager {
     }
     this.sweepInProgress = true;
     try {
-      const servers = await McpServerModel.findOnePerCatalogForToolsRefresh();
+      const servers = await McpServerModel.findForToolsRefresh();
       for (const server of servers) {
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.

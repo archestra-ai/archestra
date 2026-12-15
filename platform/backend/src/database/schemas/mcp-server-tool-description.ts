@@ -10,8 +10,9 @@ import mcpServerTable from "./mcp-server";
 import toolsTable from "./tool";
 
 /**
- * The tool description one MCP server installation reported in its own
- * `tools/list`.
+ * One row for every tool an installation reported, even when the
+ * description is null. A missing row implies absence only after the
+ * installation has completed discovery (`toolsDiscoveredAt`).
  *
  * `tools` rows are shared by every installation of a catalog item, so their
  * `description` holds whichever installation synced last. Some servers tailor

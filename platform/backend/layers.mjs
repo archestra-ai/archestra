@@ -788,6 +788,7 @@ const layerTable = [
       "src/services/mcp-deployment-statuses.ts",
       "src/services/mcp-gateway-task-reaper.ts",
       "src/services/mcp-install-policy.ts",
+      "src/services/mcp-install-tool-sync.ts",
       "src/services/mcp-installation-access.ts",
       "src/services/mcp-oauth-access.ts",
       "src/services/mcp-oauth-credential-grant.ts",

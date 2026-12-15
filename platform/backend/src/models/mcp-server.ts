@@ -16,14 +16,12 @@ import {
   lt,
   // SPDX-SnippetEnd
   ne,
-  notExists,
   notInArray,
   or,
   type SQL,
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import config from "@/config";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
@@ -56,6 +54,7 @@ import CreatedByModel from "./created-by";
 import InternalMcpCatalogModel from "./internal-mcp-catalog";
 import McpCatalogTeamModel from "./mcp-catalog-team";
 import McpHttpSessionModel from "./mcp-http-session";
+import McpServerToolDescriptionModel from "./mcp-server-tool-description";
 import McpServerUserModel from "./mcp-server-user";
 import { port } from "./ports";
 import TeamModel from "./team";
@@ -448,16 +447,12 @@ class McpServerModel {
   }
 
   /**
-   * Installations that have recorded no per-installation tool descriptions
-   * yet, in catalogs with more than one installation (only there can
-   * installations disagree). A random sample, so installations that keep
-   * failing cannot hold the rest back. Skips installations whose OAuth refresh
-   * failed and local installations that are not running.
+   * Backfill missing snapshots and recheck newly added tools. Sample randomly so
+   * unreachable installations don't hold up the rest.
    */
   static async findMissingToolDescriptions(params: {
     limit: number;
-  }): Promise<McpServer[]> {
-    const sibling = alias(schema.mcpServersTable, "sibling");
+  }): Promise<Array<McpServer & { toolsRefreshRequestId: string | null }>> {
     return db
       .select()
       .from(schema.mcpServersTable)
@@ -465,36 +460,10 @@ class McpServerModel {
         and(
           notDeleted(schema.mcpServersTable),
           ne(schema.mcpServersTable.catalogId, ARCHESTRA_MCP_CATALOG_ID),
+          McpServerToolDescriptionModel.canDiscover(),
           or(
-            eq(schema.mcpServersTable.serverType, "remote"),
-            and(
-              eq(schema.mcpServersTable.serverType, "local"),
-              eq(schema.mcpServersTable.localInstallationStatus, "success"),
-            ),
-          ),
-          isNull(schema.mcpServersTable.oauthRefreshError),
-          notExists(
-            db
-              .select({ one: sql`1` })
-              .from(schema.mcpServerToolDescriptionsTable)
-              .where(
-                eq(
-                  schema.mcpServerToolDescriptionsTable.mcpServerId,
-                  schema.mcpServersTable.id,
-                ),
-              ),
-          ),
-          exists(
-            db
-              .select({ one: sql`1` })
-              .from(sibling)
-              .where(
-                and(
-                  eq(sibling.catalogId, schema.mcpServersTable.catalogId),
-                  ne(sibling.id, schema.mcpServersTable.id),
-                  isNull(sibling.deletedAt),
-                ),
-              ),
+            isNull(schema.mcpServersTable.toolsDiscoveredAt),
+            isNotNull(schema.mcpServersTable.toolsRefreshRequestId),
           ),
         ),
       )
@@ -502,16 +471,10 @@ class McpServerModel {
       .limit(params.limit);
   }
 
-  /**
-   * One installed server per catalog, for the periodic tools refresher. Tool
-   * rows are shared per catalog item, so re-syncing one install covers every
-   * install of that catalog. Only local/remote servers participate — app and
-   * builtin servers manage their tools in-process. Oldest install wins for a
-   * stable pick across ticks.
-   */
-  static async findOnePerCatalogForToolsRefresh(): Promise<McpServer[]> {
+  /** Local and remote installations can each advertise a different list. */
+  static async findForToolsRefresh(): Promise<McpServer[]> {
     return db
-      .selectDistinctOn([schema.mcpServersTable.catalogId])
+      .select()
       .from(schema.mcpServersTable)
       .where(
         and(
@@ -1679,6 +1642,13 @@ class McpServerModel {
     server: Partial<UpdateMcpServer>,
     tx?: Transaction,
   ): Promise<McpServer | null> {
+    // A new credential can represent another account. Forget its predecessor's
+    // descriptions and let the regular backfill discover the new account.
+    if (server.secretId !== undefined && !tx) {
+      return withDbTransaction((transaction) =>
+        McpServerModel.update(id, server, transaction),
+      );
+    }
     // Invariant: `reinstallReason` is null iff `reinstallRequired` is false.
     // Clearing the flag drops the reason; flagging without one defaults to
     // "new-input" so the UI errs toward collecting values.
@@ -1695,12 +1665,26 @@ class McpServerModel {
     if (Object.keys(serverData).length > 0) {
       [updatedServer] = await (tx ?? db)
         .update(schema.mcpServersTable)
-        .set(serverData)
+        .set({
+          ...serverData,
+          ...(serverData.secretId !== undefined
+            ? {
+                toolsDiscoveredAt: null,
+                toolsRefreshRequestId: null,
+                toolDiscoveryFailures: 0,
+              }
+            : {}),
+        })
         .where(eq(schema.mcpServersTable.id, id))
         .returning();
 
       if (!updatedServer) {
         return null;
+      }
+      if (serverData.secretId !== undefined && tx) {
+        await tx
+          .delete(schema.mcpServerToolDescriptionsTable)
+          .where(eq(schema.mcpServerToolDescriptionsTable.mcpServerId, id));
       }
     } else {
       // No fields to update, fetch the existing server

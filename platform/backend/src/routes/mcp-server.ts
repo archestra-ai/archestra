@@ -70,7 +70,7 @@ import {
   findExternalIdentityProviderByProviderId,
 } from "@/services/identity-providers/oidc";
 import { assertInstallAllowedOrBlock } from "@/services/mcp-install-policy";
-import { recordInstallToolDescriptions } from "@/services/mcp-install-tool-descriptions";
+import { syncInstallTools } from "@/services/mcp-install-tool-sync";
 import {
   assertLifecycleRoutePermission,
   assertScopedLifecycleAuthorization,
@@ -94,7 +94,6 @@ import {
 // oxlint-disable-next-line no-restricted-imports -- runtime-gated EE wake wording
 import { describeConsoleWakeFailure } from "@/services/mcp-server-wake.ee";
 // SPDX-SnippetEnd
-import { mintCatalogToolNames } from "@/services/mcp-tool-names";
 import { ResourcePermissions } from "@/services/resource-permissions";
 import { refreshMcpSkillMetadata } from "@/skills/mcp-external";
 import {
@@ -1101,31 +1100,11 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
                 // Persist tools in the database, named by the catalog item
                 // (not the per-user install) so users share them.
-                const toolNameFor = await mintCatalogToolNames({
-                  catalogId: capturedCatalogId,
-                  rawToolNames: tools.map((tool) => tool.name),
-                });
-                const toolsToCreate = tools.map((tool) => ({
-                  name: toolNameFor(tool.name),
-                  rawToolName: tool.name,
-                  description: tool.description ?? null,
-                  parameters: tool.inputSchema,
-                  meta: {
-                    _meta: tool._meta,
-                    annotations: tool.annotations,
-                    outputSchema: tool.outputSchema,
-                  },
-                  catalogId: capturedCatalogId,
-                }));
-
-                // Bulk create tools to avoid N+1 queries
-                const createdTools =
-                  await ToolModel.bulkCreateToolsIfNotExists(toolsToCreate);
-                await recordInstallToolDescriptions({
-                  mcpServerId: mcpServer.id,
-                  syncedTools: createdTools,
-                  reported: toolsToCreate,
-                });
+                const { created: createdTools } = await syncInstallTools(
+                  mcpServer,
+                  tools,
+                  "install",
+                );
 
                 // Clone reconciliation: if this catalog has provisional cloned
                 // tools (first install of a clone), confirm the ones the server
@@ -1136,7 +1115,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 let confirmedClonedToolIds: string[] = [];
                 if (provisionalCount > 0) {
                   const discoveredToolNames = new Set(
-                    toolsToCreate.map((t) => t.name),
+                    createdTools.map((t) => t.name),
                   );
                   const { confirmedToolIds } =
                     await ToolModel.reconcileClonedCatalogTools({
@@ -1290,31 +1269,11 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         });
 
         // Persist tools in the database, named by the catalog item.
-        const toolNameFor = await mintCatalogToolNames({
-          catalogId: catalogItem.id,
-          rawToolNames: tools.map((tool) => tool.name),
-        });
-        const toolsToCreate = tools.map((tool) => ({
-          name: toolNameFor(tool.name),
-          rawToolName: tool.name,
-          description: tool.description ?? null,
-          parameters: tool.inputSchema,
-          meta: {
-            _meta: tool._meta,
-            annotations: tool.annotations,
-            outputSchema: tool.outputSchema,
-          },
-          catalogId: catalogItem.id,
-        }));
-
-        // Bulk create tools to avoid N+1 queries
-        const createdTools =
-          await ToolModel.bulkCreateToolsIfNotExists(toolsToCreate);
-        await recordInstallToolDescriptions({
-          mcpServerId: mcpServer.id,
-          syncedTools: createdTools,
-          reported: toolsToCreate,
-        });
+        const { created: createdTools } = await syncInstallTools(
+          mcpServer,
+          tools,
+          "install",
+        );
 
         // Clone reconciliation: if this catalog has provisional cloned
         // tools (first install of a clone), confirm the ones the server
@@ -1325,7 +1284,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
         let confirmedClonedToolIds: string[] = [];
         if (provisionalCount > 0) {
-          const discoveredToolNames = new Set(toolsToCreate.map((t) => t.name));
+          const discoveredToolNames = new Set(createdTools.map((t) => t.name));
           const { confirmedToolIds } =
             await ToolModel.reconcileClonedCatalogTools({
               catalogId: catalogItem.id,
@@ -3046,10 +3005,9 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
   /**
    * Re-discover an MCP server's tools from the LIVE upstream server and
    * reconcile the stored tool snapshot — no pod restart, no reinstall.
-   * Adds newly-advertised tools, updates changed descriptions/input schemas,
-   * and removes tools the server no longer exposes, preserving agent
-   * assignments. Tools are shared per catalog item, so the refresh
-   * applies to every install of the same server.
+   * Refresh this installation's membership immediately. Newly added tools
+   * queue other connections for discovery with their own credentials.
+   * Their last complete lists remain in effect until they succeed.
    */
   fastify.post(
     "/api/mcp_server/:id/reload-tools",
@@ -3085,7 +3043,7 @@ const mcpServerRoutes: FastifyPluginAsyncZod = async (fastify) => {
 
       // Only local/remote servers have a live upstream to re-discover from;
       // app and builtin servers manage their tools in-process (mirrors the
-      // periodic refresher's findOnePerCatalogForToolsRefresh filter).
+      // periodic refresher's findForToolsRefresh filter).
       if (
         mcpServer.serverType === "app" ||
         mcpServer.serverType === "builtin"

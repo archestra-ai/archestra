@@ -95,6 +95,7 @@ import AgentToolModel from "./agent-tool";
 import InternalMcpCatalogModel from "./internal-mcp-catalog";
 import McpCatalogTeamModel from "./mcp-catalog-team";
 import McpServerModel from "./mcp-server";
+import McpServerToolDescriptionModel from "./mcp-server-tool-description";
 import OrganizationModel from "./organization";
 import { port } from "./ports";
 
@@ -916,6 +917,30 @@ class ToolModel {
     });
   }
 
+  /** A proxy tool entering the catalog is a new shared definition even
+   * though its existing ID and assignments are retained.
+   */
+  private static async adoptProxyTools(
+    catalogId: string,
+    toolNames: string[],
+    tx?: Transaction,
+  ) {
+    const executor = tx ?? db;
+    const adopted = await executor
+      .update(schema.toolsTable)
+      .set({ catalogId })
+      .where(
+        and(
+          isNull(schema.toolsTable.catalogId),
+          isNull(schema.toolsTable.agentId),
+          isNull(schema.toolsTable.delegateToAgentId),
+          inArray(schema.toolsTable.name, toolNames),
+        ),
+      )
+      .returning({ id: schema.toolsTable.id });
+    return adopted.length > 0;
+  }
+
   /**
    * Bulk create tools for an MCP server (catalog-based tools)
    * Fetches existing tools in a single query, then bulk inserts only new tools
@@ -931,7 +956,9 @@ class ToolModel {
       /** The original tool name from the MCP server (e.g., "generate_text"). */
       rawToolName?: string;
     }>,
+    install?: { tx: Transaction; recheckSiblingsOf?: string },
   ): Promise<Tool[]> {
+    const executor = install?.tx ?? db;
     if (tools.length === 0) {
       return [];
     }
@@ -943,7 +970,7 @@ class ToolModel {
     // by the pre-hash trimmed format are grandfathered: they must match under
     // their stored legacy name and keep it, never be re-inserted as duplicates
     // under the current format.
-    const [catalog] = await db
+    const [catalog] = await executor
       .select({ name: schema.internalMcpCatalogTable.name })
       .from(schema.internalMcpCatalogTable)
       .where(eq(schema.internalMcpCatalogTable.id, catalogId));
@@ -964,22 +991,14 @@ class ToolModel {
       ...legacyNameByInputName.values(),
     ];
 
-    // Upgrade proxy-discovered tools (catalogId=NULL) to this catalog.
-    // Preserves existing tool IDs and agent_tools links.
-    await db
-      .update(schema.toolsTable)
-      .set({ catalogId })
-      .where(
-        and(
-          isNull(schema.toolsTable.catalogId),
-          isNull(schema.toolsTable.agentId),
-          isNull(schema.toolsTable.delegateToAgentId),
-          inArray(schema.toolsTable.name, toolNames),
-        ),
-      );
+    let added = await ToolModel.adoptProxyTools(
+      catalogId,
+      toolNames,
+      install?.tx,
+    );
 
     // Fetch all existing tools for this catalog in a single query
-    const existingTools = await db
+    const existingTools = await executor
       .select()
       .from(schema.toolsTable)
       .where(
@@ -1018,7 +1037,7 @@ class ToolModel {
           JSON.stringify(existingTool.meta) !== JSON.stringify(tool.meta);
         if (changed) {
           updatePromises.push(
-            db
+            executor
               .update(schema.toolsTable)
               .set({
                 rawName,
@@ -1053,11 +1072,13 @@ class ToolModel {
 
     // Bulk insert new tools if any
     if (toolsToInsert.length > 0) {
-      const insertedTools = await db
+      const insertedTools = await executor
         .insert(schema.toolsTable)
         .values(toolsToInsert)
         .onConflictDoNothing()
         .returning();
+
+      added ||= insertedTools.length > 0;
 
       // If some tools weren't inserted due to conflict, fetch them
       if (insertedTools.length < toolsToInsert.length) {
@@ -1067,7 +1088,7 @@ class ToolModel {
           .map((t) => t.name);
 
         if (missingNames.length > 0) {
-          const conflictTools = await db
+          const conflictTools = await executor
             .select()
             .from(schema.toolsTable)
             .where(
@@ -1084,6 +1105,16 @@ class ToolModel {
       } else {
         resultTools.push(...insertedTools);
       }
+    }
+
+    // Existing tools also appear in the result for assignment. Only actual
+    // catalog additions should trigger another round of sibling checks.
+    if (added && install?.recheckSiblingsOf) {
+      await McpServerToolDescriptionModel.requestSiblingRefresh(
+        install.tx,
+        catalogId,
+        install.recheckSiblingsOf,
+      );
     }
 
     // Return tools in the same order as input (a grandfathered legacy row is
@@ -2307,21 +2338,12 @@ class ToolModel {
   }
 
   /** A catalog's live tool rows, with the upstream name each was synced from. */
-  static async findSyncedByCatalogId(catalogId: string): Promise<
-    Array<{
-      id: string;
-      name: string;
-      rawName: string | null;
-      description: string | null;
-    }>
-  > {
-    return db
-      .select({
-        id: schema.toolsTable.id,
-        name: schema.toolsTable.name,
-        rawName: schema.toolsTable.rawName,
-        description: schema.toolsTable.description,
-      })
+  static async findSyncedByCatalogId(
+    catalogId: string,
+    tx: Transaction,
+  ): Promise<Tool[]> {
+    return tx
+      .select()
       .from(schema.toolsTable)
       .where(
         and(
@@ -2785,9 +2807,10 @@ class ToolModel {
    */
   static async getRawNamesByCatalogIds(
     catalogIds: string[],
+    tx?: Transaction,
   ): Promise<string[]> {
     if (catalogIds.length === 0) return [];
-    const rows = await db
+    const rows = await (tx ?? db)
       .select({
         name: schema.toolsTable.name,
         rawName: schema.toolsTable.rawName,
@@ -2905,8 +2928,8 @@ class ToolModel {
    * untouched. All inputs live on stored rows (`raw_name`,
    * with the legacy `unslugifyName` fallback), so no running pod is needed.
    *
-   * A dedicated tx-aware method rather than `syncToolsForCatalog`: sync is
-   * not transaction-aware and fires side effects (proxy-tool adoption,
+   * A dedicated tx-aware method rather than `syncToolsForCatalog`: sync
+   * fires side effects (proxy-tool adoption,
    * deletes), while the rename cascade must be atomic.
    *
    * Returns the `{oldName, newName}` pairs so the caller can cascade
@@ -2971,6 +2994,7 @@ class ToolModel {
       rawToolName?: string;
       meta?: Record<string, unknown>;
     }>,
+    install?: { mcpServerId: string; tx: Transaction },
   ): Promise<{
     created: Tool[];
     updated: Tool[];
@@ -2981,6 +3005,7 @@ class ToolModel {
       return { created: [], updated: [], unchanged: [], deleted: [] };
     }
 
+    const executor = install?.tx ?? db;
     const catalogId = tools[0].catalogId;
     const toolNames = tools.map((t) => t.name);
 
@@ -2988,30 +3013,20 @@ class ToolModel {
     // (slugifyName(catalogItem.name, rawToolName)); the legacy-format
     // grandfather check below recomputes the pre-hash slug from that same
     // name.
-    const [catalog] = await db
+    const [catalog] = await executor
       .select({ name: schema.internalMcpCatalogTable.name })
       .from(schema.internalMcpCatalogTable)
       .where(eq(schema.internalMcpCatalogTable.id, catalogId));
 
-    // Upgrade proxy-discovered tools (catalogId=NULL) to this catalog.
-    // Defensive: proxy tools could be created between install and reinstall.
-    if (toolNames.length > 0) {
-      await db
-        .update(schema.toolsTable)
-        .set({ catalogId })
-        .where(
-          and(
-            isNull(schema.toolsTable.catalogId),
-            isNull(schema.toolsTable.agentId),
-            isNull(schema.toolsTable.delegateToAgentId),
-            inArray(schema.toolsTable.name, toolNames),
-          ),
-        );
-    }
+    const adopted = await ToolModel.adoptProxyTools(
+      catalogId,
+      toolNames,
+      install?.tx,
+    );
 
     // Fetch ALL existing tools for this catalog (regardless of name)
     // This allows us to match by raw tool name even when catalog name changed
-    const existingTools = await db
+    const existingTools = await executor
       .select()
       .from(schema.toolsTable)
       .where(
@@ -3132,7 +3147,7 @@ class ToolModel {
           rawNameChanged
         ) {
           syncUpdatePromises.push(
-            db
+            executor
               .update(schema.toolsTable)
               .set({
                 name: targetName,
@@ -3173,13 +3188,21 @@ class ToolModel {
 
     // Bulk insert new tools if any
     if (toolsToInsert.length > 0) {
-      const insertedTools = await db
+      const insertedTools = await executor
         .insert(schema.toolsTable)
         .values(toolsToInsert)
         .onConflictDoNothing()
         .returning();
 
       created.push(...insertedTools);
+    }
+
+    if (install && (adopted || created.length > 0)) {
+      await McpServerToolDescriptionModel.requestSiblingRefresh(
+        install.tx,
+        catalogId,
+        install.mcpServerId,
+      );
     }
 
     // Cleanup: Delete orphaned tools that weren't synced
@@ -3200,7 +3223,41 @@ class ToolModel {
       syncedToolsByRawName.set(rawName, tool);
     }
 
-    const orphanedTools = existingTools.filter((t) => !syncedToolIds.has(t.id));
+    let orphanedTools = existingTools.filter((t) => !syncedToolIds.has(t.id));
+    if (install && orphanedTools.length) {
+      // Keep positively reported tools even during an outage. A failed
+      // install or terminal OAuth error with no snapshot must not protect
+      // every unrelated tool in the catalog indefinitely.
+      const servers = schema.mcpServersTable;
+      const membership = schema.mcpServerToolDescriptionsTable;
+      const siblings = await executor
+        .selectDistinct({
+          pending: sql<boolean>`${McpServerToolDescriptionModel.protectsUnknownTools()}`,
+          toolId: membership.toolId,
+        })
+        .from(servers)
+        .leftJoin(
+          membership,
+          and(
+            eq(servers.id, membership.mcpServerId),
+            inArray(
+              membership.toolId,
+              orphanedTools.map((t) => t.id),
+            ),
+          ),
+        )
+        .where(
+          and(
+            eq(servers.catalogId, catalogId),
+            ne(servers.id, install.mcpServerId),
+            notDeleted(servers),
+          ),
+        );
+      const retained = new Set(siblings.map((row) => row.toolId));
+      orphanedTools = siblings.some((row) => row.pending)
+        ? []
+        : orphanedTools.filter((tool) => !retained.has(tool.id));
+    }
 
     if (orphanedTools.length > 0) {
       // Transfer agent_tools from orphaned tools to their matching synced tools
@@ -3222,14 +3279,14 @@ class ToolModel {
         if (targetTool && targetTool.id !== orphanedTool.id) {
           // Transfer agent_tools: update toolId to point to the synced tool
           // Use ON CONFLICT DO NOTHING to handle cases where assignment already exists
-          const agentToolsToTransfer = await db
+          const agentToolsToTransfer = await executor
             .select()
             .from(schema.agentToolsTable)
             .where(eq(schema.agentToolsTable.toolId, orphanedTool.id));
 
           for (const agentTool of agentToolsToTransfer) {
             // Check if the target tool already has an assignment for this agent
-            const existingAssignment = await db
+            const existingAssignment = await executor
               .select()
               .from(schema.agentToolsTable)
               .where(
@@ -3242,7 +3299,7 @@ class ToolModel {
 
             if (existingAssignment.length === 0) {
               // No existing assignment, create one for the target tool
-              await db.insert(schema.agentToolsTable).values({
+              await executor.insert(schema.agentToolsTable).values({
                 agentId: agentTool.agentId,
                 toolId: targetTool.id,
                 mcpServerId: agentTool.mcpServerId,
@@ -3254,7 +3311,7 @@ class ToolModel {
       }
 
       // Now safe to delete orphaned tools - agent_tools have been transferred
-      await db.delete(schema.toolsTable).where(
+      await executor.delete(schema.toolsTable).where(
         inArray(
           schema.toolsTable.id,
           orphanedTools.map((t) => t.id),

@@ -82,7 +82,7 @@ describe("mcpToolsRefreshManager", () => {
     expect(badTools).toEqual([]);
   });
 
-  test("refreshes one install per catalog, not one per server", async ({
+  test("refreshes each installation of the same catalog", async ({
     makeInternalMcpCatalog,
     makeMcpServer,
   }) => {
@@ -90,8 +90,14 @@ describe("mcpToolsRefreshManager", () => {
       name: "refresh-shared-catalog",
       serverType: "remote",
     });
-    await makeMcpServer({ catalogId: catalog.id, name: "install-a" });
-    await makeMcpServer({ catalogId: catalog.id, name: "install-b" });
+    const first = await makeMcpServer({
+      catalogId: catalog.id,
+      name: "install-a",
+    });
+    const second = await makeMcpServer({
+      catalogId: catalog.id,
+      name: "install-b",
+    });
 
     const getTools = vi
       .spyOn(McpServerModel, "getToolsFromServer")
@@ -101,7 +107,9 @@ describe("mcpToolsRefreshManager", () => {
 
     await mcpToolsRefreshManager.refreshAll();
 
-    expect(getTools).toHaveBeenCalledTimes(1);
+    expect(getTools.mock.calls.map(([server]) => server.id).sort()).toEqual(
+      [first.id, second.id].sort(),
+    );
   });
 
   // SPDX-SnippetBegin

@@ -11,7 +11,8 @@ import {
 import type { GatedCaller } from "@/auth/permission-gated";
 import mcpClient from "@/clients/mcp-client";
 import config from "@/config";
-import { McpServerToolDescriptionModel, ToolModel } from "@/models";
+import { ToolModel } from "@/models";
+import { toolsForInstalls } from "@/services/mcp-install-tool-descriptions";
 import type { McpServerCapabilitiesWithExtensions } from "@/types/mcp-capabilities";
 import { withAppFacingAuthErrorText } from "./mcp-app-auth-error.utils";
 import { RESOURCE_NOT_FOUND_ERROR_CODE } from "./mcp-gateway/protocol";
@@ -53,14 +54,11 @@ export function createServerScopedServer(params: {
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     const tools = await ToolModel.findByCatalogIdWithMeta(catalogId, caller);
-    // This connection runs every call through one installation, so describe
-    // its tools the way that installation does.
-    const ownDescriptions = (
-      await McpServerToolDescriptionModel.findForPairs(
-        tools.map((tool) => ({ mcpServerId, toolId: tool.id })),
-      )
-    ).get(mcpServerId);
-    const listed: McpListTool[] = tools.map((tool) => {
+    const available = await toolsForInstalls(
+      tools,
+      new Map(tools.map((tool) => [tool.name, mcpServerId])),
+    );
+    const listed: McpListTool[] = available.map((tool) => {
       const meta = tool.meta as {
         annotations?: McpListTool["annotations"];
         _meta?: McpListTool["_meta"];
@@ -70,10 +68,7 @@ export function createServerScopedServer(params: {
         // its own native (raw) tool names. Strip Archestra's discovery prefix so
         // the app's tools/call (raw name) and the upstream agree.
         name: ToolModel.unslugifyName(tool.name),
-        description:
-          (ownDescriptions?.has(tool.id)
-            ? ownDescriptions.get(tool.id)
-            : tool.description) ?? undefined,
+        description: tool.description ?? undefined,
         inputSchema: normalizeToolInputSchema(tool.parameters),
         annotations: meta?.annotations ?? {},
         _meta: meta?._meta ?? {},

@@ -1,6 +1,7 @@
 import {
   boolean,
   index,
+  integer,
   jsonb,
   pgEnum,
   text,
@@ -94,6 +95,17 @@ const mcpServerTable = softDeletablePgTable(
       .$type<ResourceVisibilityScope>()
       .notNull()
       .default("personal"),
+    // A successful empty tools/list is authoritative. Null means discovery
+    // has not completed since per-installation membership was introduced.
+    toolsDiscoveredAt: timestamp("tools_discovered_at", { mode: "date" }),
+    // Recheck a new shared tool with this account's credentials. Keep the
+    // last complete membership authoritative until the recheck succeeds.
+    toolsRefreshRequestId: uuid("tools_refresh_request_id"),
+    // Failed attempts before the first complete snapshot. The backfill
+    // keeps retrying even after unknown tools stop blocking retirement.
+    toolDiscoveryFailures: integer("tool_discovery_failures")
+      .notNull()
+      .default(0),
     reinstallRequired: boolean("reinstall_required").notNull().default(false),
     // Null iff `reinstallRequired` is false — enforced by McpServerModel.update.
     reinstallReason: text("reinstall_reason").$type<McpServerReinstallReason>(),

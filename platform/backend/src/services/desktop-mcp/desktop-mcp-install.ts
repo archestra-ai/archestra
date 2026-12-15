@@ -9,6 +9,7 @@ import DesktopDeviceServerModel from "@/models/desktop-device-server";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import McpServerModel from "@/models/mcp-server";
 import { port } from "@/models/ports";
+import { syncInstallTools } from "@/services/mcp-install-tool-sync";
 import {
   ApiError,
   type DesktopDevice,
@@ -18,7 +19,6 @@ import {
 } from "@/types";
 import { isUuid } from "@/utils/uuid";
 import { desktopBridgeControlService } from "./desktop-bridge-control";
-import { syncDesktopMcpTools } from "./desktop-mcp-tools";
 
 /**
  * The installations of desktop MCP catalog items. An installation is always
@@ -289,11 +289,11 @@ class DesktopMcpInstallService {
     await this.setStatus(mcpServer.id, "discovering-tools");
     try {
       const tools = await McpServerModel.getToolsFromServer(mcpServer);
-      const { created, unchanged } = await syncDesktopMcpTools({
-        mcpServerId: mcpServer.id,
-        catalogItem,
+      const { created, unchanged } = await syncInstallTools(
+        mcpServer,
         tools,
-      });
+        "desktop",
+      );
       const syncedTools = [...created, ...unchanged];
       // As each other personal install does: the tools go to the owner's
       // personal MCP gateway, bound to this install.

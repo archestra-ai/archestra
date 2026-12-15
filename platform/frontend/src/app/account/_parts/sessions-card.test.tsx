@@ -14,6 +14,12 @@ vi.mock("@/lib/clients/auth/auth-client");
 const CHROME_MAC_UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
+const SESSION_DATES = {
+  createdAt: new Date("2026-01-01T10:00:00Z"),
+  updatedAt: new Date("2026-01-02T10:00:00Z"),
+  expiresAt: new Date("2026-01-08T10:00:00Z"),
+};
+
 const mockRouterPush = vi.fn();
 
 function renderCard() {
@@ -54,12 +60,14 @@ describe("SessionsCard", () => {
           token: "token-current",
           userAgent: CHROME_MAC_UA,
           ipAddress: "10.0.0.1",
+          ...SESSION_DATES,
         },
         {
           id: "session-other",
           token: "token-other",
           userAgent: CHROME_MAC_UA,
           ipAddress: "10.0.0.2",
+          ...SESSION_DATES,
         },
       ],
       error: null,
@@ -127,6 +135,7 @@ describe("SessionsCard", () => {
           token: "token-other",
           userAgent: CHROME_MAC_UA,
           ipAddress: "10.0.0.2",
+          ...SESSION_DATES,
         },
       ],
       error: null,
@@ -141,7 +150,7 @@ describe("SessionsCard", () => {
 
   it("keeps showing the list when a background refetch fails", async () => {
     const { queryClient } = renderCard();
-    await screen.findByText("Current session");
+    await screen.findByText("This device");
 
     vi.mocked(authClient.listSessions).mockResolvedValue({
       data: null,
@@ -153,7 +162,7 @@ describe("SessionsCard", () => {
       expect(authClient.listSessions).toHaveBeenCalledTimes(2);
     });
     // A refetch failure must not swap a working card for an error panel.
-    expect(screen.getByText("Current session")).toBeInTheDocument();
+    expect(screen.getByText("This device")).toBeInTheDocument();
     expect(
       screen.queryByText(/sign in again to manage your sessions/i),
     ).toBeNull();
@@ -173,17 +182,18 @@ describe("SessionsCard", () => {
 
     // The revoked row must not survive as "signed in" after we said it was gone.
     await waitFor(() => {
-      expect(screen.queryByText("10.0.0.2")).toBeNull();
+      expect(screen.queryByText(/10\.0\.0\.2/)).toBeNull();
     });
-    expect(screen.getByText("Current session")).toBeInTheDocument();
+    expect(screen.getByText("This device")).toBeInTheDocument();
   });
 
   it("labels the current session and describes devices from the user agent", async () => {
     renderCard();
 
-    expect(await screen.findByText("Current session")).toBeInTheDocument();
-    expect(screen.getByText("10.0.0.2")).toBeInTheDocument();
-    expect(screen.getAllByText(/Mac OS, Chrome/)).toHaveLength(2);
+    expect(await screen.findByText("This device")).toBeInTheDocument();
+    // The IP shares the device's second line instead of its own column.
+    expect(screen.getByText("macOS · Mac · 10.0.0.2")).toBeInTheDocument();
+    expect(screen.getAllByText("Chrome 120")).toHaveLength(2);
   });
 
   it("revokes another session by token", async () => {

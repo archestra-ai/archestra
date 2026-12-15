@@ -22,7 +22,7 @@ describe("scoped grant delegation through assignments", () => {
     const caller = await makeUser();
     await makeMember(caller.id, org.id);
     const team = await makeTeam(org.id, caller.id);
-    await makeTeamMember(team.id, caller.id, { role: "admin" });
+    await makeTeamMember(team.id, caller.id, { manages: true });
     const agent = await makeAgent({
       organizationId: org.id,
       agentType: "agent",

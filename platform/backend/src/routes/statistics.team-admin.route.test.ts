@@ -36,7 +36,7 @@ describe("team admin cost access", () => {
       });
       const other = await makeTeam(organizationId, outsider.id);
       teams = { parent: parent.id, child: child.id, other: other.id };
-      await makeTeamMember(parent.id, lead.id, { role: "admin" });
+      await makeTeamMember(parent.id, lead.id, { manages: true });
       await makeTeamMember(child.id, childMember.id);
       await makeTeamMember(other.id, outsider.id);
 
@@ -151,7 +151,7 @@ describe("team admin cost access", () => {
     // Every team covers each descendant: 300 nested teams make about 45,000
     // (team, descendant) pairs, more than one statement can bind as values.
     const root = await makeTeam(organizationId, caller.id);
-    await makeTeamMember(root.id, caller.id, { role: "admin" });
+    await makeTeamMember(root.id, caller.id, { manages: true });
     let deepest = root;
     for (let depth = 1; depth < 300; depth++)
       deepest = await makeTeam(organizationId, caller.id, {

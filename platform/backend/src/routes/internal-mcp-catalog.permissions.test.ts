@@ -212,7 +212,7 @@ describe("internal MCP catalog built-in protection & ownership gates", () => {
     const teamAdmin = await makeUser();
     await makeMember(teamAdmin.id, organizationId, { role: "member" });
     const team = await makeTeam(organizationId, author.id);
-    await makeTeamMember(team.id, teamAdmin.id, { role: "admin" });
+    await makeTeamMember(team.id, teamAdmin.id, { manages: true });
 
     const teamItem = await makeInternalMcpCatalog({
       name: "team-write-server",

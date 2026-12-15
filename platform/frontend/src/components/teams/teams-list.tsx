@@ -1,6 +1,5 @@
 "use client";
 import {
-  ADMIN_ROLE_NAME,
   archestraApiSdk,
   type archestraApiTypes,
   E2eTestId,
@@ -26,6 +25,7 @@ import {
   serializeLabels,
 } from "@/components/label-select";
 import { LabelTags } from "@/components/label-tags";
+import { ResourceListActions } from "@/components/resource-list-actions";
 import { SearchInput } from "@/components/search-input";
 import {
   type TableRowAction,
@@ -46,6 +46,7 @@ import {
   useIacManagedLabel,
 } from "@/lib/hooks/use-iac-managed-lock";
 import { usePathname, useRouter } from "@/lib/navigation";
+import { useTeamAccess } from "@/lib/teams/team-access";
 import {
   useTeam,
   useTeamLabelKeys,
@@ -100,18 +101,12 @@ export function TeamsList() {
     enabled: Boolean(search || labelsParam),
   });
   const { data: labelKeys } = useTeamLabelKeys();
-  const { data: canUpdateTeams = false } = useHasPermissions({
-    team: ["update"],
-  });
+  const teamAccess = useTeamAccess();
   // Identity-provider readers may view a team's Team Sync group links
   // without being able to manage the team.
   const { data: canReadIdentityProviders = false } = useHasPermissions({
     identityProvider: ["read"],
   });
-  // List rows and the team opened from the URL both carry the caller's
-  // `myRole` (non-managers always get their own teams).
-  const isTeamAdminOf = (team: Pick<ManagedTeam, "myRole">) =>
-    team.myRole === ADMIN_ROLE_NAME;
 
   const handleRemoveLabel = useCallback(
     (key: string, value: string) => {
@@ -193,14 +188,17 @@ export function TeamsList() {
 
   useEffect(() => {
     setActionButton(
-      <PermissionButton
-        permissions={{ team: ["create"] }}
-        size="sm"
-        onClick={() => setCreateDialogOpen(true)}
-      >
-        <Plus className="h-4 w-4" />
-        Create Team
-      </PermissionButton>,
+      <div className="flex items-center gap-2">
+        <PermissionButton
+          permissions={{ team: ["create"] }}
+          size="sm"
+          onClick={() => setCreateDialogOpen(true)}
+        >
+          <Plus className="h-4 w-4" />
+          Create Team
+        </PermissionButton>
+        <ResourceListActions resource="team" />
+      </div>,
     );
 
     return () => setActionButton(null);
@@ -294,7 +292,7 @@ export function TeamsList() {
         const team = row.original;
         // A team managed as code opens read-only for everyone.
         const lockedReason = iacManagedLockReason(team.labels, iacManagedLabel);
-        const canManageTeam = canUpdateTeams || isTeamAdminOf(team);
+        const canManageTeam = teamAccess.canManage(team.id);
         // Identity-provider readers who can't manage the team still get a
         // view-only entry into the Team Sync section.
         const viewOnlyGroupSync = !canManageTeam && canReadIdentityProviders;
@@ -313,17 +311,17 @@ export function TeamsList() {
                 : "Edit",
             tooltip: lockedReason,
             disabled: !canManageTeam && !viewOnlyGroupSync,
-            disabledTooltip: "You must be a team admin to manage this team",
+            disabledTooltip: "You need edit access to this team to manage it",
             testId: `${E2eTestId.ManageMembersButton}-${team.name}`,
             onClick: () => openManagementDialog(team),
           },
           {
             icon: <Trash2 className="h-4 w-4" />,
             label: "Delete",
-            permissions: { team: ["delete"] } as const,
             variant: "destructive" as const,
-            disabled: !!lockedReason,
-            disabledTooltip: lockedReason,
+            disabled: !!lockedReason || !teamAccess.canDelete(team.id),
+            disabledTooltip:
+              lockedReason ?? "You need full access to this team to delete it",
             onClick: () => {
               setTeamToDelete(team);
               setDeleteDialogOpen(true);
@@ -456,7 +454,7 @@ export function TeamsList() {
           onOpenChange={(open) => !open && closeManagementDialog()}
           team={managedTeam}
           readOnly={
-            (!canUpdateTeams && !isTeamAdminOf(managedTeam)) ||
+            !teamAccess.canManage(managedTeam.id) ||
             !!iacManagedLockReason(managedTeam.labels, iacManagedLabel)
           }
         />

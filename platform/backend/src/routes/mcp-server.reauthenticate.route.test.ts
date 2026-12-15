@@ -181,7 +181,7 @@ describe("PATCH /api/mcp_server/:id/reauthenticate", () => {
     makeMcpServer,
   }) => {
     const team = await makeTeam(organizationId, user.id);
-    await makeTeamMember(team.id, user.id, { role: "admin" });
+    await makeTeamMember(team.id, user.id, { manages: true });
     const server = await makeMcpServer({ scope: "team", teamId: team.id });
     userHasPermissionMock.mockResolvedValue(false);
     hasPermissionMock.mockImplementation(async (permissions) => ({

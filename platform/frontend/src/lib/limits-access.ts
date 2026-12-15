@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import { useTeamAccess } from "@/lib/teams/team-access";
 import { useMyTeams } from "@/lib/teams/team.query";
 
 /**
@@ -12,6 +13,7 @@ export function useTeamLimitAccess() {
   const create = useHasPermissions({ llmLimit: ["create"] });
   const update = useHasPermissions({ llmLimit: ["update"] });
   const remove = useHasPermissions({ llmLimit: ["delete"] });
+  const { holds: holdsOnTeam } = useTeamAccess();
   const membership = useMyTeams({
     enabled: !!session?.data?.user,
     includeDescendants: true,
@@ -20,8 +22,8 @@ export function useTeamLimitAccess() {
   const globalUpdate = !!update?.data;
   const globalDelete = !!remove?.data;
   return useMemo(() => {
-    const roots = (membership?.data ?? []).filter(
-      (team) => team.myRole === "admin",
+    const roots = (membership?.data ?? []).filter((team) =>
+      holdsOnTeam(team.id, "update"),
     );
     const descendants = roots.flatMap((team) =>
       (team.descendantTeams ?? []).map((child) => ({
@@ -67,6 +69,7 @@ export function useTeamLimitAccess() {
       },
     };
   }, [
+    holdsOnTeam,
     membership?.data,
     membership?.isPending,
     read?.data,

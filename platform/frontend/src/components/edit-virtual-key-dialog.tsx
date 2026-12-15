@@ -40,6 +40,7 @@ import {
 import { useAvailableAutoRouters } from "@/lib/auto-routing.query";
 import { useLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useModelPools } from "@/lib/model-pools.query";
+import { useTeamAccess } from "@/lib/teams/team-access";
 import { useMyTeams } from "@/lib/teams/team.query";
 import { useUpdateVirtualApiKey } from "@/lib/virtual-api-keys.query";
 
@@ -122,11 +123,12 @@ export function EditVirtualKeyDialog({
       { ids: [...autoRouterIds].sort() },
     );
   const { data: myTeams = [] } = useMyTeams({ includeDescendants: true });
+  const { holds: holdsOnTeam } = useTeamAccess();
   const canManageTeamCap =
     !!virtualKey?.billingTeamId &&
     myTeams.some(
       (team) =>
-        team.myRole === "admin" &&
+        holdsOnTeam(team.id, "update") &&
         (team.id === virtualKey.billingTeamId ||
           team.descendantTeams?.some(
             (child) => child.id === virtualKey.billingTeamId,

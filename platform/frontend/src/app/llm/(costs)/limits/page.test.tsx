@@ -168,9 +168,11 @@ vi.mock("@/lib/auth/auth.query");
 import {
   useHasPermissions,
   useMissingPermissions,
+  useScopedCapabilities,
 } from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 
 vi.mock("@/components/loading", () => ({
@@ -377,6 +379,9 @@ vi.mock("@/lib/entity-labels.query");
 
 describe("LimitsPage", () => {
   beforeEach(() => {
+    vi.mocked(useScopedCapabilities).mockReturnValue(
+      teamEditGrants("team-parent", "team-a"),
+    );
     vi.clearAllMocks();
     vi.mocked(useMyTeams).mockReturnValue({
       data: [],
@@ -428,10 +433,9 @@ describe("LimitsPage", () => {
         {
           id: "team-parent",
           name: "Department",
-          myRole: "admin",
           descendantTeams: [{ id: "team-a", name: "Platform" }],
         },
-        { id: "team-b", name: "Product", myRole: "member" },
+        { id: "team-b", name: "Product" },
       ],
       isPending: false,
     } as unknown as ReturnType<typeof useMyTeams>);
@@ -483,7 +487,6 @@ describe("LimitsPage", () => {
         {
           id: "team-a",
           name: "Platform",
-          myRole: "admin",
           descendantTeams: [{ id: "team-child", name: "Child" }],
         },
       ],
@@ -546,7 +549,6 @@ describe("LimitsPage", () => {
       const parent = {
         id: "team-parent",
         name: "Department",
-        myRole: "admin",
         descendantTeams: [
           { id: "team-child", name: "Design" },
           { id: "team-grandchild", name: "Research" },

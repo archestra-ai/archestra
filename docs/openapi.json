@@ -172593,7 +172593,8 @@
                               "environment",
                               "agentRuntime",
                               "serviceAccount",
-                              "credential"
+                              "credential",
+                              "team"
                             ]
                           },
                           "scope": {
@@ -599409,13 +599410,7 @@
                                 "userId": {
                                   "type": "string"
                                 },
-                                "role": {
-                                  "type": "string"
-                                },
                                 "syncedFromSso": {
-                                  "type": "boolean"
-                                },
-                                "roleSyncedFromSso": {
                                   "type": "boolean"
                                 },
                                 "createdAt": {
@@ -599427,9 +599422,7 @@
                                 "id",
                                 "teamId",
                                 "userId",
-                                "role",
                                 "syncedFromSso",
-                                "roleSyncedFromSso",
                                 "createdAt"
                               ],
                               "additionalProperties": false
@@ -599465,13 +599458,6 @@
                               ],
                               "additionalProperties": false
                             }
-                          },
-                          "myRole": {
-                            "type": "string",
-                            "enum": [
-                              "admin",
-                              "member"
-                            ]
                           },
                           "descendantTeams": {
                             "type": "array",
@@ -599938,13 +599924,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -599956,9 +599936,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt"
                         ],
                         "additionalProperties": false
@@ -599994,13 +599972,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "myRole": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
                     },
                     "descendantTeams": {
                       "type": "array",
@@ -600286,7 +600257,7 @@
         "tags": [
           "Teams"
         ],
-        "description": "Get a team by ID, with the caller's role in it as myRole when they are a member\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:read`](/docs/reference/permissions#team:read): View teams and their members",
+        "description": "Get a team by ID\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:read`](/docs/reference/permissions#team:read): View teams and their members",
         "parameters": [
           {
             "schema": {
@@ -600369,13 +600340,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -600387,9 +600352,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt"
                         ],
                         "additionalProperties": false
@@ -600425,13 +600388,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "myRole": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
                     },
                     "descendantTeams": {
                       "type": "array",
@@ -600851,13 +600807,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -600869,9 +600819,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt"
                         ],
                         "additionalProperties": false
@@ -600907,13 +600855,6 @@
                         ],
                         "additionalProperties": false
                       }
-                    },
-                    "myRole": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
                     },
                     "descendantTeams": {
                       "type": "array",
@@ -601196,7 +601137,7 @@
         "tags": [
           "Teams"
         ],
-        "description": "Delete a team\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:delete`](/docs/reference/permissions#team:delete): Delete teams",
+        "description": "Delete a team\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [
           {
             "schema": {
@@ -601461,10 +601402,9 @@
           }
         },
         "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "team:delete"
-          ]
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
         }
       }
     },
@@ -601840,13 +601780,7 @@
                       "userId": {
                         "type": "string"
                       },
-                      "role": {
-                        "type": "string"
-                      },
                       "syncedFromSso": {
-                        "type": "boolean"
-                      },
-                      "roleSyncedFromSso": {
                         "type": "boolean"
                       },
                       "createdAt": {
@@ -601869,9 +601803,7 @@
                       "id",
                       "teamId",
                       "userId",
-                      "role",
                       "syncedFromSso",
-                      "roleSyncedFromSso",
                       "createdAt",
                       "name",
                       "email",
@@ -602138,14 +602070,6 @@
                 "properties": {
                   "userId": {
                     "type": "string"
-                  },
-                  "role": {
-                    "default": "member",
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "member"
-                    ]
                   }
                 },
                 "required": [
@@ -602182,13 +602106,7 @@
                     "userId": {
                       "type": "string"
                     },
-                    "role": {
-                      "type": "string"
-                    },
                     "syncedFromSso": {
-                      "type": "boolean"
-                    },
-                    "roleSyncedFromSso": {
                       "type": "boolean"
                     },
                     "createdAt": {
@@ -602200,9 +602118,7 @@
                     "id",
                     "teamId",
                     "userId",
-                    "role",
                     "syncedFromSso",
-                    "roleSyncedFromSso",
                     "createdAt"
                   ],
                   "additionalProperties": false
@@ -602508,19 +602424,6 @@
           },
           {
             "schema": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "member"
-              ]
-            },
-            "in": "query",
-            "name": "role",
-            "required": false,
-            "description": "Return only members with this team role."
-          },
-          {
-            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -602550,13 +602453,7 @@
                           "userId": {
                             "type": "string"
                           },
-                          "role": {
-                            "type": "string"
-                          },
                           "syncedFromSso": {
-                            "type": "boolean"
-                          },
-                          "roleSyncedFromSso": {
                             "type": "boolean"
                           },
                           "createdAt": {
@@ -602579,9 +602476,7 @@
                           "id",
                           "teamId",
                           "userId",
-                          "role",
                           "syncedFromSso",
-                          "roleSyncedFromSso",
                           "createdAt",
                           "name",
                           "email",
@@ -602882,337 +602777,6 @@
       }
     },
     "/api/teams/{id}/members/{userId}": {
-      "put": {
-        "operationId": "updateTeamMember",
-        "tags": [
-          "Teams"
-        ],
-        "description": "Update a team member role\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`team:read`](/docs/reference/permissions#team:read): View teams and their members",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "member"
-                    ]
-                  }
-                },
-                "required": [
-                  "role"
-                ]
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "id",
-            "required": true
-          },
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "userId",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "teamId": {
-                      "type": "string"
-                    },
-                    "userId": {
-                      "type": "string"
-                    },
-                    "role": {
-                      "type": "string"
-                    },
-                    "syncedFromSso": {
-                      "type": "boolean"
-                    },
-                    "roleSyncedFromSso": {
-                      "type": "boolean"
-                    },
-                    "createdAt": {
-                      "type": "string",
-                      "format": "date-time"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "teamId",
-                    "userId",
-                    "role",
-                    "syncedFromSso",
-                    "roleSyncedFromSso",
-                    "createdAt"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_validation_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authentication_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_authorization_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        },
-                        "details": {
-                          "type": "object",
-                          "additionalProperties": {}
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_not_found_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_conflict_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "object",
-                      "properties": {
-                        "message": {
-                          "type": "string"
-                        },
-                        "type": {
-                          "type": "string",
-                          "enum": [
-                            "api_internal_server_error"
-                          ]
-                        },
-                        "internal_code": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "message",
-                        "type"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "error"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        },
-        "x-required-permissions": {
-          "kind": "static",
-          "permissions": [
-            "team:read"
-          ]
-        }
-      },
       "delete": {
         "operationId": "removeTeamMember",
         "tags": [
@@ -604073,13 +603637,6 @@
                         "nullable": true,
                         "type": "string"
                       },
-                      "role": {
-                        "type": "string",
-                        "enum": [
-                          "admin",
-                          "member"
-                        ]
-                      },
                       "createdAt": {
                         "type": "string",
                         "format": "date-time"
@@ -604090,7 +603647,6 @@
                       "teamId",
                       "groupIdentifier",
                       "identityProviderId",
-                      "role",
                       "createdAt"
                     ],
                     "additionalProperties": false
@@ -604361,15 +603917,6 @@
                     "nullable": true,
                     "type": "string",
                     "minLength": 1
-                  },
-                  "role": {
-                    "default": "member",
-                    "description": "The team role members of this group receive.",
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "member"
-                    ]
                   }
                 },
                 "required": [
@@ -604410,13 +603957,6 @@
                       "nullable": true,
                       "type": "string"
                     },
-                    "role": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "member"
-                      ]
-                    },
                     "createdAt": {
                       "type": "string",
                       "format": "date-time"
@@ -604427,7 +603967,6 @@
                     "teamId",
                     "groupIdentifier",
                     "identityProviderId",
-                    "role",
                     "createdAt"
                   ],
                   "additionalProperties": false
@@ -626941,7 +626480,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -627388,7 +626928,8 @@
                           "environment",
                           "agentRuntime",
                           "serviceAccount",
-                          "credential"
+                          "credential",
+                          "team"
                         ]
                       },
                       "scope": {
@@ -627731,7 +627272,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -628187,7 +627729,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -628246,7 +627789,8 @@
                         "environment",
                         "agentRuntime",
                         "serviceAccount",
-                        "credential"
+                        "credential",
+                        "team"
                       ]
                     },
                     "scope": {
@@ -629249,7 +628793,8 @@
                 "environment",
                 "agentRuntime",
                 "serviceAccount",
-                "credential"
+                "credential",
+                "team"
               ]
             },
             "in": "path",
@@ -629308,7 +628853,8 @@
                         "environment",
                         "agentRuntime",
                         "serviceAccount",
-                        "credential"
+                        "credential",
+                        "team"
                       ]
                     },
                     "scope": {

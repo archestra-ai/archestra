@@ -37,9 +37,7 @@ describe("team admin Limits access", () => {
     makeTeamMember,
   }) => {
     const parent = await makeTeam(organizationId, user.id);
-    const membership = await makeTeamMember(parent.id, user.id, {
-      role: "admin",
-    });
+    await makeTeamMember(parent.id, user.id, { manages: true });
     const created = await app.inject({
       method: "POST",
       url: "/api/teams",
@@ -47,7 +45,9 @@ describe("team admin Limits access", () => {
     });
     expect(created.statusCode, created.body).toBe(200);
     const childId = created.json().id as string;
-    expect(await TeamModel.isUserTeamAdmin(childId, user.id)).toBe(true);
+    expect(
+      await TeamModel.getManagedTeamIds(user.id, organizationId),
+    ).toContain(childId);
     const parentLimit = await LimitModel.create({
       entityType: "team",
       entityId: parent.id,
@@ -89,11 +89,11 @@ describe("team admin Limits access", () => {
       limitValue: 75,
     });
 
-    // Direct child administration alone cannot change its ceiling after losing the parent role.
+    // Direct child administration alone cannot change its ceiling after losing edit access to the parent.
     await db
-      .update(schema.teamMembersTable)
-      .set({ role: "member" })
-      .where(eq(schema.teamMembersTable.id, membership.id));
+      .update(schema.resourcePermissionPoliciesTable)
+      .set({ grants: [] })
+      .where(eq(schema.resourcePermissionPoliciesTable.scope, parent.id));
     const denied = await app.inject({
       method: "PATCH",
       url: `/api/limits/${childLimitId}`,
@@ -108,7 +108,7 @@ describe("team admin Limits access", () => {
     makeOrganization,
   }) => {
     const parent = await makeTeam(organizationId, user.id);
-    await makeTeamMember(parent.id, user.id, { role: "admin" });
+    await makeTeamMember(parent.id, user.id, { manages: true });
     const child = await makeTeam(organizationId, user.id, {
       parentId: parent.id,
     });
@@ -213,17 +213,17 @@ describe("team admin Limits access", () => {
         payload: { limitValue: 200 },
       });
     expect((await patch()).statusCode).toBe(403);
-    await makeTeamMember(parent.id, user.id, { role: "admin" });
+    await makeTeamMember(parent.id, user.id, { manages: true });
     expect((await patch()).statusCode).toBe(200);
     authMethod = "api_key";
     expect((await patch()).statusCode).toBe(403);
     authMethod = "session";
     await db
-      .update(schema.teamMembersTable)
-      .set({ role: "member" })
-      .where(eq(schema.teamMembersTable.teamId, parent.id));
+      .update(schema.resourcePermissionPoliciesTable)
+      .set({ grants: [] })
+      .where(eq(schema.resourcePermissionPoliciesTable.scope, parent.id));
     const foreign = await makeTeam((await makeOrganization()).id, user.id);
-    await makeTeamMember(foreign.id, user.id, { role: "admin" });
+    await makeTeamMember(foreign.id, user.id, { manages: true });
     expect((await patch()).statusCode).toBe(403);
   });
 });

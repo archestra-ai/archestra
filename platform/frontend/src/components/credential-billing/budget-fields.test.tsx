@@ -2,8 +2,13 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useHasPermissions, useSession } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+  useSession,
+} from "@/lib/auth/auth.query";
 import { useLimits } from "@/lib/limits.query";
+import { teamEditGrants } from "@/lib/teams/team-access.test-data";
 import { useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { BudgetFields, type SpendCapValue } from "./budget-fields";
 
@@ -25,10 +30,12 @@ const TEAM = {
   id: "team-support",
   name: "Support",
   memberCount: 3,
-  myRole: "admin",
 };
 
 beforeEach(() => {
+  vi.mocked(useScopedCapabilities).mockReturnValue(
+    teamEditGrants("team-support", "t-admin"),
+  );
   vi.mocked(useHasPermissions).mockReturnValue({
     data: true,
   } as ReturnType<typeof useHasPermissions>);
@@ -94,8 +101,8 @@ describe("BudgetFields billing team choices", () => {
     // the caller's role and a count, never member arrays.
     vi.mocked(useMyTeams).mockReturnValue({
       data: [
-        { id: "t-admin", name: "Platform", memberCount: 4, myRole: "admin" },
-        { id: "t-member", name: "Research", memberCount: 9, myRole: "member" },
+        { id: "t-admin", name: "Platform", memberCount: 4 },
+        { id: "t-member", name: "Research", memberCount: 9 },
       ],
     } as unknown as ReturnType<typeof useMyTeams>);
     const user = userEvent.setup();

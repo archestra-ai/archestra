@@ -58,18 +58,12 @@ describe("team routes", () => {
     makeTeamMember,
   }) => {
     const target = await makeTeam(organizationId, adminUser.id);
-    await makeTeamMember(target.id, adminUser.id, { role: "member" });
+    await makeTeamMember(target.id, adminUser.id);
     const role = await makeCustomRole(organizationId, {
       role: "team_creator",
       permission: { team: ["create"] },
     });
     await MemberModel.updateRole(adminUser.id, organizationId, role.role);
-    const promotion = await app.inject({
-      method: "PUT",
-      url: `/api/teams/${target.id}/members/${adminUser.id}`,
-      payload: { role: "admin" },
-    });
-    expect(promotion.statusCode, promotion.body).toBe(403);
     const child = await app.inject({
       method: "POST",
       url: "/api/teams",
@@ -204,47 +198,7 @@ describe("team routes", () => {
     expect(linked.statusCode, linked.body).toBe(200);
   });
 
-  test("a team manager makes someone a team's admin only when they could add a member to it", async ({
-    makeTeam,
-    makeTeamMember,
-    makeUser,
-    makeMember,
-    makeCustomRole,
-    makeAgent,
-  }) => {
-    const shared = await makeTeam(organizationId, adminUser.id);
-    const plain = await makeTeam(organizationId, adminUser.id);
-    await makeAgent({
-      organizationId,
-      agentType: "agent",
-      access: { teams: [shared.id], level: "use" },
-    });
-    const teammate = await makeUser();
-    await makeTeamMember(shared.id, teammate.id);
-    await makeTeamMember(plain.id, teammate.id);
-    const role = await makeCustomRole(organizationId, {
-      permission: { team: ["read", "update"] },
-    });
-    const manager = await makeUser();
-    await makeMember(manager.id, organizationId, { role: role.role });
-    adminUser = manager;
-    const promote = (teamId: string) =>
-      app.inject({
-        method: "PUT",
-        url: `/api/teams/${teamId}/members/${teammate.id}`,
-        payload: { role: "admin" },
-      });
-
-    // A team's admin adds members without the delegation check.
-    const refused = await promote(shared.id);
-    expect(refused.statusCode, refused.body).toBe(403);
-    expect(await TeamModel.isUserTeamAdmin(shared.id, teammate.id)).toBe(false);
-
-    const promoted = await promote(plain.id);
-    expect(promoted.statusCode, promoted.body).toBe(200);
-  });
-
-  test("links a group for one identity provider with a team role, and audits it", async ({
+  test("links a group for one identity provider, and audits it", async ({
     makeTeam,
     makeIdentityProvider,
     makeOrganization,
@@ -259,14 +213,12 @@ describe("team routes", () => {
       payload: {
         groupIdentifier: "Platform-Leads",
         identityProviderId: okta.id,
-        role: "admin",
       },
     });
     expect(linked.statusCode, linked.body).toBe(200);
     expect(linked.json()).toMatchObject({
       groupIdentifier: "platform-leads",
       identityProviderId: okta.id,
-      role: "admin",
     });
 
     // The same group may be linked again for any provider, but not twice
@@ -279,7 +231,6 @@ describe("team routes", () => {
     expect(anyProvider.statusCode, anyProvider.body).toBe(200);
     expect(anyProvider.json()).toMatchObject({
       identityProviderId: null,
-      role: "member",
     });
     const duplicate = await app.inject({
       method: "POST",
@@ -330,7 +281,7 @@ describe("team routes", () => {
       });
       const other = await makeTeam(organizationId, adminUser.id);
       const agent = await makeAgent({ organizationId });
-      await makeTeamMember(child.id, adminUser.id, { role: "admin" });
+      await makeTeamMember(child.id, adminUser.id, { manages: true });
       await MemberModel.updateRole(adminUser.id, organizationId, "member");
       const limit = await LimitModel.create({
         entityType: "team",
@@ -381,8 +332,8 @@ describe("team routes", () => {
       await MemberModel.updateRole(adminUser.id, organizationId, "member");
       const own = await makeTeam(organizationId, adminUser.id);
       const other = await makeTeam(organizationId, adminUser.id);
-      await makeTeamMember(own.id, adminUser.id, { role: "admin" });
-      await makeTeamMember(other.id, adminUser.id, { role: "member" });
+      await makeTeamMember(own.id, adminUser.id, { manages: true });
+      await makeTeamMember(other.id, adminUser.id);
       const response = await app.inject({
         method: "PUT",
         url: `/api/teams/${own.id}`,

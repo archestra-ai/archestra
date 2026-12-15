@@ -279,7 +279,6 @@ export const RouteId = {
   GetTeamMembers: "getTeamMembers",
   GetTeamMembersPage: "getTeamMembersPage",
   AddTeamMember: "addTeamMember",
-  UpdateTeamMember: "updateTeamMember",
   RemoveTeamMember: "removeTeamMember",
   GetTeamLabelKeys: "getTeamLabelKeys",
   GetTeamLabelValues: "getTeamLabelValues",

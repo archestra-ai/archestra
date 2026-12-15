@@ -1,4 +1,4 @@
-import { ADMIN_ROLE_NAME, calculatePaginationMeta } from "@archestra/shared";
+import { calculatePaginationMeta } from "@archestra/shared";
 import type { z } from "zod";
 import {
   assertLabelsWritable,
@@ -8,24 +8,24 @@ import { userHasPermission } from "@/auth/utils";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import { MemberModel, TeamLabelModel, TeamModel } from "@/models";
+import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
 import {
   validateInheritedTeamRoles,
   validateNewTeamMembership,
   validateTeamRoles,
 } from "@/services/role-assignment";
 import {
-  canManageTeamMembers,
+  canManageTeam,
   canReadTeam,
-  checkLastAdminInvariant,
   cleanupCredentialSourcesAfterMemberRemoval,
   getTeamForOrg,
+  holdsTeamGrant,
   validateTeamParent,
 } from "@/services/team-authorization";
 import {
   type AddTeamExternalGroupBodySchema,
   ApiError,
   type CreateTeamBodySchema,
-  type TeamMemberRole,
   type UpdateTeamBodySchema,
 } from "@/types";
 import { isUniqueConstraintError } from "@/utils/db";
@@ -42,13 +42,16 @@ const TEAM_SYNC_ENTERPRISE_MESSAGE =
  * the teams the caller does not belong to, so reading it as blanket
  * administration let a role holding only team:read + team:create manage
  * membership on — and reach the tokens of — every other team. Callers who
- * legitimately administer their own team still pass via the team-admin
- * branch inside canManageTeamMembers.
+ * were given edit access to one team still pass via the grant branch inside
+ * canManageTeam.
  */
 const isOrgTeamManager = (caller: TeamCaller) =>
   userHasPermission(caller.userId, caller.organizationId, "team", "update");
 
-/** Teams the caller may see: all of them for a team manager, else their own. */
+/**
+ * Teams the caller may see: all of them for a team manager, else the ones
+ * they belong to and the ones they were given read access to.
+ */
 export async function listTeams(
   params: TeamCaller & {
     limit: number;
@@ -63,15 +66,25 @@ export async function listTeams(
 ) {
   const { userId, organizationId, mine, ...page } = params;
   const { limit, offset } = page;
-  // Members (and anyone passing ?mine) only see teams they belong to.
-  const result =
-    !(await isOrgTeamManager(params)) || mine
-      ? await TeamModel.getUserTeamsPaginated({ userId, ...page })
-      : // Organization-level team managers see all teams in the organization
-        await TeamModel.findByOrganizationPaginated({
-          organizationId,
-          ...page,
-        });
+  // Anyone passing ?mine only sees teams they belong to.
+  const result = mine
+    ? await TeamModel.getUserTeamsPaginated({ userId, ...page })
+    : await TeamModel.findByOrganizationPaginated({
+        organizationId,
+        ...page,
+        // Organization-level team managers see all teams in the organization.
+        readableBy: (await isOrgTeamManager(params))
+          ? undefined
+          : {
+              userId,
+              subjects: (
+                await ResourcePermissionSubjectModel.resolvePrincipal({
+                  userId,
+                  organizationId,
+                })
+              ).subjects,
+            },
+      });
   return {
     data: result.data,
     pagination: calculatePaginationMeta(result.total, { limit, offset }),
@@ -98,8 +111,12 @@ export async function createTeam(
   });
   if (
     parentId &&
-    !(await isOrgTeamManager(params)) &&
-    !(await TeamModel.isUserTeamAdmin(parentId, userId))
+    !(await canManageTeam({
+      isOrgTeamManager: await isOrgTeamManager(params),
+      userId,
+      organizationId,
+      teamId: parentId,
+    }))
   ) {
     throw new ApiError(
       403,
@@ -117,7 +134,7 @@ export async function createTeam(
   });
 }
 
-/** A team the caller may read, with its labels and the caller's role in it. */
+/** A team the caller may read, with its labels. */
 export async function getTeam(
   params: TeamCaller & { id: string; includeMembers?: boolean },
 ) {
@@ -126,14 +143,11 @@ export async function getTeam(
     teamId: params.id,
     includeMembers: params.includeMembers ?? true,
   });
-  const [labels, myRole] = await Promise.all([
-    TeamLabelModel.getLabelsForTeam(params.id),
-    TeamModel.getMemberRole(params.id, params.userId),
-  ]);
-  return { ...team, labels, ...(myRole && { myRole }) };
+  const labels = await TeamLabelModel.getLabelsForTeam(params.id);
+  return { ...team, labels };
 }
 
-/** Team managers and the team's own admins may edit it; moving it is the former's. */
+/** Team managers and holders of edit access may edit it; moving it is the former's. */
 export async function updateTeam(
   params: TeamCaller & {
     id: string;
@@ -152,9 +166,10 @@ export async function updateTeam(
 
   const canUpdateTeams = await isOrgTeamManager(params);
   if (
-    !(await canManageTeamMembers({
+    !(await canManageTeam({
       isOrgTeamManager: canUpdateTeams,
       userId,
+      organizationId,
       teamId: id,
     }))
   ) {
@@ -196,7 +211,10 @@ export async function updateTeam(
   return team;
 }
 
-/** Deletes a team of the organization; needs team:delete. Returns it as it was. */
+/**
+ * Deletes a team of the organization; needs team:delete, or delete access to
+ * this team. Returns it as it was.
+ */
 export async function deleteTeam(params: TeamCaller & { id: string }) {
   const { userId, organizationId, id } = params;
   // Verify the team exists and belongs to the user's organization
@@ -204,7 +222,15 @@ export async function deleteTeam(params: TeamCaller & { id: string }) {
   if (!existingTeam || existingTeam.organizationId !== organizationId) {
     throw new ApiError(404, "Team not found");
   }
-  if (!(await userHasPermission(userId, organizationId, "team", "delete"))) {
+  if (
+    !(await userHasPermission(userId, organizationId, "team", "delete")) &&
+    !(await holdsTeamGrant({
+      userId,
+      organizationId,
+      teamId: id,
+      action: "delete",
+    }))
+  ) {
     throw new ApiError(403, "You are not authorized to delete this team");
   }
   await assertNotManaged({ organizationId, kind: "team", ids: [id] });
@@ -251,10 +277,9 @@ export async function addTeamMember(
   params: TeamCaller & {
     id: string;
     member: { userId: string } | { userIdOrEmail: string };
-    role?: TeamMemberRole;
   },
 ) {
-  const { userId, organizationId, id, member, role } = params;
+  const { userId, organizationId, id, member } = params;
   const team = await findManageableTeam({
     ...params,
     action: "manage team members",
@@ -277,7 +302,7 @@ export async function addTeamMember(
   }
   await validateNewTeamMembership({ teamId: id, organizationId, userId });
   try {
-    return { team, member: await TeamModel.addMember(id, memberUserId, role) };
+    return { team, member: await TeamModel.addMember(id, memberUserId) };
   } catch (error) {
     // Another request added the same member after the check above.
     if (
@@ -289,39 +314,6 @@ export async function addTeamMember(
   }
 }
 
-export async function updateTeamMemberRole(
-  params: TeamCaller & {
-    id: string;
-    memberUserId: string;
-    role: TeamMemberRole;
-  },
-) {
-  const { userId, organizationId, id, memberUserId, role } = params;
-  const team = await findManageableTeam({
-    ...params,
-    action: "manage team member roles",
-  });
-  // A team's admin adds members without the delegation check, so making
-  // someone admin takes the authority adding a member takes.
-  if (role === ADMIN_ROLE_NAME) {
-    await validateNewTeamMembership({ teamId: id, organizationId, userId });
-  }
-  await assertNotRemovingLastTeamAdmin({
-    teamId: id,
-    userId: memberUserId,
-    nextRole: role,
-  });
-  const member = await TeamModel.updateMemberRole({
-    teamId: id,
-    userId: memberUserId,
-    role,
-  });
-  if (!member) {
-    throw new ApiError(404, "Team member not found");
-  }
-  return { team, member };
-}
-
 export async function removeTeamMember(
   params: TeamCaller & { id: string; memberUserId: string },
 ) {
@@ -329,11 +321,6 @@ export async function removeTeamMember(
   const team = await findManageableTeam({
     ...params,
     action: "manage team members",
-  });
-  await assertNotRemovingLastTeamAdmin({
-    teamId: id,
-    userId: memberUserId,
-    nextRole: null,
   });
   if (!(await TeamModel.removeMember(id, memberUserId))) {
     throw new ApiError(404, "Team member not found");
@@ -361,8 +348,8 @@ export async function removeTeamMember(
 
 /**
  * A team's Team Sync groups. Team managers, readers of identity providers
- * (the mappings are identity-provider configuration) and the team's members
- * may read them.
+ * (the mappings are identity-provider configuration) and whoever may read
+ * the team may read them.
  */
 export async function listTeamExternalGroups(
   params: TeamCaller & { id: string },
@@ -382,7 +369,12 @@ export async function listTeamExternalGroups(
       "identityProvider",
       "read",
     )) &&
-    !(await TeamModel.isUserInTeam(id, userId))
+    !(await canReadTeam({
+      isOrgTeamManager: false,
+      userId,
+      organizationId,
+      teamId: id,
+    }))
   ) {
     throw new ApiError(404, "Team not found");
   }
@@ -396,7 +388,7 @@ export async function addTeamExternalGroup(
   },
 ) {
   const { userId, organizationId, id } = params;
-  const { groupIdentifier, identityProviderId, role } = params.body;
+  const { groupIdentifier, identityProviderId } = params.body;
   assertTeamSyncLicensed();
   const team = await findManageableTeam({
     ...params,
@@ -438,7 +430,6 @@ export async function addTeamExternalGroup(
         teamId: id,
         groupIdentifier: normalizedGroupIdentifier,
         identityProviderId,
-        role,
       }),
     };
   } catch (error) {
@@ -492,7 +483,7 @@ function assertTeamSyncLicensed() {
 
 /**
  * The team, when it is in the caller's organization and the caller manages
- * it: a team manager, or an admin of this team.
+ * it: a team manager, or someone with edit access to this team.
  */
 async function findManageableTeam(
   params: TeamCaller & { id: string; action: string },
@@ -504,15 +495,19 @@ async function findManageableTeam(
   if (!team) {
     throw new ApiError(404, "Team not found");
   }
-  const allowed = await canManageTeamMembers({
+  const allowed = await canManageTeam({
     isOrgTeamManager: await isOrgTeamManager(params),
     userId: params.userId,
+    organizationId: params.organizationId,
     teamId: params.id,
   });
   if (!allowed) {
-    throw new ApiError(403, `You must be a team admin to ${params.action}`);
+    throw new ApiError(
+      403,
+      `You need edit access to this team to ${params.action}`,
+    );
   }
-  // Members, their roles and synced groups are part of a managed team.
+  // Members and synced groups are part of a managed team.
   await assertNotManaged({
     organizationId: params.organizationId,
     kind: "team",
@@ -540,6 +535,7 @@ async function findReadableTeam(
   const canRead = await canReadTeam({
     isOrgTeamManager: await isOrgTeamManager(params),
     userId: params.userId,
+    organizationId: params.organizationId,
     teamId: params.teamId,
   });
   if (!canRead) {
@@ -563,19 +559,4 @@ async function assertValidTeamParent(params: {
     cycle: "A team cannot be moved under one of its descendants",
   } as const;
   throw new ApiError(400, messages[result.reason]);
-}
-
-async function assertNotRemovingLastTeamAdmin(params: {
-  teamId: string;
-  userId: string;
-  nextRole: TeamMemberRole | null;
-}) {
-  const check = await checkLastAdminInvariant(params);
-  if (check.ok) {
-    return;
-  }
-  if (check.reason === "member_not_found") {
-    throw new ApiError(404, "Team member not found");
-  }
-  throw new ApiError(400, "Cannot remove the last admin from a team");
 }

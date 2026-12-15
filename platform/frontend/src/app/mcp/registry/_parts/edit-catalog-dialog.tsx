@@ -153,7 +153,7 @@ export function EditCatalogContent({
      * A rename whose rules follow the new name, and a move, asked for in one
      * save: renamed first, then moved here, each step in its own turn.
      */
-    then?: { environmentId: string | null };
+    moveAfter?: { environmentId: string | null };
   } | null>(null);
   const checkChange = useCheckServerRulesChange();
   const [checking, setChecking] = useState(false);
@@ -237,7 +237,7 @@ export function EditCatalogContent({
               data: moves
                 ? { ...data, environmentId: item.environmentId ?? null }
                 : data,
-              ...(moves ? { then: { environmentId: goesTo ?? null } } : {}),
+              ...(moves ? { moveAfter: { environmentId: goesTo ?? null } } : {}),
             });
         },
         // The dialog reads it again, and says what went wrong.
@@ -375,7 +375,7 @@ export function EditCatalogContent({
       )}
       <GuardrailsMoveDialog
         // Each step of a rename and a move asks anew.
-        key={shownMove?.then ? "rename" : "change"}
+        key={shownMove?.moveAfter ? "rename" : "change"}
         open={move !== null}
         catalogId={item.id}
         server={shownMove?.server ?? item.name}
@@ -399,16 +399,16 @@ export function EditCatalogContent({
               (item.environmentId ?? null))
         }
         {...(shownMove?.checked ? { checked: shownMove.checked } : {})}
-        {...(shownMove?.then
+        {...(shownMove?.moveAfter
           ? {
               next: {
-                to: environmentName(shownMove.then.environmentId),
+                to: environmentName(shownMove.moveAfter.environmentId),
                 onNext: () => {
-                  const { then, form, renamed } = shownMove;
-                  if (!then) return;
+                  const { moveAfter, form, renamed } = shownMove;
+                  if (!moveAfter) return;
                   // The server has its new name: the move is read anew.
                   setMove({
-                    data: { environmentId: then.environmentId },
+                    data: { environmentId: moveAfter.environmentId },
                     form,
                     run: { state: "idle" },
                     server: renamed ?? shownMove.server,
@@ -425,7 +425,7 @@ export function EditCatalogContent({
               choice ? { ...move.data, guardrailsOnMove: choice } : move.data,
               move.form,
               true,
-              move.then !== undefined,
+              move.moveAfter !== undefined,
             );
         }}
         onDone={() => {

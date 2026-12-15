@@ -29,8 +29,15 @@
  * The ceilings (`heavyLaneCeilings` in vitest.resources.ts) are the 4 GiB
  * budget measured in staging pods.
  *
+ * The dev VM is one machine for every worktree's dev stack, so there the
+ * envelope is what is free on it (`sharedMachineMeminfo`), and a command
+ * whose declared peak is more than that is refused with exit status 75 once
+ * it holds the lane: it says what it needs, what is free and how to free a
+ * stack. Started anyway it would take the VM, which has no swap, out of
+ * memory for every stack on it.
+ *
  *   tsx scripts/heavy-lane.ts [--label <text>] [--peak-gib <n>] [--dev-lite <script>]
- *     -- <command> [args...]
+ *     [--shared-meminfo <file>] -- <command> [args...]
  */
 import { type SpawnSyncReturns, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -42,6 +49,7 @@ import {
   heavyLaneActive,
   heavyLaneCeilings,
   pausesServers,
+  sharedMachineMeminfo,
 } from "../vitest.resources.ts";
 
 /** Set for every command the lane runs; nested heavy commands run directly. */
@@ -60,6 +68,11 @@ export interface HeavyCommand {
   lane?: boolean;
   /** The dev stack script whose `pause` and `resume` make room (default `scripts/dev-lite.sh`). */
   devLiteScript?: string;
+  /**
+   * The meminfo file of a machine that several dev stacks share. Default: the
+   * dev VM's (`sharedMachineMeminfo`), and none anywhere else.
+   */
+  sharedMeminfo?: string;
 }
 
 /**
@@ -96,6 +109,14 @@ export function runHeavy(heavy: HeavyCommand): SpawnSyncReturns<Buffer> {
     heavy.peakBytes === undefined
       ? ""
       : `it needs about ${gib(heavy.peakBytes)}, and beside them this pod has ${gib(ceilings.besideServersBytes)} for it`;
+  // On a machine the worktrees share, a command that no longer fits is
+  // refused once it holds the lane: started anyway it takes the machine out
+  // of memory for every stack on it.
+  const meminfo = heavy.sharedMeminfo ?? sharedMachineMeminfo(env) ?? "";
+  const needKib =
+    meminfo && heavy.peakBytes !== undefined
+      ? Math.ceil(heavy.peakBytes / 1024)
+      : 0;
   return spawnSync(
     "bash",
     [
@@ -110,6 +131,8 @@ export function runHeavy(heavy: HeavyCommand): SpawnSyncReturns<Buffer> {
       pausedFile(env),
       why,
       String(process.pid),
+      meminfo,
+      String(needKib),
       heavy.command,
       ...heavy.args,
     ],
@@ -141,11 +164,22 @@ const OWN_DEV_LITE_SCRIPT = path.join(
  */
 const HELD_SCRIPT = `
 lock="$1" holder="$2" label="$3" pause="$4" dev_lite="$5" paused_file="$6" why="$7" caller="$8"
-shift 8
+meminfo="$9" need_kib="\${10}"
+shift 10
 exec 9>>"$lock"
 flock 9 || exit $?
 # A caller that went away while this waited no longer wants the command.
 kill -0 "$caller" 2>/dev/null || exit 143
+if [ "$need_kib" -gt 0 ] && [ -r "$meminfo" ]; then
+  free_kib="$(awk '$1 == "MemAvailable:" { print $2; exit }' "$meminfo")"
+  if [ -n "$free_kib" ] && [ "$free_kib" -lt "$need_kib" ]; then
+    printf 'heavy-lane: not running %s: it needs about %s GiB, and this machine, which every worktree'"'"'s dev stack shares, has %s GiB available. Stop a stack that is no longer used (in its worktree: dev-vm run tilt down, then dev-vm run ../dev-vm/cleanup.sh), then run this again.\\n' \
+      "$label" \
+      "$(awk -v kib="$need_kib" 'BEGIN { printf "%.1f", kib / 1048576 }')" \
+      "$(awk -v kib="$free_kib" 'BEGIN { printf "%.1f", kib / 1048576 }')" >&2
+    exit 75
+  fi
+fi
 trap ':' INT TERM HUP
 printf '%s\\t%s\\t%s\\n' "$$" "$(date +%s)" "$label" > "$holder" 2>/dev/null || :
 stack() { env -u ARCHESTRA_HEAVY_LANE bash "$dev_lite" "$1" > /dev/null 2>&1 9>&-; }
@@ -252,7 +286,7 @@ if (
 ) {
   const usage = () => {
     process.stderr.write(
-      "usage: tsx scripts/heavy-lane.ts [--label <text>] [--peak-gib <n>] [--dev-lite <script>] -- <command> [args...]\n",
+      "usage: tsx scripts/heavy-lane.ts [--label <text>] [--peak-gib <n>] [--dev-lite <script>] [--shared-meminfo <file>] -- <command> [args...]\n",
     );
     process.exit(64);
   };
@@ -263,7 +297,9 @@ if (
   for (; index < argv.length && argv[index] !== "--"; index += 2) {
     const [name, value] = [argv[index], argv[index + 1]];
     if (
-      !["--label", "--peak-gib", "--dev-lite"].includes(name) ||
+      !["--label", "--peak-gib", "--dev-lite", "--shared-meminfo"].includes(
+        name,
+      ) ||
       value === undefined
     ) {
       usage();
@@ -282,6 +318,7 @@ if (
     label: flag("--label") ?? path.basename(command),
     peakBytes: peakFlag === undefined ? undefined : peak * GIB,
     devLiteScript: flag("--dev-lite"),
+    sharedMeminfo: flag("--shared-meminfo"),
   });
   if (result.error) throw result.error;
   process.exit(

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -40,12 +40,23 @@ export interface ResourceSignals {
   podCpuRequest?: string;
   /** The pod's memory limit as a Kubernetes quantity ("8Gi"), when set. */
   podMemoryLimit?: string;
+  /**
+   * What is free on a machine that several dev stacks share (the dev VM,
+   * `sharedMachineMeminfo`). A run there sizes itself to this and not to the
+   * machine: the other worktrees' stacks already hold the rest.
+   */
+  sharedFreeMemoryBytes?: number;
 }
 
 export function resourceEnvelope(signals: ResourceSignals): ResourceEnvelope {
   const memoryLimits = [
     signals.constrainedMemoryBytes ?? 0,
     parseMemoryQuantity(signals.podMemoryLimit),
+    // Never below the smallest pod the sizing was measured in: under that the
+    // heavy lane refuses the command instead (scripts/heavy-lane.ts).
+    signals.sharedFreeMemoryBytes === undefined
+      ? 0
+      : Math.max(signals.sharedFreeMemoryBytes, SMALLEST_SIZED_BYTES),
   ].filter((bytes) => bytes > 0);
   const totalMemoryBytes = Math.min(signals.hostMemoryBytes, ...memoryLimits);
   const cpus = [
@@ -68,7 +79,41 @@ export function detectResourceEnvelope(
     constrainedMemoryBytes: process.constrainedMemory(),
     podCpuRequest: env.ARCHESTRA_AGENT_RUNTIME_POD_CPU_REQUEST,
     podMemoryLimit: env.ARCHESTRA_AGENT_RUNTIME_POD_MEMORY_LIMIT,
+    sharedFreeMemoryBytes: sharedFreeMemoryBytes(env),
   });
+}
+
+/**
+ * `/proc/meminfo` where every worktree's dev stack runs on one machine: the
+ * dev VM, which `dev-vm/start.sh` marks with `~/.archestra-dev-vm/stacks`.
+ * Null anywhere else. Three stacks and one unsized check run took a 16 GiB VM
+ * out of memory, and with no swap it stalled for every worktree.
+ */
+export function sharedMachineMeminfo(
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (process.platform !== "linux") return null;
+  const stacks = path.join(
+    env.HOME || os.homedir(),
+    ".archestra-dev-vm",
+    "stacks",
+  );
+  return existsSync(stacks) ? "/proc/meminfo" : null;
+}
+
+/** `MemAvailable` of a meminfo file in bytes, or undefined when it has none. */
+export function meminfoAvailableBytes(file: string): number | undefined {
+  try {
+    const kib = /^MemAvailable:\s+(\d+) kB$/m.exec(readFileSync(file, "utf8"));
+    return kib ? Number(kib[1]) * 1024 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sharedFreeMemoryBytes(env: NodeJS.ProcessEnv): number | undefined {
+  const meminfo = sharedMachineMeminfo(env);
+  return meminfo ? meminfoAvailableBytes(meminfo) : undefined;
 }
 
 /** Bound the shared suite to its container, rather than Vitest's host defaults. */
@@ -526,6 +571,8 @@ const TYPESCRIPT_FULL_MEMORY_BYTES = 16 * BYTES_PER_GIB;
 /** Below this the compiler runs one checker without incremental build state. */
 const TYPESCRIPT_ONE_CHECKER_BELOW_BYTES = 12 * BYTES_PER_GIB;
 const HEAVY_LANE_BELOW_BYTES = 16 * BYTES_PER_GIB;
+/** Tier XS of the Agent Runtime, the smallest envelope with measured sizing. */
+const SMALLEST_SIZED_BYTES = 4 * BYTES_PER_GIB;
 const POD_FIXED_BYTES = 1.12 * BYTES_PER_GIB;
 const DEV_STACK_DATABASE_BYTES = 0.2 * BYTES_PER_GIB;
 const DEV_STACK_SERVERS_BYTES = 0.85 * BYTES_PER_GIB;

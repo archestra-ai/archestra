@@ -43,7 +43,7 @@ class HermesStartupTest(unittest.TestCase):
         script = (
             "import logging, threading\n"
             "from hermes_cli import mcp_startup\n"
-            "from tools import mcp_tool, mcp_tool_discovery\n"
+            "from tools.mcp import client as mcp_tool, discovery as mcp_tool_discovery\n"
             "callers, ensure = [], mcp_tool._ensure_mcp_sdk\n"
             "def recording_ensure():\n"
             "    callers.append(threading.current_thread().name)\n"

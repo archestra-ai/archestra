@@ -223,9 +223,11 @@ Grok Build differs from the other clients in three ways:
 
 Kimi Code differs from the other clients in these ways:
 
-- Kimi waits for its MCP catalog before its first model request, but a gateway
-  whose initialize or tools/list fails is only logged, and the turn runs
-  without the gateway's tools. `archestra-kimi-mcp` connects Kimi to the
+- Kimi waits for its MCP catalog before its first model request only up to
+  `[mcp] startup_wait_ms` (2 s by default); the launcher raises it to the
+  gateway server's 30 s startup timeout. A gateway whose initialize or
+  tools/list fails is only logged, and the turn runs without the gateway's
+  tools. `archestra-kimi-mcp` connects Kimi to the
   gateway over stdio, relays every message unchanged, and records the answer
   Kimi's own catalog request received. Kimi opens a new session's MCP servers
   only when the first prompt is sent, so the task is sent once the input box

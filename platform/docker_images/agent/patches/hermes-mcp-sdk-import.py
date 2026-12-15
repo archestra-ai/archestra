@@ -29,7 +29,7 @@ ANCHOR = (
 PATCH = f'''    {MARKER}
     if _has_configured_mcp_servers():
         try:
-            from tools import mcp_tool as _archestra_mcp_tool
+            from tools.mcp import client as _archestra_mcp_tool
 
             if not (_archestra_mcp_tool._ensure_mcp_sdk() and _archestra_mcp_tool._MCP_HTTP_AVAILABLE):
                 logger.warning("MCP SDK or its HTTP transport is unavailable; MCP servers cannot connect")
@@ -39,7 +39,8 @@ PATCH = f'''    {MARKER}
 
 # Locate without importing: importing these modules runs startup code.
 mcp_startup = Path(importlib.util.find_spec("hermes_cli").origin).with_name("mcp_startup.py")
-mcp_tool = Path(importlib.util.find_spec("tools").origin).with_name("mcp_tool.py")
+# Hermes 0.23.6 moved tools/mcp_tool.py to tools/mcp/client.py.
+mcp_tool = Path(importlib.util.find_spec("tools").origin).parent / "mcp" / "client.py"
 source = mcp_startup.read_text()
 mcp_tool_source = mcp_tool.read_text()
 if (

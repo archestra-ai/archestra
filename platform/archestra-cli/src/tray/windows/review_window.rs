@@ -26,68 +26,82 @@
 //! window at most: opened again, it comes to the front. It looks as a
 //! dialog does, through the dialog state of its thread ([`DIALOG`]), and
 //! the person can make it larger.
+//!
+//! The person drags the grip between the list and the preview to give the
+//! preview more or less room; a double-click gives it its height back.
+//! Over the preview, Full view, or a double-click on a row, opens the whole
+//! session, rule file or skill in a large window ([`full_view`]).
 
 use std::cell::RefCell;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tracing::warn;
+use windows_sys::Win32::Foundation::POINT;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    DT_SINGLELINE, DeleteObject, FW_SEMIBOLD, HFONT, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE,
-    RedrawWindow, SetTextColor,
+    CreateSolidBrush, DT_SINGLELINE, DeleteObject, FW_SEMIBOLD, GetStockObject, HBRUSH, HDC, HFONT,
+    NULL_PEN, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, RedrawWindow, RestoreDC, RoundRect,
+    SaveDC, ScreenToClient, SelectObject, SetBkColor, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows_sys::Win32::UI::Controls::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NOTIFYITEMDRAW, EM_SETCUEBANNER,
-    EM_SETMARGINS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX, LVCF_FMT,
-    LVCF_TEXT, LVCF_WIDTH, LVCFMT_RIGHT, LVCOLUMNW, LVIF_STATE, LVIF_TEXT, LVIS_FOCUSED,
-    LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVITEMW, LVM_DELETEALLITEMS, LVM_GETHEADER,
-    LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETBKCOLOR, LVM_SETCOLUMNWIDTH,
-    LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVM_SETTEXTBKCOLOR,
-    LVM_SETTEXTCOLOR, LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER,
-    LVS_EX_FULLROWSELECT, LVS_EX_LABELTIP, LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS,
-    LVS_SINGLESEL, LVSCW_AUTOSIZE_USEHEADER, NM_CUSTOMDRAW, NMCUSTOMDRAW, NMHDR, NMLISTVIEW,
-    PBM_SETBARCOLOR, PBM_SETBKCOLOR, PBM_SETPOS, PBM_SETRANGE32, PROGRESS_CLASSW, WC_LISTVIEWW,
+    EM_SETMARGINS, ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX,
+    LVCF_FMT, LVCF_TEXT, LVCF_WIDTH, LVCFMT_RIGHT, LVCOLUMNW, LVHITTESTINFO, LVHT_ONITEMSTATEICON,
+    LVIF_STATE, LVIF_TEXT, LVIS_FOCUSED, LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVITEMW,
+    LVM_DELETEALLITEMS, LVM_GETHEADER, LVM_GETNEXTITEM, LVM_HITTEST, LVM_INSERTCOLUMNW,
+    LVM_INSERTITEMW, LVM_SETBKCOLOR, LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE,
+    LVM_SETITEMSTATE, LVM_SETITEMTEXTW, LVM_SETTEXTBKCOLOR, LVM_SETTEXTCOLOR, LVN_ITEMCHANGED,
+    LVNI_SELECTED, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_LABELTIP,
+    LVS_NOSORTHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, LVSCW_AUTOSIZE_USEHEADER,
+    NM_CUSTOMDRAW, NM_DBLCLK, NMCUSTOMDRAW, NMHDR, NMITEMACTIVATE, NMLISTVIEW, PBM_SETBARCOLOR,
+    PBM_SETBKCOLOR, PBM_SETPOS, PBM_SETRANGE32, PROGRESS_CLASSW, TOOLTIPS_CLASSW, TTF_IDISHWND,
+    TTF_SUBCLASS, TTM_ADDTOOLW, TTS_ALWAYSTIP, TTS_NOPREFIX, TTTOOLINFOW, WC_LISTVIEWW,
 };
 use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetFocus, ReleaseCapture, SetCapture, SetFocus,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE,
-    CBS_DROPDOWNLIST, CallWindowProcW, CreateWindowExW, DestroyWindow, DispatchMessageW,
-    EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_READONLY, GWLP_WNDPROC, GetClientRect, GetDlgItem, GetMessageW, GetWindowTextLengthW,
-    GetWindowTextW, HMENU, IDC_ARROW, IDCANCEL, IDOK, IsDialogMessageW, KillTimer, LoadCursorW,
-    MINMAXINFO, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer,
+    BN_CLICKED, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL,
+    CBN_SELCHANGE, CBS_DROPDOWNLIST, CS_DBLCLKS, CW_USEDEFAULT, CallWindowProcW, CreateWindowExW,
+    DestroyWindow, DispatchMessageW, EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOHSCROLL,
+    ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_WNDPROC, GetClientRect, GetCursorPos,
+    GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, HTCLIENT, IDC_ARROW,
+    IDC_SIZENS, IDCANCEL, IDOK, IsDialogMessageW, KillTimer, LoadCursorW, MINMAXINFO, MSG,
+    MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_APP,
-    WM_CLOSE, WM_COMMAND, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DESTROY, WM_DPICHANGED,
-    WM_GETMINMAXINFO, WM_NOTIFY, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE,
-    WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_BORDER, WS_CHILD, WS_MAXIMIZEBOX,
-    WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NOTIFY, WM_SETCURSOR, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE,
+    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_BORDER, WS_CHILD,
+    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_POPUP, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::{
     DETAILS_ID, DIALOG, DIALOG_EX_STYLE, DIALOG_STYLE, DialogState, FIELD_ID, FIRST_BUTTON,
-    SS_NOPREFIX, apply_look, class_icons, dialog_procedure, font_at, measure, measure_with,
-    rich_text, set_window_icons, text_width, theme, window_dpi, work_area_at_pointer,
+    NOTE_ID, SS_NOPREFIX, apply_look, class_icons, dialog_procedure, font_at, measure,
+    measure_with, rich_text, set_window_icons, text_width, theme, window_dpi, work_area_at_pointer,
 };
 use crate::bridge::win32::wide;
-use crate::sessions::{
-    LIMITS, Limit, Look as PreviewLook, Preview, Progress, Review, ReviewRow, SearchResult, Totals,
-    shown_size,
-};
-use crate::tray::actions::Cancel;
-use crate::tray::actions::sessions::{
-    Confirmed, ReviewWindow, UploadView, state_line, watched_end,
-};
+use crate::sessions::{LIMITS, Look as PreviewLook, Preview, Progress, Review, SearchResult};
+use crate::tray::actions::sessions::{Confirmed, ReviewWindow, watched_end};
 use crate::tray::look::{self, Area, ReviewPiece, ReviewRows, scaled};
-use crate::tray::model::DREAMER_UPLOAD;
-use crate::tray::status::End;
+use crate::tray::review_wizard::{
+    self, BACK, BUTTONS, CANCEL, FULL_VIEW, FULL_VIEW_TIP, LEAVE_OUT, LEFT, LIMIT_LABEL, NEXT,
+    NO_SESSIONS, PREVIEW_LABEL, PROJECT_COLUMNS, READING, READING_SESSION, RIGHT, SEARCH_CUE,
+    SELECT_ALL, SELECT_FILE, SELECT_NONE, SELECT_SESSION, SESSION_COLUMNS, SESSION_STATE_COLUMN,
+    SETUP_COLUMNS, SETUP_SEARCH_CUE, Step, StepInputs, StepView, UploadShared, WindowView,
+    keep_last_upload, limit_text, project_cells, running_upload, session_cells, setup_cells,
+};
+
+mod full_view;
 
 const CLASS_NAME: &str = "ArchestraTraySessions";
 /// The read of the sessions ended: the lists show them.
@@ -128,56 +142,24 @@ const STATUS_ID: usize = 40;
 const PREVIEW_ID: usize = 42;
 const TOTALS_ID: usize = 43;
 const SETUP_ID: usize = 44;
+const FULL_VIEW_ID: usize = 45;
 const SEARCH_ID: usize = FIELD_ID;
 const LOG_ID: usize = DETAILS_ID;
-/// The buttons: three on the left, three on the right. Next is the default.
-const SELECT_ALL: usize = 0;
-const SELECT_NONE: usize = 1;
-const LEAVE_OUT: usize = 2;
-const BACK: usize = 3;
-const NEXT: usize = 4;
-const CANCEL: usize = 5;
-const BUTTONS: usize = 6;
-const LEFT: [usize; 3] = [SELECT_ALL, SELECT_NONE, LEAVE_OUT];
-const RIGHT: [usize; 3] = [BACK, NEXT, CANCEL];
-/// The columns of each list: the share of its width that each takes, in
-/// hundredths, and whether its text is on the right.
-const PROJECT_COLUMNS: [(&str, i32, bool); 5] = [
-    ("Project or folder", 44, false),
-    ("Sessions", 12, true),
-    ("Size", 12, true),
-    ("Last activity", 18, false),
-    ("Found", 14, true),
-];
-const SESSION_COLUMNS: [(&str, i32, bool); 6] = [
-    ("Session", 38, false),
-    ("Project", 18, false),
-    ("Last activity", 16, false),
-    ("Size", 9, true),
-    ("State", 10, false),
-    ("Found", 9, true),
-];
-const SETUP_COLUMNS: [(&str, i32, bool); 5] = [
-    ("Rule file or skill", 34, false),
-    ("Kind", 10, false),
-    ("Path", 38, false),
-    ("Size", 9, true),
-    ("Found", 9, true),
-];
-const SESSION_STATE_COLUMN: usize = 4;
-const LIMIT_LABEL: &str = "Propose";
-const SEARCH_CUE: &str = "Search your messages and Claude's replies";
-const SETUP_SEARCH_CUE: &str = "Search the rule files and skills";
-const READING: &str = "Reading your Claude Code sessions. The first time takes a while.";
-const NO_SESSIONS: &str = "This computer has no Claude Code sessions.";
+/// The name of the preview is in the second colour, as the note of a
+/// dialog is.
+const PREVIEW_LABEL_ID: usize = NOTE_ID;
+/// The grip between the list and the preview, the row over the preview
+/// with its name and Full view, and the least that a drag of the grip
+/// leaves to the list and to the preview, in pixels at 100%.
+const GRIP: i32 = 10;
+const PREVIEW_HEADER: i32 = 30;
+const LEAST_PANE: i32 = 60;
+/// The bar in the middle of the grip, which says that it can be dragged.
+const GRIP_BAR: (i32, i32) = (36, 4);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
-    Projects,
-    Sessions,
-    Setup,
-    Upload,
-}
+/// The height of the preview that the person chose with the grip, at 100%,
+/// for the life of the process; 0: the height of the layout.
+static CHOSEN_PREVIEW: AtomicI32 = AtomicI32::new(0);
 
 /// The read of the sessions, which its thread hands over.
 type Loaded = Arc<Mutex<Option<Result<Review, String>>>>;
@@ -186,31 +168,10 @@ type Searched = Arc<Mutex<Option<(usize, SearchResult)>>>;
 /// The last preview that was read: its number, and what it shows.
 type Previewed = Arc<Mutex<Option<(usize, Preview)>>>;
 
-/// What the upload told the window, which the tray action writes from its
-/// thread.
-#[derive(Default)]
-struct UploadShared {
-    lines: Vec<String>,
-    end: Option<End>,
-    cancel: Option<Cancel>,
-    /// The person has not closed the window.
-    open: bool,
-    /// The window that shows the upload now, as a number: a window opened
-    /// again takes the upload over.
-    window: usize,
-    /// An upload from a terminal: the window shows its progress only, and
-    /// cannot stop it.
-    watched: bool,
-}
-
 /// The window that is open, as a number. 0: none; [`OPENING`]: one is
 /// made.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 const OPENING: usize = 1;
-
-/// The upload that a window of this process started last. A window opened
-/// while it runs shows it.
-static LAST_UPLOAD: Mutex<Option<Arc<Mutex<UploadShared>>>> = Mutex::new(None);
 
 /// What the window of this thread shows. The handles are numbers.
 struct State {
@@ -254,6 +215,12 @@ struct State {
     shown_lines: usize,
     /// The window opened on an upload that ran: it has no wizard.
     attached: bool,
+    /// The grip between the list and the preview, where the layout placed
+    /// it, and the height of the preview there; a drag of the grip: where
+    /// the pointer was and the height of the preview then.
+    grip: Option<Area>,
+    preview_height: i32,
+    drag: Option<(i32, i32)>,
 }
 
 thread_local! {
@@ -293,44 +260,6 @@ pub(super) fn open(window_of: ReviewWindow) -> Option<Confirmed> {
     receive.recv().ok().flatten()
 }
 
-/// The last step of the window, for the tray action.
-struct WindowView {
-    shared: Arc<Mutex<UploadShared>>,
-}
-
-impl WindowView {
-    fn change(&self, change: impl FnOnce(&mut UploadShared)) {
-        let window = {
-            let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
-            change(&mut shared);
-            shared.window
-        };
-        // SAFETY: plain call; a window that is gone makes it fail.
-        unsafe { PostMessageW(window as HWND, UPLOAD_MESSAGE, 0, 0) };
-    }
-}
-
-impl UploadView for WindowView {
-    fn watch(&self, cancel: &Cancel) {
-        self.change(|shared| shared.cancel = Some(cancel.clone()));
-    }
-
-    fn line(&self, text: &str) {
-        self.change(|shared| shared.lines.push(text.to_owned()));
-    }
-
-    fn ended(&self, end: &End) {
-        self.change(|shared| shared.end = Some(end.clone()));
-    }
-
-    fn is_open(&self) -> bool {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .open
-    }
-}
-
 fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Result<()> {
     load_common_controls();
     register_class();
@@ -363,33 +292,17 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     OPEN.store(window as usize, Ordering::Release);
     // An upload that runs: the window shows it, and has no wizard. One of
     // an earlier window of this process, else one from a terminal.
-    let running = LAST_UPLOAD
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-        .filter(|upload| {
-            upload
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .end
-                .is_none()
-        })
-        .or_else(|| {
-            (window_of.progress)()
-                .is_some_and(|progress| progress.is_running())
-                .then(|| {
-                    Arc::new(Mutex::new(UploadShared {
-                        watched: true,
-                        ..UploadShared::default()
-                    }))
-                })
-        });
+    let running = running_upload(&*window_of.progress);
     let attached = running.is_some();
     let upload = running.unwrap_or_default();
     {
         let mut upload = upload.lock().unwrap_or_else(PoisonError::into_inner);
         upload.open = true;
-        upload.window = window as usize;
+        let target = window as usize;
+        // SAFETY: plain call; a window that is gone makes it fail.
+        upload.wake = Some(Arc::new(move || unsafe {
+            PostMessageW(target as HWND, UPLOAD_MESSAGE, 0, 0);
+        }));
     }
     let loaded: Loaded = Arc::default();
     DIALOG.with_borrow_mut(|state| {
@@ -431,6 +344,9 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
             upload,
             shown_lines: 0,
             attached,
+            grip: None,
+            preview_height: 0,
+            drag: None,
         });
     });
     child(window, "STATIC", "", SS_NOPREFIX, HEADING_ID);
@@ -488,6 +404,21 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
         (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
         PREVIEW_ID,
     );
+    child(
+        window,
+        "STATIC",
+        PREVIEW_LABEL,
+        SS_NOPREFIX,
+        PREVIEW_LABEL_ID,
+    );
+    let full = child(
+        window,
+        "BUTTON",
+        FULL_VIEW,
+        BS_PUSHBUTTON as u32 | WS_TABSTOP,
+        FULL_VIEW_ID,
+    );
+    add_tip(window, full, FULL_VIEW_TIP);
     child(window, "STATIC", "", SS_NOPREFIX, TOTALS_ID);
     for index in 0..BUTTONS {
         let kind = if index == NEXT {
@@ -562,6 +493,10 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     // SAFETY: `message` is a valid MSG. 0 is WM_QUIT (the window is gone),
     // -1 an error.
     while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
+        // The keys of the full view go to it first.
+        if full_view::translate(&message) {
+            continue;
+        }
         // SAFETY: as above; Tab, Enter, Esc and the arrows go to the window.
         unsafe {
             if IsDialogMessageW(window, &message) == 0 {
@@ -599,7 +534,8 @@ fn load_common_controls() {
     let init: Init = unsafe { std::mem::transmute(found) };
     let classes = INITCOMMONCONTROLSEX {
         dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-        dwICC: ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS,
+        // The bar classes have the tooltips.
+        dwICC: ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS | ICC_BAR_CLASSES,
     };
     // SAFETY: the structure is filled in and lives for the call.
     unsafe { init(&classes) };
@@ -630,6 +566,43 @@ fn create(window: HWND, class: *const u16, text: &str, style: u32, id: usize) ->
             std::ptr::null(),
         )
     }
+}
+
+/// A tooltip with `text` on the control `tool`, in the look of the window.
+fn add_tip(window: HWND, tool: HWND, text: &str) {
+    // SAFETY: the class is the tooltip control's; the owner is the window,
+    // which takes it along when it goes. Null: no tooltip control.
+    let tip = unsafe {
+        CreateWindowExW(
+            WS_EX_TOPMOST,
+            TOOLTIPS_CLASSW,
+            std::ptr::null(),
+            WS_POPUP | TTS_NOPREFIX | TTS_ALWAYSTIP,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            window,
+            std::ptr::null_mut(),
+            GetModuleHandleW(std::ptr::null()),
+            std::ptr::null(),
+        )
+    };
+    if tip.is_null() || tool.is_null() {
+        return;
+    }
+    theme::control(tip, theme::current().is_dark());
+    let mut text = wide(text);
+    let info = TTTOOLINFOW {
+        cbSize: size_of::<TTTOOLINFOW>() as u32,
+        uFlags: TTF_IDISHWND | TTF_SUBCLASS,
+        hwnd: window,
+        uId: tool as usize,
+        lpszText: text.as_mut_ptr(),
+        ..TTTOOLINFOW::default()
+    };
+    // SAFETY: a tooltip control of ours; it copies the text.
+    unsafe { SendMessageW(tip, TTM_ADDTOOLW, 0, &raw const info as LPARAM) };
 }
 
 fn control(window: HWND, id: usize) -> HWND {
@@ -666,13 +639,6 @@ fn text_of(window: HWND, id: usize) -> String {
         let mut buffer = vec![0u16; length + 1];
         let copied = GetWindowTextW(control, buffer.as_mut_ptr(), buffer.len() as i32);
         String::from_utf16_lossy(&buffer[..copied.max(0) as usize])
-    }
-}
-
-fn limit_text(limit: Limit) -> String {
-    match limit {
-        Limit::Last(count) => format!("the last {count} sessions"),
-        Limit::All => "all sessions".to_owned(),
     }
 }
 
@@ -799,6 +765,7 @@ fn style_controls(window: HWND) {
         return;
     };
     theme::combo_box(control(window, LIMIT_ID), dark);
+    theme::control(control(window, FULL_VIEW_ID), dark);
     // The bar of the preview follows the look.
     theme::control(control(window, PREVIEW_ID), dark);
     let bar = control(window, PROGRESS_ID);
@@ -845,209 +812,27 @@ fn outer_size(size: (i32, i32), dpi: u32) -> (i32, i32) {
     (outer.right - outer.left, outer.bottom - outer.top)
 }
 
-/// What a step shows: its texts and which controls and buttons it has.
-struct StepView {
-    step: Step,
-    heading: String,
-    text: String,
-    search_state: String,
-    status: String,
-    /// The preview of the selected session under the list.
-    preview: bool,
-    totals: String,
-    /// The label of each button; `None`: the step has not that button.
-    buttons: [Option<String>; BUTTONS],
-    has_rows: bool,
-    log: bool,
-}
-
 fn step_view() -> Option<StepView> {
     WIZARD.with_borrow(|state| {
         let state = state.as_ref()?;
-        let review = state.review.as_ref();
-        let target = &state.target;
-        let has_rows = review.is_some();
-        let search_state = match review.and_then(Review::search) {
-            _ if state.search_stop.is_some() => "Searching…".to_owned(),
-            Some(result) => match result.hits.len() {
-                0 => "No session has the words.".to_owned(),
-                1 => "1 session has the words.".to_owned(),
-                hits => format!("{hits} sessions have the words."),
-            },
-            None => String::new(),
-        };
-        let leave_out = review
-            .and_then(Review::search)
-            .is_some_and(|result| !result.hits.is_empty())
-            .then(|| "Leave out found".to_owned());
-        let totals = review.map_or_else(String::new, |review| totals_line(review.totals(), review));
         let upload = state.upload.lock().unwrap_or_else(PoisonError::into_inner);
-        let view = match state.step {
-            Step::Projects => StepView {
-                step: state.step,
-                heading: format!("Step 1 of 4: Choose the projects to upload to {target}"),
-                text: match review {
-                    Some(review) => format!(
-                        "{}\n\nLeave out whole projects and folders here. In the next step you can leave out single sessions. The search finds words in your messages and Claude's replies.",
-                        state_line(review, (state.progress)().as_ref())
-                    ),
-                    None => state.text.clone(),
-                },
-                search_state,
-                status: String::new(),
-                preview: false,
-                totals,
-                buttons: [
-                    has_rows.then(|| "Select all".to_owned()),
-                    has_rows.then(|| "Select none".to_owned()),
-                    leave_out,
-                    None,
-                    Some("Next".to_owned()),
-                    Some("Cancel".to_owned()),
-                ],
-                has_rows,
-                log: false,
-            },
-            Step::Sessions => StepView {
-                step: state.step,
-                heading: format!("Step 2 of 4: Choose the sessions to upload to {target}"),
-                text: format!(
-                    "Nothing goes before you confirm. Leave out what {target} must not have. The next step shows the rule files and skills that go with the sessions."
-                ),
-                search_state,
-                status: String::new(),
-                preview: has_rows,
-                totals,
-                buttons: [
-                    Some("Select all".to_owned()),
-                    Some("Select none".to_owned()),
-                    leave_out,
-                    Some("Back".to_owned()),
-                    Some("Next".to_owned()),
-                    Some("Cancel".to_owned()),
-                ],
-                has_rows,
-                log: false,
-            },
-            Step::Setup => {
-                let search = review.and_then(Review::setup_search);
-                let search_state = match search.map(|search| search.hits.len()) {
-                    None => String::new(),
-                    Some(0) => "No file has the words.".to_owned(),
-                    Some(1) => "1 file has the words.".to_owned(),
-                    Some(hits) => format!("{hits} files have the words."),
-                };
-                let leave_out = search
-                    .is_some_and(|search| !search.hits.is_empty())
-                    .then(|| "Leave out found".to_owned());
-                let has_files = review.is_some_and(|review| !review.setup_shown().is_empty());
-                StepView {
-                    step: state.step,
-                    heading: format!(
-                        "Step 3 of 4: Choose the rule files and skills to upload to {target}"
-                    ),
-                    text: format!(
-                        "They go with the sessions you chose: your personal ones, and those of their repos and folders. Leave out what {target} must not have. A file you leave out also goes away from {target} if an earlier upload sent it."
-                    ),
-                    search_state,
-                    status: String::new(),
-                    preview: has_files || search.is_some(),
-                    totals,
-                    buttons: [
-                        Some("Select all".to_owned()),
-                        Some("Select none".to_owned()),
-                        leave_out,
-                        Some("Back".to_owned()),
-                        Some(review.map_or_else(|| "Upload".to_owned(), Review::confirm_label)),
-                        Some("Cancel".to_owned()),
-                    ],
-                    has_rows,
-                    log: false,
-                }
-            }
-            Step::Upload => {
-                let (heading, status, close) = match &upload.end {
-                    Some(end) => (
-                        end.title.clone(),
-                        end.body.clone().unwrap_or_default(),
-                        "Close",
-                    ),
-                    None => (
-                        if state.attached {
-                            format!("Uploading to {target}")
-                        } else {
-                            format!("Step 4 of 4: Upload to {target}")
-                        },
-                        upload_status((state.progress)().as_ref(), &upload),
-                        if upload.watched {
-                            "Close"
-                        } else if upload.cancel.as_ref().is_some_and(Cancel::is_cancelled) {
-                            "Stopping…"
-                        } else {
-                            "Stop"
-                        },
-                    ),
-                };
-                let text = match () {
-                    _ if upload.end.is_some() => String::new(),
-                    _ if upload.watched => {
-                        "This upload started in a terminal. You can close this window: the upload goes on.".to_owned()
-                    }
-                    _ => format!(
-                        "You can close this window: the upload goes on. {DREAMER_UPLOAD} in the menu opens it again."
-                    ),
-                };
-                StepView {
-                    step: state.step,
-                    heading,
-                    text,
-                    search_state: String::new(),
-                    status,
-                    preview: false,
-                    totals: String::new(),
-                    buttons: [None, None, None, None, None, Some(close.to_owned())],
-                    has_rows,
-                    log: !upload.lines.is_empty(),
-                }
-            }
-        };
-        Some(view)
+        Some(review_wizard::step_view(&StepInputs {
+            step: state.step,
+            target: &state.target,
+            text: &state.text,
+            review: state.review.as_ref(),
+            searching: state.search_stop.is_some(),
+            progress: &*state.progress,
+            upload: &upload,
+            attached: state.attached,
+        }))
     })
-}
-
-/// `To upload: 12 sessions, 34.5 MB.`, then the rule files and skills.
-fn totals_line(totals: Totals, review: &Review) -> String {
-    format!("To upload: {}. {}", totals.line(), review.setup_line())
 }
 
 thread_local! {
     /// The item of the list of sessions that is selected, as the list said
     /// last.
     static SELECTED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// How far the upload is, under its bar.
-fn upload_status(progress: Option<&Progress>, upload: &UploadShared) -> String {
-    match progress.filter(|progress| progress.is_running()) {
-        Some(progress) if progress.sessions_total > 0 => {
-            let at = (progress.sessions_done + progress.sessions_failed + 1)
-                .min(progress.sessions_total);
-            let mut status = format!(
-                "Uploading {at} of {}: {} of {}.",
-                progress.sessions_total,
-                shown_size(progress.bytes_done),
-                shown_size(progress.bytes_total)
-            );
-            if let Some(title) = &progress.current {
-                status.push_str(&format!(" Now: {title}."));
-            }
-            status
-        }
-        _ if upload.cancel.as_ref().is_some_and(Cancel::is_cancelled) => {
-            "Stopping the upload…".to_owned()
-        }
-        _ => "Starting the upload…".to_owned(),
-    }
 }
 
 /// Shows the controls of the step, with its texts, and lays them out.
@@ -1068,6 +853,8 @@ fn show_step(window: HWND) {
     set_shown(window, SESSIONS_ID, view.step == Step::Sessions);
     set_shown(window, SETUP_ID, view.step == Step::Setup);
     set_shown(window, PREVIEW_ID, view.preview);
+    set_shown(window, PREVIEW_LABEL_ID, view.preview);
+    set_shown(window, FULL_VIEW_ID, view.preview);
     set_shown(window, TOTALS_ID, choosing);
     set_shown(window, PROGRESS_ID, !choosing);
     set_shown(window, STATUS_ID, !choosing);
@@ -1195,13 +982,61 @@ fn lay_out(window: HWND) {
         },
         font,
     );
-    place(PROJECTS_ID, layout.list, font);
-    place(SESSIONS_ID, layout.list, font);
-    place(SETUP_ID, layout.list, font);
+    // The list and the preview share their room as the person chose with
+    // the grip; the row over the preview has its name and Full view.
+    let split = view.preview.then(|| {
+        split(
+            layout.list,
+            layout.preview,
+            CHOSEN_PREVIEW.load(Ordering::Relaxed),
+            dpi,
+        )
+    });
+    let list = split.as_ref().map_or(layout.list, |split| split.list);
+    place(PROJECTS_ID, list, font);
+    place(SESSIONS_ID, list, font);
+    place(SETUP_ID, list, font);
     place(LOG_ID, layout.list, font);
+    if let Some(split) = &split {
+        let full = text_width(&wide(FULL_VIEW), font) + 2 * scaled(12, dpi);
+        let full = full.max(scaled(80, dpi));
+        let button_height = scaled(24, dpi);
+        let top = split.header.top + (split.header.bottom - split.header.top - button_height) / 2;
+        place(
+            FULL_VIEW_ID,
+            Area {
+                left: split.header.right - full,
+                top,
+                right: split.header.right,
+                bottom: top + button_height,
+            },
+            font,
+        );
+        let line = measure_with(&wide(PREVIEW_LABEL), 0, font, DT_SINGLELINE).1;
+        let label_top = split.header.top + (split.header.bottom - split.header.top - line) / 2;
+        place(
+            PREVIEW_LABEL_ID,
+            Area {
+                left: split.header.left,
+                top: label_top,
+                right: split.header.right - full - scaled(8, dpi),
+                bottom: label_top + line,
+            },
+            font,
+        );
+    }
+    WIZARD.with_borrow_mut(|state| {
+        if let Some(state) = state {
+            state.grip = split.as_ref().map(|split| split.grip);
+            state.preview_height = split
+                .as_ref()
+                .map_or(0, |split| split.preview.bottom - split.preview.top);
+        }
+    });
+    let preview = split.as_ref().map_or(layout.preview, |split| split.preview);
     place(PROGRESS_ID, layout.progress, font);
     place(STATUS_ID, layout.status, font);
-    place_preview(window, layout.preview, font, dpi);
+    place_preview(window, preview, font, dpi);
     let margin = scaled(8, dpi) as usize;
     // SAFETY: a control of ours: the room between its edge and its text.
     unsafe {
@@ -1219,7 +1054,7 @@ fn lay_out(window: HWND) {
             place(FIRST_BUTTON + index, *area, font);
         }
     }
-    let list_width = layout.list.right - layout.list.left - scaled(24, dpi);
+    let list_width = list.right - list.left - scaled(24, dpi);
     size_columns(window, PROJECTS_ID, &PROJECT_COLUMNS, list_width);
     size_columns(window, SESSIONS_ID, &SESSION_COLUMNS, list_width);
     size_columns(window, SETUP_ID, &SETUP_COLUMNS, list_width);
@@ -1319,27 +1154,12 @@ fn fill_projects(window: HWND) {
         let state = state.as_mut()?;
         state.filling = true;
         let review = state.review.as_ref()?;
-        let searching = review.search().is_some();
         Some(
-            review
-                .projects
-                .iter()
-                .enumerate()
-                .map(|(index, project)| {
-                    let found = if searching {
-                        review.project_hits(index).to_string()
-                    } else {
-                        String::new()
-                    };
+            (0..review.projects.len())
+                .map(|index| {
                     (
-                        [
-                            project.name.clone(),
-                            project.open.sessions.to_string(),
-                            shown_size(project.open.bytes),
-                            project.shown_activity(),
-                            found,
-                        ],
-                        project.selected,
+                        project_cells(review, index),
+                        review.projects[index].selected,
                     )
                 })
                 .collect::<Vec<_>>(),
@@ -1408,24 +1228,6 @@ fn select(list: HWND, index: usize) {
     };
     // SAFETY: a list of ours; the item lives for the call.
     unsafe { SendMessageW(list, LVM_SETITEMSTATE, index, &item as *const _ as isize) };
-}
-
-fn session_cells(row: &ReviewRow, found_lines: Option<usize>) -> [String; 6] {
-    let title = if row.title.trim().is_empty() {
-        row.session_id.clone()
-    } else {
-        row.title.clone()
-    };
-    [
-        title,
-        row.project.clone(),
-        row.shown_activity(),
-        shown_size(row.size),
-        row.state_label().to_owned(),
-        found_lines
-            .map(|lines| lines.to_string())
-            .unwrap_or_default(),
-    ]
 }
 
 fn insert_row(list: HWND, index: usize, cells: &[String]) {
@@ -1701,10 +1503,7 @@ fn start_preview(window: HWND) {
     if let Some(preview) = setup {
         let parts = match preview {
             Some(preview) => preview.parts(),
-            None => vec![(
-                "Select a file to read what it says.".to_owned(),
-                PreviewLook::Note,
-            )],
+            None => vec![(SELECT_FILE.to_owned(), PreviewLook::Note)],
         };
         return show_preview(window, &parts);
     }
@@ -1734,8 +1533,8 @@ fn start_preview(window: HWND) {
         Some(true)
     });
     let note = match started {
-        Some(true) => "Reading the session…",
-        _ => "Select a session to read what it holds.",
+        Some(true) => READING_SESSION,
+        _ => SELECT_SESSION,
     };
     show_preview(window, &[(note.to_owned(), PreviewLook::Note)]);
 }
@@ -1880,26 +1679,9 @@ fn fill_setup(window: HWND) {
         state.filling = true;
         let review = state.review.as_ref()?;
         let shown = review.setup_shown();
-        let hits = review.setup_search().map(|search| &search.hits);
         let rows: Vec<([String; 5], bool)> = shown
             .iter()
-            .map(|index| {
-                let row = &review.setup[*index];
-                let found = hits
-                    .and_then(|hits| hits.get(index))
-                    .map(ToString::to_string)
-                    .unwrap_or_default();
-                (
-                    [
-                        row.label.clone(),
-                        row.kind_label().to_owned(),
-                        row.path.clone(),
-                        shown_size(row.size),
-                        found,
-                    ],
-                    row.checked,
-                )
-            })
+            .map(|index| (setup_cells(review, *index), review.setup[*index].checked))
             .collect();
         state.setup_shown = shown;
         Some(rows)
@@ -1941,8 +1723,7 @@ fn confirm(window: HWND) {
         let view = WindowView {
             shared: Arc::clone(&state.upload),
         };
-        *LAST_UPLOAD.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(Arc::clone(&state.upload));
+        keep_last_upload(&state.upload);
         state.step = Step::Upload;
         confirm
             .send(Some(Confirmed {
@@ -2104,6 +1885,15 @@ fn command(window: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         }
         return Some(0);
     }
+    if id == FULL_VIEW_ID {
+        if code == BN_CLICKED {
+            let list = list_of_step();
+            if let Some(item) = list.and_then(|list| selected_in(control(window, list))) {
+                open_full_view(window, item);
+            }
+        }
+        return Some(0);
+    }
     // Enter in the search field searches now.
     // SAFETY: plain call.
     if id == IDOK as usize && unsafe { GetFocus() } == control(window, SEARCH_ID) {
@@ -2133,6 +1923,165 @@ fn command(window: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     Some(0)
 }
 
+/// The list of the step that has a full view: the sessions or the files.
+fn list_of_step() -> Option<usize> {
+    let step = WIZARD.with_borrow(|state| state.as_ref().map(|state| state.step))?;
+    match step {
+        Step::Sessions => Some(SESSIONS_ID),
+        Step::Setup => Some(SETUP_ID),
+        Step::Projects | Step::Upload => None,
+    }
+}
+
+/// The row of a double-click on a list, unless it is on the check box of
+/// the row, which the click changes.
+fn double_clicked(list: HWND, activate: &NMITEMACTIVATE) -> Option<usize> {
+    let mut hit = LVHITTESTINFO {
+        pt: activate.ptAction,
+        ..LVHITTESTINFO::default()
+    };
+    // SAFETY: a list of ours; the record lives for the call, which fills it
+    // in.
+    let item = unsafe { SendMessageW(list, LVM_HITTEST, 0, (&raw mut hit) as isize) };
+    if item < 0 || hit.flags & LVHT_ONITEMSTATEICON != 0 {
+        return None;
+    }
+    usize::try_from(item).ok()
+}
+
+/// The row of the review that row `item` of the list of `step` shows.
+fn review_index(step: Step, item: usize, shown: &[usize], setup_shown: &[usize]) -> Option<usize> {
+    match step {
+        Step::Sessions => shown.get(item).copied(),
+        Step::Setup => setup_shown.get(item).copied(),
+        Step::Projects | Step::Upload => None,
+    }
+}
+
+/// Opens the full view of row `item` of the list of the step.
+fn open_full_view(window: HWND, item: usize) {
+    let view = WIZARD.with_borrow(|state| {
+        let state = state.as_ref()?;
+        let index = review_index(state.step, item, &state.shown, &state.setup_shown)?;
+        review_wizard::full_view(state.review.as_ref()?, state.step, index)
+    });
+    if let Some(view) = view {
+        full_view::open(window, view);
+    }
+}
+
+/// The list, the grip, the row over the preview and the preview, in the
+/// room that the layout gives the list and the preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Split {
+    list: Area,
+    grip: Area,
+    header: Area,
+    preview: Area,
+}
+
+/// Shares the room of `list` and `preview` as the layout placed them: the
+/// list keeps its height and the preview has the rest, or the preview has
+/// the height `chosen` (at 100%; 0: none) that the person dragged it to.
+/// Each keeps at least a little room.
+fn split(list: Area, preview: Area, chosen: i32, dpi: u32) -> Split {
+    let px = |value: i32| scaled(value, dpi);
+    let (top, bottom) = (list.top, preview.bottom.max(list.top));
+    let (grip, header) = (px(GRIP), px(PREVIEW_HEADER));
+    // The room of the list and of the preview, without the grip and the row.
+    let room = (bottom - top - grip - header).max(0);
+    let least = px(LEAST_PANE).min(room / 2);
+    let natural = bottom - (list.bottom + grip + header);
+    let wanted = if chosen > 0 { px(chosen) } else { natural };
+    let height = wanted.clamp(least, (room - least).max(least));
+    let list_bottom = top + (room - height);
+    // With no room, each is at the bottom and has no height.
+    let line = |top: i32, height: i32| Area {
+        left: list.left,
+        top: top.min(bottom),
+        right: list.right,
+        bottom: (top + height).min(bottom),
+    };
+    Split {
+        list: line(top, list_bottom - top),
+        grip: line(list_bottom, grip),
+        header: line(list_bottom + grip, header),
+        preview: line(list_bottom + grip + header, height),
+    }
+}
+
+/// `value` pixels at `dpi`, at 100%.
+fn unscaled(value: i32, dpi: u32) -> i32 {
+    let dpi = dpi.max(1) as i32;
+    (value * look::BASE_DPI as i32 + dpi / 2) / dpi
+}
+
+fn on(area: Area, x: i32, y: i32) -> bool {
+    x >= area.left && x < area.right && y >= area.top && y < area.bottom
+}
+
+/// Where the pointer is in a message of the mouse, in the client area: the
+/// low and the high word, which can be below 0 with the capture.
+fn x_of(lparam: LPARAM) -> i32 {
+    i32::from((lparam & 0xffff) as u16 as i16)
+}
+
+fn y_of(lparam: LPARAM) -> i32 {
+    i32::from(((lparam >> 16) & 0xffff) as u16 as i16)
+}
+
+/// The pointer is on the grip, or drags it.
+fn pointer_on_grip(window: HWND) -> bool {
+    let mut point = POINT::default();
+    // SAFETY: `point` is a valid POINT; a window of ours.
+    unsafe {
+        GetCursorPos(&mut point);
+        ScreenToClient(window, &mut point);
+    }
+    WIZARD.with_borrow(|state| {
+        state.as_ref().is_some_and(|state| {
+            state.drag.is_some() || state.grip.is_some_and(|grip| on(grip, point.x, point.y))
+        })
+    })
+}
+
+/// The bar in the middle of the grip, in the second colour of the text.
+fn paint_grip(context: HDC) {
+    let picked = WIZARD
+        .with_borrow(|state| state.as_ref()?.grip)
+        .and_then(|grip| {
+            let colour = DIALOG.with_borrow(|state| Some(state.colours.as_ref()?.secondary))?;
+            Some((grip, colour))
+        });
+    let Some((grip, colour)) = picked else {
+        return;
+    };
+    let height = grip.bottom - grip.top;
+    // The bar is at the scale of the grip, which is `GRIP` at 100%.
+    let width = GRIP_BAR.0 * height / GRIP;
+    let thickness = (GRIP_BAR.1 * height / GRIP).max(2);
+    let middle = ((grip.left + grip.right) / 2, (grip.top + grip.bottom) / 2);
+    // SAFETY: the device context that Windows gave; the brush is made here
+    // and deleted after the context is as it was.
+    unsafe {
+        let brush = CreateSolidBrush(colour);
+        let saved = SaveDC(context);
+        SelectObject(context, GetStockObject(NULL_PEN));
+        SelectObject(context, brush);
+        RoundRect(
+            context,
+            middle.0 - width / 2,
+            middle.1 - thickness / 2,
+            middle.0 + width / 2 + 1,
+            middle.1 + thickness / 2 + 1,
+            thickness,
+            thickness,
+        );
+        RestoreDC(context, saved);
+        DeleteObject(brush as HBRUSH);
+    }
+}
+
 /// The window class of the review window, registered once.
 fn register_class() {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
@@ -2148,6 +2097,8 @@ fn register_class() {
         let (large, small) = class_icons();
         let class = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
+            // A double-click on the grip gives the preview its height back.
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(review_procedure),
             hInstance: instance,
             hCursor: cursor,
@@ -2189,6 +2140,19 @@ unsafe extern "system" fn review_procedure(
                     &*(lparam as *const NMLISTVIEW)
                 });
             }
+            // A double-click on a row of the sessions or of the files, not
+            // on its check box, opens its full view.
+            if matches!(header.idFrom, SESSIONS_ID | SETUP_ID)
+                && header.code == NM_DBLCLK
+                && list_of_step() == Some(header.idFrom)
+            {
+                // SAFETY: a double-click on a list comes with all of
+                // NMITEMACTIVATE.
+                let activate = unsafe { &*(lparam as *const NMITEMACTIVATE) };
+                if let Some(item) = double_clicked(header.hwndFrom, activate) {
+                    open_full_view(window, item);
+                }
+            }
         }
         WM_TIMER => match wparam {
             SEARCH_TIMER => start_search(window),
@@ -2200,6 +2164,96 @@ unsafe extern "system" fn review_procedure(
         SEARCHED_MESSAGE => searched(window, wparam),
         PREVIEWED_MESSAGE => previewed(window, wparam),
         UPLOAD_MESSAGE => upload_changed(window),
+        // The background, then the bar of the grip on it.
+        WM_ERASEBKGND => {
+            // SAFETY: the arguments are those that Windows gave.
+            let answer = unsafe { dialog_procedure(window, message, wparam, lparam) };
+            paint_grip(wparam as HDC);
+            return answer;
+        }
+        WM_SETCURSOR => {
+            let on_grip = wparam == window as usize
+                && (lparam & 0xffff) as u32 == HTCLIENT
+                && pointer_on_grip(window);
+            if on_grip {
+                // SAFETY: a stock cursor.
+                unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_SIZENS)) };
+                return 1;
+            }
+            // SAFETY: the arguments are those that Windows gave.
+            return unsafe { dialog_procedure(window, message, wparam, lparam) };
+        }
+        WM_LBUTTONDOWN => {
+            let y = y_of(lparam);
+            let start = WIZARD.with_borrow_mut(|state| {
+                let state = state.as_mut()?;
+                let grip = state.grip?;
+                if !on(grip, x_of(lparam), y) {
+                    return None;
+                }
+                state.drag = Some((y, state.preview_height));
+                Some(())
+            });
+            if start.is_some() {
+                // SAFETY: a window of this thread.
+                unsafe { SetCapture(window) };
+            }
+        }
+        // The preview follows the pointer: up makes it taller.
+        WM_MOUSEMOVE => {
+            let dpi = window_dpi(window);
+            let dragged = WIZARD.with_borrow(|state| {
+                let (from, height) = state.as_ref()?.drag?;
+                Some(height + from - y_of(lparam))
+            });
+            if let Some(height) = dragged {
+                CHOSEN_PREVIEW.store(unscaled(height, dpi).max(1), Ordering::Relaxed);
+                lay_out(window);
+            }
+        }
+        WM_LBUTTONUP => {
+            if WIZARD.with_borrow(|state| state.as_ref().is_some_and(|state| state.drag.is_some()))
+            {
+                // SAFETY: plain call; the capture ends, and with it the drag.
+                unsafe { ReleaseCapture() };
+            }
+        }
+        WM_CAPTURECHANGED => WIZARD.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.drag = None;
+            }
+        }),
+        // A double-click on the grip gives the preview its height back.
+        WM_LBUTTONDBLCLK => {
+            let on_grip = WIZARD.with_borrow(|state| {
+                state
+                    .as_ref()
+                    .and_then(|state| state.grip)
+                    .is_some_and(|grip| on(grip, x_of(lparam), y_of(lparam)))
+            });
+            if on_grip {
+                CHOSEN_PREVIEW.store(0, Ordering::Relaxed);
+                lay_out(window);
+            }
+        }
+        // Full view is in the room of the list, not in the strip of the
+        // buttons.
+        WM_CTLCOLORBTN if lparam as HWND == control(window, FULL_VIEW_ID) => {
+            let picked = DIALOG.with_borrow(|state| {
+                state
+                    .colours
+                    .as_ref()
+                    .map(|colours| (colours.content.colour, colours.content.brush))
+            });
+            if let Some((background, brush)) = picked {
+                // SAFETY: the device context that Windows gave for the
+                // button.
+                unsafe { SetBkColor(wparam as HDC, background) };
+                return brush as LRESULT;
+            }
+            // SAFETY: the arguments are those that Windows gave.
+            return unsafe { dialog_procedure(window, message, wparam, lparam) };
+        }
         WM_CLOSE => {
             // SAFETY: the window of this thread.
             unsafe { DestroyWindow(window) };
@@ -2271,6 +2325,7 @@ unsafe extern "system" fn review_procedure(
                 // SAFETY: the font of the heading, whose control is gone.
                 unsafe { DeleteObject(font as _) };
             }
+            full_view::close();
             // The font, the colours and the icons of the dialog state.
             // SAFETY: the arguments are those that Windows gave.
             unsafe { dialog_procedure(window, message, wparam, lparam) };
@@ -2290,6 +2345,72 @@ mod tests {
 
     use super::*;
     use crate::contexts::{self, Contexts};
+
+    fn line(top: i32, bottom: i32) -> Area {
+        Area {
+            left: 24,
+            top,
+            right: 876,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn the_grip_and_the_row_of_the_preview_go_between_the_list_and_the_preview() {
+        let (list, preview) = (line(100, 300), line(308, 600));
+        let split = split(list, preview, 0, 96);
+        // As the layout placed them: the list keeps its height.
+        assert_eq!(split.list, line(100, 300));
+        assert_eq!(split.grip, line(300, 300 + GRIP));
+        assert_eq!(split.header.bottom - split.header.top, PREVIEW_HEADER);
+        assert_eq!(split.preview.top, split.header.bottom);
+        assert_eq!(split.preview.bottom, 600);
+    }
+
+    #[test]
+    fn a_drag_of_the_grip_keeps_some_room_for_the_list_and_the_preview() {
+        let (list, preview) = (line(100, 300), line(308, 600));
+        let room = 500 - GRIP - PREVIEW_HEADER;
+        let taller = split(list, preview, 2000, 96);
+        assert_eq!(taller.list.bottom - taller.list.top, LEAST_PANE);
+        assert_eq!(
+            taller.preview.bottom - taller.preview.top,
+            room - LEAST_PANE
+        );
+        let shorter = split(list, preview, 5, 96);
+        assert_eq!(shorter.preview.bottom - shorter.preview.top, LEAST_PANE);
+        let chosen = split(list, preview, 200, 96);
+        assert_eq!(chosen.preview.bottom - chosen.preview.top, 200);
+        // At 200% the height chosen at 100% is twice as many pixels.
+        let (list, preview) = (line(200, 600), line(616, 1200));
+        let scaled_up = split(list, preview, 200, 192);
+        assert_eq!(scaled_up.preview.bottom - scaled_up.preview.top, 400);
+        assert_eq!(unscaled(400, 192), 200);
+        // No room: nothing is below 0.
+        let none = split(line(100, 100), line(100, 100), 200, 96);
+        assert!(none.list.bottom >= none.list.top);
+        assert!(none.preview.bottom >= none.preview.top);
+    }
+
+    #[test]
+    fn a_row_of_a_list_is_the_row_of_the_review_that_it_shows() {
+        let (shown, setup_shown) = ([4, 2, 7], [1, 0]);
+        assert_eq!(
+            review_index(Step::Sessions, 1, &shown, &setup_shown),
+            Some(2)
+        );
+        assert_eq!(review_index(Step::Setup, 0, &shown, &setup_shown), Some(1));
+        assert_eq!(review_index(Step::Sessions, 3, &shown, &setup_shown), None);
+        assert_eq!(review_index(Step::Projects, 0, &shown, &setup_shown), None);
+    }
+
+    #[test]
+    fn the_pointer_of_a_message_of_the_mouse_can_be_above_the_window() {
+        let lparam = ((-5i16 as u16 as isize) << 16) | 40;
+        assert_eq!((x_of(lparam), y_of(lparam)), (40, -5));
+    }
+    use crate::tray::actions::Cancel;
+    use crate::tray::status::End;
 
     /// Opens the window on sessions of a folder of its own, for a look:
     /// `cargo test -- --ignored review_window_for_a_look`. After the second

@@ -1,6 +1,7 @@
 //! A read-only box of text with colours: the RichEdit control of Windows
-//! (`Msftedit.dll`), for the preview of a session in the review window,
-//! where the words of the search stand out.
+//! (`Msftedit.dll`), for the preview of a session in the review window and
+//! its full view, where the words of the search stand out. The full view
+//! also goes through the marked words and finds others in it.
 //!
 //! `windows-sys` has no bindings of RichEdit: the few messages and the
 //! record of a format that this uses are here, as `richedit.h` has them.
@@ -19,7 +20,18 @@ use crate::sessions::Look;
 /// The class of the control, from `Msftedit.dll`.
 pub(super) const CLASS: &str = "RICHEDIT50W";
 
+const EM_EXGETSEL: u32 = WM_USER + 52;
 const EM_EXSETSEL: u32 = WM_USER + 55;
+const EM_GETTEXTLENGTHEX: u32 = WM_USER + 95;
+const EM_FINDTEXTEXW: u32 = WM_USER + 124;
+/// Scrolls the caret, the start of the selection, into view.
+const EM_SCROLLCARET: u32 = 0x00B7;
+/// Finds toward the end; without it, toward the start.
+const FR_DOWN: usize = 0x0000_0001;
+const GTL_PRECISE: u32 = 2;
+const GTL_NUMCHARS: u32 = 8;
+/// UTF-16, as `GETTEXTLENGTHEX` names it.
+const CODEPAGE_UTF16: u32 = 1200;
 const EM_SETBKGNDCOLOR: u32 = WM_USER + 67;
 const EM_SETCHARFORMAT: u32 = WM_USER + 68;
 const SCF_SELECTION: usize = 0x0001;
@@ -38,6 +50,21 @@ const CFE_AUTOBACKCOLOR: u32 = 0x0400_0000;
 struct CharRange {
     min: i32,
     max: i32,
+}
+
+/// `FINDTEXTEXW`.
+#[repr(C)]
+struct FindTextEx {
+    range: CharRange,
+    text: *const u16,
+    found: CharRange,
+}
+
+/// `GETTEXTLENGTHEX`.
+#[repr(C)]
+struct TextLength {
+    flags: u32,
+    codepage: u32,
 }
 
 /// `CHARFORMAT2W`.
@@ -125,10 +152,11 @@ pub(super) fn load() -> bool {
     })
 }
 
-/// Shows `parts` in the box from its top, each as its look says.
-pub(super) fn show(control: HWND, parts: &[(String, Look)], colours: &Colours) {
+/// Shows `parts` in the box from its top, each as its look says. The
+/// ranges of the marked words in it, as the box counts its characters.
+pub(super) fn show(control: HWND, parts: &[(String, Look)], colours: &Colours) -> Vec<(i32, i32)> {
     if control.is_null() {
-        return;
+        return Vec::new();
     }
     // The text, with a paragraph as "\r", which RichEdit counts as one
     // character: the ranges below count UTF-16 units as it does.
@@ -143,6 +171,11 @@ pub(super) fn show(control: HWND, parts: &[(String, Look)], colours: &Colours) {
         );
         ranges.push((start, text.len() as i32, *look));
     }
+    let marks = ranges
+        .iter()
+        .filter(|(_, _, look)| *look == Look::Mark)
+        .map(|(start, end, _)| (*start, *end))
+        .collect();
     text.push(0);
     // SAFETY: a control of ours; the text and the records live for each
     // call, which copies them.
@@ -201,6 +234,72 @@ pub(super) fn show(control: HWND, parts: &[(String, Look)], colours: &Colours) {
         SendMessageW(control, WM_SETREDRAW, 1, 0);
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(control, std::ptr::null(), 1);
     }
+    marks
+}
+
+/// Selects the characters from `start` to `end` and scrolls them into view.
+pub(super) fn select(control: HWND, start: i32, end: i32) {
+    let range = CharRange {
+        min: start,
+        max: end,
+    };
+    // SAFETY: a control of ours; the range lives for the call.
+    unsafe {
+        SendMessageW(control, EM_EXSETSEL, 0, (&raw const range) as isize);
+        SendMessageW(control, EM_SCROLLCARET, 0, 0);
+    }
+}
+
+/// The selection: where it starts and ends.
+pub(super) fn selection(control: HWND) -> (i32, i32) {
+    let mut range = CharRange { min: 0, max: 0 };
+    // SAFETY: a control of ours; the range lives for the call, which fills
+    // it in.
+    unsafe { SendMessageW(control, EM_EXGETSEL, 0, (&raw mut range) as isize) };
+    (range.min, range.max)
+}
+
+/// How many characters the box has, as it counts them.
+pub(super) fn length(control: HWND) -> i32 {
+    let length = TextLength {
+        flags: GTL_PRECISE | GTL_NUMCHARS,
+        codepage: CODEPAGE_UTF16,
+    };
+    // SAFETY: a control of ours; the record lives for the call.
+    let count =
+        unsafe { SendMessageW(control, EM_GETTEXTLENGTHEX, (&raw const length) as usize, 0) };
+    i32::try_from(count).unwrap_or(0).max(0)
+}
+
+/// Where `words` are next, case aside: from `from` toward the end
+/// (`forward`) or the start, then around from the other end. `None`: they
+/// are not in the text.
+pub(super) fn find(control: HWND, words: &str, from: i32, forward: bool) -> Option<(i32, i32)> {
+    let words = wide(words);
+    if words.len() <= 1 {
+        return None;
+    }
+    let once = |start: i32| {
+        let mut find = FindTextEx {
+            range: CharRange {
+                min: start,
+                max: if forward { -1 } else { 0 },
+            },
+            text: words.as_ptr(),
+            found: CharRange { min: 0, max: 0 },
+        };
+        let flags = if forward { FR_DOWN } else { 0 };
+        // SAFETY: a control of ours; the record and its NUL-terminated
+        // words live for the call, which fills in where it found them.
+        let at = unsafe { SendMessageW(control, EM_FINDTEXTEXW, flags, (&raw mut find) as isize) };
+        (at >= 0).then_some((find.found.min, find.found.max))
+    };
+    once(from).or_else(|| once(around(forward, length(control))))
+}
+
+/// Where a find starts again once it reached an end of the text.
+fn around(forward: bool, length: i32) -> i32 {
+    if forward { 0 } else { length }
 }
 
 #[cfg(test)]
@@ -212,5 +311,13 @@ mod tests {
         assert_eq!(size_of::<CharFormat2>(), 116);
         assert_eq!(size_of::<CharRange>(), 8);
         assert_eq!(rgb(1, 2, 3), 0x0003_0201);
+        assert_eq!(size_of::<TextLength>(), 8);
+        assert_eq!(size_of::<FindTextEx>(), 8 + size_of::<usize>() + 8);
+    }
+
+    #[test]
+    fn a_find_that_reached_an_end_starts_at_the_other() {
+        assert_eq!(around(true, 120), 0);
+        assert_eq!(around(false, 120), 120);
     }
 }

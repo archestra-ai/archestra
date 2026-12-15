@@ -10534,6 +10534,8 @@ describe("rendering runtime text for this client", () => {
       // not the remedy's.
       expect(isControlResult?.({ ...remedy, id: "ordinary" })).toBe(false);
 
+      // The result's own text vouches for nothing: no review is staged yet.
+      expect(await pendingReviewResult?.(remedy)).toBeUndefined();
       // The review the gateway staged for that call is still the answer.
       await stageHitlReview({
         session: trusted.session as AppaTrustedContext["session"],

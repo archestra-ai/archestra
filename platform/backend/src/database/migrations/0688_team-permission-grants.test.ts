@@ -5,7 +5,7 @@ import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 
 const migration = fs.readFileSync(
-  path.join(__dirname, "0687_team-permission-grants.sql"),
+  path.join(__dirname, "0688_team-permission-grants.sql"),
   "utf8",
 );
 

@@ -391,6 +391,18 @@ test("an environment created, renamed or deleted replaces the open pull request:
   );
   files = pulls.filesOf(pull);
   for (const path of removed) expect(files[path]).toBeUndefined();
+  // Gone from Archestra, its folder is still named by its name, as its
+  // manifest says, in what the next deletion shows.
+  const next = await previewEnvironmentFolders({
+    organizationId,
+    userId: admin.id,
+    environmentId: staging.id,
+  });
+  expect(
+    next.documents
+      .filter((document) => document.path.startsWith("environments/explore/"))
+      .map((document) => document.environment),
+  ).toEqual(explorePaths.map(() => "Explore"));
 
   // On that branch, the check refuses anything the App did not write, and
   // anything but folders brought in line.

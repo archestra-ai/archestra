@@ -523,8 +523,15 @@ export async function previewEnvironmentFolders(params: {
   }).folders)
     if (folders.get(key) !== listing.folder)
       folders.set(`${key}\u0000before`, listing.folder);
-  // A deleted one's folder is named by the name it had.
-  const nameOf = new Map([...live, ...names]);
+  // A deleted one's folder is named by the name it had: in Archestra, or as
+  // its manifest says for one deleted before.
+  const nameOf = new Map([
+    ...[...environmentManifests(listings).values()].flatMap((manifest) =>
+      manifest.name ? [[manifest.key, manifest.name] as const] : [],
+    ),
+    ...live,
+    ...names,
+  ]);
   for (const key of folders.keys())
     if (key.endsWith("\u0000before"))
       nameOf.set(key, live.get(key.slice(0, -"\u0000before".length)) ?? key);

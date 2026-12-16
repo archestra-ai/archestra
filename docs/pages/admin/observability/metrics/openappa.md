@@ -14,7 +14,7 @@ Archestra exports Guardrails metrics on its standard Prometheus `/metrics` endpo
 
 Scrape every Archestra web and worker pod using the [standard metrics endpoints and authentication](/docs/admin/observability/metrics#scraping). Hook and engine metrics are included in the same response. No additional exporter, receiver, or data source is required.
 
-If your collector filters metric names, retain `openappa_hook_*`, `openappa_helper_*`, `openappa_yells_total`, `appa_*`, and [`agent_runtime_crossing_refusals_total`](/docs/admin/observability/metrics/agent-runtime#agent_runtime_crossing_refusals_total), including histogram `_bucket`, `_sum`, and `_count` series. Preserve the metric labels and pod identity labels.
+If your collector filters metric names, retain `openappa_hook_*`, `openappa_yells_total`, `appa_*`, and [`agent_runtime_crossing_refusals_total`](/docs/admin/observability/metrics/agent-runtime#agent_runtime_crossing_refusals_total), including histogram `_bucket`, `_sum`, and `_count` series. Preserve the metric labels and pod identity labels.
 
 Exercise a Guardrails-enabled request, then query `sum by (hook, decision) (openappa_hook_dispatches_total)` and `sum by (outcome) (appa_policy_decisions_total)` in Prometheus. Select that Prometheus source as **Metrics** on the Guardrails & OpenAPPA dashboard. Metrics appear when their corresponding operations run; an absent event-driven series is not a successful zero.
 
@@ -80,27 +80,6 @@ The counter is recorded only while yells are enabled ([`ARCHESTRA_OPENAPPA_YELL_
 # Any yell in the last 15 minutes
 sum(increase(openappa_yells_total[15m])) > 0
 ```
-
-## Battery Helper Metrics
-
-Battery helpers answer a policy's consults from a [Code Sandbox](/docs/agents#code-sandbox) pod. Each settled call to a helper endpoint is one observation, so a retried call counts again.
-
-| Metric | Type | Labels | Measures |
-| --- | --- | --- | --- |
-| <span id="openappa_helper_consult_duration_seconds"></span>`openappa_helper_consult_duration_seconds` | Histogram | `cohort`, `outcome` | Helper consult wall time, up to the consult deadline |
-| <span id="openappa_helper_consult_failures_total"></span>`openappa_helper_consult_failures_total` | Counter | `cohort`, `cause` | Failed helper consults by cause |
-| <span id="openappa_helper_slot_wait_seconds"></span>`openappa_helper_slot_wait_seconds` | Histogram | none | Wait for a helper sandbox slot, granted or not |
-
-`cohort` is `github_context` for the bundled GitHub context provider, `audience` for audience helpers answered in process, `other` for any other helper, and `unknown` when the install or helper did not resolve. `outcome` is `answered`, `null` (the helper ran and answered nothing), `skipped` (answered nothing without running the helper), `not_found`, `busy`, `timed_out`, `failed`, or `error` (the endpoint itself failed).
-
-```promql
-# Share of GitHub context consults answered without a sandbox
-(sum(rate(openappa_helper_consult_duration_seconds_count{cohort="github_context",outcome="skipped"}[15m])) or vector(0))
-/
-sum(rate(openappa_helper_consult_duration_seconds_count{cohort="github_context"}[15m]))
-```
-
-The sandbox side of a helper run is in [`sandbox_phase_duration_seconds` and `sandbox_pool_lookups_total`](/docs/admin/observability/metrics/skills-and-sandbox).
 
 ## Engine Metrics
 

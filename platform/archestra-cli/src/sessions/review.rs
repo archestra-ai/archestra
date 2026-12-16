@@ -347,7 +347,7 @@ impl Review {
 
     /// A project the last review left out has its sessions checked again
     /// when the person selects it.
-    fn set_project(&mut self, index: usize, selected: bool) {
+    pub(crate) fn set_project(&mut self, index: usize, selected: bool) {
         let project = &mut self.projects[index];
         if project.selected == selected {
             return;

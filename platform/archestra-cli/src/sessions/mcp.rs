@@ -50,13 +50,30 @@ const INVALID_PARAMS: i64 = -32602;
 const INSTRUCTIONS: &str = "\
 Helps the person choose which of their Claude Code sessions, and which rule \
 files (CLAUDE.md, AGENTS.md) and skills of their folders, go to the Archestra \
-Dreamer, which learns from them. Read with status, list_projects, \
-list_sessions, search_sessions, read_session, list_setup_files and \
-read_setup_file; stage a selection with stage; check it with preview_upload; \
-upload asks the person to confirm and then uploads. Nothing goes without \
-the person's confirmation. Before an upload, search for private or sensitive \
-content the person names (secrets, customer names, personal matters) and \
-exclude the sessions that have it, and tell the person what you staged.";
+Dreamer, which learns from them.
+
+How to work with the person:
+1. The selection starts as the review proposes it: every session not on \
+Archestra yet, of the projects not left out before, newest first. Show it \
+with preview_upload: the sessions by project with their size, and the rule \
+files and skills that go along.
+2. Each request of the person changes the selection with stage: leave out or \
+add sessions, whole projects, rule files and skills. For words (a customer, \
+a topic), find the sessions with search_sessions and exclude its allIds. \
+Search only for what the person names; do not invent searches.
+3. After every change, show the whole selection again as stage returns it, \
+say what the change left out or added, and stop. Wait for the person's next \
+request.
+4. Call upload only when the person asks in their own words to upload. Do \
+not ask whether to upload and do not offer it as a choice. upload asks them \
+to confirm once more, in their app, and then uploads in the background; \
+upload_status says how it goes.
+
+Read more with status, list_projects, list_sessions, read_session, \
+list_setup_files and read_setup_file.";
+
+/// What a tool that shows the selection tells the agent to do next.
+const SHOW_AND_WAIT: &str = "Show this selection to the person as it is now and wait for their next request. Call upload only when they ask to upload.";
 
 /// Starts the upload in a process of its own.
 pub(crate) type StartUpload = Box<dyn Fn() -> io::Result<()>>;
@@ -572,17 +589,18 @@ impl<R: BufRead, W: Write> Server<R, W> {
         }
         staged.save(&store)?;
         let plan = Plan::of(review, &staged);
-        let not_changed: Vec<&String> = plan
+        let not_changed: Vec<String> = plan
             .unchanged
             .iter()
             .filter(|id| ids.contains(id))
+            .cloned()
             .collect();
-        let mut result = json!({
-            "staged": {"sessions": sessions, "setupFiles": files, "action": action},
-            "selection": selection_counts(&staged),
-            "nextUpload": {"sessions": plan.sessions.len(), "size": size(plan.bytes)},
-        });
+        let mut result = self.selection()?;
         let object = result.as_object_mut().expect("an object");
+        object.insert(
+            "changed".to_owned(),
+            json!({"sessions": sessions, "setupFiles": files, "action": action}),
+        );
         if !unknown.is_empty() {
             object.insert("unknown".to_owned(), json!(unknown));
         }
@@ -607,10 +625,15 @@ impl<R: BufRead, W: Write> Server<R, W> {
     }
 
     fn preview_upload(&mut self) -> ToolResult {
+        self.forget_review();
+        self.selection()
+    }
+
+    /// The selection as an upload would send it, for the person to review.
+    fn selection(&mut self) -> ToolResult {
         let context = current_context(&self.home)?;
         let store = Store::of(&self.home, &context);
         let staged = Staged::read(&store);
-        self.forget_review();
         let plan = Plan::of(self.review()?, &staged);
         let mut value = serde_json::to_value(&plan)?;
         if let Some(object) = value.as_object_mut() {
@@ -619,6 +642,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
                 json!(plan.summary(&context.name, SUMMARY_LINES)),
             );
             object.insert("size".to_owned(), json!(size(plan.bytes)));
+            object.insert("next".to_owned(), json!(SHOW_AND_WAIT));
         }
         Ok(value)
     }
@@ -1025,7 +1049,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "stage",
-            "Changes the selection, which goes only when the person confirms it with upload. include: upload these sessions; exclude: leave them out, now and later; upload_again: send sessions Archestra has again; unstage: take them out of the selection. projects applies the action to every session of those projects that is not uploaded (and include or exclude the project in later reviews). setup_paths includes or excludes rule files and skills.",
+            "Changes the selection and returns it as it is now, to show the person; then wait for their next request. The selection starts with every session the review proposes. include: upload these sessions; exclude: leave them out, now and later; upload_again: send sessions Archestra has again; unstage: take them out of the selection. projects applies the action to every session of those projects that is not uploaded (and include or exclude the project in later reviews). setup_paths includes or excludes rule files and skills.",
             json!({
                 "action": {"type": "string", "enum": ["include", "exclude", "upload_again", "unstage"]},
                 "session_ids": {"type": "array", "items": {"type": "string"}},
@@ -1044,14 +1068,14 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "preview_upload",
-            "What upload would send with the selection: the sessions, their size, the sessions left out, and the rule files and skills, with a summary as the person sees it.",
+            "The selection as it is now, for the person to review: the sessions that go, by project, their size, the sessions left out, and the rule files and skills that go along. Show it and wait.",
             json!({}),
             &[],
             read_only.clone(),
         ),
         tool(
             "upload",
-            "Asks the person to confirm the selection, with a summary of what goes, and then uploads it to the Dreamer in the background. Nothing goes if they do not confirm. Call preview_upload and tell the person what goes first.",
+            "Only when the person has asked to upload in their own words: asks them to confirm the selection once more, with a summary of what goes, and then uploads it to the Dreamer in the background. Never call it to offer an upload or after a change of the selection.",
             json!({}),
             &[],
             json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true}),

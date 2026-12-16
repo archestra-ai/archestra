@@ -147,6 +147,10 @@ pub(crate) struct Going {
     pub again: bool,
     /// Approved before: it waits for the upload already.
     pub waiting: bool,
+    /// The review proposes it and the selection did not leave it out: the
+    /// newest of the projects not left out, up to the limit, as the window
+    /// checks them.
+    pub proposed: bool,
 }
 
 /// A rule file or skill of the folders of the sessions on Archestra after
@@ -175,11 +179,23 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    /// Of the review as it is now and the agent's selection. A staged id
-    /// that the review does not have is left aside.
+    /// Of the review as it is now and the agent's selection. It starts as
+    /// the review window does: every session the review proposes goes, but
+    /// those left out before; the selection leaves out and adds from there.
+    /// A staged id that the review does not have is left aside.
     pub(crate) fn of(review: &Review, staged: &Staged) -> Self {
         let mut plan = Self::default();
         let mut on_archestra = Vec::new();
+        // The projects as the selection has them.
+        let mut chosen = review.clone();
+        for (index, project) in review.projects.iter().enumerate() {
+            if staged.exclude_projects.contains(&project.name) {
+                chosen.set_project(index, false);
+            } else if staged.include_projects.contains(&project.name) {
+                chosen.set_project(index, true);
+            }
+        }
+        let proposed: BTreeSet<usize> = chosen.proposed().into_iter().collect();
         for (index, row) in review.rows.iter().enumerate() {
             let choice = staged.choice(&row.session_id);
             let open = !review.is_uploaded(index);
@@ -201,7 +217,10 @@ impl Plan {
                     plan.unchanged.push(row.session_id.clone());
                     false
                 }
-                None => row.state == SessionState::Waiting,
+                None => {
+                    row.state == SessionState::Waiting
+                        || (proposed.contains(&index) && chosen.rows[index].checked)
+                }
             };
             if goes {
                 plan.bytes += row.size;
@@ -212,7 +231,8 @@ impl Plan {
                     last_activity: row.last_activity.clone(),
                     size: row.size,
                     again: choice == Some(Choice::Again),
-                    waiting: choice.is_none(),
+                    waiting: choice.is_none() && row.state == SessionState::Waiting,
+                    proposed: choice.is_none() && row.state != SessionState::Waiting,
                 });
                 on_archestra.push(index);
             } else if !open {
@@ -254,15 +274,36 @@ impl Plan {
                 plural(self.sessions.len(), "session"),
                 size(self.bytes)
             ));
-            for going in self.sessions.iter().take(limit) {
-                let mut line = format!("- {} · {}", going.project, title_of(going));
-                if going.again {
-                    line.push_str(" · again");
+            // By project, in the order the sessions come: the newest first.
+            let mut projects: Vec<(&str, Vec<&Going>)> = Vec::new();
+            for going in &self.sessions {
+                match projects.iter_mut().find(|(name, _)| *name == going.project) {
+                    Some((_, sessions)) => sessions.push(going),
+                    None => projects.push((&going.project, vec![going])),
                 }
-                lines.push(line);
             }
-            if self.sessions.len() > limit {
-                lines.push(format!("- and {} more", self.sessions.len() - limit));
+            let mut shown = 0;
+            for (name, sessions) in &projects {
+                let bytes: u64 = sessions.iter().map(|going| going.size).sum();
+                lines.push(format!(
+                    "{name}: {} ({})",
+                    plural(sessions.len(), "session"),
+                    size(bytes)
+                ));
+                for going in sessions {
+                    if shown == limit {
+                        break;
+                    }
+                    shown += 1;
+                    let mut line = format!("- {} ({})", title_of(going), size(going.size));
+                    if going.again {
+                        line.push_str(" · again");
+                    }
+                    lines.push(line);
+                }
+            }
+            if self.sessions.len() > shown {
+                lines.push(format!("- and {} more", self.sessions.len() - shown));
             }
         }
         if !self.excluded.is_empty() {

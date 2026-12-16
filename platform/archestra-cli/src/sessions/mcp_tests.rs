@@ -341,8 +341,9 @@ fn the_rule_files_and_skills_follow_the_selection() {
             call(8, "status", json!({})),
         ],
     );
-    // Nothing goes yet: no rule file goes along.
-    assert_eq!(structured(&run, 1)["files"], json!([]));
+    // The selection starts as the review proposes it: the personal rule
+    // file goes along with the sessions.
+    assert_eq!(structured(&run, 1)["files"][0]["path"], json!(personal));
     let files = &structured(&run, 3)["files"];
     assert_eq!(files[0]["path"], json!(personal));
     assert_eq!(files[0]["goesWithNextUpload"], true);
@@ -385,4 +386,54 @@ fn a_long_session_is_read_in_parts() {
     let first = text_of(&run, 1);
     assert!(first.contains("Read on with offset 500."), "{first}");
     assert!(text_of(&run, 2).contains("Read on with offset 1000."));
+}
+
+#[test]
+fn the_selection_starts_as_the_review_proposes_and_each_change_shows_it_again() {
+    let home = home();
+    let notes = format!("~{}notes", std::path::MAIN_SEPARATOR);
+    let run = run(
+        home.path(),
+        &[
+            initialize(true),
+            call(1, "preview_upload", json!({})),
+            call(
+                2,
+                "stage",
+                json!({"action": "exclude", "projects": [notes]}),
+            ),
+            call(
+                3,
+                "stage",
+                json!({"action": "exclude", "session_ids": ["s2"]}),
+            ),
+        ],
+    );
+    // Every session not on Archestra goes before any change.
+    let start = structured(&run, 1);
+    let mut all = ids_of(&start["sessions"], "sessionId");
+    all.sort();
+    assert_eq!(all, ["s1", "s2", "s3"]);
+    // A change returns the whole selection, filtered by every change so
+    // far, and says to wait for the person.
+    let after_project = structured(&run, 2);
+    let mut left = ids_of(&after_project["sessions"], "sessionId");
+    left.sort();
+    assert_eq!(left, ["s1", "s2"]);
+    assert!(after_project["next"].as_str().unwrap().contains("wait"));
+    let after_session = structured(&run, 3);
+    assert_eq!(ids_of(&after_session["sessions"], "sessionId"), ["s1"]);
+    let summary = after_session["summary"].as_str().unwrap();
+    assert!(summary.contains("work: 1 session"), "{summary}");
+    // Nothing was asked and nothing uploaded.
+    assert!(
+        !run.output
+            .iter()
+            .any(|m| m["method"] == "elicitation/create")
+    );
+    assert_eq!(run.uploads, 0);
+    assert_eq!(
+        store(home.path()).entry("s1").unwrap().state(),
+        SessionState::New
+    );
 }

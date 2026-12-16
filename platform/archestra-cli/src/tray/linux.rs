@@ -238,6 +238,8 @@ struct Shared {
     /// Offers the upload of the Claude Code sessions, once for each
     /// context. `None` with no helper for dialogs: the upload needs one.
     sessions: Option<Arc<Watch>>,
+    /// What the tray icon connected on its own lately.
+    auto: actions::AutoConnect,
 }
 
 impl Shared {
@@ -434,6 +436,7 @@ async fn serve(
         pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
         logos,
         sessions,
+        auto: actions::AutoConnect::default(),
     });
     {
         let shared = Arc::clone(&shared);
@@ -651,6 +654,16 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            // A new app on this computer, signed in: it connects on its own.
+            if let Some(due) =
+                super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
+            {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_connect(&due, &worker.auto, seams);
+                    After::Nothing
+                });
+            }
             *lock(&shared.check) = check;
             // An update installed another program while the tray icon ran:
             // it starts again from it, when no run or dialog is open.

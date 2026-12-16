@@ -116,6 +116,7 @@ function plan(ctx: SetupScriptContext): ConnectPlan {
     buildCodexPlan({
       setup: {} as never,
       context: ctx,
+      grant: null,
       plan: {
         format: 1,
         clientId: "codex",

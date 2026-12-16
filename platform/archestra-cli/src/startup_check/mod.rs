@@ -289,6 +289,9 @@ pub fn check_with(
     let Some(parts) = connection.connected_parts() else {
         return Answer::start_plainly();
     };
+    if descriptor.quiet {
+        return quiet_answer(&descriptor, &parts, context, &invocation.app, &*models);
+    }
     let resources: Vec<&Resource> = descriptor
         .resources
         .iter()
@@ -422,6 +425,33 @@ pub fn check_with(
             prompt::prompt_arguments(rules, arguments, &prompt_file, &context.codex_home)
     {
         answer.prepend.extend(pair);
+    }
+    answer
+}
+
+/// The launch of a quiet setup ([`Descriptor::quiet`]): nothing on the
+/// screen and no call to the deployment. With the LLM proxy connected and
+/// `direct_tools`, the app starts with the arguments that make it call each
+/// tool itself, and with the model catalog when one is built.
+fn quiet_answer(
+    descriptor: &descriptor::Descriptor,
+    parts: &std::collections::BTreeSet<String>,
+    context: &Context,
+    app: &str,
+    models: &catalog::Runner,
+) -> Answer {
+    let mut answer = Answer::start_plainly();
+    if descriptor.direct_tools && parts.contains("proxy") {
+        let file = descriptor::model_catalog_path(&context.archestra_dir, app);
+        let catalog = catalog::ensure(
+            models,
+            descriptor.command(),
+            &file,
+            std::time::SystemTime::now(),
+        );
+        answer
+            .prepend
+            .extend(catalog::direct_tool_arguments(catalog.as_deref()));
     }
     answer
 }

@@ -538,11 +538,10 @@ mod tests {
         );
         dialog.leave_out = true;
         assert!(dialog.shows_skip_list());
-        assert!(
-            dialog
-                .prompt
-                .starts_with("Look through my Claude Code sessions in ~/.claude/projects.")
-        );
+        let sep = std::path::MAIN_SEPARATOR;
+        assert!(dialog.prompt.starts_with(&format!(
+            "Look through my Claude Code sessions in ~{sep}.claude{sep}projects."
+        )));
 
         // The count follows the skip list as the person writes it.
         dialog.set_skip_text("skip:\n  - project: sales\n  - folder: ~\n");

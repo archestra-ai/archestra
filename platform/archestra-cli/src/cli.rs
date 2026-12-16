@@ -18,7 +18,11 @@ use archestra_cli::background::BackgroundArgs;
 use archestra_cli::bridge::start::StartArgs;
 use archestra_cli::connect::apps::APPS;
 use archestra_cli::connect::cancel::CANCEL_OPTION;
-use archestra_cli::connect::commands::{ConnectArgs, DisconnectArgs};
+use archestra_cli::connect::choice;
+use archestra_cli::connect::commands::{
+    ConnectArgs, DisconnectArgs, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor,
+    TokenFormat,
+};
 use archestra_cli::connect::plan::Part;
 use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::install::InstallArgs;
@@ -35,6 +39,11 @@ Connects this device to Archestra.
 Commands:
   install           Install archestra on this device. It runs in the
                     background and keeps itself up to date.
+  login             Sign this device in to Archestra with one approval in
+                    the browser, and connect its apps.
+  logout            Sign this device out, and take its apps off.
+  parts             Choose what this device connects for every app: the
+                    LLM proxy, the MCP gateway, skills and plugins.
   connect [<app>]   Connect the apps on this device to Archestra: Claude
                     Code and more.
   disconnect [<app>]
@@ -58,6 +67,9 @@ Commands:
 Options:
   -h, --help        Show this text.
   -V, --version     Show the version of this program.
+  --no-llm-proxy claude|codex [<args>]
+                    Start Claude Code or Codex with the LLM proxy off, for
+                    this session only. The tools stay.
 
 Each Archestra this device knows is a context. Commands use the current
 one, so they need no address. The program from the Connect page of your
@@ -78,6 +90,72 @@ fn main_help_tray() -> String {
 
 /// Where the help of `connect` lists the apps.
 const APPS_PLACE: &str = "{apps}";
+
+const LOGIN_HELP: &str = "\
+Usage: archestra login [options]
+
+Signs this device in to Archestra, and connects its apps.
+- It finds the apps on this device that Archestra can set up.
+- You approve all of them one time in Archestra, in the browser. The
+  approval signs this device in.
+- It sets the apps up. They get their access from archestra each time they
+  start, so no app keeps a key of its own.
+
+The sign-in is kept in the credential store of the system: the macOS
+Keychain, the Windows Credential Manager or the Secret Service of the
+desktop.
+
+Options:
+  --url <url>       The Archestra to sign in to, for this run.
+  --context <name>  The context to sign in to, when it is not the current one.
+  --host <host>     The context to sign in to, by its host.
+  --no-open         Print the approval address; do not open the browser.
+  -h, --help        Show this text.";
+
+const PARTS_HELP: &str = "\
+Usage: archestra parts [on|off <part>] [options]
+
+Shows or chooses what this device connects, for every app and every
+Archestra: proxy (the LLM proxy), tools (the MCP gateway), skills and
+plugins. With no action it shows the choice.
+
+- off <part>: every app that is connected now loses the part, and no app
+  gets it at its next connect.
+- on <part>: every app that is connected now gets the part again, and
+  the next connects bring it.
+
+Options:
+  --url <url>       The Archestra whose connected apps change now.
+  --context <name>  The context whose connected apps change now.
+  --host <host>     The context whose connected apps change now, by its host.
+  -h, --help        Show this text.";
+
+const LOGOUT_HELP: &str = "\
+Usage: archestra logout [options]
+
+Signs this device out of Archestra: the apps of the sign-in come off this
+device, and the sign-in ends in Archestra too.
+
+Options:
+  --url <url>       The Archestra to sign out of.
+  --context <name>  The context to sign out of, when it is not the current one.
+  --host <host>     The context to sign out of, by its host.
+  --local           Forget the sign-in on this device only, with no network.
+  -h, --help        Show this text.";
+
+const TOKEN_HELP: &str = "\
+Usage: archestra token --url <url> --for mcp|llm [--resource <url>] [--format headers|raw]
+
+Prints a short-lived token of the sign-in, for an app that archestra set
+up. Apps run it themselves; you do not need it.
+
+Options:
+  --url <url>        The Archestra of the sign-in.
+  --for mcp|llm      For the MCP gateway (with --resource), or the LLM proxy.
+  --resource <url>   The address of the MCP gateway.
+  --format headers   A JSON object of HTTP headers (the default).
+  --format raw       The token alone.
+  -h, --help         Show this text.";
 
 const CONNECT_HELP: &str = "\
 Usage: archestra connect [<app>] [options]
@@ -622,6 +700,13 @@ pub enum Command {
     Background(BackgroundArgs),
     Connect(ConnectArgs),
     Disconnect(DisconnectArgs),
+    Logout(LogoutArgs),
+    /// `archestra parts [on|off <part>]`.
+    Parts(PartsArgs),
+    /// `archestra token`: what an app runs for a short-lived token.
+    Token(TokenArgs),
+    /// `archestra --no-llm-proxy claude|codex [<args>]`.
+    RunApp(RunAppArgs),
     BridgeStart(StartArgs),
     BridgeStop,
     BridgeStatus,
@@ -673,6 +758,10 @@ pub enum Command {
 pub enum Help {
     Main,
     Install,
+    Login,
+    Logout,
+    Parts,
+    Token,
     Connect,
     Disconnect,
     Bridge,
@@ -698,6 +787,10 @@ impl Help {
         match self {
             Self::Main => MAIN_HELP,
             Self::Install => INSTALL_HELP,
+            Self::Login => LOGIN_HELP,
+            Self::Logout => LOGOUT_HELP,
+            Self::Parts => PARTS_HELP,
+            Self::Token => TOKEN_HELP,
             Self::Connect => CONNECT_HELP,
             Self::Disconnect => DISCONNECT_HELP,
             Self::Bridge => BRIDGE_HELP,
@@ -793,6 +886,10 @@ impl std::fmt::Display for Help {
         formatter.write_str(match self {
             Self::Main => "",
             Self::Install => INSTALL,
+            Self::Login => LOGIN,
+            Self::Logout => LOGOUT,
+            Self::Parts => PARTS,
+            Self::Token => TOKEN,
             Self::Connect => CONNECT,
             Self::Disconnect => DISCONNECT,
             Self::Bridge => BRIDGE,
@@ -816,6 +913,11 @@ impl std::fmt::Display for Help {
 }
 
 const INSTALL: &str = "install";
+const LOGIN: &str = "login";
+const LOGOUT: &str = "logout";
+const PARTS: &str = "parts";
+const TOKEN: &str = "token";
+const NO_LLM_PROXY: &str = "--no-llm-proxy";
 const BACKGROUND: &str = "background";
 const CONNECT: &str = "connect";
 const DISCONNECT: &str = "disconnect";
@@ -846,6 +948,11 @@ pub fn parse(
         "-h" | "--help" => Ok(Invocation::Help(Help::Main)),
         "-V" | "--version" => Ok(Invocation::Version),
         INSTALL => parse_install(arguments),
+        LOGIN => parse_login(arguments),
+        LOGOUT => parse_logout(Help::Logout, arguments),
+        PARTS => parse_parts(arguments),
+        TOKEN => parse_token(arguments),
+        NO_LLM_PROXY => parse_run_app(arguments),
         BACKGROUND => parse_background(arguments),
         CONNECT => parse_connect(arguments),
         DISCONNECT => parse_disconnect(arguments),
@@ -1079,6 +1186,8 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--list" => args.list = true,
             "--json" => args.json = true,
             "--no-open" => args.no_open = true,
+            // For the tray icon: not in the help.
+            "--grant-only" => args.grant_only = true,
             "--no-sign-in" => args.no_sign_in = true,
             "--sign-in" => args.sign_in = true,
             "--part" => {
@@ -1166,6 +1275,182 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
         }
     }
     Ok(Invocation::Run(Command::Connect(args)))
+}
+
+/// `archestra login`: a connect of every app, signed in by its approval.
+fn parse_login(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Login,
+        text: text.to_owned(),
+    };
+    let mut args = ConnectArgs {
+        login: true,
+        yes: true,
+        ..ConnectArgs::default()
+    };
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => args.url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
+            "--context" => {
+                args.context = Some(arguments.next().ok_or(refuse("--context needs a name"))?);
+            }
+            "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
+            "--no-open" => args.no_open = true,
+            // For the tray icon: not in the help.
+            "--events" => args.events = true,
+            CANCEL_OPTION => args.cancel_on_stdin = true,
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Login)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Login,
+                    argument,
+                });
+            }
+        }
+    }
+    if more_than_one(&args.url, &args.context, &args.host) {
+        return Err(refuse(URL_AND_CONTEXT));
+    }
+    Ok(Invocation::Run(Command::Connect(args)))
+}
+
+/// `archestra logout`.
+fn parse_logout(
+    command: Help,
+    mut arguments: impl Iterator<Item = String>,
+) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command,
+        text: text.to_owned(),
+    };
+    let mut args = LogoutArgs::default();
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => args.url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
+            "--context" => {
+                args.context = Some(arguments.next().ok_or(refuse("--context needs a name"))?);
+            }
+            "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
+            "--local" if command == Help::Logout => args.local = true,
+            "-h" | "--help" => return Ok(Invocation::Help(command)),
+            _ => return Err(CliError::UnknownArgument { command, argument }),
+        }
+    }
+    if more_than_one(&args.url, &args.context, &args.host) {
+        return Err(refuse(URL_AND_CONTEXT));
+    }
+    Ok(Invocation::Run(Command::Logout(args)))
+}
+
+/// `archestra parts [on|off <part>] [--url|--context|--host] [--grant-only]`.
+fn parse_parts(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Parts,
+        text: text.to_owned(),
+    };
+    let mut args = PartsArgs {
+        set: None,
+        url: None,
+        context: None,
+        host: None,
+        grant_only: false,
+    };
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "on" | "off" if args.set.is_none() => {
+                let named = arguments
+                    .next()
+                    .ok_or(refuse("name the part: proxy, tools, skills or plugins"))?;
+                let part = Part::from_name(&named)
+                    .filter(|part| choice::CHOOSABLE.contains(part))
+                    .ok_or(refuse("a part is proxy, tools, skills or plugins"))?;
+                args.set = Some((part, argument == "on"));
+            }
+            "--url" => args.url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
+            "--context" => {
+                args.context = Some(arguments.next().ok_or(refuse("--context needs a name"))?);
+            }
+            "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
+            // For the tray icon: not in the help.
+            "--grant-only" => args.grant_only = true,
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Parts)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Parts,
+                    argument,
+                });
+            }
+        }
+    }
+    if more_than_one(&args.url, &args.context, &args.host) {
+        return Err(refuse(URL_AND_CONTEXT));
+    }
+    Ok(Invocation::Run(Command::Parts(args)))
+}
+
+/// `archestra token --url <url> --for mcp|llm [--resource <url>] [--format headers|raw]`.
+fn parse_token(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Token,
+        text: text.to_owned(),
+    };
+    let (mut url, mut purpose, mut resource) = (None, None, None);
+    let mut format = TokenFormat::Headers;
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "--url" => url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
+            "--for" => {
+                purpose = Some(match arguments.next().as_deref() {
+                    Some("mcp") => TokenFor::Mcp,
+                    Some("llm") => TokenFor::Llm,
+                    _ => return Err(refuse("--for takes mcp or llm")),
+                });
+            }
+            "--resource" => {
+                resource = Some(arguments.next().ok_or(refuse("--resource needs a value"))?);
+            }
+            "--format" => {
+                format = match arguments.next().as_deref() {
+                    Some("headers") => TokenFormat::Headers,
+                    Some("raw") => TokenFormat::Raw,
+                    _ => return Err(refuse("--format takes headers or raw")),
+                };
+            }
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Token)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Token,
+                    argument,
+                });
+            }
+        }
+    }
+    let url = url.ok_or(refuse("--url is necessary"))?;
+    let purpose = purpose.ok_or(refuse("--for is necessary"))?;
+    if purpose == TokenFor::Mcp && resource.is_none() {
+        return Err(refuse("--for mcp needs --resource"));
+    }
+    Ok(Invocation::Run(Command::Token(TokenArgs {
+        url,
+        purpose,
+        resource,
+        format,
+    })))
+}
+
+/// `archestra --no-llm-proxy claude|codex [<args>]`: every word after the
+/// app is the app's.
+fn parse_run_app(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    match arguments.next().as_deref() {
+        Some(app @ ("claude" | "codex")) => Ok(Invocation::Run(Command::RunApp(RunAppArgs {
+            app: app.to_owned(),
+            args: arguments.map(Into::into).collect(),
+        }))),
+        _ => Err(CliError::Apps {
+            command: Help::Main,
+            text: "--no-llm-proxy needs the app: archestra --no-llm-proxy claude, or archestra --no-llm-proxy codex".to_owned(),
+        }),
+    }
 }
 
 const URL_AND_CONTEXT: &str = "--url, --context and --host do not go together: give one of them";
@@ -2729,6 +3014,200 @@ mod tests {
 
     /// The sign-in options, and `--events` for the tray icon (not in the
     /// help).
+    #[test]
+    fn login_is_a_connect_of_every_app_with_the_sign_in() {
+        assert_eq!(
+            parse_strs(&["login"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                login: true,
+                yes: true,
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["login", "--host", "a.example.com", "--no-open"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                login: true,
+                yes: true,
+                host: Some("a.example.com".to_owned()),
+                no_open: true,
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["login", "-h"]),
+            Ok(Invocation::Help(Help::Login))
+        );
+        assert!(matches!(
+            parse_strs(&["login", "--url", "https://a.example.com", "--context", "x"]),
+            Err(CliError::Apps {
+                command: Help::Login,
+                ..
+            })
+        ));
+        // An app is not a word of login: it signs in every app.
+        assert!(matches!(
+            parse_strs(&["login", "claude-code"]),
+            Err(CliError::UnknownArgument {
+                command: Help::Login,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn logout_takes_the_deployment() {
+        assert_eq!(
+            parse_strs(&["logout", "--context", "staging"]),
+            Ok(Invocation::Run(Command::Logout(LogoutArgs {
+                context: Some("staging".to_owned()),
+                ..LogoutArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["logout", "--local"]),
+            Ok(Invocation::Run(Command::Logout(LogoutArgs {
+                local: true,
+                ..LogoutArgs::default()
+            })))
+        );
+    }
+
+    #[test]
+    fn parts_shows_or_turns_a_part_on_or_off_for_every_app() {
+        let parts = |set: Option<(Part, bool)>| PartsArgs {
+            set,
+            url: None,
+            context: None,
+            host: None,
+            grant_only: false,
+        };
+        assert_eq!(
+            parse_strs(&["parts"]),
+            Ok(Invocation::Run(Command::Parts(parts(None))))
+        );
+        assert_eq!(
+            parse_strs(&["parts", "off", "proxy"]),
+            Ok(Invocation::Run(Command::Parts(parts(Some((
+                Part::Proxy,
+                false
+            ))))))
+        );
+        assert_eq!(
+            parse_strs(&["parts", "on", "tools", "--context", "lab", "--grant-only"]),
+            Ok(Invocation::Run(Command::Parts(PartsArgs {
+                context: Some("lab".to_owned()),
+                grant_only: true,
+                ..parts(Some((Part::Tools, true)))
+            })))
+        );
+        // The launch check is no choice, and a part needs a name.
+        for wrong in [&["parts", "off", "launch"][..], &["parts", "on"]] {
+            assert!(
+                matches!(
+                    parse_strs(wrong),
+                    Err(CliError::Apps {
+                        command: Help::Parts,
+                        ..
+                    })
+                ),
+                "{wrong:?}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["parts", "--help"]),
+            Ok(Invocation::Help(Help::Parts))
+        );
+    }
+
+    #[test]
+    fn token_takes_the_purpose_the_resource_and_the_format() {
+        assert_eq!(
+            parse_strs(&["token", "--url", "https://a.example.com", "--for", "llm"]),
+            Ok(Invocation::Run(Command::Token(TokenArgs {
+                url: "https://a.example.com".to_owned(),
+                purpose: TokenFor::Llm,
+                resource: None,
+                format: TokenFormat::Headers,
+            })))
+        );
+        assert_eq!(
+            parse_strs(&[
+                "token",
+                "--url",
+                "https://a.example.com",
+                "--for",
+                "mcp",
+                "--resource",
+                "https://a.example.com/v1/mcp/1",
+                "--format",
+                "raw",
+            ]),
+            Ok(Invocation::Run(Command::Token(TokenArgs {
+                url: "https://a.example.com".to_owned(),
+                purpose: TokenFor::Mcp,
+                resource: Some("https://a.example.com/v1/mcp/1".to_owned()),
+                format: TokenFormat::Raw,
+            })))
+        );
+        for words in [
+            &["token", "--for", "llm"][..],
+            &["token", "--url", "https://a.example.com"],
+            &["token", "--url", "https://a.example.com", "--for", "mcp"],
+            &["token", "--url", "https://a.example.com", "--for", "chat"],
+            &[
+                "token",
+                "--url",
+                "https://a.example.com",
+                "--for",
+                "llm",
+                "--format",
+                "env",
+            ],
+        ] {
+            assert!(
+                matches!(
+                    parse_strs(words),
+                    Err(CliError::Apps {
+                        command: Help::Token,
+                        ..
+                    })
+                ),
+                "{words:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_llm_proxy_passes_every_later_word_to_the_app() {
+        assert_eq!(
+            parse_strs(&["--no-llm-proxy", "claude", "-p", "--help", "hi"]),
+            Ok(Invocation::Run(Command::RunApp(RunAppArgs {
+                app: "claude".to_owned(),
+                args: vec!["-p".into(), "--help".into(), "hi".into()],
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["--no-llm-proxy", "codex"]),
+            Ok(Invocation::Run(Command::RunApp(RunAppArgs {
+                app: "codex".to_owned(),
+                args: Vec::new(),
+            })))
+        );
+        for words in [&["--no-llm-proxy"][..], &["--no-llm-proxy", "cursor"]] {
+            assert!(
+                matches!(
+                    parse_strs(words),
+                    Err(CliError::Apps {
+                        command: Help::Main,
+                        ..
+                    })
+                ),
+                "{words:?}"
+            );
+        }
+    }
+
     #[test]
     fn connect_takes_the_sign_in_options_and_events() {
         let connect = |words: &[&str]| match parse_strs(words) {

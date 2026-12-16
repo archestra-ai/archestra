@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { CONNECTION_SETUP_REVISION } from "@archestra/shared/connect";
 import { INSTALLER_CLIENT_IDS } from "@archestra/shared/connection-setup";
 import config from "@/config";
 import OrganizationModel from "@/models/organization";
@@ -98,7 +99,7 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
       label: "Claude Code",
       enabled: true,
       hasPlan: true,
-      revision: 1,
+      revision: CONNECTION_SETUP_REVISION["claude-code"],
       minProgramVersion: "0.2.0",
       command: "claude",
       quitsApp: false,

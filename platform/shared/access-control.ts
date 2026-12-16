@@ -657,9 +657,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetClientConnection]: {},
   [RouteId.DecideClientConnection]: {},
   // Public calls of the `archestra` program, authenticated by a ticket, the
-  // device code or a setup's revoke token.
+  // device code, a setup's legacy token or the CLI grant's connect token.
+  [RouteId.RedeemClientConnectionGrant]: {},
+  [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
   [RouteId.RefreshClientConnectionPlan]: {},
+  [RouteId.PrepareClientConnectionSetups]: {},
   [RouteId.ReissueClientConnectionTicket]: {},
   [RouteId.ReportClientConnectionResult]: {},
   [RouteId.RevokeClientConnectionSetup]: {},
@@ -679,6 +682,7 @@ export const requiredEndpointPermissionsMap: Partial<
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
   [RouteId.StartDesktopDeviceSignIn]: {},
+  [RouteId.RegisterDesktopDeviceWithGrant]: {},
   [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},

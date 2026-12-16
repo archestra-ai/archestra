@@ -4887,6 +4887,13 @@
       "when": 1797455431916,
       "tag": "0697_chunky_rocket_raccoon",
       "breakpoints": true
+    },
+    {
+      "idx": 698,
+      "version": "7",
+      "when": 1797459542144,
+      "tag": "0698_outgoing_madripoor",
+      "breakpoints": true
     }
   ]
 }

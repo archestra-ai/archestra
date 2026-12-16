@@ -127,11 +127,14 @@ pub async fn take_run(remote: &Remote, run: &str) -> Result<String, RemoteError>
 /// Starts a request for `apps`. `run`: a connect run that this program
 /// took ([`take_run`]); a deployment that knows runs then lets the page
 /// follow the approval. Only a taken run is sent: the body is strict.
+/// `sign_in`: the approval is this program's sign-in, and the deployment
+/// builds each app's setup; sent only to a deployment with the CLI grant.
 pub async fn start(
     remote: &Remote,
     apps: &[RequestedApp],
     device_name: &str,
     run: Option<&str>,
+    sign_in: bool,
 ) -> Result<Started, RemoteError> {
     let clients: Vec<Value> = apps
         .iter()
@@ -158,6 +161,9 @@ pub async fn start(
     }
     if let Some(run) = run {
         body["run"] = json!(run);
+    }
+    if sign_in {
+        body["signIn"] = json!(true);
     }
     let answer = remote.post("/api/client-connections", &body).await?;
     read(remote, answer)
@@ -202,22 +208,25 @@ pub enum PlanFetchError {
 }
 
 /// Redeems a ticket for the app's plan. A ticket works one time.
-pub async fn plan(remote: &Remote, ticket: &str) -> Result<Plan, PlanFetchError> {
-    let answer = remote
-        .post(
-            "/api/client-connections/plan",
-            &json!({ "ticket": ticket, "programVersion": PROGRAM_VERSION }),
-        )
-        .await?;
-    let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
-    let revoke_token = plan
-        .get("revokeToken")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Plan::from_value(plan).map_err(|source| PlanFetchError::Refused {
-        source,
-        revoke_token,
-    })
+/// `grant_token`: a `connect` token of the CLI grant that the approval was
+/// redeemed for; the plan's token is then the grant's marker of the setup
+/// ([`crate::grant::marker`]). `app_version`: the app's version, as this
+/// computer has it.
+pub async fn plan(
+    remote: &Remote,
+    ticket: &str,
+    grant_token: Option<&str>,
+    app_version: Option<&str>,
+) -> Result<Plan, PlanFetchError> {
+    let mut body = json!({ "ticket": ticket, "programVersion": PROGRAM_VERSION });
+    if let Some(token) = grant_token {
+        body["token"] = json!(token);
+    }
+    if let Some(version) = app_version {
+        body["appVersion"] = json!(version);
+    }
+    let answer = remote.post("/api/client-connections/plan", &body).await?;
+    read_plan(answer, grant_token.is_some())
 }
 
 /// What the deployment said to the ask for a setup's fresh plan.
@@ -234,6 +243,73 @@ pub enum Fresh {
     FirstTime,
 }
 
+/// The setups the deployment built for a signed-in program, with no
+/// approval: one per app it could set up, and why it left out the others.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prepared {
+    pub setups: Vec<PreparedSetup>,
+    pub refused: Vec<RefusedApp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedSetup {
+    pub client_id: String,
+    pub setup_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedApp {
+    pub client_id: String,
+    pub reason: String,
+}
+
+/// Asks the deployment to build the setup of each of `apps` for this
+/// computer's sign-in, with no approval: from the Connect page's choices of
+/// `run`, else the app's earlier setup, else the page's defaults. Each
+/// setup's plan then comes from [`refresh`] with its marker token.
+pub async fn prepare(
+    remote: &Remote,
+    apps: &[RequestedApp],
+    device_name: &str,
+    run: Option<&str>,
+) -> Result<Prepared, RemoteError> {
+    let token = remote.connect_token().await?;
+    let clients: Vec<Value> = apps
+        .iter()
+        .map(|app| {
+            let mut client = json!({ "clientId": app.client_id, "mode": app.mode.name() });
+            if let Some(setup_id) = &app.previous_setup_id {
+                client["previousSetupId"] = json!(setup_id);
+            }
+            // The parts asked for: the deployment builds the setup with the
+            // others, adding a part the earlier setup did not have.
+            if let Some(exclude) = &app.exclude {
+                let names: Vec<&str> = exclude.iter().map(|part| part.name()).collect();
+                client["exclude"] = json!(names);
+            }
+            client
+        })
+        .collect();
+    let mut body = json!({
+        "token": token,
+        "clients": clients,
+        "platform": platform(),
+        "programVersion": PROGRAM_VERSION,
+    });
+    let device_name: String = device_name.trim().chars().take(64).collect();
+    if !device_name.is_empty() {
+        body["deviceName"] = json!(device_name);
+    }
+    if let Some(run) = run {
+        body["run"] = json!(run);
+    }
+    let answer = remote.post("/api/client-connections/setups", &body).await?;
+    read(remote, answer)
+}
+
 /// Asks for the fresh plan of a setup with the setup's token: a client
 /// that the deployment remembers connects again with no approval. `run`: a
 /// connect run that this program took, so that the page follows the
@@ -243,32 +319,59 @@ pub async fn refresh(
     remote: &Remote,
     token: &str,
     run: Option<&str>,
+    app_version: Option<&str>,
 ) -> Result<Fresh, PlanFetchError> {
-    let mut body = json!({ "token": token, "programVersion": PROGRAM_VERSION });
+    let (sent, setup_id) = match remote.credential(token).await {
+        Ok(credential) => credential,
+        // Signed out: the approval signs in again.
+        Err(RemoteError::SignedOut { .. }) => return Ok(Fresh::FirstTime),
+        Err(error) => return Err(error.into()),
+    };
+    let mut body = json!({ "token": sent, "programVersion": PROGRAM_VERSION });
+    if let Some(setup_id) = &setup_id {
+        body["setupId"] = json!(setup_id);
+    }
     if let Some(run) = run {
         body["run"] = json!(run);
+    }
+    if let Some(version) = app_version {
+        body["appVersion"] = json!(version);
     }
     let answer = match remote.post("/api/client-connections/refresh", &body).await {
         Ok(answer) => answer,
         Err(error) if matches!(error.status(), Some(404 | 410)) => return Ok(Fresh::FirstTime),
         Err(error) => return Err(error.into()),
     };
-    let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
     // A deployment from before the field never follows a page's choices.
     let from_page = answer.get("fromPage").and_then(Value::as_bool) == Some(true);
-    let revoke_token = plan
-        .get("revokeToken")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Plan::from_value(plan)
-        .map(|plan| Fresh::Plan {
-            plan: Box::new(plan),
-            from_page,
-        })
-        .map_err(|source| PlanFetchError::Refused {
-            source,
-            revoke_token,
-        })
+    read_plan(answer, setup_id.is_some()).map(|plan| Fresh::Plan {
+        plan: Box::new(plan),
+        from_page,
+    })
+}
+
+/// The plan of an answer. `of_grant`: its token is a `connect` token of
+/// the CLI grant, which ends in minutes: the plan keeps the setup's marker
+/// in its place.
+fn read_plan(answer: Value, of_grant: bool) -> Result<Plan, PlanFetchError> {
+    let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
+    let setup_id = plan.get("setupId").and_then(Value::as_str);
+    let revoke_token = match (of_grant, setup_id) {
+        (true, Some(setup_id)) => Some(crate::grant::marker(setup_id)),
+        (true, None) => None,
+        (false, _) => plan
+            .get("revokeToken")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    };
+    let mut plan = Plan::from_value(plan).map_err(|source| PlanFetchError::Refused {
+        source,
+        revoke_token: revoke_token.clone(),
+    })?;
+    if of_grant && let Some(token) = revoke_token {
+        plan.revoke_token = token;
+    }
+    Ok(plan)
 }
 
 /// Gives an approved app's ticket ten more minutes, up to an hour after the

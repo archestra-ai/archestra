@@ -2,23 +2,27 @@ import type {
   ConnectResultDetails,
   ConnectResultOutcome,
 } from "@archestra/shared/connect";
-import { withDbTransaction } from "@/database";
+import { type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
 import ConnectionSetupModel from "@/models/connection-setup";
 import SkillMarketplaceCredentialModel from "@/models/skill-marketplace-credential";
 import SkillShareLinkModel from "@/models/skill-share-link";
 import { sha256Hex } from "@/services/connect-tickets";
 import { dropRevokedSkillShareLinkRepo } from "@/services/skill-share-link";
-import { ApiError, readConnectionSetupResult } from "@/types";
+import {
+  ApiError,
+  type ConnectionSetup,
+  readConnectionSetupResult,
+} from "@/types";
 
 /**
  * Revokes one setup by the revoke token its plan carried: `archestra
  * disconnect`, or a connect that failed. Revoking an already revoked setup
  * succeeds again.
  *
- * Only this setup and its skills link go: the share link and the marketplace
- * credentials minted for it. The virtual key, the passthrough key, OAuth
- * grants and the user's other setups stay, as they may serve other computers.
+ * This legacy cst path revokes only this setup and its skills link. The virtual
+ * key, passthrough key, OAuth grants and other setups stay. A connect-token
+ * revoke instead uses revokeArchestraCliGrant and ends the whole CLI grant.
  */
 export async function revokeConnectionSetup(revokeToken: string) {
   const revoked = await withDbTransaction(async (tx) => {
@@ -46,6 +50,30 @@ export async function revokeConnectionSetup(revokeToken: string) {
   return revoked.setup;
 }
 
+/** Revoke one already-identified setup inside the caller's transaction. */
+export async function revokeConnectionSetupById(params: {
+  setupId: string;
+  tx: Transaction;
+}): Promise<{ shareLinkId: string | null }> {
+  const setup = await ConnectionSetupModel.revokeById({
+    id: params.setupId,
+    tx: params.tx,
+  });
+  if (!setup) return { shareLinkId: null };
+  const link = setup.skillShareLinkId
+    ? await SkillShareLinkModel.revoke({
+        id: setup.skillShareLinkId,
+        organizationId: setup.organizationId,
+        tx: params.tx,
+      })
+    : null;
+  await SkillMarketplaceCredentialModel.deleteForConnectionSetup({
+    connectionSetupId: setup.id,
+    tx: params.tx,
+  });
+  return { shareLinkId: link?.id ?? null };
+}
+
 /**
  * The program's report of one app's outcome. A failed connect revokes the
  * setup. An applied one keeps what the report carries: the parts after the
@@ -57,21 +85,20 @@ export async function revokeConnectionSetup(revokeToken: string) {
  * they are; the Connect page shows it as not connected until an applied
  * result or a fresh plan.
  */
-export async function recordConnectResult(params: {
-  revokeToken: string;
+export async function recordConnectionSetupResult(params: {
+  setup: ConnectionSetup;
   outcome: ConnectResultOutcome;
-  /** The parts of the setup and the gateway sign-in, from a program that reports them. */
   details?: ConnectResultDetails;
 }): Promise<void> {
-  if (params.outcome === "failed") {
-    await revokeConnectionSetup(params.revokeToken);
+  const { setup, outcome } = params;
+  if (outcome === "failed") {
+    const { shareLinkId } = await withDbTransaction((tx) =>
+      revokeConnectionSetupById({ setupId: setup.id, tx }),
+    );
+    if (shareLinkId) dropRevokedSkillShareLinkRepo(shareLinkId);
     return;
   }
-  const setup = await ConnectionSetupModel.findByRevokeTokenHash(
-    sha256Hex(params.revokeToken),
-  );
-  if (!setup) throw new ApiError(404, UNKNOWN_TOKEN);
-  if (params.outcome === "disconnected") {
+  if (outcome === "disconnected") {
     await ConnectionSetupModel.mergeConnectResult({
       id: setup.id,
       report: { disconnectedAt: new Date().toISOString() },
@@ -101,6 +128,27 @@ export async function recordConnectResult(params: {
     },
     "connection setup result",
   );
+}
+
+export async function recordConnectResult(params: {
+  revokeToken: string;
+  outcome: ConnectResultOutcome;
+  /** The parts of the setup and the gateway sign-in, from a program that reports them. */
+  details?: ConnectResultDetails;
+}): Promise<void> {
+  if (params.outcome === "failed") {
+    await revokeConnectionSetup(params.revokeToken);
+    return;
+  }
+  const setup = await ConnectionSetupModel.findByRevokeTokenHash(
+    sha256Hex(params.revokeToken),
+  );
+  if (!setup) throw new ApiError(404, UNKNOWN_TOKEN);
+  return recordConnectionSetupResult({
+    setup,
+    outcome: params.outcome,
+    details: params.details,
+  });
 }
 
 // === Internal helpers

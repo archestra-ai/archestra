@@ -24,7 +24,18 @@ const FIXTURE_ORIGIN: &str = "https://archestra.example.com";
 /// A plan of `tests/fixtures/plans`, as the deployment at `base_url` would
 /// send it.
 pub(crate) fn plan_of(name: &str, base_url: &str) -> Plan {
-    let text = std::fs::read_to_string(Path::new(FIXTURES).join("plans").join(name))
+    plan_in("plans", name, base_url)
+}
+
+/// A plan of revision 1 (`tests/fixtures/plans-revision-1`), with the
+/// launch check that today's plans no longer have: the setup of a computer
+/// connected before, which the program still runs and takes off.
+pub(crate) fn plan_of_revision_1(name: &str, base_url: &str) -> Plan {
+    plan_in("plans-revision-1", name, base_url)
+}
+
+fn plan_in(folder: &str, name: &str, base_url: &str) -> Plan {
+    let text = std::fs::read_to_string(Path::new(FIXTURES).join(folder).join(name))
         .expect("plan file")
         .replace(FIXTURE_ORIGIN, base_url);
     Plan::from_json(&text).unwrap_or_else(|error| panic!("{name}: {error}"))
@@ -37,8 +48,9 @@ pub(crate) struct Connected {
     pub(crate) before: std::collections::BTreeMap<String, Option<Vec<u8>>>,
 }
 
+/// A computer connected before today's plans: with the launch check.
 pub(crate) fn connected(mock: &MockDeployment) -> Connected {
-    let plan = plan_of(EVERYTHING, &mock.base_url);
+    let plan = plan_of_revision_1(EVERYTHING, &mock.base_url);
     let computer = Computer::for_plan(&plan, false);
     let before = computer.tree();
     let run = Run::new(&computer, false);

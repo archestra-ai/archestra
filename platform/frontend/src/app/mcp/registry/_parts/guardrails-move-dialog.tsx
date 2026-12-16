@@ -313,16 +313,26 @@ export function GuardrailsMoveDialog({
             <span>Checking what happens to its Guardrails rules…</span>
           </p>
         ) : started ? (
-          <MoveProgress
-            server={server}
-            found={found}
-            carries={carries}
-            keeping={found.outcome === "choice" && choice === "keep"}
-            {...(named ? { named } : {})}
-            deleting={deleting !== undefined}
-            run={run}
-            live={live}
-          />
+          <>
+            <MoveProgress
+              server={server}
+              found={found}
+              carries={carries}
+              keeping={found.outcome === "choice" && choice === "keep"}
+              {...(named ? { named } : {})}
+              deleting={deleting !== undefined}
+              run={run}
+              live={live}
+            />
+            {/* A move that follows the rename waits for this dialog. */}
+            {run.state === "moved" && !finished && !next ? (
+              <ClosesSafelyHint
+                where={
+                  deleting ? "on the MCP registry" : "on the server's page"
+                }
+              />
+            ) : null}
+          </>
         ) : (
           <>
             {deleting?.details}
@@ -418,6 +428,21 @@ export function GuardrailsMoveDialog({
         )}
       </div>
     </StandardFormDialog>
+  );
+}
+
+/**
+ * Said while the pull request is on its way, once the dialog can be closed:
+ * closing it loses nothing, and `where` names the Show progress that opens
+ * it again.
+ */
+export function ClosesSafelyHint({ where }: { where: string }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      You can close this window. Guardrails keep updating in the background, and{" "}
+      <span className="font-medium text-foreground">Show progress</span> {where}{" "}
+      opens this again.
+    </p>
   );
 }
 

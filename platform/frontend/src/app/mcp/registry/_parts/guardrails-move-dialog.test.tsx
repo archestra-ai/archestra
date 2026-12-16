@@ -322,6 +322,9 @@ describe("GuardrailsMoveDialog", () => {
     });
     expect(dialog).toHaveTextContent("Moving notes to Launch…");
     expect(footerClose()).toBeDisabled();
+    expect(dialog).not.toHaveTextContent(
+      "You can close this window. Guardrails keep updating in the background",
+    );
 
     // The move came back while the pull request still waits to merge.
     progress({ state: "opened", pullRequest: PULL });
@@ -336,6 +339,9 @@ describe("GuardrailsMoveDialog", () => {
     );
     expect(dialog).toHaveTextContent(
       "Waiting for its checks, then it merges by itself",
+    );
+    expect(dialog).toHaveTextContent(
+      "You can close this window. Guardrails keep updating in the background, and Show progress on the server's page opens this again.",
     );
 
     progress({
@@ -361,6 +367,9 @@ describe("GuardrailsMoveDialog", () => {
     );
     expect(dialog).toHaveTextContent(
       "Guardrails rules moved to the policy of Launch",
+    );
+    expect(dialog).not.toHaveTextContent(
+      "You can close this window. Guardrails keep updating in the background",
     );
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(onDone).toHaveBeenCalled();

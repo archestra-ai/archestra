@@ -19,7 +19,7 @@ import {
   useAppaGithubSync,
 } from "@/lib/openappa-github-sync.query";
 import { FolderRows } from "./delete-environment-dialog";
-import { MovedDocuments } from "./guardrails-move-dialog";
+import { ClosesSafelyHint, MovedDocuments } from "./guardrails-move-dialog";
 
 /** Where the save stands, as the environment's form knows it. */
 export type EnvironmentFoldersRun =
@@ -185,7 +185,11 @@ export function EnvironmentFoldersDialog({
               </ProgressRow>
             ) : null}
           </ul>
-        ) : (
+        ) : null}
+        {started && writes && saved && !finished ? (
+          <ClosesSafelyHint where="above the environments" />
+        ) : null}
+        {started ? null : (
           <>
             {deleting?.details}
             <FoldersAsked

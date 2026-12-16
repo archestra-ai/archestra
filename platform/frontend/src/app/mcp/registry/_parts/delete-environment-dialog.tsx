@@ -55,6 +55,7 @@ import {
   type EnvironmentFoldersRun,
 } from "./environment-folders-dialog";
 import {
+  ClosesSafelyHint,
   type GuardrailsMovePreview,
   type GuardrailsMoveProgress,
   type GuardrailsMoveRun,
@@ -720,6 +721,9 @@ function DeletionProgress({
           ) : null}
         </ul>
       </div>
+      {looked && folders.state === "pull_open" ? (
+        <ClosesSafelyHint where="above the environments" />
+      ) : null}
       {removal.state === "failed" || removal.state === "stopped" ? (
         <p className="text-destructive text-sm">
           <span>

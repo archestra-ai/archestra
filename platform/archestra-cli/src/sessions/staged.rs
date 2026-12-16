@@ -45,6 +45,14 @@ pub(crate) struct Staged {
     pub include_setup: BTreeSet<String>,
     #[serde(default)]
     pub exclude_setup: BTreeSet<String>,
+    /// The agent gave the whole list ([`Staged::set_exact`]): only the
+    /// sessions in `include` and `again` go.
+    #[serde(default)]
+    pub only: bool,
+    /// With `only`: the sessions not in the list are left out for good,
+    /// not kept for later.
+    #[serde(default)]
+    pub exclude_others: bool,
 }
 
 /// What a session staged as.
@@ -113,6 +121,22 @@ impl Staged {
         set.insert(id.to_owned());
     }
 
+    /// The whole list of what goes: these sessions, and these again. The
+    /// others are left out with `exclude_others`, else kept for later. The
+    /// choices of projects, rule files and skills stay.
+    pub(crate) fn set_exact(
+        &mut self,
+        include: BTreeSet<String>,
+        again: BTreeSet<String>,
+        exclude_others: bool,
+    ) {
+        self.include = include.difference(&again).cloned().collect();
+        self.again = again;
+        self.exclude.clear();
+        self.only = true;
+        self.exclude_others = exclude_others;
+    }
+
     pub(crate) fn set_project(&mut self, name: &str, included: Option<bool>) {
         self.include_projects.remove(name);
         self.exclude_projects.remove(name);
@@ -176,6 +200,10 @@ pub(crate) struct Plan {
     /// Staged sessions that cannot change: Archestra has them, or they
     /// upload now.
     pub unchanged: Vec<String>,
+    /// With a whole list: the sessions not on Archestra that are not in it
+    /// and stay for later, not left out. Those approved before go back to
+    /// waiting for a review.
+    pub later: Vec<String>,
 }
 
 impl Plan {
@@ -206,20 +234,40 @@ impl Plan {
                 on_archestra.push(index);
                 continue;
             }
-            let goes = match choice {
-                Some(Choice::Exclude) if open => {
-                    plan.excluded.push(row.session_id.clone());
-                    false
+            let goes = if staged.only {
+                match choice {
+                    Some(Choice::Again) => true,
+                    Some(Choice::Include) if open => true,
+                    Some(Choice::Include) => {
+                        plan.unchanged.push(row.session_id.clone());
+                        false
+                    }
+                    _ if !open => false,
+                    _ if staged.exclude_others || choice == Some(Choice::Exclude) => {
+                        plan.excluded.push(row.session_id.clone());
+                        false
+                    }
+                    _ => {
+                        plan.later.push(row.session_id.clone());
+                        false
+                    }
                 }
-                Some(Choice::Again) => true,
-                Some(Choice::Include) if open => true,
-                Some(_) => {
-                    plan.unchanged.push(row.session_id.clone());
-                    false
-                }
-                None => {
-                    row.state == SessionState::Waiting
-                        || (proposed.contains(&index) && chosen.rows[index].checked)
+            } else {
+                match choice {
+                    Some(Choice::Exclude) if open => {
+                        plan.excluded.push(row.session_id.clone());
+                        false
+                    }
+                    Some(Choice::Again) => true,
+                    Some(Choice::Include) if open => true,
+                    Some(_) => {
+                        plan.unchanged.push(row.session_id.clone());
+                        false
+                    }
+                    None => {
+                        row.state == SessionState::Waiting
+                            || (proposed.contains(&index) && chosen.rows[index].checked)
+                    }
                 }
             };
             if goes {
@@ -312,6 +360,12 @@ impl Plan {
                 plural(self.excluded.len(), "session")
             ));
         }
+        if !self.later.is_empty() {
+            lines.push(format!(
+                "Keep {} for later: they do not go now, and a later review proposes them.",
+                plural(self.later.len(), "other session")
+            ));
+        }
         let along: Vec<&Along> = self.setup.iter().filter(|along| along.goes).collect();
         if !along.is_empty() {
             let rules = along
@@ -365,6 +419,15 @@ pub(crate) fn apply(store: &Store, plan: &Plan, staged: &Staged) -> io::Result<(
     for id in &plan.excluded {
         if let Some(mut entry) = store.entry(id) {
             entry.decision = Decision::Excluded;
+            store.save_entry(id, &entry)?;
+        }
+    }
+    // Not in the whole list: an approval from before does not hold now.
+    for id in &plan.later {
+        if let Some(mut entry) = store.entry(id)
+            && matches!(entry.decision, Decision::Approved { .. })
+        {
+            entry.decision = Decision::None;
             store.save_entry(id, &entry)?;
         }
     }

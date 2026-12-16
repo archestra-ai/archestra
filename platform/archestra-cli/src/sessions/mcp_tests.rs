@@ -437,3 +437,83 @@ fn the_selection_starts_as_the_review_proposes_and_each_change_shows_it_again() 
         SessionState::New
     );
 }
+
+#[test]
+fn the_agent_sets_the_whole_list_by_id_or_by_path_and_the_rest_waits() {
+    let home = home();
+    let listed = run(
+        home.path(),
+        &[initialize(true), call(1, "list_sessions", json!({}))],
+    );
+    let sessions = structured(&listed, 1)["sessions"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let path_of = |id: &str| {
+        sessions.iter().find(|session| session["id"] == id).unwrap()["path"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    // The path of a transcript is a file the agent can read itself.
+    assert!(
+        fs::read_to_string(path_of("s3"))
+            .unwrap()
+            .contains("garden")
+    );
+
+    let run = run(
+        home.path(),
+        &[
+            initialize(true),
+            call(
+                1,
+                "set_selection",
+                json!({"session_ids": ["s1"], "paths": [path_of("s3")]}),
+            ),
+            call(2, "set_selection", json!({"paths": ["/nowhere/x.jsonl"]})),
+            call(3, "upload", json!({})),
+            json!({"jsonrpc": "2.0", "id": "archestra-sessions-1",
+                "result": {"action": "accept", "content": {"confirm": true}}}),
+        ],
+    );
+    let selection = structured(&run, 1);
+    let mut going = ids_of(&selection["sessions"], "sessionId");
+    going.sort();
+    assert_eq!(going, ["s1", "s3"]);
+    assert_eq!(selection["later"], json!(["s2"]));
+    assert!(selection["next"].as_str().unwrap().contains("wait"));
+    assert!(is_error(&run, 2), "an unknown path changes nothing");
+    assert_eq!(run.uploads, 1);
+    let store = store(home.path());
+    assert_eq!(store.entry("s1").unwrap().state(), SessionState::Waiting);
+    assert_eq!(store.entry("s3").unwrap().state(), SessionState::Waiting);
+    // Not in the list and kept for later: neither sent nor left out.
+    assert_eq!(store.entry("s2").unwrap().state(), SessionState::New);
+}
+
+#[test]
+fn others_exclude_leaves_out_every_session_not_in_the_list() {
+    let home = home();
+    let run = run(
+        home.path(),
+        &[
+            initialize(true),
+            call(
+                1,
+                "set_selection",
+                json!({"session_ids": ["s1"], "others": "exclude"}),
+            ),
+        ],
+    );
+    let selection = structured(&run, 1);
+    let mut excluded: Vec<String> = serde_json::from_value(selection["excluded"].clone()).unwrap();
+    excluded.sort();
+    assert_eq!(excluded, ["s2", "s3"]);
+    assert!(
+        selection["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Leave out 2 sessions")
+    );
+}

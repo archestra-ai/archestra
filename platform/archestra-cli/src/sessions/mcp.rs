@@ -55,22 +55,27 @@ Dreamer, which learns from them.
 How to work with the person:
 1. The selection starts as the review proposes it: every session not on \
 Archestra yet, of the projects not left out before, newest first. Show it \
-with preview_upload: the sessions by project with their size, and the rule \
-files and skills that go along.
-2. Each request of the person changes the selection with stage: leave out or \
-add sessions, whole projects, rule files and skills. For words (a customer, \
-a topic), find the sessions with search_sessions and exclude its allIds. \
-Search only for what the person names; do not invent searches.
-3. After every change, show the whole selection again as stage returns it, \
-say what the change left out or added, and stop. Wait for the person's next \
-request.
-4. Call upload only when the person asks in their own words to upload. Do \
+with preview_upload.
+2. To find sessions, search however fits the request. search_sessions finds \
+words in the messages. For anything broader (personal information, customer \
+data, secrets, a topic), read the sessions yourself: list_sessions gives \
+each session's transcript file (path, JSON lines, the subagents in the \
+folder of the same name), which you can grep and read with your own tools, \
+and read_session shows a session as text. Judge what you find; do not ask \
+the person for search terms you can work out yourself.
+3. Talk with the person about what you found, and change the selection as \
+they decide: stage leaves out or adds sessions, projects, rule files and \
+skills; set_selection takes the whole final list of sessions, by id or by \
+file path.
+4. After every change, show the selection as the tool returns it and wait \
+for the person's next request.
+5. Call upload only when the person asks in their own words to upload. Do \
 not ask whether to upload and do not offer it as a choice. upload asks them \
 to confirm once more, in their app, and then uploads in the background; \
 upload_status says how it goes.
 
-Read more with status, list_projects, list_sessions, read_session, \
-list_setup_files and read_setup_file.";
+Also: status, list_projects, list_setup_files, read_setup_file, \
+discard_selection.";
 
 /// What a tool that shows the selection tells the agent to do next.
 const SHOW_AND_WAIT: &str = "Show this selection to the person as it is now and wait for their next request. Call upload only when they ask to upload.";
@@ -246,6 +251,7 @@ impl<R: BufRead, W: Write> Server<R, W> {
             "list_setup_files" => self.list_setup_files(&arguments),
             "read_setup_file" => self.read_setup_file(&arguments),
             "stage" => self.stage(&arguments),
+            "set_selection" => self.set_selection(&arguments),
             "discard_selection" => self.discard_selection(),
             "preview_upload" => self.preview_upload(),
             "upload" => self.upload(),
@@ -616,6 +622,72 @@ impl<R: BufRead, W: Write> Server<R, W> {
         Ok(result)
     }
 
+    /// The whole list of sessions that go, by id or by file path.
+    fn set_selection(&mut self, arguments: &Value) -> ToolResult {
+        let ids = strings(arguments, "session_ids");
+        let paths = strings(arguments, "paths");
+        let again_ids = strings(arguments, "upload_again_ids");
+        let others = text(arguments, "others");
+        let exclude_others = match others.as_str() {
+            "" | "keep" => false,
+            "exclude" => true,
+            other => {
+                return Err(ToolError(format!("others is keep or exclude, not {other}")));
+            }
+        };
+        self.forget_review();
+        let store = self.store()?;
+        let home = self.home.clone();
+        let review = self.review()?;
+        let mut unknown = Vec::new();
+        let mut include = std::collections::BTreeSet::new();
+        let mut again = std::collections::BTreeSet::new();
+        for id in &ids {
+            match review.row_of(id) {
+                Some(_) => {
+                    include.insert(id.clone());
+                }
+                None => unknown.push(id.clone()),
+            }
+        }
+        for path in &paths {
+            match review.row_of_path(&home, path) {
+                Some(index) => {
+                    include.insert(review.rows[index].session_id.clone());
+                }
+                None => unknown.push(path.clone()),
+            }
+        }
+        for id in &again_ids {
+            match review.row_of(id) {
+                Some(_) => {
+                    again.insert(id.clone());
+                }
+                None => unknown.push(id.clone()),
+            }
+        }
+        if include.is_empty() && again.is_empty() && !unknown.is_empty() {
+            return Err(ToolError(format!(
+                "None of these is a session of this computer: {}. See the sessions and their paths: list_sessions.",
+                unknown.join(", ")
+            )));
+        }
+        let mut staged = Staged::read(&store);
+        let count = include.len() + again.len();
+        staged.set_exact(include, again, exclude_others);
+        staged.save(&store)?;
+        let mut result = self.selection()?;
+        let object = result.as_object_mut().expect("an object");
+        object.insert(
+            "changed".to_owned(),
+            json!({"sessions": count, "action": "set_selection", "others": if exclude_others { "exclude" } else { "keep" }}),
+        );
+        if !unknown.is_empty() {
+            object.insert("unknown".to_owned(), json!(unknown));
+        }
+        Ok(result)
+    }
+
     fn discard_selection(&mut self) -> ToolResult {
         let store = self.store()?;
         Staged::default().save(&store)?;
@@ -859,6 +931,8 @@ fn session_json(review: &Review, index: usize, staged: &Staged) -> Value {
         "bytes": row.size,
         "state": state_word(row.state),
         "staged": staged.choice(&row.session_id).map(Choice::word),
+        "path": review.paths_of(index).first().map(|path| path.to_string_lossy()),
+        "files": review.paths_of(index).len(),
     })
 }
 
@@ -871,6 +945,7 @@ fn selection_counts(staged: &Staged) -> Value {
         "excludeProjects": staged.exclude_projects,
         "includeSetup": staged.include_setup.len(),
         "excludeSetup": staged.exclude_setup.len(),
+        "wholeList": staged.only,
     })
 }
 
@@ -999,7 +1074,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "list_sessions",
-            "The Claude Code sessions of this computer, the newest first: id, project, title, last activity, size, state and what the selection does with it.",
+            "The Claude Code sessions of this computer, the newest first: id, project, title, last activity, size, state, what the selection does with it, and the path of its transcript file (JSON lines; its subagents are in the folder of the same name without .jsonl), to search and read with your own tools.",
             filter_properties(),
             &[],
             read_only.clone(),
@@ -1057,6 +1132,18 @@ fn tools() -> Vec<Value> {
                 "setup_paths": {"type": "array", "items": {"type": "string"}},
             }),
             &["action"],
+            json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}),
+        ),
+        tool(
+            "set_selection",
+            "Sets the whole list of sessions that go, after you and the person settled it: by session id, or by the path of a session's transcript file (or its folder). Only these go. The sessions not in the list are kept for later (others: keep, the default) or left out for good (others: exclude). Returns the selection to show the person; then wait. upload_again_ids sends sessions Archestra has again.",
+            json!({
+                "session_ids": {"type": "array", "items": {"type": "string"}},
+                "paths": {"type": "array", "items": {"type": "string"}, "description": "Transcript files (~/.claude/projects/<folder>/<id>.jsonl) or their folders; ~ is the home folder."},
+                "upload_again_ids": {"type": "array", "items": {"type": "string"}},
+                "others": {"type": "string", "enum": ["keep", "exclude"]},
+            }),
+            &[],
             json!({"readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}),
         ),
         tool(

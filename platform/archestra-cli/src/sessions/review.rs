@@ -475,6 +475,33 @@ impl Review {
         found.into_iter().collect()
     }
 
+    /// The files of the session of a row on this computer, the main
+    /// transcript first.
+    pub(crate) fn paths_of(&self, index: usize) -> &[PathBuf] {
+        self.rows.get(index).map_or(&[], |row| row.paths.as_slice())
+    }
+
+    /// The row of the session that has this file, or whose folder this is
+    /// (the folder of its subagents). `~` stands for `home`.
+    pub(crate) fn row_of_path(&self, home: &Path, path: &str) -> Option<usize> {
+        let path = match path.strip_prefix('~') {
+            Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
+            None => PathBuf::from(path),
+        };
+        let path = path.canonicalize().unwrap_or(path);
+        let same = |file: &PathBuf| {
+            let file = file.canonicalize().unwrap_or_else(|_| file.clone());
+            file == path || file.starts_with(&path) && file.parent() != path.parent()
+        };
+        self.rows.iter().position(|row| {
+            row.paths.iter().any(same)
+                || row
+                    .paths
+                    .first()
+                    .is_some_and(|main| main.with_extension("") == path)
+        })
+    }
+
     /// The rule file or skill at this path from `~`.
     pub(crate) fn setup_of_path(&self, path: &str) -> Option<usize> {
         self.setup.iter().position(|row| row.path == path)

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 
 class OAuthRefreshTokenModel {
@@ -78,37 +78,51 @@ class OAuthRefreshTokenModel {
 
   /** Delete every refresh row in a CLI grant's stable lineage. */
   /**
-   * Holds the refresh token `id` until the transaction ends, so a revocation
-   * of its grant waits ([`lockByGrantId`]). `false`: it is gone.
+   * The one lock that every writer of a grant's tokens takes, and its
+   * revocation: a writer that holds it commits first, so the revocation's
+   * deletes see what it wrote; one that waits finds its source token gone.
    */
-  static async lockById(params: {
+  static async lockGrant(params: {
+    grantId: string;
+    tx: Transaction;
+  }): Promise<void> {
+    await params.tx.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`oauth_grant:${params.grantId}`}, 0))`,
+    );
+  }
+
+  /** `false`: the refresh token `id` is gone. */
+  static async existsById(params: {
     id: string;
     tx: Transaction;
   }): Promise<boolean> {
     const rows = await params.tx
       .select({ id: schema.oauthRefreshTokensTable.id })
       .from(schema.oauthRefreshTokensTable)
-      .where(eq(schema.oauthRefreshTokensTable.id, params.id))
-      .for("share");
+      .where(eq(schema.oauthRefreshTokensTable.id, params.id));
     return rows.length > 0;
   }
 
   /**
-   * Locks every refresh token of a grant until the transaction ends: a replay
-   * that holds one of them ([`lockById`]) finishes first, and the next
-   * statement of the transaction sees the pair it issued.
+   * Revokes the refresh token `id` as rotated. `false`: it is gone, or was
+   * revoked already.
    */
-  static async lockByGrantId(params: {
-    grantId: string;
+  static async revokeIfActive(params: {
+    id: string;
     tx: Transaction;
-  }): Promise<void> {
-    await params.tx
-      .select({ id: schema.oauthRefreshTokensTable.id })
-      .from(schema.oauthRefreshTokensTable)
+  }): Promise<boolean> {
+    const now = new Date();
+    const rows = await params.tx
+      .update(schema.oauthRefreshTokensTable)
+      .set({ revoked: now, rotatedAt: now })
       .where(
-        eq(schema.oauthRefreshTokensTable.authorizationCodeId, params.grantId),
+        and(
+          eq(schema.oauthRefreshTokensTable.id, params.id),
+          isNull(schema.oauthRefreshTokensTable.revoked),
+        ),
       )
-      .for("update");
+      .returning({ id: schema.oauthRefreshTokensTable.id });
+    return rows.length > 0;
   }
 
   static async deleteByGrantId(params: {

@@ -1213,7 +1213,7 @@ describe("executeA2AMessage invalid tool input", () => {
       systemPrompt: "Handle the task.",
     });
 
-    mockResolveForkParentSelection.mockResolvedValue({
+    mockResolveConversationLlmSelectionForAgent.mockResolvedValue({
       chatApiKeyId: "org-key",
       selectedModel: "claude-sonnet-4-6",
       selectedProvider: "anthropic",

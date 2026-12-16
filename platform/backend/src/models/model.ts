@@ -13,6 +13,7 @@ import {
   or,
   sql,
 } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { sanitizeOutputLimit } from "@/clients/models-dev-client";
 import db, { schema, withDbTransaction } from "@/database";
 import logger from "@/logging";
@@ -528,10 +529,7 @@ class ModelModel {
               // a depth the server now rejects. The last known value survives a
               // sync that says nothing.
               supportsReasoningEffort: sql`COALESCE(excluded.supports_reasoning_effort, ${schema.modelsTable.supportsReasoningEffort})`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`COALESCE(${schema.modelsTable.embeddingDimensions}, excluded.embedding_dimensions)`,
               // Display-only provider metadata (not user-editable): prefer the
               // fresh synced value so changed Ollama defaults show up, keeping
@@ -624,10 +622,9 @@ class ModelModel {
               outputModalities: sql`excluded.output_modalities`,
               supportsToolCalling: sql`excluded.supports_tool_calling`,
               supportsReasoningEffort: sql`excluded.supports_reasoning_effort`,
-              promptPricePerToken: sql`excluded.prompt_price_per_token`,
-              completionPricePerToken: sql`excluded.completion_price_per_token`,
-              cacheReadPricePerToken: sql`excluded.cache_read_price_per_token`,
-              cacheWritePricePerToken: sql`excluded.cache_write_price_per_token`,
+              // A full refresh resets what the administrator set, not what a
+              // provider once published: see keepLastSyncedPrices.
+              ...keepLastSyncedPrices(),
               embeddingDimensions: sql`excluded.embedding_dimensions`,
               defaultParameters: sql`excluded.default_parameters`,
               customPricePerMillionInput: sql`NULL`,
@@ -1360,3 +1357,39 @@ class ModelModel {
 }
 
 export default ModelModel;
+
+/**
+ * The synced-price columns of a catalog upsert: a sync that has no input or
+ * output price for a model keeps the prices the row already has.
+ *
+ * A registry lookup can miss on one sync and hit on the next (a provider
+ * catalog renames an id, models.dev drops an entry, an upstream is briefly
+ * unreachable). Writing that miss as null would put the model back on the
+ * default estimate and overcharge every request until the next sync found the
+ * price again. A sync that does have prices replaces all of them, so the
+ * input, output and cache prices always come from one source.
+ */
+function keepLastSyncedPrices() {
+  const t = schema.modelsTable;
+  const unpriced = sql`excluded.prompt_price_per_token IS NULL AND excluded.completion_price_per_token IS NULL`;
+  const synced = (column: AnyPgColumn, excluded: string) =>
+    sql`CASE WHEN ${unpriced} THEN ${column} ELSE ${sql.raw(`excluded.${excluded}`)} END`;
+  return {
+    promptPricePerToken: synced(
+      t.promptPricePerToken,
+      "prompt_price_per_token",
+    ),
+    completionPricePerToken: synced(
+      t.completionPricePerToken,
+      "completion_price_per_token",
+    ),
+    cacheReadPricePerToken: synced(
+      t.cacheReadPricePerToken,
+      "cache_read_price_per_token",
+    ),
+    cacheWritePricePerToken: synced(
+      t.cacheWritePricePerToken,
+      "cache_write_price_per_token",
+    ),
+  };
+}

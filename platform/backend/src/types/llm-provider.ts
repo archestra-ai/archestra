@@ -717,6 +717,8 @@ export interface UsageView {
   billingQuote?: {
     model: string;
     provider: SupportedProvider;
+    /** The served model the request was priced as, when it differs. */
+    pricedAs?: string;
     priced: PricedBillingUsage;
   };
   /** Uncached input tokens only (normalized across providers). */

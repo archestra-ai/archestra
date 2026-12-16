@@ -1,4 +1,5 @@
 import { describe, expect, test } from "@/test";
+import type { CreateModel } from "@/types";
 import LlmProviderApiKeyModel from "./llm-provider-api-key";
 import LlmProviderApiKeyModelLinkModel from "./llm-provider-api-key-model";
 import ModelModel from "./model";
@@ -686,6 +687,76 @@ describe("ModelModel", () => {
       );
       expect(after?.customPricePerMillionInput).toBe("12.00");
       expect(after?.customPricePerMillionOutput).toBe("36.00");
+    });
+  });
+
+  describe("synced prices", () => {
+    const priced = {
+      externalId: "openai/price-kept",
+      provider: "openai" as const,
+      modelId: "price-kept",
+      inputModalities: ["text" as const],
+      outputModalities: ["text" as const],
+      promptPricePerToken: "0.000001",
+      completionPricePerToken: "0.000002",
+      cacheReadPricePerToken: "0.0000001",
+      cacheWritePricePerToken: "0.0000025",
+      lastSyncedAt: new Date(),
+    };
+    const unpriced = {
+      ...priced,
+      promptPricePerToken: null,
+      completionPricePerToken: null,
+      cacheReadPricePerToken: null,
+      cacheWritePricePerToken: null,
+    };
+
+    test.for([
+      ["sync", (rows: CreateModel[]) => ModelModel.bulkUpsert(rows)],
+      [
+        "full refresh",
+        (rows: CreateModel[]) => ModelModel.bulkUpsertFull(rows),
+      ],
+    ] as const)("a %s with no price keeps the last synced prices", async ([
+      ,
+      upsert,
+    ]) => {
+      await ModelModel.bulkUpsert([priced]);
+      await upsert([unpriced]);
+
+      const stored = await ModelModel.findByProviderAndModelId(
+        "openai",
+        "price-kept",
+      );
+      expect(stored).toMatchObject({
+        promptPricePerToken: "0.000001000000",
+        completionPricePerToken: "0.000002000000",
+        cacheReadPricePerToken: "0.000000100000",
+        cacheWritePricePerToken: "0.000002500000",
+      });
+      expect(ModelModel.getEffectivePricing(stored).source).not.toBe("default");
+    });
+
+    test("a sync with prices replaces every synced price", async () => {
+      await ModelModel.bulkUpsert([priced]);
+      await ModelModel.bulkUpsert([
+        {
+          ...unpriced,
+          promptPricePerToken: "0.000003",
+          completionPricePerToken: "0.000006",
+        },
+      ]);
+
+      const stored = await ModelModel.findByProviderAndModelId(
+        "openai",
+        "price-kept",
+      );
+      expect(stored).toMatchObject({
+        promptPricePerToken: "0.000003000000",
+        completionPricePerToken: "0.000006000000",
+        cacheReadPricePerToken: null,
+        cacheWritePricePerToken: null,
+      });
     });
   });
 

@@ -185,6 +185,7 @@ import { ConnectionLimiter } from "./connection-limiter";
 import { DesktopTunnelTransport } from "./desktop-tunnel-transport";
 import { K8sAttachTransport } from "./k8s-attach-transport";
 import {
+  McpElicitationDeferred,
   type McpElicitationHandler,
   McpElicitationRouter,
   withMcpElicitationCapability,
@@ -198,6 +199,10 @@ import {
   captureServerExtensions,
   type DirectServerSession,
 } from "./mcp-server-extensions";
+import {
+  callToolWithStatelessElicitation,
+  isMissingElicitationCapability,
+} from "./mcp-stateless-elicitation";
 import { UpstreamHttpTransport } from "./mcp-upstream-http-transport";
 
 type PassiveMcpClient = {
@@ -1495,7 +1500,41 @@ class McpClient {
                     undefined,
                     { signal, timeout: upstreamTimeoutMs },
                   ),
-                ),
+                ).catch((error: unknown) => {
+                  // A 2026-07-28 server reads capabilities per request, so it
+                  // never sees the elicitation this connection declared in
+                  // `initialize`, and refuses a call that needs a person's
+                  // confirmation. It refused before running the tool: send
+                  // the call again declaring elicitation, and answer its
+                  // questions through this call's handler.
+                  const httpTarget =
+                    client.transport instanceof UpstreamHttpTransport
+                      ? client.transport.httpTarget
+                      : undefined;
+                  if (
+                    !elicitationHandler ||
+                    !httpTarget ||
+                    !isMissingElicitationCapability(error)
+                  ) {
+                    throw error;
+                  }
+                  logger.info(
+                    { toolName: targetToolName, mcpServerName },
+                    "MCP server needs elicitation declared per request; calling the tool again as 2026-07-28",
+                  );
+                  // From here the call may run upstream: never retry it.
+                  upstreamHttpStarted = true;
+                  const timeoutSignal = AbortSignal.timeout(upstreamTimeoutMs);
+                  return callToolWithStatelessElicitation({
+                    target: httpTarget,
+                    toolName: targetToolName,
+                    args: toolCall.arguments,
+                    handler: elicitationHandler,
+                    signal: signal
+                      ? AbortSignal.any([signal, timeoutSignal])
+                      : timeoutSignal,
+                  });
+                }),
             }),
           );
 
@@ -1575,6 +1614,10 @@ class McpClient {
               | undefined,
           });
         } catch (error) {
+          // The caller's elicitation handler unwinds to ask its own client
+          // (2026-07-28 MRTR); the caller answers with InputRequiredResult and
+          // re-runs the call with the answer. Not a failure to record.
+          if (error instanceof McpElicitationDeferred) throw error;
           // A stopped chat run aborts the request; the SDK rejects it as an
           // McpError(RequestTimeout) — indistinguishable by shape from a real
           // timeout — so key off the signal, not the error. Rethrow before any

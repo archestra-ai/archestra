@@ -11,7 +11,7 @@ ARG DAGGER_COMMIT=631cdb609aaddc0037c2ba713e7642cadf645ff4
 ARG KUBECTL_VERSION=v1.35.0
 ARG KUBECTL_COMMIT=66452049f3d692768c39c797b21b793dce80314e
 # Docker's hardened Go image; its -dev variant ships git, so the builders add no packages.
-FROM dhi.io/golang:1.26.12-alpine3.23-dev@sha256:39b2113dcffe25428233f3282bc4e15d78ceb90677f9f465d6d453688d85d88a AS go-builder-base
+FROM dhi.io/golang:1.27.5-alpine3.23-dev@sha256:8b95a5e0101b0561f92ebfeada8f19e3e699d778a70891a3927b4f3e0f329c37 AS go-builder-base
 ARG TARGETARCH
 RUN if [ "$TARGETARCH" != "amd64" ] && [ "$TARGETARCH" != "arm64" ]; then \
         echo "ERROR: Unsupported architecture: $TARGETARCH. KinD is only available for amd64 and arm64."; \
@@ -35,7 +35,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # golang.org/x/net <0.55.0: CVE-2026-39821 (CRITICAL); fixed in >= 0.55.0
     # golang.org/x/net <0.56.0: CVE-2026-46600 (HIGH); fixed in >= 0.56.0
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.63.0 && \
+    go get golang.org/x/net@v0.64.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -o /kind-binary . && \
     cd / && rm -rf /kind
 
@@ -71,7 +71,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # go-archive 0.3.0 pulls klauspost/compress 1.18.7; CVE-2026-116591 is fixed in 1.20.2.
     # Keep all three security floors in the LAST `go get` before `go mod tidy`:
     # earlier OTel/x/sys and go-archive updates can pull older x/net, grpc, and compress versions.
-    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
+    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
     # Bumped pins can import modules vendor.sum lacks (otel >= 1.47 imports otel/log);
     # tidy records their go.sum entries so `go mod vendor` succeeds.
     go mod tidy && \
@@ -108,7 +108,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
     # x/net <0.60.0: HTTP/2 security fixes (CVE-2026-78663/78669/78660/78659).
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.63.0 && \
+    go get golang.org/x/net@v0.64.0 && \
     # cve-2026-46597: x/crypto issue fixed in >= 0.52.0; keep this after x/net.
     # cve-2026-78662 / cve-2026-56855: x/crypto HIGH fixed in >= 0.56.0.
     # Keep >= 0.58.0 to satisfy x/net@v0.62.0 without downgrading it.
@@ -137,7 +137,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # CVE-2026-116591: Dagger's transitive zstd decoder must use compress >= 1.20.2.
     # Keep these security floors in the LAST `go get` before `go mod tidy` — earlier
     # dependency updates can otherwise downgrade the explicit requirements.
-    go get golang.org/x/net@v0.63.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
+    go get golang.org/x/net@v0.64.0 google.golang.org/grpc@v1.85.0 github.com/klauspost/compress@v1.20.5 && \
     go mod tidy && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build \
     -ldflags "-X github.com/dagger/dagger/engine.Version=${DAGGER_VERSION} -X github.com/dagger/dagger/engine.Tag=${DAGGER_VERSION}" \
@@ -163,13 +163,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     # cve-2026-39821: x/net CRITICAL fixed in >= 0.55.0.
     # cve-2026-46600: x/net HIGH fixed in >= 0.56.0.
     # CVE-2026-78661: x/net HTTP/2 fix requires >= 0.62.0.
-    go get golang.org/x/net@v0.63.0 && \
+    go get golang.org/x/net@v0.64.0 && \
     # cve-2026-56865: x/mod/sumdb/tlog tile verification bypass (HIGH) fixed in >= 0.40.0.
     # cve-2026-56864: x/mod/sumdb accepts unauthenticated hashes; same fix version.
     # Keep the patched x/mod floor when updating transitive dependencies.
     go get golang.org/x/mod@v0.43.0 && \
     # Keep the patched x/net after all transitive dependency updates.
-    go get golang.org/x/net@v0.63.0 && \
+    go get golang.org/x/net@v0.64.0 && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=readonly \
     -ldflags "-X k8s.io/component-base/version.gitVersion=${KUBECTL_VERSION} -X k8s.io/component-base/version.gitCommit=${KUBECTL_COMMIT} -X k8s.io/component-base/version.gitTreeState=clean" \
     -o /kubectl-binary ./cmd/kubectl && \

@@ -22,13 +22,13 @@ import { RatingCard } from "../../_parts/rating-card";
 export function ProposalPage({ id }: { id: string }) {
   const proposal = useDreamerProposal(id);
   const runs = useDreamerRuns();
-  // The list it was opened from; opened from elsewhere, its run's proposals.
+  // The list it was opened from: a run's, or (without one) what is up for
+  // review.
   const searchParams = useSearchParams();
-  const listRunId = searchParams.get("run") ?? proposal.data?.runId;
   const list = useDreamerProposals({
-    runId: listRunId,
+    runId: searchParams.get("run") ?? undefined,
     owner: searchParams.get("owner") ?? undefined,
-    enabled: listRunId !== undefined,
+    enabled: true,
   });
 
   if (proposal.isPending) return <LoadingState />;

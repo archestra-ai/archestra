@@ -3,10 +3,13 @@ import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import config from "@/config";
 import { dreamerEvidence } from "@/models/dreamer-evidence";
+import { sameIntentByPieces } from "@/models/dreamer-feedback";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerLessonModel from "@/models/dreamer-lesson";
-import DreamerProposalModel from "@/models/dreamer-proposal";
+import DreamerProposalModel, {
+  type DreamerProposalIdentity,
+} from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
@@ -264,17 +267,46 @@ class DreamerService {
     };
   }
 
+  /**
+   * With a run, its proposals. Without, what is up for review: the last
+   * finished run's proposals, and the proposals of earlier runs nobody has
+   * labeled yet that no newer proposal supersedes. Only proposals the viewer
+   * may see supersede: one they may not see never hides one they may.
+   */
   async listProposals(params: {
     caller: DreamerCaller;
     runId?: string;
     owner?: DreamerOwnerFilter;
   }): Promise<DreamerProposal[]> {
-    const rows = await DreamerProposalModel.findAll({
-      viewer: params.caller,
-      runId: params.runId,
+    const viewer = params.caller;
+    if (params.runId !== undefined) {
+      const rows = await DreamerProposalModel.findAll({
+        viewer,
+        runId: params.runId,
+        owner: params.owner,
+      });
+      return this.withLabels(viewer, "proposal", rows);
+    }
+    const lastRun = await DreamerRunModel.findLastDone(viewer.organizationId);
+    if (!lastRun) return [];
+    const candidates = await DreamerProposalModel.findOfFinishedRuns({
+      viewer,
       owner: params.owner,
     });
-    return this.withLabels(params.caller, "proposal", rows);
+    const proposals = await this.withLabels(
+      viewer,
+      "proposal",
+      candidates.map((candidate) => candidate.proposal),
+    );
+    return proposals.filter((proposal, index) => {
+      const { identity, ownerKept } = candidates[index];
+      return (
+        ownerKept &&
+        (proposal.runId === lastRun.id ||
+          (proposal.label === null &&
+            !candidates.some((newer) => supersedes(newer.identity, identity))))
+      );
+    });
   }
 
   /**
@@ -517,6 +549,32 @@ export const dreamerService = new DreamerService();
  * finishing: a running one saves its state after every model call.
  */
 const RUN_STALE_AFTER_MS = 60 * 60_000;
+
+/**
+ * Whether `newer`, of a later run, proposes what `older` does: of the same
+ * kind, scope and canonical repo (and, for personal ones, the same people),
+ * with the same intent or fingerprint, or citing mostly the same pieces
+ * (which catches a change re-proposed under another name).
+ */
+function supersedes(
+  newer: DreamerProposalIdentity,
+  older: DreamerProposalIdentity,
+): boolean {
+  if (newer.runSeq <= older.runSeq) return false;
+  const sameGroup =
+    newer.changeKind === older.changeKind &&
+    newer.scope === older.scope &&
+    newer.canonicalRepo === older.canonicalRepo &&
+    (newer.scope === "team" ||
+      newer.citedPeople.join("\n") === older.citedPeople.join("\n"));
+  if (!sameGroup) return false;
+  const same = (a: string | null, b: string | null) => a !== null && a === b;
+  return (
+    same(newer.intentKey, older.intentKey) ||
+    same(newer.fingerprint, older.fingerprint) ||
+    sameIntentByPieces(newer.pieceKeys, older.pieceKeys)
+  );
+}
 
 /** The people and the repos the entries come from, each once, sorted. */
 function sourcesOf(entries: DreamerEntry[]): {

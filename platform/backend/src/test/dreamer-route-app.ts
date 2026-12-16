@@ -16,6 +16,7 @@ import type {
   DreamerCitation,
   DreamerLessonChangeKind,
   DreamerRecordInput,
+  DreamerRunStatus,
   DreamerScope,
 } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
@@ -44,8 +45,11 @@ export interface DreamerTestApp {
   ): Promise<LightMyRequestResponse>;
   /** The id of the user's record of the session. */
   recordId(user: { id: string }, sessionId: string): Promise<string>;
-  /** What the dreamer job writes; there is no route for it yet. */
-  makeRun(): Promise<string>;
+  /**
+   * What the dreamer job writes; there is no route for it yet. A run is
+   * `done` unless told otherwise: only a finished run has proposals.
+   */
+  makeRun(status?: DreamerRunStatus): Promise<string>;
   makeInsight(params: {
     runId: string;
     what?: string;
@@ -68,6 +72,9 @@ export interface DreamerTestApp {
     lessonIds: string[];
     changeKind?: DreamerChangeKind;
     citations?: DreamerCitation[];
+    target?: string;
+    intentKey?: string;
+    fingerprint?: string;
   }): Promise<string>;
 }
 
@@ -142,12 +149,16 @@ export function useDreamerTestApp(): DreamerTestApp {
       if (!record) throw new Error(`No record of ${sessionId}`);
       return record.id;
     },
-    async makeRun() {
+    async makeRun(status = "done") {
       const run = await DreamerRunModel.create({
         organizationId: ctx.organizationId,
         startedByUserId: ctx.admin.id,
         pipelineVersion: "4f2c9a1",
       });
+      await db
+        .update(schema.dreamerRunsTable)
+        .set({ status })
+        .where(eq(schema.dreamerRunsTable.id, run.id));
       return run.id;
     },
     async makeInsight(params) {
@@ -206,11 +217,13 @@ export function useDreamerTestApp(): DreamerTestApp {
           changeKind: params.changeKind ?? "rule",
           scope: params.scope,
           repo: params.scope === "team" ? DREAMER_TEST_REPO : null,
-          target: "CLAUDE.md",
+          target: params.target ?? "CLAUDE.md",
           body: { rule: "Check the runner image before rerunning CI." },
           sessionsN: 2,
           sessionsM: 5,
           citations: params.citations,
+          intentKey: params.intentKey,
+          fingerprint: params.fingerprint,
         })
         .returning({ id: schema.dreamerProposalsTable.id });
       await db.insert(schema.dreamerProposalLessonsTable).values(

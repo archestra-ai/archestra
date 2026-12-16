@@ -1,0 +1,168 @@
+import { and, desc, eq, type SQL, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
+import type {
+  DreamerChangeKind,
+  DreamerLabelTarget,
+  DreamerScope,
+} from "@/types/dreamer";
+
+/**
+ * What people said `bad` to, for the Curator of one (scope, canonical repo).
+ * It is the organization's, never one person's: everyone's dismissals in that
+ * scope count. A label from before labels kept their item's scope is left
+ * out: where it belongs is unknown.
+ */
+export const dreamerFeedback = {
+  async forCuratorScope(params: {
+    organizationId: string;
+    scope: DreamerScope;
+    canonicalRepo: string | null;
+    /** How many rejected edits to keep, the newest first. */
+    limit?: number;
+  }): Promise<DreamerCuratorFeedback> {
+    const labels = schema.dreamerLabelsTable;
+    const proposals = schema.dreamerProposalsTable;
+    const insights = schema.dreamerInsightsTable;
+    // A legacy label (scope null) matches no scope.
+    const inScope = and(
+      eq(labels.organizationId, params.organizationId),
+      eq(labels.label, "bad"),
+      eq(labels.scope, params.scope),
+      sameRepo(labels.canonicalRepo, params.canonicalRepo),
+    );
+    const rows = await db
+      .select({
+        targetType: labels.targetType,
+        targetId: labels.targetId,
+        feedback: labels.feedback,
+        pieceKeys: labels.pieceKeys,
+        labeledAt: labels.updatedAt,
+        changeKind: proposals.changeKind,
+        proposalTarget: proposals.target,
+        insightWhat: insights.what,
+      })
+      .from(labels)
+      .leftJoin(
+        proposals,
+        and(
+          eq(labels.targetType, "proposal"),
+          eq(proposals.id, labels.targetId),
+          eq(proposals.organizationId, labels.organizationId),
+        ),
+      )
+      .leftJoin(
+        insights,
+        and(
+          eq(labels.targetType, "insight"),
+          eq(insights.id, labels.targetId),
+          eq(insights.organizationId, labels.organizationId),
+        ),
+      )
+      .where(inScope)
+      .orderBy(desc(labels.updatedAt), desc(labels.id));
+
+    return {
+      dismissed: rows.flatMap((row) =>
+        row.pieceKeys && row.pieceKeys.length > 0
+          ? [
+              {
+                targetType: row.targetType,
+                targetId: row.targetId,
+                changeKind: row.changeKind,
+                pieceKeys: row.pieceKeys,
+              },
+            ]
+          : [],
+      ),
+      rejected: rows
+        .slice(0, params.limit ?? REJECTED_EDITS_LIMIT)
+        .map((row) => ({
+          targetType: row.targetType,
+          targetId: row.targetId,
+          changeKind: row.changeKind,
+          target: row.proposalTarget ?? row.insightWhat,
+          feedback: row.feedback,
+          labeledAt: row.labeledAt,
+        })),
+    };
+  },
+
+  /**
+   * Whether the organization already has a proposal of this scope with this
+   * fingerprint, pending, accepted or dismissed: an exact repeat of it is not
+   * proposed again.
+   */
+  async hasFingerprint(params: {
+    organizationId: string;
+    scope: DreamerScope;
+    fingerprint: string;
+  }): Promise<boolean> {
+    const proposals = schema.dreamerProposalsTable;
+    const [found] = await db
+      .select({ id: proposals.id })
+      .from(proposals)
+      .where(
+        and(
+          eq(proposals.organizationId, params.organizationId),
+          eq(proposals.scope, params.scope),
+          eq(proposals.fingerprint, params.fingerprint),
+        ),
+      )
+      .limit(1);
+    return found !== undefined;
+  },
+};
+
+/** A dismissed insight or proposal, by the pieces it cited. */
+export type DreamerDismissedIntent = {
+  targetType: DreamerLabelTarget;
+  targetId: string;
+  /** The dismissed proposal's kind; null for an insight or a proposal since deleted. */
+  changeKind: DreamerChangeKind | null;
+  pieceKeys: string[];
+};
+
+/** Why people rejected an item: fed back so the Curator does not repeat it. */
+export type DreamerRejectedEdit = {
+  targetType: DreamerLabelTarget;
+  targetId: string;
+  changeKind: DreamerChangeKind | null;
+  /** The proposal's target, or the insight's text; null once the item is gone. */
+  target: string | null;
+  feedback: string;
+  labeledAt: Date;
+};
+
+export type DreamerCuratorFeedback = {
+  /** Every dismissal of the scope that cites pieces. */
+  dismissed: DreamerDismissedIntent[];
+  /** The newest rejections of the scope, the newest first. */
+  rejected: DreamerRejectedEdit[];
+};
+
+/**
+ * Whether two items mean the same: they cite mostly the same pieces (Jaccard
+ * at least one half). Items that cite nothing are never the same.
+ */
+export function sameIntentByPieces(
+  a: readonly string[],
+  b: readonly string[],
+): boolean {
+  const left = new Set(a);
+  const right = new Set(b);
+  const shared = [...left].filter((key) => right.has(key)).length;
+  const union = left.size + right.size - shared;
+  return union > 0 && shared / union >= SAME_INTENT_JACCARD;
+}
+
+// === internal ===
+
+const SAME_INTENT_JACCARD = 0.5;
+const REJECTED_EDITS_LIMIT = 20;
+
+function sameRepo(
+  column: typeof schema.dreamerLabelsTable.canonicalRepo,
+  repo: string | null,
+): SQL {
+  return repo === null ? sql`${column} is null` : eq(column, repo);
+}

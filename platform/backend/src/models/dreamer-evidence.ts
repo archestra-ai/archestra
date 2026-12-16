@@ -26,7 +26,7 @@ import type {
  *   from its session): no tombstone, and proposal snapshots stay as written.
  * - `retract` removes a piece for good: a tombstone, the record, the piece in
  *   every proposal snapshot (a proposal left with none is deleted with its
- *   labels) and every insight label, and the state of every unfinished run
+ *   labels) and every label, and the state of every unfinished run
  *   that quotes the record.
  */
 export const dreamerEvidence = {
@@ -221,7 +221,7 @@ export const dreamerEvidence = {
 /**
  * Take back everything of the person before their user row is deleted, on
  * the caller's executor (the deletion's transaction): their records, their
- * pieces in every proposal snapshot and insight label, and the unfinished
+ * pieces in every proposal snapshot and label, and the unfinished
  * runs that quote them. Tombstones need no help: they cascade with the user.
  */
 export async function retractDreamerUser(
@@ -784,7 +784,7 @@ async function stripCitations(
 }
 
 /**
- * Drop the pieces from insight labels (`l`) `where` keeps; a label left with
+ * Drop the pieces from the labels (`l`) `where` keeps; a label left with
  * none carries nothing and is deleted.
  */
 async function stripLabelPieces(
@@ -796,8 +796,7 @@ async function stripLabelPieces(
   const changed = await executor.execute<{ id: string; empty: boolean }>(sql`
     update dreamer_labels l
     set piece_keys = l.piece_keys - ${keys}
-    where l.target_type = 'insight'
-      and jsonb_typeof(l.piece_keys) = 'array'
+    where jsonb_typeof(l.piece_keys) = 'array'
       and l.piece_keys ?| ${keys}
       and ${params.where}
     returning l.id, l.piece_keys = '[]'::jsonb as empty`);

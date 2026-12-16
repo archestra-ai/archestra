@@ -186,6 +186,35 @@ export function proposalOneRepo(): SQL<boolean> {
 }
 
 /**
+ * The one canonical repo the proposals row's live citations all bind to, or
+ * null when they bind to several, to none, or to an unknown one.
+ */
+export function proposalCanonicalRepo(): SQL<string | null> {
+  return sql<string | null>`(
+    select case when count(distinct pc.canonical_repo) = 1
+      and bool_and(pc.canonical_repo is not null)
+      then min(pc.canonical_repo) end
+    from (${proposalCitations()}) pc
+  )`;
+}
+
+/** The pieces (records' `sessionId`s) of the proposals row's live citations, sorted. */
+export function proposalPieceKeys(): SQL<string[]> {
+  return sql<string[]>`coalesce((
+    select jsonb_agg(distinct pc.piece_key order by pc.piece_key)
+    from (${proposalCitations()}) pc
+  ), '[]'::jsonb)`;
+}
+
+/** The people the proposals row's live citations come from, sorted. */
+export function proposalPeople(): SQL<string[]> {
+  return sql<string[]>`coalesce((
+    select jsonb_agg(distinct pc.user_id order by pc.user_id)
+    from (${proposalCitations()}) pc
+  ), '[]'::jsonb)`;
+}
+
+/**
  * The one repo all entries of the insights row come from, or null when they
  * come from several (or from none).
  */
@@ -244,7 +273,7 @@ function teamPeople(organizationId: SQL): SQL<number> {
 }
 
 /**
- * The proposals row's live citations, as rows `(user_id, canonical_repo)`:
+ * The proposals row's live citations, as rows `(user_id, canonical_repo, piece_key)`:
  * its snapshot less the tombstoned pieces; for a row not snapshotted yet, the
  * records its links reach (what `snapshotCitations` would write), less the
  * tombstoned ones.
@@ -254,7 +283,8 @@ function proposalCitations(): SQL {
   const citations = qualified(proposals.citations);
   const organizationId = qualified(proposals.organizationId);
   return sql`
-    select pce.e ->> 'userId' as user_id, pce.e ->> 'canonicalRepo' as canonical_repo
+    select pce.e ->> 'userId' as user_id, pce.e ->> 'canonicalRepo' as canonical_repo,
+      pce.e ->> 'pieceKey' as piece_key
     from jsonb_array_elements(
       case when jsonb_typeof(${citations}) = 'array' then ${citations} else '[]'::jsonb end
     ) as pce(e)
@@ -265,7 +295,7 @@ function proposalCitations(): SQL {
         and pct.piece_key = pce.e ->> 'pieceKey'
     )
     union all
-    select plr.user_id, ${canonicalRepoSql(sql`plr.repo`)}
+    select plr.user_id, ${canonicalRepoSql(sql`plr.repo`)}, plr.session_id
     from ${schema.dreamerRecordsTable} plr
     where ${citations} is null
       and plr.id in (${proposalRecordIds(qualified(proposals.id))})

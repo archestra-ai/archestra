@@ -99,6 +99,22 @@ class DreamerRunModel {
     return run ?? null;
   }
 
+  /** The organization's last run that finished, or null before the first. */
+  static async findLastDone(
+    organizationId: string,
+  ): Promise<{ id: string; seq: number } | null> {
+    const table = schema.dreamerRunsTable;
+    const [run] = await db
+      .select({ id: table.id, seq: table.seq })
+      .from(table)
+      .where(
+        and(eq(table.organizationId, organizationId), eq(table.status, "done")),
+      )
+      .orderBy(desc(table.seq))
+      .limit(1);
+    return run ?? null;
+  }
+
   // --- For the dreamer job ---
 
   /** The run with the job's own state. */

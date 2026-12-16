@@ -368,7 +368,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.GetDreamerProposals,
         hide: true,
         description:
-          "List the proposals the caller may see, each with its label. With runId, those of that run.",
+          "List the proposals the caller may see, each with its label. With runId, those of that run; without, the last finished run's and the unlabeled ones of earlier runs that no newer proposal supersedes.",
         tags: ["Dreamer"],
         querystring: ListDreamerRunItemsQuerySchema,
         response: constructResponseSchema(z.array(DreamerProposalSchema)),

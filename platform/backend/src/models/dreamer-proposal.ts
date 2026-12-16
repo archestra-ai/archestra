@@ -1,12 +1,19 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type { DreamerProposalBody, DreamerScope } from "@/types/dreamer";
+import type {
+  DreamerChangeKind,
+  DreamerProposalBody,
+  DreamerScope,
+} from "@/types/dreamer";
 import {
   type DreamerOwnerFilter,
   type DreamerViewer,
   dreamerVisibility,
+  proposalCanonicalRepo,
   proposalOneRepo,
+  proposalPeople,
   proposalPeopleCount,
+  proposalPieceKeys,
   proposalTeam,
   qualified,
 } from "./dreamer-visibility";
@@ -49,6 +56,67 @@ class DreamerProposalModel {
     return rows.map(asRead);
   }
 
+  /**
+   * Every proposal of the organization's finished runs the viewer may see,
+   * with what tells whether a newer one supersedes it: its run's number, its
+   * intent and fingerprint, and its live citations' one canonical repo,
+   * pieces and people. The owner filter does not narrow the rows (a proposal
+   * the filter leaves out still supersedes); `ownerKept` says whether it
+   * keeps each.
+   */
+  static async findOfFinishedRuns(params: {
+    viewer: DreamerViewer;
+    owner?: DreamerOwnerFilter;
+  }) {
+    const table = schema.dreamerProposalsTable;
+    const runs = schema.dreamerRunsTable;
+    const rows = await db
+      .select({
+        ...proposalColumns(),
+        runSeq: runs.seq,
+        intentKey: table.intentKey,
+        fingerprint: table.fingerprint,
+        canonicalRepo: proposalCanonicalRepo(),
+        pieceKeys: proposalPieceKeys(),
+        citedPeople: proposalPeople(),
+        ownerKept: sql<boolean>`coalesce(${
+          dreamerVisibility.proposalOwner(params.viewer, params.owner) ??
+          sql`true`
+        }, false)`,
+      })
+      .from(table)
+      .innerJoin(runs, eq(runs.id, table.runId))
+      .where(
+        and(dreamerVisibility.proposal(params.viewer), eq(runs.status, "done")),
+      )
+      .orderBy(asc(table.createdAt), asc(table.id));
+    return rows.map(
+      ({
+        runSeq,
+        intentKey,
+        fingerprint,
+        canonicalRepo,
+        pieceKeys,
+        citedPeople,
+        ownerKept,
+        ...row
+      }) => {
+        const proposal = asRead(row);
+        const identity: DreamerProposalIdentity = {
+          runSeq,
+          changeKind: proposal.changeKind,
+          scope: proposal.scope,
+          canonicalRepo,
+          citedPeople,
+          intentKey,
+          fingerprint,
+          pieceKeys,
+        };
+        return { proposal, identity, ownerKept };
+      },
+    );
+  }
+
   /** The proposal, when the viewer may see it. */
   static async findById(params: { viewer: DreamerViewer; id: string }) {
     const [proposal] = await db
@@ -66,6 +134,22 @@ class DreamerProposalModel {
 }
 
 export default DreamerProposalModel;
+
+/** What tells whether two proposals of different runs propose the same. */
+export type DreamerProposalIdentity = {
+  runSeq: number;
+  changeKind: DreamerChangeKind;
+  /** As it is read now. */
+  scope: DreamerScope;
+  /** The one canonical repo its live citations bind to, or null. */
+  canonicalRepo: string | null;
+  /** The people its live citations come from, sorted. */
+  citedPeople: string[];
+  intentKey: string | null;
+  fingerprint: string | null;
+  /** Its live citations' pieces, sorted. */
+  pieceKeys: string[];
+};
 
 // === internal ===
 

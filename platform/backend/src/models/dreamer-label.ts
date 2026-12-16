@@ -1,10 +1,26 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
-import type { DreamerLabelTarget, DreamerLabelValue } from "@/types/dreamer";
+import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
+import type {
+  DreamerLabelTarget,
+  DreamerLabelValue,
+  DreamerScope,
+} from "@/types/dreamer";
+import {
+  insightTeam,
+  proposalCanonicalRepo,
+  proposalPieceKeys,
+  proposalTeam,
+} from "./dreamer-visibility";
 
 /** One label per item, shared by everyone: the last writer's stands. */
 class DreamerLabelModel {
-  /** Set the item's label, replacing whoever set it before. */
+  /**
+   * Set the item's label, replacing whoever set it before. The label keeps
+   * what the item is as it is read now (its scope, canonical repo and cited
+   * pieces), so a dismissal still holds after the item is regrouped,
+   * re-proposed under another name or deleted.
+   */
   static async upsert(params: {
     organizationId: string;
     targetType: DreamerLabelTarget;
@@ -14,15 +30,19 @@ class DreamerLabelModel {
     userId: string;
   }) {
     const table = schema.dreamerLabelsTable;
+    const snapshot = itemSnapshot(params.targetType, params.targetId);
     await db
       .insert(table)
-      .values(params)
+      .values({ ...params, ...snapshot })
       .onConflictDoUpdate({
         target: [table.organizationId, table.targetType, table.targetId],
         set: {
           label: params.label,
           feedback: params.feedback,
           userId: params.userId,
+          scope: sql`excluded.scope`,
+          canonicalRepo: sql`excluded.canonical_repo`,
+          pieceKeys: sql`excluded.piece_keys`,
           updatedAt: new Date(),
         },
       });
@@ -85,3 +105,52 @@ class DreamerLabelModel {
 }
 
 export default DreamerLabelModel;
+
+// === internal ===
+
+/**
+ * The item's scope, canonical repo and cited pieces as it is read now, as
+ * subqueries of one statement with the label's write. An insight's pieces
+ * are its entries' records; a proposal's are its live citations.
+ */
+function itemSnapshot(
+  targetType: DreamerLabelTarget,
+  targetId: string,
+): { scope: SQL<DreamerScope>; canonicalRepo: SQL; pieceKeys: SQL } {
+  switch (targetType) {
+    case "proposal": {
+      const proposal = (column: SQL) => sql`(
+        select ${column} from ${schema.dreamerProposalsTable}
+        where ${schema.dreamerProposalsTable.id} = ${targetId}
+      )`;
+      return {
+        scope: sql<DreamerScope>`${proposal(
+          sql`case when ${proposalTeam()} then 'team' else 'personal' end`,
+        )}`,
+        canonicalRepo: proposal(proposalCanonicalRepo()),
+        pieceKeys: proposal(proposalPieceKeys()),
+      };
+    }
+    case "insight": {
+      const records = sql`
+        from ${schema.dreamerInsightEntriesTable} ie
+        join ${schema.dreamerRecordsTable} r on r.id = ie.record_id
+        where ie.insight_id = ${targetId}`;
+      return {
+        scope: sql<DreamerScope>`(
+          select case when ${insightTeam()} then 'team' else 'personal' end
+          from ${schema.dreamerInsightsTable}
+          where ${schema.dreamerInsightsTable.id} = ${targetId}
+        )`,
+        canonicalRepo: sql`(
+          select case when count(distinct x.repo) = 1 and bool_and(x.repo is not null)
+            then min(x.repo) end
+          from (select ${canonicalRepoSql(sql`r.repo`)} as repo ${records}) x
+        )`,
+        pieceKeys: sql`coalesce((
+          select jsonb_agg(distinct r.session_id order by r.session_id) ${records}
+        ), '[]'::jsonb)`,
+      };
+    }
+  }
+}

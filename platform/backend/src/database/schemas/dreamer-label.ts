@@ -40,8 +40,10 @@ const dreamerLabelsTable = pgTable(
     /** The item's canonical repo when labeled; null for none or unknown. */
     canonicalRepo: text("canonical_repo"),
     /**
-     * An insight's cited pieces (records' `sessionId`s) when labeled, so the
-     * label carries over to the regrouped insight; null for proposals.
+     * The item's cited pieces (records' `sessionId`s) when labeled: an
+     * insight's entries' records, a proposal's live citations. The dismissal
+     * carries over to a regrouped insight or a re-proposed change by them;
+     * null for labels from before they were kept.
      */
     pieceKeys: jsonb("piece_keys").$type<string[]>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),

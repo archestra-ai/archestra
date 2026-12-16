@@ -1,11 +1,19 @@
+import type {
+  ClientFilter,
+  CursorQuery,
+  InteractionSource,
+} from "@archestra/shared";
+import { serviceAccountIdFromUserId } from "@/auth/service-account-user-id";
 import { userHasPermission } from "@/auth/utils";
+import type { CursorPaginatedResult } from "@/database/utils/pagination";
 import {
   InteractionModel,
   KnowledgeBaseConnectorModel,
   LlmProviderApiKeyModel,
+  McpToolCallModel,
   VirtualApiKeyModel,
 } from "@/models";
-import { ApiError } from "@/types";
+import { ApiError, type SessionSummary } from "@/types";
 
 /**
  * Whether the caller sees every member's LLM proxy logs (log:admin) or only
@@ -78,4 +86,98 @@ export async function getLlmProxyLog(params: {
       ? (virtualKeys.get(interaction.passthroughVirtualKeyId) ?? null)
       : null,
   };
+}
+
+/**
+ * The LLM proxy session list as the caller may see it.
+ *
+ * - `log:read` lists the caller's own sessions; with `log:admin`, every
+ *   session in the organization.
+ * - `log:read-metadata` alone lists the caller's own sessions with the
+ *   previews and titles withheld: usage and outcomes, no content.
+ *
+ * A service account's own rows are the ones it ran under (`service_account_id`),
+ * since it has no user row. Tool outcomes are counted when the request names a
+ * session or a run; listing every session would read every one's tool calls.
+ */
+export async function listLlmProxyLogSessions(params: {
+  userId: string;
+  organizationId: string;
+  cursorQuery: CursorQuery;
+  filters: {
+    profileId?: string;
+    userId?: string;
+    source?: InteractionSource;
+    client?: ClientFilter;
+    sessionId?: string;
+    runId?: string;
+    sessionOrRunId?: string;
+    startDate?: Date;
+    endDate?: Date;
+  };
+}): Promise<CursorPaginatedResult<SessionSummary>> {
+  const { userId, organizationId, filters } = params;
+  const [canReadContent, canSeeAll] = await Promise.all([
+    userHasPermission(userId, organizationId, "log", "read"),
+    canSeeAllLlmProxyLogs({ userId, organizationId }),
+  ]);
+  const metadataOnly = !canReadContent;
+  const ownServiceAccountId = serviceAccountIdFromUserId(userId) ?? undefined;
+  const own =
+    canSeeAll && !metadataOnly
+      ? undefined
+      : ownServiceAccountId
+        ? { serviceAccountId: ownServiceAccountId }
+        : { userId };
+
+  const result = await InteractionModel.getSessionsCursor(
+    params.cursorQuery,
+    undefined,
+    undefined,
+    {
+      ...filters,
+      organizationId,
+      userId: own ? own.userId : filters.userId,
+      serviceAccountId: own?.serviceAccountId,
+    },
+  );
+
+  const countTools = Boolean(
+    filters.sessionId || filters.runId || filters.sessionOrRunId,
+  );
+  const data = await Promise.all(
+    result.data.map(async (session) => {
+      const withheld = metadataOnly
+        ? {
+            lastUserMessagePreview: null,
+            conversationTitle: null,
+            claudeCodeTitle: null,
+          }
+        : {};
+      const sessionKey = session.sessionId ?? session.interactionId;
+      if (!countTools || !sessionKey) return { ...session, ...withheld };
+      const scope = {
+        organizationId,
+        runId: filters.runId,
+        ownUserId: own?.userId,
+        ownServiceAccountId: own?.serviceAccountId,
+      };
+      const [outcomes, blocked] = await Promise.all([
+        McpToolCallModel.countToolOutcomes({ ...scope, sessionId: sessionKey }),
+        InteractionModel.countBlockedToolCalls({ ...scope, sessionKey }),
+      ]);
+      return {
+        ...session,
+        ...withheld,
+        toolCalls: {
+          total:
+            outcomes.succeeded + outcomes.failed + outcomes.unknown + blocked,
+          succeeded: outcomes.succeeded,
+          failed: outcomes.failed,
+          blocked,
+        },
+      };
+    }),
+  );
+  return { ...result, data };
 }

@@ -796,18 +796,22 @@ fn add_entries(
                 action,
             } => {
                 // A part of a setup: its sign, and a check mark while it is
-                // on. A click turns it the other way.
+                // on. A click turns it the other way; with no action, it
+                // does nothing, and the line is not disabled, which would
+                // make the sign faint.
                 let item = titled(mtm, label);
                 if let Some(picture) = line_picture(Icon::sign(*sign)) {
                     item.setImage(Some(&picture));
                 }
-                actions.push(action.clone());
-                item.setTag(actions.len() as isize);
-                // SAFETY: as for an item above: the controller lives for the
-                // life of the process.
-                unsafe {
-                    item.setTarget(Some(controller));
-                    item.setAction(Some(sel!(picked:)));
+                if let Some(action) = action {
+                    actions.push(action.clone());
+                    item.setTag(actions.len() as isize);
+                    // SAFETY: as for an item above: the controller lives for
+                    // the life of the process.
+                    unsafe {
+                        item.setTarget(Some(controller));
+                        item.setAction(Some(sel!(picked:)));
+                    }
                 }
                 item.setEnabled(true);
                 if *on {

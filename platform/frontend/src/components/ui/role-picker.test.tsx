@@ -70,7 +70,8 @@ describe("RolePicker", () => {
     vi.mocked(useAllPermissions).mockReturnValue({
       data: {
         agent: ["read", "create", "delete"],
-        log: ["read"],
+        // As the server returns them: log:read implies log:read-metadata.
+        log: ["read", "read-metadata"],
         guardrailsLog: ["read"],
         mcpGateway: ["read", "create", "delete"],
       },

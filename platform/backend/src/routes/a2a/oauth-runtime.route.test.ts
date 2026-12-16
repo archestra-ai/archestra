@@ -237,6 +237,7 @@ for (const bound of [false, true]) {
                 id: userId,
                 kind: "user",
                 organizationId: agent.organizationId,
+                oauthClientId: oauthClient.clientId,
               },
             }),
           );

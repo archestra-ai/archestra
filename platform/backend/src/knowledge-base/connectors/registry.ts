@@ -97,7 +97,9 @@ const connectorLoaders: Record<
     new (await import("./perforce/perforce-connector")).PerforceConnector(),
   mfiles: async () =>
     new (await import("./mfiles/mfiles-connector")).MFilesConnector(),
+  zendesk: async () =>
+    new (await import("./zendesk/zendesk-connector")).ZendeskConnector(),
 };
 
 const WITHOUT_PERMISSION_SYNC: ReadonlySet<UserSelectableConnectorType> =
-  new Set(["web_crawler"]);
+  new Set(["web_crawler", "zendesk"]);

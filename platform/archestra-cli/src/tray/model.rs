@@ -202,6 +202,10 @@ pub struct Setup {
 /// it.
 pub const SIGN_IN_ITEM: &str = "Sign in to the MCP gateway";
 
+/// The line of the sign-in step once it is done: a part of the connection,
+/// as the parts above it are, with its sign and a check mark.
+pub const GATEWAY_LINE: &str = "MCP gateway";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppStatus {
     NotConnected,
@@ -365,12 +369,14 @@ pub enum Entry {
         sign: Sign,
     },
     /// A part of an app's setup that a click turns on or off: its sign
-    /// before its label, and a check mark while it is on.
+    /// before its label, and a check mark while it is on. `None`: the check
+    /// mark only says the state, and a click does nothing (the MCP gateway
+    /// once the app is signed in).
     Switch {
         label: String,
         sign: Sign,
         on: bool,
-        action: Action,
+        action: Option<Action>,
     },
     /// A step that a click does: its sign before its label, and no check
     /// mark. The sign-in to the MCP gateway while it is needed.
@@ -1014,23 +1020,35 @@ fn step_entry(step: &Step, signs: bool) -> Entry {
 }
 
 /// A step of a connected app's setup: a part turns on or off by a click.
-/// The sign-in signs in by a click while it is needed, and else only says
-/// its state.
+/// The sign-in signs in by a click while it is needed. Once it is done,
+/// it is the MCP gateway part: checked, and a click does nothing.
 fn switch_entry(app: &'static str, step: &Step, signs: bool, sign_in_needed: bool) -> Entry {
     let Some(part) = step
         .part
         .as_deref()
         .and_then(crate::connect::plan::Part::from_name)
     else {
-        if sign_in_needed && step.label == crate::connect::status::SIGN_IN_LABEL {
-            return Entry::Act {
+        if step.label == crate::connect::status::SIGN_IN_LABEL {
+            if sign_in_needed {
+                return Entry::Act {
+                    label: if signs {
+                        SIGN_IN_ITEM.to_owned()
+                    } else {
+                        format!("{SIGN_IN_ITEM}\t{}", step.state)
+                    },
+                    sign: step.sign,
+                    action: Action::SignIn { app },
+                };
+            }
+            return Entry::Switch {
                 label: if signs {
-                    SIGN_IN_ITEM.to_owned()
+                    GATEWAY_LINE.to_owned()
                 } else {
-                    format!("{SIGN_IN_ITEM}\t{}", step.state)
+                    format!("{GATEWAY_LINE}\t{}", step.state)
                 },
                 sign: step.sign,
-                action: Action::SignIn { app },
+                on: true,
+                action: None,
             };
         }
         return step_entry(step, signs);
@@ -1044,11 +1062,11 @@ fn switch_entry(app: &'static str, step: &Step, signs: bool, sign_in_needed: boo
         },
         sign: step.sign,
         on,
-        action: Action::TogglePart {
+        action: Some(Action::TogglePart {
             app,
             part: part.name(),
             on: !on,
-        },
+        }),
     }
 }
 
@@ -1409,7 +1427,11 @@ mod tests {
                     action,
                 } => {
                     let mark = if *on { "[x] " } else { "[ ] " };
-                    lines.push(format!("{indent}{mark}[{sign:?}] {label} -> {action:?}"));
+                    let action = action
+                        .as_ref()
+                        .map(|action| format!(" -> {action:?}"))
+                        .unwrap_or_default();
+                    lines.push(format!("{indent}{mark}[{sign:?}] {label}{action}"));
                 }
                 Entry::Act {
                     label,
@@ -2410,6 +2432,25 @@ mod tests {
             ]
         );
 
+        // A sign-in that is done is the MCP gateway part: its sign and a
+        // check mark, as the parts above it, and a click does nothing.
+        let signed_in = signed(State {
+            apps: vec![AppLine {
+                setup: Some(setup("Signed in", true)),
+                ..app("claude-code", "Claude Code", AppStatus::Connected)
+            }],
+            ..state()
+        });
+        assert_eq!(
+            clients(&signed_in).1[..4],
+            [
+                "[claude-code Needs] Claude Code >",
+                "    [On] Tools",
+                "    [Needs] Plugins",
+                "    [x] [On] MCP gateway",
+            ]
+        );
+
         // The MCP bridge: its sign, and the sign of each server.
         let bridge = |bridge: Bridge| {
             let state = signed(State { bridge, ..state() });
@@ -2520,8 +2561,9 @@ mod tests {
 
     /// Each part of a connected app's setup is a switch: a click on a part
     /// that is on turns it off, and one on a part that is off turns it on.
-    /// The sign-in is no part: it only says its state. The overview that
-    /// `archestra status` prints has the same lines.
+    /// The sign-in is no part: once done, it is the MCP gateway, checked,
+    /// and a click does nothing. The overview that `archestra status`
+    /// prints has the same lines.
     #[test]
     fn the_parts_of_a_connected_app_turn_on_and_off_by_a_click() {
         let connected = State {
@@ -2544,7 +2586,7 @@ mod tests {
                 "[claude-code] Claude Code | Connected >",
                 "    [x] [On] Tools\tConnected -> TogglePart { app: \"claude-code\", part: \"tools\", on: false }",
                 "    [ ] [Off] LLM proxy\tOff -> TogglePart { app: \"claude-code\", part: \"proxy\", on: true }",
-                "    Sign-in to the MCP gateway\tSigned in",
+                "    [x] [On] MCP gateway\tSigned in",
             ]
         );
 
@@ -2616,7 +2658,7 @@ mod tests {
                 "[codex] Codex | Connected >",
                 "    Tools\tConnected",
                 "    Plugins\tNeeds a step",
-                "    Sign-in to the MCP gateway\tSigned in",
+                "    [x] [On] MCP gateway\tSigned in",
                 "    ---",
                 "    Disconnect -> Disconnect { app: \"codex\" }",
                 "[cursor] Cursor | Not connected >",

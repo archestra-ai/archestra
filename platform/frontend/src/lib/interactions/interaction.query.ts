@@ -459,6 +459,7 @@ export function useInteractionSessions({
   source,
   client,
   sessionId,
+  sessionOrRunId,
   startDate,
   endDate,
   limit = DEFAULT_TABLE_LIMIT,
@@ -472,6 +473,8 @@ export function useInteractionSessions({
   source?: InteractionSource;
   client?: ClientFilter;
   sessionId?: string;
+  /** A session ID, or a run ID that resolves to the session holding it. */
+  sessionOrRunId?: string;
   startDate?: string;
   endDate?: string;
   limit?: number;
@@ -489,6 +492,7 @@ export function useInteractionSessions({
       source,
       client,
       sessionId,
+      sessionOrRunId,
       startDate,
       endDate,
       limit,
@@ -505,6 +509,7 @@ export function useInteractionSessions({
           ...(source ? { source } : {}),
           ...(client ? { client } : {}),
           ...(sessionId ? { sessionId } : {}),
+          ...(sessionOrRunId ? { sessionOrRunId } : {}),
           ...(startDate ? { startDate } : {}),
           ...(endDate ? { endDate } : {}),
           limit,
@@ -531,6 +536,7 @@ export function useInteractionSessions({
       !source &&
       !client &&
       !sessionId &&
+      !sessionOrRunId &&
       !startDate &&
       !endDate
         ? initialData

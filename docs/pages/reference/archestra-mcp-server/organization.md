@@ -959,8 +959,10 @@ This tool takes no arguments.
 | [`get_audit_log`](#get_audit_log) | Read one audit log event by ID, with the resource before and after the change. | [`auditLog:read`](/docs/reference/permissions#auditLog:read) |
 | [`list_llm_interactions`](#list_llm_interactions) | List paginated LLM request metadata without prompt or response content. | [`log:read`](/docs/reference/permissions#log:read) |
 | [`get_llm_interaction`](#get_llm_interaction) | Fetch a single LLM request log, including its request and response content. | [`log:read`](/docs/reference/permissions#log:read) |
-| [`list_llm_sessions`](#list_llm_sessions) | List paginated gateway sessions with usage summaries and session IDs. | [`log:read`](/docs/reference/permissions#log:read) |
+| [`list_llm_sessions`](#list_llm_sessions) | List paginated gateway sessions with usage summaries and session IDs. | [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) † |
 | [`get_llm_session_logs`](#get_llm_session_logs) | Fetch paginated request and response logs for a gateway session. | [`log:read`](/docs/reference/permissions#log:read) |
+
+† This tool enforces an additional access requirement beyond its RBAC permission — see its details below.
 
 ### list_audit_logs
 
@@ -1058,7 +1060,9 @@ Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
 
 ### list_llm_sessions
 
-Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
+Required RBAC permission: [`log:read-metadata`](/docs/reference/permissions#log:read-metadata)
+
+Additional access requirement: Requires a user or service account token. Without [`log:read`](/docs/reference/permissions#log:read), lists only the caller's own sessions with previews and titles set to null.
 
 #### Input
 
@@ -1069,6 +1073,8 @@ Required RBAC permission: [`log:read`](/docs/reference/permissions#log:read)
 | `start_date` | `string` | No |  |
 | `end_date` | `string` | No |  |
 | `session_id` | `string` | No |  |
+| `run_id` | `string` | No | Only this run's requests (an A2A task ID, or the messageId of a send without a task), so each session sums just the run and reports its tool outcomes. |
+| `session_or_run_id` | `string` | No | A session ID or a run ID: lists the session it names, or the sessions holding that run. |
 | `limit` | `integer` | No |  |
 | `cursor` | `string` | No |  |
 

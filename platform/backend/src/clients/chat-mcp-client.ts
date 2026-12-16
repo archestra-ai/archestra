@@ -867,6 +867,7 @@ export async function getChatMcpTools({
   user,
   scheduleTriggerRunId,
   runId,
+  usageRunId,
   agentRuntimeTier,
   hookRunCollector,
   kbChunksCollector,
@@ -926,6 +927,8 @@ export async function getChatMcpTools({
   scheduleTriggerRunId?: string;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container or chat. */
   runId?: string;
+  /** The A2A run the tool executions are recorded under; see A2AExecuteParams. */
+  usageRunId?: string;
   /** Explicit runtime tier of the calling instance, when available. */
   agentRuntimeTier?: string;
   /** Per-turn sink for inline `data-hook-run` entries (chat path only). */
@@ -1022,6 +1025,7 @@ export async function getChatMcpTools({
       modelAcceptsImageToolResults ?? true;
     cached.context.parentLlm = parentLlm;
     cached.context.runId = runId;
+    cached.context.usageRunId = usageRunId;
     cached.context.launchedRunIds = undefined;
     cached.context.agentRuntimeTier = agentRuntimeTier;
     cached.context.suppressContentLogging = suppressContentLogging;
@@ -1171,6 +1175,7 @@ export async function getChatMcpTools({
       delegationChain,
       scheduleTriggerRunId,
       runId,
+      usageRunId,
       agentRuntimeTier,
       abortSignal,
       elicitation,

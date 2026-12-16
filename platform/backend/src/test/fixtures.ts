@@ -1017,6 +1017,8 @@ async function makeInteraction(
       | "attempt"
       | "attemptOutcome"
       | "failureReason"
+      | "failed"
+      | "toolCallBlock"
       | "createdAt"
     >
   > = {},

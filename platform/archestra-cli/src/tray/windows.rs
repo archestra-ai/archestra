@@ -894,11 +894,15 @@ fn build_menu(
                 action,
             } => {
                 // The sign stands in the check-mark column of Windows: the
-                // state says on or off at the right edge.
-                actions.push(action.clone());
+                // state says on or off at the right edge. With no action, a
+                // line with no id: a click closes the menu and does nothing.
+                let id = action.as_ref().map_or(0, |action| {
+                    actions.push(action.clone());
+                    actions.len()
+                });
                 let state = if *on { "On" } else { "Off" };
                 let text = format!("{}\t{state}", menu_text(label));
-                append(MF_STRING, actions.len(), Some(&text));
+                append(MF_STRING, id, Some(&text));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
             Entry::Act {

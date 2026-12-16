@@ -106,7 +106,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What the main thread and the workers share.
 pub(super) struct Shared {
     home: PathBuf,
-    /// The program that the runs start: this one.
+    /// The program that the runs start: the installed one, not the copy
+    /// in `Archestra.app` that runs the icon. The copy is signed again for
+    /// this computer, so to the macOS Keychain it is another app: a run of
+    /// it that reads the sign-in would make macOS ask the person, and a
+    /// sign-in it stored would make macOS ask each time an app's token
+    /// helper (the installed program) reads it.
     program: PathBuf,
     runs: Runs,
     login: LaunchAgent,
@@ -418,7 +423,7 @@ fn show(
     let (wake, woken) = mpsc::channel();
     let shared = Arc::new(Shared {
         home: home.to_owned(),
-        program: std::env::current_exe()?,
+        program: super::program_to_start(home),
         runs: Runs::default(),
         login,
         check: Mutex::new(None),

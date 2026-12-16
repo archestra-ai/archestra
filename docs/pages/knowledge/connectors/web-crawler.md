@@ -42,13 +42,11 @@ Without explicit path prefixes, each seed limits crawling to its containing dire
 
 ## Basic Authentication
 
-Some sites, such as staging docs or an internal wiki, answer every request with a browser login prompt until you send a username and password. That prompt is HTTP Basic authentication. Enter the **Username** and **Password** when you create the connector and the crawler sends them with every request to the site.
+For sites behind a browser login prompt (HTTP Basic auth), enter a **Username** and **Password** on the connector.
 
-The credentials go only to the start URL's origin: the same scheme, host, and port. The crawler never sends them to additional start URLs or allowed origins on another origin, to pages it follows there, or to a redirect target on another origin. With **Render JavaScript** on, the browser applies the same rule to the page and everything it loads.
-
-The username and password are stored as a connector secret, not in the connector's configuration, and are never returned by the API. The username cannot contain a colon.
-
-To change them, open the connector's settings and enter a new username or password; leave a field empty to keep its stored value. To stop sending credentials, turn on **Remove basic authentication** and save. Connectors without a username crawl anonymously, as before.
+- They're sent only to the start URL's origin (scheme, host and port), never to other origins or redirects off it. With **Render JavaScript** on, the same rule applies.
+- They're stored as a connector secret and never returned by the API. The username can't contain a colon.
+- To change one, enter a new value; an empty field keeps the stored one. To stop sending them, turn on **Remove basic authentication**.
 
 ## JavaScript Pages
 

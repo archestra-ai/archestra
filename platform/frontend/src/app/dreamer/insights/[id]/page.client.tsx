@@ -2,7 +2,6 @@
 
 import { Lightbulb } from "lucide-react";
 import { LoadingState } from "@/components/loading";
-import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { DataTable } from "@/components/ui/data-table";
@@ -11,15 +10,11 @@ import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
 import {
   useDreamerInsight,
   useDreamerInsights,
+  useDreamerRuns,
 } from "../../_parts/dreamer.query";
-import {
-  countLabel,
-  entrySources,
-  formatDay,
-  sessionsLabel,
-} from "../../_parts/dreamer.utils";
+import { entrySources } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
-import { ItemStepper } from "../../_parts/item-stepper";
+import { itemHeader } from "../../_parts/item-header";
 import {
   goesToColumn,
   proposalColumn,
@@ -30,6 +25,7 @@ import { RatingCard } from "../../_parts/rating-card";
 export function InsightPage({ id }: { id: string }) {
   const router = useRouter();
   const insight = useDreamerInsight(id);
+  const runs = useDreamerRuns();
   // The list it was opened from; opened from elsewhere, every insight.
   const searchParams = useSearchParams();
   const list = useDreamerInsights({
@@ -51,28 +47,24 @@ export function InsightPage({ id }: { id: string }) {
 
   const data = insight.data;
   const sources = entrySources(data.entries);
-  const meta = [
-    data.sessionsM === null
-      ? countLabel(data.sessionsN, "session", "sessions")
-      : `${sessionsLabel(data.sessionsN, data.sessionsM)} sessions`,
-    countLabel(sources.people, "person", "people"),
-    countLabel(sources.repos, "repo", "repos"),
-    `First seen ${formatDay(data.createdAt)}`,
-  ].join(" · ");
 
   return (
     <PageLayout
-      title={null}
+      {...itemHeader({
+        kind: "insight",
+        scope: data.scope,
+        people: sources.people,
+        repos: sources.repos,
+        run: runs.data?.find((item) => item.id === data.updatedRunId),
+        runHint:
+          "The Dreamer run that last changed this insight: its number, its day and the version of Dreamer it ran.",
+        sessionsN: data.sessionsN,
+        sessionsM: data.sessionsM,
+        ids: list.data?.map((item) => item.id) ?? [],
+        currentId: data.id,
+        basePath: "/dreamer/insights",
+      })}
       documentTitle={data.what}
-      description={meta}
-      backLink={<PageBackLink href="/dreamer">Back to Dreamer</PageBackLink>}
-      actionButton={
-        <ItemStepper
-          ids={list.data?.map((item) => item.id) ?? []}
-          currentId={data.id}
-          basePath="/dreamer/insights"
-        />
-      }
       stackHeaderOnMobile
     >
       <div className="flex flex-col gap-6">
@@ -113,4 +105,4 @@ export function InsightPage({ id }: { id: string }) {
 
 // === internal ===
 
-const PROPOSAL_COLUMNS = [proposalColumn, goesToColumn, ratingColumn];
+const PROPOSAL_COLUMNS = [proposalColumn(), goesToColumn, ratingColumn];

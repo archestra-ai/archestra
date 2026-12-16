@@ -464,6 +464,8 @@ export const DreamerProposalDetailSchema = DreamerProposalSchema.extend({
    * and their insights, with names as the viewer reads them.
    */
   people: z.array(z.object({ userId: z.string(), name: z.string() })),
+  /** The repos of those entries, each once. */
+  repos: z.array(z.string()),
 });
 export type DreamerProposalDetail = z.infer<typeof DreamerProposalDetailSchema>;
 

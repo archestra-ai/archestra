@@ -2,6 +2,7 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { Lightbulb } from "lucide-react";
+import { useMemo } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
 import { DataTable } from "@/components/ui/data-table";
 import { useRouter } from "@/lib/navigation";
@@ -31,6 +32,8 @@ export function ProposalsTab({
   onClearFilters: () => void;
 }) {
   const router = useRouter();
+  const query = listQuery({ runId, owner });
+  const columns = useMemo(() => columnsFor(query), [query]);
   const proposals = useDreamerProposals({
     runId,
     owner,
@@ -61,9 +64,7 @@ export function ProposalsTab({
       emptyDescription="A run finds them in the sessions people sent."
       filteredEmptyMessage="No proposals match your filters"
       onRowClick={(proposal) =>
-        router.push(
-          `/dreamer/proposals/${proposal.id}${listQuery({ runId, owner })}`,
-        )
+        router.push(`/dreamer/proposals/${proposal.id}${query}`)
       }
     />
   );
@@ -71,17 +72,23 @@ export function ProposalsTab({
 
 // === internal ===
 
-/** A proposal's row wherever proposals are listed: what, where to, rating. */
-export const proposalColumn: ColumnDef<DreamerProposal> = {
-  id: "proposal",
-  header: "Proposal",
-  cell: ({ row }) => (
-    <TitleCell
-      title={proposalTitle(row.original)}
-      subtitle={`${CHANGE_KIND_LABELS[row.original.changeKind]} · ${SCOPE_LABELS[row.original.scope]}`}
-    />
-  ),
-};
+/**
+ * A proposal's name wherever proposals are listed, as a link to its page;
+ * `query` is the list's, so the page steps through the same list.
+ */
+export function proposalColumn(query = ""): ColumnDef<DreamerProposal> {
+  return {
+    id: "proposal",
+    header: "Proposal",
+    cell: ({ row }) => (
+      <TitleCell
+        title={proposalTitle(row.original)}
+        subtitle={`${CHANGE_KIND_LABELS[row.original.changeKind]} · ${SCOPE_LABELS[row.original.scope]}`}
+        href={`/dreamer/proposals/${row.original.id}${query}`}
+      />
+    ),
+  };
+}
 
 export const goesToColumn: ColumnDef<DreamerProposal> = {
   id: "goesTo",
@@ -97,8 +104,8 @@ export const ratingColumn: ColumnDef<DreamerProposal> = {
   cell: ({ row }) => <RatingCell label={row.original.label} />,
 };
 
-const columns: ColumnDef<DreamerProposal>[] = [
-  proposalColumn,
+const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
+  proposalColumn(query),
   goesToColumn,
   {
     id: "sessions",

@@ -92,12 +92,21 @@ export function countLabel(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** The sessions, people and repos the entries come from. */
+/**
+ * How many sessions the entries come from, the names of their people and
+ * their repos.
+ */
 export function entrySources(entries: DreamerEntry[]) {
   return {
     sessions: new Set(entries.map((entry) => entry.recordId)).size,
-    people: new Set(entries.map((entry) => entry.userId)).size,
-    repos: new Set(entries.map((entry) => entry.repo).filter(Boolean)).size,
+    people: [
+      ...new Map(
+        entries.map((entry) => [entry.userId, entry.userName]),
+      ).values(),
+    ].sort((a, b) => a.localeCompare(b)),
+    repos: [
+      ...new Set(entries.map((entry) => entry.repo).filter(Boolean)),
+    ].sort(),
   };
 }
 

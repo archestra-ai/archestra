@@ -683,45 +683,6 @@ impl Desktop for Screen {
         crate::bridge::open_url::open_url(url)
     }
 
-    /// "Show status…": the steps of the run as they are now, in a dialog of
-    /// the helper, with Details at the end of a run; with no helper, in a
-    /// notification. The menu of the app shows them while the run goes on.
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        let status = tracked.status();
-        let view = status.view();
-        let text = freedesktop::status_text(&view);
-        let title = product(&self.home);
-        match self.helper {
-            Some(helper) => {
-                let lines = if !view.running && view.has_details {
-                    status.lines().to_vec()
-                } else {
-                    Vec::new()
-                };
-                let home = self.home.clone();
-                std::thread::spawn(move || tell_with(helper, &home, &title, &text, &lines));
-            }
-            None => {
-                if let Some(notifier) = self.notifier() {
-                    notifier.send(&Note {
-                        app: &title,
-                        // The title is the summary: the text goes on from
-                        // the line after it.
-                        summary: &view.title,
-                        body: text
-                            .split_once('\n')
-                            .map_or("", |(_, rest)| rest.trim_start()),
-                        icon: "",
-                        image: self.logo().as_ref(),
-                        actions: &[],
-                        urgency: NORMAL,
-                        replaces: 0,
-                    });
-                }
-            }
-        }
-    }
-
     fn status_changed(&self, tracked: &Arc<Tracked>) {
         self.prompt(tracked);
         if let Some(on_change) = &self.on_change {

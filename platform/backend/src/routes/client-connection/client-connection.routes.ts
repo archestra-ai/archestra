@@ -109,6 +109,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             verificationPath: z.string(),
             expiresAt: z.string(),
             interval: z.number(),
+            /**
+             * The approval starts from the choices of the Connect page run
+             * that the request names: the program applies the approved
+             * plan whole, with the parts it had turned off.
+             */
+            fromPage: z.boolean().optional(),
           }),
         ),
       },
@@ -244,7 +250,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           programVersion: ProgramVersionSchema.optional(),
         }),
         response: constructResponseSchema(
-          z.object({ plan: ConnectPlanSchema }),
+          z.object({
+            plan: ConnectPlanSchema,
+            /**
+             * The plan follows a Connect page run that chose the parts: the
+             * program applies it whole, with the parts it had turned off.
+             */
+            fromPage: z.boolean(),
+          }),
         ),
       },
     },
@@ -271,6 +284,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         : null;
       if (run === "anotherAccount") {
         throw new ApiError(410, SETUP_OF_ANOTHER_ACCOUNT);
+      }
+      // The page asked for other parts than the setup gives: the click gets
+      // its own approval, which starts from the page's choices.
+      if (run === "otherChoices") {
+        throw new ApiError(410, SETUP_OF_OTHER_CHOICES);
       }
       const baseUrl = getPublicRequestOrigin(request);
       const deploymentId = await connectDeploymentId();
@@ -318,7 +336,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             : null,
         });
       }
-      return reply.header("Cache-Control", "no-store").send({ plan });
+      return reply
+        .header("Cache-Control", "no-store")
+        .send({ plan, fromPage: run?.fromPage ?? false });
     },
   );
 
@@ -496,6 +516,8 @@ const UNKNOWN_SETUP_TOKEN = "Unknown setup token";
 const SETUP_REVOKED = "This setup is revoked. Connect the app again.";
 const SETUP_OF_ANOTHER_ACCOUNT =
   "This setup is of another account. Connect the app again.";
+const SETUP_OF_OTHER_CHOICES =
+  "The Connect page asked for other choices than this setup has. Approve the new setup.";
 
 /**
  * The plan of a setup from its app's builder, with `token` as the setup's

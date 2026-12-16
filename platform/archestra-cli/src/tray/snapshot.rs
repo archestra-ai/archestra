@@ -542,6 +542,7 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
             state: row.state,
             sign: row.sign,
             note: row.note,
+            part: row.part,
         })
         .collect()
 }
@@ -647,6 +648,7 @@ mod tests {
             revoke_token: "token".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         }
         .save(home)
         .expect("a receipt");
@@ -795,7 +797,7 @@ mod tests {
         let state = read_with(home.path(), RUNNING, None, &Runs::default());
         let needed = Setup {
             steps: vec![
-                Step::of("Tools", "Connected", Sign::On),
+                Step::of("Tools", "Connected", Sign::On).for_part("tools"),
                 Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
             ],
             sign_in_needed: true,

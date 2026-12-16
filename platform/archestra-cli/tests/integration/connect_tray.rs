@@ -1,7 +1,8 @@
 //! The tray icon with the commands: a click runs the command against a
-//! deployment on this computer and ends with a notification, the menu
-//! reads what the commands left, `archestra link` hands a link to a tray
-//! icon that runs, and a double-click that set the computer up starts one.
+//! deployment on this computer, and the menu shows its end (only a failure
+//! is a notification). The menu reads what the commands left, `archestra
+//! link` hands a link to a tray icon that runs, and a double-click that set
+//! the computer up starts one.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -226,6 +227,20 @@ struct Screen {
 }
 
 impl Screen {
+    /// Each run as it ended, as the menu shows it: its title, then its
+    /// body, in sentences.
+    fn ends(&self) -> Vec<String> {
+        self.drawn
+            .borrow()
+            .iter()
+            .filter(|view| !view.running)
+            .map(|view| match &view.body {
+                Some(body) => format!("{}. {body}", view.title),
+                None => format!("{}.", view.title),
+            })
+            .collect()
+    }
+
     fn texts(&self) -> Vec<String> {
         self.notices
             .borrow()
@@ -411,8 +426,10 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
         runs,
         ["connect claude-code --yes --context lab --events --cancel-on-stdin"]
     );
-    assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
-    assert!(!screen.notices.borrow()[0].failed);
+    // The menu shows the end; a connect that went well is no
+    // notification.
+    assert_eq!(screen.ends(), ["Claude Code is connected to Archestra."]);
+    assert!(screen.notices.borrow().is_empty());
     // The approval in the browser, as the command does it.
     assert_eq!(machine.opened.borrow().len(), 1);
     assert!(world.receipt().is_some());
@@ -432,9 +449,10 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
         ["disconnect claude-code --yes --events --cancel-on-stdin"]
     );
     assert_eq!(
-        screen.texts(),
+        screen.ends(),
         ["Claude Code is disconnected from Archestra."]
     );
+    assert!(screen.notices.borrow().is_empty());
     assert!(world.receipt().is_none());
     assert_eq!(
         world.app_lines(&machine)[0],
@@ -443,8 +461,8 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
 }
 
 /// The status of a connect: its rows come from the events of the real
-/// command, from the approval to the sign-in, and its end is a
-/// notification.
+/// command, from the approval to the sign-in, and its end shows in the
+/// menu.
 #[test]
 fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
     let world = World::new();
@@ -454,9 +472,10 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
         ..Screen::default()
     };
     world.click(&Action::Connect { app: "claude-code" }, &machine, &screen);
-    // The end is a notification. The steps that wait for the person are
-    // notifications of each desktop (`actions::Prompts`).
-    assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
+    // The end shows in the menu, with no notification. The steps that wait
+    // for the person are notifications of each desktop (`actions::Prompts`).
+    assert_eq!(screen.ends(), ["Claude Code is connected to Archestra."]);
+    assert!(screen.notices.borrow().is_empty());
     let drawn = screen.drawn.borrow();
     let row_states = |view: &View| -> Vec<String> {
         view.rows
@@ -558,10 +577,7 @@ fn a_sign_in_that_did_not_finish_is_needed_and_the_menu_runs_it() {
     let screen = Screen::default();
     let runs = world.click(&Action::SignIn { app: "claude-code" }, &machine, &screen);
     assert_eq!(runs, ["connect claude-code --sign-in --yes --events"]);
-    assert_eq!(
-        screen.texts(),
-        ["Claude Code is signed in to the MCP gateway."]
-    );
+    assert!(screen.notices.borrow().is_empty());
     assert_eq!(
         world.app_menu(&machine, "Claude Code")[0],
         "Claude Code | Connected"
@@ -594,7 +610,8 @@ fn the_menu_switches_the_context_as_the_command_does() {
     let (machine, screen) = (Machine::default(), Screen::default());
     let runs = world.click(&use_main, &machine, &screen);
     assert_eq!(runs, ["context use main --events --cancel-on-stdin"]);
-    assert_eq!(screen.texts(), ["Connected to main."]);
+    assert_eq!(screen.ends(), ["Connected to main."]);
+    assert!(screen.notices.borrow().is_empty());
     let current = match contexts::load(&world.computer.home()) {
         contexts::Loaded::Ready(contexts) => contexts.current().map(|context| context.name.clone()),
         other => panic!("contexts: {other:?}"),
@@ -640,21 +657,13 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
             .collect::<Vec<_>>(),
         other => panic!("contexts: {other:?}"),
     };
-    let shown = |base_url: &str| base_url.trim_start_matches("http://").to_owned();
-
     let screen = Screen {
         chosen: RefCell::new(Some(profile.clone())),
         ..Screen::default()
     };
     let runs = world.click(&Action::AddContext, &machine, &screen);
     assert_eq!(runs, [format!("context add {}", profile.display())]);
-    assert_eq!(
-        screen.texts(),
-        [format!(
-            "Added {}. To connect it, choose it in the menu.",
-            shown(&other.base_url)
-        )]
-    );
+    assert!(screen.notices.borrow().is_empty());
     // The connected deployment stays the connected one, with its app.
     assert_eq!(summary(), [(first.clone(), true), (second.clone(), false)]);
     assert!(!profile.exists(), "the profile did its work");
@@ -708,10 +717,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         &screen,
     );
     assert_eq!(runs, [format!("context remove {first}")]);
-    assert_eq!(
-        screen.texts(),
-        [format!("Removed {}.", shown(&world.mock.base_url))]
-    );
+    assert!(screen.notices.borrow().is_empty());
     assert_eq!(summary(), [(second.clone(), true)]);
 
     // The last one goes too: the menu is the one of a new computer.
@@ -776,17 +782,15 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
         ]
     );
     assert_eq!(
-        screen.texts(),
+        screen.ends(),
         [format!("Added {host}. Archestra now uses it.")]
     );
+    assert!(screen.notices.borrow().is_empty());
 
-    // The same link again: it is the deployment in use.
+    // The same link again: it is the deployment in use, so nothing runs.
     let screen = Screen::default();
     follow(&screen);
-    assert_eq!(
-        screen.texts(),
-        [format!("{host} is the deployment in use.")]
-    );
+    assert!(screen.notices.borrow().is_empty());
     assert_eq!(program.runs.borrow().len(), 2);
 }
 
@@ -838,7 +842,8 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             "context disconnect {name} --events --cancel-on-stdin"
         )]
     );
-    assert_eq!(screen.texts(), [format!("Disconnected from {shown}.")]);
+    assert_eq!(screen.ends(), [format!("Disconnected from {shown}.")]);
+    assert!(screen.notices.borrow().is_empty());
     assert!(world.receipt().is_none());
     assert!(world.mock.revokes().is_empty());
     let (label, click, health) = lines();
@@ -862,7 +867,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         runs,
         [format!("context use {name} --events --cancel-on-stdin")]
     );
-    assert_eq!(screen.notices.borrow().len(), 1, "the end only");
+    assert!(screen.notices.borrow().is_empty(), "the end is in the menu");
     let last = screen.drawn.borrow().last().cloned().expect("the end");
     assert_eq!(last.title, format!("Connected to {shown}"));
     assert_eq!(last.body, None);
@@ -911,18 +916,20 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         )]
     );
     assert_eq!(
-        screen.texts(),
+        screen.ends(),
         ["Claude Code is connected to Archestra. Connect Cursor on the Connect page."]
     );
+    assert!(screen.notices.borrow().is_empty());
 
-    // "Connect all" again: nothing is left to connect. The notification
+    // "Connect all" again: nothing is left to connect. The end
     // says what is connected, then only what is left: no search before it.
     let screen = Screen::default();
     world.click(&Action::ConnectAll, &machine, &screen);
     assert_eq!(
-        screen.texts(),
+        screen.ends(),
         ["Claude Code is already connected to Archestra. Connect Cursor on the Connect page."]
     );
+    assert!(screen.notices.borrow().is_empty());
     assert_eq!(world.mock.starts().len(), 1, "no approval");
     assert!(world.mock.revokes().is_empty());
 
@@ -1021,7 +1028,8 @@ fn a_link_handed_over_runs_the_connect_of_its_context() {
         *program.runs.borrow(),
         ["connect claude-code --yes --context lab --events --cancel-on-stdin"]
     );
-    assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
+    assert_eq!(screen.ends(), ["Claude Code is connected to Archestra."]);
+    assert!(screen.notices.borrow().is_empty());
 }
 
 /// The link of a download's run, as the setup hands it over: the connect
@@ -1061,7 +1069,8 @@ fn a_link_with_a_run_runs_the_connect_with_the_run() {
         "{:?}",
         world.mock.starts()
     );
-    assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
+    assert_eq!(screen.ends(), ["Claude Code is connected to Archestra."]);
+    assert!(screen.notices.borrow().is_empty());
 }
 
 #[test]

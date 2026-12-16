@@ -331,7 +331,10 @@ pub struct Face {
 
 /// The face of the icon now. Unlike [`read`] it reads only the contexts,
 /// so that a timer may ask it every few seconds.
-pub fn face(home: &Path, check: Option<&Check>) -> Face {
+/// `leaving`: the address of the deployment that a run in work disconnects
+/// or removes ([`super::actions::Runs::leaving`]); it is not connected on
+/// the icon.
+pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
     let contexts = match contexts::load(home).ready() {
         Ok(contexts) => contexts,
         Err(error) => {
@@ -346,7 +349,10 @@ pub fn face(home: &Path, check: Option<&Check>) -> Face {
         }
     };
     let current = contexts.current().cloned();
-    let connected = contexts.connected().is_some();
+    let connected = contexts.connected().is_some()
+        && current
+            .as_ref()
+            .is_none_or(|current| Some(current.base_url.as_str()) != leaving);
     let check = check.filter(|check| {
         current
             .as_ref()
@@ -882,7 +888,7 @@ mod tests {
             tooltip: "Acme AI\nConnecting to acme".to_owned(),
             health: Health::Connecting,
         };
-        assert_eq!(face(home.path(), None), connecting);
+        assert_eq!(face(home.path(), None, None), connecting);
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
@@ -891,7 +897,7 @@ mod tests {
             page_only: Vec::new(),
         };
         assert_eq!(
-            face(home.path(), Some(&check)),
+            face(home.path(), Some(&check), None),
             Face {
                 tooltip: "Acme AI\nCan't reach acme".to_owned(),
                 health: Health::Failed,
@@ -902,11 +908,29 @@ mod tests {
             ..check.clone()
         };
         assert_eq!(
-            face(home.path(), Some(&answered)),
+            face(home.path(), Some(&answered), None),
             Face {
                 tooltip: "Acme AI\nConnected to acme".to_owned(),
                 health: Health::Connected,
             }
+        );
+        // A run that disconnects it: not connected from its start, though
+        // the run marks it disconnected only at its end. A run that takes
+        // another deployment off changes nothing.
+        let leaving = face(
+            home.path(),
+            Some(&answered),
+            Some("https://acme.example.com"),
+        );
+        assert_eq!(leaving.health, Health::NotConnected);
+        assert_eq!(
+            face(
+                home.path(),
+                Some(&answered),
+                Some("https://other.example.com")
+            )
+            .health,
+            Health::Connected
         );
         // After no answer the next check comes sooner, so that the icon
         // turns green soon after the network is back.
@@ -932,11 +956,11 @@ mod tests {
             base_url: "https://staging.example.com".to_owned(),
             ..check
         };
-        assert_eq!(face(home.path(), Some(&other)), connecting);
+        assert_eq!(face(home.path(), Some(&other), None), connecting);
 
         let empty = tempfile::tempdir().expect("home");
         assert_eq!(
-            face(empty.path(), None),
+            face(empty.path(), None, None),
             Face {
                 tooltip: "Archestra\nNot connected".to_owned(),
                 health: Health::NotConnected,
@@ -945,7 +969,7 @@ mod tests {
         // Contexts that cannot be read: the reason, and a failure.
         std::fs::create_dir_all(layout::archestra_dir(empty.path())).expect("folder");
         std::fs::write(layout::contexts_path(empty.path()), r#"{"format":99}"#).expect("file");
-        let unreadable = face(empty.path(), None);
+        let unreadable = face(empty.path(), None, None);
         assert_eq!(unreadable.health, Health::Failed);
         assert!(
             unreadable
@@ -1009,7 +1033,7 @@ mod tests {
             page_only: Vec::new(),
         };
         assert_eq!(
-            face(home.path(), Some(&answered)),
+            face(home.path(), Some(&answered), None),
             Face {
                 tooltip: "Acme AI\nDisconnected from acme".to_owned(),
                 health: Health::NotConnected,

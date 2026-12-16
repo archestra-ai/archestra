@@ -56,28 +56,30 @@ export function ApprovedHandoff({
         gatewayName: apps[0]?.gateway ? apps[0].mcpServerName : null,
       });
   const firstPrompt = lines.findIndex((line) => line.kind === "prompt");
-  const clients = apps.flatMap((app) => {
-    const client = CONNECT_CLIENTS.find((c) => c.id === app.clientId);
-    return client ? [client] : [];
-  });
+  // One app shows its logo with the check. Several (Connect all) show only
+  // the check: the sentence below names them, and a row of logos with one
+  // check reads as if only the last app were connected.
+  const client = several
+    ? undefined
+    : CONNECT_CLIENTS.find((c) => c.id === apps[0]?.clientId);
 
   return (
     <div className="space-y-5">
       <div className="flex items-start gap-3">
-        {clients.length > 0 && (
-          <div className="relative flex shrink-0 gap-1.5">
-            {clients.map((client) => (
-              <ClientIcon
-                key={client.id}
-                client={client}
-                size={several ? 28 : 40}
+        {several ? (
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950 dark:text-emerald-400">
+            <CircleCheck aria-hidden className="size-6" />
+          </span>
+        ) : (
+          client && (
+            <div className="relative flex shrink-0">
+              <ClientIcon client={client} size={40} />
+              <CircleCheck
+                aria-hidden
+                className="absolute -right-1.5 -bottom-1.5 size-5 rounded-full bg-background text-emerald-600 dark:text-emerald-400"
               />
-            ))}
-            <CircleCheck
-              aria-hidden
-              className="absolute -right-1.5 -bottom-1.5 size-5 rounded-full bg-background text-emerald-600 dark:text-emerald-400"
-            />
-          </div>
+            </div>
+          )
         )}
         <div className="min-w-0 space-y-1">
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
@@ -125,19 +127,22 @@ export function ApprovedHandoff({
       )}
 
       {apps.map((app) => (
-        <AppGets key={app.clientId} app={app} />
+        <AppGets key={app.clientId} app={app} listParts={!several} />
       ))}
     </div>
   );
 }
 
-/** What one app gets, and what is left to do in it. */
-function AppGets({ app }: { app: HandoffApp }) {
+/**
+ * What one app gets, and what is left to do in it. Connect all leaves out
+ * the parts of each app and keeps only what the reader still has to do.
+ */
+function AppGets({ app, listParts }: { app: HandoffApp; listParts: boolean }) {
   const { clientLabel, gateway, skillsSelected, proxySelected, clientSteps } =
     app;
   return (
     <>
-      {(gateway || skillsSelected || proxySelected) && (
+      {listParts && (gateway || skillsSelected || proxySelected) && (
         <section className="space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">
             What {clientLabel} gets

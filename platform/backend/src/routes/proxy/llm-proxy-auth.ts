@@ -169,6 +169,12 @@ export interface VirtualKeyValidationResult {
    * the pool the requested model names. No provider key is resolved.
    */
   modelPoolId?: string;
+  /**
+   * The key maps no key of this provider and passed only because it was given
+   * model pools (see `allowModelPoolListing`): the organization they are in.
+   * No provider key is resolved.
+   */
+  modelPoolsOrganizationId?: string;
   /** Set when a Claude Code subscription run's passthrough key is used in Authorization. */
   passthroughVirtualKeyId?: string;
 }
@@ -249,6 +255,11 @@ export async function validateVirtualApiKey(params: {
    * model names.
    */
   allowModelPool?: boolean;
+  /**
+   * Set by model listing, which names no model. A key that maps no key of
+   * this provider then still passes when it was given a model pool.
+   */
+  allowModelPoolListing?: boolean;
   /**
    * Requested agent ID from the route path, if any. The key must carry use on
    * that agent (see `assertMayUseAgent`).
@@ -343,6 +354,16 @@ export async function validateVirtualApiKey(params: {
     return {
       ...(await virtualKeyIdentity(resolved.virtualKey)),
       modelPoolId,
+    };
+  }
+  if (
+    !mappedProviderKey &&
+    params.allowModelPoolListing &&
+    (await ModelPoolModel.hasVirtualApiKeyGrant(resolved.virtualKey.id))
+  ) {
+    return {
+      ...(await virtualKeyIdentity(resolved.virtualKey)),
+      modelPoolsOrganizationId: resolved.virtualKey.organizationId,
     };
   }
   if (!mappedProviderKey) {

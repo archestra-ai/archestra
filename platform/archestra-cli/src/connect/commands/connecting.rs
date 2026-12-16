@@ -349,6 +349,13 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             first.push((*row, None));
             continue;
         }
+        // A run of the Connect page brings the page's choices: signed in,
+        // the deployment builds a new setup from them, and the kept one is
+        // revoked once the new one is on.
+        if signed_in && run.is_some() {
+            first.push((*row, None));
+            continue;
+        }
         let Some(spec) = row.spec.clone().filter(|_| row.keeps_a_setup(&manifest)) else {
             first.push((*row, None));
             continue;

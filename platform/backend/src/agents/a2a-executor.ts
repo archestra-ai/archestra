@@ -699,11 +699,15 @@ export async function executeA2AMessage(
         stepCountIs(MAX_AGENT_STEPS),
         repeatCeilingStopCondition(repeatTracker),
       ],
-      // Feeds the repeat ceiling above the one call shape it cannot otherwise
-      // see: a tool that is not in the tool list never reaches an execute
-      // wrapper, so nothing fingerprints it.
-      onStepFinish: (step: StepResult<ToolSet>) =>
-        recordUnavailableToolCallStep(repeatTracker, step),
+      // Feeds the repeat ceiling the call shapes it cannot otherwise see: a
+      // tool that is not in the tool list, and arguments that stay invalid
+      // after repair, never reach an execute wrapper, so nothing fingerprints
+      // them. Without this a model resending the same bad arguments loops
+      // until the step limit.
+      onStepFinish: (step: StepResult<ToolSet>) => {
+        recordUnavailableToolCallStep(repeatTracker, step);
+        repeatTracker.recordInvalidInputStep(step.toolCalls);
+      },
       abortSignal,
       // A malformed tool call is a model mistake, not a caller mistake, so it
       // must not end the run. Headless surfaces (ChatOps, scheduled runs,
@@ -1135,6 +1139,18 @@ export function createLiveSubagentToolCallEmitter(params: {
   const calls = new Map<string, { toolName: string; input: unknown }>();
   return (chunk) => {
     switch (chunk.type) {
+      case "tool-input-error": {
+        const call = { toolName: chunk.toolName, input: chunk.input };
+        calls.set(chunk.toolCallId, call);
+        bridge.emit({
+          parentToolCallId,
+          toolCallId: chunk.toolCallId,
+          ...call,
+          state: "output-error",
+          errorText: chunk.errorText,
+        });
+        return;
+      }
       case "tool-input-available": {
         const call = { toolName: chunk.toolName, input: chunk.input };
         calls.set(chunk.toolCallId, call);

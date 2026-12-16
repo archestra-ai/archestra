@@ -29,7 +29,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use connecting::{LEFT_OUT, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
+pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
 pub use disconnecting::{disconnect, disconnect_all, disconnect_app};
 pub use moving::{NOT_PUT_BACK, PUT_BACK};
 pub use moving::{connect_context, disconnect_context};
@@ -50,6 +50,7 @@ use super::journal::{self, JournalMode};
 use super::manifest::Manifest;
 use super::paths::Environment;
 use super::pending::{self, PendingRevoke};
+use super::plan::Part;
 use super::progress::Progress;
 use super::receipt;
 use super::remembered;
@@ -97,6 +98,10 @@ pub struct ConnectArgs {
     /// The line `cancel` on stdin asks the run to cancel
     /// (`--cancel-on-stdin`, for the tray icon; not in the help).
     pub cancel_on_stdin: bool,
+    /// `--part`, with one app: turn these parts of its setup on, and keep
+    /// the others as they are. A part the setup does not have needs the
+    /// approval, which starts from the parts the app has, with these.
+    pub parts: Vec<Part>,
 }
 
 /// `archestra disconnect [<app>] [options]`.
@@ -116,6 +121,10 @@ pub struct DisconnectArgs {
     /// The line `cancel` on stdin asks the run to cancel
     /// (`--cancel-on-stdin`, for the tray icon; not in the help).
     pub cancel_on_stdin: bool,
+    /// `--part`, with one app: take only these parts of its setup off this
+    /// computer, and keep them off at its next connects. The last part that
+    /// connects the app to Archestra disconnects the app.
+    pub parts: Vec<Part>,
 }
 
 /// How a command ended.

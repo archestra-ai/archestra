@@ -58,7 +58,27 @@ impl Installed {
 /// program there is the same build or a newer version.
 pub fn install(home: &Path) -> io::Result<Installed> {
     let current = std::env::current_exe()?;
-    install_from(home, &current, PROGRAM_VERSION)
+    install_from(home, &program_to_install(current), PROGRAM_VERSION)
+}
+
+/// The file that puts the program that runs into `~/.archestra/bin`: the
+/// program itself, or, in the release's macOS app, the served program that
+/// the app carries ([`crate::tray::launcher::app_served_program`]). The
+/// app's own executable has the signature of the app, so its bytes differ
+/// from the program that Archestra serves, and the update check compares
+/// checksums: an installed copy of it would be an update at once.
+fn program_to_install(current: PathBuf) -> PathBuf {
+    #[cfg(any(target_os = "macos", test))]
+    {
+        use crate::tray::launcher;
+        if let Some(served) = launcher::app_of_program(&current)
+            .map(launcher::app_served_program)
+            .filter(|served| served.is_file())
+        {
+            return served;
+        }
+    }
+    current
 }
 
 /// As [`install`], with the program file and its version given.
@@ -358,5 +378,49 @@ mod tests {
             Installed::InPlace
         );
         assert!(same_bytes(&downloaded, &target));
+    }
+
+    /// The release's app signs its own executable as part of the bundle, so
+    /// those bytes are not the program that Archestra serves. The setup
+    /// installs the served copy the app carries: an installed copy of the
+    /// executable would have another checksum, an update at the first check.
+    #[cfg(unix)]
+    #[test]
+    fn the_release_app_installs_the_served_program_it_carries() {
+        let dir = tempfile::tempdir().expect("dir");
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(&home).expect("home");
+        let app = dir.path().join("Volumes/Archestra/Archestra.app");
+        let macos = app.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos).expect("MacOS");
+        let executable = program(
+            &macos,
+            "archestra",
+            "#!/bin/sh\n# signed with the app\necho 'archestra 0.2.0'\n",
+        );
+
+        // An app with no served copy (one from before it): its executable.
+        assert_eq!(program_to_install(executable.clone()), executable);
+
+        let helpers = app.join("Contents/Helpers");
+        std::fs::create_dir_all(&helpers).expect("Helpers");
+        let served = program(
+            &helpers,
+            "archestra",
+            "#!/bin/sh\n# as served\necho 'archestra 0.2.0'\n",
+        );
+        assert_eq!(program_to_install(executable.clone()), served);
+        let installed =
+            install_from(&home, &program_to_install(executable), "0.2.0").expect("install");
+        assert!(matches!(installed, Installed::Copied { .. }));
+        assert!(same_bytes(&served, &layout::program_path(&home)));
+
+        // A program of no app is itself.
+        let bare = program(
+            dir.path(),
+            "archestra",
+            "#!/bin/sh\necho 'archestra 0.2.0'\n",
+        );
+        assert_eq!(program_to_install(bare.clone()), bare);
     }
 }

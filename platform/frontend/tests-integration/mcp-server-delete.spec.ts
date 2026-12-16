@@ -19,7 +19,7 @@ import { expect, test } from "./fixtures";
 const COLD_COMPILE = 60_000;
 
 const catalog = makeCatalogItem({
-  id: "test-catalog-delete-flash",
+  id: "12345678-1234-4234-8234-123456789030",
   name: "delete-flash",
   description: "Deleted from its detail page.",
   serverType: "remote",

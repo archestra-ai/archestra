@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::plan::{PROGRAM_VERSION, Plan, PlanError};
+use super::plan::{PROGRAM_VERSION, Part, Plan, PlanError};
 use super::remote::{Remote, RemoteError};
 
 /// The time between two polls is what Archestra asks for, inside these
@@ -25,6 +25,9 @@ pub struct RequestedApp {
     pub mode: Mode,
     /// The setup of the receipt, when it is of this deployment.
     pub previous_setup_id: Option<String>,
+    /// The parts the approval starts the app without. Sent only where the
+    /// manifest's `startFields` lists `exclude`: the body is strict.
+    pub exclude: Option<Vec<Part>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +63,10 @@ pub struct Started {
     pub verification_path: String,
     /// Seconds between two polls.
     pub interval: f64,
+    /// The approval starts from the choices of the Connect page run that
+    /// the request names. A deployment from before the field never does.
+    #[serde(default)]
+    pub from_page: bool,
 }
 
 impl Started {
@@ -132,6 +139,10 @@ pub async fn start(
             let mut client = json!({ "clientId": app.client_id, "mode": app.mode.name() });
             if let Some(setup_id) = &app.previous_setup_id {
                 client["previousSetupId"] = json!(setup_id);
+            }
+            if let Some(exclude) = &app.exclude {
+                let names: Vec<&str> = exclude.iter().map(|part| part.name()).collect();
+                client["exclude"] = json!(names);
             }
             client
         })
@@ -214,8 +225,9 @@ pub async fn plan(remote: &Remote, ticket: &str) -> Result<Plan, PlanFetchError>
 pub enum Fresh {
     /// The plan of the same setup, with what the deployment offers today.
     /// Its `revoke_token` is the setup's token from now on: the one that
-    /// was sent no longer works.
-    Plan(Box<Plan>),
+    /// was sent no longer works. `from_page`: the plan follows a Connect
+    /// page run that chose its parts, so it is applied whole.
+    Plan { plan: Box<Plan>, from_page: bool },
     /// The deployment no longer gives this setup (revoked, not known, or
     /// not for this person any more): the client is first time, and needs
     /// the approval.
@@ -242,12 +254,17 @@ pub async fn refresh(
         Err(error) => return Err(error.into()),
     };
     let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
+    // A deployment from before the field never follows a page's choices.
+    let from_page = answer.get("fromPage").and_then(Value::as_bool) == Some(true);
     let revoke_token = plan
         .get("revokeToken")
         .and_then(Value::as_str)
         .map(str::to_owned);
     Plan::from_value(plan)
-        .map(|plan| Fresh::Plan(Box::new(plan)))
+        .map(|plan| Fresh::Plan {
+            plan: Box::new(plan),
+            from_page,
+        })
         .map_err(|source| PlanFetchError::Refused {
             source,
             revoke_token,
@@ -301,6 +318,7 @@ mod tests {
             user_code: String::new(),
             verification_path: String::new(),
             interval,
+            from_page: false,
         };
         assert_eq!(started(2.0).poll_interval(), Duration::from_secs(2));
         assert_eq!(started(0.0).poll_interval(), MIN_POLL_INTERVAL);

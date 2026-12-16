@@ -226,9 +226,10 @@ describe("GET /api/dreamer/proposals", () => {
     const insight = proposal.insights.find(
       (item: { id: string }) => item.id === second,
     );
+    // From one person: personal, though it comes with a team proposal.
     expect(insight).toMatchObject({
       what: "second",
-      scope: "team",
+      scope: "personal",
       repo: "archestra",
       label: null,
     });

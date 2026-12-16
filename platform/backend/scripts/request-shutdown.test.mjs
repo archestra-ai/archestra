@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { fork } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -53,6 +54,14 @@ const scenarios = [
     kind: "socket",
     durationMs: 100,
     drainSeconds: 2,
+    expected: "completed",
+  },
+  {
+    name: "open-websocket",
+    kind: "json",
+    durationMs: 100,
+    drainSeconds: 2,
+    websocket: true,
     expected: "completed",
   },
   {
@@ -122,6 +131,22 @@ async function run(opts) {
   child.on("message", (e) => events.push(e));
   const ready = await waitEvent((e) => e.event === "ready");
   clearTimeout(bootTimeout);
+  let silentPeer;
+  if (opts.websocket) {
+    // A peer that completes the upgrade and then never answers, like a browser
+    // tab on a sleeping laptop: only the server can end this connection.
+    const { hostname, port } = new URL(ready.url);
+    silentPeer = connect(Number(port), hostname);
+    silentPeer.on("error", () => {});
+    silentPeer.write(
+      `GET /ws HTTP/1.1\r\nHost: ${hostname}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+    );
+    const upgraded = await new Promise((resolve) =>
+      silentPeer.once("data", (data) => resolve(String(data))),
+    );
+    assert.match(upgraded, /^HTTP\/1\.1 101 /, opts.name);
+    silentPeer.pause();
+  }
   const path =
     opts.kind === "mcp"
       ? "/v1/mcp/test"
@@ -216,6 +241,13 @@ async function run(opts) {
     );
   }
   assert.equal(exit.code, 0, opts.name);
+  if (opts.websocket) {
+    silentPeer.destroy();
+    assert.ok(
+      events.some((e) => e.event === "websocket-stopped" && !e.dependencyClosed),
+      opts.name,
+    );
+  }
   assert.ok(
     events.findIndex((e) => e.event === "chatops-stopped") <
       events.findIndex((e) => e.event === "dependency-closed"),

@@ -14,7 +14,7 @@ order: 7
 |------|-------------|--------------------------|
 | [`get_organization_settings`](#get_organization_settings) | Read the organization's settings: every settings group, without the logo and favicon images. | None |
 | [`update_skills_settings`](#update_skills_settings) | Change the Skills settings, such as whether the online skill catalog is available. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
-| [`update_connection_settings`](#update_connection_settings) | Change the Connect page settings: the default MCP gateway, which clients it shows and their provider keys, and whether skills and the LLM proxy are offered. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
+| [`update_connection_settings`](#update_connection_settings) | Change the Connect page settings: the default MCP gateway, which clients it shows and their provider keys, and whether skills, the LLM proxy and (beta) the desktop app are offered. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_knowledge_settings`](#update_knowledge_settings) | Change the knowledge settings: the embedding, reranker and OCR models and their provider keys, and sync schedules. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_mcp_settings`](#update_mcp_settings) | Change the MCP settings: whether the online MCP catalog is available, and whether idle MCP servers scale to zero (enterprise). | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
 | [`update_agent_settings`](#update_agent_settings) | Change the agent settings: the default model with its provider key, or auto routing; the fast and smart models; the default agent; skill slash commands; and the Agent Runtime tiers. | [`organizationSettings:update`](/docs/reference/permissions#organizationSettings:update) |
@@ -77,6 +77,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `connectionLlmProxyEnabled` | `boolean` | No |  |
 | `connectionPluginsEnabled` | `boolean` | No |  |
 | `connectionRuntimeHandoffEnabled` | `boolean` | No |  |
+| `connectionAppEnabled` | `boolean` | No | Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true. |
 | `connectionRuntimeHandoffInstructions` | `string \| null` | No |  |
 | `connectionBaseUrls` | `object[] \| null` | No |  |
 | `connectionBaseUrls[].url` | `string` | Yes |  |

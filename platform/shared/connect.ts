@@ -343,6 +343,12 @@ export const ConnectManifestSchema = z.object({
    */
   resultFields: z.array(z.enum(["parts", "signIn"])),
   /**
+   * The optional fields that each app of `POST /api/client-connections`
+   * takes. A program sends `exclude` only when it is listed: the body is
+   * strict, and a deployment of before lists none.
+   */
+  startFields: z.array(z.enum(["exclude"])),
+  /**
    * This deployment gives a redeemed setup's fresh plan for the setup's
    * token (`POST /api/client-connections/refresh`) and takes the outcome
    * `disconnected` in a result. A deployment of before has no such field:
@@ -517,6 +523,13 @@ export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
  * the links from it on.
  */
 export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
+
+/**
+ * The first program version whose `archestra install --url` adds that
+ * deployment as a context. The Connect page's CLI install command is one
+ * line from it on; before it, the command also runs `archestra context add`.
+ */
+export const INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION = "0.2.5";
 
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<

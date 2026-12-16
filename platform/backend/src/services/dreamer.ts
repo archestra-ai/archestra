@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import config from "@/config";
@@ -8,7 +9,10 @@ import DreamerProposalModel from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
-import type { DreamerViewer } from "@/models/dreamer-visibility";
+import type {
+  DreamerOwnerFilter,
+  DreamerViewer,
+} from "@/models/dreamer-visibility";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type {
@@ -21,6 +25,7 @@ import type {
   DreamerLabelTarget,
   DreamerLabelValue,
   DreamerLesson,
+  DreamerPeople,
   DreamerProposal,
   DreamerProposalDetail,
   DreamerRecord,
@@ -29,7 +34,7 @@ import type {
 } from "@/types/dreamer";
 
 /** Who is calling: every dreamer operation is scoped to both. */
-type DreamerCaller = { userId: string; organizationId: string };
+type DreamerCaller = DreamerViewer;
 
 type RecordRow = Awaited<
   ReturnType<typeof DreamerRecordModel.findEntrySources>
@@ -66,14 +71,20 @@ class DreamerService {
     caller: DreamerCaller;
     limit: number;
     offset: number;
+    owner?: DreamerOwnerFilter;
   }) {
+    const viewer = params.caller;
     const { rows, total } = await DreamerRecordModel.findPage({
-      viewer: params.caller,
+      viewer,
       limit: params.limit,
       offset: params.offset,
+      owner: params.owner,
     });
     return {
-      data: rows,
+      data: rows.map((row) => ({
+        ...row,
+        userName: nameFor(viewer, row.userId, row.userName),
+      })),
       pagination: calculatePaginationMeta(total, params),
     };
   }
@@ -91,6 +102,7 @@ class DreamerService {
     });
     return {
       ...record,
+      userName: nameFor(viewer, record.userId, record.userName),
       tasks: record.tasks.map((task) => ({
         ...task,
         insight: insights.get(task.id) ?? null,
@@ -111,12 +123,17 @@ class DreamerService {
    * Queue a run over every record of the organization. One run at a time:
    * refused while another is queued or running.
    */
-  async startRun(params: { caller: DreamerCaller }): Promise<DreamerRun> {
+  /** A run over each person's newest `sessions` sessions, or over all of them. */
+  async startRun(params: {
+    caller: DreamerCaller;
+    sessions?: number;
+  }): Promise<DreamerRun> {
     const { caller } = params;
     const run = await DreamerRunModel.createIfIdle({
       organizationId: caller.organizationId,
       startedByUserId: caller.userId,
       pipelineVersion: pipelineVersion(),
+      sessionsLimit: params.sessions ?? null,
       staleAfterMs: RUN_STALE_AFTER_MS,
     });
     if (!run) {
@@ -156,10 +173,33 @@ class DreamerService {
     if (!deleted) throw new ApiError(404, "Record not found");
   }
 
+  /**
+   * The people the owner filter offers: for a dreamer admin, everyone with a
+   * record, names anonymized but their own; for anyone else, none.
+   */
+  async listPeople(params: { caller: DreamerCaller }): Promise<DreamerPeople> {
+    const viewer = params.caller;
+    if (!viewer.admin) {
+      return { userId: viewer.userId, admin: false, people: [] };
+    }
+    const people = await DreamerRecordModel.findPeople(viewer.organizationId);
+    return {
+      userId: viewer.userId,
+      admin: true,
+      people: people
+        .map(({ userId, name }) => ({
+          userId,
+          name: nameFor(viewer, userId, name),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  }
+
   async listRuns(params: { caller: DreamerCaller }): Promise<DreamerRun[]> {
-    return DreamerRunModel.findAll({
+    const runs = await DreamerRunModel.findAll({
       organizationId: params.caller.organizationId,
     });
+    return runs.map((run) => withStarterName(params.caller, run));
   }
 
   async getRun(params: {
@@ -171,21 +211,23 @@ class DreamerService {
       id: params.id,
     });
     if (!run) throw new ApiError(404, "Run not found");
-    return run;
+    return withStarterName(params.caller, run);
   }
 
   async listInsights(params: {
     caller: DreamerCaller;
     runId?: string;
+    owner?: DreamerOwnerFilter;
   }): Promise<DreamerInsightSummary[]> {
     const viewer = params.caller;
     const rows = await DreamerInsightModel.findAll({
       viewer,
       runId: params.runId,
+      owner: params.owner,
     });
     return this.insightsWithCounts(
       viewer,
-      await this.insightsWithLabels(viewer.organizationId, rows),
+      await this.insightsWithLabels(viewer, rows),
     );
   }
 
@@ -197,29 +239,27 @@ class DreamerService {
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
     const [[insight], proposalRows] = await Promise.all([
-      this.insightDetails({ viewer, rows: [row], team: row.repo !== null }),
+      this.insightDetails({ viewer, rows: [row], team: row.team }),
       DreamerProposalModel.findAll({ viewer, insightId: row.id }),
     ]);
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
     return {
       ...counted,
-      proposals: await this.withLabels(
-        viewer.organizationId,
-        "proposal",
-        proposalRows,
-      ),
+      proposals: await this.withLabels(viewer, "proposal", proposalRows),
     };
   }
 
   async listProposals(params: {
     caller: DreamerCaller;
     runId?: string;
+    owner?: DreamerOwnerFilter;
   }): Promise<DreamerProposal[]> {
     const rows = await DreamerProposalModel.findAll({
       viewer: params.caller,
       runId: params.runId,
+      owner: params.owner,
     });
-    return this.withLabels(params.caller.organizationId, "proposal", rows);
+    return this.withLabels(params.caller, "proposal", rows);
   }
 
   /**
@@ -234,11 +274,7 @@ class DreamerService {
     const viewer = params.caller;
     const row = await DreamerProposalModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Proposal not found");
-    const [proposal] = await this.withLabels(
-      viewer.organizationId,
-      "proposal",
-      [row],
-    );
+    const [proposal] = await this.withLabels(viewer, "proposal", [row]);
     const lessonRows = await DreamerLessonModel.findByIds({
       organizationId: viewer.organizationId,
       ids: row.lessonIds,
@@ -262,7 +298,7 @@ class DreamerService {
       } satisfies DreamerLesson,
     }));
     const insights = await this.insightsWithLabels(
-      viewer.organizationId,
+      viewer,
       await DreamerInsightModel.findByIds({
         organizationId: viewer.organizationId,
         ids: [...new Set(lessonRows.flatMap((lesson) => lesson.insightIds))],
@@ -343,7 +379,7 @@ class DreamerService {
     team: boolean;
   }): Promise<Array<DreamerInsight & { entries: DreamerEntry[] }>> {
     const { viewer, rows, team } = params;
-    const insights = await this.insightsWithLabels(viewer.organizationId, rows);
+    const insights = await this.insightsWithLabels(viewer, rows);
     const refs = await DreamerInsightModel.findEntryRefs(
       rows.map((row) => row.id),
     );
@@ -362,7 +398,13 @@ class DreamerService {
     viewer: DreamerViewer,
     insights: T[],
   ): Promise<Array<T & Omit<DreamerInsightSummary, keyof DreamerInsight>>> {
-    const counts = await DreamerInsightModel.findCounts({ viewer, insights });
+    const counts = await DreamerInsightModel.findCounts({
+      viewer,
+      insights: insights.map(({ id, scope }) => ({
+        id,
+        team: scope === "team",
+      })),
+    });
     return insights.map((insight) => {
       const found = counts.get(insight.id);
       if (!found) throw new Error(`No counts for insight ${insight.id}`);
@@ -371,15 +413,15 @@ class DreamerService {
   }
 
   private async insightsWithLabels(
-    organizationId: string,
+    viewer: DreamerViewer,
     rows: InsightRow[],
   ): Promise<DreamerInsight[]> {
     return this.withLabels(
-      organizationId,
+      viewer,
       "insight",
-      rows.map((row) => ({
+      rows.map(({ team, ...row }) => ({
         ...row,
-        scope: row.repo === null ? ("personal" as const) : ("team" as const),
+        scope: team ? ("team" as const) : ("personal" as const),
       })),
     );
   }
@@ -398,7 +440,7 @@ class DreamerService {
     const entries = new Map<string, DreamerEntry>();
     for (const ref of params.refs) {
       const record = records.find((row) => row.id === ref.recordId);
-      const entry = record ? toEntry(record, ref.entryId) : null;
+      const entry = record ? toEntry(params.viewer, record, ref.entryId) : null;
       if (entry) entries.set(entryKey(ref), entry);
     }
     return entries;
@@ -406,12 +448,12 @@ class DreamerService {
 
   /** The items, each with its current label (one query). */
   private async withLabels<T extends { id: string }>(
-    organizationId: string,
+    viewer: DreamerViewer,
     targetType: DreamerLabelTarget,
     items: T[],
   ): Promise<Array<T & { label: DreamerLabel | null }>> {
     const labels = await DreamerLabelModel.findForTargets({
-      organizationId,
+      organizationId: viewer.organizationId,
       targetType,
       targetIds: items.map((item) => item.id),
     });
@@ -424,7 +466,10 @@ class DreamerService {
               label: found.label,
               feedback: found.feedback,
               userId: found.userId,
-              userName: found.userName,
+              userName:
+                found.userId === null || found.userName === null
+                  ? found.userName
+                  : nameFor(viewer, found.userId, found.userName),
               updatedAt: found.updatedAt,
             }
           : null,
@@ -459,7 +504,11 @@ function pickEntries(
  * A record's task or problem as the API shows it. Null when the record no
  * longer has it: a record sent again may name its entries differently.
  */
-function toEntry(record: RecordRow, entryId: string): DreamerEntry | null {
+function toEntry(
+  viewer: DreamerViewer,
+  record: RecordRow,
+  entryId: string,
+): DreamerEntry | null {
   const source = {
     recordId: record.id,
     entryId,
@@ -468,7 +517,7 @@ function toEntry(record: RecordRow, entryId: string): DreamerEntry | null {
     day: record.day,
     repo: record.repo,
     userId: record.userId,
-    userName: record.userName,
+    userName: nameFor(viewer, record.userId, record.userName),
   };
   const task = record.tasks.find((item) => item.id === entryId);
   if (task) {
@@ -495,4 +544,23 @@ function toEntry(record: RecordRow, entryId: string): DreamerEntry | null {
     };
   }
   return null;
+}
+
+/**
+ * A person's name as the viewer reads it: a dreamer admin reads other
+ * people's names anonymized, the same pseudonym for the same person.
+ */
+function nameFor(viewer: DreamerViewer, userId: string, name: string): string {
+  if (!viewer.admin || userId === viewer.userId) return name;
+  const hash = createHash("sha256").update(userId).digest("hex").slice(0, 6);
+  return `Person ${hash}`;
+}
+
+function withStarterName(viewer: DreamerViewer, run: DreamerRun): DreamerRun {
+  return run.startedByUserId && run.startedByName
+    ? {
+        ...run,
+        startedByName: nameFor(viewer, run.startedByUserId, run.startedByName),
+      }
+    : run;
 }

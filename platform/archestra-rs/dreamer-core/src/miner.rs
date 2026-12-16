@@ -1,4 +1,4 @@
-//! The Miner: reviews one session in parts of `REVIEW_EVERY` typed prompts and keeps its record,
+//! The Miner: reviews one session, a piece of a session between two compactions, whole, and keeps its record,
 //! the tasks and the problems of the session. The host calls the model for each part.
 
 use std::collections::HashSet;
@@ -7,18 +7,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::DreamerError;
+use crate::Thresholds;
 use crate::entry::{Entry, EntryKind, EntryOrigin, project};
 use crate::prompts::MINER;
 use crate::session::{Event, Role, Session};
 use crate::text::{
-    chars, clip, head, is_space, json_object, objects, python_json, strip, tail, text_of, truthy,
+    clip, head, is_space, json_object, objects, python_json, strip, text_of, truthy,
 };
 
 // Thresholds of the Miner. The numbers are psylocibin's defaults (src/config.rs).
 pub(crate) const MIN_PROMPTS: usize = 2; // a session gets a record from this many typed prompts,
 pub(crate) const MIN_MINUTES: usize = 1; // and when it lasted this many minutes
-pub(crate) const REVIEW_EVERY: usize = 10; // typed prompts in one review of a session
-pub(crate) const MAX_TRANSCRIPT: usize = 80000; // characters of one part of a session in a prompt; tool calls are cut first
 
 /// One review of a session: the typed prompts after the first `done`, up to prompt `upto`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,20 +90,23 @@ pub enum MinerOutcome {
     Skip(SkipReason),
 }
 
-/// The parts to review a session in, in order; none when the session is below `MIN_PROMPTS`
-/// typed prompts or `MIN_MINUTES` minutes.
+/// The part to review a session in: all its typed prompts in one; none when the session is below
+/// `MIN_PROMPTS` typed prompts or `MIN_MINUTES` minutes. A session is a piece between two
+/// compactions (`Session::pieces`), so it fits in one call.
 pub fn parts(session: &Session) -> Vec<Part> {
-    if session.prompts < MIN_PROMPTS || session.minutes() < MIN_MINUTES as f64 {
+    parts_with(session, &Thresholds::default())
+}
+
+/// `parts` with the thresholds of the host.
+pub fn parts_with(session: &Session, thresholds: &Thresholds) -> Vec<Part> {
+    if session.prompts < thresholds.min_prompts || session.minutes() < thresholds.min_minutes as f64
+    {
         return Vec::new();
     }
-    let mut out = Vec::new();
-    let mut done = 0;
-    while done < session.prompts {
-        let upto = (done + REVIEW_EVERY).min(session.prompts);
-        out.push(Part { done, upto });
-        done = upto;
-    }
-    out
+    vec![Part {
+        done: 0,
+        upto: session.prompts,
+    }]
 }
 
 /// The Miner's prompt for one part. `prev` is the record of the last accepted review, if any.
@@ -319,12 +321,13 @@ fn bump<K: PartialEq>(counts: &mut Vec<(K, usize)>, key: K) {
     }
 }
 
+/// The part as text for the model, whole.
 fn render(t: &Session, events: &[&Event], ran: &[String], done: usize) -> String {
-    let mut top = format!("Session: {}\nProject: {}\n", t.id, t.cwd);
+    let mut s = format!("Session: {}\nProject: {}\n", t.id, t.cwd);
     if !t.title.is_empty() {
-        top += &format!("Title: {}\n", t.title);
+        s += &format!("Title: {}\n", t.title);
     }
-    top += &format!(
+    s += &format!(
         "Date: {}\n\nSKILLS THAT RAN: {}\n\n",
         head(t.start.as_deref().unwrap_or_default(), 10),
         if ran.is_empty() {
@@ -333,41 +336,19 @@ fn render(t: &Session, events: &[&Event], ran: &[String], done: usize) -> String
             ran.join(", ")
         }
     );
-    top += &metrics(events);
+    s += &metrics(events);
     if done > 0 {
-        top += &format!("[... the first {done} prompts were reviewed before ...]\n");
+        s += &format!("[... the first {done} prompts were reviewed before ...]\n");
     }
-    let mut s = String::new();
-    for (tools, user_max, assistant_max) in
-        [(true, 1500, 400), (false, 1000, 200), (false, 600, 120)]
-    {
-        s = top.clone();
-        for e in events {
-            match e.role {
-                Role::User => s += &format!("[User]: {}\n", clip(&e.text, user_max)),
-                Role::Interrupted => s += &format!("[User]: {}\n", e.text),
-                Role::Assistant => {
-                    s += &format!("[Assistant]: {}\n", clip(&e.text, assistant_max));
-                }
-                Role::Tool if tools || e.tool == "Skill" => {
-                    s += &format!("[Tool: {}] {}\n", e.tool, e.text);
-                }
-                Role::Error if tools => {
-                    s += &format!("[Tool error]: {}\n", clip(strip(&e.text), 200));
-                }
-                _ => {}
-            }
-        }
-        if chars(&s) <= MAX_TRANSCRIPT {
-            return s;
-        }
+    for e in events {
+        s += &match e.role {
+            Role::User | Role::Interrupted => format!("[User]: {}\n", e.text),
+            Role::Assistant => format!("[Assistant]: {}\n", e.text),
+            Role::Tool => format!("[Tool: {}] {}\n", e.tool, e.text),
+            Role::Error => format!("[Tool error]: {}\n", strip(&e.text)),
+        };
     }
-    let head_len = MAX_TRANSCRIPT * 2 / 3;
-    format!(
-        "{}\n\n[... middle of session omitted ...]\n\n{}",
-        head(&s, head_len),
-        tail(&s, MAX_TRANSCRIPT - head_len)
-    )
+    s
 }
 
 #[cfg(test)]
@@ -399,15 +380,8 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_reviewed_in_parts_of_ten_prompts() {
-        assert_eq!(
-            parts(&session(23)),
-            vec![
-                Part { done: 0, upto: 10 },
-                Part { done: 10, upto: 20 },
-                Part { done: 20, upto: 23 }
-            ]
-        );
+    fn a_session_is_reviewed_in_one_part() {
+        assert_eq!(parts(&session(23)), vec![Part { done: 0, upto: 23 }]);
         assert_eq!(parts(&session(1)), vec![]);
     }
 
@@ -500,23 +474,5 @@ mod tests {
         assert!(prompt.ends_with(
             "RECORD FROM THE LAST REVIEW:\n{\"tasks\": [{\"id\": \"t0\", \"did\": \"ran a release\", \"skill\": \"\", \"steps\": \"\"}], \"problems\": []}\n"
         ));
-    }
-
-    #[test]
-    fn a_long_part_loses_its_tool_calls_first() {
-        let mut s = session(2);
-        for _ in 0..400 {
-            s.events.push(Event {
-                role: Role::Tool,
-                text: "x".repeat(199),
-                tool: "Read".into(),
-            });
-        }
-
-        let prompt = miner_prompt(&s, Part { done: 0, upto: 2 }, None);
-
-        assert!(prompt.contains("- tool calls: Read 400\n"));
-        assert!(prompt.contains("- repeated calls: Read `"));
-        assert!(!prompt.contains("[Tool: Read]"));
     }
 }

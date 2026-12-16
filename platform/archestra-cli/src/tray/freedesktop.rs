@@ -19,7 +19,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::app_icons;
 use super::model::{Action, Entry, Icon, Mark};
-use super::status::View;
 use crate::links::register::exec_word;
 
 /// The id of the root of the menu.
@@ -252,10 +251,30 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 label,
                 action,
                 mark,
+                icon,
             } => {
-                let name = match action {
-                    Some(action) => format!("{parent}/{}", action_key(action)),
-                    None => format!("{parent}/item {label}"),
+                // A host keeps its id when it connects or disconnects, and
+                // during a run, when it has no action: it is named by the
+                // name that its line shows, which stays when its state
+                // changes ("prod · Connected", "Can't reach prod").
+                let host = match action {
+                    None
+                    | Some(
+                        Action::UseContext { .. }
+                        | Action::ConnectContext { .. }
+                        | Action::DisconnectContext { .. },
+                    ) => {
+                        let named = label
+                            .split_once(" · ")
+                            .map_or(label.as_str(), |(name, _)| name);
+                        Some(named.strip_prefix("Can't reach ").unwrap_or(named))
+                    }
+                    Some(_) => None,
+                };
+                let name = match (host, action) {
+                    (Some(named), _) => format!("{parent}/host {named}"),
+                    (None, Some(action)) => format!("{parent}/{}", action_key(action)),
+                    (None, None) => unreachable!("a line with no action is a host"),
                 };
                 let mut node = Node::new(ids.of(key(name)));
                 node.label = label_text(label);
@@ -264,6 +283,9 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                     Mark::Check(on) => Some(Toggle::Check(*on)),
                     Mark::None => None,
                 };
+                node.icon = *icon;
+                // A line with no action (a host during a run) is greyed.
+                node.enabled = action.is_some();
                 node
             }
             Entry::Submenu {
@@ -290,6 +312,33 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.children = children(entries, &name, ids);
                 node
             }
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+            } => {
+                // By its action's app and part: the id stays when the part
+                // turns on or off.
+                let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
+                node.label = label_text(label);
+                node.icon = Some(Icon::sign(*sign));
+                node.action = Some(action.clone());
+                node.toggle = Some(Toggle::Check(*on));
+                node
+            }
+            Entry::Act {
+                label,
+                sign,
+                action,
+            } => {
+                // By its action: the id stays when its sign changes.
+                let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
+                node.label = label_text(label);
+                node.icon = Some(Icon::sign(*sign));
+                node.action = Some(action.clone());
+                node
+            }
             Entry::Stated { label, sign } => {
                 // By its label: its sign changes with the state.
                 let mut node = Node::new(ids.of(key(format!("{parent}/stated {label}"))));
@@ -309,6 +358,7 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
 fn action_key(action: &Action) -> String {
     match action {
         Action::AtLogin { .. } => "AtLogin".to_owned(),
+        Action::TogglePart { app, part, .. } => format!("TogglePart {app} {part}"),
         action => format!("{action:?}"),
     }
 }
@@ -618,6 +668,64 @@ impl Helper {
         }
     }
 
+    /// A list to choose one line of, under `text`, and two buttons. Exit
+    /// code 0: the first, and the helper prints the place of the line
+    /// (from 0) on a line.
+    pub fn list(
+        self,
+        title: &str,
+        text: &str,
+        rows: &[String],
+        yes: &str,
+        no: &str,
+    ) -> Vec<String> {
+        match self {
+            Self::Zenity => {
+                // A hidden first column holds the place of each line, and
+                // is what the helper prints.
+                let mut arguments = vec![
+                    "--list".to_owned(),
+                    // A name may have `&` or `<`: not markup.
+                    "--no-markup".to_owned(),
+                    format!("--title={title}"),
+                    format!("--text={text}"),
+                    format!("--ok-label={yes}"),
+                    format!("--cancel-label={no}"),
+                    "--hide-header".to_owned(),
+                    "--column=place".to_owned(),
+                    "--column=line".to_owned(),
+                    "--hide-column=1".to_owned(),
+                    "--print-column=1".to_owned(),
+                    "--width=520".to_owned(),
+                    "--height=320".to_owned(),
+                ];
+                for (place, row) in rows.iter().enumerate() {
+                    arguments.push(place.to_string());
+                    arguments.push(row.clone());
+                }
+                arguments
+            }
+            Self::Kdialog => {
+                // The tag of each line is its place.
+                let mut arguments = vec![
+                    "--title".to_owned(),
+                    title.to_owned(),
+                    "--ok-label".to_owned(),
+                    yes.to_owned(),
+                    "--cancel-label".to_owned(),
+                    no.to_owned(),
+                    "--menu".to_owned(),
+                    text.to_owned(),
+                ];
+                for (place, row) in rows.iter().enumerate() {
+                    arguments.push(place.to_string());
+                    arguments.push(row.clone());
+                }
+                arguments
+            }
+        }
+    }
+
     /// The dialog of the desktop that chooses one file, opened in `folder`.
     /// `filters`: what a person reads for each kind of file, and the
     /// pattern of its names. Exit code 0: the helper prints the path of the
@@ -714,29 +822,6 @@ pub fn helper_locale(values: [Option<&str>; 3]) -> Option<&'static str> {
     (!utf8).then_some("C.UTF-8")
 }
 
-/// The text of "Show status…" in a dialog: the title, the body in one
-/// style of text (the code in its sentence, the address on a line of its
-/// own), then each step with its state and the note under it.
-pub fn status_text(view: &View) -> String {
-    let mut lines = vec![view.title.clone()];
-    lines.extend(view.plain_body.clone());
-    if !view.rows.is_empty() {
-        lines.push(String::new());
-    }
-    for row in &view.rows {
-        let indent = if row.indent { "    " } else { "" };
-        if row.state.is_empty() {
-            lines.push(format!("{indent}{}", row.label));
-        } else {
-            lines.push(format!("{indent}{}: {}", row.label, row.state));
-        }
-        if let Some(note) = &row.note {
-            lines.push(format!("{indent}    {note}"));
-        }
-    }
-    lines.join("\n")
-}
-
 /// The XDG autostart entry that starts the tray icon of `program` at login.
 /// `name`: what the current deployment calls the desktop app, for the
 /// desktops that list what starts at login. `None`: the path cannot be
@@ -809,6 +894,7 @@ mod tests {
                         state: "Working…".to_owned(),
                         sign: Sign::Working,
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        part: None,
                     }],
                 },
                 AppLine {
@@ -828,6 +914,7 @@ mod tests {
             busy: false,
             at_login: true,
             keeps_setups: false,
+            upload: false,
             signs: false,
         }
     }
@@ -862,6 +949,44 @@ mod tests {
         }
     }
 
+    /// A host keeps its id when a run starts and ends and when it connects
+    /// or disconnects, also when the name that its line shows is not the
+    /// name of its context: the panel changes the line in place.
+    #[test]
+    fn a_host_keeps_its_id_through_a_run_and_a_switch() {
+        let host = |connected: bool| ContextLine {
+            name: "127.0.0.1-3611".to_owned(),
+            base_url: "http://127.0.0.1:3611".to_owned(),
+            current: true,
+            connected,
+        };
+        let mut ids = Ids::default();
+        let mut first_line = |state: &State| {
+            let tree = layout(&model::menu(state), &mut ids);
+            let line = tree.children.first().expect("the line of the host");
+            (line.id, line.label.clone(), line.action.clone())
+        };
+        let mut busy = state();
+        busy.contexts = Contexts::Ready(vec![host(true)]);
+        let mut idle = busy.clone();
+        idle.apps[0].status = AppStatus::Connected;
+        idle.apps[0].run = Vec::new();
+        let mut disconnected = idle.clone();
+        disconnected.contexts = Contexts::Ready(vec![host(false)]);
+
+        let (during, label, action) = first_line(&busy);
+        assert_eq!(
+            (label.as_str(), action),
+            ("127.0.0.1:3611 · Connected", None)
+        );
+        let (after, _, action) = first_line(&idle);
+        assert!(matches!(action, Some(Action::DisconnectContext { .. })));
+        let (off, label, action) = first_line(&disconnected);
+        assert_eq!(label, "127.0.0.1:3611 · Disconnected");
+        assert!(matches!(action, Some(Action::ConnectContext { .. })));
+        assert_eq!((during, after), (off, off));
+    }
+
     /// The menu of the model goes to the desktop as it is: the same lines,
     /// the submenus with their detail after a tab, the notes greyed, the
     /// check marks, and the logo of its app on the line of each app and on
@@ -876,58 +1001,47 @@ mod tests {
             lines,
             [
                 "0  [children-display=submenu]",
-                "  1 Connected to prod [children-display=submenu]",
-                "    2 prod\tConnected [children-display=submenu]",
-                "      3 https://prod [enabled=false]",
-                "      4  [type=separator]",
-                "      5 Rename… [enabled=false]",
-                "      6 Remove… [enabled=false]",
-                "    7 my__staging\tDisconnected [children-display=submenu]",
-                "      8 https://my__staging [enabled=false]",
-                "      9  [type=separator]",
-                "      10 Connect [enabled=false]",
+                "  1 prod · Connected [enabled=false]",
+                "  2 my__staging · Disconnected [enabled=false]",
+                "  3 Manage hosts… []",
+                "  4  [type=separator]",
+                "  5 Connect all [enabled=false]",
+                "  6  [type=separator]",
+                "  7 Clients · Working… [children-display=submenu]",
+                "    8 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
+                "      9 Approval in the browser\tWorking… [enabled=false]",
+                "      10 Check that the page shows the code ABCD-1234. [enabled=false]",
                 "      11  [type=separator]",
-                "      12 Rename… [enabled=false]",
-                "      13 Remove… [enabled=false]",
-                "    14  [type=separator]",
-                "    15 Load new profile… []",
-                "  16  [type=separator]",
-                "  17 Connect all [enabled=false]",
-                "  18 Disconnect all [enabled=false]",
-                "  19  [type=separator]",
-                "  20 Clients · Working… [children-display=submenu]",
-                "    21 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      22 Approval in the browser\tWorking… [enabled=false]",
-                "      23 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "      24  [type=separator]",
-                "      25 Show status… []",
-                "      26 Cancel []",
-                "    27 Codex\tNot connected [icon-data=codex children-display=submenu]",
-                "      28 Connect []",
-                "    29  [type=separator]",
-                "    30 More clients… []",
-                "  31 Local MCP bridge [children-display=submenu]",
-                "    32 Stopped [enabled=false]",
-                "    33 Start []",
-                "  34  [type=separator]",
-                "  35 Check for updates []",
-                "  36 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  37 Quit []",
+                "      12 Cancel []",
+                "    13 Codex\tNot connected [icon-data=codex children-display=submenu]",
+                "      14 Connect []",
+                "    15  [type=separator]",
+                "    16 More clients… []",
+                "  17 Local MCP bridge [children-display=submenu]",
+                "    18 Stopped [enabled=false]",
+                "    19 Start []",
+                "  20  [type=separator]",
+                "  21 Check for updates []",
+                "  22 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  23 Quit []",
             ]
         );
         assert_eq!(
-            tree.find(28).and_then(|node| node.action.clone()),
+            tree.find(14).and_then(|node| node.action.clone()),
             Some(Action::Connect { app: "codex" })
         );
-        // A deployment opens its lines, and does nothing by itself; while
-        // a run is in work, its lines and the notes do nothing either.
-        for id in [2, 3, 5, 7, 10, 17, 18, 32] {
+        // While a run is in work, the hosts do nothing, nor do the notes;
+        // the hosts window opens all the same.
+        for id in [1, 2, 5, 18] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
+        assert_eq!(
+            tree.find(3).and_then(|node| node.action.clone()),
+            Some(Action::ManageHosts)
+        );
 
-        // With no run in work, the lines of each deployment have their
-        // actions, and the lines for all the clients are at the top, over
-        // the clients.
+        // With no run in work, a click on a host connects or disconnects
+        // it, and "Connect all" is at the top, over the clients.
         let mut idle = state();
         idle.apps[0].status = AppStatus::Connected;
         idle.apps[0].run = Vec::new();
@@ -945,41 +1059,39 @@ mod tests {
         };
         let name = |name: &str| name.to_owned();
         assert_eq!(
-            action_at(&["Connected to prod", "prod", "Remove…"]),
-            Some(Action::RemoveContext { name: name("prod") })
+            action_at(&["prod · Connected"]),
+            Some(Action::DisconnectContext { name: name("prod") })
         );
         assert_eq!(
-            action_at(&["Connected to prod", "my__staging", "Connect"]),
+            action_at(&["my__staging · Disconnected"]),
             Some(Action::UseContext {
                 name: name("my_staging")
             })
         );
-        assert_eq!(
-            action_at(&["Connected to prod", "my__staging", "Rename…"]),
-            Some(Action::RenameContext {
-                name: name("my_staging")
-            })
-        );
         assert_eq!(action_at(&["Connect all"]), Some(Action::ConnectAll));
-        assert_eq!(
-            action_at(&["Disconnect all"]),
-            Some(Action::DisconnectContext { name: name("prod") })
-        );
         let top: Vec<&str> = tree
             .children
             .iter()
             .map(|node| node.label.as_str())
             .collect();
         assert_eq!(
-            top[2..6],
-            ["Connect all", "Disconnect all", "", "Clients · 1 connected"]
+            top[..7],
+            [
+                "prod · Connected",
+                "my__staging · Disconnected",
+                "Manage hosts…",
+                "",
+                "Connect all",
+                "",
+                "Clients · 1 connected"
+            ]
         );
 
-        // The line of the connection keeps its id when its words change.
+        // The line of a host keeps its id when its state changes.
         let mut failed = state();
         failed.reach = model::Reach::Unreachable;
         let tree = layout(&model::menu(&failed), &mut ids);
-        assert_eq!(tree.find(1).expect("the line").label, "Can't reach prod");
+        assert_eq!(tree.find(1).expect("the line").label, "prod · Can't reach");
     }
 
     /// The line of an app has its logo, and keeps its id and its logo when
@@ -988,7 +1100,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(27).expect("the line of Codex");
+        let codex = before.find(13).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1004,7 +1116,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(27).expect("the same line").icon,
+            after.find(13).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1089,12 +1201,12 @@ mod tests {
             sign: Some(Sign::Off),
             ..Icon::app("codex")
         };
+        // The hosts do nothing during the run: greyed, with their sign.
         assert_eq!(
             found,
             [
-                ("prod", Icon::sign(Sign::On), true),
-                ("prod", Icon::sign(Sign::On), true),
-                ("my__staging", Icon::sign(Sign::Off), true),
+                ("prod", Icon::sign(Sign::On), false),
+                ("my__staging", Icon::sign(Sign::Off), false),
                 ("Clients", Icon::sign(Sign::Working), true),
                 ("Claude Code", working, true),
                 ("Tools", Icon::sign(Sign::Working), true),
@@ -1294,12 +1406,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let connect_codex = before
-            .find(28)
+            .find(14)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 37;
+        let quit = 23;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1314,17 +1426,17 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&connect_codex), Some(28));
+        assert_eq!(find(&connect_codex), Some(14));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The Cancel of Claude Code is gone, and its id is no other item.
-        assert!(after.find(26).is_none());
+        assert!(after.find(12).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(36).expect("the start at login");
+        let switch = after.find(22).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1354,7 +1466,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(36, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(22, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1374,13 +1486,13 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert!(submenus.len() >= 3, "{submenus:?}");
+        assert_eq!(submenus, [7, 17]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
-        // The apps are one level down, behind the line of the clients; so
-        // are the deployments, behind the connection.
-        assert_eq!(unread_submenus(&tree, 2), [2, 7, 21, 27]);
+        // The apps are one level down, behind the line of the clients. The
+        // hosts are lines of the top, with nothing behind them.
+        assert_eq!(unread_submenus(&tree, 2), [8, 13]);
         assert_eq!(unread_submenus(&tree, 3), Vec::<i32>::new());
     }
 
@@ -1449,6 +1561,43 @@ mod tests {
             Helper::Zenity
                 .text_file("Archestra", Path::new("/tmp/details.txt"))
                 .contains(&"--filename=/tmp/details.txt".to_owned())
+        );
+        // A list: each line with its place, which the helper prints.
+        let rows = [
+            "prod · Connected".to_owned(),
+            "Add from profile…".to_owned(),
+        ];
+        let zenity = Helper::Zenity.list("Hosts", "Choose a host.", &rows, "Choose", "Close");
+        // A name may have `&`: the text is plain, as in the other dialogs.
+        assert!(zenity.starts_with(&[
+            "--list".to_owned(),
+            "--no-markup".to_owned(),
+            "--title=Hosts".to_owned()
+        ]));
+        assert!(zenity.contains(&"--print-column=1".to_owned()));
+        assert!(zenity.contains(&"--hide-column=1".to_owned()));
+        assert!(zenity.ends_with(&[
+            "0".to_owned(),
+            "prod · Connected".to_owned(),
+            "1".to_owned(),
+            "Add from profile…".to_owned(),
+        ]));
+        assert_eq!(
+            Helper::Kdialog.list("Hosts", "Choose a host.", &rows, "Choose", "Close"),
+            [
+                "--title",
+                "Hosts",
+                "--ok-label",
+                "Choose",
+                "--cancel-label",
+                "Close",
+                "--menu",
+                "Choose a host.",
+                "0",
+                "prod · Connected",
+                "1",
+                "Add from profile…",
+            ]
         );
     }
 
@@ -1579,66 +1728,6 @@ mod tests {
             Some("C.UTF-8")
         );
         assert_eq!(helper_locale([None, Some("POSIX"), None]), Some("C.UTF-8"));
-    }
-
-    #[test]
-    fn the_status_in_a_dialog_lists_the_steps_and_their_notes() {
-        let view = View {
-            title: "Claude Code needs a sign-in".to_owned(),
-            body: Some("It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.".to_owned()),
-            code: None,
-            address: None,
-            plain_body: Some("It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.".to_owned()),
-            rows: vec![
-                crate::tray::status::Row {
-                    label: "Tools".to_owned(),
-                    state: "Connected".to_owned(),
-                    sign: Sign::On,
-                    attention: false,
-                    note: None,
-                    indent: false,
-                },
-                crate::tray::status::Row {
-                    label: "Plugins".to_owned(),
-                    state: "Needs a step".to_owned(),
-                    sign: Sign::Needs,
-                    attention: true,
-                    note: Some("Install the plugin.".to_owned()),
-                    indent: false,
-                },
-                crate::tray::status::Row {
-                    label: "Sign-in to the MCP gateway".to_owned(),
-                    state: "Needed".to_owned(),
-                    sign: Sign::Needs,
-                    attention: true,
-                    note: None,
-                    indent: false,
-                },
-            ],
-            running: false,
-            can_cancel: false,
-            has_details: false,
-        };
-        assert_eq!(
-            status_text(&view),
-            "Claude Code needs a sign-in\nIt is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.\n\nTools: Connected\nPlugins: Needs a step\n    Install the plugin.\nSign-in to the MCP gateway: Needed"
-        );
-        // The approval: the code in the sentence, the address on its line.
-        let approval = crate::tray::status::RunStatus::connect(
-            Some(("claude-code", "Claude Code")),
-            "Archestra",
-        );
-        let mut approval = approval;
-        for line in [
-            r#"{"event":"approval","state":"waiting","url":"https://a.example.com/approve","code":"ABCD-1234"}"#,
-            r#"{"event":"line","level":"say","text":"archestra could not open the browser."}"#,
-        ] {
-            approval.apply(line);
-        }
-        assert_eq!(
-            status_text(&approval.view()),
-            "Approve in your browser\nThe browser did not open. Open the address below in it, check that the page shows the code ABCD-1234, then approve there.\nhttps://a.example.com/approve\n\nApproval in the browser: Waiting for you"
-        );
     }
 
     #[test]

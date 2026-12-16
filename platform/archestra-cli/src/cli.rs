@@ -19,10 +19,11 @@ use archestra_cli::bridge::start::StartArgs;
 use archestra_cli::connect::apps::APPS;
 use archestra_cli::connect::cancel::CANCEL_OPTION;
 use archestra_cli::connect::commands::{ConnectArgs, DisconnectArgs};
+use archestra_cli::connect::plan::Part;
 use archestra_cli::contexts::commands::ContextCommand;
-use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
 use archestra_cli::install::InstallArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
+use archestra_cli::sessions::SessionsCommand;
 use archestra_cli::tray::TrayArgs;
 use archestra_cli::update::UpdateArgs;
 
@@ -38,6 +39,8 @@ Commands:
                     Code and more.
   disconnect [<app>]
                     Take those setups off this device again.
+  status            What the tray icon shows: the deployment, each app with
+                    the parts of its setup, and the MCP bridge.
   context           The Archestras this device knows, and the one that
                     commands use. Actions: list, use, connect, disconnect,
                     add, rename, remove.
@@ -136,6 +139,13 @@ Options:
   --no-sign-in      Leave out the sign-in to the MCP gateway.
   --sign-in         With <app>: only the sign-in to the MCP gateway, for
                     an app that is connected.
+  --part <part>     With <app>: turn this part of the app's setup on
+                    again: tools (the MCP gateway), proxy (the LLM proxy),
+                    skills, plugins or launch (the launch check). Repeat it
+                    for more parts. A part that the setup has connects with
+                    no approval; one that it does not have opens the
+                    approval in the browser, with the parts the app has
+                    and this one.
   -h, --help        Show this text.
 
 The program copies itself to ~/.archestra/bin/ and puts the `archestra`
@@ -171,6 +181,12 @@ Options:
                     gateway, revoke its setup in Archestra, and delete
                     what was kept for a later connect. With <app>, also
                     for an app that is disconnected already.
+  --part <part>     With <app>: turn only this part of the app's setup off,
+                    and keep the rest connected: tools (the MCP gateway),
+                    proxy (the LLM proxy), skills, plugins or launch (the
+                    launch check). Repeat it for more parts. With no part
+                    left, the app is disconnected. `archestra connect <app>
+                    --part <part>` turns a part on again.
   --list            Show the connected apps. It changes nothing.
   --json            With --list: as JSON.
   -h, --help        Show this text.
@@ -349,9 +365,9 @@ Brings the program on this device to the one that your Archestra serves
   background again.
 
 With the same program on this device already, it does nothing.
-archestra in the background also does this by itself, every 15 minutes,
-when no tool call is running and Archestra allows it. This command does it
-at once.
+archestra in the background also does this by itself: it checks about
+every three minutes, and updates when no tool call is running and
+Archestra allows it. This command does it at once.
 
 Options:
   --check           Only ask which program Archestra serves. Nothing is
@@ -406,15 +422,32 @@ Installs archestra on this device. It needs no sign-in:
 - Copies the program to ~/.archestra/bin and puts the `archestra` command
   on your PATH (for each new terminal).
 - Runs archestra in the background. It asks your Archestra for a new
-  program every 15 minutes and installs it by itself, when Archestra allows
-  it. The first install also turns auto-start on: archestra then starts at
-  each login.
+  program about every three minutes and installs it by itself, when
+  Archestra allows it. The first install also turns auto-start on:
+  archestra then starts at each login.
+- With --url, adds that Archestra as a context, so commands can use it.
+  It does not switch from another current context.
 
 The MCP bridge stays off: `archestra bridge start` turns it on.
 
 Options:
   --url <url>       The address of Archestra. Necessary for the first
                     install only.
+  -h, --help        Show this text.";
+
+const STATUS_OVERVIEW_HELP: &str = "\
+Usage: archestra status [--json]
+
+Shows what the menu of the tray icon shows: the current deployment, each app
+that archestra connects with the state of each part of its setup (tools, LLM
+proxy, skills, plugins, launch check) and its sign-in, and the local MCP
+bridge. It asks each connected app whether it is signed in.
+
+A part turns on or off with `archestra connect <app> --part <part>` and
+`archestra disconnect <app> --part <part>`.
+
+Options:
+  --json            Print the same as JSON, for scripts.
   -h, --help        Show this text.";
 
 const UNINSTALL_HELP: &str = "\
@@ -534,41 +567,55 @@ Options:
 Everyone in your organization is in every room that is not private.
 A session is in no room until it joins one.";
 
-/// The line of the main help for the dreamer, shown only where it is on.
-const MAIN_HELP_DREAMER: &str =
-    "  dreamer <action>  The dreamer: what repeats in your coding sessions.
-                    Run `archestra dreamer --help`.";
+/// The line of the main help for `archestra sessions`, shown where it is
+/// available: not on Linux yet.
+const MAIN_HELP_SESSIONS: &str =
+    "  sessions <action> Upload your Claude Code sessions to Archestra, after
+                    you choose them. Run `archestra sessions --help`.";
 
-const DREAMER_HELP: &str = "\
-Usage: archestra dreamer <action> [options]
+const SESSIONS_HELP: &str = "\
+Usage: archestra sessions <action> [<id>...]
 
-The dreamer finds what repeats in your coding sessions and proposes changes
-to your agent setup. This device reviews your Claude Code sessions with
-`claude -p` and sends Archestra a record of each, and your agent setup.
+Uploads your Claude Code sessions to the Archestra of the current context,
+with the rule files (CLAUDE.md, AGENTS.md, CLAUDE.local.md) and the skills
+of their folders. Nothing goes before you choose it in a review. A session
+that changes after its upload waits for a review again. A session that you
+leave out stays out.
 
 Actions:
-  connect --url <url>     Connect this device to Archestra for the dreamer.
-                          The API key is read from standard input or
-                          ARCHESTRA_API_KEY.
-  mine                    Review your newest Claude Code sessions, one
-                          `claude -p` call (Sonnet) for each 10 prompts, and
-                          send Archestra their records and your agent setup:
-                          your CLAUDE.md files and skills. A session reviewed
-                          before is reviewed again only for its new prompts.
-                          It says what it sends and which sessions it skips,
-                          and asks y/n before it starts.
-                          Options: --limit <n> (the newest sessions with a
-                          record; 500 if not given), --jobs <n> (sessions
-                          reviewed at the same time; 8 if not given).
+  review            Choose the sessions to upload, then upload them. Keys:
+                    Up and Down move, Space checks a session, A checks all,
+                    N checks none, P leaves out the project, Enter
+                    confirms, Esc cancels.
+  upload            Upload the sessions that you chose and that Archestra
+                    does not have. An upload that stops goes on at the
+                    next one.
+  status            Show how many sessions are uploaded, waiting, new,
+                    changed and left out, and how the last upload went.
+  list              Show each session: its id, state, last activity,
+                    project, size and title.
+  exclude <id>...   Leave out these sessions.
+  include <id>...   Choose these sessions for the next upload.
+  upload-again <id>...
+                    Send these sessions again with the next upload.
+  mcp               Run the MCP server that lets an agent (Claude Code)
+                    help you choose: it lists, searches and reads your
+                    sessions, rule files and skills, and stages a
+                    selection. Nothing goes before you confirm it.
+  mcp install       Add that MCP server to Claude Code, for all folders.
+  confirm           Show what an agent staged, and upload it after you
+                    confirm.
 
 Options:
-  -h, --help              Show this text.";
+  -h, --help        Show this text.
+
+The upload uses the setup of an app that is connected to this Archestra.
+With no connected app, it waits.";
 
 /// The components that are off by default, and whether each is on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Enabled {
     pub rooms: bool,
-    pub dreamer: bool,
 }
 
 /// What the command line asks for.
@@ -601,6 +648,10 @@ pub enum Command {
         cancel_on_stdin: bool,
     },
     Tray(TrayArgs),
+    /// `archestra status [--json]`: what the menu of the tray icon shows.
+    Status {
+        json: bool,
+    },
     Update(UpdateArgs),
     Uninstall,
     /// `archestra setup`, or the program opened with a double-click on
@@ -615,7 +666,7 @@ pub enum Command {
         from_os: bool,
     },
     Rooms(RoomsArgs),
-    Dreamer(DreamerCommand),
+    Sessions(SessionsCommand),
     /// `archestra dev apply-plan <plan.json>`.
     #[cfg(feature = "dev-commands")]
     DevApplyPlan(PathBuf),
@@ -644,11 +695,12 @@ pub enum Help {
     DisableAutoStart,
     Context,
     Tray,
+    Status,
     Update,
     Uninstall,
     Setup,
     Rooms,
-    Dreamer,
+    Sessions,
     #[cfg(feature = "dev-commands")]
     Dev,
 }
@@ -668,11 +720,12 @@ impl Help {
             Self::DisableAutoStart => DISABLE_AUTO_START_HELP,
             Self::Context => CONTEXT_HELP,
             Self::Tray => TRAY_HELP,
+            Self::Status => STATUS_OVERVIEW_HELP,
             Self::Update => UPDATE_HELP,
             Self::Uninstall => UNINSTALL_HELP,
             Self::Setup => SETUP_HELP,
             Self::Rooms => ROOMS_HELP,
-            Self::Dreamer => DREAMER_HELP,
+            Self::Sessions => SESSIONS_HELP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV_HELP,
         }
@@ -696,9 +749,7 @@ impl Help {
         if enabled.rooms {
             lines += &format!("{MAIN_HELP_ROOMS}\n");
         }
-        if enabled.dreamer {
-            lines += &format!("{MAIN_HELP_DREAMER}\n");
-        }
+        lines += &format!("{MAIN_HELP_SESSIONS}\n");
         let mut text = MAIN_HELP.to_owned();
         if archestra_cli::tray::offered() {
             text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
@@ -727,7 +778,7 @@ pub enum CliError {
     #[error("{text}")]
     Apps { command: Help, text: String },
     #[error("{0}")]
-    Dreamer(String),
+    Sessions(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -742,7 +793,7 @@ impl CliError {
             Self::MissingValue(_) => Help::BridgeStart,
             Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
-            Self::Dreamer(_) => Help::Dreamer,
+            Self::Sessions(_) => Help::Sessions,
             Self::Apps { command, .. } | Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -764,11 +815,12 @@ impl std::fmt::Display for Help {
             Self::DisableAutoStart => DISABLE_AUTO_START,
             Self::Context => CONTEXT,
             Self::Tray => TRAY,
+            Self::Status => STATUS,
             Self::Update => UPDATE,
             Self::Uninstall => UNINSTALL,
             Self::Setup => SETUP,
             Self::Rooms => ROOMS,
-            Self::Dreamer => DREAMER,
+            Self::Sessions => SESSIONS,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV,
         })
@@ -784,18 +836,18 @@ const ENABLE_AUTO_START: &str = "enable-auto-start";
 const DISABLE_AUTO_START: &str = "disable-auto-start";
 const CONTEXT: &str = "context";
 const TRAY: &str = "tray";
+const STATUS: &str = "status";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
 const SETUP: &str = "setup";
 const LINK: &str = "link";
 const ROOMS: &str = "rooms";
-const DREAMER: &str = "dreamer";
+const SESSIONS: &str = "sessions";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
 
-/// `enabled`: the components that are on (`archestra_cli::rooms::enabled`,
-/// `archestra_cli::dreamer::enabled`). Where one is off, its word is an
-/// unknown command, as any other word.
+/// `enabled`: the components that are on (`archestra_cli::rooms::enabled`).
+/// Where one is off, its word is an unknown command, as any other word.
 pub fn parse(
     arguments: impl IntoIterator<Item = String>,
     enabled: Enabled,
@@ -818,6 +870,7 @@ pub fn parse(
         }
         CONTEXT => parse_context(arguments),
         TRAY => parse_tray(arguments),
+        STATUS => parse_status(arguments),
         UPDATE => parse_update(arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
         SETUP => no_more_arguments(
@@ -829,70 +882,74 @@ pub fn parse(
         ),
         LINK => parse_link(arguments),
         ROOMS if enabled.rooms => parse_rooms(arguments),
-        DREAMER if enabled.dreamer => parse_dreamer(arguments),
+        SESSIONS => parse_sessions(arguments),
         #[cfg(feature = "dev-commands")]
         DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
     }
 }
 
-fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
-    let error = |text: String| Err(CliError::Dreamer(text));
+/// `archestra sessions <action> [<id>...]`.
+fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Sessions(text));
     let Some(action) = arguments.next() else {
         return error(
-            "`archestra dreamer` needs an action, for example `archestra dreamer mine`".to_owned(),
+            "`archestra sessions` needs an action, for example `archestra sessions review`"
+                .to_owned(),
         );
     };
-    let action = action.as_str();
-    match action {
-        "-h" | "--help" => return Ok(Invocation::Help(Help::Dreamer)),
-        "connect" | "mine" => {}
-        _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
+    let rest: Vec<String> = arguments.collect();
+    if matches!(action.as_str(), "-h" | "--help")
+        || rest
+            .iter()
+            .any(|argument| argument == "-h" || argument == "--help")
+    {
+        return Ok(Invocation::Help(Help::Sessions));
     }
-    let (mut url, mut limit, mut jobs) = (None, DEFAULT_LIMIT, DEFAULT_JOBS);
-    while let Some(argument) = arguments.next() {
-        match (action, argument.as_str()) {
-            (_, "-h" | "--help") => return Ok(Invocation::Help(Help::Dreamer)),
-            ("connect", "--url") => url = Some(dreamer_value(&mut arguments, "--url")?),
-            ("mine", "--limit") => {
-                limit = count("--limit", &dreamer_value(&mut arguments, "--limit")?)?
-            }
-            ("mine", "--jobs") => {
-                jobs = count("--jobs", &dreamer_value(&mut arguments, "--jobs")?)?
-            }
-            _ => {
+    let with_ids: Option<fn(Vec<String>) -> SessionsCommand> = match action.as_str() {
+        "exclude" => Some(SessionsCommand::Exclude),
+        "include" => Some(SessionsCommand::Include),
+        "upload-again" => Some(SessionsCommand::UploadAgain),
+        _ => None,
+    };
+    let command = match (action.as_str(), with_ids) {
+        (_, Some(command)) => {
+            if let Some(option) = rest.iter().find(|argument| argument.starts_with('-')) {
                 return error(format!(
-                    "`archestra dreamer {action}` does not take {argument}"
+                    "`archestra sessions {action}` does not take {option}"
                 ));
             }
+            if rest.is_empty() {
+                return error(format!(
+                    "`archestra sessions {action}` needs the id of a session. See the ids: `archestra sessions list`."
+                ));
+            }
+            command(rest)
         }
-    }
-    let command = match action {
-        "connect" => DreamerCommand::Connect {
-            url: url.ok_or_else(|| {
-                CliError::Dreamer("`archestra dreamer connect` needs --url <url>".to_owned())
-            })?,
+        ("mcp", None) => match rest.as_slice() {
+            [] => SessionsCommand::Mcp,
+            [word] if word == "install" => SessionsCommand::McpInstall,
+            [argument, ..] => {
+                return error(format!("`archestra sessions mcp` does not take {argument}"));
+            }
         },
-        _ => DreamerCommand::Mine { limit, jobs },
+        ("review" | "upload" | "status" | "list" | "confirm", None) => {
+            if let Some(argument) = rest.first() {
+                return error(format!(
+                    "`archestra sessions {action}` does not take {argument}"
+                ));
+            }
+            match action.as_str() {
+                "review" => SessionsCommand::Review,
+                "upload" => SessionsCommand::Upload,
+                "status" => SessionsCommand::Status,
+                "confirm" => SessionsCommand::Confirm,
+                _ => SessionsCommand::List,
+            }
+        }
+        _ => return error(format!("unknown action of `archestra sessions`: {action}")),
     };
-    Ok(Invocation::Run(Command::Dreamer(command)))
-}
-
-fn dreamer_value(
-    arguments: &mut impl Iterator<Item = String>,
-    name: &str,
-) -> Result<String, CliError> {
-    arguments
-        .next()
-        .ok_or_else(|| CliError::Dreamer(format!("{name} needs a value")))
-}
-
-/// A number from 1.
-fn count(name: &str, word: &str) -> Result<usize, CliError> {
-    word.parse()
-        .ok()
-        .filter(|n| *n > 0)
-        .ok_or_else(|| CliError::Dreamer(format!("{name} is a number from 1; {word:?} is not")))
+    Ok(Invocation::Run(Command::Sessions(command)))
 }
 
 fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -1067,6 +1124,10 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--no-open" => args.no_open = true,
             "--no-sign-in" => args.no_sign_in = true,
             "--sign-in" => args.sign_in = true,
+            "--part" => {
+                let name = arguments.next().ok_or(refuse(PART_NEEDS_NAME))?;
+                push_part(&mut args.parts, &name).map_err(|text| refuse(&text))?;
+            }
             // For the tray icon: not in the help.
             "--events" => args.events = true,
             // For the tray icon: its Cancel asks the run to take itself
@@ -1120,6 +1181,18 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--sign-in signs in an app that is set up: leave out --run",
         ));
     }
+    if !args.parts.is_empty() {
+        if args.app.is_none() {
+            return Err(refuse(
+                "--part needs the app: archestra connect <app> --part <part>",
+            ));
+        }
+        if args.list || args.all || args.again || args.sign_in || args.run.is_some() {
+            return Err(refuse(
+                "--part turns on parts of one app: leave out --list, --all, --again, --sign-in and --run",
+            ));
+        }
+    }
     if args.sign_in {
         if args.app.is_none() {
             return Err(refuse(
@@ -1147,6 +1220,24 @@ fn more_than_one(url: &Option<String>, context: &Option<String>, host: &Option<S
         .filter(|value| value.is_some())
         .count()
         > 1
+}
+
+/// `archestra status [--json]`.
+fn parse_status(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let mut json = false;
+    for argument in arguments {
+        match argument.as_str() {
+            "--json" => json = true,
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Status)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Status,
+                    argument,
+                });
+            }
+        }
+    }
+    Ok(Invocation::Run(Command::Status { json }))
 }
 
 /// `archestra update [--check] [--context <name> | --host <host> | --url <url>]
@@ -1306,11 +1397,16 @@ fn parse_disconnect(arguments: impl Iterator<Item = String>) -> Result<Invocatio
         text: text.to_owned(),
     };
     let mut args = DisconnectArgs::default();
-    for argument in arguments {
+    let mut arguments = arguments;
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--yes" | "-y" => args.yes = true,
             "--all" => args.all = true,
             "--forget" => args.forget = true,
+            "--part" => {
+                let name = arguments.next().ok_or(refuse(PART_NEEDS_NAME))?;
+                push_part(&mut args.parts, &name).map_err(|text| refuse(&text))?;
+            }
             "--list" => args.list = true,
             "--json" => args.json = true,
             // For the tray icon: not in the help.
@@ -1346,7 +1442,37 @@ fn parse_disconnect(arguments: impl Iterator<Item = String>) -> Result<Invocatio
             "--list only shows the apps: leave out --events, --all and --forget",
         ));
     }
+    if !args.parts.is_empty() {
+        if args.app.is_none() {
+            return Err(refuse(
+                "--part needs the app: archestra disconnect <app> --part <part>",
+            ));
+        }
+        if args.list || args.all || args.forget {
+            return Err(refuse(
+                "--part turns off parts of one app: leave out --list, --all and --forget",
+            ));
+        }
+    }
     Ok(Invocation::Run(Command::Disconnect(args)))
+}
+
+const PART_NEEDS_NAME: &str = "--part needs a part: tools, proxy, skills, plugins or launch";
+
+/// Adds the part that `name` names, once. Besides the names of a plan, the
+/// words a person may use for one: `gateway` and `mcp` for the tools of the
+/// MCP gateway, `llm-proxy` for the proxy.
+fn push_part(parts: &mut Vec<Part>, name: &str) -> Result<(), String> {
+    let part = match name.to_ascii_lowercase().as_str() {
+        "gateway" | "mcp" | "mcp-gateway" => Some(Part::Tools),
+        "llm-proxy" | "llm" => Some(Part::Proxy),
+        other => Part::from_name(other),
+    }
+    .ok_or_else(|| format!("{name} is not a part: use tools, proxy, skills, plugins or launch"))?;
+    if !parts.contains(&part) {
+        parts.push(part);
+    }
+    Ok(())
 }
 
 /// `archestra dev apply-plan <plan.json>` and `archestra dev undo <app>`.
@@ -2260,14 +2386,7 @@ mod tests {
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
     }
 
-    const ROOMS_ON: Enabled = Enabled {
-        rooms: true,
-        dreamer: false,
-    };
-    const DREAMER_ON: Enabled = Enabled {
-        rooms: false,
-        dreamer: true,
-    };
+    const ROOMS_ON: Enabled = Enabled { rooms: true };
 
     /// `--url` is in the help only where the option itself is described:
     /// no help shows a command with an address.
@@ -2285,6 +2404,7 @@ mod tests {
             Help::DisableAutoStart,
             Help::Context,
             Help::Tray,
+            Help::Status,
             Help::Update,
             Help::Uninstall,
             Help::Setup,
@@ -2471,6 +2591,74 @@ mod tests {
             Err(CliError::Rooms(
                 "`archestra rooms list` does not take --context".to_owned()
             ))
+        );
+    }
+
+    #[test]
+    fn status_prints_the_menu_and_takes_json() {
+        assert_eq!(
+            parse_strs(&["status"]),
+            Ok(Invocation::Run(Command::Status { json: false }))
+        );
+        assert_eq!(
+            parse_strs(&["status", "--json"]),
+            Ok(Invocation::Run(Command::Status { json: true }))
+        );
+        assert_eq!(
+            parse_strs(&["status", "--help"]),
+            Ok(Invocation::Help(Help::Status))
+        );
+        assert_eq!(
+            parse_strs(&["status", "claude-code"]),
+            Err(CliError::UnknownArgument {
+                command: Help::Status,
+                argument: "claude-code".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn part_turns_parts_of_one_app_on_and_off() {
+        assert_eq!(
+            parse_strs(&["connect", "claude-code", "--part", "proxy", "--part", "MCP"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                parts: vec![Part::Proxy, Part::Tools],
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&[
+                "disconnect",
+                "claude-code",
+                "--part",
+                "llm-proxy",
+                "--part",
+                "proxy"
+            ]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                parts: vec![Part::Proxy],
+                ..DisconnectArgs::default()
+            })))
+        );
+        let refused = |arguments: &[&str]| match parse_strs(arguments) {
+            Err(CliError::Apps { text, .. }) => text,
+            other => panic!("{arguments:?}: {other:?}"),
+        };
+        assert!(refused(&["connect", "--part", "proxy"]).contains("needs the app"));
+        assert!(refused(&["disconnect", "--part", "proxy"]).contains("needs the app"));
+        assert!(refused(&["connect", "claude-code", "--part"]).contains("needs a part"));
+        assert!(
+            refused(&["connect", "claude-code", "--part", "mail"]).contains("mail is not a part")
+        );
+        assert!(
+            refused(&["connect", "claude-code", "--part", "tools", "--sign-in"])
+                .contains("leave out")
+        );
+        assert!(
+            refused(&["disconnect", "claude-code", "--part", "tools", "--forget"])
+                .contains("leave out")
         );
     }
 
@@ -2930,78 +3118,64 @@ mod tests {
         assert!(main.contains("  rooms <action>"));
     }
 
-    fn parse_dreamer_strs(arguments: &[&str]) -> Result<Invocation, CliError> {
-        parse(
-            arguments.iter().map(|argument| (*argument).to_owned()),
-            DREAMER_ON,
-        )
-    }
-
-    fn dreamer(command: DreamerCommand) -> Result<Invocation, CliError> {
-        Ok(Invocation::Run(Command::Dreamer(command)))
+    fn sessions(command: SessionsCommand) -> Result<Invocation, CliError> {
+        Ok(Invocation::Run(Command::Sessions(command)))
     }
 
     #[test]
-    fn dreamer_is_an_unknown_command_where_the_dreamer_is_off() {
-        assert_eq!(
-            parse_strs(&["dreamer", "mine"]),
-            Err(CliError::UnknownCommand("dreamer".to_owned()))
-        );
-        assert!(!Help::Main.shown(Enabled::default()).contains("dreamer"));
-        let both = Help::Main.shown(Enabled {
-            rooms: true,
-            dreamer: true,
-        });
-        assert!(both.contains("  rooms <action>"));
-        assert!(both.contains("  dreamer <action>"));
-        assert!(!Help::Main.shown(DREAMER_ON).contains("rooms"));
-    }
-
-    #[test]
-    fn dreamer_mine_takes_a_limit_and_jobs_with_defaults() {
-        assert_eq!(
-            parse_dreamer_strs(&["dreamer", "mine"]),
-            dreamer(DreamerCommand::Mine {
-                limit: 500,
-                jobs: 8
-            })
-        );
-        assert_eq!(
-            parse_dreamer_strs(&["dreamer", "mine", "--jobs", "2", "--limit", "30"]),
-            dreamer(DreamerCommand::Mine { limit: 30, jobs: 2 })
-        );
-        assert_eq!(
-            parse_dreamer_strs(&["dreamer", "connect", "--url", "https://a.example.com"]),
-            dreamer(DreamerCommand::Connect {
-                url: "https://a.example.com".to_owned()
-            })
-        );
-        assert_eq!(
-            parse_dreamer_strs(&["dreamer", "mine", "--limit", "5", "-h"]),
-            Ok(Invocation::Help(Help::Dreamer))
-        );
-        assert_eq!(
-            parse_dreamer_strs(&["dreamer", "--help"]),
-            Ok(Invocation::Help(Help::Dreamer))
-        );
-    }
-
-    #[test]
-    fn dreamer_actions_take_only_their_own_arguments() {
-        for wrong in [
-            &["dreamer"][..],
-            &["dreamer", "dream"],
-            &["dreamer", "connect"],
-            &["dreamer", "connect", "--url"],
-            &["dreamer", "connect", "--limit", "3"],
-            &["dreamer", "mine", "--url", "https://a.example.com"],
-            &["dreamer", "mine", "--limit", "0"],
-            &["dreamer", "mine", "--jobs", "many"],
-            &["dreamer", "mine", "extra"],
+    fn sessions_actions_parse() {
+        let ids = || vec!["s1".to_owned(), "s2".to_owned()];
+        for (words, command) in [
+            (&["sessions", "review"][..], SessionsCommand::Review),
+            (&["sessions", "upload"], SessionsCommand::Upload),
+            (&["sessions", "status"], SessionsCommand::Status),
+            (&["sessions", "list"], SessionsCommand::List),
+            (&["sessions", "confirm"], SessionsCommand::Confirm),
+            (&["sessions", "mcp"], SessionsCommand::Mcp),
+            (&["sessions", "mcp", "install"], SessionsCommand::McpInstall),
+            (
+                &["sessions", "exclude", "s1", "s2"],
+                SessionsCommand::Exclude(ids()),
+            ),
+            (
+                &["sessions", "include", "s1", "s2"],
+                SessionsCommand::Include(ids()),
+            ),
+            (
+                &["sessions", "upload-again", "s1", "s2"],
+                SessionsCommand::UploadAgain(ids()),
+            ),
         ] {
-            let error = parse_dreamer_strs(wrong).expect_err("not a command");
-            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
-            assert_eq!(error.help(), Help::Dreamer);
+            assert_eq!(parse_strs(words), sessions(command), "{words:?}");
+        }
+        for help in [&["sessions", "--help"][..], &["sessions", "exclude", "-h"]] {
+            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Sessions)));
+        }
+        assert!(
+            Help::Sessions
+                .shown(Enabled::default())
+                .contains("upload-again <id>...")
+        );
+        assert!(
+            Help::Main
+                .shown(Enabled::default())
+                .contains("sessions <action>")
+        );
+    }
+
+    #[test]
+    fn sessions_actions_take_only_their_own_arguments() {
+        for wrong in [
+            &["sessions"][..],
+            &["sessions", "send"],
+            &["sessions", "review", "s1"],
+            &["sessions", "status", "--json"],
+            &["sessions", "exclude"],
+            &["sessions", "include", "--all"],
+        ] {
+            let error = parse_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Sessions(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Sessions);
         }
     }
 }

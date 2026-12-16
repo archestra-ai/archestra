@@ -156,6 +156,11 @@ export interface ChatOpsMessageReplayPort {
 }
 
 /**
+ * The dreamer's review of one uploaded coding session
+ * (services/session-upload-dreamer), for its task-queue handler.
+ */
+
+/**
  * Runs, or resumes, one dreamer run (services/dreamer-job), for its
  * task-queue handler.
  */

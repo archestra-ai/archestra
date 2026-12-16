@@ -1,5 +1,5 @@
 {
-  "id": "3ea6bd4b-fccb-4b1a-a330-8874809b92ec",
+  "id": "87a87a2a-ed08-4774-bbd4-1ff677dd4516",
   "prevId": "fded3c9f-88ae-4fc0-836f-86f776a65b6f",
   "version": "7",
   "dialect": "postgresql",
@@ -1710,12 +1710,6 @@
         },
         "failure": {
           "name": "failure",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "trace_context": {
-          "name": "trace_context",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -26683,6 +26677,13 @@
         },
         "connection_runtime_handoff_enabled": {
           "name": "connection_runtime_handoff_enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "connection_app_enabled": {
+          "name": "connection_app_enabled",
           "type": "boolean",
           "primaryKey": false,
           "notNull": true,

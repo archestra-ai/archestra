@@ -122,5 +122,6 @@ if os.name != 'nt':
     labels=['integrations'],
     trigger_mode=TRIGGER_MODE_MANUAL,
     auto_init=False,
-    resource_deps=['postgresql', 'vault-k8s']
+    # With the dev VM's shared PostgreSQL there is no postgresql resource.
+    resource_deps=(['postgresql'] if os.getenv('ARCHESTRA_DEV_EXTERNAL_DATABASE', '') == '' else []) + ['vault-k8s']
   )

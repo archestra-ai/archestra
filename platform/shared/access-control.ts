@@ -652,6 +652,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.ReissueClientConnectionTicket]: {},
   [RouteId.ReportClientConnectionResult]: {},
   [RouteId.RevokeClientConnectionSetup]: {},
+  // Session uploads of the `archestra` program, authenticated by its device
+  // key in the route.
+  [RouteId.GetSessionUploadState]: {},
+  [RouteId.PutCodingSession]: {},
+  [RouteId.PutCodingSessionFile]: {},
+  [RouteId.PutAgentSetup]: {},
   // Connect runs: any signed-in user makes and reads their own (the service
   // answers another user's as unknown); the program's take is public, as a
   // run id lets it name the page's click and nothing more.
@@ -2227,6 +2233,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.
   [RouteId.DeleteDreamerRecord]: {},
+  [RouteId.GetDreamerSettings]: {},
+  [RouteId.GetDreamerPeople]: {},
+  [RouteId.PutDreamerSettings]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

@@ -8,17 +8,22 @@
 //!    login.
 //! 3. Puts `~/.archestra/bin` on the `PATH` of the user
 //!    ([`crate::shell_path`]), at each install.
+//! 4. With `--url`: adds that Archestra as a context ([`add_context`]), so
+//!    `archestra connect --host` of its Connect page finds it. It does not
+//!    switch from another current context. A context that cannot be added is
+//!    a warning: the program is installed.
 //!
 //! A program that an update downloaded runs this too, with no `--url`: it
 //! installs itself over the old one and starts `archestra` in the background
 //! again. `archestra bridge start` turns the MCP bridge on later.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use crate::bridge::autostart::{self, AutostartError, Started};
 use crate::bridge::config;
+use crate::contexts::{self, Added, ContextError};
 use crate::{layout, shell_path, update};
 
 /// The options of `archestra install`.
@@ -45,6 +50,7 @@ pub enum InstallError {
 /// Runs `archestra install`.
 pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
     let home = std::env::home_dir().ok_or(InstallError::NoHome)?;
+    let named = args.url.is_some();
     let url = match args.url {
         Some(url) => {
             let url = config::normalize_base_url(&url);
@@ -63,7 +69,57 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
     let started = autostart::start(&layout::bridge_config_path(&home), first_install)?;
     shell_path::put_the_program_on_the_path(&home);
     println!("{}", installed_message(started));
+    if named {
+        match add_context(&home, &url) {
+            Ok(added) => {
+                if let Some(line) = added_line(&added) {
+                    println!("{line}");
+                }
+            }
+            Err(error) => eprintln!("{}", not_added_line(&url, &error)),
+        }
+    }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Adds the Archestra at `url` as a context, as `archestra context add <url>`
+/// does: only once its manifest answers. An address that is a context
+/// already changes nothing. The first context becomes the current one;
+/// another current context stays current.
+pub fn add_context(home: &Path, url: &str) -> Result<Added, ContextError> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| ContextError::Address(format!("archestra could not start: {error}")))?
+        .block_on(contexts::add_from_address(home, url, None))
+}
+
+/// What the install says of a context it added. Nothing for an address that
+/// was a context already: the install changed nothing there.
+pub fn added_line(added: &Added) -> Option<String> {
+    if added.already {
+        return None;
+    }
+    Some(if added.current {
+        format!("Added the context `{}`. Commands now use it.", added.name)
+    } else {
+        format!("Added the context `{}`.", added.name)
+    })
+}
+
+/// The warning for a context that the install could not add, with the
+/// command that adds it later. A contexts file that archestra cannot use
+/// would stop that command too: its error is the whole text.
+pub fn not_added_line(url: &str, error: &ContextError) -> String {
+    match error {
+        ContextError::Newer | ContextError::Broken(_) => {
+            format!("archestra: cannot add the context of {url}. {error}")
+        }
+        _ => format!(
+            "archestra: cannot add the context of {url} ({error}). \
+             To add it, run in a new terminal: archestra context add {url}"
+        ),
+    }
 }
 
 /// What the terminal shows after the install. The command is for a new

@@ -85,6 +85,40 @@ class OAuthAccessTokenModel {
   }
 
   /** Delete a CLI grant's parent and derived access tokens by stable lineage id. */
+  /**
+   * Holds the access token of `tokenHash` until the transaction ends, so a
+   * revocation of its grant waits ([`lockByGrantId`]). `false`: it is gone.
+   */
+  static async lockByTokenHash(params: {
+    tokenHash: string;
+    tx: Transaction;
+  }): Promise<boolean> {
+    const rows = await params.tx
+      .select({ id: schema.oauthAccessTokensTable.id })
+      .from(schema.oauthAccessTokensTable)
+      .where(eq(schema.oauthAccessTokensTable.token, params.tokenHash))
+      .for("share");
+    return rows.length > 0;
+  }
+
+  /**
+   * Locks every access token of a grant until the transaction ends: a token
+   * exchange that holds one of them ([`lockByTokenHash`]) finishes first, and
+   * the next statement of the transaction sees the token it issued.
+   */
+  static async lockByGrantId(params: {
+    grantId: string;
+    tx: Transaction;
+  }): Promise<void> {
+    await params.tx
+      .select({ id: schema.oauthAccessTokensTable.id })
+      .from(schema.oauthAccessTokensTable)
+      .where(
+        eq(schema.oauthAccessTokensTable.authorizationCodeId, params.grantId),
+      )
+      .for("update");
+  }
+
   static async deleteByGrantId(params: {
     grantId: string;
     tx?: Transaction;

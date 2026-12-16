@@ -119,9 +119,9 @@ pub(super) fn change(
     })?;
     let (fresh, actions, icons) = build(&entries)?;
     let kept = Measure::at(dpi).is_some_and(|measure| fits(menu, fresh, &measure));
-    if kept {
-        copy_lines(fresh, menu);
-    }
+    // Every line took its new bitmap: the bitmaps of before are no longer
+    // on any line.
+    let replaced = kept && copy_lines(fresh, menu);
     // SAFETY: a menu of ours that is not shown. The open menu does not use
     // its submenus: only their texts, states and bitmaps were copied.
     unsafe { DestroyMenu(fresh) };
@@ -130,7 +130,13 @@ pub(super) fn change(
         if kept {
             open.entries = entries;
             open.actions = actions.clone();
-            open.icons.push(icons);
+            if replaced {
+                // Drops the bitmaps of before, which no line shows.
+                open.icons = vec![icons];
+            } else {
+                // A line that did not change may still show one of them.
+                open.icons.push(icons);
+            }
         } else {
             open.reopen = true;
         }
@@ -295,27 +301,32 @@ impl Drop for Measure {
 /// Gives each line of `to` the text, the state, the id and the bitmap of
 /// the line of `from` in its place, in the submenus too. A menu that fits
 /// ([`fits`]). The line that the open menu selects stays
-/// selected.
-fn copy_lines(from: HMENU, to: HMENU) {
+/// selected. `true`: every line changed.
+fn copy_lines(from: HMENU, to: HMENU) -> bool {
     // SAFETY: plain call on a valid menu.
     let count = unsafe { GetMenuItemCount(from) };
+    let mut all = true;
     for index in 0..count.max(0) {
         let Some((separator, submenu)) = shape_of(from, index) else {
+            all = false;
             continue;
         };
         if separator {
             continue;
         }
-        if !submenu.is_null()
-            && let Some((_, to_submenu)) = shape_of(to, index)
-        {
-            copy_lines(submenu, to_submenu);
+        if !submenu.is_null() {
+            all &= match shape_of(to, index) {
+                Some((_, to_submenu)) => copy_lines(submenu, to_submenu),
+                None => false,
+            };
         }
-        copy_line(from, to, index, submenu.is_null());
+        all &= copy_line(from, to, index, submenu.is_null());
     }
+    all
 }
 
-fn copy_line(from: HMENU, to: HMENU, index: i32, with_id: bool) {
+/// `true`: the line changed.
+fn copy_line(from: HMENU, to: HMENU, index: i32, with_id: bool) -> bool {
     let position = index as u32;
     // The length of the text first, then the text.
     let mut item = MENUITEMINFOW {
@@ -326,14 +337,14 @@ fn copy_line(from: HMENU, to: HMENU, index: i32, with_id: bool) {
     // SAFETY: the menu is valid; the structure is valid for the call, with
     // its size set and no text buffer: it gets the length of the text.
     if unsafe { GetMenuItemInfoW(from, position, TRUE, &mut item) } == 0 {
-        return;
+        return false;
     }
     let mut text = vec![0u16; item.cch as usize + 1];
     item.dwTypeData = text.as_mut_ptr();
     item.cch = text.len() as u32;
     // SAFETY: as above, with a buffer of `cch` characters.
     if unsafe { GetMenuItemInfoW(from, position, TRUE, &mut item) } == 0 {
-        return;
+        return false;
     }
     let mut now = MENUITEMINFOW {
         cbSize: size_of::<MENUITEMINFOW>() as u32,
@@ -350,7 +361,7 @@ fn copy_line(from: HMENU, to: HMENU, index: i32, with_id: bool) {
     // SAFETY: the menu is valid; the structure holds the text, which lives
     // for the call (the menu copies it), and a bitmap that lives until the
     // menu is gone.
-    unsafe { SetMenuItemInfoW(to, position, TRUE, &item) };
+    unsafe { SetMenuItemInfoW(to, position, TRUE, &item) != 0 }
 }
 
 /// Draws the windows of the open menu again, the ones of its open submenus

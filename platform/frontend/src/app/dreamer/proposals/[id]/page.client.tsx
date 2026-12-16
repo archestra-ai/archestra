@@ -5,7 +5,6 @@ import { LoadingState } from "@/components/loading";
 import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
-import { Badge } from "@/components/ui/badge";
 import { notFound } from "@/lib/navigation";
 import { ChangeDiff } from "../../_parts/change-diff";
 import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
@@ -43,6 +42,7 @@ export function ProposalPage({ id }: { id: string }) {
   const title = proposalTitle(data);
   const run = runs.data?.find((item) => item.id === data.runId);
   const meta = [
+    CHANGE_KIND_LABELS[data.changeKind],
     SCOPE_LABELS[data.scope],
     `${sessionsLabel(data.sessionsN, data.sessionsM)} sessions`,
     run && `Run #${run.seq}`,
@@ -53,14 +53,7 @@ export function ProposalPage({ id }: { id: string }) {
 
   return (
     <PageLayout
-      title={
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="min-w-0">{title}</span>
-          <Badge variant="outline" className="font-normal">
-            {CHANGE_KIND_LABELS[data.changeKind]}
-          </Badge>
-        </div>
-      }
+      title={null}
       documentTitle={title}
       description={meta}
       backLink={<PageBackLink href="/dreamer">Back to Dreamer</PageBackLink>}

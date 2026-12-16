@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use dreamer_core::{
     ClaudeCode, CuratorInput, CuratorState, DreamerError, EntryOrigin, GrouperInput, GrouperState,
-    Part, Record, Session, SessionSource,
+    Part, Record, Session, SessionSource, Thresholds,
 };
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
@@ -74,13 +74,35 @@ pub fn read_claude_code_session(id: String, file: Buffer) -> napi::Result<String
     guarded(|| to_json(&ClaudeCode.read(&id, &file)))
 }
 
-/// The `Part[]` JSON to review a `Session` JSON in; `[]` when the session is too short.
+/// The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
+/// its own, the first with the session's id, piece `n` after it with `<id>-c<n>`.
 #[napi]
-pub fn miner_parts(session_json: String) -> napi::Result<String> {
+pub fn session_pieces(session_json: String) -> napi::Result<String> {
     guarded(|| {
         let session: Session = parse(&session_json, "session")?;
-        to_json(&dreamer_core::parts(&session))
+        to_json(&session.pieces())
     })
+}
+
+/// The `Part[]` JSON to review a `Session` JSON in; `[]` when the session is too short.
+/// `thresholds_json` is a `Thresholds` JSON; a field left out keeps its default.
+#[napi]
+pub fn miner_parts(session_json: String, thresholds_json: Option<String>) -> napi::Result<String> {
+    guarded(|| {
+        let session: Session = parse(&session_json, "session")?;
+        let thresholds: Option<Thresholds> =
+            parse_optional(thresholds_json.as_deref(), "thresholds")?;
+        to_json(&dreamer_core::parts_with(
+            &session,
+            &thresholds.unwrap_or_default(),
+        ))
+    })
+}
+
+/// The `Thresholds` JSON of the pipeline's own numbers.
+#[napi]
+pub fn default_thresholds() -> napi::Result<String> {
+    guarded(|| to_json(&Thresholds::default()))
 }
 
 /// The Miner's prompt for one `Part` of a `Session`; `prev_record_json` is the `Record` of the

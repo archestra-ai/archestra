@@ -188,6 +188,9 @@ export const RouteId = {
   PutDreamerLabel: "putDreamerLabel",
   DeleteDreamerLabel: "deleteDreamerLabel",
   DeleteDreamerRecord: "deleteDreamerRecord",
+  GetDreamerSettings: "getDreamerSettings",
+  GetDreamerPeople: "getDreamerPeople",
+  PutDreamerSettings: "putDreamerSettings",
 
   // Config Routes
   GetConfig: "getConfig",

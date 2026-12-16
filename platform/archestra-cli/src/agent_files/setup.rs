@@ -1,8 +1,8 @@
 //! The rule files and skills that a person's sessions read, whole, as they
 //! go to Archestra with the sessions (`crate::sessions`): the personal ones,
 //! those of the repos of the sessions, and those of the session folders that
-//! are in no repo. The files and their labels are the dreamer's
-//! (`crate::dreamer`); a file that is not there is left out.
+//! are in no repo. The labels are the ones the dreamer in Archestra reads; a
+//! file that is not there is left out.
 
 use std::fs;
 use std::path::{Path, PathBuf};

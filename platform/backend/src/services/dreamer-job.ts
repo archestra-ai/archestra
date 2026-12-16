@@ -14,11 +14,14 @@ import { generateText } from "ai";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
-import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
+import {
+  coreThresholds,
+  resolveDreamerModel,
+} from "@/services/dreamer-settings";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import type { TaskHandlerContext } from "@/types";
 import {
@@ -61,8 +64,12 @@ class DreamerJob {
       await DreamerRunModel.markRunning(run.id);
       let state: JobState | null = isJobState(run.state) ? run.state : null;
       if (!state) {
-        state = await this.prepare(run.organizationId);
-        await DreamerRunModel.saveState({ id: run.id, state });
+        state = await this.prepare(run.organizationId, run.sessionsLimit);
+        await DreamerRunModel.saveState({
+          id: run.id,
+          state,
+          sessions: state.totalSessions,
+        });
       }
       const calls = new Calls({ runId: run.id, ask });
       const curating =
@@ -102,8 +109,14 @@ class DreamerJob {
   }
 
   /** The entries of every record, split into earlier and new, and the Grouper's start. */
-  private async prepare(organizationId: string): Promise<JobState> {
-    const records = await DreamerRecordModel.findForJob(organizationId);
+  private async prepare(
+    organizationId: string,
+    sessionsLimit: number | null,
+  ): Promise<JobState> {
+    const records = await DreamerRecordModel.findForJob(
+      organizationId,
+      sessionsLimit,
+    );
     const refs = new Map<string, EntryRef>();
     const byRef = new Map<string, string>();
     const entries: CoreEntry[] = [];
@@ -186,6 +199,7 @@ class DreamerJob {
           earlier: entries.filter((entry) => earlier.has(entry.id)),
           new: entries.filter((entry) => !earlier.has(entry.id)),
           total_sessions: totalSessions,
+          thresholds: await coreThresholds(organizationId),
         }),
       ),
     };
@@ -230,6 +244,7 @@ class DreamerJob {
           entries: state.entries,
           total_sessions: state.totalSessions,
           setup: toCoreSetup(setups.map(({ setup }) => setup)),
+          thresholds: await coreThresholds(params.organizationId),
         }),
       ),
     };
@@ -331,8 +346,14 @@ class DreamerJob {
         },
       ];
     });
+    const { team_people: teamPeople } = await coreThresholds(
+      params.organizationId,
+    );
     for (const lesson of output.no_change) {
-      addLesson(lesson, peopleOf(lesson.cases).size > 1 ? "team" : "personal");
+      addLesson(
+        lesson,
+        peopleOf(lesson.cases).size >= teamPeople ? "team" : "personal",
+      );
     }
 
     await DreamerRunModel.saveOutput({
@@ -502,7 +523,9 @@ class Calls {
         "Dreamer model call",
       );
       try {
-        return apply(answer);
+        const applied = apply(answer);
+        await DreamerRunModel.addCall(runId);
+        return applied;
       } catch (error) {
         const code = codeOf(error);
         if (code === NO_JSON && attempt === 1) {
@@ -522,17 +545,16 @@ class Calls {
   }
 }
 
-/** A model call with the organization's default LLM key and model. */
+/**
+ * A model call with the organization's default LLM key and the run's model
+ * of the dreamer settings (else the organization's default model).
+ */
 async function resolveModel(organizationId: string): Promise<Ask> {
-  const organization = await OrganizationModel.getById(organizationId);
-  const keyId = organization?.defaultLlmApiKeyId;
-  const modelId = organization?.defaultModelId;
-  if (!keyId || !modelId) throw new DreamerRunError(NO_MODEL);
+  const chosen = await resolveDreamerModel(organizationId, "run");
+  if (!chosen) throw new DreamerRunError(NO_MODEL);
+  const { keyId, model } = chosen;
   const resolved = await resolveApiKeyFromChatApiKey(keyId);
-  const model = (
-    await LlmProviderApiKeyModelLinkModel.getModelsForApiKey(keyId)
-  ).find(({ id }) => id === modelId);
-  if (!resolved || !model) throw new DreamerRunError(NO_MODEL);
+  if (!resolved) throw new DreamerRunError(NO_MODEL);
   let llm: ReturnType<typeof createDirectLLMModel>;
   try {
     llm = createDirectLLMModel({

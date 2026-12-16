@@ -10,23 +10,18 @@ import {
   type DreamerInsightSummary,
   useDreamerInsights,
 } from "./dreamer.query";
-import {
-  type DreamerScopeFilter,
-  entryCountsLabel,
-  formatDay,
-  matchesScopeFilter,
-  sessionsLabel,
-} from "./dreamer.utils";
+import { entryCountsLabel, formatDay, sessionsLabel } from "./dreamer.utils";
 
 export function InsightsTab({
   runId,
-  scopes,
+  owner,
   ready,
   hasActiveFilters,
   onClearFilters,
 }: {
   runId: string | undefined;
-  scopes: DreamerScopeFilter;
+  /** The owner filter as the server takes it; undefined for all. */
+  owner: string | undefined;
   /** False until the run to show is known. */
   ready: boolean;
   hasActiveFilters: boolean;
@@ -35,6 +30,7 @@ export function InsightsTab({
   const router = useRouter();
   const insights = useDreamerInsights({
     runId,
+    owner,
     enabled: ready,
   });
 
@@ -50,9 +46,7 @@ export function InsightsTab({
   return (
     <DataTable
       columns={columns}
-      data={(insights.data ?? []).filter((item) =>
-        matchesScopeFilter(item, scopes),
-      )}
+      data={insights.data ?? []}
       flexibleColumnIds={["insight"]}
       hideSelectedCount
       urlPagination

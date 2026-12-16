@@ -150,6 +150,7 @@ export { default as dreamerProposalsTable } from "./dreamer-proposal";
 export { default as dreamerProposalLessonsTable } from "./dreamer-proposal-lesson";
 export { default as dreamerRecordsTable } from "./dreamer-record";
 export { default as dreamerRunsTable } from "./dreamer-run";
+export { default as dreamerSettingsTable } from "./dreamer-settings";
 export { default as dreamerSetupsTable } from "./dreamer-setup";
 export { default as encryptionKeyCanariesTable } from "./encryption-key-canary";
 export { default as environmentsTable } from "./environment";

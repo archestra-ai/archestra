@@ -2233,6 +2233,9 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.
   [RouteId.DeleteDreamerRecord]: {},
+  [RouteId.GetDreamerSettings]: {},
+  [RouteId.GetDreamerPeople]: {},
+  [RouteId.PutDreamerSettings]: {},
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

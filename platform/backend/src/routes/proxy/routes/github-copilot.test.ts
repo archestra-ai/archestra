@@ -2133,6 +2133,113 @@ describe("GitHub Copilot native Messages", () => {
   );
 });
 
+describe("Copilot Messages dashed Claude model ids", () => {
+  setupTestCacheManager();
+  // Copilot's catalog spells the version with a dot; its Messages surface
+  // accepts the dashed spelling and answers with it, billing breakdown included.
+  test.for(["claude-sonnet-5.5", "claude-sonnet-5-5"])(
+    "records and prices a %s request under the catalog model",
+    async (requested, { makeAgent, makeUser, makeMember }) => {
+      const app = createTestApp();
+      await app.register(githubCopilotProxyRoutes);
+      const agent = await makeAgent({
+        name: "Dashed Messages",
+        agentType: "llm_proxy",
+        isDefault: true,
+      });
+      const owner = await makeUser();
+      await makeMember(owner.id, agent.organizationId, { role: "member" });
+      const passthroughKey = await makePassthroughCredential({
+        organizationId: agent.organizationId,
+        ownerId: owner.id,
+      });
+      const catalogModel = await ModelModel.create({
+        externalId: "github-copilot/claude-sonnet-5.5",
+        provider: "github-copilot",
+        modelId: "claude-sonnet-5.5",
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+      });
+      await ModelModel.update(catalogModel.id, {
+        customPricePerMillionInput: "3",
+        customPricePerMillionOutput: "15",
+      });
+      stubTokenExchange();
+      let upstreamModel: unknown;
+      server.use(
+        http.post(
+          "https://api.githubcopilot.com/v1/messages",
+          async ({ request }) => {
+            upstreamModel = ((await request.json()) as { model?: unknown })
+              .model;
+            return HttpResponse.json({
+              id: "msg_dashed",
+              type: "message",
+              role: "assistant",
+              model: "claude-sonnet-5-5",
+              content: [{ type: "text", text: "hello" }],
+              stop_reason: "end_turn",
+              stop_sequence: null,
+              usage: {
+                input_tokens: 12,
+                output_tokens: 3,
+                iterations: [
+                  { type: "message", input_tokens: 12, output_tokens: 3 },
+                ],
+              },
+            });
+          },
+        ),
+      );
+      try {
+        const response = await app.inject({
+          method: "POST",
+          url: `/v1/github-copilot/${agent.id}/v1/messages`,
+          headers: {
+            "x-api-key": uniqueGithubToken(),
+            "x-archestra-virtual-key": passthroughKey,
+            "anthropic-version": "2023-06-01",
+          },
+          payload: {
+            model: requested,
+            max_tokens: 128,
+            messages: [{ role: "user", content: "hi" }],
+          },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        // The caller's spelling reaches Copilot unchanged.
+        expect(upstreamModel).toBe(requested);
+        await drainBackgroundWork();
+        const [log] = await db
+          .select()
+          .from(schema.interactionsTable)
+          .where(eq(schema.interactionsTable.profileId, agent.id));
+        const expectedCost = ((12 * 3 + 3 * 15) / 1_000_000).toFixed(10);
+        expect(log).toMatchObject({
+          type: "github-copilot:messages",
+          model: "claude-sonnet-5.5",
+          cost: expectedCost,
+        });
+        const [receipt] = await InteractionBillingModel.findMany([log.id]);
+        expect(receipt.usage).toMatchObject({
+          status: "complete",
+          cost: expectedCost,
+          components: [expect.objectContaining({ model: "claude-sonnet-5.5" })],
+        });
+        // No unpriced catalog entry appears for the dashed spelling.
+        expect(
+          await ModelModel.findByProviderAndModelId(
+            "github-copilot",
+            "claude-sonnet-5-5",
+          ),
+        ).toBeNull();
+      } finally {
+        await app.close();
+      }
+    },
+  );
+});
+
 describe("Copilot Messages terminal accounting", () => {
   // The SDK cancels its reader after message_stop. Drain MSW's response tee
   // so cancellation can finish, just as for the Copilot accounting tests above.

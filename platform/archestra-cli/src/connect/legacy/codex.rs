@@ -252,6 +252,7 @@ impl Config {
             created_dirs: Vec::new(),
             blank: None,
             app_keys: Vec::new(),
+            app_own: Vec::new(),
             at,
         }))
     }

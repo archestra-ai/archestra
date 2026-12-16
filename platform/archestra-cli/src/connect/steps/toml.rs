@@ -28,11 +28,18 @@ pub(super) fn set(
     let file = cx.path(&set.file)?;
     let toml_error = StepError::toml(&file);
     let at = &set.at;
-    let wrote = owned_hash(&set.value, &set.app_keys);
+    let own = own_entries(&set.value, &set.app_keys);
+    let wrote = owned_hash(&set.value, &set.app_keys, &own);
     let old = match cx.old_entry(&Target::Json("tomlKey", file.clone(), at.clone())) {
         Some(Undo::TomlKey(old)) => Some(old),
         _ => None,
     };
+    // What an earlier setup wrote under the app keys is not the app's: a
+    // write leaves out what this plan no longer has.
+    let earlier_own = old
+        .as_ref()
+        .map(|old| old.app_own.clone())
+        .unwrap_or_default();
     edit::toml_edit(
         &cx.edit,
         &file,
@@ -41,8 +48,14 @@ pub(super) fn set(
             let current = document.get(at);
             let current_hash = current
                 .as_ref()
-                .map(|value| owned_hash(value, &set.app_keys));
-            let inherited = old.filter(|old| current_hash.as_ref() == Some(&old.wrote));
+                .map(|value| owned_hash(value, &set.app_keys, &own));
+            // An earlier setup's value, as that setup owned it.
+            let inherited = old.filter(|old| {
+                current
+                    .as_ref()
+                    .map(|value| owned_hash(value, &old.app_keys, &old.app_own))
+                    == Some(old.wrote.clone())
+            });
             if set.if_absent && current.is_some() {
                 // Not this run's change; still the setup's when an earlier
                 // setup wrote it.
@@ -62,6 +75,7 @@ pub(super) fn set(
                 created_dirs: created.to_vec(),
                 blank: None,
                 app_keys: set.app_keys.clone(),
+                app_own: own.clone(),
             };
             let entry = match inherited {
                 Some(old) => JsonKey {
@@ -79,7 +93,8 @@ pub(super) fn set(
             let (change, before) = if current_hash.as_ref() == Some(&wrote) {
                 (TomlChange::Keep, None)
             } else {
-                let value = with_app_entries(&set.value, current.as_ref(), &set.app_keys);
+                let value =
+                    with_app_entries(&set.value, current.as_ref(), &set.app_keys, &earlier_own);
                 (
                     TomlChange::write(document.set(at, &value).map_err(&toml_error)?),
                     Some(Undo::TomlKey(before)),
@@ -98,7 +113,7 @@ pub(super) fn set(
             !written
                 || document
                     .get(at)
-                    .map(|value| owned_hash(&value, &set.app_keys))
+                    .map(|value| owned_hash(&value, &set.app_keys, &own))
                     .as_ref()
                     == Some(&wrote)
         },
@@ -106,26 +121,66 @@ pub(super) fn set(
     .map(|(entries, _)| entries)
 }
 
-/// The hash of a value as the setup owns it: without what the app wrote at
-/// `app_keys`.
-fn owned_hash(value: &Value, app_keys: &[Vec<String>]) -> String {
+/// The hash of a value as the setup owns it: under `app_keys`, only the
+/// entries that the setup wrote itself (`own`), not the ones the app added.
+fn owned_hash(value: &Value, app_keys: &[Vec<String>], own: &[Vec<String>]) -> String {
     if app_keys.is_empty() {
         return value_hash(value);
     }
     let mut value = value.clone();
     for path in app_keys {
-        if let Some((last, parents)) = path.split_last()
-            && let Some(Value::Object(object)) = at_mut(&mut value, parents)
-        {
-            object.remove(last);
+        let Some((last, parents)) = path.split_last() else {
+            continue;
+        };
+        let Some(Value::Object(parent)) = at_mut(&mut value, parents) else {
+            continue;
+        };
+        let empty = match parent.get_mut(last) {
+            Some(Value::Object(entries)) => {
+                entries.retain(|key, _| {
+                    own.iter().any(|entry| {
+                        entry.len() == path.len() + 1
+                            && entry.starts_with(path)
+                            && entry.last() == Some(key)
+                    })
+                });
+                entries.is_empty()
+            }
+            _ => false,
+        };
+        if empty {
+            parent.remove(last);
         }
     }
     value_hash(&value)
 }
 
+/// The key paths of the entries that `value` itself has under `app_keys`.
+fn own_entries(value: &Value, app_keys: &[Vec<String>]) -> Vec<Vec<String>> {
+    app_keys
+        .iter()
+        .filter_map(|path| match at(value, path) {
+            Some(Value::Object(entries)) => Some(
+                entries
+                    .keys()
+                    .map(|key| [path.as_slice(), std::slice::from_ref(key)].concat())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 /// The value to write: the step's own, and beside its entries the ones the
-/// app wrote at `app_keys` (the step's own win on the same key).
-fn with_app_entries(value: &Value, current: Option<&Value>, app_keys: &[Vec<String>]) -> Value {
+/// app wrote at `app_keys` (the step's own win on the same key). An entry
+/// that an earlier setup wrote (`earlier_own`) is not the app's, and goes.
+fn with_app_entries(
+    value: &Value,
+    current: Option<&Value>,
+    app_keys: &[Vec<String>],
+    earlier_own: &[Vec<String>],
+) -> Value {
     let mut out = value.clone();
     let Some(current) = current else {
         return out;
@@ -142,7 +197,12 @@ fn with_app_entries(value: &Value, current: Option<&Value>, app_keys: &[Vec<Stri
         }
         if let Some(Value::Object(ours)) = at_mut(&mut out, path) {
             for (key, entry) in theirs {
-                ours.entry(key.clone()).or_insert_with(|| entry.clone());
+                let earlier = earlier_own.iter().any(|own| {
+                    own.len() == path.len() + 1 && own.starts_with(path) && own.last() == Some(key)
+                });
+                if !earlier {
+                    ours.entry(key.clone()).or_insert_with(|| entry.clone());
+                }
             }
         }
     }
@@ -198,7 +258,9 @@ pub(super) fn remove(
                 };
                 let target = Target::Json("tomlKey", file.clone(), path.clone());
                 let settled = match cx.old_entry(&target) {
-                    Some(Undo::TomlKey(old)) if old.wrote == owned_hash(&value, &old.app_keys) => {
+                    Some(Undo::TomlKey(old))
+                        if old.wrote == owned_hash(&value, &old.app_keys, &old.app_own) =>
+                    {
                         Some(old)
                     }
                     _ => None,
@@ -236,6 +298,7 @@ pub(super) fn remove(
                                 created_dirs: Vec::new(),
                                 blank: None,
                                 app_keys: Vec::new(),
+                                app_own: Vec::new(),
                             })),
                             None,
                         )
@@ -302,8 +365,10 @@ pub(super) fn remove(
 pub(super) fn holds(set: &JsonSet, cx: &StepCx<'_>) -> bool {
     read(cx, &set.file).is_some_and(|document| match document.get(&set.at) {
         Some(value) => {
+            let own = own_entries(&set.value, &set.app_keys);
             set.if_absent
-                || owned_hash(&value, &set.app_keys) == owned_hash(&set.value, &set.app_keys)
+                || owned_hash(&value, &set.app_keys, &own)
+                    == owned_hash(&set.value, &set.app_keys, &own)
         }
         None => false,
     })
@@ -460,7 +525,8 @@ pub(crate) fn undo_key(
             if current.as_ref() == e.replaced.value() {
                 return Ok((document.clone(), undone));
             }
-            let Some(current) = current.filter(|value| owned_hash(value, &e.app_keys) == e.wrote)
+            let Some(current) =
+                current.filter(|value| owned_hash(value, &e.app_keys, &e.app_own) == e.wrote)
             else {
                 undone.left_alone = left_alone(&e.file, &e.at, CHANGED_SINCE);
                 return Ok((document.clone(), undone));
@@ -490,6 +556,7 @@ pub(crate) fn undo_key(
                         created_dirs: Vec::new(),
                         blank: None,
                         app_keys: Vec::new(),
+                        app_own: Vec::new(),
                     })));
                     document.set(&e.at, old).map_err(&toml_error)?
                 }
@@ -499,7 +566,7 @@ pub(crate) fn undo_key(
         |document| {
             document
                 .get(&e.at)
-                .is_none_or(|value| owned_hash(&value, &e.app_keys) != e.wrote)
+                .is_none_or(|value| owned_hash(&value, &e.app_keys, &e.app_own) != e.wrote)
         },
     )
 }
@@ -548,6 +615,7 @@ pub(crate) fn undo_key_removed(
                         created_dirs: created.to_vec(),
                         blank: None,
                         app_keys: Vec::new(),
+                        app_own: Vec::new(),
                     })));
                     Ok((doc, undone))
                 }

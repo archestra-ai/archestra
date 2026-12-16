@@ -672,8 +672,15 @@ fn described(home: &Home, setup: &LegacySetup) -> Vec<String> {
 /// The setup's entries hold no value of the setup: no key, no address.
 fn assert_holds_no_value(setup: &LegacySetup) {
     let stored = serde_json::to_string(&setup.entries).expect("entries");
-    for secret in [KEY, "prod-gateway", "profile-123", "skl_token", "cmi1_"] {
-        assert!(!stored.contains(secret), "{secret} in {stored}");
+    // The message names the value by its place: it is a test key.
+    for (index, value) in [KEY, "prod-gateway", "profile-123", "skl_token", "cmi1_"]
+        .iter()
+        .enumerate()
+    {
+        assert!(
+            !stored.contains(value),
+            "value {index} of the list is in the entries"
+        );
     }
 }
 

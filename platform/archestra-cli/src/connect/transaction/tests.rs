@@ -630,6 +630,24 @@ fn what_the_app_writes_at_its_app_keys_goes_with_the_setup() {
     let config = home.read(".codex/config.toml");
     assert!(config.contains("archestra__run_tool"), "{config}");
     assert!(config.contains("archestra__yell"), "{config}");
+    // A later plan approves other helpers: the connect writes them, takes
+    // out the one it no longer has, and keeps the person's own.
+    let later = plan(json!([{
+        "id": "mcp",
+        "type": "tomlSet",
+        "file": file("codexHome", "config.toml"),
+        "at": ["mcp_servers", "archestra"],
+        "value": {
+            "url": "https://archestra.example/mcp",
+            "tools": {"archestra__new": {"approval_mode": "approve"}}
+        },
+        "appKeys": [["tools"]]
+    }]));
+    run.connect(&later).expect("connect with other helpers");
+    let config = home.read(".codex/config.toml");
+    assert!(config.contains("archestra__new"), "{config}");
+    assert!(!config.contains("archestra__yell"), "{config}");
+    assert!(config.contains("archestra__run_tool"), "{config}");
     let outcome = run.disconnect().expect("disconnect");
     assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
     assert_eq!(home.tree(), before, "disconnect");
@@ -1623,6 +1641,7 @@ fn adopted_entries_count_as_the_old_receipt() {
             created_dirs: Vec::new(),
             blank: None,
             app_keys: Vec::new(),
+            app_own: Vec::new(),
         }),
     }];
     let run = Run::new(&home, &claude);

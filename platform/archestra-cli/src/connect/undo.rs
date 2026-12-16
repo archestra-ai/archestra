@@ -128,6 +128,10 @@ pub struct JsonKey {
     /// the person, and `wrote` leaves it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub app_keys: Vec<Vec<String>>,
+    /// The entries that the setup itself wrote under `app_keys` (key paths
+    /// from `at`): they stay the setup's, and `wrote` holds them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_own: Vec<Vec<String>>,
 }
 
 /// A key the setup removed.
@@ -939,6 +943,7 @@ fn undo_json_key(
                         created_dirs: Vec::new(),
                         blank: None,
                         app_keys: Vec::new(),
+                        app_own: Vec::new(),
                     })));
                     document
                         .put(&e.at, old, e.replaced.text(), None)
@@ -1001,6 +1006,7 @@ fn undo_key_removed(
                         created_dirs: created.to_vec(),
                         blank: blank_of(document, snapshot),
                         app_keys: Vec::new(),
+                        app_own: Vec::new(),
                     })));
                     Ok((doc, undone))
                 }
@@ -1282,6 +1288,7 @@ fn undo_string_lines(
                         created_dirs: Vec::new(),
                         blank: None,
                         app_keys: Vec::new(),
+                        app_own: Vec::new(),
                     })));
                     document.set(&e.at, &new).map_err(&json_error)?
                 }

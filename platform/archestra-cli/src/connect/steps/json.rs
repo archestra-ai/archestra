@@ -100,6 +100,7 @@ pub(crate) fn set_key(
                 created_dirs: created.to_vec(),
                 blank: blank_of(document, snapshot),
                 app_keys: Vec::new(),
+                app_own: Vec::new(),
             };
             let entry = match inherited {
                 Some(old) => JsonKey {
@@ -219,6 +220,7 @@ pub(super) fn remove(
                                 created_dirs: Vec::new(),
                                 blank: None,
                                 app_keys: Vec::new(),
+                                app_own: Vec::new(),
                             })),
                             None,
                         )
@@ -514,6 +516,7 @@ pub(super) fn string_lines(
                 created_dirs: created.to_vec(),
                 blank: blank_of(document, snapshot),
                 app_keys: Vec::new(),
+                app_own: Vec::new(),
             };
             // The text from before the first setup: an earlier setup's
             // when the value is still the one it wrote, else what is there

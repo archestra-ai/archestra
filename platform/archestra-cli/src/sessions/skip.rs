@@ -1,7 +1,8 @@
-//! The skip list: the sessions that no upload sends, in
-//! `~/.archestra/config.yaml`. The person asks an agent with
-//! [`agent_prompt`], pastes what it wrote, and it applies to every later
-//! upload. The file is kept as YAML:
+//! The skip list: the sessions that no upload sends, in the `skip:` part of
+//! `~/.archestra/config.yaml`, the config file of the device. Its other
+//! parts, such as `rooms:`, stay as they are. The person asks an agent with
+//! [`agent_prompt`], which saves the list or gives it to paste, and it
+//! applies to every later upload. The list is kept as YAML:
 //!
 //! ```yaml
 //! skip:
@@ -31,15 +32,12 @@ use std::path::{Path, PathBuf};
 
 use crate::connect::files::write_private;
 
-/// The file of the skip list, in `~/.archestra`.
-const FILE: &str = "config.yaml";
-
 /// The file as a person reads it, on every system.
 pub const SHOWN_PATH: &str = "~/.archestra/config.yaml";
 
-/// The path of the skip list of `home`.
+/// The path of the skip list of `home`: the config file of the device.
 pub fn path(home: &Path) -> PathBuf {
-    home.join(".archestra").join(FILE)
+    crate::layout::device_config_path(home)
 }
 
 /// One line of the skip list.
@@ -84,7 +82,10 @@ impl SkipList {
     /// The skip list in this text. `Err`: why it is not one, for a person.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut list = Self::default();
-        for (number, line) in text.lines().enumerate() {
+        for (number, (line, part)) in parts(text).into_iter().enumerate() {
+            if part == Part::Other {
+                continue;
+            }
             match parse_line(line) {
                 Ok(None) => {}
                 Ok(Some((rule, why))) => list.push(rule, why),
@@ -148,8 +149,22 @@ impl SkipList {
     }
 }
 
-/// The text of the skip list file of `home`, or "" when it is not there.
+/// The skip list part of the config file of `home`, or "" when there is
+/// none.
 pub fn read_text(home: &Path) -> io::Result<String> {
+    Ok(parts(&read_file(home)?)
+        .into_iter()
+        .filter(|(_, part)| *part == Part::Skip)
+        .map(|(line, _)| format!("{line}\n"))
+        .collect::<String>()
+        .trim_matches('\n')
+        .to_owned()
+        + "\n")
+    .map(|text| if text == "\n" { String::new() } else { text })
+}
+
+/// The config file of `home`, or "" when it is not there.
+fn read_file(home: &Path) -> io::Result<String> {
     match fs::read_to_string(path(home)) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -168,8 +183,99 @@ fn write_list(home: &Path, list: &SkipList) -> Result<(), String> {
     // gets the list.
     let path = path(home);
     let path = fs::canonicalize(&path).unwrap_or(path);
-    write_private(&path, list.to_yaml().as_bytes())
+    let file = read_file(home)
+        .map_err(|error| format!("archestra could not read {SHOWN_PATH}: {error}"))?;
+    write_private(&path, with_list(&file, list).as_bytes())
         .map_err(|error| format!("archestra could not write {SHOWN_PATH}: {error}"))
+}
+
+/// The config file `file` with `list` in place of its skip list. The other
+/// parts stay as they are, and so does the place of the skip list; a file
+/// with none gets it at its end.
+fn with_list(file: &str, list: &SkipList) -> String {
+    let mut text = String::new();
+    let mut written = false;
+    for (line, part) in parts(file) {
+        match part {
+            Part::Other => {
+                text.push_str(line);
+                text.push('\n');
+            }
+            Part::Skip if !written => {
+                text.push_str(&list.to_yaml());
+                written = true;
+            }
+            Part::Skip => {}
+        }
+    }
+    if !written {
+        if !text.is_empty() && !text.ends_with("\n\n") {
+            text.push('\n');
+        }
+        text.push_str(&list.to_yaml());
+    }
+    text
+}
+
+/// Which part of the config file a line is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// The skip list, or a pasted list with no `skip:`.
+    Skip,
+    /// Another part of the file, such as `rooms:`, from its key at the
+    /// start of a line to the next line that starts with no space.
+    Other,
+}
+
+/// Each line of a config file or of a pasted list, with its part. A line
+/// starts another part when it starts with a key that is no rule and has
+/// no value of its own on the line, or one in `{}` or `[]`: `rooms:`,
+/// `rooms: {enabled: true}`. Blank lines and comments go with the part
+/// before them; those at the start of the file stay where they are.
+fn parts(text: &str) -> Vec<(&str, Part)> {
+    let mut part = None;
+    text.lines()
+        .map(|line| {
+            let top = !line.starts_with([' ', '\t']);
+            let bare = line.trim();
+            if !bare.is_empty() && !bare.starts_with('#') {
+                if top {
+                    part = Some(if is_other_key(bare) {
+                        Part::Other
+                    } else {
+                        Part::Skip
+                    });
+                } else if part.is_none() {
+                    part = Some(Part::Skip);
+                }
+            }
+            (line, part.unwrap_or(Part::Other))
+        })
+        .collect()
+}
+
+/// A key of another part of the config file than the skip list.
+fn is_other_key(line: &str) -> bool {
+    let Some((key, value)) = line.split_once(':') else {
+        return false;
+    };
+    let key = key.trim();
+    let value = value.split(" #").next().unwrap_or_default().trim();
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        && !key.eq_ignore_ascii_case("skip")
+        && !is_rule_key(&key.to_ascii_lowercase())
+        && (value.is_empty() || value.starts_with(['{', '[']))
+}
+
+/// A key of a rule of the skip list.
+fn is_rule_key(key: &str) -> bool {
+    matches!(
+        key,
+        "project" | "folder" | "session" | "session id" | "file" | "rule file" | "skill"
+    )
 }
 
 /// Adds the lines of a pasted skip list to the skip list of `home`. The
@@ -518,6 +624,45 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    /// The config file of the device has other parts: the skip list is
+    /// read from its own, and a write changes that part only.
+    #[test]
+    fn the_other_parts_of_the_config_file_stay_as_they_are() {
+        let home = tempfile::tempdir().unwrap();
+        let config = path(home.path());
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            "# my device\nrooms:\n  enabled: true\n\nskip:\n  - project: sales  # deals\n\nother: {a: 1}\n",
+        )
+        .unwrap();
+        assert_eq!(
+            read_text(home.path()).unwrap(),
+            "skip:\n  - project: sales  # deals\n"
+        );
+
+        add_text(home.path(), "- session: s1  # mine").unwrap();
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "# my device\nrooms:\n  enabled: true\n\nskip:\n  - project: sales  # deals\n  - session: s1  # mine\nother: {a: 1}\n"
+        );
+        assert!(crate::rooms::enabled_in(home.path()));
+
+        // A file with no skip list gets it at its end; one that Claude
+        // gives back whole, with the other parts, is read for its list.
+        fs::write(&config, "rooms: {enabled: true}\n").unwrap();
+        write_text(
+            home.path(),
+            "rooms: {enabled: true}\nskip:\n  - folder: ~  # home\n",
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(&config).unwrap(),
+            "rooms: {enabled: true}\n\nskip:\n  - folder: ~  # home\n"
+        );
+        assert!(crate::rooms::enabled_in(home.path()));
     }
 
     #[cfg(unix)]

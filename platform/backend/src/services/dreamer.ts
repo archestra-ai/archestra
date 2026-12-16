@@ -320,7 +320,7 @@ class DreamerService {
           .filter((item) => item.insightIds.includes(insight.id))
           .map((item) => item.lesson),
       })),
-      people: peopleOf([...entries.values(), ...insightEntries.values()]),
+      ...sourcesOf([...entries.values(), ...insightEntries.values()]),
     };
   }
 
@@ -497,15 +497,21 @@ export const dreamerService = new DreamerService();
  */
 const RUN_STALE_AFTER_MS = 60 * 60_000;
 
-/** The people the entries come from, each once, by name. */
-function peopleOf(
-  entries: DreamerEntry[],
-): Array<{ userId: string; name: string }> {
+/** The people and the repos the entries come from, each once, sorted. */
+function sourcesOf(entries: DreamerEntry[]): {
+  people: Array<{ userId: string; name: string }>;
+  repos: string[];
+} {
   const people = new Map<string, string>();
   for (const entry of entries) people.set(entry.userId, entry.userName);
-  return [...people]
-    .map(([userId, name]) => ({ userId, name }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    people: [...people]
+      .map(([userId, name]) => ({ userId, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    repos: [
+      ...new Set(entries.map((entry) => entry.repo).filter(Boolean)),
+    ].sort(),
+  };
 }
 
 function entryKey(ref: EntryRef): string {

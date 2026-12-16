@@ -351,7 +351,7 @@ fn run_startup_check(words: impl Iterator<Item = String>) -> ExitCode {
     };
     startup_check::main(
         words,
-        &startup_check::Context::from_env(&home),
+        |app| startup_check::Context::from_env(&home, app),
         |app| startup_check::connection::open(&home, app),
         &mut startup_check::screen::TerminalScreen,
     )
@@ -445,7 +445,7 @@ fn for_the_apps(
 /// The end of a run with no terminal that no tray icon took: a dialog.
 fn show_end(home: &std::path::Path, end: &End) {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    tray::tell(home, &end.text, &end.details);
+    tray::tell(home, &end.text);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = (home, end);
 }

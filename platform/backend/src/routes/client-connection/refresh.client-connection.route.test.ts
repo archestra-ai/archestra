@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { CONNECTION_SETUP_REVISION } from "@archestra/shared/connect";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import { userHasPermission } from "@/auth";
@@ -16,7 +17,7 @@ import {
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
 import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
-import { mintRevokeToken, sha256Hex } from "@/services/connect-tickets";
+import { mintRevokeToken } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
@@ -75,7 +76,7 @@ describe("POST /api/client-connections/refresh", () => {
       format: 1,
       clientId: "claude-code",
       setupId: setup.id,
-      revision: 1,
+      revision: CONNECTION_SETUP_REVISION["claude-code"],
       steps: [{ id: "note", type: "note", level: "ok", text: "Connected." }],
     });
     expect(plan.baseUrl).toMatch(/^http:\/\/localhost(:80)?$/);

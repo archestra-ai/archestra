@@ -321,9 +321,9 @@ describe("GET /api/dreamer/proposals", () => {
     });
   });
 
-  test("a shared proposal names everyone its entries come from, through its lessons and their insights", async () => {
+  test("a shared proposal names everyone and every repo its entries come from, through its lessons and their insights", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
-    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    await ctx.send(ctx.bob, [{ sessionId: "s2", repo: "website" }]);
     const runId = await ctx.makeRun();
     const bobsInsight = await ctx.makeInsight({
       runId,
@@ -346,10 +346,13 @@ describe("GET /api/dreamer/proposals", () => {
 
     const response = await get(ctx.carol, `/api/dreamer/proposals/${team}`);
     expect(response.statusCode, response.body).toBe(200);
-    expect(response.json().people).toEqual([
-      { userId: ctx.alice.id, name: "Alice" },
-      { userId: ctx.bob.id, name: "Bob" },
-    ]);
+    expect(response.json()).toMatchObject({
+      people: [
+        { userId: ctx.alice.id, name: "Alice" },
+        { userId: ctx.bob.id, name: "Bob" },
+      ],
+      repos: ["archestra", "website"],
+    });
   });
 
   test("runId lists the proposals of that run", async () => {
@@ -373,5 +376,57 @@ describe("GET /api/dreamer/proposals", () => {
     expect(
       ids(await get(ctx.alice, `/api/dreamer/proposals?runId=${later}`)),
     ).toEqual([laterProposal]);
+  });
+
+  test("a person's filter keeps the proposals that come from them alone", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    const alices = await ctx.recordId(ctx.alice, "s1");
+    const bobs = await ctx.recordId(ctx.bob, "s2");
+    const runId = await ctx.makeRun();
+    const alone = await ctx.makeProposal({
+      runId,
+      scope: "personal",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId,
+          scope: "personal",
+          insightIds: [
+            await ctx.makeInsight({
+              runId,
+              entries: [{ recordId: alices, entryId: "t0" }],
+            }),
+          ],
+        }),
+      ],
+    });
+    // Alice's case is the lesson's own; Bob's comes through its insight.
+    const together = await ctx.makeProposal({
+      runId,
+      scope: "team",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId,
+          scope: "team",
+          insightIds: [
+            await ctx.makeInsight({
+              runId,
+              entries: [{ recordId: bobs, entryId: "t0" }],
+            }),
+          ],
+          entries: [{ recordId: alices, entryId: "p0" }],
+        }),
+      ],
+    });
+
+    expect(
+      ids(await get(ctx.alice, "/api/dreamer/proposals?owner=mine")),
+    ).toEqual([alone]);
+    expect(
+      ids(await get(ctx.alice, `/api/dreamer/proposals?owner=${ctx.alice.id}`)),
+    ).toEqual([alone]);
+    expect(
+      ids(await get(ctx.alice, "/api/dreamer/proposals?owner=shared")),
+    ).toEqual([together]);
   });
 });

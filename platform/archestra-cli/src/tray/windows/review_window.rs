@@ -86,9 +86,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{
-    DETAILS_ID, DIALOG, DIALOG_EX_STYLE, DIALOG_STYLE, DialogState, FIELD_ID, FIRST_BUTTON,
-    NOTE_ID, SS_NOPREFIX, apply_look, class_icons, dialog_procedure, font_at, measure,
-    measure_with, rich_text, set_window_icons, text_width, theme, window_dpi, work_area_at_pointer,
+    DIALOG, DIALOG_EX_STYLE, DIALOG_STYLE, DialogState, FIELD_ID, FIRST_BUTTON, NOTE_ID,
+    SS_NOPREFIX, apply_look, class_icons, dialog_procedure, font_at, measure, measure_with,
+    rich_text, set_window_icons, text_width, theme, window_dpi, work_area_at_pointer,
 };
 use crate::bridge::win32::wide;
 use crate::sessions::{LIMITS, Look as PreviewLook, Preview, Progress, Review, SearchResult};
@@ -131,10 +131,9 @@ const PREVIEW_DELAY_MS: u32 = 150;
 const PROGRESS_RANGE: isize = 1000;
 /// It can be larger, not smaller than its texts need.
 const STYLE: u32 = DIALOG_STYLE | WS_THICKFRAME | WS_MAXIMIZEBOX;
-/// The ids of the controls. The search field and the box of the lines of
-/// the upload have the ids of the dialogs' field and details, so that the
-/// look draws them as it draws those. The buttons have the ids from
-/// `FIRST_BUTTON` up, as a dialog's do.
+/// The ids of the controls. The search field has the id of the dialogs'
+/// field, so that the look draws it as it draws that one. The buttons have
+/// the ids from `FIRST_BUTTON` up, as a dialog's do.
 const HEADING_ID: usize = 31;
 const TEXT_ID: usize = 32;
 const PROJECTS_ID: usize = 33;
@@ -151,7 +150,6 @@ const FULL_VIEW_ID: usize = 45;
 /// Add to Claude Code, at the right of the heading.
 const AGENT_ID: usize = 46;
 const SEARCH_ID: usize = FIELD_ID;
-const LOG_ID: usize = DETAILS_ID;
 /// The name of the preview is in the second colour, as the note of a
 /// dialog is.
 const PREVIEW_LABEL_ID: usize = NOTE_ID;
@@ -218,8 +216,6 @@ struct State {
     preview_dpi: u32,
     progress: Box<dyn Fn() -> Option<Progress> + Send>,
     upload: Arc<Mutex<UploadShared>>,
-    /// The lines of the upload that the window shows.
-    shown_lines: usize,
     /// The window opened on an upload that ran: it has no wizard.
     attached: bool,
     /// The grip between the list and the preview, where the layout placed
@@ -349,7 +345,6 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
             preview_dpi: 0,
             progress: window_of.progress,
             upload,
-            shown_lines: 0,
             attached,
             grip: None,
             preview_height: 0,
@@ -390,13 +385,6 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     // SAFETY: a bar of ours.
     unsafe { SendMessageW(progress, PBM_SETRANGE32, 0, PROGRESS_RANGE) };
     child(window, "STATIC", "", SS_NOPREFIX, STATUS_ID);
-    child(
-        window,
-        "EDIT",
-        "",
-        (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
-        LOG_ID,
-    );
     // What the selected session holds, with the words of the search marked:
     // RichEdit has colours; a plain field is the fallback.
     let preview_class = if rich_text::load() {
@@ -459,7 +447,7 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
     show_step(window);
 
     if attached {
-        // The lines of the upload so far, and its bar from now on.
+        // The bar of the upload from now on.
         upload_changed(window);
         // SAFETY: a window of ours.
         unsafe { SetTimer(window, PROGRESS_TIMER, PROGRESS_POLL_MS, None) };
@@ -778,7 +766,7 @@ fn style_controls(window: HWND) {
         Some((
             colours.content.colour,
             colours.text,
-            colours.details.colour,
+            colours.panel.colour,
             colours.accent,
             state.look?.is_dark(),
         ))
@@ -937,7 +925,6 @@ fn show_step(window: HWND) {
     set_shown(window, TOTALS_ID, choosing);
     set_shown(window, PROGRESS_ID, !choosing);
     set_shown(window, STATUS_ID, !choosing);
-    set_shown(window, LOG_ID, view.log);
     for (index, label) in view.buttons.iter().enumerate() {
         set_shown(window, FIRST_BUTTON + index, label.is_some());
     }
@@ -1101,7 +1088,6 @@ fn lay_out(window: HWND) {
     place(PROJECTS_ID, list, font);
     place(SESSIONS_ID, list, font);
     place(SETUP_ID, list, font);
-    place(LOG_ID, layout.list, font);
     if let Some(split) = &split {
         let full = text_width(&wide(FULL_VIEW), font) + 2 * scaled(12, dpi);
         let full = full.max(scaled(80, dpi));
@@ -1705,10 +1691,10 @@ fn show_preview(window: HWND, parts: &[(String, PreviewLook)]) {
     });
     let colours = DIALOG.with_borrow(|state| {
         let colours = state.colours.as_ref()?;
-        // The panel of the details, as the log of the upload has it.
+        // The read-only panel of the review window.
         Some(rich_text::Colours {
-            background: colours.details.colour,
-            text: colours.details_text,
+            background: colours.panel.colour,
+            text: colours.panel_text,
             secondary: colours.secondary,
         })
     });
@@ -1896,31 +1882,15 @@ fn cancel(window: HWND) {
     }
 }
 
-/// The upload printed lines, or ended: the box of its lines and its status
-/// follow.
+/// The upload went on, or ended: its bar and its status follow.
 fn upload_changed(window: HWND) {
-    let Some((lines, ended)) = WIZARD.with_borrow_mut(|state| {
-        let state = state.as_mut()?;
+    let Some(ended) = WIZARD.with_borrow(|state| {
+        let state = state.as_ref()?;
         let upload = state.upload.lock().unwrap_or_else(PoisonError::into_inner);
-        let changed = upload.lines.len() != state.shown_lines;
-        let lines = changed.then(|| upload.lines.join("\r\n"));
-        let ended = upload.end.as_ref().map(|end| !end.failed);
-        drop(upload);
-        if changed {
-            state.shown_lines = state
-                .upload
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .lines
-                .len();
-        }
-        Some((lines, ended))
+        Some(upload.end.as_ref().map(|end| !end.failed))
     }) else {
         return;
     };
-    if let Some(lines) = lines {
-        set_text(window, LOG_ID, &lines);
-    }
     if let Some(done) = ended {
         // SAFETY: a timer of this window, or none.
         unsafe { KillTimer(window, PROGRESS_TIMER) };

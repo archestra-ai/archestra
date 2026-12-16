@@ -28,6 +28,7 @@ import type {
   SetupScriptSkillsSection,
 } from "../types";
 import type { ConnectPlanInput } from "./index";
+import { pluginStepId, skillsPart } from "./startup-descriptor";
 
 /**
  * Claude Code's plan for `archestra connect`: the same setup today's script
@@ -532,7 +533,7 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
     const ref = `${pluginName}@${marketplace}`;
     steps.push(
       install({
-        id: pluginStepId(pluginName, used),
+        id: pluginStepId({ appId: "claude-code", pluginName, used }),
         part: "plugins",
         ref,
         warn: `Could not install plugin — run 'claude plugin install ${ref}'.`,
@@ -540,23 +541,4 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
     );
   }
   return steps;
-}
-
-/** A marketplace with only plugins belongs to the plugins part. */
-function skillsPart(skills: SetupScriptSkillsSection): "skills" | "plugins" {
-  return describeMarketplaceContents(skills).hasSkills ? "skills" : "plugins";
-}
-
-/** `claude-code.plugin.<slug>`, unique in the plan and valid as a step id. */
-function pluginStepId(pluginName: string, used: Set<string>): string {
-  const slug =
-    pluginName
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, "-")
-      .replace(/^[^a-z0-9]+/, "")
-      .slice(0, 96) || "plugin";
-  let id = `claude-code.plugin.${slug}`;
-  for (let n = 2; used.has(id); n++) id = `claude-code.plugin.${slug}-${n}`;
-  used.add(id);
-  return id;
 }

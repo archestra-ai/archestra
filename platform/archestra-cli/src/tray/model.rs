@@ -58,9 +58,6 @@ pub struct State {
     pub busy: bool,
     /// The tray icon starts at login.
     pub at_login: bool,
-    /// The current deployment keeps the setup of a client that is
-    /// disconnected, and connects it again with no approval.
-    pub keeps_setups: bool,
     /// This desktop has the window of the upload of the Claude Code
     /// sessions: the menu has the line that opens it.
     pub upload: bool,
@@ -164,12 +161,23 @@ pub struct AppLine {
     /// The setup of an app that is connected, as `connect::status` says it.
     /// `None`: none, or its receipt cannot be read.
     pub setup: Option<Setup>,
-    /// The last run of the app failed: "Reconnect all" offers to set it up
-    /// again.
-    pub failed_run: bool,
     /// The steps of the run of the app that is in work, as its status has
     /// them: the app's menu lists them while the run goes on. Empty: no run.
     pub run: Vec<Step>,
+    /// A run turns one part of the app's setup on or off. The app keeps its
+    /// status and its other parts meanwhile.
+    pub part_run: Option<PartRun>,
+}
+
+/// A run that turns one part of an app's setup on or off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartRun {
+    /// The name of the part (`tools`, `proxy`, …).
+    pub part: &'static str,
+    /// `true`: the run turns the part on; `false`: off.
+    pub on: bool,
+    /// The person cancelled the run, and it takes back what it did.
+    pub cancelling: bool,
 }
 
 /// A step of a run in work or of a setup, in the words of its status.
@@ -214,7 +222,8 @@ pub struct Setup {
     pub steps: Vec<Step>,
     /// The sign-in to the MCP gateway is not done.
     pub sign_in_needed: bool,
-    /// A step needs the person, or failed: "Reconnect all" repairs it.
+    /// A step needs the person, or failed: the note under it says what to
+    /// do.
     pub needs_person: bool,
 }
 
@@ -324,21 +333,17 @@ pub enum Action {
     /// "Connect all": every client on this computer that the current
     /// deployment offers and that is not connected.
     ConnectAll,
-    /// "Reconnect" of the connected deployment: every client that is
-    /// connected gets its setup anew, and every client that the
-    /// deployment remembers is connected again.
-    ReconnectAll,
-    /// "Add from profile…" of the hosts window: the dialog that opens the
+    /// "Add from profile" of the hosts window: the dialog that opens the
     /// profile of a deployment, which the Connect page downloads.
     AddContext,
-    /// "Manage hosts…": the window that adds, renames and removes the
+    /// "Manage hosts": the window that adds, renames and removes the
     /// hosts.
     ManageHosts,
     /// The window that asks for the new name of the context.
     RenameContext {
         name: String,
     },
-    /// Removes the context from this computer, after a yes.
+    /// Removes the context from this computer, with no question.
     RemoveContext {
         name: String,
     },
@@ -407,12 +412,14 @@ pub enum Entry {
     /// A part of an app's setup that a click turns on or off: its sign
     /// before its label, and a check mark while it is on. `None`: the check
     /// mark only says the state, and a click does nothing (the MCP gateway
-    /// once the app is signed in).
+    /// once the app is signed in). Not `enabled`: a run works on the app,
+    /// and the line waits, greyed, until it ends.
     Switch {
         label: String,
         sign: Sign,
         on: bool,
         action: Option<Action>,
+        enabled: bool,
     },
     /// A step that a click does: its sign before its label, and no check
     /// mark. The sign-in to the MCP gateway while it is needed.
@@ -558,9 +565,9 @@ pub fn menu(state: &State) -> Vec<Entry> {
     // One line for the update: the update that the check of every minute
     // found, else the check that the person asks for.
     if state.updating {
-        entries.push(Entry::Note("Updating…".to_owned()));
+        entries.push(Entry::Note("Updating".to_owned()));
     } else if state.checking {
-        entries.push(Entry::Note("Checking for updates…".to_owned()));
+        entries.push(Entry::Note("Checking for updates".to_owned()));
     } else if let Some(version) = &state.update {
         entries.push(item(
             update_label(version.as_deref()),
@@ -658,7 +665,7 @@ pub fn overview(state: &State) -> Overview {
     };
     let (sign, words) = match health(state) {
         Health::Connected => (Sign::On, "Connected"),
-        Health::Connecting => (Sign::Working, "Connecting…"),
+        Health::Connecting => (Sign::Working, "Connecting"),
         Health::NotConnected => (Sign::Off, "Disconnected"),
         Health::Failed => (Sign::Failed, "Can't reach"),
     };
@@ -714,7 +721,7 @@ fn bridge_line(bridge: &Bridge, current: &ContextLine) -> Line {
     let sign = bridge_sign(bridge, current);
     let words = match bridge {
         Bridge::NotLinked => BRIDGE_NOT_SET_UP.to_owned(),
-        Bridge::Busy => "Working…".to_owned(),
+        Bridge::Busy => "Working".to_owned(),
         _ if !current.connected => BRIDGE_WAITS.to_owned(),
         Bridge::Stopped => "Stopped".to_owned(),
         Bridge::Running { servers } => running_line(servers.as_deref()),
@@ -769,7 +776,7 @@ fn connection(state: &State) -> String {
         (Some(current), _) if !current.connected => {
             format!("Disconnected from {}", current.shown())
         }
-        (Some(current), Reach::Unknown) => format!("Connecting to {}…", current.shown()),
+        (Some(current), Reach::Unknown) => format!("Connecting to {}", current.shown()),
         (Some(current), Reach::Reachable) => format!("Connected to {}", current.shown()),
         (Some(current), Reach::Unreachable) => format!("Can't reach {}", current.shown()),
     }
@@ -794,7 +801,7 @@ fn not_set_up(state: &State) -> Vec<Entry> {
 }
 
 /// The line that opens the window of the hosts.
-pub const MANAGE_HOSTS: &str = "Manage hosts…";
+pub const MANAGE_HOSTS: &str = "Manage hosts";
 
 /// The line of a host. A click connects the host, or disconnects the
 /// connected one; both ask first. Its sign says its state: the connected
@@ -834,7 +841,7 @@ pub fn host_state(context: &ContextLine, state: &State) -> (Sign, &'static str) 
         (true, false) => (Sign::On, "Connected"),
         (true, true) => match health(state) {
             Health::Connected => (Sign::On, "Connected"),
-            Health::Connecting => (Sign::Working, "Connecting…"),
+            Health::Connecting => (Sign::Working, "Connecting"),
             Health::Failed => (Sign::Failed, "Can't reach"),
             Health::NotConnected => (Sign::Off, "Disconnected"),
         },
@@ -864,7 +871,7 @@ fn clients_state(apps: &[AppLine]) -> (Sign, String) {
         _ => Sign::On,
     };
     let words = match connected.len() {
-        _ if busy => "Working…".to_owned(),
+        _ if busy => "Working".to_owned(),
         _ if sign_in_needed => "Sign-in needed".to_owned(),
         0 => "None connected".to_owned(),
         count => format!("{count} connected"),
@@ -966,13 +973,14 @@ fn in_work(state: &State) -> bool {
 /// A run works on one of the clients.
 fn any_in_work(apps: &[AppLine]) -> bool {
     apps.iter().any(|app| {
-        matches!(
-            app.status,
-            AppStatus::Connecting
-                | AppStatus::Cancelling
-                | AppStatus::SigningIn
-                | AppStatus::Disconnecting
-        )
+        app.part_run.is_some()
+            || matches!(
+                app.status,
+                AppStatus::Connecting
+                    | AppStatus::Cancelling
+                    | AppStatus::SigningIn
+                    | AppStatus::Disconnecting
+            )
     })
 }
 
@@ -1066,10 +1074,10 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
             (connected_sign(app), words)
         }
         AppStatus::EarlierVersion => (Sign::Off, EARLIER_VERSION),
-        AppStatus::Connecting => (Sign::Working, "Connecting…"),
-        AppStatus::SigningIn => (Sign::Working, "Signing in…"),
-        AppStatus::Disconnecting => (Sign::Working, "Disconnecting…"),
-        AppStatus::Cancelling => (Sign::Working, "Cancelling…"),
+        AppStatus::Connecting => (Sign::Working, "Connecting"),
+        AppStatus::SigningIn => (Sign::Working, "Signing in"),
+        AppStatus::Disconnecting => (Sign::Working, "Disconnecting"),
+        AppStatus::Cancelling => (Sign::Working, "Cancelling"),
     })
 }
 
@@ -1077,20 +1085,20 @@ const EARLIER_VERSION: &str = "Set up by an earlier version";
 
 /// The button of the hosts window that adds a host, from the profile that
 /// its Connect page downloads.
-pub const ADD_FROM_PROFILE: &str = "Add from profile…";
+pub const ADD_FROM_PROFILE: &str = "Add from profile";
 
 /// The title of the hosts window.
 pub const HOSTS_TITLE: &str = "Hosts";
 
 /// The hosts window, ready to draw: one row for each host, then "Add from
-/// profile…" and "Close". Every desktop draws it from this.
+/// profile" and "Close". Every desktop draws it from this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostsView {
     pub hosts: Vec<HostRow>,
     /// A text over the rows: why there are none, or why the hosts cannot
     /// be read.
     pub note: Option<String>,
-    /// A run is in work: the buttons of the rows and "Add from profile…"
+    /// A run is in work: the buttons of the rows and "Add from profile"
     /// do nothing until it ends.
     pub busy: bool,
 }
@@ -1181,7 +1189,7 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
         return vec![Entry::Note(
             match bridge {
                 Bridge::NotLinked => BRIDGE_NOT_SET_UP,
-                Bridge::Busy => "Working…",
+                Bridge::Busy => "Working",
                 Bridge::Stopped | Bridge::Running { .. } => BRIDGE_WAITS,
             }
             .to_owned(),
@@ -1191,7 +1199,7 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
     match bridge {
         Bridge::NotLinked => vec![
             Entry::Note(BRIDGE_NOT_SET_UP.to_owned()),
-            item("Set up…".to_owned(), Action::StartBridge, Mark::None),
+            item("Set up".to_owned(), Action::StartBridge, Mark::None),
         ],
         // With pictures, the line of the MCP bridge has the sign of
         // "stopped" and "running": no line here says it again in words.
@@ -1219,7 +1227,7 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
             entries.push(item("Stop".to_owned(), Action::StopBridge, Mark::None));
             entries
         }
-        Bridge::Busy => vec![Entry::Note("Working…".to_owned())],
+        Bridge::Busy => vec![Entry::Note("Working".to_owned())],
     }
 }
 
@@ -1322,8 +1330,8 @@ mod tests {
             label,
             status,
             setup: None,
-            failed_run: false,
             run: Vec::new(),
+            part_run: None,
         }
     }
 
@@ -1347,7 +1355,6 @@ mod tests {
             switching: false,
             busy: false,
             at_login: true,
-            keeps_setups: true,
             upload: false,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
@@ -1431,12 +1438,14 @@ mod tests {
                     sign,
                     on,
                     action,
+                    enabled,
                 } => {
                     let mark = if *on { "[x] " } else { "[ ] " };
-                    let action = action
-                        .as_ref()
-                        .map(|action| format!(" -> {action:?}"))
-                        .unwrap_or_default();
+                    let action = match action {
+                        _ if !*enabled => " (waits)".to_owned(),
+                        Some(action) => format!(" -> {action:?}"),
+                        None => String::new(),
+                    };
                     lines.push(format!("{indent}{mark}[{sign:?}] {label}{action}"));
                 }
                 Entry::Act {
@@ -1581,7 +1590,7 @@ mod tests {
             drawn(&menu(&state())),
             [
                 "acme.example.com · Connected -> DisconnectContext { name: \"acme.example.com\" }",
-                "Manage hosts… -> ManageHosts",
+                "Manage hosts -> ManageHosts",
                 "---",
                 "Connect all -> ConnectAll",
                 "---",
@@ -1617,7 +1626,7 @@ mod tests {
         assert_eq!(
             drawn(&menu(&state)),
             [
-                "Manage hosts… -> ManageHosts",
+                "Manage hosts -> ManageHosts",
                 "---",
                 "Start at login [ ] -> AtLogin { on: true }",
                 "Quit -> Quit",
@@ -1646,7 +1655,7 @@ mod tests {
             [
                 "acme.example.com · Connected -> DisconnectContext { name: \"acme.example.com\" }",
                 "staging · Disconnected -> UseContext { name: \"staging\" }",
-                "Manage hosts… -> ManageHosts",
+                "Manage hosts -> ManageHosts",
                 "---",
             ]
         );
@@ -1678,7 +1687,7 @@ mod tests {
                 [
                     "acme.example.com · Connected",
                     "staging · Disconnected",
-                    "Manage hosts… -> ManageHosts",
+                    "Manage hosts -> ManageHosts",
                 ]
             );
             assert!(hosts_view(&waits).busy);
@@ -1700,7 +1709,7 @@ mod tests {
             drawn(&menu(&state)),
             [
                 "staging · Disconnected -> UseContext { name: \"staging\" }",
-                "Manage hosts… -> ManageHosts",
+                "Manage hosts -> ManageHosts",
                 "---",
                 "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
@@ -1847,7 +1856,7 @@ mod tests {
             [
                 "acme.example.com · Disconnected -> ConnectContext { name: \"acme.example.com\" }",
                 "staging · Disconnected -> UseContext { name: \"staging\" }",
-                "Manage hosts… -> ManageHosts",
+                "Manage hosts -> ManageHosts",
             ]
         );
         assert_eq!(health(&disconnected), Health::NotConnected);
@@ -1909,7 +1918,7 @@ mod tests {
                 Bridge::Running { servers: None },
                 "Stopped · starts when you connect",
             ),
-            (Bridge::Busy, "Working…"),
+            (Bridge::Busy, "Working"),
         ] {
             let state = State {
                 bridge,
@@ -1921,10 +1930,9 @@ mod tests {
 
     /// "Connect all" stands at the top of the menu, over the line of the
     /// clients, always: with nothing to do it is a line that only says
-    /// something, and so it is while a run is in work. "Reconnect all" is
-    /// the first line of the clients only while a client has a reason to
-    /// connect again: nobody reconnects what is connected and whole. No
-    /// line disconnects them all: the click on the host does.
+    /// something, and so it is while a run is in work. No line connects
+    /// them again, and no line disconnects them all: the click on the host
+    /// does.
     #[test]
     fn a_host_that_signs_in_has_no_connect_all_and_a_choice_of_parts() {
         let connected = || app("claude-code", "Claude Code", AppStatus::Connected);
@@ -2032,7 +2040,7 @@ mod tests {
         assert_eq!(clients(&none).1, [NO_CLIENTS]);
     }
 
-    /// "Add from profile…" says where a profile comes from, for a desktop
+    /// "Add from profile" says where a profile comes from, for a desktop
     /// that shows a help text; no line of the menu has one. The menu opens
     /// the hosts window, with no context too: that window adds them.
     #[test]
@@ -2164,13 +2172,13 @@ mod tests {
             ..state()
         };
         let (detail, lines) = clients(&state);
-        assert_eq!(detail, "Working…");
+        assert_eq!(detail, "Working");
         assert_eq!(
             lines,
             [
                 "[claude-code] Claude Code · Not connected",
-                "[codex] Codex · Connecting…",
-                "[cursor] Cursor · Disconnecting…",
+                "[codex] Codex · Connecting",
+                "[cursor] Cursor · Disconnecting",
                 "[pi] Pi · Set up by an earlier version",
             ]
         );
@@ -2254,7 +2262,7 @@ mod tests {
             drawn(&menu(&signed(state()))),
             [
                 "[On] acme.example.com -> DisconnectContext { name: \"acme.example.com\" }",
-                "Manage hosts… -> ManageHosts",
+                "Manage hosts -> ManageHosts",
                 "---",
                 "Connect all -> ConnectAll",
                 "---",
@@ -2321,8 +2329,7 @@ mod tests {
                 }],
                 ..state()
             });
-            // The line of the client, after "Reconnect all" when there is
-            // one.
+            // The line of the client.
             let lines = clients(&state).1;
             let line = top(&state)
                 .iter()
@@ -2535,9 +2542,9 @@ mod tests {
         // Not linked: the set-up links it.
         assert_eq!(
             bridge_lines(Bridge::NotLinked),
-            ["Not set up on this computer", "Set up… -> StartBridge"]
+            ["Not set up on this computer", "Set up -> StartBridge"]
         );
-        assert_eq!(bridge_lines(Bridge::Busy), ["Working…"]);
+        assert_eq!(bridge_lines(Bridge::Busy), ["Working"]);
     }
 
     #[test]
@@ -2572,11 +2579,11 @@ mod tests {
         };
         assert_eq!(
             drawn(&menu(&asking))[0],
-            "acme.example.com · Connecting… -> DisconnectContext { name: \"acme.example.com\" }"
+            "acme.example.com · Connecting -> DisconnectContext { name: \"acme.example.com\" }"
         );
         assert_eq!(
             tooltip(&asking),
-            "Archestra\nConnecting to acme.example.com…"
+            "Archestra\nConnecting to acme.example.com"
         );
         assert_eq!(health(&asking), Health::Connecting);
 
@@ -2591,7 +2598,7 @@ mod tests {
             ..state
         };
         let lines = drawn(&menu(&updating));
-        assert!(lines.contains(&"Updating…".to_owned()));
+        assert!(lines.contains(&"Updating".to_owned()));
         assert!(!lines.iter().any(|line| line.ends_with("-> Update")));
     }
 
@@ -2620,12 +2627,12 @@ mod tests {
             checking: true,
             ..state()
         };
-        assert_eq!(update_lines(&checking), ["Checking for updates…"]);
+        assert_eq!(update_lines(&checking), ["Checking for updates"]);
         let updating = State {
             updating: true,
             ..found
         };
-        assert_eq!(update_lines(&updating), ["Updating…"]);
+        assert_eq!(update_lines(&updating), ["Updating"]);
         // With no current deployment there is no Archestra to ask.
         let none = State {
             contexts: Contexts::Ready(vec![context("staging", false)]),

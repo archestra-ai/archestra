@@ -128910,7 +128910,8 @@
                                             "home",
                                             "archestraDir",
                                             "claudeConfigDir",
-                                            "claudeConfigHome"
+                                            "claudeConfigHome",
+                                            "codexHome"
                                           ]
                                         },
                                         "rel": {
@@ -128959,7 +128960,8 @@
                                         "home",
                                         "archestraDir",
                                         "claudeConfigDir",
-                                        "claudeConfigHome"
+                                        "claudeConfigHome",
+                                        "codexHome"
                                       ]
                                     },
                                     "rel": {
@@ -212780,7 +212782,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212849,7 +212852,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213013,7 +213017,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213114,7 +213119,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213187,7 +213193,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213316,7 +213323,8 @@
                                                     "home",
                                                     "archestraDir",
                                                     "claudeConfigDir",
-                                                    "claudeConfigHome"
+                                                    "claudeConfigHome",
+                                                    "codexHome"
                                                   ]
                                                 },
                                                 "rel": {
@@ -213394,7 +213402,8 @@
                                               "home",
                                               "archestraDir",
                                               "claudeConfigDir",
-                                              "claudeConfigHome"
+                                              "claudeConfigHome",
+                                              "codexHome"
                                             ]
                                           },
                                           "rel": {
@@ -213530,6 +213539,235 @@
                                   "name",
                                   "cloneUrl",
                                   "autoUpdate"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlSet"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "value": {},
+                                  "ifAbsent": {
+                                    "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlRemove"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "anyKey": {
+                                              "type": "boolean",
+                                              "enum": [
+                                                true
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "anyKey"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "when": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stringStartsWith": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "owned": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "codexMarketplace"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "name",
+                                  "cloneUrl"
                                 ],
                                 "additionalProperties": false
                               },
@@ -214104,7 +214342,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214173,7 +214412,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214337,7 +214577,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214438,7 +214679,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214511,7 +214753,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214640,7 +214883,8 @@
                                                     "home",
                                                     "archestraDir",
                                                     "claudeConfigDir",
-                                                    "claudeConfigHome"
+                                                    "claudeConfigHome",
+                                                    "codexHome"
                                                   ]
                                                 },
                                                 "rel": {
@@ -214718,7 +214962,8 @@
                                               "home",
                                               "archestraDir",
                                               "claudeConfigDir",
-                                              "claudeConfigHome"
+                                              "claudeConfigHome",
+                                              "codexHome"
                                             ]
                                           },
                                           "rel": {
@@ -214854,6 +215099,235 @@
                                   "name",
                                   "cloneUrl",
                                   "autoUpdate"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlSet"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "value": {},
+                                  "ifAbsent": {
+                                    "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlRemove"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "anyKey": {
+                                              "type": "boolean",
+                                              "enum": [
+                                                true
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "anyKey"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "when": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stringStartsWith": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "owned": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "codexMarketplace"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "name",
+                                  "cloneUrl"
                                 ],
                                 "additionalProperties": false
                               },

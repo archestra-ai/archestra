@@ -30,6 +30,7 @@ use super::files::{self, LinkError, Snapshot};
 use super::json_text::{Document, JsonError};
 use super::lock::{DirLock, LockError, LockStats};
 use super::progress::{Line, Progress};
+use super::toml_text::{TomlDoc, TomlError};
 use super::{Hooks, Timings};
 
 /// How many times an edit runs before it fails.
@@ -40,6 +41,8 @@ const MAX_RUNS: usize = 5;
 pub enum StepError {
     #[error("{} could not be changed: {source}", file.display())]
     Json { file: PathBuf, source: JsonError },
+    #[error("{} could not be changed: {source}", file.display())]
+    Toml { file: PathBuf, source: TomlError },
     #[error("{} could not be changed: {source}", file.display())]
     Io { file: PathBuf, source: io::Error },
     #[error("{} is in use by another program: its lock stayed taken", file.display())]
@@ -70,6 +73,13 @@ pub enum StepError {
 impl StepError {
     pub(crate) fn io(file: &Path) -> impl Fn(io::Error) -> Self + '_ {
         move |source| Self::Io {
+            file: file.to_path_buf(),
+            source,
+        }
+    }
+
+    pub(crate) fn toml(file: &Path) -> impl Fn(TomlError) -> Self + '_ {
+        move |source| Self::Toml {
             file: file.to_path_buf(),
             source,
         }
@@ -323,4 +333,55 @@ pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(suffix);
     path.with_file_name(name)
+}
+
+/// What a TOML edit does with the document it read.
+pub(crate) enum TomlChange {
+    Keep,
+    Write(Box<TomlDoc>),
+    Delete,
+}
+
+impl TomlChange {
+    pub(crate) fn write(document: TomlDoc) -> Self {
+        Self::Write(Box::new(document))
+    }
+}
+
+/// [`edit`] for a TOML file (Codex's `config.toml`): `compute` gets the
+/// parsed document (a missing file is empty). A file that is not TOML
+/// fails the edit and changes nothing.
+pub(crate) fn toml_edit<T>(
+    cx: &EditCx<'_>,
+    file: &Path,
+    lock: LockKind,
+    mut compute: impl FnMut(&TomlDoc, &Snapshot, &[PathBuf]) -> Result<(TomlChange, T), StepError>,
+    journal: impl FnMut(&T) -> Result<(), StepError>,
+    holds: impl Fn(&TomlDoc, &T) -> bool,
+) -> Result<T, StepError> {
+    let toml_error = StepError::toml(file);
+    edit(
+        cx,
+        file,
+        lock,
+        |snapshot, created| {
+            let document =
+                TomlDoc::parse(snapshot.bytes().unwrap_or_default()).map_err(&toml_error)?;
+            let (change, result) = compute(&document, snapshot, created)?;
+            let content = match change {
+                TomlChange::Keep => Content::Keep,
+                TomlChange::Write(new) if new.text() == document.text() => Content::Keep,
+                TomlChange::Write(new) => Content::Write {
+                    bytes: new.into_bytes(),
+                    mode: None,
+                },
+                TomlChange::Delete => Content::Delete,
+            };
+            Ok(Planned { content, result })
+        },
+        journal,
+        |bytes, result| {
+            TomlDoc::parse(bytes.unwrap_or_default()).is_ok_and(|document| holds(&document, result))
+        },
+    )
 }

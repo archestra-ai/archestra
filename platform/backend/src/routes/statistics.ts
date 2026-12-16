@@ -52,6 +52,7 @@ import {
   LLM_USAGE_DIMENSIONS,
   LlmUsageResponseSchema,
   MCP_TOOL_CALL_USAGE_DIMENSIONS,
+  MCP_TOOL_CALL_USAGE_MAX_LIMIT,
   McpToolCallUsageResponseSchema,
   ModelStatisticsSchema,
   ModelUsageRowSchema,
@@ -345,6 +346,12 @@ const statisticsRoutes: FastifyPluginAsyncZod = async (fastify) => {
           "Get MCP tool-call counts grouped by any combination of `day`, `mcpServerName`, `toolName`, `userId`, `agentId` and `appId` — one row per group, with its call and error counts. Group by `day` (UTC calendar days) for a daily series, e.g. `groupBy=day,toolName`. Counts `tools/call` requests made by agents, gateways and apps. Callers without `member:read` see only their own calls.",
         tags: ["Statistics"],
         querystring: UsageQuerySchema.extend({
+          limit: z.coerce
+            .number()
+            .int()
+            .min(1)
+            .max(MCP_TOOL_CALL_USAGE_MAX_LIMIT)
+            .default(20),
           groupBy: groupByQuerySchema(MCP_TOOL_CALL_USAGE_DIMENSIONS, [
             "mcpServerName",
             "toolName",

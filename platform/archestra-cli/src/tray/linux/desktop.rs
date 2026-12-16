@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use zbus::{Connection, OwnedVariant, Structure};
 
-use super::super::actions::sessions::{Confirmed, ReviewWindow};
+use super::super::actions::sessions::{Confirmed, UploadDialog};
 use super::super::actions::{
     self, AtLogin, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
 };
@@ -29,7 +29,7 @@ use super::super::child::ChildProgram;
 use super::super::freedesktop::{self, Helper, Pixmap};
 use super::super::product;
 use super::super::status::Tracked;
-use super::{PIXMAPS, in_a_desktop, review_dialogs};
+use super::{PIXMAPS, in_a_desktop, upload_dialogs};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 
@@ -301,8 +301,7 @@ impl Screen {
         notifier.clone()
     }
 
-    /// The desktop has a helper for dialogs: the review of the sessions
-    /// needs it.
+    /// The desktop has a helper for dialogs: "Upload sessions" needs it.
     pub(super) fn has_helper(&self) -> bool {
         self.helper.is_some()
     }
@@ -461,11 +460,11 @@ impl Desktop for Screen {
         self.status_changed(tracked);
     }
 
-    /// The review of the sessions in the dialogs of the helper; this worker
-    /// waits for the person to confirm it. With no helper there is none:
-    /// the menu has no "Dreamer upload" then.
-    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
-        review_dialogs::open(self.helper?, &self.home, window)
+    /// "Upload sessions" in the dialogs of the helper; this worker waits
+    /// until the person presses Upload or closes them. With no helper there
+    /// are none: the menu has no "Upload sessions" then.
+    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
+        upload_dialogs::open(self.helper?, dialog)
     }
 }
 

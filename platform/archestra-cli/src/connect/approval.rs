@@ -221,8 +221,9 @@ pub async fn plan(remote: &Remote, ticket: &str) -> Result<Plan, PlanFetchError>
 pub enum Fresh {
     /// The plan of the same setup, with what the deployment offers today.
     /// Its `revoke_token` is the setup's token from now on: the one that
-    /// was sent no longer works.
-    Plan(Box<Plan>),
+    /// was sent no longer works. `from_page`: the plan follows a Connect
+    /// page run that chose its parts, so it is applied whole.
+    Plan { plan: Box<Plan>, from_page: bool },
     /// The deployment no longer gives this setup (revoked, not known, or
     /// not for this person any more): the client is first time, and needs
     /// the approval.
@@ -249,12 +250,17 @@ pub async fn refresh(
         Err(error) => return Err(error.into()),
     };
     let plan = answer.get("plan").cloned().unwrap_or(Value::Null);
+    // A deployment from before the field never follows a page's choices.
+    let from_page = answer.get("fromPage").and_then(Value::as_bool) == Some(true);
     let revoke_token = plan
         .get("revokeToken")
         .and_then(Value::as_str)
         .map(str::to_owned);
     Plan::from_value(plan)
-        .map(|plan| Fresh::Plan(Box::new(plan)))
+        .map(|plan| Fresh::Plan {
+            plan: Box::new(plan),
+            from_page,
+        })
         .map_err(|source| PlanFetchError::Refused {
             source,
             revoke_token,

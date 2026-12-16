@@ -56730,6 +56730,7 @@ export type RefreshClientConnectionPlanResponses = {
             };
             revokeToken: string;
         };
+        fromPage: boolean;
     };
 };
 

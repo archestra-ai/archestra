@@ -165,8 +165,8 @@ pub(super) fn reconnect(
             tracing::warn!(%error, "the disconnect could not be reported");
         }
     };
-    let plan = match runtime.block_on(approval::refresh(remote, &token, page_run)) {
-        Ok(Fresh::Plan(plan)) => *plan,
+    let (plan, from_page) = match runtime.block_on(approval::refresh(remote, &token, page_run)) {
+        Ok(Fresh::Plan { plan, from_page }) => (*plan, from_page),
         Ok(Fresh::FirstTime) => return Reconnected::FirstTime(Some(setup_id)),
         Err(PlanFetchError::Remote(error)) => return Reconnected::Failed(error.to_string()),
         Err(PlanFetchError::Refused {
@@ -182,8 +182,10 @@ pub(super) fn reconnect(
     };
     keep_token(&plan.revoke_token);
     // The parts the person keeps off on this computer stay off, unless this
-    // run turns them on again.
+    // run turns them on again. A Connect page click chose the parts: the
+    // plan gives what it asked for, the parts turned off here included.
     let kept_off: Vec<Part> = match (&kept, &record) {
+        _ if from_page => Vec::new(),
         (Kept::Receipt(receipt), _) => receipt.off.clone(),
         (Kept::Record, Some(record)) => record.off.clone(),
         (Kept::Record, None) => Vec::new(),
@@ -291,6 +293,27 @@ enum Kept {
 
 /// The receipt is of the deployment at `remote`, whose context is
 /// `context`.
+/// The parts the person turned off on this computer for the app `id` of
+/// this deployment: in its receipt, or in what the deployment remembers.
+pub(super) fn kept_off(
+    home: &std::path::Path,
+    remote: &Remote,
+    context: Option<&Context>,
+    id: &str,
+) -> Vec<Part> {
+    if let Some(receipt) = receipt::load(home, id)
+        .ok()
+        .flatten()
+        .filter(|receipt| is_of(receipt, remote, context))
+    {
+        return receipt.off;
+    }
+    context
+        .and_then(|context| remembered::load(home, context, id))
+        .map(|record| record.off)
+        .unwrap_or_default()
+}
+
 fn is_of(receipt: &Receipt, remote: &Remote, context: Option<&Context>) -> bool {
     same_address(&receipt.base_url, remote.base_url())
         || matches!(

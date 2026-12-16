@@ -830,7 +830,7 @@ function ConnectArea({
       // server compares these with a setup the program kept, which lacks it.
       exclude: [
         ...leftOutParts,
-        ...(["proxy", "skills"] as const).filter(
+        ...(["tools", "proxy", "skills", "plugins"] as const).filter(
           (part) =>
             !data.partsFor(client)[part] && !leftOutParts.includes(part),
         ),

@@ -244,7 +244,14 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           programVersion: ProgramVersionSchema.optional(),
         }),
         response: constructResponseSchema(
-          z.object({ plan: ConnectPlanSchema }),
+          z.object({
+            plan: ConnectPlanSchema,
+            /**
+             * The plan follows a Connect page run that chose the parts: the
+             * program applies it whole, with the parts it had turned off.
+             */
+            fromPage: z.boolean(),
+          }),
         ),
       },
     },
@@ -323,7 +330,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             : null,
         });
       }
-      return reply.header("Cache-Control", "no-store").send({ plan });
+      return reply
+        .header("Cache-Control", "no-store")
+        .send({ plan, fromPage: run?.fromPage ?? false });
     },
   );
 

@@ -1,0 +1,129 @@
+//! One part of an app: `disconnect --part` turns it off and keeps the rest,
+//! `connect --part` turns it on again, and a part that is off here stays off
+//! through a fresh approval.
+
+use archestra_cli::connect::plan::Part;
+use archestra_cli::connect::receipt::{PART_DONE, PartStatus, receipt_path};
+
+use super::*;
+
+/// Claude Code connected to a deployment that keeps its setups.
+fn kept() -> World {
+    let world = World::new();
+    let mut keeps = manifest();
+    keeps["setupRefresh"] = json!(true);
+    world.mock.set_manifest(keeps);
+    world.connected()
+}
+
+fn turn(world: &World, part: Part, on: bool) -> (Exit, Person) {
+    let mut person = Person::away();
+    let exit = if on {
+        let args = world.args(ConnectArgs {
+            app: Some("claude-code".to_owned()),
+            parts: vec![part],
+            yes: true,
+            ..ConnectArgs::default()
+        });
+        world.connect(args, &mut person, &Machine::default())
+    } else {
+        world.disconnect(
+            DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                parts: vec![part],
+                yes: true,
+                ..DisconnectArgs::default()
+            },
+            &mut person,
+        )
+    };
+    (exit, person)
+}
+
+fn shown(world: &World, part: Part) -> bool {
+    world
+        .receipt()
+        .expect("the receipt")
+        .parts
+        .iter()
+        .any(|status| status.part == part.name())
+}
+
+#[test]
+fn a_part_turns_off_and_on_and_the_rest_stays() {
+    let world = kept();
+    let starts = world.mock.starts().len();
+    let (exit, person) = turn(&world, Part::Proxy, false);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let receipt = world.receipt().expect("still connected");
+    assert_eq!(receipt.off, [Part::Proxy]);
+    assert!(!shown(&world, Part::Proxy) && shown(&world, Part::Tools));
+
+    // The setup gives the proxy still: on again with no approval.
+    let (exit, person) = turn(&world, Part::Proxy, true);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let receipt = world.receipt().expect("connected");
+    assert!(receipt.off.is_empty(), "{:?}", receipt.off);
+    assert!(shown(&world, Part::Proxy));
+    assert_eq!(world.mock.starts().len(), starts, "no approval");
+}
+
+/// The deployment no longer gives the setup: the new approval keeps the
+/// part that the person turned off here.
+#[test]
+fn a_fresh_approval_keeps_a_part_that_is_off_here() {
+    let world = kept();
+    let (exit, _) = turn(&world, Part::Proxy, false);
+    assert_eq!(exit, Exit::Done);
+    let before = world.receipt().expect("connected").setup_id;
+    world
+        .mock
+        .answer_refresh_with(StatusCode::GONE, "This setup was revoked");
+    world.next_setup();
+    let starts = world.mock.starts().len();
+
+    let args = world.args(ConnectArgs {
+        app: Some("claude-code".to_owned()),
+        yes: true,
+        ..ConnectArgs::default()
+    });
+    let mut person = Person::away();
+    let exit = world.connect(args, &mut person, &Machine::default());
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert_eq!(world.mock.starts().len(), starts + 1, "an approval");
+    let receipt = world.receipt().expect("connected");
+    assert_ne!(receipt.setup_id, before, "a new setup");
+    assert_eq!(receipt.off, [Part::Proxy]);
+    assert!(!shown(&world, Part::Proxy) && shown(&world, Part::Tools));
+}
+
+/// A part that the setup shows with nothing written for it here turns off
+/// too: the receipt notes it, as the menu shows it from the same list.
+#[test]
+fn a_part_with_nothing_written_here_is_noted_off() {
+    let world = kept();
+    let mut receipt = world.receipt().expect("connected");
+    receipt
+        .undo
+        .retain(|entry| entry.part != Some(Part::Plugins));
+    if !receipt.parts.iter().any(|status| status.part == "plugins") {
+        receipt.parts.push(PartStatus {
+            part: "plugins".to_owned(),
+            label: "Plugins".to_owned(),
+            state: PART_DONE.to_owned(),
+            detail: None,
+        });
+    }
+    std::fs::write(
+        receipt_path(&world.computer.home(), "claude-code"),
+        serde_json::to_string(&receipt).expect("the receipt as JSON"),
+    )
+    .expect("the receipt is written");
+
+    let (exit, person) = turn(&world, Part::Plugins, false);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(!person.text().contains("is not on"), "{}", person.text());
+    let receipt = world.receipt().expect("still connected");
+    assert_eq!(receipt.off, [Part::Plugins]);
+    assert!(shown(&world, Part::Tools));
+}

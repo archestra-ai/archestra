@@ -2940,8 +2940,8 @@ describe("ConnectPage with the archestra program", () => {
         {
           clientId: "claude-code",
           platform: "windows",
-          // The deployment offers neither the LLM proxy nor skills.
-          exclude: ["proxy", "skills"],
+          // The deployment offers no tools, LLM proxy, skills or plugins.
+          exclude: ["tools", "proxy", "skills", "plugins"],
         },
       ]),
     );
@@ -3137,8 +3137,8 @@ describe("ConnectPage with the archestra program", () => {
           clientId: "claude-code",
           platform: "windows",
           gateway: "gw-1",
-          // Skills are not on offer here: left out too.
-          exclude: ["proxy", "skills"],
+          // Skills and plugins are not on offer here: left out too.
+          exclude: ["proxy", "skills", "plugins"],
         },
       ]),
     );
@@ -3545,8 +3545,8 @@ describe("ConnectPage with the archestra program", () => {
           {
             clientId: "claude-code",
             platform: "macos",
-            // The deployment offers neither the LLM proxy nor skills.
-            exclude: ["proxy", "skills"],
+            // The deployment offers no tools, LLM proxy, skills or plugins.
+            exclude: ["tools", "proxy", "skills", "plugins"],
           },
         ]),
       );

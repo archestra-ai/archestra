@@ -161,8 +161,14 @@ can show the connect as it goes:
    approval step out for such a run and waits for no sign-in tab. A run of
    another account refuses the refresh (410), so that the click gets its own
    approval. So does a run whose choices differ from the kept setup: a part
-   left out that the setup has or kept that it lacks, another gateway, or
-   other plugins. That approval starts from the page's choices.
+   left out that the setup has or kept that it lacks (the tools of the MCP
+   gateway count as kept when the setup names a gateway), another gateway,
+   or other plugins. That approval starts from the page's choices. A
+   comparison that fails asks for the approval too. The page leaves out the
+   parts the deployment does not offer the app, so that a setup without them
+   matches. A refresh that follows a run with choices answers
+   `fromPage: true`: the program applies the plan whole, with the parts it
+   had turned off on the computer.
 
 A run is no credential: it never stands in for the approval. A run that does
 not fit a request (not taken, expired, of another app or system) is left out,

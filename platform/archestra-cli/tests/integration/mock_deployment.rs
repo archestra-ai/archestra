@@ -643,7 +643,10 @@ async fn refresh(State(inner): State<Shared>, Json(body): Json<Value>) -> Respon
     plan["setupId"] = json!(setup);
     plan["revokeToken"] = json!(fresh);
     inner.kept.insert(fresh, (client_id, setup));
-    Json(json!({ "plan": plan })).into_response()
+    // A run that the deployment gives is the page's, which chose the parts:
+    // the plan gives what it asked for.
+    let from_page = body.get("run").is_some();
+    Json(json!({ "plan": plan, "fromPage": from_page })).into_response()
 }
 
 async fn reissue(State(inner): State<Shared>, Json(body): Json<Value>) -> Response {

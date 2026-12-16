@@ -1119,14 +1119,15 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
     }
     arguments.extend(["--events", CANCEL_OPTION]);
     let ran = watched(seams, &arguments, &cancel, &tracked);
-    let switched = receipt::load(home, app.id)
-        .ok()
-        .flatten()
-        .map(|receipt| receipt.part_switches().contains(&(part, on)))
-        // Off with no receipt: the last part took the app off.
-        .unwrap_or(!on);
+    let kept = receipt::load(home, app.id).ok().flatten();
+    // Off with no receipt: no other part connected the app, so the run
+    // disconnected it.
+    let took_app_off = !on && kept.is_none();
+    let switched = kept.is_some_and(|receipt| receipt.part_switches().contains(&(part, on)));
     let outcome = if ran.cancelled {
         End::part_cancelled(app.label, part.label(), on)
+    } else if ran.succeeded() && took_app_off {
+        End::disconnected(app.label, &product)
     } else if ran.succeeded() && switched {
         End::part_switched(app.label, part.label(), on)
     } else {
@@ -2744,6 +2745,43 @@ mod tests {
         );
         assert_eq!(person.texts(), ["The file is locked."]);
         assert!(person.notices()[0].failed);
+    }
+
+    /// The last part that connects an app takes the app off: the end says
+    /// that the app is disconnected, not only that the part is off.
+    #[test]
+    fn turning_off_the_last_part_says_that_the_app_is_disconnected() {
+        let home = home();
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup-1",
+        );
+        let test = Test::new(home.path());
+        let action = Action::TogglePart {
+            app: "claude-code",
+            part: "tools",
+            on: false,
+        };
+        let program = Scripted::new(home.path()).then(|home, _| {
+            std::fs::remove_file(receipt::receipt_path(home, "claude-code")).expect("remove");
+            said(0, &["Claude Code   disconnected"])
+        });
+        let person = Person::answering(&[true]);
+        perform(&action, &test.seams(&program, &person));
+        assert_eq!(
+            person.asked(),
+            ["Turn off Tools for Claude Code? [Turn off / Cancel]"]
+        );
+        assert_eq!(
+            program.runs(),
+            ["disconnect claude-code --part tools --yes --events --cancel-on-stdin"]
+        );
+        assert_eq!(
+            person.texts(),
+            ["Claude Code is disconnected from Acme AI."]
+        );
     }
 
     /// The rows of a window, as text.

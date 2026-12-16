@@ -379,6 +379,20 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         } else {
             NOTHING_CHANGED
         };
+        // A deployment of before starts the approval from the earlier setup:
+        // the person ticks the part there.
+        if !manifest.takes_start_exclude() && !args.parts.is_empty() {
+            for (id, _) in &wanted {
+                if let Some((row, _)) = first.iter().find(|(row, _)| row.app.id == *id) {
+                    let names: Vec<&str> = args.parts.iter().map(|part| part.label()).collect();
+                    terminal.say(&format!(
+                        "{}: the approval starts from the earlier setup. Turn on {} there.",
+                        row.app.label,
+                        names.join(", ")
+                    ));
+                }
+            }
+        }
         let requested: Vec<RequestedApp> = first
             .iter()
             .map(|(row, stale)| RequestedApp {
@@ -393,6 +407,21 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         // A run of the page names one client: it is named where the run
         // asks for one client only.
         let page_run = run.filter(|_| ids.len() == 1);
+        // The parts each client keeps off on this computer. A fresh approval
+        // keeps them off, unless the Connect page chose the parts: its row
+        // starts from them. Read now, while the old receipt is still here.
+        let offs: Vec<(String, Vec<Part>)> = first
+            .iter()
+            .map(|(row, _)| {
+                let id = &row.app.id;
+                let off = match wanted.iter().find(|(wanted, _)| wanted == id) {
+                    Some((_, parts)) => parts.off.clone(),
+                    None if page_run.is_some() => Vec::new(),
+                    None => moving::kept_off(&home, &remote, context.as_ref(), id),
+                };
+                (id.clone(), off)
+            })
+            .collect();
         let started = runtime
             .block_on(approval::start(
                 &remote,
@@ -458,10 +487,10 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             }
             terminal.say("");
             terminal.say(&row.app.label);
-            let off = wanted
+            let off = offs
                 .iter()
                 .find(|(id, _)| *id == row.app.id)
-                .map(|(_, parts)| parts.off.clone())
+                .map(|(_, off)| off.clone())
                 .unwrap_or_default();
             let mut one = apply(row, &started, &reporter, &engine, context.as_ref(), off);
             match &mut one {

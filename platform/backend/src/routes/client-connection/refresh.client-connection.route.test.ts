@@ -343,9 +343,11 @@ describe("POST /api/client-connections/refresh", () => {
     });
 
     test("a click that asks for what the setup has connects again with no approval", async () => {
-      // The LLM proxy, skills and plugins left out, as the setup has them.
+      // Every part left out, as the setup has them: it names no gateway.
       const setup = await redeemed({ platform: "windows" });
-      const run = await takenRun({ exclude: ["proxy", "skills", "plugins"] });
+      const run = await takenRun({
+        exclude: ["tools", "proxy", "skills", "plugins"],
+      });
       const response = await refresh(setup.token, { run });
       expect(response.statusCode, response.body).toBe(200);
       expect(await runState(run)).toMatchObject({
@@ -354,16 +356,25 @@ describe("POST /api/client-connections/refresh", () => {
       });
     });
 
-    test("a click that asks for other choices than the setup has gets its own approval", async () => {
+    test("a click that asks for other choices than the setup has gets its own approval", async ({
+      makeAgent,
+    }) => {
+      const gateway = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+      });
       const setup = await redeemed({
         platform: "windows",
         includeSkills: true,
+        mcpGatewayId: gateway.id,
       });
       const asks = [
         // Skills left out, which the setup has.
-        { exclude: ["proxy", "skills", "plugins"] },
+        { exclude: ["proxy", "skills", "plugins"], gateway: gateway.id },
         // The LLM proxy kept, which the setup lacks.
-        { exclude: ["plugins"] },
+        { exclude: ["plugins"], gateway: gateway.id },
+        // The tools of the MCP gateway left out, which the setup has.
+        { exclude: ["tools", "proxy", "plugins"] },
         // Another gateway.
         { exclude: ["proxy", "plugins"], gateway: randomUUID() },
       ];
@@ -381,6 +392,23 @@ describe("POST /api/client-connections/refresh", () => {
         ).toBe(sha256Hex(setup.token));
         expect(await runState(run)).toMatchObject({ state: "taken" });
       }
+    });
+
+    test("a click whose choices cannot be compared with the setup gets its own approval", async () => {
+      const setup = await redeemed({ platform: "windows" });
+      const run = await takenRun({
+        exclude: ["tools", "proxy", "skills", "plugins"],
+      });
+      const failing = vi
+        .spyOn(ConnectionSetupModel, "getPluginIdsBySetup")
+        .mockRejectedValueOnce(new Error("the database is away"));
+      const refused = await refresh(setup.token, { run });
+      failing.mockRestore();
+      expect(refused.statusCode).toBe(410);
+      expect(
+        (await ConnectionSetupModel.findById(setup.id))?.revokeTokenHash,
+      ).toBe(sha256Hex(setup.token));
+      expect(await runState(run)).toMatchObject({ state: "taken" });
     });
 
     test("a run that does not fit is left out, and the plan goes on", async () => {

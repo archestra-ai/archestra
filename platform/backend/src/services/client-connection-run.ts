@@ -224,6 +224,7 @@ class ClientConnectionRunService {
    * approval. `follows`: the key of the run to pass to
    * {@link recordRefresh}. `anotherAccount`: the run is another account's
    * than the setup's, so this setup must not answer that account's click.
+   * `fromPage`: the page chose the parts, which the setup gives.
    * `otherChoices`: the page asked for other parts, another gateway or other
    * plugins than the setup has, so the click needs its own approval, which
    * starts from the page's choices. Null: the run cannot follow (unknown, not
@@ -232,7 +233,12 @@ class ClientConnectionRunService {
   async forRefresh(params: {
     run: string;
     setup: KeptSetup;
-  }): Promise<{ follows: string } | "anotherAccount" | "otherChoices" | null> {
+  }): Promise<
+    | { follows: string; fromPage: boolean }
+    | "anotherAccount"
+    | "otherChoices"
+    | null
+  > {
     const runHash = sha256Hex(params.run);
     try {
       const record = await cacheManager.get<RunRecord>(runKey(runHash), {
@@ -253,10 +259,21 @@ class ClientConnectionRunService {
         return "anotherAccount";
       }
       const choices = pageChoices(record);
-      if (choices && (await differsFromPage(params.setup, choices))) {
+      // A comparison that fails asks for the approval: the kept setup must
+      // not stand in for choices that nobody checked.
+      if (
+        choices &&
+        (await differsFromPage(params.setup, choices).catch((error) => {
+          logger.warn(
+            { error: errorText(error) },
+            "connect: the page's choices could not be compared with the kept setup",
+          );
+          return true;
+        }))
+      ) {
         return "otherChoices";
       }
-      return { follows: runHash };
+      return { follows: runHash, fromPage: choices !== null };
     } catch (error) {
       logger.warn(
         { error: errorText(error) },
@@ -448,8 +465,10 @@ async function differsFromPage(
   choices: ConnectPageChoices,
 ): Promise<boolean> {
   const left = new Set(choices.exclude);
-  // A setup routes its models through the proxy when it has a provider.
+  // A setup routes its models through the proxy when it has a provider, and
+  // gives the tools of the MCP gateway when it names one.
   if (left.has("proxy") === (setup.provider !== null)) return true;
+  if (left.has("tools") === (setup.mcpGatewayId !== null)) return true;
   if (left.has("skills") === setup.includeSkills) return true;
   if (
     !left.has("tools") &&

@@ -32,7 +32,7 @@ import {
   type ModelPoolWithHealth,
 } from "@/types";
 import { ObservedProviderUsageError } from "@/utils/observed-provider-usage-error";
-import { poolFailoverReason } from "./llm-proxy-helpers";
+import { CONVERSATION_MISMATCH, poolFailoverReason } from "./llm-proxy-helpers";
 import {
   canReachMember,
   type MemberTransport,
@@ -514,7 +514,11 @@ export async function openThroughModelPool<T>(params: {
       // Keep the existing cooldown policy. Only a sole deployment gets its
       // bounded recovery attempts before being benched: there is no sibling
       // to select. A group never resurrects a cooling member to fill a budget.
-      if (delayMs === undefined || plan.members.length > 1)
+      // A conversation bound to another member says nothing about this one.
+      if (
+        !failover.reason.startsWith(CONVERSATION_MISMATCH) &&
+        (delayMs === undefined || plan.members.length > 1)
+      )
         await benchMember({
           poolId: plan.poolId,
           memberId: member.memberId,

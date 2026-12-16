@@ -905,12 +905,17 @@ export function upstreamErrorMessage(
   return extractErrorMessage(error);
 }
 
+/** Failover reason for a request whose input belongs to another member. */
+export const CONVERSATION_MISMATCH = "conversation_mismatch";
+const CONNECTION_BOUND_ITEM = /\bdoes not belong to this connection\b/i;
+
 /**
  * Why a model pool should move this request to its next member, or undefined
  * when the failure would recur on any member (a bad request, a content
  * filter) or nobody waits for the answer. Rate limits, overload, server
  * errors, timeouts and unreachable upstreams are member-local, and so are a
  * member's rejected credential (401/403) and a model it does not serve (404).
+ * Input another member produced also fails over, without blaming this one.
  */
 export function poolFailoverReason(
   error: unknown,
@@ -943,6 +948,15 @@ export function poolFailoverReason(
       ANTHROPIC_EXHAUSTED_BALANCE.test(detail.message.trim()));
   if (creditExhausted)
     return { reason: `credit_exhausted (${status})`, status };
+  // Copilot ties Responses input items (encrypted reasoning) to the connection
+  // that produced them, and rejects them on any other with a 401. The member's
+  // credential is fine: the conversation belongs to another member.
+  if (
+    (status === 401 || status === 403) &&
+    typeof detail?.message === "string" &&
+    CONNECTION_BOUND_ITEM.test(detail.message)
+  )
+    return { reason: `${CONVERSATION_MISMATCH} (${status})`, status };
   const failsOver =
     status === 401 ||
     status === 403 ||

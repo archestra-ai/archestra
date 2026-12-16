@@ -127,11 +127,14 @@ pub async fn take_run(remote: &Remote, run: &str) -> Result<String, RemoteError>
 /// Starts a request for `apps`. `run`: a connect run that this program
 /// took ([`take_run`]); a deployment that knows runs then lets the page
 /// follow the approval. Only a taken run is sent: the body is strict.
+/// `sign_in`: the approval is this program's sign-in, and the deployment
+/// builds each app's setup; sent only to a deployment with the CLI grant.
 pub async fn start(
     remote: &Remote,
     apps: &[RequestedApp],
     device_name: &str,
     run: Option<&str>,
+    sign_in: bool,
 ) -> Result<Started, RemoteError> {
     let clients: Vec<Value> = apps
         .iter()
@@ -158,6 +161,9 @@ pub async fn start(
     }
     if let Some(run) = run {
         body["run"] = json!(run);
+    }
+    if sign_in {
+        body["signIn"] = json!(true);
     }
     let answer = remote.post("/api/client-connections", &body).await?;
     read(remote, answer)

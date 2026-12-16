@@ -212855,6 +212855,18 @@
                                   "value": {},
                                   "ifAbsent": {
                                     "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
                                   }
                                 },
                                 "required": [
@@ -214301,6 +214313,18 @@
                                   "value": {},
                                   "ifAbsent": {
                                     "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
                                   }
                                 },
                                 "required": [

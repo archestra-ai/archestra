@@ -43,7 +43,12 @@
             "approval_mode": "approve"
           }
         }
-      }
+      },
+      "appKeys": [
+        [
+          "tools"
+        ]
+      ]
     },
     {
       "id": "codex.mcp.notice",

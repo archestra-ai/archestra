@@ -502,6 +502,7 @@ fn gateways(
                     created_file: false,
                     created_dirs: Vec::new(),
                     blank: None,
+                    app_keys: Vec::new(),
                 }),
             );
             index += 1;
@@ -604,6 +605,7 @@ fn permissions(
                 created_file: only_ours,
                 created_dirs: created_dirs.clone(),
                 blank: None,
+                app_keys: Vec::new(),
             }),
         );
     }
@@ -712,6 +714,7 @@ fn proxy(places: &Places, own: &[String], rules: &[String], found: &mut Found) {
                     created_file,
                     created_dirs: Vec::new(),
                     blank: None,
+                    app_keys: Vec::new(),
                 }),
             );
             index += 1;

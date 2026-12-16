@@ -124,6 +124,10 @@ pub struct JsonKey {
     /// this text: when an undo leaves `{}`, the text goes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blank: Option<String>,
+    /// The step's `appKeys`: what the app writes there is not a change of
+    /// the person, and `wrote` leaves it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_keys: Vec<Vec<String>>,
 }
 
 /// A key the setup removed.
@@ -934,6 +938,7 @@ fn undo_json_key(
                         created_file: false,
                         created_dirs: Vec::new(),
                         blank: None,
+                        app_keys: Vec::new(),
                     })));
                     document
                         .put(&e.at, old, e.replaced.text(), None)
@@ -995,6 +1000,7 @@ fn undo_key_removed(
                         created_file: snapshot.bytes.is_none(),
                         created_dirs: created.to_vec(),
                         blank: blank_of(document, snapshot),
+                        app_keys: Vec::new(),
                     })));
                     Ok((doc, undone))
                 }
@@ -1275,6 +1281,7 @@ fn undo_string_lines(
                         created_file: false,
                         created_dirs: Vec::new(),
                         blank: None,
+                        app_keys: Vec::new(),
                     })));
                     document.set(&e.at, &new).map_err(&json_error)?
                 }

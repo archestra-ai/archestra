@@ -56472,6 +56472,7 @@ export type GetClientConnectionPlanResponses = {
                 at: Array<string>;
                 value: unknown;
                 ifAbsent?: boolean;
+                appKeys?: Array<Array<string>>;
             } | {
                 id: string;
                 say?: string;
@@ -56748,6 +56749,7 @@ export type RefreshClientConnectionPlanResponses = {
                 at: Array<string>;
                 value: unknown;
                 ifAbsent?: boolean;
+                appKeys?: Array<Array<string>>;
             } | {
                 id: string;
                 say?: string;

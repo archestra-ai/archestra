@@ -201,6 +201,13 @@ export const ConnectStepSchema = z.discriminatedUnion("type", [
         "is required and not null",
       ),
     ifAbsent: z.boolean().optional(),
+    /**
+     * Key paths inside the value that the app writes itself as well, such
+     * as Codex's approval of each tool of an MCP server (`["tools"]`). What
+     * is there is the app's, not the person's: a connect keeps it, and a
+     * disconnect takes it away with the value. Program 0.3.0 and later.
+     */
+    appKeys: z.array(KeyPathSchema).max(8).optional(),
   }),
   z.strictObject({
     ...StepBase,

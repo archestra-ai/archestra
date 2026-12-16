@@ -246,6 +246,9 @@ function toolsSteps(
       // `required`: Codex waits for the gateway before `codex exec`'s first
       // request. The guardrail helpers run without a question each time,
       // as Codex's "Always allow" would write it; other tools still ask.
+      // Codex writes the person's own "Always allow" under `tools` too: it
+      // stays on a connect again and goes with the table on a disconnect.
+      appKeys: [["tools"]],
       value: {
         url: mcp.url,
         required: true,

@@ -251,6 +251,7 @@ impl Config {
             created_file: self.before.0.is_none(),
             created_dirs: Vec::new(),
             blank: None,
+            app_keys: Vec::new(),
             at,
         }))
     }

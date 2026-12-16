@@ -195,6 +195,12 @@ pub struct JsonSet {
     pub value: Value,
     #[serde(default)]
     pub if_absent: bool,
+    /// Key paths inside `value` that the app writes itself as well, such as
+    /// Codex's approval of each tool of an MCP server (`tools`). What is
+    /// there is the app's, not the person's: a connect keeps it, and a
+    /// disconnect takes it away with the value.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub app_keys: Vec<Vec<String>>,
 }
 
 /// Removes a key, when it is there and `when` matches: of a JSON file
@@ -837,6 +843,9 @@ impl Step {
             return Err(error);
         }
         match &self.action {
+            Action::JsonSet(JsonSet { app_keys, .. }) if !app_keys.is_empty() => {
+                Err("it names app keys, which only tomlSet takes".to_owned())
+            }
             Action::JsonSet(JsonSet { at, .. })
             | Action::JsonListAdd(JsonListAdd { at, .. })
             | Action::JsonStringLines(JsonStringLines { at, .. }) => check_at(at),
@@ -844,6 +853,15 @@ impl Step {
                 check_at(&set.at)?;
                 if set.value.is_null() {
                     return Err("its value is null, which TOML cannot hold".to_owned());
+                }
+                // A key path inside a table of the value: the setup's own
+                // value is never all the app's.
+                if set
+                    .app_keys
+                    .iter()
+                    .any(|path| path.is_empty() || !set.value.is_object())
+                {
+                    return Err("its app keys must be key paths inside its table".to_owned());
                 }
                 Ok(())
             }

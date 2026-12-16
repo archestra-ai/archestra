@@ -779,13 +779,17 @@ function EnvironmentEditorDialog({
   const checkFolders = useCheckEnvironmentFolders();
   const [checkingFolders, setCheckingFolders] = useState(false);
   const [folders, setFolders] = useState<{
-    preview: EnvironmentFoldersPreview;
+    /** Absent while it is read, the dialog open. */
+    preview: EnvironmentFoldersPreview | undefined;
     run: EnvironmentFoldersRun;
   } | null>(null);
   // What the restart confirmation saves once it is confirmed.
   const afterSave = useRef<SaveFollowUp | undefined>(undefined);
-  // Read once the save is made, for when the folders were looked at.
-  const sync = useAppaGithubSync({ enabled: false });
+  // Whether Git sync is on, so its dialog opens at once; read again once
+  // the save is made, for when the folders were looked at.
+  const sync = useAppaGithubSync({ enabled: guardrails });
+  // The folders being read: an answer for a save cancelled since is dropped.
+  const asking = useRef(0);
   const ranFolders = (run: EnvironmentFoldersRun) =>
     setFolders((current) => (current ? { ...current, run } : current));
 
@@ -951,6 +955,23 @@ function EnvironmentEditorDialog({
     }
   };
 
+  /** Saves, with the folders' dialog following the save. */
+  const saveFollowed = () => {
+    ranFolders({ state: "saving" });
+    proceed({
+      onSaved: async () => {
+        // The folders are looked at a moment after the save: what the
+        // status says now is from before it.
+        const known = await sync.refetch();
+        ranFolders({
+          state: "saved",
+          before: known.data?.environmentFolders?.checkedAt ?? null,
+        });
+      },
+      onFailed: (reason) => ranFolders({ state: "failed", reason }),
+    });
+  };
+
   const handleSave = () => {
     const renaming =
       mode === "edit" &&
@@ -960,20 +981,45 @@ function EnvironmentEditorDialog({
       proceed();
       return;
     }
-    // What the save writes on the policy repository is shown before it;
-    // one that writes nothing there is saved straight away.
-    setCheckingFolders(true);
+    const status = sync.data;
+    const syncing = !!status?.enabled && !!status.source;
+    // A new environment's folder is the same starter files for every one:
+    // under Git sync its save starts at once, and the dialog follows it.
+    if (mode === "create") {
+      if (!syncing) {
+        proceed();
+        return;
+      }
+      setFolders({ preview: undefined, run: { state: "saving" } });
+      saveFollowed();
+      return;
+    }
+    // What a rename writes on the policy repository is shown before it.
+    // Under Git sync the dialog opens at once and says it once it is read;
+    // where it is not known to be on, the save is held until it is read,
+    // and one that writes nothing there is saved straight away.
+    const turn = ++asking.current;
+    if (syncing) setFolders({ preview: undefined, run: { state: "idle" } });
+    else setCheckingFolders(true);
     checkFolders({
       environmentId: mode === "edit" && environment ? environment.id : null,
       name: trimmedName,
     })
       .then(
         (preview) => {
-          if (preview?.outcome === "moves")
+          if (asking.current !== turn) return;
+          if (preview && (syncing || preview.outcome === "moves"))
             setFolders({ preview, run: { state: "idle" } });
-          else proceed();
+          else {
+            setFolders(null);
+            proceed();
+          }
         },
-        () => proceed(),
+        () => {
+          if (asking.current !== turn) return;
+          setFolders(null);
+          proceed();
+        },
       )
       .finally(() => setCheckingFolders(false));
   };
@@ -1281,22 +1327,11 @@ function EnvironmentEditorDialog({
           name={trimmedName}
           preview={folders.preview}
           run={folders.run}
-          onCancel={() => setFolders(null)}
-          onConfirm={() => {
-            ranFolders({ state: "saving" });
-            proceed({
-              onSaved: async () => {
-                // The folders are looked at a moment after the save: what
-                // the status says now is from before it.
-                const known = await sync.refetch();
-                ranFolders({
-                  state: "saved",
-                  before: known.data?.environmentFolders?.checkedAt ?? null,
-                });
-              },
-              onFailed: (reason) => ranFolders({ state: "failed", reason }),
-            });
+          onCancel={() => {
+            asking.current += 1;
+            setFolders(null);
           }}
+          onConfirm={saveFollowed}
           onDone={() => {
             const done = folders.run.state !== "failed";
             setFolders(null);

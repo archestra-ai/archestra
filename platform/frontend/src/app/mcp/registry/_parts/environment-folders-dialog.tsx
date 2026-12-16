@@ -1,6 +1,6 @@
 "use client";
 
-import { FolderGit2 } from "lucide-react";
+import { FolderGit2, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { ProgressRow } from "@/components/progress-row";
 import {
@@ -26,10 +26,12 @@ export type EnvironmentFoldersRun =
   | { state: "failed"; reason: string };
 
 /**
- * Shown before an environment is created, or renamed, under Git sync: the
- * pull request its save opens to bring the environments' folders on the
- * policy repository in line, file by file. Once confirmed, it follows that
- * pull request until it merges, and only its own buttons close it.
+ * Shown before an environment is renamed under Git sync: the pull request
+ * its save opens to bring the environments' folders on the policy
+ * repository in line, file by file. Once confirmed, it follows that pull
+ * request until it merges, and only its own buttons close it. A new
+ * environment's save opens it already saving: its folder is the same
+ * starter files for every one, with nothing to review.
  */
 export function EnvironmentFoldersDialog({
   open,
@@ -46,7 +48,8 @@ export function EnvironmentFoldersDialog({
   from?: string;
   /** Its name once saved. */
   name: string;
-  preview: EnvironmentFoldersPreview;
+  /** What the save writes there; absent while it is read, the dialog open. */
+  preview: EnvironmentFoldersPreview | undefined;
   run: EnvironmentFoldersRun;
   onCancel: () => void;
   onConfirm: () => void;
@@ -64,6 +67,7 @@ export function EnvironmentFoldersDialog({
     saved && folders !== undefined && folders.checkedAt !== run.before;
   const finished =
     run.state === "failed" ||
+    (run.state === "saved" && preview?.outcome === "none") ||
     (looked && folders !== undefined && folders.state !== "pull_open");
   const renaming = from !== undefined && from !== name;
   const title = started
@@ -74,6 +78,9 @@ export function EnvironmentFoldersDialog({
       ? `Rename ${from} to ${name}?`
       : `Create ${name}?`;
   const autoMerge = folders?.autoMerge ?? true;
+  // A save that leaves the folders as they are opens no pull request; a
+  // new environment's, saved at once without a preview, opens one.
+  const writes = preview ? preview.outcome === "moves" : started;
 
   return (
     <StandardFormDialog
@@ -92,7 +99,7 @@ export function EnvironmentFoldersDialog({
       headerClassName="pr-10"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!started) onConfirm();
+        if (!started && preview) onConfirm();
       }}
       footer={
         started ? (
@@ -108,7 +115,7 @@ export function EnvironmentFoldersDialog({
             <Button type="button" variant="outline" onClick={onCancel}>
               Cancel
             </Button>
-            <Button type="submit">
+            <Button type="submit" disabled={!preview}>
               {renaming ? "Rename environment" : "Create environment"}
             </Button>
           </>
@@ -141,7 +148,7 @@ export function EnvironmentFoldersDialog({
                       : `${name} created`}
               </span>
             </ProgressRow>
-            {saved ? (
+            {!writes ? null : saved ? (
               <FolderRows folders={looked ? (folders ?? null) : null} />
             ) : run.state === "saving" ? (
               <ProgressRow state="waiting">
@@ -149,6 +156,17 @@ export function EnvironmentFoldersDialog({
               </ProgressRow>
             ) : null}
           </ul>
+        ) : !preview ? (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin" aria-hidden />
+            <span>
+              Checking what the save changes on the policy repository…
+            </span>
+          </p>
+        ) : !writes ? (
+          <p className="text-sm">
+            The environments' folders on the policy repository stay as they are.
+          </p>
         ) : (
           <>
             <p className="text-sm">

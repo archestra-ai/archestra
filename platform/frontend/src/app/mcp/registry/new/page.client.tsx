@@ -107,13 +107,16 @@ export default function NewMcpCatalogItemPage() {
     data: CreateData;
     form: UseFormReturn<McpCatalogFormValues>;
     run: GuardrailsMoveRun;
-    /** What the form read before it opened the dialog. */
+    /** What the form read once it opened the dialog. */
     checked?: GuardrailsMovePreview;
+    /** The clone is still being read: the dialog waits for it. */
+    checking?: boolean;
     /** The clone's id, once it is made. */
     id: string | null;
   } | null>(null);
   const checkChange = useCheckServerRulesChange();
-  const [checking, setChecking] = useState(false);
+  // The clone being read: an answer for one cancelled since is dropped.
+  const asking = useRef(0);
   // The clone as last shown: the dialog keeps saying it while it closes.
   const lastCloning = useRef(cloning);
   if (cloning) lastCloning.current = cloning;
@@ -144,43 +147,38 @@ export default function NewMcpCatalogItemPage() {
       create(apiData, form);
       return;
     }
-    // A clone its source's rules are copied to is shown before it is made;
-    // one that copies none is made straight away.
-    setChecking(true);
+    // The dialog opens at once and says what the clone copies once it is
+    // read.
+    const turn = ++asking.current;
+    const opened = {
+      data: apiData,
+      form,
+      run: { state: "idle" } as GuardrailsMoveRun,
+      id: null,
+    };
+    setCloning({ ...opened, checking: true });
+    const answer = (checked?: GuardrailsMovePreview) => {
+      if (asking.current === turn)
+        setCloning({ ...opened, ...(checked ? { checked } : {}) });
+    };
     checkChange({
       catalogId: cloneSource.id,
       environmentId: apiData.environmentId ?? null,
       name: apiData.name,
       clone: true,
-    })
-      .then(
-        (checked) => {
-          if (checked?.outcome === "refused" && checked.nameConflict)
-            form.setError("name", {
-              type: "server",
-              message: checked.reason ?? "Choose another name.",
-            });
-          else if (!checked || checked.outcome === "none")
-            create(apiData, form);
-          else
-            setCloning({
-              data: apiData,
-              form,
-              run: { state: "idle" },
-              checked,
-              id: null,
-            });
-        },
-        // The dialog reads it again, and says what went wrong.
-        () =>
-          setCloning({
-            data: apiData,
-            form,
-            run: { state: "idle" },
-            id: null,
-          }),
-      )
-      .finally(() => setChecking(false));
+    }).then(
+      (checked) => {
+        // A name taken is also marked on the field, for when it is closed.
+        if (checked?.outcome === "refused" && checked.nameConflict)
+          form.setError("name", {
+            type: "server",
+            message: checked.reason ?? "Choose another name.",
+          });
+        answer(checked ?? undefined);
+      },
+      // The dialog reads it again, and says what went wrong.
+      () => answer(),
+    );
   };
 
   const create = (
@@ -208,6 +206,8 @@ export default function NewMcpCatalogItemPage() {
             (carried.state === "failed" || carried.pullRequest)
           ) {
             ran({ state: "moved", carried }, createdItem.id);
+            // Where Done leads: loaded meanwhile, it opens at once.
+            router.prefetch(`/mcp/registry/${createdItem.id}/edit?step=test`);
             return;
           }
           openCreated(createdItem.id);
@@ -284,15 +284,21 @@ export default function NewMcpCatalogItemPage() {
           renamed={shownCloning?.data.name ?? ""}
           clone={{ id: shownCloning?.id ?? null }}
           {...(shownCloning?.checked ? { checked: shownCloning.checked } : {})}
+          checking={shownCloning?.checking === true}
           run={shownCloning?.run ?? { state: "idle" }}
-          onCancel={() => setCloning(null)}
+          onCancel={() => {
+            asking.current += 1;
+            setCloning(null);
+          }}
           onConfirm={() => {
             if (cloning) create(cloning.data, cloning.form, true);
           }}
           onDone={() => {
-            // A refused clone leaves the form as it was.
-            if (cloning?.id) openCreated(cloning.id);
-            else setCloning(null);
+            // The dialog fades as the clone opens; a refused clone leaves
+            // the form as it was.
+            const id = cloning?.id;
+            setCloning(null);
+            if (id) openCreated(id);
           }}
         />
       ) : null}
@@ -408,15 +414,9 @@ export default function NewMcpCatalogItemPage() {
                       <Button
                         type="submit"
                         size="sm"
-                        disabled={
-                          createMutation.isPending ||
-                          checking ||
-                          hasBlockingErrors
-                        }
+                        disabled={createMutation.isPending || hasBlockingErrors}
                       >
-                        {createMutation.isPending || checking
-                          ? "Adding..."
-                          : "Add Server"}
+                        {createMutation.isPending ? "Adding..." : "Add Server"}
                       </Button>
                     </WizardFooter>
                   )}

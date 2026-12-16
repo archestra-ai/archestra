@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -151,9 +151,10 @@ describe("NewMcpCatalogItemPage clone flow", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.mocked(useRouter).mockReturnValue({ push } as unknown as ReturnType<
-      typeof useRouter
-    >);
+    vi.mocked(useRouter).mockReturnValue({
+      push,
+      prefetch: vi.fn(),
+    } as unknown as ReturnType<typeof useRouter>);
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams("clone=clone-source-id") as unknown as ReturnType<
         typeof useSearchParams
@@ -309,13 +310,29 @@ describe("NewMcpCatalogItemPage clone flow", () => {
     expect(push).toHaveBeenCalledWith("/mcp/registry/clone-id/edit?step=test");
   });
 
-  it("makes a clone that copies no Guardrails rules straight away, with no dialog", async () => {
+  it("opens the dialog at once while it reads what a clone copies; one that copies none says so, and is made once confirmed", async () => {
     guardrailsOn({
       from: "Default",
       to: "Default",
       delivery: "policy",
       outcome: "none",
     });
+    // The read is held until the test lets it answer.
+    let answer = () => {};
+    vi.mocked(useCheckServerRulesChange).mockReturnValue(
+      vi.fn<ReturnType<typeof useCheckServerRulesChange>>(
+        () =>
+          new Promise((resolve) => {
+            answer = () =>
+              resolve({
+                from: "Default",
+                to: "Default",
+                delivery: "policy",
+                outcome: "none",
+              });
+          }),
+      ),
+    );
     mutate.mockImplementationOnce((_data, opts) =>
       setTimeout(() => opts?.onSuccess?.({ id: "clone-id" }), 0),
     );
@@ -324,16 +341,36 @@ describe("NewMcpCatalogItemPage clone flow", () => {
     await screen.findByDisplayValue("remote-src-copy");
     await user.click(screen.getByRole("button", { name: "Add Server" }));
 
+    const dialog = screen.getByRole("dialog", {
+      name: "Clone remote-src as remote-src-copy?",
+    });
+    expect(dialog).toHaveTextContent(
+      "Checking what happens to its Guardrails rules…",
+    );
+    // The dialog waits for the form's read, and reads nothing itself.
+    expect(vi.mocked(useServerRulesMovePreview)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+    act(() => answer());
+    expect(
+      await within(dialog).findByText(
+        "remote-src has no Guardrails rules of its own to copy.",
+      ),
+    ).toBeInTheDocument();
+    expect(mutate).not.toHaveBeenCalled();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Clone server" }),
+    );
     await waitFor(() =>
       expect(push).toHaveBeenCalledWith(
         "/mcp/registry/clone-id/edit?step=test",
       ),
     );
-    expect(mutate.mock.calls[0][0]).not.toHaveProperty("quietGuardrails");
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mutate.mock.calls[0][0]).toMatchObject({ quietGuardrails: true });
   });
 
-  it("shows a name the clone's Guardrails rules could not take on the Name field, and makes nothing", async () => {
+  it("says in the dialog why a name the clone's Guardrails rules could not take is refused, marks it on the Name field, and makes nothing", async () => {
     guardrailsOn({
       from: "Default",
       to: "Default",
@@ -348,13 +385,25 @@ describe("NewMcpCatalogItemPage clone flow", () => {
     await screen.findByDisplayValue("remote-src-copy");
     await user.click(screen.getByRole("button", { name: "Add Server" }));
 
+    const dialog = await screen.findByRole("dialog", {
+      name: "remote-src can't be cloned as remote-src-copy",
+    });
+    expect(dialog).toHaveTextContent(
+      "Guardrails policy rules exist for server name remote-src-copy and would collide. Choose another name.",
+    );
     expect(
-      await screen.findByText(
+      within(dialog).queryByRole("button", { name: "Clone server" }),
+    ).toBeNull();
+    await user.click(
+      within(dialog).getAllByRole("button", { name: /Cancel|Close/ })[0],
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      screen.getByText(
         "Guardrails policy rules exist for server name remote-src-copy and would collide. Choose another name.",
       ),
     ).toBeInTheDocument();
     expect(mutate).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps user edits across parent re-renders instead of resetting to the clone values", async () => {

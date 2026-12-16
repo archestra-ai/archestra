@@ -147,8 +147,10 @@ export function EditCatalogContent({
     server: string;
     /** The name it takes, when the save renames it. */
     renamed?: string;
-    /** Renamed where it is, as read before the dialog opened. */
+    /** Renamed where it is, as read once the dialog opened. */
     checked?: GuardrailsMovePreview;
+    /** The rename is still being read: the dialog waits for it. */
+    checking?: boolean;
     /**
      * A rename whose rules follow the new name, and a move, asked for in one
      * save: renamed first, then moved here, each step in its own turn.
@@ -156,7 +158,8 @@ export function EditCatalogContent({
     moveAfter?: { environmentId: string | null };
   } | null>(null);
   const checkChange = useCheckServerRulesChange();
-  const [checking, setChecking] = useState(false);
+  // The rename being read: an answer for one cancelled since is dropped.
+  const asking = useRef(0);
   // The move as last shown: the dialog keeps saying it while it closes.
   const lastMove = useRef(move);
   if (move) lastMove.current = move;
@@ -208,44 +211,48 @@ export function EditCatalogContent({
       save(data, form);
       return;
     }
-    // A new name its rules follow is shown before it is saved; one that
-    // changes no rules is saved straight away, or with the move. A move
-    // asked for with a rename the rules follow waits for that rename: it
-    // plans from the policy the rename leaves.
-    setChecking(true);
+    // The dialog opens at once and says what the new name does with the
+    // rules once it is read. A move asked for with a rename the rules
+    // follow waits for that rename: it plans from the policy the rename
+    // leaves.
+    const turn = ++asking.current;
+    setMove({ ...asked, data, ...renamed, checking: true });
+    const answer = (next: NonNullable<typeof move>) => {
+      if (asking.current === turn) setMove(next);
+    };
     checkChange({
       catalogId: item.id,
       environmentId: item.environmentId ?? null,
       name: renamed.renamed,
-    })
-      .then(
-        (checked) => {
-          if (checked?.outcome === "refused" && checked.nameConflict)
-            form.setError("name", {
-              type: "server",
-              message: checked.reason ?? "Choose another name.",
-            });
-          else if (!checked || checked.outcome === "none") {
-            if (moves) setMove({ ...asked, data, ...renamed });
-            else save(data, form);
-          } else
-            setMove({
-              ...asked,
-              ...renamed,
-              checked,
-              // The first step saves everything but the move.
-              data: moves
-                ? { ...data, environmentId: item.environmentId ?? null }
-                : data,
-              ...(moves
-                ? { moveAfter: { environmentId: goesTo ?? null } }
-                : {}),
-            });
-        },
-        // The dialog reads it again, and says what went wrong.
-        () => setMove({ ...asked, data, ...renamed }),
-      )
-      .finally(() => setChecking(false));
+    }).then(
+      (checked) => {
+        // A name taken is also marked on the field, for when it is closed.
+        if (checked?.outcome === "refused" && checked.nameConflict)
+          form.setError("name", {
+            type: "server",
+            message: checked.reason ?? "Choose another name.",
+          });
+        if (!checked) answer({ ...asked, data, ...renamed });
+        else if (checked.outcome === "none" && moves)
+          // The rename changes no rules: the dialog reads the move with it.
+          answer({ ...asked, data, ...renamed });
+        else if (checked.outcome === "none")
+          answer({ ...asked, data, ...renamed, checked });
+        else
+          answer({
+            ...asked,
+            ...renamed,
+            checked,
+            // The first step saves everything but the move.
+            data: moves
+              ? { ...data, environmentId: item.environmentId ?? null }
+              : data,
+            ...(moves ? { moveAfter: { environmentId: goesTo ?? null } } : {}),
+          });
+      },
+      // The dialog reads it again, and says what went wrong.
+      () => answer({ ...asked, data, ...renamed }),
+    );
   };
 
   /** The save is done: the form moves on. */
@@ -401,6 +408,7 @@ export function EditCatalogContent({
               (item.environmentId ?? null))
         }
         {...(shownMove?.checked ? { checked: shownMove.checked } : {})}
+        checking={shownMove?.checking === true}
         {...(shownMove?.moveAfter
           ? {
               next: {
@@ -420,7 +428,10 @@ export function EditCatalogContent({
             }
           : {})}
         run={shownMove?.run ?? { state: "idle" }}
-        onCancel={() => setMove(null)}
+        onCancel={() => {
+          asking.current += 1;
+          setMove(null);
+        }}
         onConfirm={(choice?: GuardrailsMoveChoice) => {
           if (move)
             save(
@@ -450,7 +461,7 @@ export function EditCatalogContent({
           if (footer) {
             return footer({
               isDirty,
-              isSaving: updateMutation.isPending || checking,
+              isSaving: updateMutation.isPending,
               hasBlockingErrors,
               detailsOnly,
               onReset,
@@ -472,15 +483,10 @@ export function EditCatalogContent({
               <Button
                 type="submit"
                 disabled={
-                  updateMutation.isPending ||
-                  checking ||
-                  !isDirty ||
-                  hasBlockingErrors
+                  updateMutation.isPending || !isDirty || hasBlockingErrors
                 }
               >
-                {updateMutation.isPending || checking
-                  ? "Saving..."
-                  : "Save Changes"}
+                {updateMutation.isPending ? "Saving..." : "Save Changes"}
               </Button>
             </Footer>
           );

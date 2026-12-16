@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -475,18 +475,66 @@ describe("EditCatalogContent", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("saves a rename that changes no Guardrails rules straight away, and shows a name the policy holds on the Name field", async () => {
+  it("opens the dialog at once while it reads what a rename does; one that changes no Guardrails rules says so and saves once confirmed, and a name the policy holds is refused there and marked on the Name field", async () => {
     viewAs("editor");
     sent.name = "notes_ops";
-    const check = vi
-      .fn()
-      .mockResolvedValueOnce({
+    // Each read is held until the test lets it answer.
+    let answer: (preview: unknown) => void = () => {};
+    const check = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    );
+    vi.mocked(useCheckServerRulesChange).mockReturnValue(check as never);
+    const onClose = vi.fn();
+    render(<EditCatalogContent item={item} onClose={onClose} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Rename notes to notes_ops?",
+    });
+    expect(dialog).toHaveTextContent(
+      "Checking what happens to its Guardrails rules…",
+    );
+    // The dialog waits for the form's read, and reads nothing itself.
+    expect(vi.mocked(useServerRulesMovePreview)).toHaveBeenLastCalledWith(
+      expect.objectContaining({ enabled: false }),
+    );
+    act(() =>
+      answer({
         from: "Main",
         to: "Main",
         delivery: "policy",
         outcome: "none",
-      })
-      .mockResolvedValueOnce({
+      }),
+    );
+    expect(
+      await within(dialog).findByText(
+        "No Guardrails rules change with the new name.",
+      ),
+    ).toBeInTheDocument();
+    expect(mutate).not.toHaveBeenCalled();
+    mutate.mockImplementationOnce((_variables, { onSuccess }) =>
+      onSuccess({ guardrailsRules: null }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Rename server" }),
+    );
+    expect(mutate).toHaveBeenLastCalledWith(
+      {
+        id: "cat-1",
+        data: expect.objectContaining({ name: "notes_ops" }),
+        environmentBefore: null,
+        quietGuardrails: true,
+      },
+      expect.anything(),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    act(() =>
+      answer({
         from: "Main",
         to: "Main",
         delivery: "policy",
@@ -494,32 +542,20 @@ describe("EditCatalogContent", () => {
         reason:
           "Guardrails policy rules exist for server name notes_ops and would collide. Choose another name.",
         nameConflict: true,
-      });
-    vi.mocked(useCheckServerRulesChange).mockReturnValue(check);
-    render(<EditCatalogContent item={item} onClose={vi.fn()} />);
-
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
-    expect(mutate).toHaveBeenLastCalledWith(
-      {
-        id: "cat-1",
-        data: expect.objectContaining({ name: "notes_ops" }),
-        environmentBefore: null,
-      },
-      expect.anything(),
-    );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(formApi.setError).toHaveBeenCalledWith("name", {
-        type: "server",
-        message:
-          "Guardrails policy rules exist for server name notes_ops and would collide. Choose another name.",
       }),
     );
+    const refused = await screen.findByRole("dialog", {
+      name: "notes can't be renamed to notes_ops",
+    });
+    expect(refused).toHaveTextContent(
+      "Guardrails policy rules exist for server name notes_ops and would collide. Choose another name.",
+    );
+    expect(formApi.setError).toHaveBeenCalledWith("name", {
+      type: "server",
+      message:
+        "Guardrails policy rules exist for server name notes_ops and would collide. Choose another name.",
+    });
     expect(mutate).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("sends the configuration for someone who may add servers", async () => {

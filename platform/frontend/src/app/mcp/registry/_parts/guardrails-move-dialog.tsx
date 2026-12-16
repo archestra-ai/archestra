@@ -60,6 +60,7 @@ export function GuardrailsMoveDialog({
   clone,
   deleting,
   checked,
+  checking = false,
   next,
   run,
   onCancel,
@@ -88,8 +89,13 @@ export function GuardrailsMoveDialog({
    * what else goes with it.
    */
   deleting?: { details?: ReactNode };
-  /** What the form read before it opened the dialog: not read again. */
+  /** What the form read before it opened the dialog, or since: not read again. */
   checked?: Preview;
+  /**
+   * The form is still reading it: the dialog opens at once and waits for
+   * `checked`, without reading it itself.
+   */
+  checking?: boolean;
   /**
    * The move asked for with the rename, made once the rename's rules have
    * followed the new name: the dialog offers it in place of Done.
@@ -110,7 +116,7 @@ export function GuardrailsMoveDialog({
     ...(renamed !== undefined ? { name: renamed } : {}),
     ...(clone ? { clone: true } : {}),
     ...(deleting ? { deleting: true } : {}),
-    enabled: open && !started && !checked,
+    enabled: open && !started && !checked && !checking,
   });
   // What the form asked about: kept while the move runs, when it is read no
   // more, and while the dialog closes, so it does not empty as it fades.
@@ -124,7 +130,13 @@ export function GuardrailsMoveDialog({
       setChoice(null);
     }
   }
-  const read = preview.isFetching ? undefined : preview.data;
+  // What the form read after the dialog opened.
+  if (open && wasOpen && !started && checked && checked !== asked)
+    setAsked(checked);
+  // Its own read counts only where the form left it to read: a cached one
+  // would otherwise take the place of what the form read.
+  const read =
+    preview.isFetching || checked || checking ? undefined : preview.data;
   if (open && wasOpen && !started && read && read !== asked) setAsked(read);
   const found = asked;
   const viaPull = found?.delivery === "pull_request";

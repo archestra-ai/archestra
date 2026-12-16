@@ -36,6 +36,13 @@ export function DeleteCatalogDialog({
     enabled: !!item,
   });
   const [run, setRun] = useState<GuardrailsMoveRun>({ state: "idle" });
+  // Each opening starts anew; a closing one keeps saying how it ended, so
+  // it does not turn back into the question as it fades.
+  const [wasOpen, setWasOpen] = useState(false);
+  if (!!item !== wasOpen) {
+    setWasOpen(!!item);
+    if (item) setRun({ state: "idle" });
+  }
   // The server as last shown: the dialog keeps naming it while it closes.
   const last = useRef(item);
   if (item) last.current = item;
@@ -65,12 +72,10 @@ export function DeleteCatalogDialog({
   // before it is confirmed, and follows the pull request that does it.
   if (guardrails) {
     const close = () => {
-      setRun({ state: "idle" });
       onFollowing?.(false);
       onClose();
     };
     const deleted = () => {
-      setRun({ state: "idle" });
       onDeleted?.();
       onClose();
     };

@@ -406,7 +406,11 @@ describe("environment folders under Git sync", () => {
       },
     });
     vi.mocked(useAppaGithubSync).mockReturnValue({
-      data: { environmentFolders: folders },
+      data: {
+        enabled: true,
+        source: { repository: "acme/policies" },
+        environmentFolders: folders,
+      },
       refetch,
     } as unknown as ReturnType<typeof useAppaGithubSync>);
     mutation.mutate.mockImplementation((_variables, options) =>
@@ -423,6 +427,17 @@ describe("environment folders under Git sync", () => {
     });
     fireEvent.click(editor.getByRole("button", { name: "Save" }));
 
+    // Under Git sync, the dialog opens at once and reads what the save
+    // writes there.
+    expect(
+      screen.getByRole("dialog", {
+        name: "Rename Public tools to Public tools v2?",
+        hidden: true,
+      }),
+    ).toHaveTextContent(
+      "Checking what the save changes on the policy repository…",
+    );
+
     // The editor stays open under it: a modal that hides the rest from the
     // accessibility tree here, where the dialog is not portalled over it.
     const asked = await screen.findByRole("dialog", {
@@ -433,8 +448,10 @@ describe("environment folders under Git sync", () => {
       environmentId: "public",
       name: "Public tools v2",
     });
-    expect(asked).toHaveTextContent(
-      "Renames environments/public-tools to environments/public-tools-v2",
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(
+        "Renames environments/public-tools to environments/public-tools-v2",
+      ),
     );
     // Nothing is saved until it is confirmed.
     expect(mutation.mutate).not.toHaveBeenCalled();
@@ -467,6 +484,77 @@ describe("environment folders under Git sync", () => {
     expect(running).toHaveTextContent(
       "Waiting for its checks, then it merges by itself",
     );
+  });
+
+  test("under Git sync, a new environment is created at once, with no preview, and its folder's pull request is followed", async () => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("create=1") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    vi.mocked(useFeature).mockImplementation((feature) =>
+      feature === "environmentNamespaces" ? [] : feature === "openappaEnabled",
+    );
+    const check = vi.fn();
+    vi.mocked(useCheckEnvironmentFolders).mockReturnValue(
+      check as unknown as ReturnType<typeof useCheckEnvironmentFolders>,
+    );
+    const folders = {
+      state: "pull_open" as const,
+      changes: [],
+      pull: { number: 19, url: "https://github.com/acme/policies/pull/19" },
+      autoMerge: true,
+      checkedAt: "2026-12-15T10:00:00.000Z",
+    };
+    const refetch = vi.fn().mockResolvedValue({
+      data: {
+        environmentFolders: {
+          ...folders,
+          checkedAt: "2026-12-15T09:00:00.000Z",
+        },
+      },
+    });
+    vi.mocked(useAppaGithubSync).mockReturnValue({
+      data: {
+        enabled: true,
+        source: { repository: "acme/policies" },
+        environmentFolders: folders,
+      },
+      refetch,
+    } as unknown as ReturnType<typeof useAppaGithubSync>);
+    mutation.mutate.mockImplementation((_variables, options) =>
+      options?.onSuccess?.({ id: "audit" }),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EnvironmentsSection canEdit canDelete />
+      </QueryClientProvider>,
+    );
+    const editor = within(screen.getByRole("dialog"));
+    fireEvent.change(editor.getByPlaceholderText("e.g. Production"), {
+      target: { value: "Audit" },
+    });
+    fireEvent.click(editor.getByRole("button", { name: "Save" }));
+
+    const running = await screen.findByRole("dialog", {
+      name: "Creating Audit",
+      hidden: true,
+    });
+    expect(check).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(mutation.mutate).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "Audit" }),
+        expect.anything(),
+      ),
+    );
+    await waitFor(() => expect(running).toHaveTextContent("Audit created"));
+    expect(running).toHaveTextContent("#19");
+    expect(
+      within(running).queryByRole("button", {
+        name: "Create environment",
+        hidden: true,
+      }),
+    ).toBeNull();
   });
 });
 

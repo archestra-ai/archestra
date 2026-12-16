@@ -291,6 +291,7 @@ describe("McpCatalogItemDetailPage overview", () => {
     vi.mocked(useRouter).mockReturnValue({
       push: vi.fn(),
       replace: vi.fn(),
+      prefetch: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
     vi.mocked(usePathname).mockReturnValue("/mcp/registry/cat-1");
     vi.mocked(useSearchParams).mockReturnValue(
@@ -592,6 +593,7 @@ describe("McpCatalogItemDetailPage overview", () => {
     vi.mocked(useRouter).mockReturnValue({
       push,
       replace: vi.fn(),
+      prefetch: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
     // A remote connection whose token was rejected: a row exists, and it is
     // not working. Deriving the status from the row alone read "Connected"
@@ -986,6 +988,7 @@ describe("McpCatalogItemDetailPage installations", () => {
     vi.mocked(useRouter).mockReturnValue({
       push: vi.fn(),
       replace: vi.fn(),
+      prefetch: vi.fn(),
     } as unknown as ReturnType<typeof useRouter>);
     vi.mocked(usePathname).mockReturnValue("/mcp/registry/cat-1");
     vi.mocked(useSearchParams).mockReturnValue(

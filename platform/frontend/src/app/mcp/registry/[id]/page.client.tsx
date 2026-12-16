@@ -265,7 +265,11 @@ export function McpCatalogItemPage({ id }: { id: string }) {
         setIsLeavingAfterDelete(true);
         router.push("/mcp/registry");
       }}
-      onDeletionFollowed={setDeletionFollowed}
+      onDeletionFollowed={(followed) => {
+        setDeletionFollowed(followed);
+        // The registry is where Done leads: loaded meanwhile, it opens at once.
+        if (followed) router.prefetch("/mcp/registry");
+      }}
     />
   );
 }

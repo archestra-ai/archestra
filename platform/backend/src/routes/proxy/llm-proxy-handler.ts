@@ -229,6 +229,7 @@ import {
   estimateCutOffAttemptUsage,
   handleError,
   isRetryableUpstreamConnectionFailure,
+  pickSessionAffinityHeaders,
   planDispatchModeToolCallRewrites,
   poolFailoverReason,
   recordBlockedToolCallMetrics,
@@ -2193,6 +2194,10 @@ async function handleObservedLLMProxy<
       }
     }
 
+    // Session-affinity routing hints mean the same thing on every wire, so
+    // unlike protocol headers they also reach pool members on another wire.
+    const sessionAffinityHeaders = pickSessionAffinityHeaders(headersObj);
+
     // Kimi Code identifies itself with its User-Agent and X-Msh-* headers, as
     // it does when it calls the Kimi Code API directly. Keep them out of the
     // shared forwarding map so `createUpstreamClient` relays them only when
@@ -2239,8 +2244,10 @@ async function handleObservedLLMProxy<
       );
     }
     // Merge per-key extra headers behind any provider-forwarded headers
-    // (anthropic-beta etc.) so protocol-level headers always win.
+    // (anthropic-beta etc.) so protocol-level headers always win. A key's
+    // configured headers win over the client's session-affinity hints.
     const mergedHeaders: Record<string, string> = {
+      ...sessionAffinityHeaders,
       ...(perKeyExtraHeaders ?? {}),
       ...headersToForward,
     };
@@ -2493,6 +2500,7 @@ async function handleObservedLLMProxy<
           // Protocol headers (anthropic-beta, ...) only mean something to a
           // member on the client's own wire.
           headers: {
+            ...sessionAffinityHeaders,
             ...(row.extraHeaders ?? {}),
             ...(sameWire ? headersToForward : {}),
           },

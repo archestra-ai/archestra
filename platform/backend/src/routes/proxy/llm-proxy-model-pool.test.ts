@@ -1344,6 +1344,78 @@ describe("Model pools - LLM Proxy", () => {
     }
   });
 
+  test("forwards session-affinity headers to a member on another wire, but not protocol headers", async ({
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    await app.register(anthropicProxyRoutes);
+    const memberHeaders: Array<Record<string, string> | undefined> = [];
+    vi.spyOn(openaiAdapterFactory, "createClient").mockImplementation(
+      (_apiKey, options) => {
+        memberHeaders.push(options?.defaultHeaders);
+        return createOpenAiTestClient({}) as never;
+      },
+    );
+    const member = await makeLlmProviderApiKey(
+      proxy.organizationId,
+      (await makeSecret({ secret: { apiKey: "sk-healthy" } })).id,
+      { provider: "openai" },
+    );
+    const pool = await ModelPoolModel.create({
+      organizationId: proxy.organizationId,
+      input: {
+        name: "cross-wire-affinity",
+        members: [
+          {
+            providerApiKeyId: member.id,
+            modelId: "gpt-4o-mini",
+            priority: 1,
+            weight: 1,
+            enabled: true,
+          },
+        ],
+      },
+    });
+    const { virtualKey: vk, value: virtualKey } =
+      await VirtualApiKeyModel.create({
+        name: "cross-wire-affinity-client",
+        providerApiKeys: [{ provider: "openai", providerApiKeyId: member.id }],
+      });
+    await ModelPoolModel.setPoolsForVirtualApiKey({
+      organizationId: proxy.organizationId,
+      virtualApiKeyId: vk.id,
+      poolIds: [pool.id],
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/anthropic/${proxy.id}/v1/messages`,
+      remoteAddress: "203.0.113.5",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": virtualKey,
+        "anthropic-version": "2023-06-01",
+        "anthropic-beta": "interleaved-thinking-2025-05-14",
+        "x-claude-code-session-id": "cc-session-1",
+        "x-session-affinity": "affinity-1",
+      },
+      payload: {
+        model: "cross-wire-affinity",
+        max_tokens: 128,
+        messages: [{ role: "user", content: "hello" }],
+      },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.headers["x-archestra-provider-key"]).toBe(member.id);
+    expect(memberHeaders).toEqual([
+      {
+        "x-claude-code-session-id": "cc-session-1",
+        "x-session-affinity": "affinity-1",
+      },
+    ]);
+  });
+
   test("enforces the selected pool member model's team-use policy on uncatalogued pool aliases", async ({
     makeSecret,
     makeLlmProviderApiKey,

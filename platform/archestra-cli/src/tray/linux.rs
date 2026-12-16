@@ -325,7 +325,9 @@ impl Shared {
     /// the menu). What changed: the tooltip, the badge.
     fn refresh_face(&self) -> (bool, bool) {
         let check = lock(&self.check).clone();
-        let Face { tooltip, health } = snapshot::face(&self.home, check.as_ref());
+        let leaving = self.runs.leaving();
+        let Face { tooltip, health } =
+            snapshot::face(&self.home, check.as_ref(), leaving.as_deref());
         let base_url = current_base_url(&self.home);
         {
             let mut known = lock(&self.base_url);
@@ -531,9 +533,13 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
             }
             None => debug!(id, "a click on an item that is gone"),
         },
+        // A run started, went on or ended: the menu, and the badge at once
+        // rather than at the next tick (a disconnect is not connected from
+        // its start).
         Event::Changed => {
             shared.changing.store(false, Ordering::SeqCst);
             update_menu(shared, conn).await;
+            refresh(shared, conn).await;
         }
         Event::Restart => return !restart(shared),
         Event::OfferSessions => work(shared, |seams| {

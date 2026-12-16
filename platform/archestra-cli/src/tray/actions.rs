@@ -424,6 +424,9 @@ pub struct Runs {
     working: std::sync::atomic::AtomicUsize,
     /// The list of the hosts is open ([`Runs::open_hosts`]).
     hosts_open: AtomicBool,
+    /// The address of the deployment that a run takes off this computer
+    /// ([`Runs::leaving`]).
+    leaving: Mutex<Option<String>>,
 }
 
 /// The list of the hosts, open while it lives.
@@ -506,6 +509,22 @@ impl Runs {
         (!self.hosts_open.swap(true, Ordering::SeqCst)).then_some(HostsOpen { runs: self })
     }
 
+    /// The address of the deployment that a run in work disconnects or
+    /// removes. The icon shows it as not connected from the click on: the
+    /// run marks it disconnected only at its end, once its clients are off.
+    pub fn leaving(&self) -> Option<String> {
+        self.leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The deployment of `base_url` is leaving until the guard is dropped.
+    fn leave(&self, base_url: &str) -> Leaving<'_> {
+        *self.leaving.lock().unwrap_or_else(PoisonError::into_inner) = Some(base_url.to_owned());
+        Leaving { runs: self }
+    }
+
     /// No run, and no work of the menu with a dialog that the person may be
     /// reading: the tray icon can start again by itself.
     pub fn quiet(&self) -> bool {
@@ -553,6 +572,21 @@ impl Runs {
     fn lock(&self) -> MutexGuard<'_, Vec<(Job, Cancel)>> {
         // A worker that panicked left the list whole.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A deployment that a run takes off, in [`Runs`] until it is dropped.
+struct Leaving<'r> {
+    runs: &'r Runs,
+}
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        *self
+            .runs
+            .leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -1390,6 +1424,9 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         busy(seams);
         return false;
     };
+    // A disconnect shows on the icon at once, not at the end of the run.
+    let _leaving =
+        matches!(operation, Operation::Disconnect(_)).then(|| seams.runs.leave(&context.base_url));
     let tracked = seams.runs.statuses().put(
         NO_APP,
         RunStatus::operation(&operation.doing(&name, &product), &product),
@@ -2035,11 +2072,12 @@ fn remove(name: &str, seams: &Seams<'_>) {
     if !seams.desktop.ask(&question) {
         return;
     }
+    // The icon shows the deployment as not connected from the yes on.
+    let _leaving = seams.runs.leave(&target.base_url);
     for app in &target.apps {
         match disconnect(app, true, seams) {
             Disconnected::Yes => {}
-            // The notification of the disconnect says what came of the cancel:
-            // the deployment stays.
+            // The menu says what came of the cancel: the deployment stays.
             Disconnected::Cancelled => return,
             Disconnected::No(reason) => {
                 let why = reason
@@ -2913,6 +2951,46 @@ mod tests {
     /// meanwhile the line of the app offers no second Cancel. A removal of
     /// a deployment whose disconnect was cancelled stops there, with no
     /// message: the window of the disconnect says what came of it.
+    /// The icon shows a deployment as not connected from the start of its
+    /// disconnect: the run marks it disconnected only at its end, once its
+    /// clients are off.
+    #[test]
+    fn a_disconnect_of_the_deployment_is_leaving_while_it_runs() {
+        let home = home();
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::answering(&[true]);
+        assert_eq!(test.runs.leaving(), None);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::DisconnectContext {
+                        name: "acme".to_owned(),
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(
+                test.runs.leaving().as_deref(),
+                Some("https://acme.example.com")
+            );
+            go_on.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert_eq!(
+            program.runs(),
+            ["context disconnect acme --events --cancel-on-stdin"]
+        );
+        assert_eq!(test.runs.leaving(), None);
+    }
+
     #[test]
     fn a_cancelled_disconnect_puts_the_app_back_and_stops_a_removal() {
         let home = home();

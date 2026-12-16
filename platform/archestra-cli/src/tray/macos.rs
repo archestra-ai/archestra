@@ -573,7 +573,8 @@ fn refresh(mtm: MainThreadMarker) {
     // The hosts window, while it is open, follows the hosts.
     hosts_window::refresh(mtm);
     let check = lock(&shared.check).clone();
-    let face = snapshot::face(&shared.home, check.as_ref());
+    let leaving = shared.runs.leaving();
+    let face = snapshot::face(&shared.home, check.as_ref(), leaving.as_deref());
     let base_url = current_base_url(&shared.home);
     let revision = brand::follow(&shared.home);
     TRAY.with_borrow_mut(|tray| {
@@ -608,6 +609,16 @@ fn refresh(mtm: MainThreadMarker) {
         tray.shown = Some(wanted);
         if rebranded {
             super::list_among_the_apps(&shared.home);
+        }
+    });
+}
+
+/// Draws the item again on the main thread now, not at the next tick of
+/// its timer: a run started or ended.
+fn refresh_now() {
+    DispatchQueue::main().exec_async(|| {
+        if let Some(mtm) = MainThreadMarker::new() {
+            refresh(mtm);
         }
     });
 }
@@ -966,6 +977,8 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runs: &shared.runs,
         };
         let after = job(&seams);
+        // The icon shows what the run left at once.
+        refresh_now();
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
@@ -1246,6 +1259,13 @@ impl Desktop for MacDesktop {
         if let Some(notice) = self.shared.prompts.notice(tracked) {
             notify(&self.shared, notice);
         }
+    }
+
+    /// The icon shows the run at once: a disconnect is not connected from
+    /// its start.
+    fn run_started(&self, tracked: &Arc<Tracked>) {
+        self.status_changed(tracked);
+        refresh_now();
     }
 
     /// The review window of the sessions, on the main thread; this worker

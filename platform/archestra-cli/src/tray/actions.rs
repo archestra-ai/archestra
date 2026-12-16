@@ -897,19 +897,31 @@ pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> b
         return false;
     };
     tracing::info!(apps = ?waiting, "the tray icon connects the apps that wait, with the sign-in");
-    let ran = run(
-        seams,
-        &[
-            "connect",
-            "--all",
-            "--yes",
-            "--grant-only",
-            "--no-open",
-            "--context",
-            &context.name,
-        ],
-        &cancel,
-    );
+    // Each app that waits by its name: `--all` would also bring back an app
+    // that the person disconnected.
+    let mut ran = None;
+    for id in &waiting {
+        let one = run(
+            seams,
+            &[
+                "connect",
+                id,
+                "--yes",
+                "--grant-only",
+                "--no-open",
+                "--context",
+                &context.name,
+            ],
+            &cancel,
+        );
+        // The first run that failed is the one the notice tells about.
+        if ran.as_ref().is_none_or(|kept: &Ran| kept.succeeded()) {
+            ran = Some(one);
+        }
+    }
+    let Some(ran) = ran else {
+        return false;
+    };
     let connected: Vec<&str> = waiting
         .iter()
         .filter(|id| {
@@ -2724,7 +2736,7 @@ mod tests {
         ));
         assert_eq!(
             program.runs(),
-            ["connect --all --yes --grant-only --no-open --context acme"]
+            ["connect claude-code --yes --grant-only --no-open --context acme"]
         );
         assert_eq!(
             person.notices().last().map(|notice| notice.text.clone()),
@@ -2778,6 +2790,41 @@ mod tests {
         assert_eq!(
             waiting_apps(&test.env, &NoCommands, &outdated),
             ["claude-code"]
+        );
+    }
+
+    /// A new app connects by its name, and an app that the person
+    /// disconnected stays off beside it: the run names no other app.
+    #[test]
+    fn an_auto_connect_names_only_the_apps_that_wait() {
+        let home = home();
+        with_claude_code(home.path());
+        std::fs::create_dir_all(home.path().join(".codex")).expect("codex");
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").clone();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        let receipt = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &remembered::Remembered::of(&receipt))
+            .expect("remembered");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "codex")).expect("off");
+        let check = Check {
+            offered: Some(vec!["claude-code".to_owned(), "codex".to_owned()]),
+            ..signing_in_check()
+        };
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        assert!(auto_connect(
+            &check,
+            &AutoConnect::default(),
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(
+            program.runs(),
+            ["connect claude-code --yes --grant-only --no-open --context acme"]
         );
     }
 

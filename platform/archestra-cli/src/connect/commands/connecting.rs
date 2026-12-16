@@ -401,17 +401,24 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         // A run of the page names one client: it is named where the run
         // asks for one client only.
         let page_run = run.filter(|_| ids.len() == 1);
+        // With no sign-in yet, the approval is this program's sign-in: the
+        // browser approves it alone, and the deployment builds each app's
+        // setup. A run of the Connect page keeps the page's own choices.
+        let signs_in = manifest.cli_grant
+            && run.is_none()
+            && crate::grant::signed_in(&home, remote.base_url()).is_none();
         let started = runtime
             .block_on(approval::start(
                 &remote,
                 &requested,
                 &system.device_name(),
                 page_run,
+                signs_in,
             ))
             .map_err(|error| failed(format!("{error}. {nothing_else}")))?;
         let approval_url = format!("{}{}", remote.base_url(), started.verification_path);
         terminal.say("");
-        terminal.say(&approval_text(&started, &approval_url));
+        terminal.say(&approval_text(&started, &approval_url, signs_in));
         progress.event(&Event::Approval {
             state: ApprovalState::Waiting,
             url: Some(approval_url.clone()),
@@ -1407,10 +1414,11 @@ fn named<'r, 'm>(
 }
 
 /// What the terminal says while the run waits for the person.
-fn approval_text(started: &Started, approval_url: &str) -> String {
+fn approval_text(started: &Started, approval_url: &str, signs_in: bool) -> String {
     let code = &started.user_code;
+    let what = if signs_in { "sign-in" } else { "connection" };
     format!(
-        "Approve the connection in the browser:\n\
+        "Approve the {what} in the browser:\n\
          {approval_url}\n\
          Make sure the code {code} matches the code in the browser.\n\
          \n\
@@ -2166,9 +2174,11 @@ mod tests {
             interval: 1.0,
         };
         let url = "https://archestra.example.com/connection/approve?request=r1";
-        let text = approval_text(&started, url);
+        let text = approval_text(&started, url, false);
         assert!(text.starts_with("Approve the connection in the browser:\n"));
         assert!(text.contains(url));
         assert!(text.contains("Make sure the code ABCD-1234 matches"));
+        let text = approval_text(&started, url, true);
+        assert!(text.starts_with("Approve the sign-in in the browser:\n"));
     }
 }

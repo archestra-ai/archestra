@@ -7,6 +7,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  notInArray,
   or,
   type SQL,
   sql,
@@ -378,9 +379,9 @@ class LimitModel {
   /**
    * Spend counted toward a default user limit, for every user at once, keyed
    * by user id. Same rules as the per-request check (metered, not team-billed,
-   * inside the window, after the user's last reset, within `models`), but
-   * aggregated in SQL so an organization-wide read stays one round trip.
-   * Users without spend are absent from the map.
+   * inside the window, after the user's last reset, within `models`), read
+   * for the whole organization at once. Users without spend are absent from
+   * the map.
    */
   static async getDefaultUserLimitUsageByUser(params: {
     organizationId: string;
@@ -389,74 +390,7 @@ class LimitModel {
     /** Count only this environment's spend; omit for the whole organization. */
     environmentId?: string | null;
   }): Promise<Map<string, LimitSpend>> {
-    const interactions = schema.interactionsTable;
-    // Rows whose media cost is unavailable, found through the partial
-    // interactions_media_cost_unavailable_idx instead of reading every row's
-    // response: detoasting the window's payloads dominated this read.
-    const mediaCostUnavailable = buildMediaCostUnavailableSubquery(
-      params.cleanupInterval,
-    );
-    const costUnavailable = sql`(${mediaCostUnavailable.id} IS NOT NULL)`;
-    const conditions: SQL[] = [
-      isNotNull(interactions.userId),
-      eq(interactions.billingMode, "metered"),
-      isNull(interactions.billingTeamId),
-      buildUsagePeriodStartCondition(params.cleanupInterval),
-      buildAfterUsageResetCondition({
-        organizationId: params.organizationId,
-        userId: interactions.userId,
-        createdAt: interactions.createdAt,
-      }),
-      sql`NOT EXISTS (SELECT 1 FROM ${schema.interactionBillingTable} WHERE ${schema.interactionBillingTable.interactionId} = ${interactions.id} AND ${schema.interactionBillingTable.usage}->>'mode' = 'enforce')`,
-    ];
-    if (params.models && params.models.length > 0) {
-      conditions.push(inArray(interactions.model, params.models) as SQL);
-    }
-
-    const selection = {
-      userId: sql<string>`${interactions.userId}`,
-      model: interactions.model,
-      knownCost: sql<string>`coalesce(sum(${interactions.cost}) FILTER (WHERE ${interactions.cost} IS NOT NULL AND NOT ${costUnavailable}), 0)::text`,
-      unpricedTokensIn: sql<number>`coalesce(sum(${interactions.inputTokens}) FILTER (WHERE ${interactions.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
-      unpricedTokensOut: sql<number>`coalesce(sum(${interactions.outputTokens}) FILTER (WHERE ${interactions.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
-    };
-    // Mirrors getDefaultUserLimitUsage: an environment filter uses the
-    // environment snapshotted on the interaction; the organization-wide sum
-    // goes through the (not deleted) agent's organization.
-    const groups = params.environmentId
-      ? await db
-          .select(selection)
-          .from(interactions)
-          .leftJoin(
-            mediaCostUnavailable,
-            eq(mediaCostUnavailable.id, interactions.id),
-          )
-          .where(
-            and(
-              ...conditions,
-              eq(interactions.environmentId, params.environmentId),
-            ),
-          )
-          .groupBy(interactions.userId, interactions.model)
-      : await db
-          .select(selection)
-          .from(interactions)
-          .innerJoin(
-            schema.agentsTable,
-            eq(interactions.profileId, schema.agentsTable.id),
-          )
-          .leftJoin(
-            mediaCostUnavailable,
-            eq(mediaCostUnavailable.id, interactions.id),
-          )
-          .where(
-            and(
-              ...conditions,
-              eq(schema.agentsTable.organizationId, params.organizationId),
-              notDeleted(schema.agentsTable),
-            ),
-          )
-          .groupBy(interactions.userId, interactions.model);
+    const { groups, settled } = await readDefaultUserLimitUsage(params);
 
     const pricing = await ModelModel.findByModelIdsOnly([
       ...new Set(
@@ -464,8 +398,7 @@ class LimitModel {
           .filter(
             (group) =>
               group.model !== null &&
-              (Number(group.unpricedTokensIn) > 0 ||
-                Number(group.unpricedTokensOut) > 0),
+              (group.unpricedTokensIn > 0 || group.unpricedTokensOut > 0),
           )
           .map((group) => group.model as string),
       ),
@@ -481,8 +414,8 @@ class LimitModel {
           group.model,
         );
         const legacy = priceLegacyTokens(
-          Number(group.unpricedTokensIn),
-          Number(group.unpricedTokensOut),
+          group.unpricedTokensIn,
+          group.unpricedTokensOut,
           modelPricing,
         );
         if (legacy.estimated) estimated.add(group.userId);
@@ -494,51 +427,8 @@ class LimitModel {
       );
     }
 
-    const receipt = schema.interactionBillingTable;
-    const componentMatches = params.models?.length
-      ? or(
-          inArray(sql`component->>'model'`, params.models),
-          sql`jsonb_exists_any(component->'modelAliases', ARRAY[${sql.join(
-            params.models.map((model) => sql`${model}`),
-            sql`, `,
-          )}]::text[])`,
-        )
-      : sql`true`;
-    const settled = await db
-      .select({
-        userId: sql<string>`${receipt.userId}`,
-        cost: sql<string>`COALESCE(sum((component->>'cost')::numeric) FILTER (WHERE ${componentMatches}), 0)::text`,
-        estimated: sql<number>`count(*) FILTER (WHERE jsonb_exists_any(${receipt.usage}->'issues', ${PRICE_ISSUES_SQL}))::integer`,
-      })
-      .from(receipt)
-      .leftJoin(
-        sql`LATERAL jsonb_array_elements(${receipt.usage}->'components') AS component`,
-        sql`true`,
-      )
-      .where(
-        and(
-          eq(receipt.organizationId, params.organizationId),
-          isNotNull(receipt.userId),
-          eq(receipt.billingMode, "metered"),
-          isNull(receipt.billingTeamId),
-          sql`${receipt.usage}->>'mode' = 'enforce'`,
-          buildUsagePeriodStartCondition(
-            params.cleanupInterval,
-            receipt.createdAt,
-          ),
-          buildAfterUsageResetCondition({
-            organizationId: params.organizationId,
-            userId: receipt.userId,
-            createdAt: receipt.createdAt,
-          }),
-          params.environmentId
-            ? eq(receipt.environmentId, params.environmentId)
-            : undefined,
-        ),
-      )
-      .groupBy(receipt.userId);
     for (const row of settled) {
-      if (row.estimated > 0) estimated.add(row.userId);
+      if (row.estimated) estimated.add(row.userId);
       costs.set(row.userId, sumMoney([costs.get(row.userId) ?? "0", row.cost]));
     }
 
@@ -1519,6 +1409,27 @@ class LimitModel {
           .limit(1);
         return Boolean(hit);
       }
+    }
+  }
+
+  /**
+   * Delete a bounded batch of the default user limit running totals whose
+   * hours are older than any limit window. The triggers that keep the totals
+   * stop counting calls at the same age (40 days, above the longest window of
+   * a month), so these rows are never read.
+   */
+  static async pruneDefaultUserLimitUsage(): Promise<void> {
+    for (const table of [
+      schema.defaultUserLimitInteractionUsageTable,
+      schema.defaultUserLimitReceiptUsageTable,
+    ]) {
+      await db.execute(sql`
+        DELETE FROM ${table} WHERE ctid IN (
+          SELECT ctid FROM ${table}
+          WHERE ${table.hour} < now()::timestamp - interval '40 days'
+          LIMIT 5000
+        )
+      `);
     }
   }
 
@@ -2504,16 +2415,20 @@ function buildUsagePeriodStartCondition(
   cleanupInterval: LimitCleanupInterval,
   createdAt: AnyPgColumn = schema.interactionsTable.createdAt,
 ): SQL {
+  return sql`${createdAt} >= ${getUsagePeriodStartSql(cleanupInterval)}`;
+}
+
+function getUsagePeriodStartSql(cleanupInterval: LimitCleanupInterval): SQL {
   const rollingInterval =
     LimitModel.rollingCleanupIntervalSqlLiterals[
       cleanupInterval as RollingLimitCleanupInterval
     ];
   if (rollingInterval) {
-    return sql`${createdAt} >= now() - ${rollingInterval}::interval`;
+    return sql`now() - ${rollingInterval}::interval`;
   }
 
   if (isCalendarCleanupInterval(cleanupInterval)) {
-    return sql`${createdAt} >= ${getCalendarPeriodStartSql(cleanupInterval)}`;
+    return getCalendarPeriodStartSql(cleanupInterval);
   }
 
   throw new Error(`Unsupported cleanup interval: ${cleanupInterval}`);
@@ -2666,85 +2581,7 @@ async function getDefaultUserLimitUsage(params: {
   cleanupInterval: LimitCleanupInterval;
   environmentId?: string | null;
 }) {
-  const conditions: SQL[] = [
-    eq(schema.interactionsTable.userId, params.userId),
-    // Subscription-billed traffic (e.g. Claude Pro/Max, ChatGPT Codex) costs
-    // the organization $0 and must not burn down default user limits — the
-    // same rule updateUsageAfterInteraction applies to explicit limits.
-    eq(schema.interactionsTable.billingMode, "metered"),
-    // Team-billed traffic is charged to the team, not to the caller.
-    isNull(schema.interactionsTable.billingTeamId),
-    buildUsagePeriodStartCondition(params.cleanupInterval),
-    buildAfterUsageResetCondition({
-      organizationId: params.organizationId,
-      userId: sql`${params.userId}`,
-      createdAt: schema.interactionsTable.createdAt,
-    }),
-    sql`NOT EXISTS (SELECT 1 FROM ${schema.interactionBillingTable} WHERE ${schema.interactionBillingTable.interactionId} = ${schema.interactionsTable.id} AND ${schema.interactionBillingTable.usage}->>'mode' = 'enforce')`,
-  ];
-
-  if (params.models && params.models.length > 0) {
-    conditions.push(
-      inArray(schema.interactionsTable.model, params.models) as SQL,
-    );
-  }
-
-  // Summed per model in SQL. Fetching each call of the window, and with it
-  // the flag inside its response, detoasted every payload on each request the
-  // limit is checked for. Calls whose media cost is unavailable are found
-  // through the partial interactions_media_cost_unavailable_idx instead.
-  const mediaCostUnavailable = buildMediaCostUnavailableSubquery(
-    params.cleanupInterval,
-  );
-  const costUnavailable = sql`(${mediaCostUnavailable.id} IS NOT NULL)`;
-  const selection = {
-    model: schema.interactionsTable.model,
-    knownCost: sql<string>`coalesce(sum(${schema.interactionsTable.cost}) FILTER (WHERE ${schema.interactionsTable.cost} IS NOT NULL AND NOT ${costUnavailable}), 0)::text`,
-    tokensIn: sql<number>`coalesce(sum(${schema.interactionsTable.inputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
-    tokensOut: sql<number>`coalesce(sum(${schema.interactionsTable.outputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
-    unpricedTokensIn: sql<number>`coalesce(sum(${schema.interactionsTable.inputTokens}) FILTER (WHERE ${schema.interactionsTable.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
-    unpricedTokensOut: sql<number>`coalesce(sum(${schema.interactionsTable.outputTokens}) FILTER (WHERE ${schema.interactionsTable.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
-  };
-
-  // Environment-scoped usage filters on the environment snapshotted on the
-  // interaction at request time. An environment belongs to exactly one org, so
-  // this already scopes to the org without joining the agent — and, like the
-  // incremental environment counter, it must count usage even after the
-  // originating agent is deleted (no `notDeleted(agent)` join).
-  const groups = params.environmentId
-    ? await db
-        .select(selection)
-        .from(schema.interactionsTable)
-        .leftJoin(
-          mediaCostUnavailable,
-          eq(mediaCostUnavailable.id, schema.interactionsTable.id),
-        )
-        .where(
-          and(
-            ...conditions,
-            eq(schema.interactionsTable.environmentId, params.environmentId),
-          ),
-        )
-        .groupBy(schema.interactionsTable.model)
-    : await db
-        .select(selection)
-        .from(schema.interactionsTable)
-        .innerJoin(
-          schema.agentsTable,
-          eq(schema.interactionsTable.profileId, schema.agentsTable.id),
-        )
-        .leftJoin(
-          mediaCostUnavailable,
-          eq(mediaCostUnavailable.id, schema.interactionsTable.id),
-        )
-        .where(
-          and(
-            ...conditions,
-            eq(schema.agentsTable.organizationId, params.organizationId),
-            notDeleted(schema.agentsTable),
-          ),
-        )
-        .groupBy(schema.interactionsTable.model);
+  const { groups, settled } = await readDefaultUserLimitUsage(params);
 
   const modelEntriesByModelId = await ModelModel.findByModelIdsOnly([
     ...new Set(
@@ -2752,65 +2589,21 @@ async function getDefaultUserLimitUsage(params: {
         .filter(
           (group) =>
             group.model !== null &&
-            (Number(group.unpricedTokensIn) > 0 ||
-              Number(group.unpricedTokensOut) > 0),
+            (group.unpricedTokensIn > 0 || group.unpricedTokensOut > 0),
         )
         .map((group) => group.model as string),
     ),
   ]);
 
-  const receipt = schema.interactionBillingTable;
-  const componentMatches = params.models?.length
-    ? or(
-        inArray(sql`component->>'model'`, params.models),
-        sql`jsonb_exists_any(component->'modelAliases', ARRAY[${sql.join(
-          params.models.map((model) => sql`${model}`),
-          sql`, `,
-        )}]::text[])`,
-      )
-    : sql`true`;
-  const [settled] = await db
-    .select({
-      cost: sql<string>`COALESCE(sum((component->>'cost')::numeric) FILTER (WHERE ${componentMatches}), 0)::text`,
-      tokensIn: sql<number>`COALESCE(sum((component->>'inputTokens')::bigint) FILTER (WHERE ${componentMatches}), 0)::bigint`,
-      tokensOut: sql<number>`COALESCE(sum((component->>'outputTokens')::bigint) FILTER (WHERE ${componentMatches}), 0)::bigint`,
-      estimated: sql<number>`count(*) FILTER (WHERE jsonb_exists_any(${receipt.usage}->'issues', ${PRICE_ISSUES_SQL}))::integer`,
-    })
-    .from(receipt)
-    .leftJoin(
-      sql`LATERAL jsonb_array_elements(${receipt.usage}->'components') AS component`,
-      sql`true`,
-    )
-    .where(
-      and(
-        eq(receipt.organizationId, params.organizationId),
-        eq(receipt.userId, params.userId),
-        eq(receipt.billingMode, "metered"),
-        isNull(receipt.billingTeamId),
-        sql`${receipt.usage}->>'mode' = 'enforce'`,
-        buildUsagePeriodStartCondition(
-          params.cleanupInterval,
-          receipt.createdAt,
-        ),
-        buildAfterUsageResetCondition({
-          organizationId: params.organizationId,
-          userId: sql`${params.userId}`,
-          createdAt: receipt.createdAt,
-        }),
-        params.environmentId
-          ? eq(receipt.environmentId, params.environmentId)
-          : undefined,
-      ),
-    );
   let cost = "0.0000000000";
-  let estimated = Boolean(settled?.estimated);
+  let estimated = settled.some((row) => row.estimated);
   let tokensIn = 0;
   let tokensOut = 0;
   for (const group of groups) {
     // Media with no cost is not counted, and no price would change that, so
-    // it is not an estimate either: the sums above leave those calls out.
-    tokensIn += Number(group.tokensIn);
-    tokensOut += Number(group.tokensOut);
+    // it is not an estimate either: the sums leave those calls out.
+    tokensIn += group.tokensIn;
+    tokensOut += group.tokensOut;
     cost = sumMoney([cost, group.knownCost]);
 
     if (!group.model) {
@@ -2822,22 +2615,372 @@ async function getDefaultUserLimitUsage(params: {
       group.model,
     );
     const legacy = priceLegacyTokens(
-      Number(group.unpricedTokensIn),
-      Number(group.unpricedTokensOut),
+      group.unpricedTokensIn,
+      group.unpricedTokensOut,
       pricing,
     );
     estimated ||= legacy.estimated;
     cost = sumMoney([cost, legacy.cost]);
   }
-  tokensIn += Number(settled?.tokensIn ?? 0);
-  tokensOut += Number(settled?.tokensOut ?? 0);
-  cost = sumMoney([cost, settled?.cost ?? "0"]);
+  for (const row of settled) {
+    tokensIn += row.tokensIn;
+    tokensOut += row.tokensOut;
+    cost = sumMoney([cost, row.cost]);
+  }
   return {
     cost: Number(cost),
     estimated,
     tokensIn,
     tokensOut,
   };
+}
+
+type DefaultUserLimitUsageGroup = {
+  userId: string;
+  model: string | null;
+  knownCost: string;
+  tokensIn: number;
+  tokensOut: number;
+  unpricedTokensIn: number;
+  unpricedTokensOut: number;
+};
+
+type DefaultUserLimitSettledUsage = {
+  userId: string;
+  cost: string;
+  tokensIn: number;
+  tokensOut: number;
+  estimated: boolean;
+};
+
+/**
+ * Spend counted toward a default user limit, per user and model, with the
+ * settled (receipt) spend per user. Metered, not team-billed, inside the
+ * window, after the user's last reset, within `models`; an environment
+ * override counts the environment snapshotted on the call, the organization
+ * default the calls of the organization's (not deleted) agents.
+ *
+ * Whole hours come from the running totals the database keeps
+ * (`default_user_limit_interaction_usage`, `default_user_limit_receipt_usage`),
+ * so the read does not grow with the calls of the window. Raw rows are read
+ * only before the first whole hour of a user's window (a rolling window or a
+ * reset rarely starts on the hour) and before the totals started.
+ */
+async function readDefaultUserLimitUsage(params: {
+  organizationId: string;
+  /** One user's spend; omit for every user of the organization. */
+  userId?: string;
+  models: string[] | null;
+  cleanupInterval: LimitCleanupInterval;
+  environmentId?: string | null;
+}): Promise<{
+  groups: DefaultUserLimitUsageGroup[];
+  settled: DefaultUserLimitSettledUsage[];
+}> {
+  const interactions = schema.interactionsTable;
+  const receipt = schema.interactionBillingTable;
+  const totals = schema.defaultUserLimitInteractionUsageTable;
+  const receiptTotals = schema.defaultUserLimitReceiptUsageTable;
+  const models = params.models?.length ? params.models : null;
+  const { period, resetWindows } = await readDefaultUserLimitWindows(params);
+
+  // Users reset inside the period count from their reset; everyone else from
+  // the start of the period.
+  const resetUserIds = resetWindows.map((window) => window.userId);
+  const inPeriodWindow = (userId: AnyPgColumn) =>
+    params.userId
+      ? resetWindows.length === 0
+        ? eq(userId, params.userId)
+        : sql`false`
+      : and(
+          isNotNull(userId),
+          resetUserIds.length ? notInArray(userId, resetUserIds) : undefined,
+        );
+  const rawRows = (userId: AnyPgColumn, createdAt: AnyPgColumn) =>
+    or(
+      ...[
+        ...(period.raw ? [{ ...period, userId: null }] : []),
+        ...resetWindows.filter((window) => window.raw),
+      ].map((window) =>
+        and(
+          window.userId === null
+            ? inPeriodWindow(userId)
+            : eq(userId, window.userId),
+          sql`${createdAt} >= ${window.start}::timestamp`,
+          sql`${createdAt} < ${window.totalsFrom}::timestamp`,
+        ),
+      ),
+    );
+  const totalRows = (userId: AnyPgColumn, hour: AnyPgColumn) =>
+    or(
+      and(
+        inPeriodWindow(userId),
+        sql`${hour} >= ${period.totalsFrom}::timestamp`,
+      ),
+      ...resetWindows.map((window) =>
+        and(
+          eq(userId, window.userId),
+          sql`${hour} >= ${window.totalsFrom}::timestamp`,
+        ),
+      ),
+    );
+  const readsRaw = period.raw || resetWindows.some((window) => window.raw);
+
+  // Summed per model in SQL. Fetching each call, and with it the flag inside
+  // its response, detoasted every payload on each request the limit is
+  // checked for. Calls whose media cost is unavailable are found through the
+  // partial interactions_media_cost_unavailable_idx instead.
+  const mediaCostUnavailable = buildMediaCostUnavailableSubquery(
+    params.cleanupInterval,
+  );
+  const costUnavailable = sql`(${mediaCostUnavailable.id} IS NOT NULL)`;
+  const rawConditions = and(
+    rawRows(interactions.userId, interactions.createdAt),
+    // Subscription-billed traffic (e.g. Claude Pro/Max, ChatGPT Codex) costs
+    // the organization $0 and must not burn down default user limits — the
+    // same rule updateUsageAfterInteraction applies to explicit limits.
+    eq(interactions.billingMode, "metered"),
+    // Team-billed traffic is charged to the team, not to the caller.
+    isNull(interactions.billingTeamId),
+    sql`NOT EXISTS (SELECT 1 FROM ${receipt} WHERE ${receipt.interactionId} = ${interactions.id} AND ${receipt.usage}->>'mode' = 'enforce')`,
+    models ? inArray(interactions.model, models) : undefined,
+  );
+  const rawSelection = {
+    userId: sql<string>`${interactions.userId}`,
+    model: interactions.model,
+    knownCost: sql<string>`coalesce(sum(${interactions.cost}) FILTER (WHERE ${interactions.cost} IS NOT NULL AND NOT ${costUnavailable}), 0)::text`,
+    tokensIn: sql<string>`coalesce(sum(${interactions.inputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
+    tokensOut: sql<string>`coalesce(sum(${interactions.outputTokens}) FILTER (WHERE NOT ${costUnavailable}), 0)::bigint`,
+    unpricedTokensIn: sql<string>`coalesce(sum(${interactions.inputTokens}) FILTER (WHERE ${interactions.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
+    unpricedTokensOut: sql<string>`coalesce(sum(${interactions.outputTokens}) FILTER (WHERE ${interactions.cost} IS NULL AND NOT ${costUnavailable}), 0)::bigint`,
+  };
+  const totalsConditions = and(
+    totalRows(totals.userId, totals.hour),
+    models ? inArray(totals.model, models) : undefined,
+  );
+  const totalsSelection = {
+    userId: totals.userId,
+    model: totals.model,
+    knownCost: sql<string>`coalesce(sum(${totals.cost}), 0)::text`,
+    tokensIn: sql<string>`coalesce(sum(${totals.inputTokens}), 0)::bigint`,
+    tokensOut: sql<string>`coalesce(sum(${totals.outputTokens}), 0)::bigint`,
+    unpricedTokensIn: sql<string>`coalesce(sum(${totals.unpricedInputTokens}), 0)::bigint`,
+    unpricedTokensOut: sql<string>`coalesce(sum(${totals.unpricedOutputTokens}), 0)::bigint`,
+  };
+
+  // Environment-scoped usage filters on the environment snapshotted on the
+  // interaction at request time. An environment belongs to exactly one org, so
+  // this already scopes to the org without joining the agent — and, like the
+  // incremental environment counter, it must count usage even after the
+  // originating agent is deleted (no `notDeleted(agent)` join).
+  const environmentId = params.environmentId;
+  const [rawGroups, totalGroups] = await Promise.all([
+    !readsRaw
+      ? []
+      : environmentId
+        ? db
+            .select(rawSelection)
+            .from(interactions)
+            .leftJoin(
+              mediaCostUnavailable,
+              eq(mediaCostUnavailable.id, interactions.id),
+            )
+            .where(
+              and(rawConditions, eq(interactions.environmentId, environmentId)),
+            )
+            .groupBy(interactions.userId, interactions.model)
+        : db
+            .select(rawSelection)
+            .from(interactions)
+            .innerJoin(
+              schema.agentsTable,
+              eq(interactions.profileId, schema.agentsTable.id),
+            )
+            .leftJoin(
+              mediaCostUnavailable,
+              eq(mediaCostUnavailable.id, interactions.id),
+            )
+            .where(
+              and(
+                rawConditions,
+                eq(schema.agentsTable.organizationId, params.organizationId),
+                notDeleted(schema.agentsTable),
+              ),
+            )
+            .groupBy(interactions.userId, interactions.model),
+    environmentId
+      ? db
+          .select(totalsSelection)
+          .from(totals)
+          .where(and(totalsConditions, eq(totals.environmentId, environmentId)))
+          .groupBy(totals.userId, totals.model)
+      : db
+          .select(totalsSelection)
+          .from(totals)
+          .innerJoin(
+            schema.agentsTable,
+            eq(totals.profileId, schema.agentsTable.id),
+          )
+          .where(
+            and(
+              totalsConditions,
+              eq(schema.agentsTable.organizationId, params.organizationId),
+              notDeleted(schema.agentsTable),
+            ),
+          )
+          .groupBy(totals.userId, totals.model),
+  ]);
+
+  const groupsByKey = new Map<string, DefaultUserLimitUsageGroup>();
+  for (const row of [...rawGroups, ...totalGroups]) {
+    const key = JSON.stringify([row.userId, row.model]);
+    const group = groupsByKey.get(key) ?? {
+      userId: row.userId,
+      model: row.model,
+      knownCost: "0",
+      tokensIn: 0,
+      tokensOut: 0,
+      unpricedTokensIn: 0,
+      unpricedTokensOut: 0,
+    };
+    group.knownCost = sumMoney([group.knownCost, row.knownCost]);
+    group.tokensIn += Number(row.tokensIn);
+    group.tokensOut += Number(row.tokensOut);
+    group.unpricedTokensIn += Number(row.unpricedTokensIn);
+    group.unpricedTokensOut += Number(row.unpricedTokensOut);
+    groupsByKey.set(key, group);
+  }
+
+  const modelList = models
+    ? sql`ARRAY[${sql.join(
+        models.map((model) => sql`${model}`),
+        sql`, `,
+      )}]::text[]`
+    : null;
+  const componentMatches = modelList
+    ? sql`(component->>'model' = ANY(${modelList}) OR jsonb_exists_any(component->'modelAliases', ${modelList}))`
+    : sql`true`;
+  const totalsComponentMatches = modelList
+    ? sql`(${receiptTotals.model} = ANY(${modelList}) OR jsonb_exists_any(${receiptTotals.modelAliases}, ${modelList}))`
+    : sql`true`;
+  const [rawSettled, totalSettled] = await Promise.all([
+    !readsRaw
+      ? []
+      : db
+          .select({
+            userId: sql<string>`${receipt.userId}`,
+            cost: sql<string>`COALESCE(sum((component->>'cost')::numeric) FILTER (WHERE ${componentMatches}), 0)::text`,
+            tokensIn: sql<string>`COALESCE(sum((component->>'inputTokens')::bigint) FILTER (WHERE ${componentMatches}), 0)::bigint`,
+            tokensOut: sql<string>`COALESCE(sum((component->>'outputTokens')::bigint) FILTER (WHERE ${componentMatches}), 0)::bigint`,
+            estimated: sql<number>`count(*) FILTER (WHERE jsonb_exists_any(${receipt.usage}->'issues', ${PRICE_ISSUES_SQL}))::integer`,
+          })
+          .from(receipt)
+          .leftJoin(
+            sql`LATERAL jsonb_array_elements(${receipt.usage}->'components') AS component`,
+            sql`true`,
+          )
+          .where(
+            and(
+              eq(receipt.organizationId, params.organizationId),
+              rawRows(receipt.userId, receipt.createdAt),
+              eq(receipt.billingMode, "metered"),
+              isNull(receipt.billingTeamId),
+              sql`${receipt.usage}->>'mode' = 'enforce'`,
+              environmentId
+                ? eq(receipt.environmentId, environmentId)
+                : undefined,
+            ),
+          )
+          .groupBy(receipt.userId),
+    db
+      .select({
+        userId: receiptTotals.userId,
+        cost: sql<string>`COALESCE(sum(${receiptTotals.cost}) FILTER (WHERE ${totalsComponentMatches}), 0)::text`,
+        tokensIn: sql<string>`COALESCE(sum(${receiptTotals.inputTokens}) FILTER (WHERE ${totalsComponentMatches}), 0)::bigint`,
+        tokensOut: sql<string>`COALESCE(sum(${receiptTotals.outputTokens}) FILTER (WHERE ${totalsComponentMatches}), 0)::bigint`,
+        estimated: sql<number>`COALESCE(sum(${receiptTotals.receipts}) FILTER (WHERE jsonb_exists_any(${receiptTotals.issues}, ${PRICE_ISSUES_SQL})), 0)::integer`,
+      })
+      .from(receiptTotals)
+      .where(
+        and(
+          eq(receiptTotals.organizationId, params.organizationId),
+          totalRows(receiptTotals.userId, receiptTotals.hour),
+          environmentId
+            ? eq(receiptTotals.environmentId, environmentId)
+            : undefined,
+        ),
+      )
+      .groupBy(receiptTotals.userId),
+  ]);
+  const settledByUser = new Map<string, DefaultUserLimitSettledUsage>();
+  for (const row of [...rawSettled, ...totalSettled]) {
+    const settled = settledByUser.get(row.userId) ?? {
+      userId: row.userId,
+      cost: "0",
+      tokensIn: 0,
+      tokensOut: 0,
+      estimated: false,
+    };
+    settled.cost = sumMoney([settled.cost, row.cost]);
+    settled.tokensIn += Number(row.tokensIn);
+    settled.tokensOut += Number(row.tokensOut);
+    settled.estimated ||= Number(row.estimated) > 0;
+    settledByUser.set(row.userId, settled);
+  }
+
+  return {
+    groups: [...groupsByKey.values()],
+    settled: [...settledByUser.values()],
+  };
+}
+
+type DefaultUserLimitWindow = {
+  /** Where counting starts, as `timestamp` text. */
+  start: string;
+  /** The first hour read from the running totals; raw rows before it. */
+  totalsFrom: string;
+  /** Whether any raw rows fall in [start, totalsFrom). */
+  raw: boolean;
+};
+
+/**
+ * The window of the period, and of each user reset inside it (`userId`
+ * narrows it to that user). Timestamps travel as text: `created_at` is
+ * `timestamp without time zone`, and a JS Date would shift by the host's
+ * offset.
+ */
+async function readDefaultUserLimitWindows(params: {
+  organizationId: string;
+  userId?: string;
+  cleanupInterval: LimitCleanupInterval;
+}): Promise<{
+  period: DefaultUserLimitWindow;
+  resetWindows: (DefaultUserLimitWindow & { userId: string })[];
+}> {
+  const resets = schema.userLimitUsageResetsTable;
+  const state = schema.defaultUserLimitUsageStateTable;
+  const countedFrom = sql`COALESCE((SELECT ${state.countedFrom} FROM ${state} WHERE ${state.id} = 1), '-infinity'::timestamp)`;
+  // The first whole hour at or after `start`, unless the totals start later.
+  const totalsFrom = (start: SQL) =>
+    sql`GREATEST(date_trunc('hour', ${start}) + CASE WHEN ${start} > date_trunc('hour', ${start}) THEN interval '1 hour' ELSE interval '0' END, ${countedFrom})`;
+  const window = (start: SQL) =>
+    sql`json_build_object('start', (${start})::text, 'totalsFrom', (${totalsFrom(start)})::text, 'raw', ${totalsFrom(start)} > ${start})`;
+  const periodStart = sql`(${getUsagePeriodStartSql(params.cleanupInterval)})::timestamp`;
+  const { rows } = await db.execute<{
+    period: DefaultUserLimitWindow;
+    resets: (DefaultUserLimitWindow & { userId: string })[] | null;
+  }>(sql`
+    SELECT ${window(sql`period.start`)} AS period,
+      (SELECT json_agg(${window(sql`${resets.resetAt}`)}::jsonb || jsonb_build_object('userId', ${resets.userId}))
+       FROM ${resets}
+       WHERE ${resets.organizationId} = ${params.organizationId}
+         AND ${resets.resetAt} > period.start
+         ${params.userId ? sql`AND ${resets.userId} = ${params.userId}` : sql``}
+      ) AS resets
+    FROM (SELECT ${periodStart} AS start) AS period
+  `);
+  const [row] = rows;
+  return { period: row.period, resetWindows: row.resets ?? [] };
 }
 
 /**
@@ -2860,24 +3003,6 @@ function buildMediaCostUnavailableSubquery(
       ),
     )
     .as("media_cost_unavailable");
-}
-
-/**
- * Only spend after the user's last admin reset counts toward a default user
- * limit. A user who was never reset has no marker, so nothing is excluded.
- */
-function buildAfterUsageResetCondition(params: {
-  organizationId: string;
-  userId:
-    | SQL
-    | typeof schema.interactionsTable.userId
-    | typeof schema.interactionBillingTable.userId;
-  createdAt:
-    | typeof schema.interactionsTable.createdAt
-    | typeof schema.interactionBillingTable.createdAt;
-}): SQL {
-  const resets = schema.userLimitUsageResetsTable;
-  return sql`NOT EXISTS (SELECT 1 FROM ${resets} WHERE ${resets.organizationId} = ${params.organizationId} AND ${resets.userId} = ${params.userId} AND ${resets.resetAt} > ${params.createdAt})`;
 }
 
 // This query runs only after a budget rejection. A readable target is more

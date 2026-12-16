@@ -1366,6 +1366,18 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "internal queue of rollup hours to recompute",
   },
+  defaultUserLimitInteractionUsageTable: {
+    audited: false,
+    reason: "derived hourly totals of interactions for default user limits",
+  },
+  defaultUserLimitReceiptUsageTable: {
+    audited: false,
+    reason: "derived hourly totals of billing receipts for default user limits",
+  },
+  defaultUserLimitUsageStateTable: {
+    audited: false,
+    reason: "internal marker of where default user limit totals start",
+  },
   interactionBillingTable: {
     audited: false,
     reason: "content-free idempotent billing receipts",

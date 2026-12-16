@@ -137,6 +137,11 @@ export {
   default as conversationSharesTable,
 } from "./conversation-share";
 export { default as costExportsTable } from "./cost-export";
+export {
+  defaultUserLimitInteractionUsageTable,
+  defaultUserLimitReceiptUsageTable,
+  defaultUserLimitUsageStateTable,
+} from "./default-user-limit-usage";
 export { default as desktopDevicesTable } from "./desktop-device";
 export { default as desktopDeviceServersTable } from "./desktop-device-server";
 export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";

@@ -130,7 +130,6 @@
     "src/services/agent-connection-setup/agents/cursor.ts",
     "src/services/agent-connection-setup/agents/kimi-code.ts",
     "src/services/agent-connection-setup/agents/opencode.ts",
-    "src/services/agent-connection-setup/plans/startup-wrapper.ts",
     "src/services/agent-connection-setup/agents/pi.ts",
     "src/services/agent-connection-setup/bootstrap/client-connection-installer.ts",
     "src/services/agent-connection-setup/credentials/primary-providers.ts",

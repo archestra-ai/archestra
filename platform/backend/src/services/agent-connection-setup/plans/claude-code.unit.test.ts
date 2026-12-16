@@ -14,7 +14,6 @@ import {
   CLAUDE_APPA_PERMISSIONS_SKIPPED_WARNING,
   claudeCodeAppaPermissionRules,
 } from "../agents/claude-code";
-import { CLAUDE_APPA_PERMISSION_TOOL_NAMES } from "../guard/clients/claude-code";
 import type {
   SetupScriptContext,
   SetupScriptProxySection,

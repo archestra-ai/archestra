@@ -532,7 +532,7 @@ export function connectContextFileName(origin: string): string {
  * number shows "Update available", so a rollback stays silent. 0: no plan yet.
  */
 export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
-  "claude-code": 1,
+  "claude-code": 2,
   cursor: 0,
   codex: 0,
   chatgpt: 0,

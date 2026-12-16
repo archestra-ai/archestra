@@ -3500,6 +3500,7 @@ async function handleStreaming<
         billingEndpoint: ctx.billingEndpoint,
         requestedModel: ctx.requestedModel,
         actualModel: ctx.upstreamAttempt.modelId ?? actualModel,
+        responseModel: streamAdapter.state.model || undefined,
         usage,
         providerName: ctx.upstreamAttempt.provider ?? providerName,
       });
@@ -4941,6 +4942,7 @@ async function handleNonStreaming<
         billingEndpoint: ctx.billingEndpoint,
         requestedModel: ctx.requestedModel,
         actualModel: ctx.upstreamAttempt.modelId ?? actualModel,
+        responseModel: responseModelOf(responseAdapter),
         usage,
         providerName: ctx.upstreamAttempt.provider ?? providerName,
       });
@@ -5124,6 +5126,7 @@ async function handleNonStreaming<
     billingEndpoint: ctx.billingEndpoint,
     requestedModel: ctx.requestedModel,
     actualModel: ctx.upstreamAttempt.modelId ?? actualModel,
+    responseModel: responseModelOf(responseAdapter),
     usage,
     providerName: ctx.upstreamAttempt.provider ?? providerName,
   });
@@ -6067,4 +6070,18 @@ function resolveModelPoolAffinityKey(params: {
     if (value) return value;
   }
   return params.sessionId;
+}
+
+/**
+ * The model a provider's reply says served the request, if it names one. A
+ * router model is priced as this model (see `servedBillingModel`); a reply
+ * that cannot say leaves the request priced as the model it asked for.
+ */
+function responseModelOf(adapter: { getModel(): string }): string | undefined {
+  try {
+    const model: unknown = adapter.getModel();
+    return typeof model === "string" && model.trim() ? model : undefined;
+  } catch {
+    return undefined;
+  }
 }

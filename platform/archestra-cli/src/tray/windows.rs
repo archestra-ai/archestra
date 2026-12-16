@@ -756,7 +756,7 @@ fn menu_changed(window: HWND) {
         return;
     };
     let entries = menu_entries(&shared);
-    let changed = open_menu::change(entries, |entries| {
+    let changed = open_menu::change(entries, tray_dpi(window), |entries| {
         let mut actions = Vec::new();
         let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
         let menu = build_menu(entries, &mut actions, &mut icons)?;

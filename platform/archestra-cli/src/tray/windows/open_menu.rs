@@ -5,18 +5,23 @@
 //! worker whose run changed. Each one reads the state again. A menu of the
 //! same lines in the same places is changed where it is, and drawn again: a
 //! submenu that is open stays open, and the line under the pointer stays
-//! selected. A menu of other lines (a line more, a line less) cannot change
-//! its size while it is open: it closes and opens again at the same point.
+//! selected. An open menu cannot change its size: a menu of other lines (a
+//! line more, a line less), or with a text wider than the menu has room for,
+//! closes and opens again at the same point.
 
 use std::cell::RefCell;
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, TRUE};
-use windows_sys::Win32::Graphics::Gdi::InvalidateRect;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, SIZE, TRUE};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, DeleteObject, GetDC, GetTextExtentPoint32W, HDC, HFONT, InvalidateRect,
+    ReleaseDC, SelectObject,
+};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyMenu, EndMenu, EnumThreadWindows, GetClassNameW, GetMenuItemCount, GetMenuItemInfoW,
     HMENU, MENUITEMINFOW, MFS_HILITE, MFT_SEPARATOR, MIIM_BITMAP, MIIM_FTYPE, MIIM_ID, MIIM_STATE,
-    MIIM_STRING, MIIM_SUBMENU, SetMenuItemInfoW,
+    MIIM_STRING, MIIM_SUBMENU, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SetMenuItemInfoW,
 };
 
 use super::menu_icons::MenuIcons;
@@ -99,11 +104,12 @@ pub(super) fn point() -> Option<POINT> {
 }
 
 /// The state gives the open menu these `entries`, with the menu `fresh`
-/// built from them, its `actions` and its `icons`. `Some`: the lines
-/// changed in place, with the help texts of the ids. `None`: no change, or
-/// the menu closes to open again.
+/// built from them, its `actions` and its `icons`, at the scale `dpi`.
+/// `Some`: the lines changed in place, with the help texts of the ids.
+/// `None`: no change, or the menu closes to open again.
 pub(super) fn change(
     entries: Vec<Entry>,
+    dpi: u32,
     build: impl FnOnce(&[Entry]) -> Option<(HMENU, Vec<Action>, MenuIcons)>,
 ) -> Option<Vec<Action>> {
     let menu = OPEN.with_borrow(|open| {
@@ -112,7 +118,7 @@ pub(super) fn change(
             .map(|open| open.menu)
     })?;
     let (fresh, actions, icons) = build(&entries)?;
-    let kept = same_shape(menu, fresh);
+    let kept = Measure::at(dpi).is_some_and(|measure| fits(menu, fresh, &measure));
     if kept {
         copy_lines(fresh, menu);
     }
@@ -154,29 +160,141 @@ fn shape_of(menu: HMENU, index: i32) -> Option<(bool, HMENU)> {
     (found != 0).then_some((item.fType & MFT_SEPARATOR != 0, item.hSubMenu))
 }
 
-/// The two menus have the same lines in the same places, their submenus
-/// included: one can take the texts, states and bitmaps of the other.
-fn same_shape(one: HMENU, other: HMENU) -> bool {
+/// The open menu `open` can show the lines of `fresh` where it is: the
+/// same lines in the same places, their submenus included, and no text
+/// wider than its column of the open menu has room for. It then takes the
+/// texts, states and bitmaps of `fresh`.
+fn fits(open: HMENU, fresh: HMENU, measure: &Measure) -> bool {
     // SAFETY: plain calls on valid menus.
-    let count = unsafe { GetMenuItemCount(one) };
-    if count < 0 || count != unsafe { GetMenuItemCount(other) } {
+    let count = unsafe { GetMenuItemCount(open) };
+    if count < 0 || count != unsafe { GetMenuItemCount(fresh) } {
         return false;
     }
-    (0..count).all(
-        |index| match (shape_of(one, index), shape_of(other, index)) {
-            (Some((separator, submenu)), Some((other_separator, other_submenu))) => {
-                separator == other_separator
-                    && submenu.is_null() == other_submenu.is_null()
-                    && (submenu.is_null() || same_shape(submenu, other_submenu))
+    let same = (0..count).all(
+        |index| match (shape_of(open, index), shape_of(fresh, index)) {
+            (Some((separator, submenu)), Some((fresh_separator, fresh_submenu))) => {
+                separator == fresh_separator
+                    && submenu.is_null() == fresh_submenu.is_null()
+                    && (submenu.is_null() || fits(submenu, fresh_submenu, measure))
             }
             _ => false,
         },
-    )
+    );
+    if !same {
+        return false;
+    }
+    // The menu is as wide as its widest label plus its widest text after a
+    // tab: each new text must fit in those two columns.
+    let (label, after) = measure.columns(open, count);
+    let (fresh_label, fresh_after) = measure.columns(fresh, count);
+    fresh_label <= label && fresh_after <= after
+}
+
+/// The text of a line. `None`: a line with no text, or no line.
+fn text_of(menu: HMENU, index: i32) -> Option<Vec<u16>> {
+    let mut item = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_STRING,
+        ..MENUITEMINFOW::default()
+    };
+    // SAFETY: the menu is valid; the structure is valid for the call, with
+    // its size set and no text buffer: it gets the length of the text.
+    if unsafe { GetMenuItemInfoW(menu, index as u32, TRUE, &mut item) } == 0 || item.cch == 0 {
+        return None;
+    }
+    let mut text = vec![0u16; item.cch as usize + 1];
+    item.dwTypeData = text.as_mut_ptr();
+    item.cch = text.len() as u32;
+    // SAFETY: as above, with a buffer of `cch` characters.
+    if unsafe { GetMenuItemInfoW(menu, index as u32, TRUE, &mut item) } == 0 {
+        return None;
+    }
+    text.truncate(item.cch as usize);
+    Some(text)
+}
+
+/// Measures the texts of lines in the font of menus, at a scale.
+struct Measure {
+    context: HDC,
+    font: HFONT,
+    before: *mut core::ffi::c_void,
+}
+
+impl Measure {
+    /// The font of menus at the scale `dpi`. `None`: it cannot be read.
+    fn at(dpi: u32) -> Option<Self> {
+        let mut metrics = NONCLIENTMETRICSW {
+            cbSize: size_of::<NONCLIENTMETRICSW>() as u32,
+            ..NONCLIENTMETRICSW::default()
+        };
+        // SAFETY: `metrics` is a valid NONCLIENTMETRICSW of the size given.
+        let read = unsafe {
+            SystemParametersInfoForDpi(
+                SPI_GETNONCLIENTMETRICS,
+                metrics.cbSize,
+                (&raw mut metrics).cast(),
+                0,
+                dpi,
+            )
+        };
+        if read == 0 {
+            return None;
+        }
+        // SAFETY: a font of the metrics, deleted in `drop`; the screen's
+        // device context, given back in `drop`.
+        unsafe {
+            let font = CreateFontIndirectW(&metrics.lfMenuFont);
+            if font.is_null() {
+                return None;
+            }
+            let context = GetDC(std::ptr::null_mut());
+            let before = SelectObject(context, font);
+            Some(Self {
+                context,
+                font,
+                before,
+            })
+        }
+    }
+
+    fn width(&self, text: &[u16]) -> i32 {
+        let mut size = SIZE::default();
+        // SAFETY: the context holds the font; the text is valid for its
+        // length.
+        unsafe { GetTextExtentPoint32W(self.context, text.as_ptr(), text.len() as i32, &mut size) };
+        size.cx
+    }
+
+    /// The widest label of the `count` lines of `menu`, and the widest text
+    /// after a tab.
+    fn columns(&self, menu: HMENU, count: i32) -> (i32, i32) {
+        let tab = u16::from(b'\t');
+        (0..count)
+            .filter_map(|index| text_of(menu, index))
+            .fold((0, 0), |(label, after), text| {
+                let (left, right) = match text.iter().position(|&c| c == tab) {
+                    Some(at) => (&text[..at], &text[at + 1..]),
+                    None => (&text[..], &text[..0]),
+                };
+                (label.max(self.width(left)), after.max(self.width(right)))
+            })
+    }
+}
+
+impl Drop for Measure {
+    fn drop(&mut self) {
+        // SAFETY: the objects that `at` made, on this thread.
+        unsafe {
+            SelectObject(self.context, self.before);
+            ReleaseDC(std::ptr::null_mut(), self.context);
+            DeleteObject(self.font);
+        }
+    }
 }
 
 /// Gives each line of `to` the text, the state, the id and the bitmap of
-/// the line of `from` in its place, in the submenus too. A menu of the same
-/// shape ([`same_shape`]). The line that the open menu selects stays
+/// the line of `from` in its place, in the submenus too. A menu that fits
+/// ([`fits`]). The line that the open menu selects stays
 /// selected.
 fn copy_lines(from: HMENU, to: HMENU) {
     // SAFETY: plain call on a valid menu.

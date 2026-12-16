@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { DreamerProposal } from "./dreamer.query";
-import { dreamerSendPrompt, proposalDiff } from "./dreamer.utils";
+import type { DreamerProposal, DreamerRun } from "./dreamer.query";
+import {
+  dreamerSendPrompt,
+  proposalDiff,
+  runStatusLabel,
+} from "./dreamer.utils";
 
 describe("proposalDiff", () => {
   it("shows a skill edit as its old parts removed and new parts added", () => {
@@ -38,6 +42,26 @@ describe("proposalDiff", () => {
       path: "setup",
       lines: [{ kind: "add", text: "Add a hook" }],
     });
+  });
+});
+
+describe("runStatusLabel", () => {
+  it("counts the sessions the Miner went through, then the calls of the run", () => {
+    expect(
+      runStatusLabel(
+        run({ stage: "miner", sessions: 300, sessionsMined: 120 }),
+      ),
+    ).toBe("Miner 120/300");
+    expect(
+      runStatusLabel(
+        run({
+          stage: "grouper",
+          sessions: 300,
+          sessionsMined: 300,
+          callsDone: 17,
+        }),
+      ),
+    ).toBe("Grouper · 17 calls · 300 sessions");
   });
 });
 
@@ -85,5 +109,25 @@ function proposal(
     lessonIds: [],
     label: null,
     ...fields,
+  };
+}
+
+function run(overrides: Partial<DreamerRun>): DreamerRun {
+  return {
+    id: "run-1",
+    seq: 2,
+    status: "running",
+    pipelineVersion: "abc",
+    error: null,
+    startedByUserId: null,
+    startedByName: null,
+    startedAt: "2026-12-16T00:00:00Z",
+    finishedAt: null,
+    sessionsLimit: 300,
+    sessions: null,
+    sessionsMined: 0,
+    stage: null,
+    callsDone: 0,
+    ...overrides,
   };
 }

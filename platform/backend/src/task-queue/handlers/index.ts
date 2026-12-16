@@ -169,14 +169,6 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   taskQueueService.registerHandler("dreamer_run", async (payload, context) =>
     (await port("dreamerRun")).handleDreamerRun(payload, context),
   );
-  taskQueueService.registerHandler(
-    "coding_session_mine",
-    async (payload, context) =>
-      (await port("codingSessionMine")).handleCodingSessionMine(
-        payload,
-        context,
-      ),
-  );
   taskQueueService.registerHandler("auto_routing_dispatch", () =>
     autoRoutingDispatcher.dispatch(),
   );

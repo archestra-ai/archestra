@@ -1,5 +1,3 @@
-import { eq } from "drizzle-orm";
-import config from "@/config";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -13,12 +11,10 @@ import {
 
 describe("PUT /api/session-uploads/sessions/:clientId/:sessionId", () => {
   let app: FastifyInstanceWithZod;
-  const dreamerWasOn = config.dreamer.enabled;
   beforeEach(async () => {
     app = await sessionUploadApp();
   });
   afterEach(async () => {
-    config.dreamer.enabled = dreamerWasOn;
     await app.close();
   });
 
@@ -72,29 +68,6 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId", () => {
     });
   });
 
-  test("queues the dreamer's review of a complete session only where the dreamer is on", async ({
-    makeUser,
-    makeOrganization,
-  }) => {
-    const organizationId = (await makeOrganization()).id;
-    const client = await signedInDevice({
-      organizationId,
-      userId: (await makeUser()).id,
-    });
-    const transcript = sessionFile("s1.jsonl", "one\n");
-
-    config.dreamer.enabled = false;
-    await putSession(client.token, [transcript.entry]);
-    await putFile(client.token, transcript);
-    expect(await reviewsQueued()).toBe(0);
-
-    config.dreamer.enabled = true;
-    // Sent again with nothing missing: the session is complete.
-    const again = await putSession(client.token, [transcript.entry]);
-    expect(again.json()).toEqual({ missing: [] });
-    expect(await reviewsQueued()).toBe(1);
-  });
-
   test("refuses a path that leaves the session's folder and a list that names a file twice", async ({
     makeUser,
     makeOrganization,
@@ -139,13 +112,5 @@ describe("PUT /api/session-uploads/sessions/:clientId/:sessionId", () => {
       payload: file.gzip,
     });
     expect(response.statusCode, response.body).toBe(200);
-  }
-
-  async function reviewsQueued() {
-    const tasks = await db
-      .select()
-      .from(schema.tasksTable)
-      .where(eq(schema.tasksTable.taskType, "coding_session_mine"));
-    return tasks.length;
   }
 });

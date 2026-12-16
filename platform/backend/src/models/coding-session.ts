@@ -180,15 +180,39 @@ class CodingSessionModel {
       });
   }
 
-  /** The files of the session that the deployment has, at their hash. */
-  static async heldFiles(
-    codingSessionId: string,
-  ): Promise<Array<{ path: string; sha256: string }>> {
-    const files = schema.codingSessionFilesTable;
-    return db
-      .select({ path: files.path, sha256: files.sha256 })
-      .from(files)
-      .where(eq(files.codingSessionId, codingSessionId));
+  /**
+   * The sessions a dreamer run reviews: each person's newest `limit` (all
+   * when `limit` is null) whose transcript arrived, newest first.
+   */
+  static async findForRun(
+    organizationId: string,
+    limit: number | null,
+  ): Promise<Array<{ id: string; userId: string; sessionId: string }>> {
+    const result = await db.execute<{
+      id: string;
+      user_id: string;
+      session_id: string;
+    }>(sql`
+      select ranked.id, ranked.user_id, ranked.session_id from (
+        select cs.id, cs.user_id, cs.session_id, row_number() over (
+          partition by cs.user_id
+          order by coalesce(cs.ended_at, cs.started_at, cs.created_at) desc, cs.id desc
+        ) as n
+        from ${schema.codingSessionsTable} cs
+        where cs.organization_id = ${organizationId}
+          and exists (
+            select 1 from ${schema.codingSessionFilesTable} f
+            where f.coding_session_id = cs.id
+              and f.path = cs.session_id || '.jsonl'
+          )
+      ) ranked
+      where ${limit === null ? sql`true` : sql`ranked.n <= ${limit}`}
+      order by ranked.user_id, ranked.n`);
+    return result.rows.map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      sessionId: row.session_id,
+    }));
   }
 
   /** A session as the dreamer's review reads it, with its transcript's bytes. */

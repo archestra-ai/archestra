@@ -10,18 +10,25 @@ import {
   recordEntries,
   systemPrompt,
 } from "@archestra/dreamer-rs";
-import { generateText } from "ai";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
+import CodingSessionModel from "@/models/coding-session";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
+import { dreamerGenerateText } from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
+import {
+  type MinerAsk,
+  MinerModelError,
+  mineSession,
+  resolveMiner,
+} from "@/services/session-upload-dreamer";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import type { TaskHandlerContext } from "@/types";
 import {
@@ -35,10 +42,13 @@ import {
 } from "@/utils/llm-resolution";
 
 /**
- * The dreamer job: one run over every record of an organization. The Rust
- * core (`@archestra/dreamer-rs`) builds the prompts and applies the answers;
- * this class loads the records, makes the model calls and stores the result.
+ * The dreamer job: one run over each person's newest uploaded sessions (all,
+ * when the run names no number). The Rust core (`@archestra/dreamer-rs`)
+ * builds the prompts and applies the answers; this class loads the records,
+ * makes the model calls and stores the result.
  *
+ * 0. The Miner reviews those sessions, four at a time, and writes their
+ *    records. Uploading a session does not review it: only a run does.
  * 1. The Grouper puts the tasks and problems no earlier run went through
  *    into insights, one call at a time. Earlier insights keep their ids.
  * 2. The Curator finds the lessons of the insights and writes a proposal for
@@ -64,12 +74,21 @@ class DreamerJob {
       await DreamerRunModel.markRunning(run.id);
       let state: JobState | null = isJobState(run.state) ? run.state : null;
       if (!state) {
-        state = await this.prepare(run.organizationId, run.sessionsLimit);
-        await DreamerRunModel.saveState({
-          id: run.id,
-          state,
-          sessions: state.totalSessions,
+        const sessions = await CodingSessionModel.findForRun(
+          run.organizationId,
+          run.sessionsLimit,
+        );
+        await this.mine({
+          runId: run.id,
+          organizationId: run.organizationId,
+          codingSessionIds: sessions.map(({ id }) => id),
+          signal,
         });
+        state = await this.prepare(
+          run.organizationId,
+          sessions.map(({ id }) => id),
+        );
+        await DreamerRunModel.saveState({ id: run.id, state });
       }
       const calls = new Calls({ runId: run.id, ask });
       const curating =
@@ -108,14 +127,68 @@ class DreamerJob {
     }
   }
 
-  /** The entries of every record, split into earlier and new, and the Grouper's start. */
+  /**
+   * The Miner goes through each session the run took, a few at a time, and
+   * writes the records of what it did not review yet. A stopped run that
+   * resumes goes through them again: a session reviewed before costs no
+   * call. A session whose review fails keeps the records it had, and the run
+   * goes on without the rest of it.
+   */
+  private async mine(params: {
+    runId: string;
+    organizationId: string;
+    codingSessionIds: string[];
+    signal: AbortSignal;
+  }): Promise<void> {
+    await DreamerRunModel.startMining({
+      id: params.runId,
+      sessions: params.codingSessionIds.length,
+    });
+    if (params.codingSessionIds.length === 0) return;
+    let ask: MinerAsk;
+    try {
+      ask = await resolveMiner(params.organizationId);
+    } catch (error) {
+      if (error instanceof MinerModelError) {
+        throw new DreamerRunError(error.message);
+      }
+      throw error;
+    }
+    const queue = [...params.codingSessionIds];
+    const worker = async () => {
+      for (
+        let codingSessionId = queue.shift();
+        codingSessionId !== undefined;
+        codingSessionId = queue.shift()
+      ) {
+        try {
+          await mineSession({ codingSessionId, ask, signal: params.signal });
+        } catch (error) {
+          if (params.signal.aborted) throw error;
+          // The message of the error may quote the session.
+          logger.warn(
+            {
+              runId: params.runId,
+              codingSessionId,
+              errorName: error instanceof Error ? error.name : typeof error,
+            },
+            "Dreamer run: the Miner skipped a session",
+          );
+        }
+        await DreamerRunModel.addMined(params.runId);
+      }
+    };
+    await Promise.all(Array.from({ length: MINER_CONCURRENCY }, worker));
+  }
+
+  /** The entries of the records of the run's sessions, split into earlier and new, and the Grouper's start. */
   private async prepare(
     organizationId: string,
-    sessionsLimit: number | null,
+    codingSessionIds: string[],
   ): Promise<JobState> {
     const records = await DreamerRecordModel.findForJob(
       organizationId,
-      sessionsLimit,
+      codingSessionIds,
     );
     const refs = new Map<string, EntryRef>();
     const byRef = new Map<string, string>();
@@ -405,6 +478,8 @@ const dreamerJob = new DreamerJob();
 
 const STATE_VERSION = 1;
 const CURATOR_CONCURRENCY = 4;
+/** Sessions the Miner goes through at once. */
+const MINER_CONCURRENCY = 4;
 /** One call; the prototype allowed 900 s for one `claude -p`. */
 const CALL_TIMEOUT_MS = 15 * 60_000;
 const NO_JSON = "ARCHESTRA_DREAMER_NO_JSON";
@@ -579,9 +654,12 @@ async function resolveModel(organizationId: string): Promise<Ask> {
   );
   const system = systemPrompt();
   // No temperature: the prototype ran `claude -p` with the model's default.
-  return async ({ prompt, signal }) => {
-    const result = await generateText({
+  return ({ prompt, signal }) =>
+    dreamerGenerateText({
+      source: "dreamer:run",
+      provider: resolved.provider,
       model: llm,
+      modelName: model.modelId,
       system,
       prompt,
       maxOutputTokens,
@@ -590,8 +668,6 @@ async function resolveModel(organizationId: string): Promise<Ask> {
         AbortSignal.timeout(CALL_TIMEOUT_MS),
       ]),
     });
-    return result.text;
-  };
 }
 
 /** The camelCase setups as one core `AgentSetup`. */

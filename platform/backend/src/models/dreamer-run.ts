@@ -122,19 +122,38 @@ class DreamerRunModel {
     return run?.state ?? null;
   }
 
+  /**
+   * The Miner's step begins (again, when a stopped run resumes): the run took
+   * `sessions` uploaded sessions, and none is gone through yet.
+   */
+  static async startMining(params: {
+    id: string;
+    sessions: number;
+  }): Promise<void> {
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({ stage: "miner", sessions: params.sessions, sessionsMined: 0 })
+      .where(eq(schema.dreamerRunsTable.id, params.id));
+  }
+
+  /** Count one more session the Miner went through. */
+  static async addMined(id: string): Promise<void> {
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({
+        sessionsMined: sql`${schema.dreamerRunsTable.sessionsMined} + 1`,
+      })
+      .where(eq(schema.dreamerRunsTable.id, id));
+  }
+
   /** Keep the job's state, so a stopped run resumes from it, and its step. */
   static async saveState(params: {
     id: string;
     state: Record<string, unknown> & { stage: DreamerRunStage };
-    sessions?: number;
   }): Promise<void> {
     await db
       .update(schema.dreamerRunsTable)
-      .set({
-        state: params.state,
-        stage: params.state.stage,
-        ...(params.sessions !== undefined && { sessions: params.sessions }),
-      })
+      .set({ state: params.state, stage: params.state.stage })
       .where(eq(schema.dreamerRunsTable.id, params.id));
   }
 
@@ -350,6 +369,7 @@ const runColumns = {
   finishedAt: schema.dreamerRunsTable.finishedAt,
   sessionsLimit: schema.dreamerRunsTable.sessionsLimit,
   sessions: schema.dreamerRunsTable.sessions,
+  sessionsMined: schema.dreamerRunsTable.sessionsMined,
   stage: schema.dreamerRunsTable.stage,
   callsDone: schema.dreamerRunsTable.callsDone,
 };

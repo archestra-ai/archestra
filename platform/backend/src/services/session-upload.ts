@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import config from "@/config";
-import logger from "@/logging";
 import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import DesktopDeviceModel from "@/models/desktop-device";
@@ -12,7 +11,6 @@ import {
   desktopTunnelService,
 } from "@/services/desktop-mcp/desktop-tunnel";
 import { softDeletedUsers } from "@/services/soft-deleted-users";
-import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type { DreamerAgentSetup } from "@/types/dreamer";
 import {
@@ -73,9 +71,6 @@ class SessionUploadService {
       sessionId: params.sessionId,
       body: params.body,
     });
-    if (missing.length === 0) {
-      await this.whenComplete(params);
-    }
     return missing;
   }
 
@@ -116,13 +111,6 @@ class SessionUploadService {
       sha256,
       gzip: params.gzip,
     });
-    const held = await CodingSessionModel.heldFiles(session.id);
-    const complete = session.files.every((file) =>
-      held.some(
-        (have) => have.path === file.path && have.sha256 === file.sha256,
-      ),
-    );
-    if (complete) await this.whenComplete(params);
     return { path: named.path, size: named.size, sha256 };
   }
 
@@ -165,36 +153,6 @@ class SessionUploadService {
       });
     }
     return [];
-  }
-
-  // === private ===
-
-  /** A session whose every file arrived goes to the dreamer, where it is on. */
-  private async whenComplete(params: {
-    caller: Caller;
-    clientId: CodingSessionClientId;
-    sessionId: string;
-  }): Promise<void> {
-    if (!config.dreamer.enabled) return;
-    const session = await CodingSessionModel.find({
-      owner: params.caller.owner,
-      clientId: params.clientId,
-      sessionId: params.sessionId,
-    });
-    if (!session) return;
-    try {
-      await taskQueueService.enqueue({
-        taskType: "coding_session_mine",
-        payload: { codingSessionId: session.id },
-        maxAttempts: 3,
-      });
-    } catch (error) {
-      // The upload stands; the next upload of the session queues it again.
-      logger.warn(
-        { err: error, codingSessionId: session.id },
-        "[SessionUpload] The dreamer's review was not queued",
-      );
-    }
   }
 }
 

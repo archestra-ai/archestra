@@ -23,10 +23,12 @@ export type DreamerRun = {
   finishedAt: string | null;
   /** The run reads only each person's this many newest sessions; null for all. */
   sessionsLimit: number | null;
-  /** How many sessions the run read; null until it read them. */
+  /** How many uploaded sessions the run took; null until it chose them. */
   sessions: number | null;
-  /** The step the run is at; null before the Grouper starts. */
-  stage: "grouper" | "curator" | null;
+  /** How many of those sessions the Miner went through so far. */
+  sessionsMined: number;
+  /** The step the run is at; null before the Miner starts. */
+  stage: "miner" | "grouper" | "curator" | null;
   /** How many model calls the run made so far. */
   callsDone: number;
 };

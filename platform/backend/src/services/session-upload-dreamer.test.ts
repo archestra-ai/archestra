@@ -1,7 +1,7 @@
 import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
-import config from "@/config";
+import { vi } from "vitest";
 import db, { schema } from "@/database";
 import {
   LlmProviderApiKeyModelLinkModel,
@@ -13,27 +13,21 @@ import {
   signedInDevice,
   sha256,
 } from "@/routes/session-upload/session-upload.test-helpers";
-import { afterEach, describe, expect, test } from "@/test";
+import { describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
-import { handleCodingSessionMine } from "./session-upload-dreamer";
+import { mineSession, resolveMiner } from "./session-upload-dreamer";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
 const server = useMswServer();
 
-describe("handleCodingSessionMine", () => {
-  const dreamerWasOn = config.dreamer.enabled;
-  afterEach(() => {
-    config.dreamer.enabled = dreamerWasOn;
-  });
-
+describe("mineSession", () => {
   test("reviews an uploaded session into a dreamer record, then only the prompts that came after", async ({
     makeOrganization,
     makeUser,
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    config.dreamer.enabled = true;
     const { organizationId, userId, deviceId } = await setup({
       makeOrganization,
       makeUser,
@@ -77,6 +71,18 @@ describe("handleCodingSessionMine", () => {
     expect(model.prompts[1]).toContain("the first 3 prompts were reviewed");
     const [grown] = await db.select().from(schema.dreamerRecordsTable);
     expect(grown.promptsReviewed).toBe(12);
+
+    // Logs show each call of the Miner, with its model but not its text.
+    await vi.waitFor(async () => {
+      const calls = await db
+        .select()
+        .from(schema.interactionsTable)
+        .where(eq(schema.interactionsTable.source, "dreamer:miner"));
+      expect(calls).toHaveLength(2);
+      expect(calls[0].model).toBe(MODEL);
+      expect(JSON.stringify(calls[0].request)).not.toContain("prompt 0");
+      expect(JSON.stringify(calls[0].response)).not.toContain("built the page");
+    });
   });
 
   test("keeps no record of a session the Miner finds private, and never reviews it again", async ({
@@ -85,7 +91,6 @@ describe("handleCodingSessionMine", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    config.dreamer.enabled = true;
     const owner = await setup({
       makeOrganization,
       makeUser,
@@ -116,7 +121,6 @@ describe("handleCodingSessionMine", () => {
     makeSecret,
     makeLlmProviderApiKey,
   }) => {
-    config.dreamer.enabled = true;
     const owner = await setup({
       makeOrganization,
       makeUser,
@@ -154,7 +158,15 @@ describe("handleCodingSessionMine", () => {
 // === helpers ===
 
 async function mine(codingSessionId: string) {
-  await handleCodingSessionMine({ codingSessionId }, { taskId: "task" });
+  const [session] = await db
+    .select({ organizationId: schema.codingSessionsTable.organizationId })
+    .from(schema.codingSessionsTable)
+    .where(eq(schema.codingSessionsTable.id, codingSessionId));
+  await mineSession({
+    codingSessionId,
+    ask: await resolveMiner(session.organizationId),
+    signal: new AbortController().signal,
+  });
 }
 
 /** The model, giving the same answer to every prompt. */

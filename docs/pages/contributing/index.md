@@ -33,7 +33,7 @@ To discuss an idea before you file it, ask in the [Slack community](https://arch
 
 ## Report a Vulnerability
 
-Report security issues privately to [security@archestra.ai](mailto:security@archestra.ai), never in a public issue, pull request, or Slack channel. Reports stay private: we do not publish them.
+Send security issues to [security@archestra.ai](mailto:security@archestra.ai), not to public issues, pull requests, or Slack. We keep reports private and never publish them.
 
 Include:
 

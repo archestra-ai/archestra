@@ -18,7 +18,11 @@ import {
   expect,
   test,
 } from "@/test";
-import type { User, UserStatistics } from "@/types";
+import {
+  MCP_TOOL_CALL_USAGE_MAX_LIMIT,
+  type User,
+  type UserStatistics,
+} from "@/types";
 
 vi.mock("@/auth");
 // `app:admin` and the skills admin gate are resolved through this module
@@ -1643,6 +1647,37 @@ describe("GET /api/statistics/mcp-tool-calls", () => {
     expect(response.json().data).toEqual([
       expect.objectContaining({ userId: currentUser.id, calls: 1 }),
     ]);
+  });
+
+  test("returns more than 100 groups in one page", async ({ makeAgent }) => {
+    const agent = await makeAgent({ organizationId });
+    await seedCalls(
+      agent.id,
+      Array.from({ length: 150 }, (_, i) => ({
+        userId: currentUser.id,
+        name: `github__tool_${i}`,
+      })),
+    );
+
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/statistics/mcp-tool-calls?timeframe=${RANGE}&groupBy=day,toolName&limit=${MCP_TOOL_CALL_USAGE_MAX_LIMIT}`,
+    });
+
+    expect(response.statusCode).toBe(200);
+    const body = response.json();
+    expect(body.data).toHaveLength(150);
+    expect(body.pagination).toMatchObject({ total: 150, hasNext: false });
+    expect(body.totals).toEqual({ calls: 150, errors: 0 });
+  });
+
+  test("rejects a page larger than the endpoint maximum", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/statistics/mcp-tool-calls?limit=${MCP_TOOL_CALL_USAGE_MAX_LIMIT + 1}`,
+    });
+
+    expect(response.statusCode).toBe(400);
   });
 
   test("rejects a dimension the endpoint does not support", async () => {

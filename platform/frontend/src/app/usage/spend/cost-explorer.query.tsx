@@ -48,6 +48,13 @@ export function useCostsTimeRange() {
   return { timeframe, enabled: isResolved };
 }
 
+/**
+ * The tool-call usage endpoint's largest page. Each request aggregates every
+ * call of the timeframe, so a view takes its groups in as few requests as
+ * possible.
+ */
+const TOOL_CALL_USAGE_PAGE_SIZE = 10_000;
+
 export function useToolCallUsage({
   groupBy,
   enabled = true,
@@ -68,7 +75,13 @@ export function useToolCallUsage({
     queryFn: () =>
       collectPages(async (offset) => {
         const { data, error } = await archestraApiSdk.getMcpToolCallUsage({
-          query: { ...filters, groupBy, mcpServerName, limit: 100, offset },
+          query: {
+            ...filters,
+            groupBy,
+            mcpServerName,
+            limit: TOOL_CALL_USAGE_PAGE_SIZE,
+            offset,
+          },
           querySerializer,
         });
         throwOnApiError(error, { toastOnError: false });

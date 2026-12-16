@@ -384,6 +384,7 @@ fn footer(dpi: u32, width: i32, footer_top: i32, texts: &[i32], inset: i32) -> (
 }
 
 /// The style of the title of a window.
+#[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextStyle {
     /// What the person does now, or what happened: one per window.
@@ -391,6 +392,7 @@ pub enum TextStyle {
 }
 
 /// A font of the window, made from the message font of the system.
+#[cfg(windows)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FontSpec {
     /// The size of the message font times `numerator / denominator`.
@@ -402,6 +404,7 @@ pub struct FontSpec {
     pub fixed_faces: &'static [&'static str],
 }
 
+#[cfg(windows)]
 impl TextStyle {
     pub fn font(self) -> FontSpec {
         match self {

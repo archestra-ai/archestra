@@ -92,8 +92,6 @@ The `chat <agent name>` span becomes a child of your span, with the run's model 
 - With a dedicated [Agent Runtime](/docs/agents/runtime), only the agent span joins your trace.
 - **Session Investigation** doesn't show these runs. Search your tracing backend for `gen_ai.conversation.id` (the A2A `contextId`) or `archestra.a2a.task.id`.
 
-It works the other way too: when an agent calls a remote A2A agent, Archestra sends `traceparent`, so that agent can link to or join the calling run's trace.
-
 ## Investigate a Session
 
 Open **Session Investigation** in Grafana and click a session row. **Session Trace** shows the session’s calls and policy checks. **Session Logs**, below it, shows inference, tool, Guardrails, and correlated application events. Select a session by its ID; the trace lookup happens automatically.

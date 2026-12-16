@@ -488,6 +488,149 @@ describe("executeA2AMessage real stream boundary", () => {
     );
   });
 
+  // A model that calls `search` once, then answers with whatever the tool
+  // result told it; `onSecondCall` sees the prompt of the follow-up step.
+  function modelCallingSearchThenAnswering(params: {
+    answer: string;
+    onSecondCall?: (prompt: unknown) => void;
+  }) {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        calls++;
+        if (calls === 1) {
+          return {
+            stream: simulateReadableStream<ModelStreamPart>({
+              chunks: [
+                { type: "stream-start", warnings: [] },
+                {
+                  type: "tool-call",
+                  toolCallId: "search_call",
+                  toolName: "search",
+                  input: '{"query":"synthetic"}',
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                  usage,
+                },
+              ],
+            }),
+          };
+        }
+        params.onSecondCall?.(prompt);
+        return {
+          stream: simulateReadableStream({ chunks: textChunks(params.answer) }),
+        };
+      },
+    });
+    return { model, calls: () => calls };
+  }
+
+  test("returns a tool's execution error to the model and keeps the run going", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    let secondPrompt = "";
+    const { model, calls } = modelCallingSearchThenAnswering({
+      answer: "Corrected and finished",
+      onSecondCall: (prompt) => {
+        secondPrompt = JSON.stringify(prompt);
+      },
+    });
+    primeAgent(model);
+    mockGetChatMcpTools.mockResolvedValue({
+      search: tool({
+        inputSchema: z.object({ query: z.string() }),
+        execute: async (_input: { query: string }): Promise<string> => {
+          throw new Error("upstream 503 from search");
+        },
+      }),
+    });
+    const chunks: UIMessageChunk[] = [];
+
+    const result = await executeA2AMessage({
+      agentId: agent.id,
+      message: "Search for the synthetic value",
+      organizationId: org.id,
+      userId: user.id,
+      onUiMessageChunk: async (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    expect(calls()).toBe(2);
+    expect(secondPrompt).toContain("upstream 503 from search");
+    expect(result.text).toBe("Corrected and finished");
+    expect(result.finishReason).toBe("stop");
+    expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: "tool-output-error",
+        toolCallId: "search_call",
+        errorText: "upstream 503 from search",
+      }),
+    );
+    expect(result.responseUiMessage.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          toolCallId: "search_call",
+          state: "output-error",
+          errorText: "upstream 503 from search",
+        }),
+      ]),
+    );
+  });
+
+  test("keeps a subagent's provider failure thrown by a tool fatal", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const { model, calls } = modelCallingSearchThenAnswering({
+      answer: "should not be reached",
+    });
+    primeAgent(model);
+    const subagentError = new SubagentProviderError({
+      providerError: new ProviderError({
+        code: ChatErrorCode.ServerError,
+        message: "Subagent model failed",
+        isRetryable: false,
+      }),
+      subagentId: "subagent-1",
+      subagentName: "Researcher",
+    });
+    mockGetChatMcpTools.mockResolvedValue({
+      search: tool({
+        inputSchema: z.object({ query: z.string() }),
+        execute: async (_input: { query: string }): Promise<string> => {
+          throw subagentError;
+        },
+      }),
+    });
+
+    await expect(
+      executeA2AMessage({
+        agentId: agent.id,
+        message: "Delegate the search",
+        organizationId: org.id,
+        userId: user.id,
+      }),
+    ).rejects.toBeInstanceOf(SubagentProviderError);
+    expect(calls()).toBe(1);
+  });
+
   test("stops repeated invalid arguments at the repeat ceiling without executing them", async ({
     makeOrganization,
     makeUser,

@@ -1,0 +1,1956 @@
+//! The sink: where a Curator's destination-agnostic `ProposalDraft` gets a destination, an
+//! audience and a budget, or is turned away. One validator for every scope.
+//!
+//! Two phases, so the paid write turn only starts on a valid destination:
+//! 1. `resolve(target, citations)`: bind the cited evidence to one repo (or one owner), compute
+//!    `w` and `B` from the live citations, apply eligibility and dismissals, and validate the
+//!    destination against the inventory. The agent then edits the frozen base it returns.
+//! 2. `submit(draft)`: resolve again (nothing in `Resolved` is trusted), check the change kind
+//!    against the destination, verify grounding (D41), fit the edits into the per-target
+//!    cumulative ledger, and produce the `Routed` the save adapter persists.
+//!
+//! The draft's own scope, repo, weight and budget hints do not exist here: only its target,
+//! citations, edits and grounding are read, and each is checked against the host's context.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::Audience;
+pub use crate::corpus::{Day, PieceKey};
+use crate::eligibility::{
+    Dismissal, Eligibility, EligibilityInput, IneligibleReason, RepoEvidence, Workflow, eligibility,
+};
+use crate::fit::{Edit, FitOutcome, FitRejection, TargetKind, TargetLedger};
+pub use crate::partition::InsightId;
+use crate::repo::{CanonicalRepo, canonical_repo};
+use crate::weight::{LineBudget, PieceFriction, Severity, Support, Weight, WeightConfig, weight};
+
+/// How many symlink hops an alias may take to its physical file.
+const MAX_ALIAS_HOPS: usize = 8;
+
+// ---------------------------------------------------------------------------------------------
+// Identifiers
+
+/// The user who uploaded a piece, or owns a personal destination.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OwnerId(pub String);
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OrgId(pub String);
+
+/// A content hash the host computed (of a frozen target, or of a piece).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ContentHash(pub String);
+
+/// `hash(org | scope | canonical_repo | target | kind | delta)`, hex from the host's hasher.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Fingerprint(pub String);
+
+/// The host's SHA-256 (hex). Passed in rather than implemented here: the crate stays on
+/// serde/thiserror, and the context stays plain JSON the host can build in TypeScript.
+pub type Hasher = fn(&[u8]) -> String;
+
+/// A path relative to the repository root: no leading `/` or `~`, no `.`/`..` or empty
+/// segments, no backslashes, no drive letter. A host checkout path never parses as one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RepoPath(String);
+
+impl RepoPath {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let path = raw.trim();
+        let path = path.strip_prefix("./").unwrap_or(path);
+        let bad_start = path.starts_with(['/', '~']);
+        let drive = path.split('/').next().is_some_and(|s| s.contains(':'));
+        let bad_segment = path
+            .split('/')
+            .any(|s| s.is_empty() || s == "." || s == "..");
+        match path.is_empty() || bad_start || drive || bad_segment || path.contains(['\\', '\0']) {
+            true => None,
+            false => Some(Self(path.to_owned())),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn join(&self, tail: &str) -> Option<Self> {
+        Self::parse(&format!("{}/{tail}", self.0))
+    }
+
+    fn parent(&self) -> Option<Self> {
+        self.0.rsplit_once('/').map(|(dir, _)| Self(dir.to_owned()))
+    }
+
+    fn file_name(&self) -> &str {
+        self.0.rsplit('/').next().unwrap_or_default()
+    }
+}
+
+impl TryFrom<String> for RepoPath {
+    type Error = String;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match Self::parse(&value) {
+            Some(path) if path.0 == value => Ok(path),
+            _ => Err(format!("not a repo-relative path: {value:?}")),
+        }
+    }
+}
+
+impl From<RepoPath> for String {
+    fn from(path: RepoPath) -> Self {
+        path.0
+    }
+}
+
+/// A path in a person's home: `~/` then non-empty segments, no `.`/`..`, no backslashes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PersonalPath(String);
+
+impl PersonalPath {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let path = raw.trim();
+        let rest = path.strip_prefix("~/")?;
+        let bad = rest
+            .split('/')
+            .any(|s| s.is_empty() || s == "." || s == "..");
+        match bad || path.contains(['\\', '\0']) {
+            true => None,
+            false => Some(Self(path.to_owned())),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn join(&self, tail: &str) -> Option<Self> {
+        Self::parse(&format!("{}/{tail}", self.0))
+    }
+}
+
+impl TryFrom<String> for PersonalPath {
+    type Error = String;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match Self::parse(&value) {
+            Some(path) if path.0 == value => Ok(path),
+            _ => Err(format!("not a personal path: {value:?}")),
+        }
+    }
+}
+
+impl From<PersonalPath> for String {
+    fn from(path: PersonalPath) -> Self {
+        path.0
+    }
+}
+
+/// A skill's folder name: ASCII letters, digits, `-`, `_`, `.`, not starting with `.`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SkillName(String);
+
+impl SkillName {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let valid = !raw.is_empty()
+            && !raw.starts_with('.')
+            && raw
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        valid.then(|| Self(raw.to_owned()))
+    }
+}
+
+impl TryFrom<String> for SkillName {
+    type Error = String;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value).ok_or_else(|| format!("not a skill name: {value:?}"))
+    }
+}
+
+impl From<SkillName> for String {
+    fn from(name: SkillName) -> Self {
+        name.0
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The draft
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Rule,
+    SkillEdit,
+    NewSkill,
+    /// A fix by a coding agent: a script, a hook, a config.
+    Setup,
+}
+
+/// Where a change would land, as the agent names it; the host fills `repo` from the scope's
+/// checkout and `owner` from the scope's person. Paths are untrusted text until `resolve`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TargetRef {
+    RepoFile {
+        repo: CanonicalRepo,
+        rel_path: String,
+    },
+    /// An existing skill's `SKILL.md` (or its folder), or a new one under a skill root.
+    RepoSkill {
+        repo: CanonicalRepo,
+        skill_path: String,
+    },
+    PersonalSettings {
+        owner: OwnerId,
+        path: String,
+    },
+    PersonalSkill {
+        owner: OwnerId,
+        name: String,
+    },
+    PersonalRule {
+        owner: OwnerId,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroundingKind {
+    Path,
+    Command,
+    Script,
+    Env,
+    Flag,
+    Skill,
+    Table,
+    Route,
+}
+
+/// A concrete fact of the repo or tool the proposal rests on; the sink verifies each one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grounding {
+    pub kind: GroundingKind,
+    pub value: String,
+}
+
+/// One `references/<file>` of a new skill: detail the compact `SKILL.md` routes to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillReference {
+    /// `<name>.md`, placed in the new skill's `references/` folder.
+    pub file: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposalDraft {
+    pub change: ChangeKind,
+    pub target: TargetRef,
+    /// Anchored on the frozen base `resolve` returned; a new file is appends only.
+    pub edits: Vec<Edit>,
+    /// Only for `NewSkill`.
+    #[serde(default)]
+    pub references: Vec<SkillReference>,
+    pub citations: Vec<PieceKey>,
+    pub grounding: Vec<Grounding>,
+    pub insight_ids: Vec<InsightId>,
+    pub rationale: String,
+}
+
+// ---------------------------------------------------------------------------------------------
+// The host's context
+
+/// A live, directly cited piece: what the host knows of it at batch start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LivePiece {
+    pub owner: OwnerId,
+    pub day: Day,
+    /// The raw git remote of the piece's session, or "".
+    pub repo: String,
+    /// Set by the host when it knows better than the remote; wins over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub content_hash: ContentHash,
+    pub friction: PieceFriction,
+    /// Of the piece's problems; none reads as `Minor`.
+    #[serde(default)]
+    pub severities: Vec<Severity>,
+}
+
+impl LivePiece {
+    fn repo(&self) -> Option<CanonicalRepo> {
+        self.canonical_repo
+            .clone()
+            .or_else(|| canonical_repo(&self.repo))
+    }
+}
+
+/// The scope's corpus in the active window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CorpusStats {
+    /// `M`: eligible pieces of the scope's repo (or, for a personal scope, of its owner).
+    pub eligible_pieces: u64,
+    /// `U_repo`: people with a non-skipped session in the repo.
+    pub uploaders: u32,
+}
+
+/// Evidence a person dismissed: drafts citing mostly the same pieces (Jaccard >= 0.5) for the
+/// same repo, kind and (when set) destination are suppressed. The host passes the scope's own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DismissedIntent {
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub kind: ChangeKind,
+    #[serde(default)]
+    pub destination: Option<Destination>,
+    pub pieces: BTreeSet<PieceKey>,
+}
+
+/// The scope's checkout at the pinned commit, as the host indexed it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkout {
+    pub repo: CanonicalRepo,
+    /// Every tracked file (physical paths).
+    pub files: BTreeSet<RepoPath>,
+    /// Symlinked alias -> what it points to, such as `CLAUDE.md -> AGENTS.md`.
+    #[serde(default)]
+    pub symlinks: BTreeMap<RepoPath, RepoPath>,
+    /// The always-on instruction files the repo actually uses (root and nested).
+    pub rule_files: BTreeSet<RepoPath>,
+    /// The `SKILL.md` of every skill in the repo.
+    pub skills: BTreeSet<RepoPath>,
+    /// Folders new skills go into, such as `.agents/skills`.
+    pub skill_roots: BTreeSet<RepoPath>,
+    /// Commands, scripts, env vars, flags, tables and routes found in the repo's files.
+    pub facts: BTreeSet<String>,
+}
+
+/// What a person's own setup has, as far as the host knows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalInventory {
+    /// The always-on personal instructions, such as `~/.claude/CLAUDE.md`.
+    pub rule: Option<PersonalPath>,
+    /// Settings files a personal setup change may target, such as `~/.claude/settings.json`.
+    pub settings: BTreeSet<PersonalPath>,
+    /// Existing personal skills: name -> `SKILL.md`.
+    pub skills: BTreeMap<SkillName, PersonalPath>,
+    /// Where new personal skills go, such as `~/.claude/skills`.
+    pub skill_root: Option<PersonalPath>,
+}
+
+/// A destination's text at batch start; edits anchor on it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FrozenTarget {
+    pub destination: Destination,
+    pub text: String,
+    pub hash: ContentHash,
+    /// Known-good procedures edits may add to but not delete.
+    #[serde(default)]
+    pub protected: Vec<String>,
+}
+
+/// Everything the sink reads, built by the host once per batch (one scope) and not changed
+/// during it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BatchContext {
+    pub org: OrgId,
+    pub run_day: Day,
+    /// The live direct citations; a draft citing anything else abstains.
+    pub citations: BTreeMap<PieceKey, LivePiece>,
+    pub corpus: CorpusStats,
+    pub weight: WeightConfig,
+    /// Read as at least 2.
+    pub team_people: u32,
+    /// `max(B)` over the batch's insights: the cumulative cap per target.
+    pub batch_budget: LineBudget,
+    #[serde(default)]
+    pub dismissals: Vec<DismissedIntent>,
+    #[serde(default)]
+    pub dismissed_fingerprints: BTreeSet<Fingerprint>,
+    /// `None` for a personal scope, or a repo the host could not check out.
+    pub checkout: Option<Checkout>,
+    #[serde(default)]
+    pub personal: BTreeMap<OwnerId, PersonalInventory>,
+    /// Facts README, docs and skills already state.
+    #[serde(default)]
+    pub documented: BTreeSet<String>,
+    #[serde(default)]
+    pub frozen: Vec<FrozenTarget>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Results
+
+/// A validated destination: a physical file of the bound repo, or of an owner's home.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Destination {
+    Repo { repo: CanonicalRepo, path: RepoPath },
+    Personal { owner: OwnerId, path: PersonalPath },
+}
+
+impl fmt::Display for Destination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Repo { repo, path } => write!(f, "repo:{}:{}", repo.as_str(), path.as_str()),
+            Self::Personal { owner, path } => write!(f, "personal:{}:{}", owner.0, path.as_str()),
+        }
+    }
+}
+
+/// What a destination is; decides which kinds of change it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetRole {
+    /// An always-on instruction file of the repo: rules and setup.
+    RepoRuleFile,
+    /// Any other existing repo file: setup only.
+    RepoFile,
+    PersonalRule,
+    PersonalSettings,
+    ExistingSkill,
+    /// A `SKILL.md` that does not exist yet.
+    NewSkill,
+}
+
+impl TargetRole {
+    fn admits(self, kind: ChangeKind) -> bool {
+        matches!(
+            (self, kind),
+            (Self::RepoRuleFile, ChangeKind::Rule | ChangeKind::Setup)
+                | (Self::RepoFile, ChangeKind::Setup)
+                | (Self::PersonalRule, ChangeKind::Rule)
+                | (Self::PersonalSettings, ChangeKind::Setup)
+                | (Self::ExistingSkill, ChangeKind::SkillEdit)
+                | (Self::NewSkill, ChangeKind::NewSkill)
+        )
+    }
+}
+
+/// The text edits anchor on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Base {
+    /// The file does not exist yet: an empty base.
+    New,
+    Existing {
+        text: String,
+        hash: ContentHash,
+    },
+    /// A personal file the host has no text of: an empty base, so only appends fit.
+    Unread,
+}
+
+impl Base {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Existing { text, .. } => text,
+            Self::New | Self::Unread => "",
+        }
+    }
+
+    fn hash(&self) -> Option<&ContentHash> {
+        match self {
+            Self::Existing { hash, .. } => Some(hash),
+            Self::New | Self::Unread => None,
+        }
+    }
+}
+
+/// The scope part of a proposal's identity: personal proposals of different people never
+/// share a fingerprint or an intent.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "audience", rename_all = "snake_case")]
+pub enum ScopeKey {
+    Team,
+    Personal { owners: BTreeSet<OwnerId> },
+}
+
+impl fmt::Display for ScopeKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Team => f.write_str("team"),
+            Self::Personal { owners } => {
+                let owners: Vec<&str> = owners.iter().map(|o| o.0.as_str()).collect();
+                write!(f, "personal:{}", owners.join(","))
+            }
+        }
+    }
+}
+
+/// D25: one intent per (scope, repo, kind, physical destination).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct IntentKey {
+    pub scope: ScopeKey,
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub kind: ChangeKind,
+    pub destination: Destination,
+}
+
+/// A citation as the proposal stores it (D23 snapshot).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CitationSnapshot {
+    pub piece_key: PieceKey,
+    pub owner: OwnerId,
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub day: Day,
+    pub content_hash: ContentHash,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Resolved {
+    pub target: TargetRef,
+    pub destination: Destination,
+    pub role: TargetRole,
+    pub base: Base,
+    pub audience: Audience,
+    pub scope: ScopeKey,
+    /// The repo every citation binds to; `None` for personal evidence across repos.
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub weight: Weight,
+    pub budget: LineBudget,
+    /// `min(B, batch cap - lines this batch already changed here)`.
+    pub remaining_budget: LineBudget,
+    pub support: Support,
+    pub citations: Vec<CitationSnapshot>,
+}
+
+/// Everything the save adapter persists; it infers nothing again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Routed {
+    pub change: ChangeKind,
+    pub destination: Destination,
+    pub audience: Audience,
+    pub canonical_repo: Option<CanonicalRepo>,
+    pub weight: Weight,
+    pub budget: LineBudget,
+    /// `N` of `M`.
+    pub support: Support,
+    pub fit: FitOutcome,
+    pub edits: Vec<Edit>,
+    pub references: Vec<SkillReference>,
+    pub grounding: Vec<Grounding>,
+    pub citations: Vec<CitationSnapshot>,
+    pub insight_ids: Vec<InsightId>,
+    pub rationale: String,
+    pub normalized_delta: String,
+    pub fingerprint: Fingerprint,
+    pub intent_key: IntentKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum Abstain {
+    #[error("no citations")]
+    NoCitations,
+    #[error("piece {piece:?} is not a live citation")]
+    UnknownCitation { piece: PieceKey },
+    #[error("a citation has no known repository")]
+    UnknownRepo,
+    #[error("the citations span several repositories")]
+    MixedRepos,
+    #[error("the citations are in another repository than the target")]
+    RepoMismatch,
+    #[error("no checkout of the target repository")]
+    NoCheckout,
+    #[error("{path:?} is not a valid destination path")]
+    InvalidPath { path: String },
+    #[error("{path:?} is not a file of the repository")]
+    PathNotInRepo { path: String },
+    #[error("{path:?} is neither an existing skill nor a new one under a skill root")]
+    SkillNotFound { path: String },
+    #[error("nothing is known of this person's setup")]
+    NoPersonalInventory,
+    #[error("a personal destination may only cite its owner's pieces")]
+    ForeignEvidence,
+    #[error("{path:?} is not a personal file this person has")]
+    PersonalPathNotAllowed { path: String },
+    #[error("the host gave no text for the existing file")]
+    BaseNotFrozen,
+    #[error("not eligible: {reason:?}")]
+    Ineligible { reason: IneligibleReason },
+    #[error("invalid context: {message}")]
+    InvalidContext { message: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum Rejected {
+    #[error("{abstain}")]
+    Abstained { abstain: Abstain },
+    #[error("the target resolves elsewhere or its base changed since resolve_target")]
+    ResolutionMismatch,
+    #[error("a {kind:?} cannot go to a {role:?}")]
+    KindTargetMismatch { kind: ChangeKind, role: TargetRole },
+    #[error("only a new skill has reference files")]
+    ReferencesNotAllowed,
+    #[error("{file:?} is not a valid, unique reference file name")]
+    InvalidReference { file: String },
+    #[error("a proposal must rest on a concrete fact of the repo or tool")]
+    NoGrounding,
+    #[error("grounding {index} ({value:?}) is not found in the repo, the target or its index")]
+    UnverifiedGrounding { index: usize, value: String },
+    #[error("every fact the rule rests on is already in README, docs, skills or the rule file")]
+    AlreadyDocumented,
+    #[error("this batch already proposed this new skill")]
+    SkillAlreadyProposed,
+    #[error("the target changed since this batch's earlier edits")]
+    StaleBase,
+    #[error("the batch's earlier edits no longer fit: the ledger or config changed")]
+    LedgerReplay,
+    #[error("{rejection}")]
+    Fit { rejection: FitRejection },
+    #[error("reference {file:?}: {rejection}")]
+    FitReference {
+        file: String,
+        rejection: FitRejection,
+    },
+    #[error("the same edit was dismissed before")]
+    DismissedFingerprint,
+}
+
+// ---------------------------------------------------------------------------------------------
+// The ledger
+
+/// One accepted draft's edits on one target, to replay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AcceptedFit {
+    pub kind: TargetKind,
+    pub weight: Weight,
+    pub edits: Vec<Edit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LedgerTarget {
+    pub destination: Destination,
+    pub base_hash: Option<ContentHash>,
+    pub accepted: Vec<AcceptedFit>,
+    pub changed: u32,
+}
+
+/// What a batch accepted per physical destination. Serializable, so it can live in the run's
+/// durable receipts; `submit` replays it against the frozen base instead of trusting counts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SinkLedger {
+    pub targets: Vec<LedgerTarget>,
+}
+
+impl SinkLedger {
+    fn get(&self, destination: &Destination) -> Option<&LedgerTarget> {
+        self.targets.iter().find(|t| &t.destination == destination)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 1
+
+/// Bind the citations, weigh them, check eligibility and dismissals, and validate the
+/// destination. `ledger` only feeds `remaining_budget`.
+pub fn resolve(
+    target: &TargetRef,
+    citations: &[PieceKey],
+    ledger: &SinkLedger,
+    ctx: &BatchContext,
+) -> Result<Resolved, Abstain> {
+    ctx.weight.validate().map_err(|e| Abstain::InvalidContext {
+        message: e.to_string(),
+    })?;
+    let pieces = live_pieces(citations, ctx)?;
+    let evidence_repo = bound_repo(&pieces);
+    let place = match target {
+        TargetRef::RepoFile { repo, rel_path } => {
+            let checkout = repo_checkout(repo, &evidence_repo, ctx)?;
+            repo_file(checkout, rel_path)?
+        }
+        TargetRef::RepoSkill { repo, skill_path } => {
+            let checkout = repo_checkout(repo, &evidence_repo, ctx)?;
+            repo_skill(checkout, skill_path)?
+        }
+        TargetRef::PersonalSettings { owner, path } => {
+            let inventory = personal_inventory(owner, &pieces, ctx)?;
+            let not_allowed = || Abstain::PersonalPathNotAllowed { path: path.clone() };
+            let path = PersonalPath::parse(path).ok_or_else(not_allowed)?;
+            match inventory.settings.contains(&path) {
+                true => Place::personal(owner, path, TargetRole::PersonalSettings),
+                false => return Err(not_allowed()),
+            }
+        }
+        TargetRef::PersonalRule { owner } => {
+            let inventory = personal_inventory(owner, &pieces, ctx)?;
+            let path = inventory
+                .rule
+                .clone()
+                .ok_or(Abstain::PersonalPathNotAllowed {
+                    path: String::new(),
+                })?;
+            Place::personal(owner, path, TargetRole::PersonalRule)
+        }
+        TargetRef::PersonalSkill { owner, name } => {
+            let inventory = personal_inventory(owner, &pieces, ctx)?;
+            let invalid = || Abstain::InvalidPath { path: name.clone() };
+            let skill = SkillName::parse(name).ok_or_else(invalid)?;
+            match (inventory.skills.get(&skill), &inventory.skill_root) {
+                (Some(path), _) => Place::personal(owner, path.clone(), TargetRole::ExistingSkill),
+                (None, Some(root)) => {
+                    let path = root.join(&format!("{name}/SKILL.md")).ok_or_else(invalid)?;
+                    Place::personal(owner, path, TargetRole::NewSkill)
+                }
+                (None, None) => return Err(Abstain::SkillNotFound { path: name.clone() }),
+            }
+        }
+    };
+    let base = frozen_base(&place, ctx)?;
+
+    let (workflow, repo_evidence, canonical) = match target {
+        TargetRef::RepoFile { repo, .. } | TargetRef::RepoSkill { repo, .. } => (
+            Workflow::RepoScoped,
+            RepoEvidence::Bound {
+                uploaders: ctx.corpus.uploaders,
+            },
+            Some(repo.clone()),
+        ),
+        TargetRef::PersonalSettings { .. }
+        | TargetRef::PersonalRule { .. }
+        | TargetRef::PersonalSkill { .. } => match &evidence_repo {
+            BoundRepo::One(repo) => (
+                Workflow::PersonalOnly,
+                RepoEvidence::Bound {
+                    uploaders: ctx.corpus.uploaders,
+                },
+                Some(repo.clone()),
+            ),
+            BoundRepo::Unknown | BoundRepo::Mixed => {
+                (Workflow::PersonalOnly, RepoEvidence::Unbound, None)
+            }
+        },
+    };
+    let owners: BTreeSet<OwnerId> = pieces.iter().map(|(_, p)| p.owner.clone()).collect();
+    let days: BTreeSet<Day> = pieces.iter().map(|(_, p)| p.day).collect();
+    let support = Support {
+        supporting: pieces.len() as u64,
+        eligible: ctx.corpus.eligible_pieces,
+    };
+    let newest = days.last().copied().unwrap_or(ctx.run_day);
+    let w = weight(
+        &crate::weight::WeightInputs {
+            support,
+            distinct_users: count(owners.len()),
+            distinct_days: count(days.len()),
+            age_days: ctx.run_day.days_since(newest) as f64,
+            frictions: pieces.iter().map(|(_, p)| p.friction).collect(),
+            severities: pieces
+                .iter()
+                .flat_map(|(_, p)| p.severities.iter().copied())
+                .collect(),
+        },
+        &ctx.weight,
+    )
+    .map_err(|e| Abstain::InvalidContext {
+        message: e.to_string(),
+    })?;
+    let cited: BTreeSet<&PieceKey> = pieces.iter().map(|(k, _)| *k).collect();
+    let dismissed = ctx.dismissals.iter().any(|d| {
+        d.canonical_repo == canonical
+            && place.role.admits(d.kind)
+            && d.destination
+                .as_ref()
+                .is_none_or(|x| x == &place.destination)
+            && jaccard_at_least_half(&cited, &d.pieces)
+    });
+    let input = EligibilityInput {
+        repo: repo_evidence,
+        workflow,
+        distinct_users: count(owners.len()),
+        distinct_days: count(days.len()),
+        weight: w,
+        dismissal: match dismissed {
+            true => Dismissal::Dismissed,
+            false => Dismissal::Active,
+        },
+        team_people: ctx.team_people,
+    };
+    let audience = match eligibility(&input, &ctx.weight) {
+        Eligibility::Eligible(audience) => audience,
+        Eligibility::Ineligible(reason) => return Err(Abstain::Ineligible { reason }),
+    };
+    let budget = ctx.weight.budget(w);
+    let spent = ledger.get(&place.destination).map_or(0, |t| t.changed);
+    let remaining = LineBudget(budget.0.min(ctx.batch_budget.0.saturating_sub(spent)));
+    let scope = match audience {
+        Audience::Team => ScopeKey::Team,
+        Audience::Personal => ScopeKey::Personal { owners },
+    };
+    Ok(Resolved {
+        target: target.clone(),
+        destination: place.destination,
+        role: place.role,
+        base,
+        audience,
+        scope,
+        canonical_repo: canonical,
+        weight: w,
+        budget,
+        remaining_budget: remaining,
+        support,
+        citations: pieces
+            .iter()
+            .map(|(key, p)| CitationSnapshot {
+                piece_key: (*key).clone(),
+                owner: p.owner.clone(),
+                canonical_repo: p.repo(),
+                day: p.day,
+                content_hash: p.content_hash.clone(),
+            })
+            .collect(),
+    })
+}
+
+struct Place {
+    destination: Destination,
+    role: TargetRole,
+}
+
+impl Place {
+    fn personal(owner: &OwnerId, path: PersonalPath, role: TargetRole) -> Self {
+        Self {
+            destination: Destination::Personal {
+                owner: owner.clone(),
+                path,
+            },
+            role,
+        }
+    }
+
+    fn repo(checkout: &Checkout, path: RepoPath, role: TargetRole) -> Self {
+        Self {
+            destination: Destination::Repo {
+                repo: checkout.repo.clone(),
+                path,
+            },
+            role,
+        }
+    }
+}
+
+enum BoundRepo {
+    One(CanonicalRepo),
+    /// A citation has no repo.
+    Unknown,
+    Mixed,
+}
+
+/// The cited live pieces, deduplicated, in key order.
+fn live_pieces<'a>(
+    citations: &'a [PieceKey],
+    ctx: &'a BatchContext,
+) -> Result<Vec<(&'a PieceKey, &'a LivePiece)>, Abstain> {
+    let keys: BTreeSet<&PieceKey> = citations.iter().collect();
+    if keys.is_empty() {
+        return Err(Abstain::NoCitations);
+    }
+    keys.into_iter()
+        .map(|key| match ctx.citations.get(key) {
+            Some(piece) => Ok((key, piece)),
+            None => Err(Abstain::UnknownCitation { piece: key.clone() }),
+        })
+        .collect()
+}
+
+fn bound_repo(pieces: &[(&PieceKey, &LivePiece)]) -> BoundRepo {
+    let repos: Option<BTreeSet<CanonicalRepo>> = pieces.iter().map(|(_, p)| p.repo()).collect();
+    match repos {
+        None => BoundRepo::Unknown,
+        Some(repos) if repos.len() == 1 => repos
+            .into_iter()
+            .next()
+            .map_or(BoundRepo::Unknown, BoundRepo::One),
+        Some(_) => BoundRepo::Mixed,
+    }
+}
+
+fn repo_checkout<'a>(
+    target_repo: &CanonicalRepo,
+    evidence: &BoundRepo,
+    ctx: &'a BatchContext,
+) -> Result<&'a Checkout, Abstain> {
+    match evidence {
+        BoundRepo::Unknown => return Err(Abstain::UnknownRepo),
+        BoundRepo::Mixed => return Err(Abstain::MixedRepos),
+        BoundRepo::One(repo) if repo != target_repo => return Err(Abstain::RepoMismatch),
+        BoundRepo::One(_) => {}
+    }
+    ctx.checkout
+        .as_ref()
+        .filter(|c| &c.repo == target_repo)
+        .ok_or(Abstain::NoCheckout)
+}
+
+/// Follow symlinked aliases to the physical file, so aliases share one ledger and intent.
+fn physical(checkout: &Checkout, path: RepoPath) -> RepoPath {
+    let mut path = path;
+    for _ in 0..MAX_ALIAS_HOPS {
+        match checkout.symlinks.get(&path) {
+            Some(next) => path = next.clone(),
+            None => break,
+        }
+    }
+    path
+}
+
+fn repo_file(checkout: &Checkout, rel_path: &str) -> Result<Place, Abstain> {
+    let path = RepoPath::parse(rel_path).ok_or_else(|| Abstain::InvalidPath {
+        path: rel_path.to_owned(),
+    })?;
+    let path = physical(checkout, path);
+    if !checkout.files.contains(&path) {
+        return Err(Abstain::PathNotInRepo {
+            path: rel_path.to_owned(),
+        });
+    }
+    let role = match checkout.rule_files.contains(&path) {
+        true => TargetRole::RepoRuleFile,
+        false => TargetRole::RepoFile,
+    };
+    Ok(Place::repo(checkout, path, role))
+}
+
+fn repo_skill(checkout: &Checkout, skill_path: &str) -> Result<Place, Abstain> {
+    let invalid = || Abstain::InvalidPath {
+        path: skill_path.to_owned(),
+    };
+    let path = RepoPath::parse(skill_path).ok_or_else(invalid)?;
+    // A skill's folder names the skill as well as its SKILL.md.
+    let path = match path.file_name() {
+        "SKILL.md" => path,
+        _ => path.join("SKILL.md").ok_or_else(invalid)?,
+    };
+    let path = physical(checkout, path);
+    if checkout.skills.contains(&path) {
+        return Ok(Place::repo(checkout, path, TargetRole::ExistingSkill));
+    }
+    let folder = path.parent();
+    let root = folder.as_ref().and_then(RepoPath::parent);
+    let named = folder
+        .as_ref()
+        .is_some_and(|f| SkillName::parse(f.file_name()).is_some());
+    let taken = folder.as_ref().is_some_and(|f| {
+        let prefix = format!("{}/", f.as_str());
+        checkout
+            .files
+            .iter()
+            .any(|p| p.as_str().starts_with(&prefix))
+    });
+    match root {
+        Some(root) if named && !taken && checkout.skill_roots.contains(&root) => {
+            Ok(Place::repo(checkout, path, TargetRole::NewSkill))
+        }
+        _ => Err(Abstain::SkillNotFound {
+            path: skill_path.to_owned(),
+        }),
+    }
+}
+
+fn personal_inventory<'a>(
+    owner: &OwnerId,
+    pieces: &[(&PieceKey, &LivePiece)],
+    ctx: &'a BatchContext,
+) -> Result<&'a PersonalInventory, Abstain> {
+    // A person's own setup only ever learns from that person's sessions.
+    if pieces.iter().any(|(_, p)| &p.owner != owner) {
+        return Err(Abstain::ForeignEvidence);
+    }
+    ctx.personal.get(owner).ok_or(Abstain::NoPersonalInventory)
+}
+
+fn frozen_base(place: &Place, ctx: &BatchContext) -> Result<Base, Abstain> {
+    let frozen = ctx
+        .frozen
+        .iter()
+        .find(|f| f.destination == place.destination);
+    match (place.role, &place.destination, frozen) {
+        (TargetRole::NewSkill, _, _) => Ok(Base::New),
+        (_, _, Some(f)) => Ok(Base::Existing {
+            text: f.text.clone(),
+            hash: f.hash.clone(),
+        }),
+        (_, Destination::Personal { .. }, None) => Ok(Base::Unread),
+        (_, Destination::Repo { .. }, None) => Err(Abstain::BaseNotFrozen),
+    }
+}
+
+fn jaccard_at_least_half(a: &BTreeSet<&PieceKey>, b: &BTreeSet<PieceKey>) -> bool {
+    let inter = b.iter().filter(|k| a.contains(k)).count();
+    let union = a.len() + b.len() - inter;
+    union > 0 && 2 * inter >= union
+}
+
+fn count(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Phase 2
+
+/// Route one draft: on success the ledger holds its edits and the `Routed` is ready to save.
+/// `resolved` is what the agent saw; the draft must still resolve to the same place and base.
+pub fn submit(
+    draft: &ProposalDraft,
+    resolved: &Resolved,
+    ledger: &mut SinkLedger,
+    ctx: &BatchContext,
+    hasher: Hasher,
+) -> Result<Routed, Rejected> {
+    let fresh = resolve(&draft.target, &draft.citations, ledger, ctx)
+        .map_err(|abstain| Rejected::Abstained { abstain })?;
+    if fresh.destination != resolved.destination || fresh.base != resolved.base {
+        return Err(Rejected::ResolutionMismatch);
+    }
+    if !fresh.role.admits(draft.change) {
+        return Err(Rejected::KindTargetMismatch {
+            kind: draft.change,
+            role: fresh.role,
+        });
+    }
+    // Exact-kind dismissal was covered by resolve, which suppresses every kind the
+    // destination admits.
+    let references = check_references(draft)?;
+    verify_grounding(draft, &fresh, ctx)?;
+
+    let kind = match draft.change {
+        ChangeKind::Rule => TargetKind::Rule,
+        ChangeKind::Setup => TargetKind::Setup,
+        ChangeKind::SkillEdit => TargetKind::SkillEdit,
+        ChangeKind::NewSkill => TargetKind::NewSkillEntry,
+    };
+    let entry = ledger.get(&fresh.destination);
+    if let (ChangeKind::NewSkill, Some(e)) = (draft.change, entry)
+        && !e.accepted.is_empty()
+    {
+        return Err(Rejected::SkillAlreadyProposed);
+    }
+    let protected = ctx
+        .frozen
+        .iter()
+        .find(|f| f.destination == fresh.destination)
+        .map(|f| f.protected.as_slice())
+        .unwrap_or_default();
+    let mut target = TargetLedger::new(fresh.base.text().to_owned(), protected, ctx.batch_budget);
+    if let Some(e) = entry {
+        if e.base_hash.as_ref() != fresh.base.hash() {
+            return Err(Rejected::StaleBase);
+        }
+        for a in &e.accepted {
+            target
+                .fit(a.kind, a.weight, &a.edits, &ctx.weight)
+                .map_err(|_| Rejected::LedgerReplay)?;
+        }
+    }
+    let outcome = target
+        .fit(kind, fresh.weight, &draft.edits, &ctx.weight)
+        .map_err(|rejection| Rejected::Fit { rejection })?;
+    for (name, r) in &references {
+        let edits = [Edit::Append {
+            text: r.text.clone(),
+        }];
+        TargetLedger::new(String::new(), &[], fresh.budget)
+            .fit(
+                TargetKind::NewSkillReference,
+                fresh.weight,
+                &edits,
+                &ctx.weight,
+            )
+            .map_err(|rejection| Rejected::FitReference {
+                file: name.clone(),
+                rejection,
+            })?;
+    }
+
+    let normalized_delta = normalized_delta(&draft.edits, &draft.references);
+    let target_key = fresh.destination.to_string();
+    let repo_key = fresh
+        .canonical_repo
+        .as_ref()
+        .map_or("", CanonicalRepo::as_str);
+    let fingerprint = Fingerprint(hasher(&preimage(&[
+        &ctx.org.0,
+        &fresh.scope.to_string(),
+        repo_key,
+        &target_key,
+        kind_name(draft.change),
+        &normalized_delta,
+    ])));
+    if ctx.dismissed_fingerprints.contains(&fingerprint) {
+        return Err(Rejected::DismissedFingerprint);
+    }
+
+    let accepted = AcceptedFit {
+        kind,
+        weight: fresh.weight,
+        edits: draft.edits.clone(),
+    };
+    match ledger
+        .targets
+        .iter_mut()
+        .find(|t| t.destination == fresh.destination)
+    {
+        Some(e) => {
+            e.accepted.push(accepted);
+            e.changed = e.changed.saturating_add(outcome.changed_lines);
+        }
+        None => ledger.targets.push(LedgerTarget {
+            destination: fresh.destination.clone(),
+            base_hash: fresh.base.hash().cloned(),
+            accepted: vec![accepted],
+            changed: outcome.changed_lines,
+        }),
+    }
+    Ok(Routed {
+        change: draft.change,
+        intent_key: IntentKey {
+            scope: fresh.scope,
+            canonical_repo: fresh.canonical_repo.clone(),
+            kind: draft.change,
+            destination: fresh.destination.clone(),
+        },
+        destination: fresh.destination,
+        audience: fresh.audience,
+        canonical_repo: fresh.canonical_repo,
+        weight: fresh.weight,
+        budget: fresh.budget,
+        support: fresh.support,
+        fit: outcome,
+        edits: draft.edits.clone(),
+        references: draft.references.clone(),
+        grounding: draft.grounding.clone(),
+        citations: fresh.citations,
+        insight_ids: draft.insight_ids.clone(),
+        rationale: draft.rationale.clone(),
+        normalized_delta,
+        fingerprint,
+    })
+}
+
+/// Reference files by name: `<skill name>.md`-style, unique, only for a new skill.
+fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReference)>, Rejected> {
+    match (draft.change, draft.references.is_empty()) {
+        (_, true) => return Ok(Vec::new()),
+        (ChangeKind::NewSkill, false) => {}
+        (_, false) => return Err(Rejected::ReferencesNotAllowed),
+    }
+    let mut seen = BTreeSet::new();
+    draft
+        .references
+        .iter()
+        .map(|r| {
+            let valid = r
+                .file
+                .strip_suffix(".md")
+                .and_then(SkillName::parse)
+                .is_some();
+            match valid && seen.insert(r.file.as_str()) {
+                true => Ok((format!("references/{}", r.file), r)),
+                false => Err(Rejected::InvalidReference {
+                    file: r.file.clone(),
+                }),
+            }
+        })
+        .collect()
+}
+
+/// D41: every grounding item must be a fact the host can see; a rule must rest on at least
+/// one the README, docs, skills and the rule file itself do not already state.
+fn verify_grounding(
+    draft: &ProposalDraft,
+    fresh: &Resolved,
+    ctx: &BatchContext,
+) -> Result<(), Rejected> {
+    if draft.grounding.is_empty() {
+        return Err(Rejected::NoGrounding);
+    }
+    let base = fresh.base.text();
+    let mut undocumented = false;
+    for (index, g) in draft.grounding.iter().enumerate() {
+        let value = normalize_fact(&g.value);
+        let in_base = value.chars().count() >= 2 && base.contains(value.as_str());
+        let documented = ctx.documented.contains(&value);
+        let known = match g.kind {
+            GroundingKind::Path => path_known(&value, fresh, ctx),
+            GroundingKind::Skill => skill_known(&value, fresh, ctx),
+            GroundingKind::Command
+            | GroundingKind::Script
+            | GroundingKind::Env
+            | GroundingKind::Flag
+            | GroundingKind::Table
+            | GroundingKind::Route => ctx
+                .checkout
+                .as_ref()
+                .is_some_and(|c| c.facts.contains(&value)),
+        };
+        if !(known || documented || in_base) {
+            return Err(Rejected::UnverifiedGrounding {
+                index,
+                value: g.value.clone(),
+            });
+        }
+        undocumented |= !(documented || in_base);
+    }
+    match (draft.change, undocumented) {
+        (ChangeKind::Rule, false) => Err(Rejected::AlreadyDocumented),
+        _ => Ok(()),
+    }
+}
+
+fn normalize_fact(raw: &str) -> String {
+    raw.trim()
+        .trim_matches(['`', '"', '\''])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn path_known(value: &str, fresh: &Resolved, ctx: &BatchContext) -> bool {
+    let in_repo = ctx
+        .checkout
+        .as_ref()
+        .zip(RepoPath::parse(value.trim_end_matches('/')))
+        .is_some_and(|(c, p)| {
+            let dir = format!("{}/", p.as_str());
+            c.files.contains(&p)
+                || c.symlinks.contains_key(&p)
+                || c.files.iter().any(|f| f.as_str().starts_with(&dir))
+        });
+    let personal = match &fresh.destination {
+        Destination::Personal { owner, .. } => ctx.personal.get(owner).is_some_and(|i| {
+            PersonalPath::parse(value).is_some_and(|p| {
+                i.rule.as_ref() == Some(&p)
+                    || i.settings.contains(&p)
+                    || i.skills.values().any(|s| s == &p)
+            })
+        }),
+        Destination::Repo { .. } => false,
+    };
+    in_repo || personal
+}
+
+fn skill_known(value: &str, fresh: &Resolved, ctx: &BatchContext) -> bool {
+    let in_repo = ctx.checkout.as_ref().is_some_and(|c| {
+        c.skills
+            .iter()
+            .any(|s| s.as_str() == value || s.parent().is_some_and(|f| f.file_name() == value))
+    });
+    let personal = match &fresh.destination {
+        Destination::Personal { owner, .. } => ctx
+            .personal
+            .get(owner)
+            .is_some_and(|i| SkillName::parse(value).is_some_and(|n| i.skills.contains_key(&n))),
+        Destination::Repo { .. } => false,
+    };
+    in_repo || personal
+}
+
+fn kind_name(kind: ChangeKind) -> &'static str {
+    match kind {
+        ChangeKind::Rule => "rule",
+        ChangeKind::SkillEdit => "skill_edit",
+        ChangeKind::NewSkill => "new_skill",
+        ChangeKind::Setup => "setup",
+    }
+}
+
+/// The edits with line endings and trailing spaces normalized, so a re-proposal that differs
+/// only in whitespace has the same fingerprint.
+fn normalized_delta(edits: &[Edit], references: &[SkillReference]) -> String {
+    let norm = |s: &str| {
+        s.replace("\r\n", "\n")
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut out = String::new();
+    for edit in edits {
+        match edit {
+            Edit::Replace { anchor, with } => {
+                out += &format!("@@ replace\n{}\n@@ with\n{}\n", norm(anchor), norm(with));
+            }
+            Edit::Append { text } => out += &format!("@@ append\n{}\n", norm(text)),
+        }
+    }
+    for r in references {
+        out += &format!("@@ reference {}\n{}\n", r.file, norm(&r.text));
+    }
+    out
+}
+
+/// Length-prefixed fields: free text (the delta, paths) may hold any separator.
+fn preimage(fields: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for field in fields {
+        out.extend_from_slice(format!("{}:", field.len()).as_bytes());
+        out.extend_from_slice(field.as_bytes());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REPO_REMOTE: &str = "git@github.com:archestra-ai/archestra.git";
+    const SKILL: &str = ".agents/skills/archestra-merge-queue/SKILL.md";
+
+    /// Deterministic stand-in for the host's SHA-256: the sink only needs equal inputs to
+    /// give equal outputs.
+    fn fnv(bytes: &[u8]) -> String {
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in bytes {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{hash:016x}")
+    }
+
+    fn repo() -> CanonicalRepo {
+        canonical_repo(REPO_REMOTE).unwrap()
+    }
+
+    fn rp(s: &str) -> RepoPath {
+        RepoPath::parse(s).unwrap()
+    }
+
+    fn pp(s: &str) -> PersonalPath {
+        PersonalPath::parse(s).unwrap()
+    }
+
+    fn owner(s: &str) -> OwnerId {
+        OwnerId(s.into())
+    }
+
+    fn key(s: &str) -> PieceKey {
+        PieceKey(s.into())
+    }
+
+    fn piece(who: &str, day: &str, remote: &str) -> LivePiece {
+        LivePiece {
+            owner: owner(who),
+            day: Day::try_from(day).unwrap(),
+            repo: remote.into(),
+            canonical_repo: None,
+            content_hash: ContentHash(format!("h-{who}-{day}")),
+            friction: PieceFriction {
+                tool_errors: 1,
+                user_interruptions: 1,
+            },
+            severities: vec![Severity::Major],
+        }
+    }
+
+    fn frozen(path: &str, text: &str) -> FrozenTarget {
+        FrozenTarget {
+            destination: Destination::Repo {
+                repo: repo(),
+                path: rp(path),
+            },
+            text: text.into(),
+            hash: ContentHash(fnv(text.as_bytes())),
+            protected: vec![],
+        }
+    }
+
+    fn ctx() -> BatchContext {
+        let files = [
+            "AGENTS.md",
+            ".gitignore",
+            "README.md",
+            "package.json",
+            SKILL,
+        ];
+        BatchContext {
+            org: OrgId("org-1".into()),
+            run_day: Day::try_from("2026-12-16").unwrap(),
+            citations: BTreeMap::from([
+                (key("a1"), piece("alice", "2026-12-10", REPO_REMOTE)),
+                (key("a2"), piece("alice", "2026-12-12", REPO_REMOTE)),
+                (
+                    key("b1"),
+                    piece(
+                        "bob",
+                        "2026-12-14",
+                        "https://github.com/Archestra-AI/archestra",
+                    ),
+                ),
+                (
+                    key("o1"),
+                    piece("bob", "2026-12-14", "git@github.com:acme/other.git"),
+                ),
+                (key("n1"), piece("bob", "2026-12-14", "")),
+            ]),
+            corpus: CorpusStats {
+                eligible_pieces: 20,
+                uploaders: 2,
+            },
+            weight: WeightConfig::default(),
+            team_people: 2,
+            batch_budget: LineBudget(60),
+            dismissals: vec![],
+            dismissed_fingerprints: BTreeSet::new(),
+            checkout: Some(Checkout {
+                repo: repo(),
+                files: files.iter().map(|f| rp(f)).collect(),
+                symlinks: BTreeMap::from([(rp("CLAUDE.md"), rp("AGENTS.md"))]),
+                rule_files: BTreeSet::from([rp("AGENTS.md")]),
+                skills: BTreeSet::from([rp(SKILL)]),
+                skill_roots: BTreeSet::from([rp(".agents/skills")]),
+                facts: BTreeSet::from([
+                    "pnpm enqueue".to_owned(),
+                    "ARCHESTRA_DREAMER_CURATOR_ISOLATION".to_owned(),
+                    "pnpm install".to_owned(),
+                ]),
+            }),
+            personal: BTreeMap::from([(
+                owner("alice"),
+                PersonalInventory {
+                    rule: Some(pp("~/.claude/CLAUDE.md")),
+                    settings: BTreeSet::from([pp("~/.claude/settings.json")]),
+                    skills: BTreeMap::new(),
+                    skill_root: Some(pp("~/.claude/skills")),
+                },
+            )]),
+            documented: BTreeSet::from(["pnpm install".to_owned()]),
+            frozen: vec![
+                frozen("AGENTS.md", "# Agents\n\nRun `pnpm install` first.\n"),
+                frozen(".gitignore", "node_modules/\ndist/\n"),
+                frozen(SKILL, "# Merge queue\n\n1. Open the PR.\n2. Wait for CI.\n"),
+            ],
+        }
+    }
+
+    fn keys(ks: &[&str]) -> Vec<PieceKey> {
+        ks.iter().map(|k| key(k)).collect()
+    }
+
+    fn ground(kind: GroundingKind, value: &str) -> Vec<Grounding> {
+        vec![Grounding {
+            kind,
+            value: value.into(),
+        }]
+    }
+
+    fn draft(change: ChangeKind, target: TargetRef, edits: Vec<Edit>) -> ProposalDraft {
+        ProposalDraft {
+            change,
+            target,
+            edits,
+            references: vec![],
+            citations: keys(&["a1", "a2", "b1"]),
+            grounding: ground(GroundingKind::Command, "pnpm enqueue"),
+            insight_ids: vec![InsightId("i-1".into())],
+            rationale: "seen three times".into(),
+        }
+    }
+
+    fn append(text: &str) -> Vec<Edit> {
+        vec![Edit::Append { text: text.into() }]
+    }
+
+    fn route(
+        d: &ProposalDraft,
+        ledger: &mut SinkLedger,
+        ctx: &BatchContext,
+    ) -> Result<Routed, Rejected> {
+        let resolved = resolve(&d.target, &d.citations, ledger, ctx)
+            .map_err(|abstain| Rejected::Abstained { abstain })?;
+        submit(d, &resolved, ledger, ctx, fnv)
+    }
+
+    fn abstained(r: Result<Routed, Rejected>) -> Abstain {
+        match r {
+            Err(Rejected::Abstained { abstain }) => abstain,
+            other => panic!("expected an abstain, got {other:?}"),
+        }
+    }
+
+    fn repo_file(path: &str) -> TargetRef {
+        TargetRef::RepoFile {
+            repo: repo(),
+            rel_path: path.into(),
+        }
+    }
+
+    /// Staging: a merge-queue skill edit whose stored repo was null and whose path was the
+    /// author's checkout. Bound by its citations and named repo-relative, it routes to the team.
+    #[test]
+    fn merge_queue_skill_edit_routes_to_the_repo_skill() {
+        let ctx = ctx();
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Skill, "archestra-merge-queue"),
+            ..draft(
+                ChangeKind::SkillEdit,
+                TargetRef::RepoSkill {
+                    repo: repo(),
+                    skill_path: SKILL.into(),
+                },
+                vec![Edit::Replace {
+                    anchor: "2. Wait for CI.\n".into(),
+                    with: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n".into(),
+                }],
+            )
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(
+            routed.destination,
+            Destination::Repo {
+                repo: repo(),
+                path: rp(SKILL)
+            }
+        );
+        assert_eq!(routed.audience, Audience::Team);
+        assert_eq!(routed.canonical_repo, Some(repo()));
+        assert_eq!(routed.intent_key.scope, ScopeKey::Team);
+        assert_eq!(routed.citations.len(), 3);
+        assert_eq!(
+            routed.support,
+            Support {
+                supporting: 3,
+                eligible: 20
+            }
+        );
+
+        // The same skill named by its folder resolves to the same file.
+        let by_folder = TargetRef::RepoSkill {
+            repo: repo(),
+            skill_path: ".agents/skills/archestra-merge-queue".into(),
+        };
+        let r = resolve(&by_folder, &d.citations, &SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(r.destination, routed.destination);
+
+        // The old stored path abstains instead of leaking the host checkout.
+        let host = TargetRef::RepoSkill {
+            repo: repo(),
+            skill_path: format!("~/code/archestra/{SKILL}"),
+        };
+        assert!(matches!(
+            resolve(&host, &d.citations, &SinkLedger::default(), &ctx),
+            Err(Abstain::InvalidPath { .. })
+        ));
+    }
+
+    /// Staging: the worktree-anchor `.gitignore` setup whose stored target was "".
+    #[test]
+    fn root_gitignore_setup_routes_when_the_file_exists() {
+        let ctx = ctx();
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append(".worktrees/\n"),
+            )
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(
+            routed.destination,
+            Destination::Repo {
+                repo: repo(),
+                path: rp(".gitignore")
+            }
+        );
+        assert_eq!(routed.fit.changed_lines, 1);
+
+        let empty = ProposalDraft {
+            target: repo_file(""),
+            ..d.clone()
+        };
+        assert!(matches!(
+            abstained(route(&empty, &mut SinkLedger::default(), &ctx)),
+            Abstain::InvalidPath { .. }
+        ));
+        let missing = ProposalDraft {
+            target: repo_file("sub/.gitignore"),
+            ..d
+        };
+        assert!(matches!(
+            abstained(route(&missing, &mut SinkLedger::default(), &ctx)),
+            Abstain::PathNotInRepo { .. }
+        ));
+    }
+
+    #[test]
+    fn a_platitude_rule_without_grounding_is_rejected() {
+        let d = ProposalDraft {
+            grounding: vec![],
+            ..draft(
+                ChangeKind::Rule,
+                repo_file("AGENTS.md"),
+                append("Read the code before answering.\n"),
+            )
+        };
+        assert_eq!(
+            route(&d, &mut SinkLedger::default(), &ctx()),
+            Err(Rejected::NoGrounding)
+        );
+    }
+
+    #[test]
+    fn invented_grounding_is_rejected() {
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Command, "make deploy-everything"),
+            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
+        };
+        assert!(matches!(
+            route(&d, &mut SinkLedger::default(), &ctx()),
+            Err(Rejected::UnverifiedGrounding { index: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn a_rule_must_add_an_undocumented_fact() {
+        let ctx = ctx();
+        let documented = ProposalDraft {
+            grounding: ground(GroundingKind::Command, "`pnpm install`"),
+            ..draft(
+                ChangeKind::Rule,
+                repo_file("AGENTS.md"),
+                append("Run `pnpm install` before tests.\n"),
+            )
+        };
+        assert_eq!(
+            route(&documented, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::AlreadyDocumented)
+        );
+        // Via the CLAUDE.md alias, with an undocumented env var: routes to AGENTS.md.
+        let fresh = ProposalDraft {
+            target: repo_file("CLAUDE.md"),
+            grounding: ground(GroundingKind::Env, "ARCHESTRA_DREAMER_CURATOR_ISOLATION"),
+            ..documented
+        };
+        let routed = route(&fresh, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(
+            routed.destination,
+            Destination::Repo {
+                repo: repo(),
+                path: rp("AGENTS.md")
+            }
+        );
+    }
+
+    #[test]
+    fn aliases_share_one_cumulative_budget() {
+        let ctx = BatchContext {
+            batch_budget: LineBudget(4),
+            ..ctx()
+        };
+        let mut ledger = SinkLedger::default();
+        let rule = |target: &str, text: &str| ProposalDraft {
+            grounding: ground(GroundingKind::Command, "pnpm enqueue"),
+            ..draft(ChangeKind::Rule, repo_file(target), append(text))
+        };
+        route(&rule("AGENTS.md", "a\nb\nc\n"), &mut ledger, &ctx).unwrap();
+        let r = resolve(
+            &repo_file("CLAUDE.md"),
+            &keys(&["a1", "a2", "b1"]),
+            &ledger,
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(r.remaining_budget, LineBudget(1));
+        assert!(matches!(
+            route(&rule("CLAUDE.md", "d\ne\n"), &mut ledger, &ctx),
+            Err(Rejected::Fit {
+                rejection: FitRejection::BatchChangedOverCap { .. }
+            })
+        ));
+
+        // The ledger survives JSON, and a changed base is caught.
+        let json = serde_json::to_string(&ledger).unwrap();
+        let mut back: SinkLedger = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, ledger);
+        let mut changed = ctx.clone();
+        changed.frozen[0].hash = ContentHash("other".into());
+        assert_eq!(
+            route(&rule("AGENTS.md", "x\n"), &mut back, &changed),
+            Err(Rejected::StaleBase)
+        );
+    }
+
+    #[test]
+    fn repo_binding_comes_from_every_citation() {
+        let ctx = ctx();
+        let target = repo_file(".gitignore");
+        let at = |ks: &[&str]| resolve(&target, &keys(ks), &SinkLedger::default(), &ctx);
+        assert_eq!(at(&["a1", "o1"]).unwrap_err(), Abstain::MixedRepos);
+        assert_eq!(at(&["a1", "n1"]).unwrap_err(), Abstain::UnknownRepo);
+        assert_eq!(at(&["o1"]).unwrap_err(), Abstain::RepoMismatch);
+        assert_eq!(at(&[]).unwrap_err(), Abstain::NoCitations);
+        assert!(matches!(
+            at(&["a1", "zz"]).unwrap_err(),
+            Abstain::UnknownCitation { .. }
+        ));
+        let no_checkout = BatchContext {
+            checkout: None,
+            ..ctx.clone()
+        };
+        assert_eq!(
+            resolve(
+                &target,
+                &keys(&["a1"]),
+                &SinkLedger::default(),
+                &no_checkout
+            )
+            .unwrap_err(),
+            Abstain::NoCheckout
+        );
+    }
+
+    #[test]
+    fn single_user_evidence_is_personal() {
+        let solo = BatchContext {
+            corpus: CorpusStats {
+                eligible_pieces: 20,
+                uploaders: 1,
+            },
+            ..ctx()
+        };
+        let d = ProposalDraft {
+            citations: keys(&["a1", "a2"]),
+            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &solo).unwrap();
+        assert_eq!(routed.audience, Audience::Personal);
+        assert_eq!(
+            routed.intent_key.scope,
+            ScopeKey::Personal {
+                owners: BTreeSet::from([owner("alice")])
+            }
+        );
+        // In a shared repo, one person is not enough.
+        assert_eq!(
+            abstained(route(&d, &mut SinkLedger::default(), &ctx())),
+            Abstain::Ineligible {
+                reason: IneligibleReason::TooFewUsers
+            }
+        );
+    }
+
+    #[test]
+    fn personal_destinations_are_owner_bound() {
+        let ctx = ctx();
+        let settings = TargetRef::PersonalSettings {
+            owner: owner("alice"),
+            path: "~/.claude/settings.json".into(),
+        };
+        let d = ProposalDraft {
+            citations: keys(&["a1", "a2"]),
+            grounding: ground(GroundingKind::Path, "~/.claude/settings.json"),
+            ..draft(ChangeKind::Setup, settings.clone(), append("{\"x\": 1}\n"))
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(routed.audience, Audience::Personal);
+
+        let foreign = ProposalDraft {
+            citations: keys(&["a1", "b1"]),
+            ..d.clone()
+        };
+        assert_eq!(
+            abstained(route(&foreign, &mut SinkLedger::default(), &ctx)),
+            Abstain::ForeignEvidence
+        );
+        let elsewhere = ProposalDraft {
+            target: TargetRef::PersonalSettings {
+                owner: owner("alice"),
+                path: "~/code/archestra/CLAUDE.md".into(),
+            },
+            ..d.clone()
+        };
+        assert!(matches!(
+            abstained(route(&elsewhere, &mut SinkLedger::default(), &ctx)),
+            Abstain::PersonalPathNotAllowed { .. }
+        ));
+        let rule_to_settings = ProposalDraft {
+            change: ChangeKind::Rule,
+            ..d
+        };
+        assert!(matches!(
+            route(&rule_to_settings, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::KindTargetMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn new_skills_need_weight_a_compact_entry_and_valid_references() {
+        let ctx = ctx();
+        let target = TargetRef::RepoSkill {
+            repo: repo(),
+            skill_path: ".agents/skills/preview-stack/SKILL.md".into(),
+        };
+        let new = ProposalDraft {
+            references: vec![SkillReference {
+                file: "teardown.md".into(),
+                text: "Stop the stack with `pnpm enqueue`.\n".into(),
+            }],
+            ..draft(
+                ChangeKind::NewSkill,
+                target.clone(),
+                append("# Preview\nSee references.\n"),
+            )
+        };
+        let mut ledger = SinkLedger::default();
+        let routed = route(&new, &mut ledger, &ctx).unwrap();
+        assert!(routed.weight.value() >= ctx.weight.new_skill_w_min);
+        assert_eq!(
+            route(&new, &mut ledger, &ctx),
+            Err(Rejected::SkillAlreadyProposed)
+        );
+
+        let bad_ref = ProposalDraft {
+            references: vec![SkillReference {
+                file: "../escape.md".into(),
+                text: "x\n".into(),
+            }],
+            ..new.clone()
+        };
+        assert!(matches!(
+            route(&bad_ref, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::InvalidReference { .. })
+        ));
+        let long_ref = ProposalDraft {
+            references: vec![SkillReference {
+                file: "long.md".into(),
+                text: "line\n".repeat(500),
+            }],
+            ..new.clone()
+        };
+        assert!(matches!(
+            route(&long_ref, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::FitReference { .. })
+        ));
+        let light = BatchContext {
+            weight: WeightConfig {
+                new_skill_w_min: 0.99,
+                ..WeightConfig::default()
+            },
+            ..ctx.clone()
+        };
+        assert_eq!(
+            route(&new, &mut SinkLedger::default(), &light),
+            Err(Rejected::Fit {
+                rejection: FitRejection::BelowNewSkillWeight
+            })
+        );
+        // A skill edit cannot create a skill.
+        let edit_new = ProposalDraft {
+            change: ChangeKind::SkillEdit,
+            references: vec![],
+            ..new
+        };
+        assert!(matches!(
+            route(&edit_new, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::KindTargetMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn dismissed_evidence_and_fingerprints_are_suppressed() {
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append(".worktrees/\n"),
+            )
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx()).unwrap();
+
+        let dismissed = BatchContext {
+            dismissals: vec![DismissedIntent {
+                canonical_repo: Some(repo()),
+                kind: ChangeKind::Setup,
+                destination: None,
+                // Jaccard {a1,a2,b1} vs {a1,a2,x9} = 2/4.
+                pieces: BTreeSet::from([key("a1"), key("a2"), key("x9")]),
+            }],
+            ..ctx()
+        };
+        assert_eq!(
+            abstained(route(&d, &mut SinkLedger::default(), &dismissed)),
+            Abstain::Ineligible {
+                reason: IneligibleReason::Dismissed
+            }
+        );
+        let other_kind = BatchContext {
+            dismissals: vec![DismissedIntent {
+                kind: ChangeKind::SkillEdit,
+                ..dismissed.dismissals[0].clone()
+            }],
+            ..ctx()
+        };
+        assert!(route(&d, &mut SinkLedger::default(), &other_kind).is_ok());
+
+        let by_fingerprint = BatchContext {
+            dismissed_fingerprints: BTreeSet::from([routed.fingerprint.clone()]),
+            ..ctx()
+        };
+        assert_eq!(
+            route(&d, &mut SinkLedger::default(), &by_fingerprint),
+            Err(Rejected::DismissedFingerprint)
+        );
+        // Whitespace-only differences keep the fingerprint.
+        let spaced = ProposalDraft {
+            edits: append(".worktrees/   \r\n"),
+            ..d
+        };
+        let again = route(&spaced, &mut SinkLedger::default(), &ctx()).unwrap();
+        assert_eq!(again.fingerprint, routed.fingerprint);
+    }
+
+    #[test]
+    fn submit_rejects_a_draft_that_resolves_elsewhere() {
+        let ctx = ctx();
+        let d = draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"));
+        let other = resolve(
+            &repo_file("AGENTS.md"),
+            &d.citations,
+            &SinkLedger::default(),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(
+            submit(&d, &other, &mut SinkLedger::default(), &ctx, fnv),
+            Err(Rejected::ResolutionMismatch)
+        );
+    }
+
+    #[test]
+    fn paths_parse_strictly() {
+        for bad in [
+            "",
+            "/etc/passwd",
+            "~/code/x",
+            "a/../b",
+            "a//b",
+            "C:/x",
+            "a\\b",
+        ] {
+            assert_eq!(RepoPath::parse(bad), None, "{bad:?}");
+        }
+        assert_eq!(rp("./.gitignore").as_str(), ".gitignore");
+        for bad in ["~", "~/", "/root/.claude", "~/a/../b"] {
+            assert_eq!(PersonalPath::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_context_round_trips_through_json() {
+        let ctx = ctx();
+        let json = serde_json::to_string(&ctx).unwrap();
+        let back: BatchContext = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, ctx);
+    }
+}

@@ -21,9 +21,12 @@ mod search;
 mod session;
 mod text;
 
+pub mod corpus;
 pub mod eligibility;
 pub mod fit;
+pub mod lanes;
 pub mod partition;
+pub mod sink;
 pub mod weight;
 
 pub use curator::{

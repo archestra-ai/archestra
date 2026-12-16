@@ -3,6 +3,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { openappaEnabled } from "@/openappa/service";
+import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { ApiError, constructResponseSchema } from "@/types";
 import {
   BatteryInstallSchema,
@@ -106,8 +107,20 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         response: constructResponseSchema(EffectivePolicyViewSchema),
       },
     },
-    async (request) =>
-      openappaBatteriesService.effectivePolicyView(request.organizationId),
+    async (request) => {
+      const view = await openappaBatteriesService.effectivePolicyView(
+        request.organizationId,
+      );
+      // The other environments' own rules are there for whoever may read them.
+      return {
+        ...view,
+        content: await guardrailsPolicyService.readableComposition({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          content: view.content,
+        }),
+      };
+    },
   );
   app.get(
     "/api/openappa/battery-matches",

@@ -402,6 +402,78 @@ describe("the policy tools on an environment's own policy", () => {
     ).toMatchObject({ revision: 1, environment: { name: "Launch" } });
   });
 
+  test("the composed policy read without an environment holds another environment's own rules only for a caller who may read that environment's policy", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+  }) => {
+    const launch = await createRestrictedEnvironment({
+      organizationId,
+      data: { name: "Launch" },
+    });
+    await makeServer({
+      organizationId,
+      name: "payments_api",
+      environmentId: launch.id,
+      tools: ["get_invoice", "refund_payment"],
+    });
+    await guardrailsPolicyService.update({
+      organizationId,
+      userId: adminId,
+      content: ROOT,
+      expectedRevision: 0,
+    });
+    await guardrailsPolicyService.updateLevel({
+      organizationId,
+      userId: adminId,
+      environment: launch.id,
+      content: OWN,
+      expectedRevision: 0,
+    });
+    await openappaBatteriesService.recompileOrganizations([organizationId]);
+    const reader = await makeUser();
+    const role = await makeCustomRole(organizationId, {
+      permission: { guardrailsPolicy: ["read"] },
+    });
+    await makeMember(reader.id, organizationId, { role: role.role });
+    const composed = async (userId: string) =>
+      (
+        structured(
+          await as(userId)("get_guardrails_policy", { composed: true }),
+        ).effective as { content: string }
+      ).content;
+
+    // Launch's rules are composed under its servers' names there.
+    expect(await composed(adminId)).toContain(
+      `payments_api.${launch.id}__refund_payment`,
+    );
+    // Without access to Launch, the policy as the built-in environment
+    // follows it.
+    const scoped = await composed(reader.id);
+    expect(scoped).not.toContain(launch.id);
+    expect(scoped).not.toContain("blocked");
+    expect(scoped).toContain('name = "payments_api__get_invoice"');
+
+    const policy = await ResourcePermissionPolicyModel.find({
+      organizationId,
+      resource: "environment",
+      scope: launch.id,
+    });
+    await ResourcePermissionPolicyModel.replace({
+      organizationId,
+      resource: "environment",
+      scope: launch.id,
+      revision: policy?.revision ?? 0,
+      grants: [
+        ...(policy?.grants ?? []),
+        { subject: { type: "user", id: reader.id }, actions: ["read"] },
+      ],
+    });
+    expect(await composed(reader.id)).toContain(
+      `payments_api.${launch.id}__refund_payment`,
+    );
+  });
+
   test("the built-in environment has no policy of its own: naming it is refused with where its policy is, and nothing is saved", async () => {
     await guardrailsPolicyService.update({
       organizationId,

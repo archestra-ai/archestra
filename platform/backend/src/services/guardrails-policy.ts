@@ -580,6 +580,36 @@ export const guardrailsPolicyService = {
     return { content: environmentView({ composed, key, keys }) };
   },
 
+  /**
+   * The composed policy as a caller may read it: all of it when every
+   * environment's own policy is theirs to read, else as the built-in
+   * environment follows it, without the other environments' own rules.
+   */
+  async readableComposition(params: {
+    organizationId: string;
+    userId: string | null | undefined;
+    content: string;
+  }): Promise<string> {
+    const { organizationId, userId } = params;
+    if (userId) {
+      const rows = await EnvironmentModel.listForOrganization(organizationId);
+      const access = await levelAccess({
+        organizationId,
+        userId,
+        environmentIds: rows.map((row) => row.id),
+      });
+      if (rows.every((row) => access.readable(environmentKey(row.id))))
+        return params.content;
+    }
+    const root = await this.get(organizationId);
+    const { keys } = await this.lowered({ organizationId, root: root.content });
+    return environmentView({
+      composed: params.content,
+      key: DEFAULT_ENVIRONMENT_KEY,
+      keys,
+    });
+  },
+
   annotate() {
     requireEnabled();
     return {

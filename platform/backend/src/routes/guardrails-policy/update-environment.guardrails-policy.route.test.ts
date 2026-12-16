@@ -12,6 +12,9 @@ import EnvironmentModel from "@/models/environment";
 import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { openappaBatteriesService } from "@/openappa/batteries";
+import batteryRoutes from "@/routes/openappa-batteries/openappa-batteries.routes";
+import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import {
   createRestrictedEnvironment,
@@ -266,6 +269,56 @@ describe("an environment's own Guardrails policy", () => {
       (await put(unknown, { content: own, expectedRevision: 0 })).statusCode,
     ).toBe(404);
     expect((await get("Launch")).statusCode).toBe(400);
+  });
+
+  test("the effective policy holds another environment's own rules only for a caller who may read that environment's policy", async ({
+    makeUser,
+    makeMember,
+    makeCustomRole,
+    makeInternalMcpCatalog,
+  }) => {
+    await app.register(batteryRoutes);
+    const launch = await createRestrictedEnvironment({
+      organizationId: orgId,
+      data: { name: "Launch" },
+    });
+    await makeInternalMcpCatalog({
+      organizationId: orgId,
+      name: "payments_api",
+      environmentId: launch.id,
+    });
+    await guardrailsPolicyService.update({
+      organizationId: orgId,
+      userId: admin.id,
+      content: root,
+      expectedRevision: 0,
+    });
+    expect(
+      (await put(launch.id, { content: own, expectedRevision: 0 })).statusCode,
+    ).toBe(200);
+    await openappaBatteriesService.recompileOrganizations([orgId]);
+    const effective = async () => {
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/openappa/effective-policy",
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json().content as string;
+    };
+
+    expect(await effective()).toContain(
+      `payments_api.${launch.id}__refund_payment`,
+    );
+    const reader = await makeUser();
+    const role = await makeCustomRole(orgId, {
+      permission: { guardrailsPolicy: ["read"] },
+    });
+    await makeMember(reader.id, orgId, { role: role.role });
+    await signIn(reader);
+    const scoped = await effective();
+    expect(scoped).not.toContain(launch.id);
+    expect(scoped).not.toContain("blocked");
+    expect(scoped).toContain('name = "payments_api__get_invoice"');
   });
 
   test("takes the caller's access to the environment besides the Guardrails permission: no access reads as no such environment, read access reads, and access that deploys MCP servers there changes it; the built-in environment's policy takes the permission alone", async ({

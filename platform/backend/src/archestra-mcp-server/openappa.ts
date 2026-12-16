@@ -824,7 +824,7 @@ const registry = defineArchestraTools([
             },
           });
         });
-      const [root, effective, environments] = await Promise.all([
+      const [root, enforcedNow, environments] = await Promise.all([
         guardrailsPolicyService.get(organizationId),
         enforced(organizationId, { composed: args.composed === true }),
         context.userId
@@ -834,6 +834,18 @@ const registry = defineArchestraTools([
             })
           : [],
       ]);
+      // The other environments' own rules are there for whoever may read them.
+      const effective =
+        enforcedNow.content === undefined
+          ? enforcedNow
+          : {
+              ...enforcedNow,
+              content: await guardrailsPolicyService.readableComposition({
+                organizationId,
+                userId: context.userId,
+                content: enforcedNow.content,
+              }),
+            };
       const sync = await getAppaGithubSync(organizationId);
       // The repository behind Git sync is organization settings, which
       // GET /api/openappa/github-sync shows only with organizationSettings:read.

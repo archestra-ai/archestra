@@ -1,6 +1,8 @@
 //! One coding agent session as the Miner reads it: its typed prompts, the agent's answers, its
 //! tool calls with a short summary each, tool errors and interruptions.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -20,6 +22,9 @@ pub enum Role {
     Error,
     /// The person interrupted the agent.
     Interrupted,
+    /// A tool call that failed before, the same tool with the same summary, now succeeded;
+    /// `text` is its summary, `tool` its name. Other successful results are not kept.
+    Recovered,
 }
 
 /// One event of a session.
@@ -27,7 +32,7 @@ pub enum Role {
 pub struct Event {
     pub role: Role,
     pub text: String,
-    /// The tool's name, for a tool call; "" for the rest.
+    /// The tool's name, for a tool call and a recovery; "" for the rest.
     #[serde(default)]
     pub tool: String,
 }
@@ -120,13 +125,14 @@ impl SessionSource for ClaudeCode {
             id: id.to_owned(),
             ..Session::default()
         };
+        let mut calls = Calls::default();
         for line in bytes.split_inclusive(|&b| b == b'\n') {
             let head = &line[..line.len().min(48)];
             if contains(head, b"\"api-request") || contains(head, b"\"file-history") {
                 continue;
             }
             if let Ok(Value::Object(rec)) = serde_json::from_slice::<Value>(line) {
-                read_line(&mut t, &rec);
+                read_line(&mut t, &mut calls, &rec);
             }
         }
         t
@@ -197,7 +203,16 @@ const SUMMARY_KEYS: &[&str] = &[
     "path",
 ];
 
-fn read_line(t: &mut Session, rec: &Map<String, Value>) {
+/// The tool calls of a session as its file is read, to tell a recovery from a plain success.
+#[derive(Default)]
+struct Calls {
+    /// The tool and the summary of each call, by its `tool_use` id.
+    by_id: HashMap<String, (String, String)>,
+    /// The calls, by tool and summary, whose last result was an error.
+    failing: HashSet<(String, String)>,
+}
+
+fn read_line(t: &mut Session, calls: &mut Calls, rec: &Map<String, Value>) {
     let kind = rec.get("type").and_then(Value::as_str).unwrap_or_default();
     if kind == "ai-title" {
         if let Some(title) = rec.get("aiTitle").and_then(Value::as_str)
@@ -240,7 +255,7 @@ fn read_line(t: &mut Session, rec: &Map<String, Value>) {
         _ => return,
     };
     match kind {
-        "user" => read_user(t, rec, &blocks),
+        "user" => read_user(t, calls, rec, &blocks),
         "assistant" => {
             for b in blocks {
                 match b.get("type").and_then(Value::as_str) {
@@ -252,8 +267,13 @@ fn read_line(t: &mut Session, rec: &Map<String, Value>) {
                     }
                     Some("tool_use") => {
                         let name = b.get("name").and_then(Value::as_str).unwrap_or_default();
-                        t.events
-                            .push(event(Role::Tool, &tool_summary(b.get("input")), name));
+                        let summary = tool_summary(b.get("input"));
+                        if let Some(id) = b.get("id").and_then(Value::as_str) {
+                            calls
+                                .by_id
+                                .insert(id.to_owned(), (name.to_owned(), summary.clone()));
+                        }
+                        t.events.push(event(Role::Tool, &summary, name));
                     }
                     _ => {}
                 }
@@ -263,7 +283,12 @@ fn read_line(t: &mut Session, rec: &Map<String, Value>) {
     }
 }
 
-fn read_user(t: &mut Session, rec: &Map<String, Value>, blocks: &[&Map<String, Value>]) {
+fn read_user(
+    t: &mut Session,
+    calls: &mut Calls,
+    rec: &Map<String, Value>,
+    blocks: &[&Map<String, Value>],
+) {
     let origin = rec
         .get("origin")
         .and_then(Value::as_object)
@@ -283,9 +308,24 @@ fn read_user(t: &mut Session, rec: &Map<String, Value>, blocks: &[&Map<String, V
     for b in blocks {
         let kind = b.get("type").and_then(Value::as_str);
         if kind == Some("tool_result") {
-            if truthy(b.get("is_error")) {
-                t.events
-                    .push(event(Role::Error, &block_text(b.get("content")), ""));
+            let call = b
+                .get("tool_use_id")
+                .and_then(Value::as_str)
+                .and_then(|id| calls.by_id.get(id))
+                .cloned();
+            match (truthy(b.get("is_error")), call) {
+                (true, call) => {
+                    t.events
+                        .push(event(Role::Error, &block_text(b.get("content")), ""));
+                    if let Some(call) = call {
+                        calls.failing.insert(call);
+                    }
+                }
+                // The output of a success is dropped; only that it recovered a failure is kept.
+                (false, Some(call)) if calls.failing.remove(&call) => {
+                    t.events.push(event(Role::Recovered, &call.1, &call.0));
+                }
+                (false, _) => {}
             }
             continue;
         }
@@ -503,6 +543,56 @@ mod tests {
                 (Role::Error, "boom\n", ""),
                 (Role::Interrupted, "[interrupted the agent]", ""),
             ]
+        );
+    }
+
+    fn call(id: &str, command: &str) -> String {
+        line(serde_json::json!({
+            "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}},
+            ]},
+        }))
+    }
+
+    fn result(id: &str, error: bool) -> String {
+        line(serde_json::json!({
+            "type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": id, "is_error": error, "content": "output"},
+            ]},
+        }))
+    }
+
+    #[test]
+    fn a_call_that_failed_then_succeeded_is_a_recovery() {
+        let file = [
+            call("a", "cargo test"),
+            result("a", true),
+            call("b", "cargo fmt"),
+            result("b", false),
+            call("c", "cargo test"),
+            result("c", false),
+            // Succeeding again recovers nothing more.
+            call("d", "cargo test"),
+            result("d", false),
+        ]
+        .concat();
+
+        let s = ClaudeCode.read("abc", file.as_bytes());
+
+        let got: Vec<(Role, &str)> = s
+            .events
+            .iter()
+            .filter(|e| e.role != Role::Tool)
+            .map(|e| (e.role, e.text.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [(Role::Error, "output"), (Role::Recovered, "cargo test")]
+        );
+        assert!(
+            s.events
+                .iter()
+                .all(|e| !(e.role == Role::Recovered && e.tool != "Bash"))
         );
     }
 

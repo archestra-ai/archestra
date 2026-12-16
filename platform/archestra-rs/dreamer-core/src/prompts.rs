@@ -11,7 +11,9 @@ The later steps do not see the session. What they need from it has to be in the 
 
 You see the part of the session since the last review, and the RECORD FROM THE LAST REVIEW. Return the whole record. Keep its tasks and problems. When the new part goes on with a task of the record, update that task and do not add another one. Add what is new. Each task and each problem of the record has an "id": return it unchanged with its entry, also when you update the entry. Give a new entry "id": "". Never make up an id.
 
-Above the session are SESSION METRICS, which code counted over this part: tool calls by tool, repeated calls, errors and interruptions. A long part is cut, and tool calls are cut first, so the metrics also count what you do not see below. SKILLS THAT RAN lists the skills and /commands used in the session so far.
+Above the session are SESSION METRICS, which code counted over this part: tool calls by tool, repeated calls, errors, calls that failed and then succeeded, and interruptions. SKILLS THAT RAN lists the skills and /commands used in the session so far.
+
+The session below is shortened by code; the metrics count all of it. The user's words and the agent's prose are whole, but a paste, a log or a code block of the user longer than 40 lines keeps only its first and last lines, with a note of how many lines it had. A code block the agent wrote shows as [code: N lines, lang]. A tool call shows the first line of its command or input, cut short, with [+N lines] for the lines left out. The same tool call made several times in a row shows once, with (×N). The output of a tool is not shown, except for a [Tool error], which keeps the line that names the error and the first and last lines of the output. [Tool recovered: <tool>] marks a call that failed before and then succeeded.
 
 RECORD.
 - tasks: each piece of work the USER asked for that has a goal and a result. One task can span many turns: split on a change of goal, not on every message of the user. Most sessions hold one to three tasks, a long one sometimes more, and some hold none. Write down what was done; do not judge whether it will come back.

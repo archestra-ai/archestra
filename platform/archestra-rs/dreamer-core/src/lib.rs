@@ -15,6 +15,8 @@ mod entry;
 mod grouper;
 mod miner;
 mod prompts;
+mod render;
+mod repo;
 mod search;
 mod session;
 mod text;
@@ -35,6 +37,8 @@ pub use miner::{
     parse_miner_answer, parts, parts_with,
 };
 pub use prompts::SYSTEM;
+pub use render::RENDERER_VERSION;
+pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
 pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
 
 use serde::{Deserialize, Serialize};
@@ -82,7 +86,7 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "2c7e46705a9a";
+pub const PIPELINE_VERSION: &str = "5591f9e62a52";
 
 /// A model call for the host to make: send `prompt` with the `SYSTEM` prompt, then pass the
 /// answer's text to `apply` with `id`.
@@ -121,6 +125,7 @@ mod tests {
     use crate::grouper::{CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL};
     use crate::miner::{MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{CURATOR, EDIT_SKILL, GROUPER, MERGE, MINER, NEW_SKILL, RULE};
+    use crate::render::RENDERER_VERSION;
 
     /// FNV-1a over the prompts and the numbers, as 12 hex digits.
     fn fingerprint() -> String {
@@ -141,6 +146,7 @@ mod tests {
             ("SKILL_DAYS", SKILL_DAYS),
             ("SETUP_SESSIONS", SETUP_SESSIONS),
             ("BATCH_CHARS", BATCH_CHARS),
+            ("RENDERER_VERSION", RENDERER_VERSION),
         ];
         let mut text = String::new();
         for prompt in [

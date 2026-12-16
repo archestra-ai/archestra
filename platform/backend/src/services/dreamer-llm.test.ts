@@ -3,7 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
-import { describe, expect, test } from "@/test";
+import { describe, expect, test } from "vitest";
 import { useMswServer } from "@/test/msw";
 import { dreamerChatTurn, storeAttempt } from "./dreamer-llm";
 

@@ -10,6 +10,8 @@ use crate::DreamerError;
 use crate::Thresholds;
 use crate::entry::{Entry, EntryKind, EntryOrigin, project};
 use crate::prompts::MINER;
+use crate::render::render_events;
+use crate::repo::canonical_repo;
 use crate::session::{Event, Role, Session};
 use crate::text::{
     clip, head, is_space, json_object, objects, python_json, strip, text_of, truthy,
@@ -191,6 +193,10 @@ impl Record {
             session: origin.session.clone(),
             day: origin.day.clone(),
             repo: origin.repo.clone(),
+            canonical_repo: origin
+                .canonical_repo
+                .clone()
+                .or_else(|| canonical_repo(&origin.repo)),
             project: project(&origin.repo),
             person: origin.person.clone(),
             text: text.to_owned(),
@@ -279,7 +285,7 @@ fn events_of(t: &Session, done: usize, upto: usize) -> (Vec<&Event>, Vec<String>
 fn metrics(events: &[&Event]) -> String {
     let mut tools: Vec<(&str, usize)> = Vec::new();
     let mut calls: Vec<((&str, &str), usize)> = Vec::new();
-    let (mut errors, mut stops) = (0, 0);
+    let (mut errors, mut recovered, mut stops) = (0, 0, 0);
     for e in events {
         match e.role {
             Role::Tool => {
@@ -287,6 +293,7 @@ fn metrics(events: &[&Event]) -> String {
                 bump(&mut calls, (e.tool.as_str(), e.text.as_str()));
             }
             Role::Error => errors += 1,
+            Role::Recovered => recovered += 1,
             Role::Interrupted => stops += 1,
             _ => {}
         }
@@ -303,7 +310,7 @@ fn metrics(events: &[&Event]) -> String {
         }
     };
     format!(
-        "SESSION METRICS:\n- tool calls: {}\n- repeated calls: {}\n- tool errors: {errors}\n- interruptions by the user: {stops}\n\n",
+        "SESSION METRICS:\n- tool calls: {}\n- repeated calls: {}\n- tool errors: {errors}\n- calls that failed, then succeeded: {recovered}\n- interruptions by the user: {stops}\n\n",
         list(tools.iter().map(|(k, n)| format!("{k} {n}")).collect()),
         list(
             repeated
@@ -340,14 +347,7 @@ fn render(t: &Session, events: &[&Event], ran: &[String], done: usize) -> String
     if done > 0 {
         s += &format!("[... the first {done} prompts were reviewed before ...]\n");
     }
-    for e in events {
-        s += &match e.role {
-            Role::User | Role::Interrupted => format!("[User]: {}\n", e.text),
-            Role::Assistant => format!("[Assistant]: {}\n", e.text),
-            Role::Tool => format!("[Tool: {}] {}\n", e.tool, e.text),
-            Role::Error => format!("[Tool error]: {}\n", strip(&e.text)),
-        };
-    }
+    s += &render_events(events);
     s
 }
 

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::grouper::NEEDED_CHARS;
+use crate::repo::CanonicalRepo;
 use crate::text::{flat, head};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +25,9 @@ pub struct Entry {
     pub day: String,
     /// The git remote of the session's folder, or "".
     pub repo: String,
+    /// `repo` as `host/owner/repo`, when it names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_repo: Option<CanonicalRepo>,
     /// The repo's name, or "no repo".
     pub project: String,
     pub person: String,
@@ -44,6 +48,9 @@ pub struct EntryOrigin {
     pub day: String,
     /// The git remote of the session's folder, or "".
     pub repo: String,
+    /// `repo` as `host/owner/repo`; the entries derive it from `repo` when it is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_repo: Option<CanonicalRepo>,
     pub person: String,
 }
 

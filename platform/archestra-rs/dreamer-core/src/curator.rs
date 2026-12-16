@@ -1200,6 +1200,7 @@ mod tests {
             session: session.into(),
             day: day.into(),
             repo: "git@example.com:org/demo.git".into(),
+            canonical_repo: crate::canonical_repo("git@example.com:org/demo.git"),
             project: project("git@example.com:org/demo.git"),
             person: "dev".into(),
             text: text.into(),

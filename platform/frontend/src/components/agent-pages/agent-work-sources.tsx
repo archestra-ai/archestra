@@ -126,7 +126,7 @@ export function AgentWorkSources({
           )}
         </div>
         {hasRuntime && (
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-4 rounded-xl border bg-card p-5">
+          <div className="flex flex-wrap items-start gap-x-5 gap-y-4 rounded-xl border bg-card p-5">
             <span
               aria-hidden="true"
               className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted"

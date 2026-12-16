@@ -26,14 +26,16 @@ export type RequestedApp = ClientConnectionRequest["clients"][number];
 
 /**
  * The apps the approval shows, in the request's order. An app that is
- * connected and current is shown only when its setup was revoked: approving
- * connects it again.
+ * connected and current is shown only when its setup was revoked, or when a
+ * click on the Connect page asked for other choices: approving connects it
+ * again.
  */
 export function shownRequestApps(
   clients: readonly RequestedApp[],
 ): RequestedApp[] {
   return clients.filter(
-    (app) => app.mode !== "current" || app.revokedInArchestra,
+    (app) =>
+      app.mode !== "current" || app.revokedInArchestra || app.fromPage !== null,
   );
 }
 

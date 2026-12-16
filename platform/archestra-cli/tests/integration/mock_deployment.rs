@@ -528,6 +528,9 @@ async fn start(State(inner): State<Shared>, Json(body): Json<Value>) -> Response
             return error(StatusCode::BAD_REQUEST, "Unknown field in the body: run");
         }
     }
+    // A run that the deployment gave is the page's, which chose the parts:
+    // the approval starts from them.
+    let from_page = body.get("run").is_some();
     inner.starts.push(body);
     inner.polls = 0;
     inner.used_tickets.clear();
@@ -538,6 +541,7 @@ async fn start(State(inner): State<Shared>, Json(body): Json<Value>) -> Response
         "verificationPath": APPROVAL_PATH,
         "expiresAt": "2099-01-01T00:00:00.000Z",
         "interval": 0,
+        "fromPage": from_page,
     }))
     .into_response()
 }

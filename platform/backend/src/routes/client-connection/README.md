@@ -144,7 +144,11 @@ can show the connect as it goes:
 3. The program names it in the batch start (`run`). The request keeps the run
    and the page's choices for the run's app (`gateway`, `plugins`, `exclude`);
    the review reports them on that app as `fromPage`, and the approval row
-   starts from them rather than from the earlier setup. The run then follows
+   starts from them rather than from the earlier setup. The start answers
+   `fromPage: true` when the run brought choices: the program applies the
+   approved plan whole, with no part kept off. An app the review would hide
+   (its setup is `current`) shows when the run chose its parts, so that the
+   person approves them. The run then follows
    the decision and the result of its app, both reports
    (after the setup, after the sign-in). Another account's decision declines
    the run; its approval also sets `approvedByAnotherAccount`.
@@ -162,8 +166,8 @@ can show the connect as it goes:
    another account refuses the refresh (410), so that the click gets its own
    approval. So does a run whose choices differ from the kept setup: a part
    left out that the setup has or kept that it lacks (the tools of the MCP
-   gateway count as kept when the setup names a gateway), another gateway,
-   or other plugins. That approval starts from the page's choices. A
+   gateway count as kept when the setup names a gateway), another gateway
+   (named by its id or its slug), or other plugins. That approval starts from the page's choices. A
    comparison that fails asks for the approval too. The page leaves out the
    parts the deployment does not offer the app, so that a setup without them
    matches. A refresh that follows a run with choices answers

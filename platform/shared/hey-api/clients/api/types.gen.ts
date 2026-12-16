@@ -56157,6 +56157,7 @@ export type StartClientConnectionResponses = {
         verificationPath: string;
         expiresAt: string;
         interval: number;
+        fromPage?: boolean;
     };
 };
 

@@ -109,6 +109,12 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             verificationPath: z.string(),
             expiresAt: z.string(),
             interval: z.number(),
+            /**
+             * The approval starts from the choices of the Connect page run
+             * that the request names: the program applies the approved
+             * plan whole, with the parts it had turned off.
+             */
+            fromPage: z.boolean().optional(),
           }),
         ),
       },

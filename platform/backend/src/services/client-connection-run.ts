@@ -4,6 +4,7 @@ import type { ConnectSetupPart } from "@archestra/shared/connection-setup";
 import { INSTALLER_CLIENT_LABELS } from "@archestra/shared/connection-setup";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import logger from "@/logging";
+import AgentModel from "@/models/agent";
 import ConnectionSetupModel from "@/models/connection-setup";
 import PluginModel from "@/models/plugin";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
@@ -470,10 +471,13 @@ async function differsFromPage(
   if (left.has("proxy") === (setup.provider !== null)) return true;
   if (left.has("tools") === (setup.mcpGatewayId !== null)) return true;
   if (left.has("skills") === setup.includeSkills) return true;
+  // The page names the gateway by its id or its slug.
   if (
     !left.has("tools") &&
     choices.gateway !== null &&
-    choices.gateway !== setup.mcpGatewayId
+    choices.gateway !== setup.mcpGatewayId &&
+    (await AgentModel.resolveIdFromIdOrSlug(choices.gateway)) !==
+      setup.mcpGatewayId
   ) {
     return true;
   }

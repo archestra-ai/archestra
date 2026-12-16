@@ -211407,6 +211407,9 @@
                     },
                     "interval": {
                       "type": "number"
+                    },
+                    "fromPage": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

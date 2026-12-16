@@ -1120,6 +1120,21 @@ impl AppSession<'_, '_> {
             receipt::remove(&home, &id)?;
             (None, from_file.then(|| receipt.revoke_token.clone()))
         } else {
+            // A part whose changes did not all come off stays on: it keeps
+            // its line in the list and the tray menu.
+            if let Some(parts) = parts {
+                reduced.parts = receipt
+                    .parts
+                    .iter()
+                    .filter(|status| {
+                        Part::from_name(&status.part).is_none_or(|part| {
+                            !parts.contains(&part)
+                                || rest.iter().any(|entry| entry.part == Some(part))
+                        })
+                    })
+                    .cloned()
+                    .collect();
+            }
             reduced.undo = rest;
             if from_file {
                 reduced.save(&home)?;

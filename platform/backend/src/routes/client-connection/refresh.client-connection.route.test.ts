@@ -394,6 +394,27 @@ describe("POST /api/client-connections/refresh", () => {
       }
     });
 
+    test("a click that names the setup's gateway by its slug connects again with no approval", async ({
+      makeAgent,
+    }) => {
+      const gateway = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+        slug: `page-gateway-${randomUUID().slice(0, 8)}`,
+      });
+      const setup = await redeemed({
+        platform: "windows",
+        mcpGatewayId: gateway.id,
+      });
+      const run = await takenRun({
+        exclude: ["proxy", "skills", "plugins"],
+        gateway: gateway.slug ?? "",
+      });
+      const response = await refresh(setup.token, { run });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json().fromPage).toBe(true);
+    });
+
     test("a click whose choices cannot be compared with the setup gets its own approval", async () => {
       const setup = await redeemed({ platform: "windows" });
       const run = await takenRun({

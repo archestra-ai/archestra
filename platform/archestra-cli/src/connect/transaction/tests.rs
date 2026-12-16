@@ -1364,6 +1364,46 @@ fn a_command_that_fails_its_undo_stays_in_a_reduced_receipt() {
     assert!(outcome.revoke_token.is_none());
 }
 
+/// A part whose uninstall fails stays on: its line stays in the receipt's
+/// parts, so the list and the tray menu still show it.
+#[test]
+fn a_part_that_does_not_all_come_off_keeps_its_line() {
+    let home = Home::new();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(json!([
+        {"id": "base-url", "type": "jsonSet", "part": "proxy", "file": settings_file(), "at": ["env", "ANTHROPIC_BASE_URL"], "value": "https://archestra.example/v1"},
+        {"id": "p", "type": "command", "part": "plugins", "argv": ["claude", "plugin", "install", "p@m"],
+         "undo": {"argv": ["claude", "plugin", "uninstall", "p@m"]}}
+    ])))
+    .expect("connect");
+    let shown = |receipt: &Receipt| -> Vec<String> {
+        receipt
+            .parts
+            .iter()
+            .map(|status| status.part.clone())
+            .collect()
+    };
+    let before = receipt::load(home.path(), "claude-code")
+        .expect("load")
+        .expect("receipt");
+    assert_eq!(shown(&before), ["proxy", "plugins"]);
+    claude.fail("uninstall");
+    let engine = run.engine();
+    let mut session = engine.open(app()).expect("open");
+    let outcome = session
+        .disconnect_parts(&[Part::Proxy, Part::Plugins])
+        .expect("parts");
+    drop(session);
+    assert_eq!(outcome.left_behind.len(), 1, "{outcome:?}");
+    let receipt = outcome.receipt.expect("reduced receipt");
+    assert_eq!(shown(&receipt), ["plugins"]);
+    let saved = receipt::load(home.path(), "claude-code")
+        .expect("load")
+        .expect("receipt");
+    assert_eq!(shown(&saved), ["plugins"]);
+}
+
 #[test]
 fn disconnect_parts_takes_out_only_those_parts() {
     let home = Home::new();

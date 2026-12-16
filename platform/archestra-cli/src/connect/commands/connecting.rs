@@ -407,17 +407,20 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         // A run of the page names one client: it is named where the run
         // asks for one client only.
         let page_run = run.filter(|_| ids.len() == 1);
-        // The parts each client keeps off on this computer. A fresh approval
-        // keeps them off, unless the Connect page chose the parts: its row
-        // starts from them. Read now, while the old receipt is still here.
+        // The parts each client keeps off on this computer, but the ones this
+        // run turns on. A fresh approval keeps them off, unless it starts
+        // from the Connect page's choices. Read now, while the old receipt
+        // is still here.
         let offs: Vec<(String, Vec<Part>)> = first
             .iter()
             .map(|(row, _)| {
                 let id = &row.app.id;
                 let off = match wanted.iter().find(|(wanted, _)| wanted == id) {
                     Some((_, parts)) => parts.off.clone(),
-                    None if page_run.is_some() => Vec::new(),
-                    None => moving::kept_off(&home, &remote, context.as_ref(), id),
+                    None => moving::kept_off(&home, &remote, context.as_ref(), id)
+                        .into_iter()
+                        .filter(|part| !args.parts.contains(part))
+                        .collect(),
                 };
                 (id.clone(), off)
             })
@@ -491,10 +494,21 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 .iter()
                 .find(|(id, _)| *id == row.app.id)
                 .map(|(_, off)| off.clone())
+                .filter(|_| !started.from_page)
                 .unwrap_or_default();
             let mut one = apply(row, &started, &reporter, &engine, context.as_ref(), off);
             match &mut one {
                 Ended::Connected(connected) => {
+                    // The approval asked for the part, and the setup still
+                    // has none: the deployment does not give it.
+                    let given = connected.plan.shown_parts();
+                    for part in args.parts.iter().filter(|part| !given.contains(part)) {
+                        terminal.say(&format!(
+                            "{}: this deployment does not give {}, so it stays off.",
+                            row.app.label,
+                            part.label()
+                        ));
+                    }
                     // A cancel during the setup takes the setup back: a
                     // sign-in would open its page for nothing.
                     if one_sign_in && !cancelled() {
@@ -2134,6 +2148,7 @@ mod tests {
             user_code: "ABCD-1234".to_owned(),
             verification_path: "/connection/approve?request=r1".to_owned(),
             interval: 1.0,
+            from_page: false,
         };
         let url = "https://archestra.example.com/connection/approve?request=r1";
         let text = approval_text(&started, url);

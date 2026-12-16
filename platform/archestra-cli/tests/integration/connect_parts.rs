@@ -127,3 +127,55 @@ fn a_part_with_nothing_written_here_is_noted_off() {
     assert_eq!(receipt.off, [Part::Plugins]);
     assert!(shown(&world, Part::Tools));
 }
+
+/// The deployment no longer gives the setup, and the person turns a part
+/// on: the new approval includes it, and nothing stays off.
+#[test]
+fn a_part_turned_on_through_a_fresh_approval_is_on() {
+    let world = kept();
+    let (exit, _) = turn(&world, Part::Proxy, false);
+    assert_eq!(exit, Exit::Done);
+    world
+        .mock
+        .answer_refresh_with(StatusCode::GONE, "This setup was revoked");
+    world.next_setup();
+    let starts = world.mock.starts().len();
+
+    let (exit, person) = turn(&world, Part::Proxy, true);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert_eq!(world.mock.starts().len(), starts + 1, "an approval");
+    let receipt = world.receipt().expect("connected");
+    assert!(receipt.off.is_empty(), "{:?}", receipt.off);
+    assert!(shown(&world, Part::Proxy) && shown(&world, Part::Tools));
+}
+
+/// The launch check comes with the parts that connect the app, and an
+/// approval cannot add it: a setup without one says so, and asks for no
+/// approval.
+#[test]
+fn a_launch_check_the_setup_has_not_is_refused_without_an_approval() {
+    let world = World::new();
+    let mut keeps = manifest();
+    keeps["setupRefresh"] = json!(true);
+    world.mock.set_manifest(keeps);
+    let mut plan = plan_json(EVERYTHING, &world.mock.base_url);
+    plan["steps"]
+        .as_array_mut()
+        .expect("the steps")
+        .retain(|step| step["part"] != "launch");
+    world.mock.set_plan("claude-code", plan);
+    let world = world.connected();
+    assert!(!shown(&world, Part::Launch));
+    let starts = world.mock.starts().len();
+    let (exit, person) = turn(&world, Part::Launch, true);
+    assert_eq!(exit, Exit::Failed, "{}", person.text());
+    assert!(
+        person
+            .text()
+            .contains("its setup has no Launch check, so archestra cannot turn it on"),
+        "{}",
+        person.text()
+    );
+    assert_eq!(world.mock.starts().len(), starts, "no approval");
+    assert!(world.receipt().is_some(), "still connected");
+}

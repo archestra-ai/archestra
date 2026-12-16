@@ -240,6 +240,7 @@ class ClientConnectionService {
       expiresAt: new Date(expiresAt).toISOString(),
       interval: POLL_INTERVAL_SECONDS,
       verificationPath: `/connection?platform=${params.platform}&connectRequest=${id}`,
+      fromPage: Boolean(linked?.choices),
     };
   }
 

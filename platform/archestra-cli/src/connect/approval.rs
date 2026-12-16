@@ -63,6 +63,10 @@ pub struct Started {
     pub verification_path: String,
     /// Seconds between two polls.
     pub interval: f64,
+    /// The approval starts from the choices of the Connect page run that
+    /// the request names. A deployment from before the field never does.
+    #[serde(default)]
+    pub from_page: bool,
 }
 
 impl Started {
@@ -314,6 +318,7 @@ mod tests {
             user_code: String::new(),
             verification_path: String::new(),
             interval,
+            from_page: false,
         };
         assert_eq!(started(2.0).poll_interval(), Duration::from_secs(2));
         assert_eq!(started(0.0).poll_interval(), MIN_POLL_INTERVAL);

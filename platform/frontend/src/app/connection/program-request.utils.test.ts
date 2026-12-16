@@ -101,7 +101,7 @@ describe("rowStart", () => {
   });
 });
 
-test("a current app shows only when its setup was revoked", () => {
+test("a current app shows only when its setup was revoked or the page chose other parts", () => {
   const apps = [
     { ...app("codex"), mode: "current" as const },
     {
@@ -110,10 +110,17 @@ test("a current app shows only when its setup was revoked", () => {
       revokedInArchestra: true,
     },
     app("cursor"),
+    // A click on the Connect page asked for other parts than the kept setup.
+    {
+      ...app("opencode"),
+      mode: "current" as const,
+      fromPage: { exclude: ["proxy" as const], gateway: null, plugins: null },
+    },
   ];
   expect(shownRequestApps(apps).map((shown) => shown.clientId)).toEqual([
     "claude-code",
     "cursor",
+    "opencode",
   ]);
 });
 

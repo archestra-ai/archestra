@@ -198,7 +198,21 @@ pub(super) fn reconnect(
     // A part to turn on that the setup does not give needs the approval:
     // the setup changes in Archestra. It starts from the parts that are on
     // here, and the ones this run turns on.
+    // The approval chooses only the parts that connect the app to
+    // Archestra: a part that comes with them (the launch check) cannot be
+    // asked for, and an approval would not add it.
     let given = plan.shown_parts();
+    if let Some(part) = client
+        .turn_on
+        .iter()
+        .find(|part| !part.is_resource() && !given.contains(part))
+    {
+        stays_off(&plan.revoke_token);
+        return Reconnected::Failed(format!(
+            "its setup has no {}, so archestra cannot turn it on",
+            part.label()
+        ));
+    }
     if client.turn_on.iter().any(|part| !given.contains(part)) {
         stays_off(&plan.revoke_token);
         let on = |part: &Part| {

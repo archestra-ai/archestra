@@ -1,0 +1,144 @@
+//! The Dreamer's agentic Curator for one scope: a nitpicker agent with read-only repo tools whose
+//! only way out is the host's Unix socket. Model turns go to the host's `dreamerChatTurn`;
+//! proposals go through the host tools `resolve_target`/`submit_proposal`; stdout carries only the
+//! insights it skipped.
+
+pub mod ipc;
+mod relay;
+mod tools;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use nitpicker_agent::AgentBuilder;
+use nitpicker_agent::llm::LLMClient;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::ipc::{CuratorInput, CuratorOutput, InsightBrief, InsightId, JsonObject};
+use crate::relay::{HostLink, RelayClient};
+use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
+
+#[derive(Debug, thiserror::Error)]
+pub enum CuratorError {
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
+    #[error("the agent failed: {0:#}")]
+    Agent(eyre::Report),
+    #[error("the host failed: {0}")]
+    Host(String),
+    #[error("the agent ran past its {0}s limit")]
+    TimedOut(u64),
+    #[error("the agent ended without calling {FINISH_TOOL}")]
+    NoResult,
+}
+
+/// What the model is told about its scope, rendered as the first user message. The system prompt
+/// is the host's.
+#[derive(Serialize)]
+struct Brief<'a> {
+    canonical_repo: Option<&'a str>,
+    commit_sha: Option<&'a str>,
+    repo_checkout: bool,
+    corpus_stats: &'a JsonObject,
+    insights: &'a [InsightBrief],
+    budgets: &'a JsonObject,
+    rejected_feedback: &'a [Value],
+    dismissed_insight_keys: &'a [String],
+}
+
+fn checkout(input: &CuratorInput) -> Result<Option<Checkout>, CuratorError> {
+    let invalid = |message: String| Err(CuratorError::InvalidInput(message));
+    match (&input.repo_root, &input.commit_sha, &input.canonical_repo) {
+        (None, _, _) => Ok(None),
+        (Some(root), Some(commit), Some(_)) => {
+            let commit = CommitSha::parse(commit).map_err(CuratorError::InvalidInput)?;
+            let root = root.canonicalize().map_err(|err| {
+                CuratorError::InvalidInput(format!("repo_root {}: {err}", root.display()))
+            })?;
+            match root.is_dir() {
+                true => Ok(Some(Checkout { root, commit })),
+                false => invalid(format!("repo_root {} is not a directory", root.display())),
+            }
+        }
+        (Some(_), _, _) => invalid("repo_root needs commit_sha and canonical_repo".into()),
+    }
+}
+
+fn validate(input: &CuratorInput) -> Result<(Option<Checkout>, BTreeSet<InsightId>), CuratorError> {
+    let invalid = |message: &str| Err(CuratorError::InvalidInput(message.to_owned()));
+    if !input.socket_path.is_absolute() {
+        return invalid("socket_path must be absolute");
+    }
+    if input.token.is_empty() {
+        return invalid("token is empty");
+    }
+    if input.model.is_empty() || input.system_prompt.is_empty() {
+        return invalid("model and system_prompt are required");
+    }
+    let mut ids = BTreeSet::new();
+    for insight in &input.insights {
+        if !ids.insert(insight.insight_id.clone()) {
+            return invalid("insight ids must be unique");
+        }
+    }
+    Ok((checkout(input)?, ids))
+}
+
+pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
+    let (checkout, insight_ids) = validate(&input)?;
+    let link = Arc::new(HostLink::new(
+        input.socket_path.clone(),
+        input.token.clone(),
+    ));
+    let result = Arc::new(Mutex::new(None));
+    let tools = build_tools(checkout.as_ref(), &link, insight_ids, Arc::clone(&result));
+    let brief = Brief {
+        canonical_repo: input.canonical_repo.as_deref(),
+        commit_sha: input.commit_sha.as_deref(),
+        repo_checkout: checkout.is_some(),
+        corpus_stats: &input.corpus_stats,
+        insights: &input.insights,
+        budgets: &input.budgets,
+        rejected_feedback: &input.rejected_feedback,
+        dismissed_insight_keys: &input.dismissed_insight_keys,
+    };
+    let message = format!(
+        "Curation input:\n```json\n{}\n```",
+        serde_json::to_string_pretty(&brief).map_err(|err| CuratorError::Agent(err.into()))?
+    );
+    // Without a checkout no tool reads the work dir; nitpicker still wants one.
+    let work_dir: PathBuf = checkout
+        .as_ref()
+        .map_or_else(|| PathBuf::from("/"), |checkout| checkout.root.clone());
+    let mut config = AgentBuilder::new(
+        "dreamer-curator",
+        input.model.clone(),
+        input.system_prompt.clone(),
+        RelayClient::new(Arc::clone(&link)).into_arc(),
+    )
+    .max_turns(input.max_turns.get())
+    .build();
+    config.terminal_tools = vec![FINISH_TOOL.to_owned()];
+
+    let limit = Duration::from_secs(input.timeout_secs.get());
+    let outcome = tokio::time::timeout(
+        limit,
+        nitpicker_agent::agent::run_agent(config, &message, &tools, Path::new(&work_dir)),
+    )
+    .await;
+    if let Some(fatal) = link.fatal() {
+        return Err(CuratorError::Host(fatal));
+    }
+    match outcome {
+        Err(_) => Err(CuratorError::TimedOut(input.timeout_secs.get())),
+        Ok(Err(report)) => Err(CuratorError::Agent(report)),
+        Ok(Ok(_)) => result
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
+            .ok_or(CuratorError::NoResult),
+    }
+}

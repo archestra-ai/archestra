@@ -1,0 +1,657 @@
+//! The agent's tools: nitpicker's read_file/grep/glob, read-only git over a fixed argv, the two
+//! host tools relayed over the socket, and the terminal `finish_curation`.
+
+use std::collections::{BTreeSet, HashMap};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
+use std::pin::Pin;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use nitpicker_agent::tools::{GlobTool, GrepTool, ReadFileTool, Tool};
+use rig_core::completion::ToolDefinition;
+use rig_core::completion::message::ToolName;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::process::Command;
+
+use crate::ipc::{
+    CuratorOutput, HostToolName, InsightId, JsonObject, ResolveTargetArgs, ResolveTargetResult,
+    SubmitProposalArgs, SubmitProposalResult,
+};
+use crate::relay::HostLink;
+
+pub const FINISH_TOOL: &str = "finish_curation";
+const GIT_TIMEOUT: Duration = Duration::from_secs(30);
+const GIT_LOG_DEFAULT_COUNT: u64 = 20;
+const GIT_LOG_MAX_COUNT: u64 = 50;
+const SHALLOW_NOTE: &str = "Note: the checkout is a shallow clone; history before its oldest commit is unknown, not absent.";
+
+type ToolFuture = Pin<Box<dyn std::future::Future<Output = eyre::Result<String>> + Send>>;
+pub type ToolMap = HashMap<String, Arc<dyn Tool>>;
+
+/// A commit id: lowercase hex only, so it can never be read as a git option or revision syntax.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommitSha(String);
+
+impl CommitSha {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let valid = (7..=64).contains(&raw.len())
+            && raw.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        match valid {
+            true => Ok(Self(raw.to_owned())),
+            false => Err(format!("{raw:?} is not a commit id (7-64 lowercase hex)")),
+        }
+    }
+}
+
+/// The checkout the repo tools read, canonicalized so path checks compare like with like.
+#[derive(Clone, Debug)]
+pub struct Checkout {
+    pub root: PathBuf,
+    pub commit: CommitSha,
+}
+
+pub fn build_tools(
+    checkout: Option<&Checkout>,
+    link: &Arc<HostLink>,
+    known_insights: BTreeSet<InsightId>,
+    result: Arc<Mutex<Option<CuratorOutput>>>,
+) -> ToolMap {
+    let mut tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(ResolveTargetTool {
+            link: Arc::clone(link),
+        }),
+        Arc::new(SubmitProposalTool {
+            link: Arc::clone(link),
+        }),
+        Arc::new(FinishTool {
+            known_insights,
+            result,
+        }),
+    ];
+    if let Some(checkout) = checkout {
+        tools.extend([
+            Arc::new(ReadFileTool) as Arc<dyn Tool>,
+            Arc::new(GrepTool),
+            Arc::new(GlobTool),
+            Arc::new(GitLogTool {
+                checkout: checkout.clone(),
+            }),
+            Arc::new(GitShowTool {
+                checkout: checkout.clone(),
+            }),
+        ]);
+    }
+    tools.into_iter().map(|tool| (tool.name(), tool)).collect()
+}
+
+fn definition(name: &str, description: &str, parameters: Value) -> ToolDefinition {
+    ToolDefinition {
+        name: ToolName::new(name).expect("tool names are non-empty literals"),
+        annotations: Default::default(),
+        description: description.to_owned(),
+        parameters,
+    }
+}
+
+fn parse_args<T: DeserializeOwned>(args: Value) -> eyre::Result<T> {
+    serde_json::from_value(args).map_err(|err| eyre::eyre!("invalid arguments: {err}"))
+}
+
+/// A repo-relative path for git: no absolute path, no `..`, so it cannot leave the checkout even
+/// for paths that exist only in history and cannot be canonicalized.
+fn confined_path(raw: &str) -> eyre::Result<String> {
+    let path = Path::new(raw);
+    let escapes = raw.is_empty()
+        || path.is_absolute()
+        || raw.starts_with('\\')
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir));
+    match escapes {
+        true => eyre::bail!("access denied: {raw:?} must be a path inside the repository"),
+        false => Ok(raw.to_owned()),
+    }
+}
+
+/// One read-only git invocation in the checkout. The argv is built by the tools, never taken
+/// from the model; config, credentials, lazy fetches and lock writes are all off.
+async fn run_git(checkout: &Checkout, args: Vec<OsString>) -> eyre::Result<String> {
+    let root = checkout.root.as_os_str();
+    let mut safe_directory = OsString::from("safe.directory=");
+    safe_directory.push(root);
+    let mut command = Command::new("git");
+    command
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("LC_ALL", "C")
+        .arg("-C")
+        .arg(root)
+        .args(["--no-pager", "--literal-pathspecs"])
+        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "protocol.allow=never"])
+        .args(["-c", "credential.helper="])
+        .arg("-c")
+        .arg(safe_directory)
+        .args(args)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(GIT_TIMEOUT, command.output())
+        .await
+        .map_err(|_| eyre::eyre!("git took longer than {}s", GIT_TIMEOUT.as_secs()))??;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        eyre::bail!(
+            "git failed: {}\n(on a shallow clone a missing commit means its history is unknown)",
+            stderr.trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn is_shallow(checkout: &Checkout) -> bool {
+    checkout.root.join(".git").join("shallow").exists()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitLogArgs {
+    path: Option<String>,
+    max_count: Option<u64>,
+}
+
+struct GitLogTool {
+    checkout: Checkout,
+}
+
+impl Tool for GitLogTool {
+    fn name(&self) -> String {
+        "git_log".to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            "git_log",
+            "List commits up to the pinned commit, newest first, optionally only those touching a path.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Repository-relative file or directory."},
+                    "max_count": {"type": "integer", "minimum": 1, "maximum": GIT_LOG_MAX_COUNT}
+                },
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let checkout = self.checkout.clone();
+        Box::pin(async move {
+            let args: GitLogArgs = parse_args(args)?;
+            let count = args
+                .max_count
+                .unwrap_or(GIT_LOG_DEFAULT_COUNT)
+                .clamp(1, GIT_LOG_MAX_COUNT);
+            let mut argv: Vec<OsString> = [
+                "log",
+                "--no-color",
+                "--date=short",
+                "--format=%h %ad %an: %s",
+            ]
+            .map(OsString::from)
+            .to_vec();
+            argv.push(format!("--max-count={count}").into());
+            argv.push(checkout.commit.0.clone().into());
+            argv.push("--".into());
+            if let Some(path) = &args.path {
+                argv.push(confined_path(path)?.into());
+            }
+            let mut out = run_git(&checkout, argv).await?;
+            if out.trim().is_empty() {
+                out = "No commits.\n".to_owned();
+            }
+            if is_shallow(&checkout) {
+                out.push_str(SHALLOW_NOTE);
+            }
+            Ok(out)
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitShowArgs {
+    commit: String,
+    path: Option<String>,
+}
+
+struct GitShowTool {
+    checkout: Checkout,
+}
+
+impl Tool for GitShowTool {
+    fn name(&self) -> String {
+        "git_show".to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            "git_show",
+            "Show one commit's message and diff, optionally limited to a path.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "commit": {"type": "string", "description": "Commit id in lowercase hex, as git_log prints it."},
+                    "path": {"type": "string", "description": "Repository-relative file or directory."}
+                },
+                "required": ["commit"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let checkout = self.checkout.clone();
+        Box::pin(async move {
+            let args: GitShowArgs = parse_args(args)?;
+            let commit = CommitSha::parse(&args.commit).map_err(|err| eyre::eyre!(err))?;
+            let mut argv: Vec<OsString> = [
+                "show",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--format=fuller",
+                "--stat",
+                "--patch",
+            ]
+            .map(OsString::from)
+            .to_vec();
+            argv.push(commit.0.into());
+            argv.push("--".into());
+            if let Some(path) = &args.path {
+                argv.push(confined_path(path)?.into());
+            }
+            run_git(&checkout, argv).await
+        })
+    }
+}
+
+async fn relay_host_tool<A, R>(
+    link: &HostLink,
+    host_tool: HostToolName,
+    tool_name: &str,
+    args: Value,
+) -> eyre::Result<String>
+where
+    A: Serialize + DeserializeOwned,
+    R: Serialize + DeserializeOwned,
+{
+    let raw = match &args {
+        Value::Object(raw) => raw.clone(),
+        _ => JsonObject::new(),
+    };
+    // Bad arguments are the model's to fix; a failed exchange is the host's and ends the run.
+    let typed: A = parse_args(args)?;
+    match link
+        .call_host_tool::<A, R>(host_tool, tool_name, &raw, typed)
+        .await
+    {
+        Ok(result) => Ok(serde_json::to_string_pretty(&result)?),
+        Err(err) => {
+            link.set_fatal(format!("{tool_name}: {err}"));
+            Err(err.into())
+        }
+    }
+}
+
+struct ResolveTargetTool {
+    link: Arc<HostLink>,
+}
+
+impl Tool for ResolveTargetTool {
+    fn name(&self) -> String {
+        "resolve_target".to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            "resolve_target",
+            "Resolve where a change for the cited evidence would land. Returns the destination, its current text and hash, and the remaining line budget, or an abstain reason. Call it before submit_proposal for that target.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": target_schema(),
+                    "citations": {"type": "array", "items": {"type": "string"}, "description": "Piece keys of the evidence."}
+                },
+                "required": ["target", "citations"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let link = Arc::clone(&self.link);
+        Box::pin(async move {
+            relay_host_tool::<ResolveTargetArgs, ResolveTargetResult>(
+                &link,
+                HostToolName::ResolveTarget,
+                "resolve_target",
+                args,
+            )
+            .await
+        })
+    }
+}
+
+struct SubmitProposalTool {
+    link: Arc<HostLink>,
+}
+
+impl Tool for SubmitProposalTool {
+    fn name(&self) -> String {
+        "submit_proposal".to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            "submit_proposal",
+            "Submit one proposal for a resolved target. The host validates it and answers accepted or rejected with a reason.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "insight_ids": {"type": "array", "items": {"type": "string"}},
+                    "change": {"type": "string", "enum": ["rule", "skill_edit", "new_skill", "setup"]},
+                    "target": target_schema(),
+                    "edits": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "old": {"type": "string", "description": "Exact text of the target to replace, unique in it; empty to append."},
+                                "new": {"type": "string"}
+                            },
+                            "required": ["old", "new"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "citations": {"type": "array", "items": {"type": "string"}},
+                    "grounding": {
+                        "type": "array",
+                        "description": "Concrete facts of this repo or tool the change rests on.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": {"type": "string", "enum": ["path", "command", "script", "env", "flag", "skill", "table", "route"]},
+                                "value": {"type": "string"}
+                            },
+                            "required": ["kind", "value"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "rationale": {"type": "string"}
+                },
+                "required": ["insight_ids", "change", "target", "edits", "citations", "grounding", "rationale"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let link = Arc::clone(&self.link);
+        Box::pin(async move {
+            relay_host_tool::<SubmitProposalArgs, SubmitProposalResult>(
+                &link,
+                HostToolName::SubmitProposal,
+                "submit_proposal",
+                args,
+            )
+            .await
+        })
+    }
+
+    // The host's per-target budget is cumulative, so submissions must reach it one at a time.
+    fn exclusive(&self) -> bool {
+        true
+    }
+}
+
+fn target_schema() -> Value {
+    json!({
+        "type": "object",
+        "description": "kind is one of repo_file {rel_path}, repo_skill {skill_path}, personal_settings {path}, personal_skill {name}, personal_rule {}.",
+        "properties": {
+            "kind": {"type": "string", "enum": ["repo_file", "repo_skill", "personal_settings", "personal_skill", "personal_rule"]},
+            "rel_path": {"type": "string"},
+            "skill_path": {"type": "string"},
+            "path": {"type": "string"},
+            "name": {"type": "string"}
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+    })
+}
+
+struct FinishTool {
+    known_insights: BTreeSet<InsightId>,
+    result: Arc<Mutex<Option<CuratorOutput>>>,
+}
+
+impl Tool for FinishTool {
+    fn name(&self) -> String {
+        FINISH_TOOL.to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            FINISH_TOOL,
+            "End the curation. List every insight you made no accepted proposal for, with the reason.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "skipped": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "insight_id": {"type": "string"},
+                                "reason": {"type": "string"}
+                            },
+                            "required": ["insight_id", "reason"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["skipped"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let parsed = parse_args::<CuratorOutput>(args).and_then(|output| {
+            let mut seen = BTreeSet::new();
+            for skipped in &output.skipped {
+                if !self.known_insights.contains(&skipped.insight_id) {
+                    eyre::bail!("unknown insight id {:?}", skipped.insight_id.0);
+                }
+                if !seen.insert(&skipped.insight_id) {
+                    eyre::bail!("insight id {:?} is listed twice", skipped.insight_id.0);
+                }
+            }
+            Ok(output)
+        });
+        let result = Arc::clone(&self.result);
+        Box::pin(async move {
+            let output = parsed?;
+            *result.lock().unwrap_or_else(|p| p.into_inner()) = Some(output);
+            Ok("ok".to_owned())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::BearerToken;
+
+    fn git(root: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn fixture() -> (tempfile::TempDir, Checkout, ToolMap) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("README.md"), "hello\n").unwrap();
+        std::fs::write(dir.path().join("secret.txt"), "outside\n").unwrap();
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "."]);
+        git(&root, &["commit", "-q", "-m", "init"]);
+        let head = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let checkout = Checkout {
+            root: root.canonicalize().unwrap(),
+            commit: CommitSha::parse(String::from_utf8(head.stdout).unwrap().trim()).unwrap(),
+        };
+        let link = Arc::new(HostLink::new(
+            dir.path().join("none.sock"),
+            serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
+        ));
+        let tools = build_tools(
+            Some(&checkout),
+            &link,
+            BTreeSet::new(),
+            Arc::new(Mutex::new(None)),
+        );
+        (dir, checkout, tools)
+    }
+
+    async fn call(
+        tools: &ToolMap,
+        checkout: &Checkout,
+        name: &str,
+        args: Value,
+    ) -> eyre::Result<String> {
+        tools[name].call(args, checkout.root.clone()).await
+    }
+
+    #[tokio::test]
+    async fn read_file_cannot_leave_the_checkout() {
+        let (_dir, checkout, tools) = fixture();
+        assert!(
+            call(&tools, &checkout, "read_file", json!({"path": "README.md"}))
+                .await
+                .is_ok()
+        );
+        let err = call(
+            &tools,
+            &checkout,
+            "read_file",
+            json!({"path": "../secret.txt"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("access denied"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn git_show_rejects_paths_and_revisions_outside_the_repo() {
+        let (_dir, checkout, tools) = fixture();
+        let commit = checkout.commit.0.clone();
+        assert!(
+            call(
+                &tools,
+                &checkout,
+                "git_show",
+                json!({"commit": commit, "path": "README.md"})
+            )
+            .await
+            .is_ok()
+        );
+        for path in ["../secret.txt", "/etc/passwd", "a/../../secret.txt"] {
+            let err = call(
+                &tools,
+                &checkout,
+                "git_show",
+                json!({"commit": commit, "path": path}),
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("access denied"), "{path}: {err}");
+        }
+        for revision in ["--output=/tmp/x", "HEAD", "main:../secret.txt"] {
+            assert!(
+                call(&tools, &checkout, "git_show", json!({"commit": revision}))
+                    .await
+                    .is_err(),
+                "{revision}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn git_log_lists_history_and_rejects_escapes() {
+        let (_dir, checkout, tools) = fixture();
+        let log = call(&tools, &checkout, "git_log", json!({"path": "README.md"}))
+            .await
+            .unwrap();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(
+            call(
+                &tools,
+                &checkout,
+                "git_log",
+                json!({"path": "../secret.txt"})
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            call(&tools, &checkout, "git_log", json!({"revision": "HEAD"}))
+                .await
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn personal_scope_has_no_repo_tools() {
+        let link = Arc::new(HostLink::new(
+            PathBuf::from("/nonexistent.sock"),
+            serde_json::from_value::<BearerToken>(json!("t")).unwrap(),
+        ));
+        let tools = build_tools(None, &link, BTreeSet::new(), Arc::new(Mutex::new(None)));
+        let names: BTreeSet<&str> = tools.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            BTreeSet::from([FINISH_TOOL, "resolve_target", "submit_proposal"])
+        );
+        assert!(tools["submit_proposal"].exclusive());
+    }
+}

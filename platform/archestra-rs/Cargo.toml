@@ -1,5 +1,5 @@
 [workspace]
-members = ["app-runtime-core", "app-runtime-rs", "dreamer-core", "dreamer-rs", "image-core", "image-rs", "openappa-rs", "router-core", "router-rs"]
+members = ["app-runtime-core", "app-runtime-rs", "dreamer-core", "dreamer-curator-agent", "dreamer-rs", "image-core", "image-rs", "openappa-rs", "router-core", "router-rs"]
 resolver = "2"
 
 # No LTO: for these NAPI shims it measured slower to build AND a larger binary

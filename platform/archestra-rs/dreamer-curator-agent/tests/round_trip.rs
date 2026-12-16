@@ -1,0 +1,240 @@
+//! The real binary against an in-test relay: stdin config in, socket frames out, stdout result.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::thread;
+
+use serde_json::{Value, json};
+
+const TOKEN: &str = "run-token";
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+/// Answers each connection with the next scripted reply and returns the requests it saw.
+fn serve(listener: UnixListener, replies: Vec<Value>) -> thread::JoinHandle<Vec<Value>> {
+    thread::spawn(move || {
+        let mut seen = Vec::new();
+        for reply in replies {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            seen.push(serde_json::from_str(&line).unwrap());
+            let mut stream = stream;
+            writeln!(stream, "{reply}").unwrap();
+        }
+        seen
+    })
+}
+
+fn run_agent(input: &Value) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dreamer-curator-agent"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn input(socket: &Path, root: &Path, commit: &str) -> Value {
+    json!({
+        "socket_path": socket,
+        "token": TOKEN,
+        "canonical_repo": "github.com/acme/app",
+        "commit_sha": commit,
+        "repo_root": root,
+        "corpus_stats": {"n": 4},
+        "insights": [{"insight_id": "i-1", "summary": "tests need a db"}],
+        "budgets": {"rule_lines": 3},
+        "rejected_feedback": [],
+        "dismissed_insight_keys": [],
+        "system_prompt": "You curate.",
+        "model": "test-model",
+        "max_turns": 5,
+        "timeout_secs": 30
+    })
+}
+
+fn names<'a>(values: impl IntoIterator<Item = &'a Value>, key: &str) -> Vec<&'a str> {
+    values
+        .into_iter()
+        .map(|value| value[key].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn relays_model_turns_and_host_tools_and_prints_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("README.md"), "run tests with make test-db\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let socket = dir.path().join("relay.sock");
+
+    let resolve_args =
+        json!({"target": {"kind": "repo_file", "rel_path": "AGENTS.md"}, "citations": ["p1"]});
+    let resolved = json!({"status": "abstain", "reason": "no such target"});
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![
+            json!({
+                "content": "",
+                "toolCalls": [
+                    {"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}},
+                    {"id": "call-2", "name": "resolve_target", "arguments": resolve_args},
+                ],
+                "usage": {"inputTokens": 10, "outputTokens": 5},
+                "providerMeta": {"opaque": [1, 2]}
+            }),
+            json!({"result": resolved}),
+            json!({
+                "content": "",
+                "toolCalls": [{"id": "call-3", "name": "finish_curation", "arguments": {
+                    "skipped": [{"insight_id": "i-1", "reason": "already in README"}]
+                }}],
+                "usage": {"inputTokens": 20, "outputTokens": 5},
+                "providerMeta": null
+            }),
+        ],
+    );
+
+    let output = run_agent(&input(&socket, &root, &commit));
+    let requests = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        json!({"skipped": [{"insight_id": "i-1", "reason": "already in README"}]})
+    );
+
+    let [first, host, second] = requests.as_slice() else {
+        panic!("expected 3 frames, got {requests:#?}");
+    };
+    for frame in &requests {
+        assert_eq!(frame["token"], TOKEN);
+    }
+
+    let mut tools = names(first["tools"].as_array().unwrap(), "name");
+    tools.sort_unstable();
+    assert_eq!(
+        tools,
+        [
+            "finish_curation",
+            "git_log",
+            "git_show",
+            "glob",
+            "grep",
+            "read_file",
+            "resolve_target",
+            "submit_proposal"
+        ]
+    );
+    let first_messages = first["messages"].as_array().unwrap();
+    assert_eq!(names(first_messages, "role"), ["system", "user"]);
+    assert_eq!(first_messages[0]["content"], "You curate.");
+    assert!(first.get("providerMeta").is_none());
+
+    assert_eq!(
+        host,
+        &json!({
+            "token": TOKEN,
+            "hostTool": "resolve_target",
+            "args": resolve_args,
+            "toolCallId": "call-2"
+        })
+    );
+
+    assert_eq!(second["providerMeta"], json!({"opaque": [1, 2]}));
+    let second_messages = second["messages"].as_array().unwrap();
+    assert_eq!(
+        names(second_messages, "role"),
+        ["system", "user", "assistant", "tool", "tool"]
+    );
+    assert_eq!(
+        names(
+            &second_messages[2]["toolCalls"].as_array().unwrap()[..],
+            "id"
+        ),
+        ["call-1", "call-2"]
+    );
+    let read = &second_messages[3];
+    assert_eq!(read["toolCallId"], "call-1");
+    assert_eq!(read["isError"], false);
+    assert!(
+        read["content"]
+            .as_str()
+            .unwrap()
+            .contains("run tests with make test-db")
+    );
+    let resolve = &second_messages[4];
+    assert_eq!(resolve["toolCallId"], "call-2");
+    assert_eq!(
+        serde_json::from_str::<Value>(resolve["content"].as_str().unwrap()).unwrap(),
+        resolved
+    );
+}
+
+#[test]
+fn host_error_fails_the_run_without_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![json!({"error": "provider unavailable"})],
+    );
+    let mut personal = input(&socket, dir.path(), "abcdef0");
+    let object = personal.as_object_mut().unwrap();
+    object.remove("repo_root");
+    let output = run_agent(&personal);
+    let requests = relay.join().unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let mut tools = names(requests[0]["tools"].as_array().unwrap(), "name");
+    tools.sort_unstable();
+    assert_eq!(
+        tools,
+        ["finish_curation", "resolve_target", "submit_proposal"]
+    );
+}
+
+#[test]
+fn invalid_input_exits_2_without_contacting_the_relay() {
+    let mut value = input(Path::new("/nonexistent.sock"), Path::new("/"), "abcdef0");
+    value["proposals"] = json!([]);
+    let output = run_agent(&value);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+}

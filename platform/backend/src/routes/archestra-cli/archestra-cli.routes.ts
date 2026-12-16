@@ -198,7 +198,7 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.DownloadArchestraCliApp,
         // white-label-ok: names the `archestra` program's macOS app, which keeps its name in every deployment
         description:
-          "Download the archestra program as a macOS app, Archestra.app in a zip, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.zip. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).",
+          "Download the archestra program as a macOS app, Archestra.app on a disk image, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.dmg. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).",
         // white-label-ok: names the `archestra` program, which keeps its name in every deployment
         tags: ["Archestra CLI"],
         params: z.object({
@@ -211,7 +211,7 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
            */
           run: z.string().optional(),
         }),
-        // No response schema: the answer is a zip file, not JSON.
+        // No response schema: the answer is a disk image, not JSON.
       },
     },
     async (request, reply) => {
@@ -228,7 +228,7 @@ const archestraCliRoutes: FastifyPluginAsyncZod = async (fastify) => {
           `attachment; filename="${file.downloadName}"`,
         )
         .header("X-Content-Type-Options", "nosniff")
-        .type("application/zip")
+        .type("application/x-apple-diskimage")
         .send(createReadStream(file.path));
     },
   );

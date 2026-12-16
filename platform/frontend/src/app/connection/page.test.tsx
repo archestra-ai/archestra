@@ -3613,14 +3613,12 @@ describe("ConnectPage with the archestra program", () => {
     /** The app's download, for this run. */
     const appFile = (target: string, run?: string) => ({
       href: `/api/archestra-cli/${target}/app${run ? `?run=${run}` : ""}`,
-      download: "Archestra.zip",
+      download: "Archestra.dmg",
     });
     const intelLink = () =>
       screen.queryByRole("link", { name: "Download the Intel version" });
-    const openInSafari =
-      "Double-click Archestra in your Downloads folder. When macOS asks, choose Open.";
-    const openFromZip =
-      "Double-click Archestra.zip in your Downloads folder, then double-click Archestra. When macOS asks, choose Open.";
+    const openTheApp =
+      "Double-click Archestra.dmg in your Downloads folder, drag Archestra to Applications, then open it from there. When macOS asks, choose Open.";
     /** The browser tells its processor, as Chromium's client hints do. */
     function processorIs(architecture: string) {
       Object.defineProperty(window.navigator, "userAgentData", {
@@ -3646,7 +3644,7 @@ describe("ConnectPage with the archestra program", () => {
       expect(pres(document)).toHaveLength(0);
       expect(screen.getByRole("button", { name: useTheCommand })).toBeVisible();
       expect(download()).toHaveAttribute("href", appFile("darwin-arm64").href);
-      expect(download()).toHaveAttribute("download", "Archestra.zip");
+      expect(download()).toHaveAttribute("download", "Archestra.dmg");
       expect(
         within(tile()).getByRole("combobox", { name: "Download for" }),
       ).toHaveTextContent("macOS, Apple silicon");
@@ -3664,7 +3662,7 @@ describe("ConnectPage with the archestra program", () => {
         "href",
         appFile("darwin-x86_64").href,
       );
-      expect(intelLink()).toHaveAttribute("download", "Archestra.zip");
+      expect(intelLink()).toHaveAttribute("download", "Archestra.dmg");
       expect(tile()).not.toHaveTextContent(/Double-click/);
 
       await userEvent.click(await findConnectButton());
@@ -3679,7 +3677,7 @@ describe("ConnectPage with the archestra program", () => {
       await waitFor(() =>
         expect(saved).toEqual([appFile("darwin-arm64", runIds[0])]),
       );
-      expect(within(tile()).getByText(openInSafari)).toBeVisible();
+      expect(within(tile()).getByText(openTheApp)).toBeVisible();
       // No terminal on the way: the app opens with a double-click.
       expect(pres(document)).toHaveLength(0);
       expect(tile()).not.toHaveTextContent(/terminal/i);
@@ -3700,7 +3698,7 @@ describe("ConnectPage with the archestra program", () => {
       expect(saved).toHaveLength(1);
     });
 
-    it("says to open the zip first in a browser that leaves it", async () => {
+    it("says the same way to open the disk image in every browser", async () => {
       onSystem(macChromeBrowser);
       mockProgram({ manifest: withApp() });
       show();
@@ -3708,7 +3706,7 @@ describe("ConnectPage with the archestra program", () => {
       await clickDownload(
         await screen.findByRole("link", { name: /^Download for / }),
       );
-      expect(within(tile()).getByText(openFromZip)).toBeVisible();
+      expect(within(tile()).getByText(openTheApp)).toBeVisible();
       expect(pres(document)).toHaveLength(0);
       // The card's own download is one gesture, one file.
       expect(saved).toEqual([]);
@@ -3726,7 +3724,7 @@ describe("ConnectPage with the archestra program", () => {
         within(tile()).getByRole("combobox", { name: "Download for" }),
       ).toHaveTextContent("macOS, Intel");
       expect(intelLink()).toBeNull();
-      expect(within(tile()).getByText(openInSafari)).toBeVisible();
+      expect(within(tile()).getByText(openTheApp)).toBeVisible();
 
       // A click after it downloads no second copy.
       await userEvent.click(await findConnectButton());

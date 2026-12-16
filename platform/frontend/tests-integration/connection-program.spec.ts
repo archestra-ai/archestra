@@ -7,8 +7,8 @@ import { expect, test } from "./fixtures";
 // button: it makes a connect run and opens the program's `archestra://` link
 // with it; when nothing takes the run, the page downloads the program, and
 // once the program takes the run, the page shows its status. macOS has the
-// same button where the deployment serves the macOS app (Archestra.app,
-// zipped), which it downloads in place of the program file; without the app
+// same button where the deployment serves the macOS app (Archestra.app on a
+// disk image), which it downloads in place of the program file; without the app
 // macOS gets the command. "Or connect with the CLI" shows the command where the button is. The
 // command is one line on every system and names this deployment by the host
 // of the page's address. It opens the approval page in a new browser tab,
@@ -607,7 +607,7 @@ test.describe("on macOS, where the deployment serves the app", () => {
     await expect(downloadLink(page)).toHaveAttribute("href", app);
     await expect(downloadLink(page)).toHaveAttribute(
       "download",
-      "Archestra.zip",
+      "Archestra.dmg",
     );
     // The app takes the program's links.
     await expect(
@@ -623,10 +623,10 @@ test.describe("on macOS, where the deployment serves the app", () => {
       .poll(() => pathsOf(downloads))
       .toEqual([expect.stringMatching(app)]);
     expect(new URL(downloads[0].url()).searchParams.get("run")).toBe(RUN_ID);
-    // Chrome leaves the zip: the card says to open it, then the app. No
-    // terminal on the way.
+    // The card says to open the disk image, then the app. No terminal on
+    // the way.
     await expect(card).toContainText(
-      "Double-click Archestra.zip in your Downloads folder, then double-click Archestra. When macOS asks, choose Open.",
+      "Double-click Archestra.dmg in your Downloads folder, drag Archestra to Applications, then open it from there. When macOS asks, choose Open.",
     );
     await expect(commands(card)).toHaveCount(0);
     await expect(commands(band)).toHaveCount(0);

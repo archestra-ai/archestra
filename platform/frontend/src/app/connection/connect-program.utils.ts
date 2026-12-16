@@ -92,8 +92,8 @@ export function programFileName(target: ProgramTarget): string {
 export type AppTarget = ConnectManifest["appTargets"][number];
 
 /**
- * What the page downloads for a target: on a Mac, the app (Archestra.app,
- * zipped, which Safari unpacks by itself) when the deployment serves it for
+ * What the page downloads for a target: on a Mac, the app (Archestra.app
+ * on a disk image) when the deployment serves it for
  * that Mac, else the program file. With the page's connect run, as
  * `programDownloadPath`.
  */
@@ -132,8 +132,8 @@ export function isServedApp(
 // white-label-ok: names the `archestra` program, which keeps its name in every deployment
 export const PROGRAM_NAME = "Archestra";
 
-/** The name the browser saves the macOS app under, before it is unpacked. */
-const APP_FILE_NAME = `${PROGRAM_NAME}.zip`;
+/** The name the browser saves the macOS app's disk image under. */
+const APP_FILE_NAME = `${PROGRAM_NAME}.dmg`;
 
 export function programTargetOs(
   target: ProgramTarget,

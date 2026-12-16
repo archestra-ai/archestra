@@ -12,7 +12,8 @@ DIR holds the six built binaries, the two macOS apps when the release has
 them, and nothing else, except a SHA256SUMS file, which must then agree with
 them. Either way all six binaries must be present, the two apps both or
 neither (both with --with-app), and no other name is accepted. Releases from
-before the apps have none. The output is the same for the same input: sorted
+before the apps have none; releases up to 0.2.3 have them zipped
+(LEGACY_APP_FILES), which a lock of such a release keeps. The output is the same for the same input: sorted
 keys, two-space indentation, one newline at the end.
 """
 
@@ -32,8 +33,11 @@ FILES = tuple(sorted(
     for system in ("darwin", "linux", "windows")
     for cpu in ("arm64", "x86_64")
 ))
-# The macOS app, Archestra.app zipped, for each macOS CPU.
-APP_FILES = tuple(f"Archestra-darwin-{cpu}.zip" for cpu in ("arm64", "x86_64"))
+# The macOS app, Archestra.app on a disk image, for each macOS CPU.
+APP_FILES = tuple(f"Archestra-darwin-{cpu}.dmg" for cpu in ("arm64", "x86_64"))
+# The same apps zipped, as releases up to 0.2.3 have them. --with-app wants
+# APP_FILES: a new release has its apps on disk images.
+LEGACY_APP_FILES = tuple(f"Archestra-darwin-{cpu}.zip" for cpu in ("arm64", "x86_64"))
 VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -81,8 +85,10 @@ def build(version, checksums, repository="archestra-ai/archestra", with_app=Fals
     if not REPOSITORY.fullmatch(repository):
         raise ValueError(f"Repository must look like owner/name, got {repository!r}")
     # The apps come as a pair: one of them alone is a broken release.
-    apps = with_app or any(name in checksums for name in APP_FILES)
-    expected = FILES + (APP_FILES if apps else ())
+    legacy = not with_app and any(name in checksums for name in LEGACY_APP_FILES)
+    apps = LEGACY_APP_FILES if legacy else APP_FILES
+    with_apps = with_app or any(name in checksums for name in apps)
+    expected = FILES + (apps if with_apps else ())
     missing = sorted(set(expected) - set(checksums))
     unexpected = sorted(set(checksums) - set(expected))
     if missing or unexpected:
@@ -93,7 +99,7 @@ def build(version, checksums, repository="archestra-ai/archestra", with_app=Fals
             problems.append(f"unexpected: {', '.join(unexpected)}")
         raise ValueError(
             f"A release has exactly these files: {', '.join(FILES)}, and both or neither of "
-            f"{', '.join(APP_FILES)}{' (both here)' if with_app else ''}. " + "; ".join(problems)
+            f"{', '.join(apps)}{' (both here)' if with_app else ''}. " + "; ".join(problems)
         )
     bad = sorted(name for name, checksum in checksums.items() if not SHA256.fullmatch(str(checksum)))
     if bad:

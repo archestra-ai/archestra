@@ -337,13 +337,7 @@ fn the_whole_app_is_disconnected_from_the_screen() {
         install_program(&home);
         let connect_calls = computer.calls().len();
 
-        let terminal = on_a_terminal(
-            &computer,
-            shell,
-            program,
-            "claude hello",
-            &[("[D]", "d"), ("[Esc]", "\r")],
-        );
+        let terminal = on_a_terminal(&computer, shell, program, "claude hello", &[("[D]", "d")]);
 
         let name = shell.name();
         let shown = &terminal.output;
@@ -352,8 +346,11 @@ fn the_whole_app_is_disconnected_from_the_screen() {
             i64::from(SESSION_STATUS),
             "{name}:\n{shown}"
         );
+        assert!(
+            !shown.contains("Disconnect Claude Code from Archestra?"),
+            "{name}:\n{shown}"
+        );
         for text in [
-            "Disconnect Claude Code from Archestra?",
             "✓ Claude Code is fully disconnected from Archestra",
             "Disconnected Claude Code from Archestra.",
             "To connect again, use the Connect page in Archestra.",

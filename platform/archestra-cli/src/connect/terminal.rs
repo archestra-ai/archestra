@@ -27,8 +27,6 @@ pub trait Terminal {
     fn warn(&mut self, line: &str);
     /// Lets the person tick and untick the rows. `false`: the person quit.
     fn choose(&mut self, choices: &mut [Choice], action: &str) -> bool;
-    /// A yes-or-no question. No answer is `default_yes`.
-    fn confirm(&mut self, question: &str, default_yes: bool) -> bool;
     /// A question with a typed answer. None: no answer.
     fn ask(&mut self, question: &str) -> Option<String>;
     /// The end of a run that the OS started for a link or a double-click:
@@ -97,17 +95,6 @@ impl Terminal for StdTerminal {
                 Answer::Unclear => println!("Type a number from 1 to {}.", choices.len()),
             }
             println!();
-        }
-    }
-
-    fn confirm(&mut self, question: &str, default_yes: bool) -> bool {
-        let hint = if default_yes { "[Y/n]" } else { "[y/N]" };
-        Self::prompt(&format!("{question} {hint} "));
-        match Self::read_line().as_deref().map(str::to_ascii_lowercase) {
-            Some(answer) if answer == "y" || answer == "yes" => true,
-            Some(answer) if answer == "n" || answer == "no" => false,
-            Some(answer) if answer.is_empty() => default_yes,
-            _ => false,
         }
     }
 

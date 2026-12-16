@@ -201,7 +201,7 @@ At the start of `connect` (not `--list`), `setup`, `bridge start` and `context` 
 | No context yet | It becomes the first context and the current one, with one line that says so. |
 | The current context | Nothing to say. |
 | Another context, while a context is current | Commands use it from now on, with no question (the MCP bridge follows; the connected apps stay as they are until the next connect or `archestra context use`): the person downloaded the program from it a moment ago. |
-| A new address, while a context is current | In a terminal, the person is asked if commands should use it from now on. Yes switches to it in the same way. No goes on with the current context. With no terminal, the run goes on with the current context and names the `archestra context add <file> --use` command that switches. |
+| A new address, while a context is current | Added as a context, and commands use it from now on, with no question, as for another context. |
 
 - The address must be `https://` (or `http://` on this computer), and the manifest must answer there, before anything is saved. A deployment id in the file that differs from the manifest's refuses the file.
 - A file that cannot be used is one warning that names it, and the run goes on as if it were not there.
@@ -232,8 +232,8 @@ On macOS the same holds for the app `Archestra.app` of the release, which comes 
 
 The installed program in `~/.archestra/bin` reads none: a copy keeps the record of the file it was copied from. Only an address of the shape `http(s)://<origin>/api/archestra-cli/<target>?run=<run>` counts, with an origin that a link would take; anything else is ignored with no word. The record names an Archestra no more than a link does:
 
-1. On a double-click the setup starts the tray icon and hands it the link of the run (`archestra://connect?url=<origin>&run=<run>`). The tray icon takes it as it takes a link of the page: it asks in a dialog before it adds an Archestra that the computer does not know while it knows another one, and shows the connect in the submenu of the app. The setup ends with "Archestra is set up on this computer. The icon in the notification area goes on with the connect."
-2. In a terminal (`archestra setup`), or when the tray icon does not start or does not take the link within 5 seconds, the setup goes on by itself. An Archestra that is a context is used as it is. With no context on the computer, it is added with no question ("Using the Archestra at `<host>`."). Else the setup asks "This download is from the Archestra at `<host>`. Add it?" (Enter is no); no, or no person to ask, and the setup ends as before. Then the connect of the run's app runs after "Archestra is set up on this computer.".
+1. On a double-click the setup starts the tray icon and hands it the link of the run (`archestra://connect?url=<origin>&run=<run>`). The tray icon takes it as it takes a link of the page: it adds an Archestra that the computer does not know with no question, and shows the connect in the submenu of the app. The setup ends with "Archestra is set up on this computer. The icon in the notification area goes on with the connect."
+2. In a terminal (`archestra setup`), or when the tray icon does not start or does not take the link within 5 seconds, the setup goes on by itself. An Archestra that is a context is used as it is. Another one is added with no question: "Using the Archestra at `<host>`." with no context on the computer, else "Added the context `<name>`.". Then the connect of the run's app runs after "Archestra is set up on this computer.".
 
 With no record, or with a run that Archestra does not give, the setup ends as before: go back to the Connect page and press Connect.
 

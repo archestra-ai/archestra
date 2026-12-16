@@ -4361,7 +4361,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_adds_a_deployment_after_a_yes_and_switches_to_one_it_knows() {
+    fn a_link_adds_a_deployment_and_switches_to_one_it_knows() {
         let home = home();
         let test = Test::new(home.path());
 
@@ -4375,18 +4375,8 @@ mod tests {
         assert_eq!(person.texts(), ["acme is the deployment in use."]);
         assert!(person.asked().is_empty() && program.runs().is_empty());
 
-        // An unknown one: asked first; a no changes nothing.
+        // An unknown one: added and connected, with no question.
         let link = "archestra://context?url=https%3A%2F%2Fnew.example.com";
-        let person = Person::answering(&[false]);
-        follow_link(link, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            ["Add the Acme AI deployment new.example.com? [Add / Cancel]"]
-        );
-        assert!(program.runs().is_empty());
-        assert!(person.notices().is_empty());
-
-        // A yes adds it and connects it.
         let program = Scripted::new(home.path())
             .then(|home, _| {
                 added(home, "https://new.example.com", Some("New AI"));
@@ -4396,8 +4386,9 @@ mod tests {
                 used(home, "new.example.com");
                 said(0, &[])
             });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         follow_link(link, &test.seams(&program, &person));
+        assert!(person.asked().is_empty());
         assert_eq!(
             program.runs(),
             [
@@ -4431,7 +4422,7 @@ mod tests {
         // An address that does not answer: a message, and nothing changes.
         let program = Scripted::new(home.path())
             .then(|_, _| said(1, &["!https://other.example.com did not answer."]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         follow_link(
             "archestra://context?url=https%3A%2F%2Fother.example.com",
             &test.seams(&program, &person),
@@ -4511,14 +4502,10 @@ mod tests {
             });
         let downloads = tempfile::tempdir().expect("downloads");
         let profile = profile(downloads.path(), NEW_PROFILE);
-        // No to every question but the switch and the removal; no name
+        // No to the disconnect, yes to the switch and the removal; no name
         // typed.
         let person = Person {
-            answers: Mutex::new(
-                [false, false, false, false, true, true]
-                    .into_iter()
-                    .collect(),
-            ),
+            answers: Mutex::new([false, true, true].into_iter().collect()),
             typed: Mutex::new([None].into_iter().collect()),
             chosen: Mutex::new([None, Some(profile)].into_iter().collect()),
             ..Person::default()
@@ -4527,14 +4514,7 @@ mod tests {
         perform(&Action::Connect { app: "claude-code" }, &seams);
         perform(&Action::Disconnect { app: "codex" }, &seams);
         perform(&Action::Update, &seams);
-        for link in [
-            "archestra://connect?url=https%3A%2F%2Fnew.example.com",
-            "archestra://context?url=https%3A%2F%2Fnew.example.com",
-            "archestra://disconnect?app=codex",
-            "archestra://open",
-        ] {
-            follow_link(link, &seams);
-        }
+        follow_link("archestra://open", &seams);
         perform(&Action::AddContext, &seams);
         perform(
             &Action::RenameContext {
@@ -4589,15 +4569,13 @@ mod tests {
         // Each kind of text was drawn, and the name of the product is in
         // them.
         assert_eq!(program.runs().len(), 6, "{:?}", program.runs());
-        assert_eq!(person.asked.lock().unwrap().len(), 6, "{drawn:#?}");
+        assert_eq!(person.asked.lock().unwrap().len(), 3, "{drawn:#?}");
         assert_eq!(person.text_questions.lock().unwrap().len(), 1);
         assert_eq!(person.file_questions.lock().unwrap().len(), 2);
         assert!(!person.told.lock().unwrap().is_empty(), "{drawn:#?}");
         assert!(!person.drawn.lock().unwrap().is_empty(), "{drawn:#?}");
         for text in [
-            "Disconnect Codex from acme?",
-            "A page asks to connect this computer to the Acme AI at new.example.com. Add it?",
-            "Add the Acme AI deployment new.example.com?",
+            "Disconnect Codex from Acme AI?",
             "The program on this device is the one that Acme AI serves: nothing to update.",
             "Using the Acme AI at staging.example.com.",
             "Acme AI did not unlink this device (it did not answer).",
@@ -4954,7 +4932,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_asks_in_a_dialog_and_runs_what_the_command_would() {
+    fn a_link_runs_what_the_command_would_with_no_question() {
         let home = home();
         let test = Test::new(home.path());
 
@@ -4975,7 +4953,7 @@ mod tests {
         );
         assert_eq!(person.texts(), ["Codex is connected to Archestra."]);
 
-        // A new Archestra: asked first, then added and connected.
+        // A new Archestra: added and connected, with no question.
         let program = Scripted::new(home.path())
             .then(|home, _| {
                 let mut contexts = contexts::load(home).ready().expect("contexts");
@@ -4984,17 +4962,12 @@ mod tests {
                 said(0, &["Added the context `new.example.com`."])
             })
             .then(|_, _| said(1, &["!The approval was denied."]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         follow_link(
             "archestra://connect?url=https%3A%2F%2Fnew.example.com",
             &test.seams(&program, &person),
         );
-        assert_eq!(
-            person.asked(),
-            [
-                "A page asks to connect this computer to the Acme AI at new.example.com. Add it? [Add / Cancel]"
-            ]
-        );
+        assert!(person.asked().is_empty(), "{:?}", person.asked());
         assert_eq!(
             program.runs(),
             [
@@ -5030,24 +5003,27 @@ mod tests {
             ]
         );
 
-        // A disconnect link: a no changes nothing.
+        // A disconnect link: the disconnect, with no question.
         write_receipt(
             home.path(),
             "codex",
             "https://staging.example.com",
             "setup-1",
         );
-        let program = Scripted::new(home.path());
-        let person = Person::answering(&[false]);
+        let program = Scripted::new(home.path()).then(|home, _| {
+            std::fs::remove_file(receipt::receipt_path(home, "codex")).expect("remove");
+            said(0, &[])
+        });
+        let person = Person::default();
         follow_link(
             "archestra://disconnect?app=codex",
             &test.seams(&program, &person),
         );
+        assert!(person.asked().is_empty(), "{:?}", person.asked());
         assert_eq!(
-            person.asked(),
-            ["Disconnect Codex from staging? [Disconnect / Cancel]"]
+            program.runs(),
+            ["disconnect codex --yes --events --cancel-on-stdin"]
         );
-        assert!(program.runs().is_empty());
 
         // A link that is not one.
         let person = Person::default();

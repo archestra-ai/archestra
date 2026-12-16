@@ -99,10 +99,6 @@ impl<S: FnMut(&End)> Terminal for WindowlessTerminal<S> {
         false
     }
 
-    fn confirm(&mut self, _question: &str, _default_yes: bool) -> bool {
-        false
-    }
-
     fn ask(&mut self, _question: &str) -> Option<String> {
         None
     }
@@ -218,7 +214,6 @@ mod tests {
     fn it_asks_nothing() {
         let mut terminal = WindowlessTerminal::new(|_: &End| {});
         assert!(!terminal.is_interactive());
-        assert!(!terminal.confirm("Add it?", true));
         assert_eq!(terminal.ask("Which?"), None);
         assert!(!terminal.choose(&mut [], "connect"));
     }

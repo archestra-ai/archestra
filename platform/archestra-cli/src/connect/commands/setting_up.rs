@@ -134,9 +134,8 @@ fn set_up(host: &mut Host<'_>, runtime: &Runtime) -> Result<bool, Exit> {
 
 /// The connect run of the download that runs, with its Archestra as a
 /// context, under the rule of a link: an Archestra that is a context
-/// already is used as it is; the first one of this computer is added with
-/// no question; another one only after a yes. `None`: no run, a record of
-/// another shape, a no, no person to ask, or an Archestra that does not
+/// already is used as it is; another one is added with no question.
+/// `None`: no run, a record of another shape, or an Archestra that does not
 /// answer. The run is not taken here: the connect takes it.
 fn run_of_download(host: &mut Host<'_>, runtime: &Runtime) -> Option<RunOfDownload> {
     let home = host.env.home().to_path_buf();
@@ -155,16 +154,6 @@ fn run_of_download(host: &mut Host<'_>, runtime: &Runtime) -> Option<RunOfDownlo
         });
     }
     let host_name = host_of(&base_url);
-    if !contexts.contexts.is_empty() {
-        if !host.terminal.is_interactive() {
-            tracing::info!("the run of the download is left: no person to ask");
-            return None;
-        }
-        let question = format!("This download is from the Archestra at `{host_name}`. Add it?");
-        if !host.terminal.confirm(&question, false) {
-            return None;
-        }
-    }
     match runtime.block_on(contexts::add_from_address(&home, &base_url, None)) {
         Ok(added) => {
             host.terminal.say(&if added.current {

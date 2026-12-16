@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import client from "prom-client";
+import type { HelperConsultOutcome } from "@/openappa/helper-bridge";
 
 const hooks = new Set([
   "session_start",
@@ -42,6 +43,35 @@ const annotatorOutcomes = new Set([
   "upstream_failed",
 ]);
 
+/**
+ * Which helpers a consult reached, bounded: the bundled GitHub context
+ * provider, the in-process audience, any other helper, or `unknown` when the
+ * install or external did not resolve.
+ */
+export type HelperCohort = "github_context" | "audience" | "other" | "unknown";
+
+/** A consult that threw instead of settling to an outcome. */
+type HelperConsultError = { kind: "error" };
+
+/**
+ * A settled consult. `null` ran the helper for a null answer; `skipped` is the
+ * same null answer given without running it.
+ */
+type HelperOutcomeLabel =
+  | "answered"
+  | "null"
+  | "skipped"
+  | Exclude<(HelperConsultOutcome | HelperConsultError)["kind"], "answered">;
+
+export function helperOutcomeLabel(
+  outcome: HelperConsultOutcome | HelperConsultError,
+  skipped: boolean,
+): HelperOutcomeLabel {
+  if (outcome.kind !== "answered") return outcome.kind;
+  if (skipped) return "skipped";
+  return outcome.answer.answer === null ? "null" : "answered";
+}
+
 export function initializeOpenappaMetrics(): void {
   if (client.register.getSingleMetric("openappa_hook_dispatches_total")) return;
   new client.Counter({
@@ -64,6 +94,68 @@ export function initializeOpenappaMetrics(): void {
     help: "Completed built-in OpenAPPA annotator/sanitizer/authority consults by kind and outcome",
     labelNames: ["kind", "outcome"],
   });
+  new client.Histogram({
+    name: "openappa_helper_consult_duration_seconds",
+    help: "Battery helper consults as the helper endpoint settles them, deadline included; route retries count again",
+    labelNames: ["cohort", "outcome"],
+    buckets: [
+      0.005, 0.025, 0.1, 0.25, 0.4, 0.5, 0.6, 0.7, 0.85, 1, 1.25, 1.5, 2, 2.5,
+      3, 4, 4.5, 5,
+    ],
+  });
+  new client.Counter({
+    name: "openappa_helper_consult_failures_total",
+    help: "Battery helper consults that failed, by cause",
+    labelNames: ["cohort", "cause"],
+  });
+  new client.Histogram({
+    name: "openappa_helper_slot_wait_seconds",
+    help: "Wait for a battery helper sandbox slot, granted or not",
+    buckets: [0.001, 0.01, 0.05, 0.1, 0.25, 0.5],
+  });
+}
+
+/** Records one settled battery helper consult. */
+export function observeOpenappaHelperConsult(params: {
+  cohort: HelperCohort;
+  outcome: HelperConsultOutcome | HelperConsultError;
+  skipped: boolean;
+  seconds: number;
+}): void {
+  try {
+    (
+      client.register.getSingleMetric(
+        "openappa_helper_consult_duration_seconds",
+      ) as client.Histogram | undefined
+    )?.observe(
+      {
+        cohort: params.cohort,
+        outcome: helperOutcomeLabel(params.outcome, params.skipped),
+      },
+      params.seconds,
+    );
+    if (params.outcome.kind === "failed") {
+      (
+        client.register.getSingleMetric(
+          "openappa_helper_consult_failures_total",
+        ) as client.Counter | undefined
+      )?.inc({ cohort: params.cohort, cause: params.outcome.cause });
+    }
+  } catch {
+    // Instrumentation never changes a consult's answer.
+  }
+}
+
+export function observeOpenappaHelperSlotWait(seconds: number): void {
+  try {
+    (
+      client.register.getSingleMetric("openappa_helper_slot_wait_seconds") as
+        | client.Histogram
+        | undefined
+    )?.observe(seconds);
+  } catch {
+    // Instrumentation never changes a consult's answer.
+  }
 }
 
 /** Counts one Archestra-hosted OpenAPPA annotator consult outcome. */

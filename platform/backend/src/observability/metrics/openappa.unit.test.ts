@@ -2,7 +2,9 @@
 import client from "prom-client";
 import { afterEach, expect, test, vi } from "vitest";
 import {
+  helperOutcomeLabel,
   initializeOpenappaMetrics,
+  observeOpenappaHelperConsult,
   observeOpenappaAnnotatorOutcome,
   observeOpenappaDispatch,
   observeOpenappaYell,
@@ -135,4 +137,67 @@ test("annotator outcomes count with bounded kind and outcome labels", async () =
       labels: { kind: "other", outcome: "other" },
     },
   ]);
+});
+
+const nullAnswer = {
+  kind: "answered",
+  answer: { version: 1, answer: null },
+} as const;
+
+test.each([
+  { outcome: nullAnswer, skipped: true, label: "skipped" },
+  { outcome: nullAnswer, skipped: false, label: "null" },
+  {
+    outcome: { kind: "answered", answer: { version: 1, answer: false } },
+    skipped: false,
+    label: "answered",
+  },
+  {
+    outcome: { kind: "answered", answer: { version: 1 } },
+    skipped: false,
+    label: "answered",
+  },
+  { outcome: { kind: "busy" }, skipped: false, label: "busy" },
+  { outcome: { kind: "timed_out" }, skipped: false, label: "timed_out" },
+  { outcome: { kind: "error" }, skipped: false, label: "error" },
+] as const)(
+  "a consult settled as $outcome.kind (skipped: $skipped) is $label",
+  ({ outcome, skipped, label }) => {
+    expect(helperOutcomeLabel(outcome, skipped)).toBe(label);
+  },
+);
+
+test("a failed helper consult counts its cause; other outcomes count no failure", async () => {
+  initializeOpenappaMetrics();
+  observeOpenappaHelperConsult({
+    cohort: "github_context",
+    outcome: {
+      kind: "failed",
+      cause: "helper_exited",
+      reason: "private helper output",
+      exitStatus: 1,
+    },
+    skipped: false,
+    seconds: 0.7,
+  });
+  observeOpenappaHelperConsult({
+    cohort: "github_context",
+    outcome: nullAnswer,
+    skipped: true,
+    seconds: 0.002,
+  });
+  const failures = await client.register
+    .getSingleMetric("openappa_helper_consult_failures_total")
+    ?.get();
+  expect(failures?.values).toEqual([
+    { value: 1, labels: { cohort: "github_context", cause: "helper_exited" } },
+  ]);
+  const metrics = await client.register.metrics();
+  expect(metrics).toContain(
+    'openappa_helper_consult_duration_seconds_count{cohort="github_context",outcome="failed"} 1',
+  );
+  expect(metrics).toContain(
+    'openappa_helper_consult_duration_seconds_count{cohort="github_context",outcome="skipped"} 1',
+  );
+  expect(metrics).not.toContain("private helper output");
 });

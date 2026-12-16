@@ -13,6 +13,7 @@ import {
   SCOPE_LABELS,
   sessionsLabel,
 } from "./dreamer.utils";
+import { listQuery } from "./item-stepper";
 
 export function ProposalsTab({
   runId,
@@ -60,7 +61,9 @@ export function ProposalsTab({
       emptyDescription="A run finds them in the sessions people sent."
       filteredEmptyMessage="No proposals match your filters"
       onRowClick={(proposal) =>
-        router.push(`/dreamer/proposals/${proposal.id}`)
+        router.push(
+          `/dreamer/proposals/${proposal.id}${listQuery({ runId, owner })}`,
+        )
       }
     />
   );

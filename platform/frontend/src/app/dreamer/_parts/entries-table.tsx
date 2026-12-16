@@ -11,9 +11,16 @@ import { formatDay } from "./dreamer.utils";
 
 /**
  * The tasks and problems an insight or lesson cites. A session links to its
- * record when the record is the reader's.
+ * record when the record is the reader's. `showAll` lists every row on one
+ * page, with no pagination.
  */
-export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
+export function EntriesTable({
+  entries,
+  showAll = false,
+}: {
+  entries: DreamerEntry[];
+  showAll?: boolean;
+}) {
   const { data: session } = useSession();
   const userId = session?.user.id;
 
@@ -88,6 +95,15 @@ export function EntriesTable({ entries }: { entries: DreamerEntry[] }) {
       flexibleColumnIds={["what"]}
       hideSelectedCount
       hidePaginationWhenSinglePage
+      pagination={
+        showAll
+          ? {
+              pageIndex: 0,
+              pageSize: Math.max(entries.length, 1),
+              total: entries.length,
+            }
+          : undefined
+      }
       resetPageKey={entries.length}
       emptyMessage="No tasks or problems"
     />

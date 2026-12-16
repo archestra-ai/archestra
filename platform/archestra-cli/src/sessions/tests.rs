@@ -570,6 +570,11 @@ async fn what_an_older_review_left_out_moves_to_the_skip_list_once() {
             ..store::StoreState::default()
         })
         .unwrap();
+    // A scan that saves the session again before the move keeps what the
+    // review decided.
+    home.session("skip", "Private things, and more");
+    super::scan::scan(home.path(), &store).unwrap();
+    assert!(store.entry("skip").unwrap().was_left_out());
 
     home.upload().await;
     assert!(lock(&mock).files.contains_key("keep"));

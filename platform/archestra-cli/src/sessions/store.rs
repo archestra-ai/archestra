@@ -87,9 +87,9 @@ pub(crate) struct Entry {
     /// The files Archestra confirmed, at their hashes.
     pub uploaded: Vec<FileHash>,
     /// What a review of an older program decided, read once to move the
-    /// sessions it left out to the skip list ([`super::migrate`]); never
-    /// written again.
-    #[serde(default, rename = "decision", skip_serializing)]
+    /// sessions it left out to the skip list ([`super::migrate`]). Kept as
+    /// it is, so that nothing that saves the entry first loses it.
+    #[serde(default, rename = "decision", skip_serializing_if = "Option::is_none")]
     pub legacy_decision: Option<serde_json::Value>,
 }
 
@@ -317,9 +317,10 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert!(old.was_left_out());
-        // It is not written again.
+        // A write keeps it, so that a save before the move loses nothing.
         let text = serde_json::to_string(&old).unwrap();
-        assert!(!text.contains("decision"), "{text}");
+        let again: Entry = serde_json::from_str(&text).unwrap();
+        assert!(again.was_left_out(), "{text}");
         let approved: Entry = serde_json::from_str(
             r#"{"scanned":{"cwd":"/w","title":"t","repo":"","project":"no repo","checkout":"","files":[]},"decision":{"decision":"approved","files":[],"again":false},"uploaded":[]}"#,
         )

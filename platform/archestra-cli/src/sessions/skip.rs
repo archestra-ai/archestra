@@ -14,7 +14,8 @@
 //!
 //! What an agent writes varies, so a pasted list is read line by line: a
 //! `skip:` line, list marks, code fences and quotes are left aside, and the
-//! reason may follow `#` or a dash. Each other line names one of:
+//! reason may follow `#` or a dash: after a folder or file only `#` or a
+//! long dash, and never inside quotes. Each other line names one of:
 //!
 //! - `project`: the repo name, as the upload names it (the last part of
 //!   the git remote of the folder the session ran in), or `no repo`.
@@ -320,17 +321,23 @@ fn parse_line(line: &str) -> Result<Option<(Rule, &str)>, ()> {
         .trim_start_matches(['-', '*', '•', ' ', '\t'])
         .trim_matches('`');
     // A line with no key: a session id or a folder, then the reason.
-    let (head, why) = split_reason(line);
+    let (head, why) = split_reason(line, ANY_MARK);
     let head = unquoted(head.trim().trim_matches('`'));
     if is_session_id(&head) {
         return Ok(Some((Rule::Session(head), why)));
     }
+    let (head, why) = split_reason(line, PATH_MARK);
+    let head = unquoted(head.trim().trim_matches('`'));
     if is_path(&head) {
         return Ok(Some((Rule::Folder(head), why)));
     }
     let (key, rest) = line.split_once([':', '=']).ok_or(())?;
     let key = key.trim().trim_matches(['`', '*']).to_ascii_lowercase();
-    let (value, why) = split_reason(rest);
+    let marks = match key.as_str() {
+        "folder" | "file" | "rule file" | "skill" => PATH_MARK,
+        _ => ANY_MARK,
+    };
+    let (value, why) = split_reason(rest, marks);
     let value = unquoted(value.trim().trim_matches('`'));
     let rule = match key.as_str() {
         "project" => Rule::Project(value),
@@ -384,17 +391,55 @@ skip:
     )
 }
 
-/// The value and the reason after it: after `#`, or after a dash with
-/// spaces around it.
-fn split_reason(rest: &str) -> (&str, &str) {
-    let at = [" #", " — ", " – ", " -- ", " - "]
+/// What starts the reason after a name: `#`, or a dash with spaces
+/// around it.
+const ANY_MARK: &[&str] = &[" #", " — ", " – ", " -- ", " - "];
+/// What starts the reason after a path. A folder may have ` - ` or ` -- `
+/// in its name, as in `Tax - 2026`, so only `#` and the long dashes do.
+const PATH_MARK: &[&str] = &[" #", " — ", " – "];
+
+/// The value and the reason after it, the reason after one of `marks`. A
+/// value in quotes ends at its closing quote, so a mark inside it stays.
+fn split_reason<'a>(rest: &'a str, marks: &[&str]) -> (&'a str, &'a str) {
+    let start = rest.len() - rest.trim_start().len();
+    let from = match rest[start..].chars().next() {
+        Some(quote @ ('\'' | '"')) => {
+            closing_quote(&rest[start + 1..], quote).map_or(start, |end| start + 1 + end + 1)
+        }
+        _ => start,
+    };
+    let at = marks
         .iter()
-        .filter_map(|mark| rest.find(mark).map(|at| (at, mark.len())))
+        .filter_map(|mark| rest[from..].find(mark).map(|at| (from + at, mark.len())))
         .min();
     match at {
         Some((at, len)) => (&rest[..at], rest[at + len..].trim_start_matches('#').trim()),
+        None if from > start => {
+            // After the closing quote, a reason with no space before it.
+            let after = rest[from..].trim();
+            let why = after.trim_start_matches(['#', '-', '—', '–']).trim();
+            (&rest[..from], why)
+        }
         None => (rest, ""),
     }
+}
+
+/// Where the closing quote is in `text`, the text after the opening one.
+/// In single quotes `''` is a quote; in double quotes `\"` is.
+fn closing_quote(text: &str, quote: char) -> Option<usize> {
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        if quote == '"' && c == '\\' {
+            chars.next();
+        } else if c == quote {
+            if quote == '\'' && chars.peek().is_some_and(|(_, next)| *next == '\'') {
+                chars.next();
+            } else {
+                return Some(at);
+            }
+        }
+    }
+    None
 }
 
 /// A value without the quotes of YAML around it.
@@ -407,7 +452,7 @@ fn unquoted(value: &str) -> String {
             return if quote == '\'' {
                 inner.replace("''", "'")
             } else {
-                inner.to_owned()
+                inner.replace("\\\"", "\"").replace("\\\\", "\\")
             };
         }
     }
@@ -421,8 +466,10 @@ fn yaml_scalar(value: &str) -> String {
         && value
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | '~' | ' '))
-        && !value.starts_with(' ')
-        && !value.ends_with(' ');
+        && !value.starts_with([' ', '-'])
+        && !value.ends_with(' ')
+        // A dash with a space before it could read as the start of a reason.
+        && !value.contains(" -");
     if plain {
         value.to_owned()
     } else {
@@ -624,6 +671,40 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    /// A `#` or a dash inside a quoted value, or a dash inside a path,
+    /// is part of the name; the reason is what comes after.
+    #[test]
+    fn marks_inside_a_name_stay_in_it() {
+        let list = SkipList::parse(concat!(
+            "- folder: \"~/Documents/Tax - 2026\"  # taxes\n",
+            "- folder: ~/work/client - acme/**  # a client\n",
+            "- folder: '/Users/anna/Client #2/**' — a client\n",
+            "- project: \"sales #2\" - deals\n",
+            "- project: sales - deals\n",
+            "/Users/anna/Tax - 2026 — personal\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            list.rules,
+            [
+                Rule::Folder("~/Documents/Tax - 2026".into()),
+                Rule::Folder("~/work/client - acme/**".into()),
+                Rule::Folder("/Users/anna/Client #2/**".into()),
+                Rule::Project("sales #2".into()),
+                Rule::Project("sales".into()),
+                Rule::Folder("/Users/anna/Tax - 2026".into()),
+            ]
+        );
+        assert_eq!(
+            list.whys,
+            [
+                "taxes", "a client", "a client", "deals", "deals", "personal"
+            ]
+        );
+        // The file keeps them as they are when read again.
+        assert_eq!(SkipList::parse(&list.to_yaml()).unwrap(), list);
     }
 
     /// The config file of the device has other parts: the skip list is

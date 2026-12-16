@@ -2,7 +2,6 @@
 
 import Link from "@/components/link";
 import { LoadingState } from "@/components/loading";
-import { PageBackLink } from "@/components/page-back-link";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { notFound, useSearchParams } from "@/lib/navigation";
@@ -15,15 +14,9 @@ import {
   useDreamerProposals,
   useDreamerRuns,
 } from "../../_parts/dreamer.query";
-import {
-  CHANGE_KIND_LABELS,
-  proposalTitle,
-  SCOPE_LABELS,
-  sessionsLabel,
-  shortSha,
-} from "../../_parts/dreamer.utils";
+import { CHANGE_KIND_LABELS, proposalTitle } from "../../_parts/dreamer.utils";
 import { EntriesTable } from "../../_parts/entries-table";
-import { ItemStepper } from "../../_parts/item-stepper";
+import { itemHeader } from "../../_parts/item-header";
 import { RatingCard } from "../../_parts/rating-card";
 
 export function ProposalPage({ id }: { id: string }) {
@@ -52,31 +45,24 @@ export function ProposalPage({ id }: { id: string }) {
   const data = proposal.data;
   const title = proposalTitle(data);
   const run = runs.data?.find((item) => item.id === data.runId);
-  const meta = [
-    CHANGE_KIND_LABELS[data.changeKind],
-    SCOPE_LABELS[data.scope],
-    `${sessionsLabel(data.sessionsN, data.sessionsM)} sessions`,
-    run && `Run #${run.seq}`,
-    run && shortSha(run.pipelineVersion),
-    data.people.length > 0 &&
-      `From ${data.people.map((person) => person.name).join(", ")}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
 
   return (
     <PageLayout
-      title={null}
+      {...itemHeader({
+        kind: CHANGE_KIND_LABELS[data.changeKind].toLowerCase(),
+        scope: data.scope,
+        people: data.people.map((person) => person.name),
+        repos: data.repos,
+        run,
+        runHint:
+          "The Dreamer run that made this proposal: its number, its day and the version of Dreamer it ran.",
+        sessionsN: data.sessionsN,
+        sessionsM: data.sessionsM,
+        ids: list.data?.map((item) => item.id) ?? [],
+        currentId: data.id,
+        basePath: "/dreamer/proposals",
+      })}
       documentTitle={title}
-      description={meta}
-      backLink={<PageBackLink href="/dreamer">Back to Dreamer</PageBackLink>}
-      actionButton={
-        <ItemStepper
-          ids={list.data?.map((item) => item.id) ?? []}
-          currentId={data.id}
-          basePath="/dreamer/proposals"
-        />
-      }
       stackHeaderOnMobile
     >
       <div className="flex flex-col gap-6">

@@ -25,6 +25,7 @@
 //! there from an image of that size. The menu and the dialogs follow the
 //! person's choice of light or dark for apps, while they run ([`theme`]).
 
+mod hosts_window;
 mod menu_icons;
 mod menu_tip;
 mod review_window;
@@ -184,6 +185,9 @@ struct Shared {
     program: PathBuf,
     /// The status windows that are open.
     status_windows: Mutex<Vec<status_window::Open>>,
+    /// The hosts window that is open ([`hosts_window`]): its handle, 0
+    /// with none.
+    hosts_window: Mutex<usize>,
     /// What the apps said of their setups the last time they were asked.
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
@@ -381,6 +385,7 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         details: Mutex::new(None),
         program: std::env::current_exe()?,
         status_windows: Mutex::default(),
+        hosts_window: Mutex::new(0),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
         sessions: Watch::start(home, {
@@ -628,6 +633,8 @@ fn refresh() {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    // The hosts window, while it is open, follows the hosts.
+    hosts_window::changed(&shared);
     let face = face_now(&shared);
     let base_url = current_base_url(&shared.home);
     // The scale of the screen changed: the icons of the old one go once
@@ -743,6 +750,7 @@ fn show_menu(window: HWND) {
     match action {
         // On this thread: the menu is the GUI.
         Action::Quit => quit(),
+        Action::ManageHosts => hosts_window::show(&shared),
         action => work(shared, move |seams| actions::perform(&action, seams)),
     }
 }
@@ -856,6 +864,7 @@ fn build_menu(
                 label,
                 action,
                 mark,
+                icon,
             } => {
                 let id = match action {
                     Some(action) => {
@@ -869,7 +878,12 @@ fn build_menu(
                 } else {
                     0
                 };
-                append(MF_STRING | checked, id, Some(&menu_text(label)));
+                // A line with no action (a host during a run) is greyed.
+                let greyed = if action.is_none() { MF_GRAYED } else { 0 };
+                append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
+                if let Some(icon) = icon {
+                    icons.set_on_last(menu, *icon);
+                }
             }
             Entry::Submenu {
                 label,

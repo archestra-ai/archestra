@@ -25,6 +25,7 @@
 //! may not be. A notice of a run that failed, with lines to read, is an
 //! alert with those lines.
 
+mod hosts_window;
 mod review_window;
 mod status_window;
 
@@ -567,6 +568,8 @@ fn refresh(mtm: MainThreadMarker) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    // The hosts window, while it is open, follows the hosts.
+    hosts_window::refresh(mtm);
     let check = lock(&shared.check).clone();
     let face = snapshot::face(&shared.home, check.as_ref());
     let base_url = current_base_url(&shared.home);
@@ -735,8 +738,12 @@ fn add_entries(
                 label,
                 action,
                 mark,
+                icon,
             } => {
                 let item = titled(mtm, label);
+                if let Some(picture) = icon.and_then(line_picture) {
+                    item.setImage(Some(&picture));
+                }
                 match action {
                     Some(action) => {
                         if let Some(help) = model::help(action) {
@@ -881,6 +888,11 @@ fn picked(tag: isize) {
     match action {
         // On this thread: the menu is the GUI.
         Action::Quit => quit(),
+        Action::ManageHosts => {
+            if let Some(mtm) = MainThreadMarker::new() {
+                hosts_window::show(mtm, &shared);
+            }
+        }
         action => work(&shared, move |seams| actions::perform(&action, seams)),
     }
 }

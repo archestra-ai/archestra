@@ -320,6 +320,12 @@ fn say_added(added: &Added, terminal: &mut dyn Terminal) {
     if added.current && !added.already {
         terminal.say(&format!("Commands now use `{name}` (`{address}`)."));
     }
+    if let Some(reason) = &added.unanswered {
+        terminal.warn(&format!(
+            "It did not answer now ({}). It is checked when you connect it.",
+            reason.trim_end_matches('.')
+        ));
+    }
 }
 
 fn say_removed(removed: &Removed, terminal: &mut dyn Terminal) {

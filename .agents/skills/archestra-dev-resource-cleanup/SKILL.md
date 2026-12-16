@@ -31,8 +31,10 @@ created it, or the user created the worktree for the task:
 
 1. **Dev stack.** In the worktree's `platform/`: `pnpm dev:stack:down` for a
    parallel stack on the Mac. With the dev VM (`IS_DEV_VM_USED=1`, see
-   `dev-vm/`), `dev-vm run tilt down`, then `dev-vm run ../dev-vm/cleanup.sh`
-   and `dev-vm sync stop`, all before the worktree's folder is removed. The
+   `dev-vm/`), `dev-vm run tilt down` if its Tilt ran, then
+   `dev-vm run ../dev-vm/cleanup.sh` (it stops the lite stack and drops the
+   stack's database) and `dev-vm sync stop`, all before the worktree's folder
+   is removed. The
    sync's end leaves the worktree's copy in the VM: note its name from
    `dev-vm status` first (`~/code/<folder>-<6 characters>`), and after
    `dev-vm sync stop` delete the copy and its git state:
@@ -55,10 +57,16 @@ you kept.
 ## The dev VM is one machine for every worktree
 
 Every worktree's stack, and every check a session runs, share the dev VM's
-memory (16 GB by default, no swap). Out of memory it does not fail: it stalls
-for every session at once, and the Mac shows the VM at several hundred percent
-CPU. A stack holds about 3 GiB while its Tilt runs, and its namespace and
-database stay until `cleanup.sh`.
+memory (16 GB by default, and as much swap). Short of memory it does not
+fail: it slows down for every session at once, and the Mac shows the VM at
+several hundred percent CPU. A lite stack (`scripts/dev-lite.sh up`) holds
+about 0.6 GiB, and 0.5 GiB more while a browser has its pages open; a Tilt
+stack about 3 GiB while its Tilt runs. A stack's database and namespace stay
+until `cleanup.sh`.
+
+- Run the lite stack unless the work needs Kubernetes. The idle watcher
+  (`dev-vm/idle-watch.sh`, log in `~/.archestra-dev-vm/idle-watch.log`) stops
+  the servers of a lite stack nobody uses; it never stops a Tilt stack.
 
 - Before `dev-vm run tilt up` or a full check run, look:
   `echo 'free -m; uptime; cat ~/.archestra-dev-vm/stacks' | dev-vm ssh`. Under

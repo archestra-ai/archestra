@@ -16,7 +16,7 @@ use super::{
     recover_interrupted, report_failed, runtime, shell_word, shell_words, unknown_app, usage,
 };
 use crate::connect::approval::{
-    self, Mode, PlanFetchError, RequestedApp, Started, Status as Approval,
+    self, Fresh, Mode, PlanFetchError, PreparedSetup, RequestedApp, Started, Status as Approval,
 };
 use crate::connect::cancel::CancelRequest;
 use crate::connect::command::CommandRunner;
@@ -292,6 +292,11 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     let moved_any = !made.already;
     let rows = if moved_any { look(false) } else { rows };
     let context = context_of_run(&home, &remote, &manifest);
+    // Signed in to the deployment: it builds the setup of each app that is
+    // first time for this sign-in, with no approval.
+    let signed_in = manifest.cli_grant
+        && !args.login
+        && crate::grant::signed_in(&home, remote.base_url()).is_some();
     let mut chosen: Vec<&Row<'_>> = ids
         .iter()
         .filter_map(|id| rows.iter().find(|row| row.app.id == *id))
@@ -311,7 +316,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         };
         match moved.end {
             Reconnected::Connected(connected) => ended.push((row, Ended::Connected(connected))),
-            Reconnected::FirstTime(stale) if !args.again && ids.contains(&row.app.id) => {
+            Reconnected::FirstTime(stale)
+                if (!args.again || signed_in) && ids.contains(&row.app.id) =>
+            {
                 first.push((row, stale));
             }
             Reconnected::FirstTime(_) => {
@@ -367,7 +374,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 }
                 ended.push((*row, Ended::Connected(connected)));
             }
-            Reconnected::FirstTime(_) if args.again => {
+            Reconnected::FirstTime(_) if args.again && !signed_in => {
                 moving::say_needs_approval(&engine, id, &row.app.label);
                 ended.push((*row, Ended::NeedsApproval));
             }
@@ -401,56 +408,118 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         // A run of the page names one client: it is named where the run
         // asks for one client only.
         let page_run = run.filter(|_| ids.len() == 1);
-        // With no sign-in yet, the approval is this program's sign-in: the
-        // browser approves it alone, and the deployment builds each app's
-        // setup. A run of the Connect page keeps the page's own choices.
-        let signs_in = manifest.cli_grant
-            && run.is_none()
-            && crate::grant::signed_in(&home, remote.base_url()).is_none();
-        let started = runtime
-            .block_on(approval::start(
+        // Signed in: no approval. A deployment that no longer has the sign-in
+        // (or that is older than the route) asks for the approval.
+        let prepared = if signed_in {
+            match runtime.block_on(approval::prepare(
                 &remote,
                 &requested,
                 &system.device_name(),
                 page_run,
-                signs_in,
-            ))
-            .map_err(|error| failed(format!("{error}. {nothing_else}")))?;
-        let approval_url = format!("{}{}", remote.base_url(), started.verification_path);
-        terminal.say("");
-        terminal.say(&approval_text(&started, &approval_url, signs_in));
-        progress.event(&Event::Approval {
-            state: ApprovalState::Waiting,
-            url: Some(approval_url.clone()),
-            code: Some(started.user_code.clone()),
-        });
-        if !args.no_open && !system.open_url(&approval_url) {
-            terminal.say("archestra could not open the browser. Open the address by hand.");
-        }
-        // An approval that is not given is the person's answer: what the
-        // run connected again stays. A cancel takes that back too.
-        let approved =
-            wait_for_approval(&remote, &runtime, &started, progress, nothing_else, &cancel)?;
-        stopped = approved.is_none();
-        let approved = approved.unwrap_or_default();
-        if !stopped {
-            progress.event(&Event::Approval {
-                state: ApprovalState::Approved,
-                url: None,
-                code: None,
-            });
-            terminal.say("Approved.");
-        }
-        // The approval signs this computer in to the deployment (the CLI
-        // grant), or adds its setups to the sign-in it has: every plan of
-        // the run is for the grant.
-        let grant = !stopped && manifest.cli_grant && !approved.is_empty();
-        if grant {
-            match runtime.block_on(crate::grant::redeem(&home, &remote, &started.device_code)) {
-                Ok(account) => terminal.say(&format!("Signed in as {}.", account.describe())),
+            )) {
+                Ok(prepared) => Some(prepared),
+                Err(RemoteError::SignedOut { .. }) => None,
+                Err(error) if error.status() == Some(404) => None,
                 Err(error) => return Err(failed(format!("{error}. {nothing_else}"))),
             }
-        }
+        } else {
+            None
+        };
+        let (given, approved) = match &prepared {
+            Some(prepared) => {
+                for refused in &prepared.refused {
+                    if let Some((row, _)) = first
+                        .iter()
+                        .find(|(row, _)| row.app.id == refused.client_id)
+                    {
+                        progress.event(&Event::ended(
+                            &row.app.id,
+                            AppState::Unchanged,
+                            Some(refused.reason.clone()),
+                        ));
+                        ended.push((*row, Ended::Refused(refused.reason.clone())));
+                    }
+                }
+                let approved: Vec<String> = prepared
+                    .setups
+                    .iter()
+                    .map(|setup| setup.client_id.clone())
+                    .collect();
+                (
+                    Given::Prepared {
+                        setups: &prepared.setups,
+                        run: page_run,
+                    },
+                    approved,
+                )
+            }
+            None => {
+                // With no sign-in yet, the approval is this program's
+                // sign-in: the browser approves it alone, and the deployment
+                // builds each app's setup. A run of the Connect page keeps
+                // the page's own choices.
+                let signs_in = manifest.cli_grant
+                    && run.is_none()
+                    && crate::grant::signed_in(&home, remote.base_url()).is_none();
+                let started = runtime
+                    .block_on(approval::start(
+                        &remote,
+                        &requested,
+                        &system.device_name(),
+                        page_run,
+                        signs_in,
+                    ))
+                    .map_err(|error| failed(format!("{error}. {nothing_else}")))?;
+                let approval_url = format!("{}{}", remote.base_url(), started.verification_path);
+                terminal.say("");
+                terminal.say(&approval_text(&started, &approval_url, signs_in));
+                progress.event(&Event::Approval {
+                    state: ApprovalState::Waiting,
+                    url: Some(approval_url.clone()),
+                    code: Some(started.user_code.clone()),
+                });
+                if !args.no_open && !system.open_url(&approval_url) {
+                    terminal.say("archestra could not open the browser. Open the address by hand.");
+                }
+                // An approval that is not given is the person's answer: what
+                // the run connected again stays. A cancel takes that back too.
+                let approved = wait_for_approval(
+                    &remote,
+                    &runtime,
+                    &started,
+                    progress,
+                    nothing_else,
+                    &cancel,
+                )?;
+                stopped = approved.is_none();
+                let approved = approved.unwrap_or_default();
+                if !stopped {
+                    progress.event(&Event::Approval {
+                        state: ApprovalState::Approved,
+                        url: None,
+                        code: None,
+                    });
+                    terminal.say("Approved.");
+                }
+                // The approval signs this computer in to the deployment (the
+                // CLI grant), or adds its setups to the sign-in it has: every
+                // plan of the run is for the grant.
+                let grant = !stopped && manifest.cli_grant && !approved.is_empty();
+                if grant {
+                    match runtime.block_on(crate::grant::redeem(
+                        &home,
+                        &remote,
+                        &started.device_code,
+                    )) {
+                        Ok(account) => {
+                            terminal.say(&format!("Signed in as {}.", account.describe()))
+                        }
+                        Err(error) => return Err(failed(format!("{error}. {nothing_else}"))),
+                    }
+                }
+                (Given::Approval { started, grant }, approved)
+            }
+        };
 
         let seams = Seams {
             env,
@@ -472,6 +541,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 break;
             }
             let id = row.app.id.as_str();
+            if ended.iter().any(|(done, _)| done.app.id == row.app.id) {
+                continue;
+            }
             if !approved.contains(&row.app.id) {
                 progress.event(&Event::ended(
                     id,
@@ -483,7 +555,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             }
             terminal.say("");
             terminal.say(&row.app.label);
-            let mut one = apply(row, &started, &reporter, &engine, context.as_ref(), grant);
+            let mut one = apply(row, &given, &reporter, &engine, context.as_ref());
             match &mut one {
                 Ended::Connected(connected) => {
                     // A cancel during the setup takes the setup back: a
@@ -506,7 +578,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                     progress.event(&Event::ended(id, AppState::Failed, Some(text.clone())));
                     stopped = whole;
                 }
-                Ended::NotApproved | Ended::NeedsApproval => {}
+                Ended::NotApproved | Ended::NeedsApproval | Ended::Refused(_) => {}
             }
             ended.push((*row, one));
             if stopped {
@@ -1513,6 +1585,9 @@ enum Ended {
     Connected(Box<Connected>),
     /// The person took the app off the approval.
     NotApproved,
+    /// The deployment builds no setup of the app for this computer's
+    /// sign-in: why.
+    Refused(String),
     /// The deployment no longer gives the setup that this computer kept,
     /// and the run asks for no approval: the app is as it was.
     NeedsApproval,
@@ -1564,6 +1639,7 @@ impl Ended {
                 }
             }
             Self::NotApproved => "not approved in Archestra, and not changed".to_owned(),
+            Self::Refused(reason) => format!("not changed: {reason}"),
             Self::NeedsApproval => moving::needs_approval_line(&row.app.id),
             Self::Failed(reason) => format!("failed: {reason}"),
         }
@@ -1603,11 +1679,10 @@ impl Reporter<'_> {
 /// new setup. `grant`: the approval was redeemed for the CLI grant.
 fn apply(
     row: &Row<'_>,
-    started: &Started,
+    given: &Given<'_>,
     reporter: &Reporter<'_>,
     engine: &Engine<'_>,
     context: Option<&Context>,
-    grant: bool,
 ) -> Ended {
     let (remote, runtime) = (reporter.remote, reporter.runtime);
     let home = engine.env.home().to_path_buf();
@@ -1619,11 +1694,32 @@ fn apply(
         Ok(session) => session,
         Err(error) => return Ended::Failed(error.to_string()),
     };
-    let for_grant = grant.then(|| GrantPlan {
-        home: &home,
-        app_version: apps::version_of(id, engine.env, engine.runner),
-    });
-    let plan = match plan_of(remote, runtime, started, id, for_grant.as_ref()) {
+    let fetched = match given {
+        Given::Approval { started, grant } => {
+            let for_grant = grant.then(|| GrantPlan {
+                home: &home,
+                app_version: apps::version_of(id, engine.env, engine.runner),
+            });
+            plan_of(remote, runtime, started, id, for_grant.as_ref())
+        }
+        Given::Prepared { setups, run } => {
+            let Some(setup) = setups.iter().find(|setup| setup.client_id == id) else {
+                return Ended::Failed(SETUP_GONE.to_owned());
+            };
+            let app_version = apps::version_of(id, engine.env, engine.runner);
+            match runtime.block_on(approval::refresh(
+                remote,
+                &crate::grant::marker(&setup.setup_id),
+                *run,
+                app_version.as_deref(),
+            )) {
+                Ok(Fresh::Plan(plan)) => Ok(*plan),
+                Ok(Fresh::FirstTime) => return Ended::Failed(SETUP_GONE.to_owned()),
+                Err(error) => Err(error),
+            }
+        }
+    };
+    let plan = match fetched {
         Ok(plan) => plan,
         Err(PlanFetchError::Remote(error)) => return Ended::Failed(error.to_string()),
         Err(PlanFetchError::Refused {
@@ -1679,6 +1775,22 @@ fn apply(
         }
     }
 }
+
+/// Where the plan of a first connect comes from.
+enum Given<'g> {
+    /// The person approved the run. `grant`: the approval signed this
+    /// computer in, and every plan is for the grant.
+    Approval { started: Started, grant: bool },
+    /// This computer is signed in: the deployment built the setups for the
+    /// grant, with no approval. `run`: the run of the Connect page.
+    Prepared {
+        setups: &'g [PreparedSetup],
+        run: Option<&'g str>,
+    },
+}
+
+/// A setup built for the grant that the deployment no longer gives.
+const SETUP_GONE: &str = "Archestra no longer has the setup. Run archestra connect again";
 
 /// The sign-in of an app that was just set up: it runs, its end goes into
 /// the receipt, and the deployment gets a second report.

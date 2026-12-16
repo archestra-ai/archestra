@@ -145,6 +145,11 @@ impl Remote {
         let Some(setup_id) = crate::grant::marked_setup(token) else {
             return Ok((token.to_owned(), None));
         };
+        Ok((self.connect_token().await?, Some(setup_id.to_owned())))
+    }
+
+    /// A fresh `connect` token of this computer's sign-in to the deployment.
+    pub async fn connect_token(&self) -> Result<String, RemoteError> {
         let home = self
             .home
             .clone()
@@ -153,7 +158,7 @@ impl Remote {
                 RemoteError::Grant("archestra cannot find the home folder".to_owned())
             })?;
         match crate::grant::connect_token(&home, self).await {
-            Ok(connect) => Ok((connect, Some(setup_id.to_owned()))),
+            Ok(connect) => Ok(connect),
             Err(crate::grant::GrantError::SignedOut(_)) => Err(RemoteError::SignedOut {
                 base_url: self.base_url.clone(),
             }),

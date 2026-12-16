@@ -50,7 +50,7 @@ Full access to core resources, but cannot change organization settings or manage
 | Knowledge Sources | `read`, `create`, `update`, `delete`, `query` |
 | Chats | `read`, `create`, `update`, `delete`, `full-view` |
 | Projects | `read`, `create`, `update`, `delete` |
-| LLM & MCP Logs | `read` |
+| LLM & MCP Logs | `read`, `read-metadata` |
 | Guardrails Logs | `read` |
 | API Keys | `read`, `create`, `delete` |
 | OAuth Clients | `read`, `create` |
@@ -128,8 +128,9 @@ Each granular role grants one slice of the permissions below, so you can give a 
 | LLM Costs & Limits | Limit Writer | `fixed:llm-limits:writer` | `llmLimit:read`, `llmLimit:create`, `llmLimit:update`, `llmLimit:delete` |
 | LLM Costs & Limits | Cost Export Reader | `fixed:cost-exports:reader` | `costExport:read` |
 | LLM Costs & Limits | Cost Export Writer | `fixed:cost-exports:writer` | `costExport:read`, `costExport:create`, `costExport:update`, `costExport:delete` |
-| Logs & Audit | Log Reader | `fixed:logs:reader` | `log:read`, `guardrailsLog:read` |
-| Logs & Audit | Log Admin | `fixed:logs:admin` | `log:read`, `log:admin`, `guardrailsLog:read`, `guardrailsLog:admin` |
+| Logs & Audit | Log Metadata Reader | `fixed:logs:metadata-reader` | `log:read-metadata` |
+| Logs & Audit | Log Reader | `fixed:logs:reader` | `log:read`, `log:read-metadata`, `guardrailsLog:read` |
+| Logs & Audit | Log Admin | `fixed:logs:admin` | `log:read`, `log:read-metadata`, `log:admin`, `guardrailsLog:read`, `guardrailsLog:admin` |
 | Logs & Audit | Guardrails Log Reader | `fixed:yells:reader` | `guardrailsLog:read` |
 | Logs & Audit | Guardrails Log Admin | `fixed:yells:admin` | `guardrailsLog:read`, `guardrailsLog:admin` |
 | Logs & Audit | Audit Log Reader | `fixed:audit-log:reader` | `auditLog:read` |
@@ -241,6 +242,7 @@ A [custom role](/docs/admin/access-control#custom-roles) can hold any of these p
 | Permission | Description |
 |------------|-------------|
 | <span id="log:read"></span>`log:read` | View your own LLM proxy and MCP tool call logs in the active organization |
+| <span id="log:read-metadata"></span>`log:read-metadata` | List your own LLM sessions with usage and tool outcomes, without prompts or responses |
 | <span id="log:admin"></span>`log:admin` | View every LLM and MCP log in your organization (also requires Read) |
 | <span id="guardrailsLog:read"></span>`guardrailsLog:read` | View the Guardrails consults and yells of your own sessions, and resolve those yells |
 | <span id="guardrailsLog:admin"></span>`guardrailsLog:admin` | View and resolve every Guardrails consult and yell in your organization (also requires Read) |

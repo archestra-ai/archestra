@@ -162,6 +162,16 @@ export function callerTraceHeaders(
   ctx: Context = context.active(),
 ): Record<string, string> {
   if (!getCallerTraceContext(ctx)) return {};
+  return traceContextHeaders(ctx);
+}
+
+/**
+ * W3C `traceparent` and `tracestate` for the active span, whatever the run's
+ * trace mode. Empty when no span is active, as when tracing is off.
+ */
+export function traceContextHeaders(
+  ctx: Context = context.active(),
+): Record<string, string> {
   const span = trace.getSpanContext(ctx);
   if (!span || !trace.isSpanContextValid(span)) return {};
   const flags = span.traceFlags.toString(16).padStart(2, "0");

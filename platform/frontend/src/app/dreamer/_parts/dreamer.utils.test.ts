@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal, DreamerRun } from "./dreamer.query";
-import {
-  dreamerSendPrompt,
-  proposalDiff,
-  runStatusLabel,
-} from "./dreamer.utils";
+import { proposalDiff, runStatusLabel } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
   it("shows a skill edit as its old parts removed and new parts added", () => {
@@ -62,34 +58,6 @@ describe("runStatusLabel", () => {
         }),
       ),
     ).toBe("Grouper · 17 calls · 300 sessions");
-  });
-});
-
-describe("dreamerSendPrompt", () => {
-  it("gives the agent the three commands in order and leaves the key and the sending to me", () => {
-    const prompt = dreamerSendPrompt(
-      "Acme",
-      "curl -fsSL https://archestra.example/api/archestra-cli/install.sh | sh",
-      "archestra dreamer connect --url https://archestra.example",
-    );
-
-    const install = prompt.indexOf("install.sh | sh");
-    const config = prompt.indexOf(
-      "printf 'dreamer:\\n  enabled: true\\n' \\\n  >> ~/.archestra/config.yaml",
-    );
-    const connect = prompt.indexOf(
-      "\narchestra dreamer connect --url https://archestra.example\n",
-    );
-    const mine = prompt.indexOf("\narchestra dreamer mine\n");
-    expect(install).toBeGreaterThan(-1);
-    expect(config).toBeGreaterThan(install);
-    expect(connect).toBeGreaterThan(config);
-    expect(mine).toBeGreaterThan(connect);
-    expect(prompt).toContain("If the file already has a `dreamer:` section");
-    expect(prompt).toContain("do not ask me to paste the key here");
-    expect(prompt).toContain(
-      "Do not run `archestra dreamer mine` yourself: it asks me y/n in a terminal. Ask me to run it.",
-    );
   });
 });
 

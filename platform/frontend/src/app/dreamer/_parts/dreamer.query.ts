@@ -129,6 +129,8 @@ export type DreamerProposal = {
 
 export type DreamerProposalDetail = DreamerProposal & {
   insights: (DreamerInsight & { lessons: DreamerLesson[] })[];
+  /** The people the entries the reader may see come from. */
+  people: { userId: string; name: string }[];
 };
 
 export type DreamerRecordSummary = {

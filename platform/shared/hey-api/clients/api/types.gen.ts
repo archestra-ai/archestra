@@ -19727,7 +19727,7 @@ export type ImportAgentData = {
             /**
              * Connector type (e.g. confluence, github)
              */
-            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
         }>;
     };
     path?: never;
@@ -21867,7 +21867,7 @@ export type ExportAgentResponses = {
             /**
              * Connector type (e.g. confluence, github)
              */
-            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
         }>;
     };
 };
@@ -46584,7 +46584,7 @@ export type GetBootstrapResponses = {
      */
     200: {
         permissions: {
-            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
         scopedCapabilities: Array<{
             organizationId: string;
@@ -83313,6 +83313,14 @@ export type GetLlmProxyLogSessionsData = {
          */
         sessionId?: string;
         /**
+         * Only the requests of this run (X-Archestra-Run-Id; an A2A task ID, or the messageId of a send without a task). Each session then sums just this run.
+         */
+        runId?: string;
+        /**
+         * A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole.
+         */
+        sessionOrRunId?: string;
+        /**
          * Filter by start date (ISO 8601 format)
          */
         startDate?: string;
@@ -83470,6 +83478,24 @@ export type GetLlmProxyLogSessionsResponses = {
              * Name of the knowledge-base connector a knowledge:* session ran for, when exactly one connector owns it.
              */
             connectorName: string | null;
+            /**
+             * Tool call outcomes of the session, or of the run when runId is set. Present only when the request filters by sessionId, runId or sessionOrRunId. Recorded with Metadata only log content too.
+             */
+            toolCalls?: {
+                /**
+                 * Every tool call: the three outcomes below, plus calls logged before outcomes were recorded.
+                 */
+                total: number;
+                succeeded: number;
+                /**
+                 * Calls that ran and returned an error.
+                 */
+                failed: number;
+                /**
+                 * Calls guardrails stopped before they ran.
+                 */
+                blocked: number;
+            };
         }>;
         pagination: {
             limit: number;
@@ -102997,7 +103023,7 @@ export type GetKnowledgeBasesResponses = {
             connectors: Array<{
                 id: string;
                 name: string;
-                connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+                connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
             }>;
             totalDocsIndexed: number;
             assignedAgents: Array<{
@@ -103858,7 +103884,7 @@ export type GetConnectorsData = {
         offset?: number;
         knowledgeBaseId?: string;
         search?: string;
-        connectorType?: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+        connectorType?: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
         /**
          * Filter by lifecycle status. `deleted` lists soft-deleted connectors and requires [`knowledgeSource:delete`](/docs/reference/permissions#knowledgeSource:delete).
          */
@@ -103968,7 +103994,7 @@ export type GetConnectorsResponses = {
             visibility: 'org-wide' | 'team-scoped' | 'auto-sync-permissions';
             teamIds: Array<string>;
             syncPermissionsFromSource: boolean;
-            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
             config: {
                 type: 'jira';
                 jiraBaseUrl: unknown;
@@ -104153,6 +104179,14 @@ export type GetConnectorsResponses = {
                 batchSize?: number;
                 permissionExtensionMethod?: string;
             } | {
+                type: 'zendesk';
+                zendeskUrl: unknown;
+                clientId: string;
+                ticketStatuses?: Array<string>;
+                tagsToSkip?: Array<string>;
+                includeHelpCenterArticles?: boolean;
+                batchSize?: number;
+            } | {
                 [key: string]: unknown;
             };
             secretId: string | null;
@@ -104215,7 +104249,7 @@ export type CreateConnectorData = {
          * Mirror each document's access control from the source, so a query only returns what the caller could open there. Needs an enterprise license and a connector type that supports it.
          */
         syncPermissionsFromSource?: boolean;
-        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles';
+        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk';
         config: {
             type: 'jira';
             jiraBaseUrl: string;
@@ -104399,6 +104433,14 @@ export type CreateConnectorData = {
             objectTypeIds?: Array<number>;
             batchSize?: number;
             permissionExtensionMethod?: string;
+        } | {
+            type: 'zendesk';
+            zendeskUrl: string;
+            clientId: string;
+            ticketStatuses?: Array<string>;
+            tagsToSkip?: Array<string>;
+            includeHelpCenterArticles?: boolean;
+            batchSize?: number;
         };
         credentials?: {
             email?: string;
@@ -104538,7 +104580,7 @@ export type CreateConnectorResponses = {
         visibility: 'org-wide' | 'team-scoped' | 'auto-sync-permissions';
         teamIds: Array<string>;
         syncPermissionsFromSource: boolean;
-        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
         config: {
             type: 'jira';
             jiraBaseUrl: unknown;
@@ -104722,6 +104764,14 @@ export type CreateConnectorResponses = {
             objectTypeIds?: Array<number>;
             batchSize?: number;
             permissionExtensionMethod?: string;
+        } | {
+            type: 'zendesk';
+            zendeskUrl: unknown;
+            clientId: string;
+            ticketStatuses?: Array<string>;
+            tagsToSkip?: Array<string>;
+            includeHelpCenterArticles?: boolean;
+            batchSize?: number;
         };
         secretId: string | null;
         environmentId: string | null;
@@ -104936,7 +104986,7 @@ export type GetConnectorResponses = {
         visibility: 'org-wide' | 'team-scoped' | 'auto-sync-permissions';
         teamIds: Array<string>;
         syncPermissionsFromSource: boolean;
-        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
         config: {
             type: 'jira';
             jiraBaseUrl: unknown;
@@ -105120,6 +105170,14 @@ export type GetConnectorResponses = {
             objectTypeIds?: Array<number>;
             batchSize?: number;
             permissionExtensionMethod?: string;
+        } | {
+            type: 'zendesk';
+            zendeskUrl: unknown;
+            clientId: string;
+            ticketStatuses?: Array<string>;
+            tagsToSkip?: Array<string>;
+            includeHelpCenterArticles?: boolean;
+            batchSize?: number;
         } | {
             [key: string]: unknown;
         };
@@ -105349,6 +105407,14 @@ export type UpdateConnectorData = {
             objectTypeIds?: Array<number>;
             batchSize?: number;
             permissionExtensionMethod?: string;
+        } | {
+            type: 'zendesk';
+            zendeskUrl: string;
+            clientId: string;
+            ticketStatuses?: Array<string>;
+            tagsToSkip?: Array<string>;
+            includeHelpCenterArticles?: boolean;
+            batchSize?: number;
         };
         credentials?: {
             email?: string;
@@ -105467,7 +105533,7 @@ export type UpdateConnectorResponses = {
         visibility: 'org-wide' | 'team-scoped' | 'auto-sync-permissions';
         teamIds: Array<string>;
         syncPermissionsFromSource: boolean;
-        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
         config: {
             type: 'jira';
             jiraBaseUrl: unknown;
@@ -105651,6 +105717,14 @@ export type UpdateConnectorResponses = {
             objectTypeIds?: Array<number>;
             batchSize?: number;
             permissionExtensionMethod?: string;
+        } | {
+            type: 'zendesk';
+            zendeskUrl: unknown;
+            clientId: string;
+            ticketStatuses?: Array<string>;
+            tagsToSkip?: Array<string>;
+            includeHelpCenterArticles?: boolean;
+            batchSize?: number;
         };
         secretId: string | null;
         environmentId: string | null;
@@ -105794,7 +105868,7 @@ export type GetConnectorDocumentsResponses = {
             chunkCount: number;
             createdAt: string;
             updatedAt: string;
-            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+            connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
         }>;
         pagination: {
             currentPage: number;
@@ -105997,7 +106071,7 @@ export type GetConnectorDocumentResponses = {
         chunkCount: number;
         createdAt: string;
         updatedAt: string;
-        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'file_upload';
+        connectorType: 'jira' | 'confluence' | 'github' | 'gitlab' | 'servicenow' | 'notion' | 'sharepoint' | 'gdrive' | 'dropbox' | 'onedrive' | 'asana' | 'linear' | 'outline' | 'salesforce' | 'web_crawler' | 'perforce' | 'mfiles' | 'zendesk' | 'file_upload';
     };
 };
 
@@ -134002,7 +134076,7 @@ export type GetRolesResponses = {
             name: string;
             description: string | null;
             permission: {
-                [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+                [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
             };
             createdAt: string;
             updatedAt: string | null;
@@ -134026,7 +134100,7 @@ export type CreateRoleData = {
         name: string;
         description?: string;
         permission: {
-            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
     };
     path?: never;
@@ -134113,7 +134187,7 @@ export type CreateRoleResponses = {
         name: string;
         description: string | null;
         permission: {
-            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
         createdAt: string;
         updatedAt: string | null;
@@ -134305,7 +134379,7 @@ export type GetRoleResponses = {
         name: string;
         description: string | null;
         permission: {
-            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
         createdAt: string;
         updatedAt: string | null;
@@ -134320,7 +134394,7 @@ export type UpdateRoleData = {
         name?: string;
         description?: string;
         permission?: {
-            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
     };
     path: {
@@ -134412,7 +134486,7 @@ export type UpdateRoleResponses = {
         name: string;
         description: string | null;
         permission: {
-            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
         createdAt: string;
         updatedAt: string | null;
@@ -158264,7 +158338,7 @@ export type GetUserPermissionSourcesResponses = {
             name: string;
         } | null;
         permissions: {
-            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+            [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
         };
     }>;
 };
@@ -158351,7 +158425,7 @@ export type GetUserPermissionsResponses = {
      * Default Response
      */
     200: {
-        [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'admin'>;
+        [key: string]: Array<'create' | 'read' | 'update' | 'delete' | 'cancel' | 'query' | 'impersonate' | 'full-view' | 'read-metadata' | 'admin'>;
     };
 };
 

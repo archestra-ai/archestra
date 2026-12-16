@@ -14,11 +14,14 @@ import type { AddressInfo } from "node:net";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { vi } from "vitest";
 import McpServerModel from "@/models/mcp-server";
+import { agentToolExclusionsService } from "@/services/agent-tool-exclusions";
 import { describe, expect, test } from "@/test";
 import {
   acknowledgedFilter,
   parseSubscriptionFilter,
   runSubscriptionStream,
+  SHARED_FINGERPRINT_TTL_MS,
+  sharedToolsListFingerprint,
   toolsListFingerprint,
 } from "./subscriptions";
 
@@ -521,5 +524,104 @@ describe("toolsListFingerprint", () => {
     // The fingerprint hashes the same name set the gateway advertises, so
     // dropping the tool is what lets subscribers get a list_changed at all.
     expect(await toolsListFingerprint(agent.id)).not.toBe(before);
+  });
+});
+
+describe("sharedToolsListFingerprint", () => {
+  test("streams of the same agent and caller share one computation", async ({
+    makeAgent,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const agent = await makeAgent({ organizationId: org.id });
+    const alice = await makeUser();
+    const bob = await makeUser();
+    const load = vi.spyOn(
+      agentToolExclusionsService,
+      "getFilteredMcpToolsByAgent",
+    );
+    try {
+      const aliceCaller = { userId: alice.id, organizationId: org.id };
+      const results = await Promise.all([
+        sharedToolsListFingerprint(agent.id, aliceCaller),
+        sharedToolsListFingerprint(agent.id, aliceCaller),
+        sharedToolsListFingerprint(agent.id, { ...aliceCaller }),
+      ]);
+      expect(new Set(results).size).toBe(1);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      // Another caller may see another list, so it is computed on its own.
+      await sharedToolsListFingerprint(agent.id, {
+        userId: bob.id,
+        organizationId: org.id,
+      });
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      load.mockRestore();
+    }
+  });
+
+  test("recomputes once the shared result expires, and sees the change", async ({
+    makeAgent,
+    makeInternalMcpCatalog,
+    makeTool,
+    makeAgentTool,
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const agent = await makeAgent({ organizationId: org.id });
+    const catalog = await makeInternalMcpCatalog({
+      organizationId: org.id,
+      name: "shared-fp-catalog",
+    });
+    const toolA = await makeTool({
+      catalogId: catalog.id,
+      name: "shared-fp-catalog__alpha",
+    });
+    await makeAgentTool(agent.id, toolA.id);
+
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      const before = await sharedToolsListFingerprint(agent.id);
+
+      const toolB = await makeTool({
+        catalogId: catalog.id,
+        name: "shared-fp-catalog__beta",
+      });
+      await makeAgentTool(agent.id, toolB.id);
+
+      // Within the window the shared result stands.
+      clock.mockReturnValue(start + SHARED_FINGERPRINT_TTL_MS - 1);
+      expect(await sharedToolsListFingerprint(agent.id)).toBe(before);
+
+      clock.mockReturnValue(start + SHARED_FINGERPRINT_TTL_MS);
+      expect(await sharedToolsListFingerprint(agent.id)).not.toBe(before);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  test("a failed computation is not shared", async ({
+    makeAgent,
+    makeOrganization,
+  }) => {
+    const org = await makeOrganization();
+    const agent = await makeAgent({ organizationId: org.id });
+    const load = vi
+      .spyOn(agentToolExclusionsService, "getFilteredMcpToolsByAgent")
+      .mockRejectedValueOnce(new Error("db down"));
+    try {
+      await expect(sharedToolsListFingerprint(agent.id)).rejects.toThrow(
+        "db down",
+      );
+      await expect(sharedToolsListFingerprint(agent.id)).resolves.toEqual(
+        expect.any(String),
+      );
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      load.mockRestore();
+    }
   });
 });

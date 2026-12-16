@@ -474,6 +474,70 @@ describe("ConnectorSyncService", () => {
     expect(await KbChunkModel.findByDocument(staleDocument.id)).toEqual([]);
   });
 
+  test("an item removed upstream is retired without counting as a no-text document", async ({
+    makeOrganization,
+    makeKnowledgeBase,
+    makeKnowledgeBaseConnector,
+  }) => {
+    const org = await makeOrganization();
+    const kb = await makeKnowledgeBase(org.id);
+    const secretId = await createSecret();
+    const connector = await makeKnowledgeBaseConnector(kb.id, org.id);
+    await KnowledgeBaseConnectorModel.update(connector.id, { secretId });
+
+    for (const sourceId of ["ticket:1", "ticket:2"]) {
+      await KbDocumentModel.create({
+        connectorId: connector.id,
+        organizationId: org.id,
+        sourceId,
+        title: sourceId,
+        content: "Indexed ticket",
+        contentHash: `hash-${sourceId}`,
+      });
+    }
+
+    setupSecret();
+    mockGetConnector.mockReturnValue({
+      estimateTotalItems: vi.fn().mockResolvedValue(1),
+      sync: vi.fn().mockImplementation(() =>
+        (async function* () {
+          yield {
+            documents: [],
+            skipped: [
+              {
+                itemId: 1,
+                sourceId: "ticket:1",
+                name: "Ticket #1",
+                reason: "Deleted in Zendesk",
+                category: "removed_upstream" as const,
+              },
+            ],
+            checkpoint: { page: 1 },
+            hasMore: false,
+          };
+        })(),
+      ),
+    });
+
+    const result = await connectorSyncService.executeSync(connector.id);
+
+    expect(
+      await KbDocumentModel.findBySourceId({
+        connectorId: connector.id,
+        sourceId: "ticket:1",
+      }),
+    ).toBeNull();
+    expect(
+      await KbDocumentModel.findBySourceId({
+        connectorId: connector.id,
+        sourceId: "ticket:2",
+      }),
+    ).not.toBeNull();
+    const run = await ConnectorRunModel.findById(result.runId);
+    expect(run?.itemsSkipped).toBe(1);
+    expect(run?.documentsWithoutText).toBe(0);
+  });
+
   test("a transient fetch failure preserves the last indexed document", async ({
     makeOrganization,
     makeKnowledgeBase,

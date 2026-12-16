@@ -1,7 +1,6 @@
 "use client";
 
 import { ChevronDown, Loader2, Play } from "lucide-react";
-import { useState } from "react";
 import {
   CollectionFilters,
   FilterBar,
@@ -17,10 +16,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
-import {
-  DreamerHowToSendDialog,
-  HowToSendButton,
-} from "./_parts/dreamer-help-dialog";
 import {
   isRunActive,
   useDreamerPeople,
@@ -45,7 +40,6 @@ export default function DreamerPage() {
   const startRun = useStartDreamerRun();
   const people = useDreamerPeople();
   const admin = people.data?.admin ?? false;
-  const [howToSend, setHowToSend] = useState(false);
 
   const tab = tabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
@@ -116,7 +110,6 @@ export default function DreamerPage() {
               </span>
             </span>
           )}
-          <HowToSendButton onClick={() => setHowToSend(true)} />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -193,14 +186,8 @@ export default function DreamerPage() {
           onClearFilters={clearFilters}
         />
       )}
-      {tab === "records" && (
-        <RecordsTab
-          owner={ownerQuery(owner, "records")}
-          onHowToSend={() => setHowToSend(true)}
-        />
-      )}
+      {tab === "records" && <RecordsTab owner={ownerQuery(owner, "records")} />}
       {tab === "settings" && <SettingsTab />}
-      <DreamerHowToSendDialog open={howToSend} onOpenChange={setHowToSend} />
     </PageLayout>
   );
 }

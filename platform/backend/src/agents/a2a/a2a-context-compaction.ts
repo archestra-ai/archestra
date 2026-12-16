@@ -69,6 +69,8 @@ export async function applyA2AContextCompaction(params: {
   };
   userId: string | null;
   sessionId?: string;
+  /** Run the summary call is recorded under (the send that triggered it). */
+  usageRunId?: string;
   abortSignal?: AbortSignal;
   summarizeTranscript?: CompactionSummarizer;
   oauthExecution?: A2AOAuthExecution;
@@ -137,6 +139,7 @@ export async function applyA2AContextCompaction(params: {
           agent,
           userId,
           sessionId,
+          usageRunId: params.usageRunId,
           abortSignal,
           oauthExecution: params.oauthExecution,
         });
@@ -325,6 +328,7 @@ async function buildSummarizer(params: {
   };
   userId: string | null;
   sessionId?: string;
+  usageRunId?: string;
   abortSignal?: AbortSignal;
   oauthExecution?: A2AOAuthExecution;
 }): Promise<{
@@ -342,6 +346,7 @@ async function buildSummarizer(params: {
     },
     fallbackAgentId: params.agent.id,
     sessionId: params.sessionId,
+    runId: params.usageRunId,
     source: "a2a:compaction",
   });
   if (!compactionLlm) {

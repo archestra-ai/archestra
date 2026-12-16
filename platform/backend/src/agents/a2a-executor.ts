@@ -13,7 +13,13 @@ import {
   type SubagentModelTier,
   type SupportedProvider,
 } from "@archestra/shared";
-import type { ModelMessage, UIMessage, UIMessageChunk, UserContent } from "ai";
+import type {
+  ModelMessage,
+  OnToolCallFinishEvent,
+  UIMessage,
+  UIMessageChunk,
+  UserContent,
+} from "ai";
 import {
   consumeStream as consumeReadableStream,
   convertToModelMessages,
@@ -697,10 +703,20 @@ export async function executeA2AMessage(
         ? { google: { responseModalities: ["TEXT", "IMAGE"] } }
         : undefined;
     const invalidToolInput = createInvalidToolInputTracker();
+    // Errors thrown by a tool's execute (an MCP timeout, an upstream 5xx)
+    // reach toUIMessageStream's onError like stream errors do; tracking them
+    // lets that handler return them as tool-level errors, as chat does,
+    // instead of failing the run.
+    const toolExecutionErrors = new Set<unknown>();
     const baseConfig = {
       model,
       system: systemPrompt,
       experimental_transform: invalidToolInput.transform,
+      experimental_onToolCallFinish: (event: OnToolCallFinishEvent) => {
+        if (!event.success) {
+          toolExecutionErrors.add(event.error);
+        }
+      },
       // Omit tools for a model that can't take them (Gemini's image models),
       // as chat does, instead of letting the provider reject the turn. An
       // unknown capability is assumed supported.
@@ -894,6 +910,20 @@ export async function executeA2AMessage(
                   "Returning unavailable tool error as tool-level error in A2A execution",
                 );
                 return formatUnavailableToolErrorDetails(unavailableToolError);
+              }
+              // A tool's execute threw: the SDK already gave the model a
+              // tool-error result and continues, so the run must go on. A
+              // ProviderError (a subagent's model failed) is rethrown by the
+              // delegation tool to fail this run, so it stays fatal.
+              if (
+                toolExecutionErrors.has(error) &&
+                !(error instanceof ProviderError)
+              ) {
+                logger.info(
+                  { agentId: agent.id, error: errorMessage(error) },
+                  "Returning tool execution error as tool-level error in A2A execution",
+                );
+                return errorMessage(error);
               }
               logger.error(
                 { agentId: agent.id, error },

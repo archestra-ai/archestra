@@ -11,6 +11,7 @@ import {
   useDreamerInsights,
 } from "./dreamer.query";
 import { entryCountsLabel, formatDay, sessionsLabel } from "./dreamer.utils";
+import { listQuery } from "./item-stepper";
 
 export function InsightsTab({
   runId,
@@ -57,7 +58,11 @@ export function InsightsTab({
       emptyMessage="No insights yet"
       emptyDescription="A run finds them in the sessions people sent."
       filteredEmptyMessage="No insights match your filters"
-      onRowClick={(insight) => router.push(`/dreamer/insights/${insight.id}`)}
+      onRowClick={(insight) =>
+        router.push(
+          `/dreamer/insights/${insight.id}${listQuery({ runId, owner })}`,
+        )
+      }
     />
   );
 }

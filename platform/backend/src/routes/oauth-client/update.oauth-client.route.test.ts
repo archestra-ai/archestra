@@ -308,3 +308,51 @@ test("an icon is kept when an update omits it and cleared by null", async ({
   expect(cleared.statusCode, cleared.body).toBe(200);
   expect(cleared.json().icon).toBeNull();
 });
+
+test("the A2A trace mode defaults to session, is kept when an update omits it, and needs the a2a scope", async ({
+  makeMember,
+  makeAgent,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  const agent = await makeAgent({
+    organizationId: ctx.organizationId,
+    agentType: "agent",
+  });
+  const created = await ctx.app.inject({
+    method: "POST",
+    url: "/api/oauth-clients",
+    payload: {
+      name: "Orchestrator",
+      scopes: ["a2a"],
+      allowedGatewayIds: [agent.id],
+    },
+  });
+  expect(created.statusCode, created.body).toBe(200);
+  expect(created.json().a2aTraceMode).toBe("session");
+  expect(
+    await ManagedOauthClientModel.continuesCallerTrace(created.json().clientId),
+  ).toBe(false);
+  const update = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${created.json().id}`,
+      payload: { name: "Orchestrator", scopes: ["a2a"], ...payload },
+    });
+
+  const optedIn = await update({ a2aTraceMode: "caller" });
+  expect(optedIn.statusCode, optedIn.body).toBe(200);
+  expect(optedIn.json().a2aTraceMode).toBe("caller");
+
+  const renamed = await update({ name: "Orchestrator v2" });
+  expect(renamed.json().a2aTraceMode).toBe("caller");
+  expect(
+    await ManagedOauthClientModel.continuesCallerTrace(created.json().clientId),
+  ).toBe(true);
+
+  const withoutA2a = await update({
+    scopes: ["mcp"],
+    a2aTraceMode: "caller",
+  });
+  expect(withoutA2a.statusCode, withoutA2a.body).toBe(400);
+  expect(withoutA2a.json().error.message).toContain("requires the a2a scope");
+});

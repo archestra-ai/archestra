@@ -1,73 +1,54 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
-import { isCommandExecutionTool } from "./command-normalization";
 
 /**
- * Matches bundled `marketplace/batteries/github/context.py`'s `call_targets`
- * noop path so trivial non-GitHub commands skip Dagger cold starts while any
- * dynamic, quoted-git, or git-config-touching command across any supported
- * shell tool (`Bash`, `bash`, `shell`, `exec_command`, `run_command`, `cmd`)
- * still runs `context.py`.
+ * Whether the bundled `marketplace/batteries/github/context.py` would answer
+ * this consult `null` before reading anything: a port of `call_targets`'s
+ * early exit, which `context_of` turns into a null answer without parsing the
+ * command or calling GitHub. A noop skips the helper's sandbox. A consult the
+ * sandbox would have failed on now answers null instead, which is the
+ * provider's answer for a call it does not follow.
  */
 export function bundledGithubContextNoop(request: string): boolean {
   const consult = parseJsonObject(request);
   if (!consult || consult.version !== 1 || consult.kind !== "context") {
     return false;
   }
-  const artifact =
-    typeof consult.artifact === "object" &&
-    consult.artifact !== null &&
-    !Array.isArray(consult.artifact)
-      ? (consult.artifact as Record<string, unknown>)
-      : null;
-  const tool = artifact?.tool;
-  const args =
-    typeof artifact?.arguments === "object" &&
-    artifact.arguments !== null &&
-    !Array.isArray(artifact.arguments)
-      ? (artifact.arguments as Record<string, unknown>)
-      : null;
-  if (typeof tool !== "string" || !args) return false;
+  const artifact = asObject(consult.artifact);
+  if (!artifact) return false;
+  const { tool, arguments: args } = artifact;
+  const argumentsObject = asObject(args);
+  if (typeof tool !== "string" || !argumentsObject) return true;
   if (tool.startsWith("mcp/github/")) return false;
-  const leafTool = tool.split("/").at(-1) ?? tool;
-  if (!isCommandExecutionTool(tool) && !isCommandExecutionTool(leafTool)) {
-    return true;
-  }
-  const candidates = [args.command, args.cmd].filter(
-    (value) => value !== undefined && value !== null,
-  );
-  if (candidates.length === 0) return false;
-  for (const command of candidates) {
-    if (typeof command !== "string") return false;
-    if (DYNAMIC_SHELL_SYNTAX.test(command)) return false;
-    const unquoted = command.replaceAll(GITHUB_SHELL_QUOTING, "");
-    if (
-      GITHUB_MENTIONS_GIT.test(command) ||
-      GITHUB_MENTIONS_GIT.test(unquoted) ||
-      GITHUB_CONFIG_PATH.test(command) ||
-      GITHUB_CONFIG_PATH.test(unquoted)
-    ) {
-      return false;
-    }
-  }
-  return true;
+  // context.py follows only Claude Code's `Bash`, compared exactly.
+  if (tool.split("/").at(-1) !== "Bash") return true;
+  const command = argumentsObject.command;
+  return typeof command !== "string" || !namesGit(command);
 }
 
 // ===
 
-const GITHUB_MENTIONS_GIT = /\b(?:git|gh)\b/;
-const GITHUB_SHELL_QUOTING = /\\\n|["'\\]/g;
-const GITHUB_CONFIG_PATH =
-  /(?<![\w-])\.git(?![\w-])|\.gitconfig\b|\bgit\/config\b/;
-const DYNAMIC_SHELL_SYNTAX = /[$`*?[]/;
+// Python's `\b` is Unicode-aware; JS's `\b` is ASCII-only, so the word
+// boundary is spelled out to match `re.compile(r"\b(git|gh)\b")`.
+const MENTIONS_GIT = /(?<![\p{L}\p{N}_])(?:git|gh)(?![\p{L}\p{N}_])/u;
+const QUOTING = /\\\n|["'\\]/g;
+
+/** `names_git`: git or gh named as written or once the shell drops quotes. */
+function namesGit(command: string): boolean {
+  return (
+    MENTIONS_GIT.test(command) ||
+    MENTIONS_GIT.test(command.replaceAll(QUOTING, ""))
+  );
+}
+
+function asObject(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
   try {
-    const parsed: unknown = JSON.parse(text);
-    return typeof parsed === "object" &&
-      parsed !== null &&
-      !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null;
+    return asObject(JSON.parse(text));
   } catch {
     return null;
   }

@@ -30,7 +30,10 @@ tmux new-session -d -x 120 -y 40 -s agent 'while :; do sleep 1; done'
 tmux set-option -t agent mouse on
 tmux set-option -t agent remain-on-exit on
 tmux set-option -t agent @archestra_attention 0
-tmux set-option -t agent status-left '#{?#{==:#{@archestra_attention},1},#[fg=yellow,bold]#{@archestra_attention_label}#[default] ,}[#S] '
+# A comma inside a #{?...} branch ends the branch unless it is written #,.
+# The default 10-column limit would cut the label off.
+tmux set-option -t agent status-left '#{?#{==:#{@archestra_attention},1},#[fg=yellow#,bold]#{@archestra_attention_label}#[default] ,}[#S] '
+tmux set-option -t agent status-left-length 40
 # Detached clients no longer have client_* formats. hook_client retains the
 # terminal path for humans; our pipe-based recorder has a client-<pid> name.
 tmux set-hook -g client-detached 'if-shell -F "#{m:/dev/*,#{hook_client}}" "run-shell \"date +%s > /var/run/archestra/development-activity\""'

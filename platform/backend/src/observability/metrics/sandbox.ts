@@ -56,7 +56,43 @@ export function classifyCommandStatus(executed: {
   return executed.exitCode === 0 ? "ok" : "script_error";
 }
 
+/**
+ * A stretch of one physical sandbox run, measured where it happens: a retried
+ * run observes its phases again.
+ * - `admission` — waiting for the runtime's concurrency cap
+ * - `spare_lookup` — listing and claiming a warm-pool spare
+ * - `create` — creating a pod on demand, up to the API's acknowledgement
+ * - `running_wait` — waiting for that pod to start running
+ * - `exec` — the driver round trip: replay, the command, the reply
+ */
+type SandboxPhase =
+  | "admission"
+  | "spare_lookup"
+  | "create"
+  | "running_wait"
+  | "exec";
+
+/**
+ * What a demand-time warm-pool lookup found. A miss says why, so an empty pool
+ * reads apart from one whose spares are still starting:
+ * - `hit` — a running spare was claimed
+ * - `contended` — running spares were seen, but every claim patch failed
+ * - `starting` — the only fresh spares are still pending
+ * - `aged` — the only spares are too old to hand out, or unusable
+ * - `empty` — there were no spares
+ * - `error` — the spares could not be listed
+ */
+export type SparePoolLookup =
+  | "hit"
+  | "contended"
+  | "starting"
+  | "aged"
+  | "empty"
+  | "error";
+
 let sandboxCommandsTotal: client.Counter<string>;
+let sandboxPhaseDuration: client.Histogram<string>;
+let sandboxPoolLookupsTotal: client.Counter<string>;
 let sandboxCommandDuration: client.Histogram<string>;
 let sandboxRuntimeErrorsTotal: client.Counter<string>;
 let sandboxRuntimeStatus: client.Gauge<string>;
@@ -91,8 +127,47 @@ export function initializeSandboxMetrics(): void {
     labelNames: ["status"],
   });
 
+  sandboxPhaseDuration = new client.Histogram({
+    name: "sandbox_phase_duration_seconds",
+    help: "Duration of one phase of a physical sandbox run (admission, spare_lookup, create, running_wait, exec); retries observe again",
+    labelNames: ["phase"],
+    buckets: [
+      0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 10, 30,
+      120,
+    ],
+  });
+
+  sandboxPoolLookupsTotal = new client.Counter({
+    name: "sandbox_pool_lookups_total",
+    help: "Demand-time warm-pool lookups by result; a miss says whether the pool was empty, still starting, aged out or contended",
+    labelNames: ["result"],
+  });
+
   initialized = true;
   logger.debug("Sandbox metrics initialized");
+}
+
+/** Times one phase of a sandbox run, whether it succeeds or throws. */
+export async function timePhase<T>(
+  phase: SandboxPhase,
+  work: () => Promise<T>,
+): Promise<T> {
+  const started = performance.now();
+  try {
+    return await work();
+  } finally {
+    if (initialized) {
+      sandboxPhaseDuration.observe(
+        { phase },
+        (performance.now() - started) / 1000,
+      );
+    }
+  }
+}
+
+export function reportPoolLookup(result: SparePoolLookup): void {
+  if (!initialized) return;
+  sandboxPoolLookupsTotal.inc({ result });
 }
 
 export function reportCommand(params: {

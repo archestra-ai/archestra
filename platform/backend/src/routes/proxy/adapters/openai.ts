@@ -1131,6 +1131,13 @@ export class OpenAIStreamAdapter implements LLMStreamAdapter<
   private reasoningText = "";
 
   /**
+   * A refusal under Structured Outputs streams in `delta.refusal`, not in
+   * `delta.content`. It is relayed as it arrives and recorded here, so the
+   * turn carries `message.refusal` as the client received it.
+   */
+  private refusalText = "";
+
+  /**
    * A spoken reply (`gpt-audio`) streams in `delta.audio`: base64 audio and
    * transcript pieces, with no text content. The transcript is what the
    * recorded turn says; the audio goes only to the log row, up to the clip
@@ -1275,7 +1282,11 @@ export class OpenAIStreamAdapter implements LLMStreamAdapter<
     if (delta.content) {
       this.state.text += delta.content;
     }
-    if (delta.content || hasReasoning) {
+    const refusal = delta.refusal;
+    if (refusal) {
+      this.refusalText += refusal;
+    }
+    if (delta.content || hasReasoning || refusal) {
       const outbound = delta.tool_calls
         ? withoutToolCallDeltas(chunk)
         : withoutFinishReason(chunk);
@@ -1298,6 +1309,7 @@ export class OpenAIStreamAdapter implements LLMStreamAdapter<
       delta.role &&
       !delta.content &&
       !hasReasoning &&
+      !refusal &&
       !delta.tool_calls &&
       !audio
     ) {
@@ -1411,6 +1423,7 @@ export class OpenAIStreamAdapter implements LLMStreamAdapter<
     this.state.rawToolCallEvents = [];
     this.state.stopReason = "stop";
     this.reasoningText = "";
+    this.refusalText = "";
     this.currentToolCallIndices.clear();
   }
 
@@ -1536,7 +1549,7 @@ export class OpenAIStreamAdapter implements LLMStreamAdapter<
             ...(this.reasoningText
               ? { reasoning_content: this.reasoningText }
               : {}),
-            refusal: null,
+            refusal: this.refusalText || null,
             tool_calls: toolCalls,
             ...(this.audioReply && !this.responseReplacedWithText
               ? { audio: this.audioReply }

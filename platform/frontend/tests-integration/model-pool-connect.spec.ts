@@ -144,6 +144,7 @@ function oauthClient(overrides: Partial<OauthClient>): OauthClient {
     scopes: ["llm:proxy"],
     allowedGatewayIds: [],
     includeFutureProviders: false,
+    a2aTraceMode: "session",
     modelPoolIds: [],
     autoRouterIds: [],
     ...overrides,

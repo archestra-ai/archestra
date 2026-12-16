@@ -190,6 +190,7 @@ export function transformConfigArrayFields(
     "userIds",
     "projectGids",
     "tagsToSkip",
+    "ticketStatuses",
     "objects",
     "collectionIds",
     "includePathPrefixes",

@@ -1100,6 +1100,22 @@ fn a_download_of_the_current_archestra_says_nothing() {
     assert!(!file.exists());
 }
 
+/// A path as the program writes it in a command to paste: in single quotes
+/// when the shell needs them, as a Windows path does for its backslashes
+/// (PowerShell doubles a quote inside them).
+fn pasted(path: &str) -> String {
+    let plain = path
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c));
+    if plain {
+        path.to_owned()
+    } else if cfg!(windows) {
+        format!("'{}'", path.replace('\'', "''"))
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
 #[test]
 fn a_download_of_another_archestra_asks_first() {
     let world = World::new().connected();
@@ -1134,7 +1150,7 @@ fn a_download_of_another_archestra_asks_first() {
         world.context(ContextCommand::Show, &mut person, &machine),
         Exit::Done
     );
-    let path = file.to_string_lossy();
+    let path = pasted(&file.to_string_lossy());
     assert_eq!(
         person.said[0],
         format!(

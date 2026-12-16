@@ -916,7 +916,7 @@
     "searchText": "update edit modify lifecycle hook script, change event session start, pre tool use, post tool use, rename Python or shell script file, replace script content, Python dependencies requirements, enable disable hook, toggle automation"
   },
   "update_integration_settings": {
-    "definitionHash": "d6f54b5c182d4c741245babd79dc32c0cd9c6d715723ee24464ada9c9425725a",
+    "definitionHash": "92dbad711e0a02afd36b1528d6c8eb29b6c0d059ad7f4233f5b770ac2c321dee",
     "searchText": "hide or rename built-in integrations, model providers display names, messaging channels Slack Teams, knowledge connectors, coding agent templates order"
   },
   "update_knowledge_base": {
@@ -952,8 +952,8 @@
     "searchText": "edit model pool, rename, change member models"
   },
   "update_oauth_client": {
-    "definitionHash": "06300f717918bbbc444e2c203745d891fbda13d606ca27bf0b2a63f20e309d59",
-    "searchText": "edit OAuth client, rename, scopes, allowed gateways and agents, provider keys, model pools, auto routers, redirect URIs, billing team, spend cap, labels"
+    "definitionHash": "45103aba964d8907fbeb45ad7f1cd152b9a105b9caeb29d0050cdcbc140e32c1",
+    "searchText": "edit OAuth client, rename, scopes, allowed gateways and agents, provider keys, model pools, auto routers, redirect URIs, billing team, spend cap, labels, A2A trace mode, continue caller trace, traceparent"
   },
   "update_plugin": {
     "definitionHash": "1b11e1835852b1a3db0979d956b8b34e636d31f40fff0dd2b5a29240bbf92c9e",

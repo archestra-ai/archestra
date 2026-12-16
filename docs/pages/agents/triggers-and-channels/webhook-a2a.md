@@ -237,7 +237,7 @@ What to know:
 
 ## Reading Usage
 
-Every model and tool call a run makes is logged under a run ID: the task ID, or the `messageId` you sent when the reply came back without a task. Pass it as `runId` to [`GET /api/llm-proxy-logs/sessions`](/docs/reference/api/llm-proxy/logs#list-a-runs-usage) to get that run's requests, tokens, cost, and tool outcomes. A service account API key with the [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) permission reads its own runs this way without seeing prompts or responses.
+Every model and tool call a run makes is logged under a run ID: the task ID, or the `messageId` you sent when the reply came back without a task. Pass it as `runId` to [`GET /api/llm-proxy-logs/sessions`](/docs/reference/api/llm-proxy/logs#tag/llm-proxy-logs/GET/api/llm-proxy-logs/sessions) to get that run's requests, tokens, cost, and tool outcomes. A service account API key with the [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) permission reads its own runs this way without seeing prompts or responses.
 
 ## Other Methods
 

@@ -739,6 +739,7 @@ class SignMacosScriptTests(unittest.TestCase):
                 'if [ "$1" = stapler ]; then exit "$FAKE_STAPLE_EXIT"; fi\n'
             ),
             "spctl": 'printf "spctl %s\\n" "$*" >> "$CALLS"\nexit "$FAKE_SPCTL_EXIT"\n',
+            "xattr": 'printf "xattr %s\\n" "$*" >> "$CALLS"\n',
             # `plutil -extract KEY raw -o - FILE`.
             "plutil": (
                 'printf "plutil %s\\n" "$*" >> "$CALLS"\n'
@@ -845,6 +846,10 @@ class SignMacosScriptTests(unittest.TestCase):
                 verify = next(call for call in calls if call.startswith("codesign --verify ") and call.endswith(app))
                 self.assertIn("--deep --strict", verify)
                 self.assertIn(f'certificate leaf[subject.OU] = "{TEAM_ID}" and identifier "{IDENTIFIER}"', verify)
+                # Copied out of the unsigned image without extended attributes,
+                # which codesign refuses on an app, before it is signed.
+                clear = calls.index(next(call for call in calls if call.startswith(f"xattr -cr {self.runner}/") and call.endswith(app)))
+                self.assertLess(clear, signs[0])
                 # Then the disk image of the signed app, laid out by
                 # dmgbuild, signed itself, and submitted as itself.
                 create = calls.index(next(call for call in calls if call.startswith("dmgbuild ") and call.endswith(image)))
@@ -855,6 +860,12 @@ class SignMacosScriptTests(unittest.TestCase):
                 submit = next(index for index in submits if calls[index].split()[3].endswith(image))
                 self.assertLess(signs[0], create)
                 self.assertLess(create, image_sign)
+                # The app on the final image passes a strict check too.
+                final = calls.index(next(call for call in calls if call.startswith("codesign --verify --deep --strict ")
+                                         and call.endswith(f"/check-{cpu}/Archestra.app")))
+                self.assertIn(f'certificate leaf[subject.OU] = "{TEAM_ID}" and identifier "{IDENTIFIER}"', calls[final])
+                self.assertLess(image_sign, final)
+                self.assertLess(final, submit)
                 self.assertLess(image_sign, submit)
                 # After the notarization: the ticket, then Gatekeeper's verdict.
                 staple = calls.index(next(call for call in calls if call.startswith("xcrun stapler staple ") and call.endswith(image)))

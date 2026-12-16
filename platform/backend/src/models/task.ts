@@ -1,4 +1,4 @@
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import type { InsertTask, Task, TaskType } from "@/types";
 
@@ -359,9 +359,10 @@ class TaskModel {
    * flight, when it last succeeded, and the error of its latest finished
    * attempt if that attempt failed (null once a later attempt succeeds). A
    * periodic task has at most one pending/processing row at a time (see
-   * `tasks_unique_periodic_idx`), and finished rows stay, so all four facts are
-   * one index-range read over the task's rows. Knowledge settings reads this
-   * for the BM25 statistics refresh.
+   * `tasks_unique_periodic_idx`), and the history cleanup keeps the finished
+   * rows read here (`findLatestFinishedIds`), so all four facts are one
+   * index-range read over the task's rows. Knowledge settings reads this for
+   * the BM25 statistics refresh.
    */
   static async getPeriodicTaskStatus(taskType: TaskType): Promise<{
     nextRunAt: Date | null;
@@ -409,6 +410,63 @@ class TaskModel {
       lastSucceededAt: utcTimestampToDate(row?.lastSucceededAt),
       lastAttemptError: row?.lastAttemptError ?? null,
     };
+  }
+
+  /**
+   * Ids of the finished rows `getPeriodicTaskStatus` reads: per task type, the
+   * latest completed row and the latest finished (completed or dead) row. The
+   * history cleanup keeps them so a task that last ran long ago still shows
+   * when it last succeeded and why its latest attempt failed.
+   */
+  static async findLatestFinishedIds(): Promise<string[]> {
+    const { rows } = await db.execute<{ id: string }>(sql`
+      (
+        SELECT DISTINCT ON (task_type) id FROM tasks
+        WHERE status = 'completed' AND completed_at IS NOT NULL
+        ORDER BY task_type, completed_at DESC
+      )
+      UNION
+      (
+        SELECT DISTINCT ON (task_type) id FROM tasks
+        WHERE status IN ('completed', 'dead') AND completed_at IS NOT NULL
+        ORDER BY task_type, completed_at DESC
+      )
+    `);
+    return rows.map((row) => row.id);
+  }
+
+  /**
+   * Delete one batch of finished (completed or dead) rows that finished before
+   * `before`, except `keepIds` and completed policy validations, whose row is
+   * the record that a validation already ran (see OpenAppaPolicyTestsModel).
+   * Queued and running work is never touched. Returns the number deleted.
+   */
+  static async deleteFinishedBefore(params: {
+    before: Date;
+    keepIds: string[];
+    batchSize: number;
+  }): Promise<number> {
+    const t = schema.tasksTable;
+    const batch = db
+      .select({ id: t.id })
+      .from(t)
+      .where(
+        and(
+          inArray(t.status, ["completed", "dead"]),
+          lt(t.completedAt, params.before),
+          params.keepIds.length > 0
+            ? notInArray(t.id, params.keepIds)
+            : undefined,
+          sql`NOT (${t.taskType} = 'openappa_policy_validation' AND ${t.payload}->>'validationCompleted' IS NOT DISTINCT FROM 'true')`,
+        ),
+      )
+      .limit(params.batchSize);
+    // `.returning()` rather than `rowCount`, which this driver leaves unset.
+    const deleted = await db
+      .delete(t)
+      .where(inArray(t.id, batch))
+      .returning({ id: t.id });
+    return deleted.length;
   }
 
   /**

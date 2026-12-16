@@ -65,6 +65,11 @@ const PERIODIC_TASK_DEFINITIONS: PeriodicTaskDefinition[] = [
   { taskType: "audit_log_cleanup", intervalSeconds: 86400, payload: {} },
   // Hourly so a busy deployment's backlog drains within the per-tick batch cap.
   { taskType: "headless_sandbox_cleanup", intervalSeconds: 3600, payload: {} },
+  // Deletes finished task rows past retention. Every periodic run inserts the
+  // row for its next run, so without this the table grows by tens of thousands
+  // of rows a day on an idle deployment. Hourly so a backlog drains within the
+  // per-tick batch cap.
+  { taskType: "task_history_cleanup", intervalSeconds: 3600, payload: {} },
   // Rebuilds the portable BM25 corpus statistics (document frequency, chunk
   // count, mean chunk length) the keyword ranker scores from. A read-only
   // scan of kb_chunks, and a long interval is safe: stale statistics shift

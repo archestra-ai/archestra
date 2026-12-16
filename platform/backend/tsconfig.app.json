@@ -423,6 +423,7 @@
     // Provider clients and billing helpers are checked in tsconfig.llm-clients.json.
     "src/services/billable-usage.ts",
     "src/services/fireworks-model.ts",
+    "src/services/github-copilot-model.ts",
     // Provider clients and billing helpers are checked in tsconfig.llm-clients.json.
     "src/clients/llm-client.ts",
     "src/clients/anthropic-endpoint.ts",

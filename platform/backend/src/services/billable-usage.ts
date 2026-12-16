@@ -10,8 +10,10 @@ import {
   fireworksModelAliases,
   isFireworksEndpoint,
 } from "@/services/fireworks-model";
+import { githubCopilotCatalogModelId } from "@/services/github-copilot-model";
 import type { UsageView } from "@/types/llm-provider";
 import {
+  type BillingUsage,
   estimateMissingPrices,
   formatMoney,
   moneyUnits,
@@ -50,7 +52,7 @@ export async function resolvePricingQuote(params: {
   let registryPromise:
     | ReturnType<typeof modelsDevClient.fetchModelsFromApi>
     | undefined;
-  const breakdown = usage.billingUsage ?? primaryBillingUsage(usage, model);
+  const breakdown = billingBreakdown(usage, model, provider);
   const rows = await ModelModel.findByProviderAndModelIds(provider, [
     ...new Set([
       model,
@@ -238,6 +240,26 @@ export async function resolvePricingQuote(params: {
   };
 }
 
+/**
+ * The request's billable components, each under the model id its provider's
+ * catalog uses. Copilot's Messages usage names the dashed Claude id it answers
+ * with; its catalog, and the request's recorded model, use the dotted one.
+ */
+function billingBreakdown(
+  usage: UsageView,
+  model: string,
+  provider: SupportedProvider,
+): BillingUsage {
+  const breakdown = usage.billingUsage ?? primaryBillingUsage(usage, model);
+  return {
+    ...breakdown,
+    components: breakdown.components.map((item) => ({
+      ...item,
+      model: githubCopilotCatalogModelId(provider, item.model),
+    })),
+  };
+}
+
 /** Resolved per-million prices as a quote; the 1h write rate derives from the 5m one. */
 export function quotedPrices(params: {
   model: string;
@@ -310,7 +332,7 @@ export async function priceBillingUsage(params: {
   const memo = usage.billingQuote;
   if (memo?.pricing === pricing && memo.priced?.mode === mode)
     return memo.priced;
-  const breakdown = usage.billingUsage ?? primaryBillingUsage(usage, model);
+  const breakdown = billingBreakdown(usage, model, provider);
   const issues = [...breakdown.issues];
   const components: PricedComponent[] = [];
   for (const component of breakdown.components) {

@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import type { DreamerRecordInput } from "@/types/dreamer";
 import {
+  type DreamerOwnerFilter,
   type DreamerViewer,
   dreamerVisibility,
   qualified,
@@ -53,8 +54,12 @@ class DreamerRecordModel {
     viewer: DreamerViewer;
     limit: number;
     offset: number;
+    owner?: DreamerOwnerFilter;
   }) {
-    const where = dreamerVisibility.record(params.viewer);
+    const where = and(
+      dreamerVisibility.record(params.viewer),
+      dreamerVisibility.recordOwner(params.viewer, params.owner),
+    );
     const [rows, [{ total }]] = await Promise.all([
       db
         .select(summaryColumns)
@@ -77,6 +82,22 @@ class DreamerRecordModel {
         .where(where),
     ]);
     return { rows, total };
+  }
+
+  /** The people with a record in the organization, by name. */
+  static async findPeople(organizationId: string) {
+    return db
+      .selectDistinct({
+        userId: schema.dreamerRecordsTable.userId,
+        name: schema.usersTable.name,
+      })
+      .from(schema.dreamerRecordsTable)
+      .innerJoin(
+        schema.usersTable,
+        eq(schema.usersTable.id, schema.dreamerRecordsTable.userId),
+      )
+      .where(eq(schema.dreamerRecordsTable.organizationId, organizationId))
+      .orderBy(asc(schema.usersTable.name));
   }
 
   /** The record, with its tasks and problems, when the viewer may read it. */
@@ -240,8 +261,26 @@ class DreamerRecordModel {
   }
 
   /** Every record of the organization, for the dreamer job, which reads them all. */
-  static async findForJob(organizationId: string) {
+  /**
+   * The records a run reads, oldest first: every record, or with `limit` the
+   * records of each person's `limit` newest sessions.
+   */
+  static async findForJob(organizationId: string, limit: number | null) {
     const table = schema.dreamerRecordsTable;
+    const newest =
+      limit === null
+        ? undefined
+        : sql`${table.id} in (
+            select nr.id from (
+              select ${table.id} as id, row_number() over (
+                partition by ${table.userId}
+                order by ${table.day} desc, ${table.createdAt} desc, ${table.id} desc
+              ) as n
+              from ${table}
+              where ${table.organizationId} = ${organizationId}
+            ) nr
+            where nr.n <= ${limit}
+          )`;
     return db
       .select({
         id: table.id,
@@ -253,7 +292,7 @@ class DreamerRecordModel {
         problems: table.problems,
       })
       .from(table)
-      .where(eq(table.organizationId, organizationId))
+      .where(and(eq(table.organizationId, organizationId), newest))
       .orderBy(asc(table.day), asc(table.sessionId), asc(table.id));
   }
 }

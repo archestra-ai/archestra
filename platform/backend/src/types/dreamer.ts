@@ -216,6 +216,10 @@ export type DreamerRecord = z.infer<typeof DreamerRecordSchema>;
 
 // === Runs ===
 
+/** The step a run is at: the Grouper, then the Curator. */
+export const DreamerRunStageSchema = z.enum(["grouper", "curator"]);
+export type DreamerRunStage = z.infer<typeof DreamerRunStageSchema>;
+
 export const DreamerRunSchema = z.object({
   id: z.string().uuid(),
   /** The run's number in its organization: 1, 2, 3, ... */
@@ -228,8 +232,82 @@ export const DreamerRunSchema = z.object({
   startedByName: z.string().nullable(),
   startedAt: z.date(),
   finishedAt: z.date().nullable(),
+  /** The run reads only each person's this many newest sessions; null for all. */
+  sessionsLimit: z.number().int().nullable(),
+  /** How many sessions the run read; null until it read them. */
+  sessions: z.number().int().nullable(),
+  stage: DreamerRunStageSchema.nullable(),
+  /** How many model calls the run made so far. */
+  callsDone: z.number().int(),
 });
 export type DreamerRun = z.infer<typeof DreamerRunSchema>;
+
+/** A run over each person's newest sessions; with no `sessions`, over all of them. */
+export const StartDreamerRunBodySchema = z
+  .object({ sessions: z.number().int().min(1).max(100_000).optional() })
+  .optional();
+
+// === Settings ===
+
+/** A threshold: a count of sessions, days, prompts or minutes. */
+const ThresholdSchema = z.number().int().min(0).max(1000);
+
+/** The thresholds of the steps, as `dreamer_core::Thresholds` has them. */
+export const DreamerThresholdsSchema = z.object({
+  /** A session gets a record from this many typed prompts, */
+  minPrompts: ThresholdSchema,
+  /** and when it lasted this many minutes. */
+  minMinutes: ThresholdSchema,
+  /** A new insight: entries from this many sessions. */
+  insightSessions: ThresholdSchema,
+  /** A rule: cases from this many sessions. */
+  ruleSessions: ThresholdSchema,
+  /** A skill edit: cases from this many sessions. */
+  editSessions: ThresholdSchema,
+  /** A fix by a coding agent: cases from this many sessions. */
+  setupSessions: ThresholdSchema,
+  /** A new skill: cases from this many sessions, */
+  skillSessions: ThresholdSchema,
+  /** on this many days. */
+  skillDays: ThresholdSchema,
+  /** A change is for the team when its cases come from this many people. */
+  teamPeople: ThresholdSchema,
+});
+export type DreamerThresholds = z.infer<typeof DreamerThresholdsSchema>;
+
+/**
+ * An LLM key and one of its models. A null key is the organization's default
+ * key and model; then the model is null too.
+ */
+export const PutDreamerSettingsBodySchema = z
+  .object({
+    minerLlmApiKeyId: z.string().uuid().nullable(),
+    minerModelId: z.string().uuid().nullable(),
+    runLlmApiKeyId: z.string().uuid().nullable(),
+    runModelId: z.string().uuid().nullable(),
+    thresholds: DreamerThresholdsSchema,
+  })
+  .refine(
+    (body) =>
+      !!body.minerLlmApiKeyId === !!body.minerModelId &&
+      !!body.runLlmApiKeyId === !!body.runModelId,
+    "Choose a model with each LLM API key",
+  );
+export type PutDreamerSettingsBody = z.infer<
+  typeof PutDreamerSettingsBodySchema
+>;
+
+export const DreamerSettingsSchema = z.object({
+  minerLlmApiKeyId: z.string().uuid().nullable(),
+  minerModelId: z.string().uuid().nullable(),
+  runLlmApiKeyId: z.string().uuid().nullable(),
+  runModelId: z.string().uuid().nullable(),
+  thresholds: DreamerThresholdsSchema,
+  /** The pipeline's own thresholds. */
+  defaultThresholds: DreamerThresholdsSchema,
+  updatedAt: z.date().nullable(),
+});
+export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
 
 // === Labels ===
 
@@ -384,9 +462,33 @@ export type DreamerProposalDetail = z.infer<typeof DreamerProposalDetailSchema>;
 
 // === Queries ===
 
-export const ListDreamerRecordsQuerySchema = PaginationQuerySchema;
+/**
+ * Which items a list keeps: "mine" (with an entry of the caller), "shared",
+ * or the user id of one person (with an entry of theirs). Missing: all.
+ */
+export const DreamerOwnerFilterSchema = z.union([
+  z.enum(["mine", "shared"]),
+  z.string().min(1).max(255),
+]);
+
+export const ListDreamerRecordsQuerySchema = PaginationQuerySchema.extend({
+  owner: DreamerOwnerFilterSchema.optional(),
+});
 
 /** Insights or proposals; with runId, those of that run. */
 export const ListDreamerRunItemsQuerySchema = z.object({
   runId: z.string().uuid().optional(),
+  owner: DreamerOwnerFilterSchema.optional(),
 });
+
+/**
+ * Whether the caller is a dreamer admin, and the people the owner filter
+ * offers them, names anonymized but their own.
+ */
+export const DreamerPeopleSchema = z.object({
+  /** The caller's user id. */
+  userId: z.string(),
+  admin: z.boolean(),
+  people: z.array(z.object({ userId: z.string(), name: z.string() })),
+});
+export type DreamerPeople = z.infer<typeof DreamerPeopleSchema>;

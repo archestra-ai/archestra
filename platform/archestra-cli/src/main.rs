@@ -5,8 +5,8 @@
 //! `status`), `archestra enable-auto-start`, `archestra disable-auto-start`,
 //! `archestra tray`, `archestra setup`, `archestra update` and `archestra
 //! uninstall`, and `archestra sessions` for the upload of Claude Code
-//! sessions. Where rooms are on, also `archestra rooms`; where the dreamer
-//! is on, also `archestra dreamer`. The OS runs `archestra background`.
+//! sessions. Where rooms are on, also `archestra rooms`. The OS runs
+//! `archestra background`.
 
 mod cli;
 
@@ -20,8 +20,8 @@ use archestra_cli::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_cli::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_cli::windowless::{End, WindowlessTerminal};
 use archestra_cli::{
-    background, bridge, contexts, dreamer, install, links, rooms, sessions, startup_check, tray,
-    uninstall, update,
+    background, bridge, contexts, install, links, rooms, sessions, startup_check, tray, uninstall,
+    update,
 };
 use cli::{Command, Enabled, Invocation};
 use tracing::error;
@@ -34,11 +34,10 @@ fn main() -> ExitCode {
     if words.next().as_deref() == Some("startup-check") {
         return run_startup_check(words);
     }
-    // Rooms and the dreamer are off by default: where one is off, the
-    // command line does not know its word.
+    // Rooms are off by default: where they are off, the command line does
+    // not know their word.
     let enabled = Enabled {
         rooms: rooms::enabled(),
-        dreamer: dreamer::enabled(),
     };
     // The hook of a device where rooms were turned off again says nothing.
     let mut words = std::env::args().skip(1);
@@ -258,7 +257,6 @@ fn main() -> ExitCode {
             }
             result => or_report(result),
         },
-        Command::Dreamer(command) => or_report(dreamer::run(command)),
         Command::Sessions(command) => match sessions::run(&command) {
             Err(sessions::SessionsError::Context(error)) => {
                 eprintln!("{error}");

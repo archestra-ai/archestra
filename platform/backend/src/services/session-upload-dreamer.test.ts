@@ -68,12 +68,13 @@ describe("handleCodingSessionMine", () => {
       ],
     });
 
-    // The session grew to 12 prompts: two parts, from the fourth prompt on.
+    // The session grew to 12 prompts: one review, from the fourth prompt on.
     await upload({ organizationId, userId, deviceId, prompts: 12 });
     await mine(id);
 
-    expect(model.prompts).toHaveLength(3);
+    expect(model.prompts).toHaveLength(2);
     expect(model.prompts[1]).toContain("built the page");
+    expect(model.prompts[1]).toContain("the first 3 prompts were reviewed");
     const [grown] = await db.select().from(schema.dreamerRecordsTable);
     expect(grown.promptsReviewed).toBe(12);
   });
@@ -104,7 +105,49 @@ describe("handleCodingSessionMine", () => {
       .select({ minerState: schema.codingSessionsTable.minerState })
       .from(schema.codingSessionsTable)
       .where(eq(schema.codingSessionsTable.id, id));
-    expect(session.minerState).toMatchObject({ skipped: "medical" });
+    expect(session.minerState).toMatchObject({
+      pieces: { s1: { skipped: "medical" } },
+    });
+  });
+
+  test("reviews each piece between two compactions as a session of its own", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    config.dreamer.enabled = true;
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
+
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    expect(model.prompts[0]).toContain("[User]: prompt 2\n");
+    expect(model.prompts[0]).not.toContain("prompt 3");
+    expect(model.prompts[1]).toContain("[User]: prompt 3\n");
+    expect(model.prompts[1]).not.toContain("continued");
+    const records = await db
+      .select({
+        sessionId: schema.dreamerRecordsTable.sessionId,
+        promptsReviewed: schema.dreamerRecordsTable.promptsReviewed,
+      })
+      .from(schema.dreamerRecordsTable);
+    expect(records).toEqual(
+      expect.arrayContaining([
+        { sessionId: "s1", promptsReviewed: 3 },
+        { sessionId: "s1-c1", promptsReviewed: 3 },
+      ]),
+    );
+    expect(records).toHaveLength(2);
   });
 });
 
@@ -181,20 +224,41 @@ async function setup(fixtures: {
   return { organizationId, userId, deviceId };
 }
 
-/** Uploads session `s1` with `prompts` typed prompts, five minutes apart. */
+/**
+ * Uploads session `s1` with `prompts` typed prompts, five minutes apart, and
+ * a compaction after prompt `compactAfter`, if given.
+ */
 async function upload(params: {
   organizationId: string;
   userId: string;
   deviceId: string;
   prompts: number;
+  compactAfter?: number;
 }): Promise<string> {
+  const at = (minutes: number) =>
+    new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString();
   const lines = Array.from({ length: params.prompts }, (_, n) =>
     JSON.stringify({
       type: "user",
-      timestamp: new Date(Date.UTC(2026, 11, 1, 10, 5 * n)).toISOString(),
+      timestamp: at(5 * n),
       message: { role: "user", content: `prompt ${n}` },
     }),
   );
+  if (params.compactAfter !== undefined) {
+    lines.splice(
+      params.compactAfter,
+      0,
+      JSON.stringify({
+        type: "user",
+        timestamp: at(5 * params.compactAfter - 1),
+        isCompactSummary: true,
+        message: {
+          role: "user",
+          content: "This session is being continued from a previous one.",
+        },
+      }),
+    );
+  }
   const text = `${lines.join("\n")}\n`;
   const entry = {
     path: "s1.jsonl",

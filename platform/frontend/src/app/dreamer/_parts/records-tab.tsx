@@ -11,15 +11,32 @@ import { useRouter } from "@/lib/navigation";
 import { DeleteRecordDialog } from "./delete-record-dialog";
 import { HowToSendButton } from "./dreamer-help-dialog";
 import { MonoChip, TitleCell } from "./dreamer-ui";
-import { type DreamerRecordSummary, useDreamerRecords } from "./dreamer.query";
+import {
+  type DreamerRecordSummary,
+  useDreamerPeople,
+  useDreamerRecords,
+} from "./dreamer.query";
 import { formatDay } from "./dreamer.utils";
 
-/** The person's own records: one per session their CLI sent. */
-export function RecordsTab({ onHowToSend }: { onHowToSend: () => void }) {
+/**
+ * The records the person may read, one per session a CLI sent: their own, or
+ * everyone's for a dreamer admin.
+ */
+export function RecordsTab({
+  owner,
+  onHowToSend,
+}: {
+  /** The owner filter as the server takes it; undefined for all. */
+  owner: string | undefined;
+  onHowToSend: () => void;
+}) {
   const router = useRouter();
   const { pageIndex, pageSize, offset, setPagination } =
     useDataTableQueryParams();
-  const records = useDreamerRecords({ limit: pageSize, offset });
+  const records = useDreamerRecords({ limit: pageSize, offset, owner });
+  const people = useDreamerPeople();
+  const me = people.data?.userId;
+  const admin = people.data?.admin ?? false;
   const [deleting, setDeleting] = useState<string | null>(null);
 
   const columns = useMemo<ColumnDef<DreamerRecordSummary>[]>(
@@ -34,6 +51,16 @@ export function RecordsTab({ onHowToSend }: { onHowToSend: () => void }) {
           />
         ),
       },
+      ...(admin
+        ? [
+            {
+              id: "person",
+              header: "Person",
+              size: 140,
+              cell: ({ row }) => <span>{row.original.userName}</span>,
+            } satisfies ColumnDef<DreamerRecordSummary>,
+          ]
+        : []),
       {
         id: "repo",
         header: "Repo",
@@ -63,22 +90,23 @@ export function RecordsTab({ onHowToSend }: { onHowToSend: () => void }) {
         id: "actions",
         header: () => <span className="sr-only">Actions</span>,
         size: 56,
-        cell: ({ row }) => (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Delete record"
-            onClick={(event) => {
-              event.stopPropagation();
-              setDeleting(row.original.id);
-            }}
-          >
-            <Trash2 className="size-4" />
-          </Button>
-        ),
+        cell: ({ row }) =>
+          row.original.userId !== me ? null : (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Delete record"
+              onClick={(event) => {
+                event.stopPropagation();
+                setDeleting(row.original.id);
+              }}
+            >
+              <Trash2 className="size-4" />
+            </Button>
+          ),
       },
     ],
-    [],
+    [admin, me],
   );
 
   if (records.isLoadingError) {

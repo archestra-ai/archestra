@@ -8,7 +8,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerRunStatus } from "@/types/dreamer";
+import type { DreamerRunStage, DreamerRunStatus } from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
@@ -40,6 +40,14 @@ const dreamerRunsTable = pgTable(
       .notNull()
       .default("queued"),
     error: text("error"),
+    /** The run reads only each person's this many newest sessions; null for all. */
+    sessionsLimit: integer("sessions_limit"),
+    /** How many sessions the run read; null until it read them. */
+    sessions: integer("sessions"),
+    /** The step the run is at: `grouper` or `curator`; null before both. */
+    stage: text("stage").$type<DreamerRunStage>(),
+    /** How many model calls the run made so far. */
+    callsDone: integer("calls_done").notNull().default(0),
     /** The job's own state, so a stopped run can resume where it was. */
     state: jsonb("state").$type<Record<string, unknown>>(),
     startedAt: timestamp("started_at", { mode: "date" }).notNull().defaultNow(),

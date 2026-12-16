@@ -1,7 +1,7 @@
 //! The files of a person's coding agents on this computer: what git says of a
 //! session's folder ([`git`]), the Claude Code sessions ([`sessions`]), and
-//! the rule files and skills those sessions read ([`setup`]). The dreamer and
-//! the upload of sessions (`crate::sessions`) read them from here.
+//! the rule files and skills those sessions read ([`setup`]). The upload of
+//! sessions (`crate::sessions`) reads them from here.
 
 pub(crate) mod git;
 pub(crate) mod sessions;

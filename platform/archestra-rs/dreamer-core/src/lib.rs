@@ -27,16 +27,57 @@ pub use entry::{Entry, EntryKind, EntryOrigin, Insight, InsightCount, Share, pro
 pub use grouper::{GrouperInput, GrouperState};
 pub use miner::{
     MinerOutcome, NextIds, Part, Problem, Record, SkipReason, Task, miner_prompt,
-    parse_miner_answer, parts,
+    parse_miner_answer, parts, parts_with,
 };
 pub use prompts::SYSTEM;
-pub use session::{ClaudeCode, Event, Role, Session, SessionSource};
+pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
 
 use serde::{Deserialize, Serialize};
 
+/// The thresholds of the steps: how much a session, an insight and each kind of change need.
+/// A field the host leaves out keeps its default, the numbers of the pipeline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Thresholds {
+    /// A session gets a record from this many typed prompts,
+    pub min_prompts: usize,
+    /// and when it lasted this many minutes.
+    pub min_minutes: usize,
+    /// A new insight: entries from this many sessions.
+    pub insight_sessions: usize,
+    /// A rule: cases from this many sessions.
+    pub rule_sessions: usize,
+    /// A skill edit: cases from this many sessions.
+    pub edit_sessions: usize,
+    /// A fix by a coding agent: cases from this many sessions.
+    pub setup_sessions: usize,
+    /// A new skill: cases from this many sessions,
+    pub skill_sessions: usize,
+    /// on this many days.
+    pub skill_days: usize,
+    /// A change is for the team when its cases come from this many people.
+    pub team_people: usize,
+}
+
+impl Default for Thresholds {
+    fn default() -> Self {
+        Self {
+            min_prompts: miner::MIN_PROMPTS,
+            min_minutes: miner::MIN_MINUTES,
+            insight_sessions: grouper::INSIGHT_SESSIONS,
+            rule_sessions: curator::RULE_SESSIONS,
+            edit_sessions: curator::EDIT_SESSIONS,
+            setup_sessions: curator::SETUP_SESSIONS,
+            skill_sessions: curator::SKILL_SESSIONS,
+            skill_days: curator::SKILL_DAYS,
+            team_people: curator::TEAM_PEOPLE,
+        }
+    }
+}
+
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "370cf5e28b94";
+pub const PIPELINE_VERSION: &str = "2c7e46705a9a";
 
 /// A model call for the host to make: send `prompt` with the `SYSTEM` prompt, then pass the
 /// answer's text to `apply` with `id`.
@@ -73,7 +114,7 @@ mod tests {
         SETUP_SESSIONS, SKILL_DAYS, SKILL_SESSIONS,
     };
     use crate::grouper::{CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL};
-    use crate::miner::{MAX_TRANSCRIPT, MIN_MINUTES, MIN_PROMPTS, REVIEW_EVERY};
+    use crate::miner::{MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{CURATOR, EDIT_SKILL, GROUPER, MERGE, MINER, NEW_SKILL, RULE};
 
     /// FNV-1a over the prompts and the numbers, as 12 hex digits.
@@ -81,8 +122,6 @@ mod tests {
         let numbers = [
             ("MIN_PROMPTS", MIN_PROMPTS),
             ("MIN_MINUTES", MIN_MINUTES),
-            ("REVIEW_EVERY", REVIEW_EVERY),
-            ("MAX_TRANSCRIPT", MAX_TRANSCRIPT),
             ("INSIGHT_SESSIONS", INSIGHT_SESSIONS),
             ("PER_CALL", PER_CALL),
             ("CLOSEST", CLOSEST),

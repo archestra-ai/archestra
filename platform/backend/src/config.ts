@@ -4416,6 +4416,14 @@ const config = {
    */
   dreamer: {
     enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
+    /**
+     * The emails of the people who see every insight and proposal, with all
+     * their entries, as if each were shared. Comma separated.
+     */
+    admins: (process.env.ARCHESTRA_DREAMER_ADMIN ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

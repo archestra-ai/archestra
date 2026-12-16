@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::text::{between, clip, strip, truthy};
+use crate::text::{between, strip, truthy};
 
 /// What an event of a session is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +45,18 @@ pub struct Session {
     /// How many prompts the person typed.
     pub prompts: usize,
     pub events: Vec<Event>,
+    /// Where the agent compacted its context, in order.
+    #[serde(default)]
+    pub compactions: Vec<Compaction>,
+}
+
+/// A compaction of the agent's context: the events before `at` were summed up.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Compaction {
+    /// The index of the first event after the compaction.
+    pub at: usize,
+    /// The timestamp of the compaction, as the file has it.
+    pub time: Option<String>,
 }
 
 impl Session {
@@ -57,6 +69,37 @@ impl Session {
             (Some(a), Some(b)) => (b - a) / 60.0,
             _ => 0.0,
         }
+    }
+
+    /// The session cut at its compactions: each piece is a session of its own. The first keeps
+    /// the id; piece `n` after it gets `<id>-c<n>`. A session never compacted is one piece.
+    pub fn pieces(&self) -> Vec<Session> {
+        let mut out = Vec::new();
+        let (mut from, mut start) = (0, self.start.clone());
+        let ends = self
+            .compactions
+            .iter()
+            .map(|c| (c.at, c.time.clone()))
+            .chain([(self.events.len(), self.end.clone())]);
+        for (n, (to, end)) in ends.enumerate() {
+            let to = to.clamp(from, self.events.len());
+            let events = self.events[from..to].to_vec();
+            out.push(Session {
+                id: match n {
+                    0 => self.id.clone(),
+                    n => format!("{}-c{n}", self.id),
+                },
+                cwd: self.cwd.clone(),
+                title: self.title.clone(),
+                start: start.clone(),
+                end: end.clone(),
+                prompts: events.iter().filter(|e| e.role == Role::User).count(),
+                events,
+                compactions: Vec::new(),
+            });
+            (from, start) = (to, end);
+        }
+        out
     }
 }
 
@@ -227,6 +270,16 @@ fn read_user(t: &mut Session, rec: &Map<String, Value>, blocks: &[&Map<String, V
         .and_then(|o| o.get("kind"))
         .and_then(Value::as_str)
         .unwrap_or_default();
+    if truthy(rec.get("isCompactSummary")) {
+        t.compactions.push(Compaction {
+            at: t.events.len(),
+            time: rec
+                .get("timestamp")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        });
+        return;
+    }
     for b in blocks {
         let kind = b.get("type").and_then(Value::as_str);
         if kind == Some("tool_result") {
@@ -236,8 +289,7 @@ fn read_user(t: &mut Session, rec: &Map<String, Value>, blocks: &[&Map<String, V
             }
             continue;
         }
-        if kind != Some("text") || truthy(rec.get("isMeta")) || truthy(rec.get("isCompactSummary"))
-        {
+        if kind != Some("text") || truthy(rec.get("isMeta")) {
             continue;
         }
         if !origin.is_empty() && origin != "human" {
@@ -312,7 +364,7 @@ fn tool_summary(input: Option<&Value>) -> String {
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
         })
-        .map(|v| clip(v, 200))
+        .map(str::to_owned)
         .unwrap_or_default()
 }
 
@@ -451,6 +503,59 @@ mod tests {
                 (Role::Error, "boom\n", ""),
                 (Role::Interrupted, "[interrupted the agent]", ""),
             ]
+        );
+    }
+
+    #[test]
+    fn a_session_is_cut_into_pieces_at_its_compactions() {
+        let file = [
+            user("first", "2026-01-02T10:00:00.000Z"),
+            user("second", "2026-01-02T10:10:00.000Z"),
+            line(serde_json::json!({
+                "type": "user", "timestamp": "2026-01-02T11:00:00.000Z", "isCompactSummary": true,
+                "message": {"role": "user", "content": "This session is being continued..."},
+            })),
+            user("third", "2026-01-03T09:00:00.000Z"),
+        ]
+        .concat();
+
+        let s = ClaudeCode.read("abc", file.as_bytes());
+        let pieces = s.pieces();
+
+        assert_eq!(s.prompts, 3);
+        let got: Vec<(&str, usize, Option<&str>, Option<&str>)> = pieces
+            .iter()
+            .map(|p| {
+                (
+                    p.id.as_str(),
+                    p.prompts,
+                    p.start.as_deref(),
+                    p.end.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "abc",
+                    2,
+                    Some("2026-01-02T10:00:00.000Z"),
+                    Some("2026-01-02T11:00:00.000Z")
+                ),
+                (
+                    "abc-c1",
+                    1,
+                    Some("2026-01-02T11:00:00.000Z"),
+                    Some("2026-01-03T09:00:00.000Z")
+                ),
+            ]
+        );
+        assert!(
+            !pieces[1]
+                .events
+                .iter()
+                .any(|e| e.text.contains("continued"))
         );
     }
 }

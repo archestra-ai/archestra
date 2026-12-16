@@ -71,6 +71,8 @@ export const ToolStateMcpToolErrorSchema = z
     message: z.string(),
     code: z.string(),
     toolName: z.string().optional(),
+    /** The exact tool name to call instead of `toolName`, when one is known. */
+    fullName: z.string().optional(),
   })
   .strict();
 

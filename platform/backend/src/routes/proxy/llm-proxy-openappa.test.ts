@@ -3157,6 +3157,18 @@ describe("OpenAPPA on the existing LLM proxy", () => {
         const expected = admitted ? value : WITHHELD_CHILD_RETURN;
         expect(reads?.map((item) => item.output)).toEqual([expected, expected]);
       }
+      // Without the original read beside it, the re-read is still checked on
+      // its own, not withheld as a side effect of the original's refusal.
+      native.loadChildReturns.mockResolvedValue([]);
+      sent = [];
+      const alone = await send(readAgain([]));
+      expect(alone.statusCode, alone.body).toBe(200);
+      expect(
+        sent
+          .at(-1)
+          ?.input.filter((item) => item.type === "function_call_output")
+          .map((item) => [item.call_id, item.output]),
+      ).toEqual([["call_reread", WITHHELD_CHILD_RETURN]]);
     });
 
     test("re-reads overlapping turn ranges after a child returns again", async () => {

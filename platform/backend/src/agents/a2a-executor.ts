@@ -63,6 +63,7 @@ import {
   ModelModel,
 } from "@/models";
 import type { SubagentBinding } from "@/openappa/subagent-binding";
+import { errorMessage } from "@/routes/chat/error-message";
 import {
   formatUnavailableToolErrorDetails,
   getUnavailableToolErrorDetails,
@@ -74,7 +75,10 @@ import { usesStepPromptCache } from "@/routes/chat/normalization/apply-prompt-ca
 import { chatAttachmentInlineByteLimit } from "@/routes/chat/normalization/enforce-request-size-limit";
 import { prepareMessagesForProvider } from "@/routes/chat/normalization/prepare-for-provider";
 import { buildOllamaNativeProviderOptions } from "@/routes/chat/ollama-native-params";
-import { createToolCallRepair } from "@/routes/chat/tool-call-repair";
+import {
+  createInvalidToolInputTracker,
+  createToolCallRepair,
+} from "@/routes/chat/tool-call-repair";
 import {
   type A2AOAuthExecution,
   authorizeA2AOAuthExecution,
@@ -682,9 +686,11 @@ export async function executeA2AMessage(
       provider === "gemini" && isGeminiImageGenerationModel(selectedModel)
         ? { google: { responseModalities: ["TEXT", "IMAGE"] } }
         : undefined;
+    const invalidToolInput = createInvalidToolInputTracker();
     const baseConfig = {
       model,
       system: systemPrompt,
+      experimental_transform: invalidToolInput.transform,
       // Omit tools for a model that can't take them (Gemini's image models),
       // as chat does, instead of letting the provider reject the turn. An
       // unknown capability is assumed supported.
@@ -852,6 +858,16 @@ export async function executeA2AMessage(
               responseUiMessage = responseMessage;
             },
             onError: (error) => {
+              // Arguments no repair could fix: the SDK already reports them to
+              // the model as a tool error and continues, so this must not end
+              // the run. Headless runs have no one to retry by hand.
+              if (invalidToolInput.isInvalidToolInput(error)) {
+                logger.info(
+                  { agentId: agent.id, error: errorMessage(error) },
+                  "Returning invalid tool input as tool-level error in A2A execution",
+                );
+                return errorMessage(error);
+              }
               // a nonexistent-tool call is recoverable: the SDK already feeds the
               // tool-error back to the model and continues the loop, so return the
               // recovery text as the part's errorText instead of killing the run

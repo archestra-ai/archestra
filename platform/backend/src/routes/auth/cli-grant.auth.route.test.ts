@@ -16,6 +16,7 @@ import { createFastifyInstance } from "@/fastify-instance";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OAuthAccessTokenModel from "@/models/oauth-access-token";
 import OAuthClientModel from "@/models/oauth-client";
+import OAuthRefreshTokenModel from "@/models/oauth-refresh-token";
 import {
   archestraCliAccount,
   authenticateArchestraCliConnectToken,
@@ -183,6 +184,8 @@ describe("Archestra CLI OAuth grants", () => {
     });
     expect(refreshed.statusCode, refreshed.body).toBe(200);
     expect(refreshed.json()).toMatchObject({ expires_in: 900 });
+    expect(refreshed.json().refresh_token).toMatch(/^cli_rt_/);
+    expect(refreshed.json().access_token).toMatch(/^cli_at_/);
     expect(refreshed.json().refresh_token).not.toBe(grant.refresh_token);
 
     expect(await validateOAuthToken(gateway.id, mcpToken)).not.toBeNull();
@@ -255,12 +258,12 @@ describe("Archestra CLI OAuth grants", () => {
     const grantId = subject?.grantId ?? "";
     // The revocation commits after the exchange checked its subject token
     // and before it writes the new one: the exchange finds the grant gone.
-    const lock = OAuthAccessTokenModel.lockByTokenHash;
+    const lock = OAuthRefreshTokenModel.lockGrant;
     const overtaken = vi
-      .spyOn(OAuthAccessTokenModel, "lockByTokenHash")
+      .spyOn(OAuthRefreshTokenModel, "lockGrant")
       .mockImplementationOnce(async (params) => {
         await OAuthAccessTokenModel.deleteByGrantId({ grantId, tx: params.tx });
-        return lock.call(OAuthAccessTokenModel, params);
+        return lock.call(OAuthRefreshTokenModel, params);
       });
     const exchanged = await exchange({
       subjectToken: grant.access_token,
@@ -275,6 +278,80 @@ describe("Archestra CLI OAuth grants", () => {
         .from(schema.oauthAccessTokensTable)
         .where(eq(schema.oauthAccessTokensTable.authorizationCodeId, grantId)),
     ).toEqual([]);
+  });
+
+  test("a refresh that a revocation overtakes issues no pair", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    const grant = await makeGrant({
+      organizationId: organization.id,
+      userId: user.id,
+    });
+    const subject = await OAuthAccessTokenModel.getByTokenHash(
+      OAuthAccessTokenModel.hashTokenForLookup(grant.access_token),
+    );
+    const grantId = subject?.grantId ?? "";
+    // The revocation commits after the refresh read its token and before it
+    // rotates it: the refresh finds the grant gone.
+    const lock = OAuthRefreshTokenModel.lockGrant;
+    const overtaken = vi
+      .spyOn(OAuthRefreshTokenModel, "lockGrant")
+      .mockImplementationOnce(async (params) => {
+        await OAuthAccessTokenModel.deleteByGrantId({ grantId, tx: params.tx });
+        await OAuthRefreshTokenModel.deleteByGrantId({
+          grantId,
+          tx: params.tx,
+        });
+        return lock.call(OAuthRefreshTokenModel, params);
+      });
+    const refreshed = await token({
+      grant_type: "refresh_token",
+      client_id: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      refresh_token: grant.refresh_token,
+    });
+    overtaken.mockRestore();
+    expect(refreshed.statusCode).toBe(400);
+    expect(refreshed.json().error).toBe("invalid_grant");
+    expect(
+      await db
+        .select({ id: schema.oauthRefreshTokensTable.id })
+        .from(schema.oauthRefreshTokensTable)
+        .where(eq(schema.oauthRefreshTokensTable.authorizationCodeId, grantId)),
+    ).toEqual([]);
+  });
+
+  test("a refresh token presented again just after rotation keeps the grant", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    const grant = await makeGrant({
+      organizationId: organization.id,
+      userId: user.id,
+    });
+    const refresh = () =>
+      token({
+        grant_type: "refresh_token",
+        client_id: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+        refresh_token: grant.refresh_token,
+      });
+    const first = await refresh();
+    const again = await refresh();
+    expect(again.statusCode, again.body).toBe(200);
+    expect(again.json().refresh_token).not.toBe(first.json().refresh_token);
+    for (const answer of [first, again]) {
+      await expect(
+        authenticateArchestraCliConnectToken(answer.json().access_token),
+      ).resolves.toMatchObject({ userId: user.id });
+    }
   });
 
   test("tells refresh tokens from access tokens by their prefix", async ({

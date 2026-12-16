@@ -1,14 +1,16 @@
 import { randomInt } from "node:crypto";
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import config from "@/config";
-import { type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
 import {
   OAuthAccessTokenModel,
   OAuthClientModel,
   OAuthRefreshTokenModel,
 } from "@/models";
-import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
+import {
+  refreshArchestraCliGrant,
+  revokeArchestraCliGrant,
+} from "@/services/archestra-cli-grant";
 
 /**
  * Shield in front of better-auth's refresh-token reuse detection.
@@ -81,14 +83,33 @@ export async function shieldRefreshTokenGrant(params: {
     return { action: "forward" };
   }
 
-  const row = await OAuthRefreshTokenModel.getByTokenHash(
-    OAuthRefreshTokenModel.hashTokenForLookup(refreshToken),
-  );
+  const tokenHash = OAuthRefreshTokenModel.hashTokenForLookup(refreshToken);
+  let row = await OAuthRefreshTokenModel.getByTokenHash(tokenHash);
   // Every early return below matches a better-auth check that runs BEFORE its
   // revoked-token branch (not found → invalid_grant, client mismatch →
   // invalid_client, expired → invalid_grant), so forwarding is nuke-safe.
   if (!row || row.clientId !== clientId || row.expiresAt < new Date()) {
     return { action: "forward" };
+  }
+  const cliGrantId =
+    row.clientId === ARCHESTRA_CLI_OAUTH_CLIENT_ID
+      ? row.authorizationCodeId
+      : null;
+  if (!row.revoked && cliGrantId) {
+    // A CLI grant rotates here, under the lock its revocation takes:
+    // better-auth writes the new pair after the old token is revoked, with
+    // nothing to stop a logout in between.
+    const body = await refreshArchestraCliGrant({
+      refreshTokenId: row.id,
+      grantId: cliGrantId,
+      userId: row.userId,
+      scopes: row.scopes ?? [],
+      rotate: true,
+    });
+    if (body) return { action: "respond", statusCode: 200, body };
+    // Revoked by a logout (gone) or by another refresh meanwhile.
+    row = await OAuthRefreshTokenModel.getByTokenHash(tokenHash);
+    if (!row?.revoked) return { action: "forward" };
   }
   if (!row.revoked) {
     // Active token — normal rotation, better-auth's job.
@@ -110,9 +131,17 @@ export async function shieldRefreshTokenGrant(params: {
 
   const revokedAgoMs = Date.now() - row.revoked.getTime();
   if (revokedAgoMs <= refreshTokenReuseGraceMs()) {
-    const body = await reissueTokenPair(row);
+    const body = cliGrantId
+      ? await refreshArchestraCliGrant({
+          refreshTokenId: row.id,
+          grantId: cliGrantId,
+          userId: row.userId,
+          scopes: row.scopes ?? [],
+          rotate: false,
+        })
+      : await reissueTokenPair(row);
     if (!body) {
-      // Its grant was revoked meanwhile: better-auth finds no token and
+      // The grant was revoked meanwhile: better-auth finds no token and
       // answers invalid_grant.
       return { action: "forward" };
     }
@@ -250,20 +279,6 @@ const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
  */
 async function reissueTokenPair(
   row: RefreshTokenRow,
-): Promise<Record<string, unknown> | null> {
-  return withDbTransaction(async (tx) => {
-    // A revocation of the grant waits for this transaction, or has already
-    // deleted the row: then nothing is issued.
-    if (!(await OAuthRefreshTokenModel.lockById({ id: row.id, tx }))) {
-      return null;
-    }
-    return insertTokenPair(row, tx);
-  });
-}
-
-async function insertTokenPair(
-  row: RefreshTokenRow,
-  tx: Transaction,
 ): Promise<Record<string, unknown>> {
   const now = Date.now();
   const accessToken = generateOpaqueToken();
@@ -281,7 +296,6 @@ async function insertTokenPair(
     scopes,
     expiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
     grantId: row.authorizationCodeId,
-    tx,
   });
   await OAuthAccessTokenModel.create({
     tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
@@ -293,7 +307,6 @@ async function insertTokenPair(
     scopes,
     expiresAt: new Date(expiresAtSeconds * 1000),
     grantId: row.authorizationCodeId,
-    tx,
   });
 
   return {

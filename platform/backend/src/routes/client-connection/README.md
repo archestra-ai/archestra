@@ -133,7 +133,10 @@ second body shape, and redeems a plan instead of a script.
    409: the app has no plan builder.
    `POST /api/auth/oauth2/token` with `grant_type=refresh_token`, the CLI's
    client id and the grant's refresh token rotates the grant. Its new `connect`
-   access token also lasts 15 minutes. Derived tokens are requested separately
+   access token also lasts 15 minutes. A refresh, a token exchange, a later
+   approval that joins the grant and the grant's revocation all take one lock
+   on the grant, so a logout never leaves a token that one of them wrote
+   meanwhile. Derived tokens are requested separately
    with `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`, the
    `connect` token as `subject_token`, and exactly one scope: `mcp` with the
    gateway's `/v1/mcp/<profileId>` URL as `resource`, or `llm:proxy`. Exchange

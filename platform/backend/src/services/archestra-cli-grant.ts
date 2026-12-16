@@ -128,6 +128,15 @@ async function joinArchestraCliGrant(params: {
   grant: { userId: string; grantId: string; refreshId: string };
 }): Promise<ArchestraCliGrantResponse> {
   return withDbTransaction(async (tx) => {
+    await OAuthRefreshTokenModel.lockGrant({
+      grantId: params.grant.grantId,
+      tx,
+    });
+    const live = await OAuthRefreshTokenModel.existsById({
+      id: params.grant.refreshId,
+      tx,
+    });
+    if (!live) throw signInNotValid();
     for (const setup of params.setups) {
       const attached = await ConnectionSetupModel.attachOAuthGrant({
         id: setup.id,
@@ -172,10 +181,7 @@ export async function authenticateArchestraCliConnectToken(token: string) {
     accessToken.refreshTokenRevoked ||
     !accessToken.scopes?.includes(CONNECT_OAUTH_SCOPE)
   ) {
-    throw new ApiError(
-      401,
-      "Your sign-in is not valid. Run archestra login again.",
-    );
+    throw signInNotValid();
   }
   return {
     userId: accessToken.userId,
@@ -299,7 +305,8 @@ export async function exchangeArchestraCliToken(params: {
   // revocation of the grant that started meanwhile deleted it, and one that
   // starts now waits for this transaction and then deletes the new token too.
   const issued = await withDbTransaction(async (tx) => {
-    const subjectHeld = await OAuthAccessTokenModel.lockByTokenHash({
+    await OAuthRefreshTokenModel.lockGrant({ grantId: subject.grantId, tx });
+    const subjectHeld = await OAuthAccessTokenModel.existsByTokenHash({
       tokenHash: OAuthAccessTokenModel.hashTokenForLookup(
         params.subjectToken ?? "",
       ),
@@ -367,10 +374,7 @@ export async function archestraCliAccount(grantId: string): Promise<{
   const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
   const user = setup ? await UserModel.getById(setup.userId) : null;
   if (!setup || !user) {
-    throw new ApiError(
-      401,
-      "Your sign-in is not valid. Run archestra login again.",
-    );
+    throw signInNotValid();
   }
   const organization = await OrganizationModel.getByIdWithoutImages(
     setup.organizationId,
@@ -382,13 +386,72 @@ export async function archestraCliAccount(grantId: string): Promise<{
   };
 }
 
+/**
+ * Rotates a refresh token of a CLI grant (`rotate`), or issues a new pair for
+ * one that was rotated a moment ago and is presented again. Under the grant
+ * lock, so a revocation of the grant either sees the new pair or happens
+ * first: then nothing is issued (`null`). Also `null` when another refresh
+ * rotated the token meanwhile.
+ */
+export async function refreshArchestraCliGrant(params: {
+  refreshTokenId: string;
+  grantId: string;
+  userId: string;
+  scopes: string[];
+  rotate: boolean;
+}): Promise<Record<string, unknown> | null> {
+  return withDbTransaction(async (tx) => {
+    await OAuthRefreshTokenModel.lockGrant({ grantId: params.grantId, tx });
+    const live = params.rotate
+      ? await OAuthRefreshTokenModel.revokeIfActive({
+          id: params.refreshTokenId,
+          tx,
+        })
+      : await OAuthRefreshTokenModel.existsById({
+          id: params.refreshTokenId,
+          tx,
+        });
+    if (!live) return null;
+
+    const accessToken = newOpaqueToken("cli_at_");
+    const refreshToken = newOpaqueToken("cli_rt_");
+    const issuedAt = Math.floor(Date.now() / 1000);
+    const refresh = await OAuthRefreshTokenModel.create({
+      tokenHash: OAuthRefreshTokenModel.hashTokenForLookup(refreshToken),
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: params.userId,
+      scopes: params.scopes,
+      expiresAt: new Date((issuedAt + REFRESH_TOKEN_TTL_SECONDS) * 1000),
+      grantId: params.grantId,
+      tx,
+    });
+    await OAuthAccessTokenModel.create({
+      tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: params.userId,
+      scopes: params.scopes,
+      expiresAt: new Date((issuedAt + ACCESS_TOKEN_TTL_SECONDS) * 1000),
+      refreshId: refresh.id,
+      grantId: params.grantId,
+      tx,
+    });
+    return {
+      access_token: accessToken,
+      token_type: "Bearer",
+      expires_in: ACCESS_TOKEN_TTL_SECONDS,
+      expires_at: issuedAt + ACCESS_TOKEN_TTL_SECONDS,
+      refresh_token: refreshToken,
+      scope: params.scopes.join(" "),
+    };
+  });
+}
+
 export async function revokeArchestraCliGrant(grantId: string) {
   const result = await withDbTransaction(async (tx) => {
-    // A token exchange or a refresh replay in flight finishes first, so the
-    // deletes below see the tokens it issued ([`exchangeArchestraCliToken`],
-    // `shieldRefreshTokenGrant`).
-    await OAuthAccessTokenModel.lockByGrantId({ grantId, tx });
-    await OAuthRefreshTokenModel.lockByGrantId({ grantId, tx });
+    // A token exchange, refresh or join in flight finishes first, so the
+    // deletes below see the tokens it issued; one that starts now finds its
+    // source token gone.
+    await OAuthRefreshTokenModel.lockGrant({ grantId, tx });
     const setups = await ConnectionSetupModel.findByGrantId(grantId, tx);
     const revokedLinks: string[] = [];
     for (const setup of setups) {
@@ -440,11 +503,18 @@ const CLI_GRANT_SCOPES = [
 ];
 
 /**
- * Tokens this service mints. Tokens that a refresh gives come from Better
- * Auth and have no prefix, so nothing may depend on it.
+ * Tokens this service mints. Refresh tokens that Better Auth rotated before
+ * have no prefix, so nothing may depend on it.
  */
 function newOpaqueToken(prefix: "cli_at_" | "cli_rt_"): string {
   return `${prefix}${randomBytes(32).toString("base64url")}`;
+}
+
+function signInNotValid(): ApiError {
+  return new ApiError(
+    401,
+    "Your sign-in is not valid. Run archestra login again.",
+  );
 }
 
 function grantRedemptionGone(): ApiError {

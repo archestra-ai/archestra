@@ -215,43 +215,6 @@ describe("shieldRefreshTokenGrant", () => {
     expect(await grantStillExists(replayed.refreshToken)).toBe(true);
   });
 
-  test("issues no pair for a replay that a revocation overtakes", async ({
-    makeUser,
-  }) => {
-    const user = await makeUser();
-    await makePublicClient(CIMD_CLIENT_ID);
-    const replayed = await seedGrant({
-      clientId: CIMD_CLIENT_ID,
-      userId: user.id,
-      revoked: true,
-    });
-    // The revocation commits after the shield read the replayed row and
-    // before it writes the new pair: the shield finds the row gone.
-    const lock = OAuthRefreshTokenModel.lockById;
-    const overtaken = vi
-      .spyOn(OAuthRefreshTokenModel, "lockById")
-      .mockImplementationOnce(async (params) => {
-        await params.tx
-          .delete(schema.oauthRefreshTokensTable)
-          .where(eq(schema.oauthRefreshTokensTable.id, replayed.refreshRowId));
-        return lock.call(OAuthRefreshTokenModel, params);
-      });
-
-    const outcome = await shieldRefreshTokenGrant({
-      refreshToken: replayed.refreshToken,
-      clientId: CIMD_CLIENT_ID,
-    });
-    overtaken.mockRestore();
-
-    expect(outcome.action).toBe("forward");
-    expect(
-      await db
-        .select({ id: schema.oauthRefreshTokensTable.id })
-        .from(schema.oauthRefreshTokensTable)
-        .where(eq(schema.oauthRefreshTokensTable.userId, user.id)),
-    ).toEqual([]);
-  });
-
   test("invalidates only the replayed grant's lineage beyond the grace window", async ({
     makeUser,
   }) => {

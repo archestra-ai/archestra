@@ -266314,7 +266314,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -266995,7 +266997,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -268280,7 +268284,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -269081,7 +269087,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -269882,7 +269890,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -270683,7 +270693,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -271484,7 +271496,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -272179,7 +272193,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -272861,7 +272877,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -275762,7 +275780,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -279233,7 +279253,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -279914,7 +279936,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -280595,7 +280619,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -281276,7 +281302,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -281957,7 +281985,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -282638,7 +282668,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -283319,7 +283351,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -284000,7 +284034,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -284681,7 +284717,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -285362,7 +285400,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -286043,7 +286083,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -286724,7 +286766,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -287405,7 +287449,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -292001,7 +292047,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -296597,7 +296645,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -301188,7 +301238,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -305784,7 +305836,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -306465,7 +306519,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -307381,7 +307437,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -311987,7 +312045,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -312872,7 +312932,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -313757,7 +313819,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -314693,7 +314757,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -315796,7 +315862,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -316899,7 +316967,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -317993,7 +318063,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -318667,7 +318739,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -319459,7 +319533,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -320737,7 +320813,9 @@
                               "knowledge:ocr",
                               "app:llm_complete",
                               "app:recording_enhancement",
-                              "tool_search_text:generation"
+                              "tool_search_text:generation",
+                              "dreamer:miner",
+                              "dreamer:run"
                             ]
                           },
                           "userMessagePreview": {
@@ -321168,7 +321246,9 @@
                 "knowledge:ocr",
                 "app:llm_complete",
                 "app:recording_enhancement",
-                "tool_search_text:generation"
+                "tool_search_text:generation",
+                "dreamer:miner",
+                "dreamer:run"
               ]
             },
             "in": "query",
@@ -321316,7 +321396,9 @@
                               "knowledge:ocr",
                               "app:llm_complete",
                               "app:recording_enhancement",
-                              "tool_search_text:generation"
+                              "tool_search_text:generation",
+                              "dreamer:miner",
+                              "dreamer:run"
                             ]
                           },
                           "sources": {
@@ -321358,7 +321440,9 @@
                                 "knowledge:ocr",
                                 "app:llm_complete",
                                 "app:recording_enhancement",
-                                "tool_search_text:generation"
+                                "tool_search_text:generation",
+                                "dreamer:miner",
+                                "dreamer:run"
                               ]
                             }
                           },
@@ -324422,7 +324506,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -325103,7 +325189,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -326388,7 +326476,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -327189,7 +327279,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -327990,7 +328082,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -328791,7 +328885,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -329592,7 +329688,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -330287,7 +330385,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -330969,7 +331069,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -333870,7 +333972,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -337341,7 +337445,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -338022,7 +338128,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -338703,7 +338811,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -339384,7 +339494,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -340065,7 +340177,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -340746,7 +340860,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -341427,7 +341543,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -342108,7 +342226,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -342789,7 +342909,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -343470,7 +343592,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -344151,7 +344275,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -344832,7 +344958,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -345513,7 +345641,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -350109,7 +350239,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -354705,7 +354837,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -359296,7 +359430,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -363892,7 +364028,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -364573,7 +364711,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -365489,7 +365629,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -370095,7 +370237,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -370980,7 +371124,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -371865,7 +372011,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -372801,7 +372949,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -373904,7 +374054,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -375007,7 +375159,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -376101,7 +376255,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -376775,7 +376931,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -377567,7 +377725,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {

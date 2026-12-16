@@ -216,8 +216,8 @@ export type DreamerRecord = z.infer<typeof DreamerRecordSchema>;
 
 // === Runs ===
 
-/** The step a run is at: the Grouper, then the Curator. */
-export const DreamerRunStageSchema = z.enum(["grouper", "curator"]);
+/** The step a run is at: the Miner, the Grouper, then the Curator. */
+export const DreamerRunStageSchema = z.enum(["miner", "grouper", "curator"]);
 export type DreamerRunStage = z.infer<typeof DreamerRunStageSchema>;
 
 export const DreamerRunSchema = z.object({
@@ -234,8 +234,10 @@ export const DreamerRunSchema = z.object({
   finishedAt: z.date().nullable(),
   /** The run reads only each person's this many newest sessions; null for all. */
   sessionsLimit: z.number().int().nullable(),
-  /** How many sessions the run read; null until it read them. */
+  /** How many uploaded sessions the run took; null until it chose them. */
   sessions: z.number().int().nullable(),
+  /** How many of those sessions the Miner went through so far. */
+  sessionsMined: z.number().int(),
   stage: DreamerRunStageSchema.nullable(),
   /** How many model calls the run made so far. */
   callsDone: z.number().int(),

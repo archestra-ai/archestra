@@ -260,27 +260,20 @@ class DreamerRecordModel {
       );
   }
 
-  /** Every record of the organization, for the dreamer job, which reads them all. */
-  /**
-   * The records a run reads, oldest first: every record, or with `limit` the
-   * records of each person's `limit` newest sessions.
-   */
-  static async findForJob(organizationId: string, limit: number | null) {
+  /** The records a run reads, oldest first: those of the uploaded sessions it took. */
+  static async findForJob(organizationId: string, codingSessionIds: string[]) {
     const table = schema.dreamerRecordsTable;
-    const newest =
-      limit === null
-        ? undefined
-        : sql`${table.id} in (
-            select nr.id from (
-              select ${table.id} as id, row_number() over (
-                partition by ${table.userId}
-                order by ${table.day} desc, ${table.createdAt} desc, ${table.id} desc
-              ) as n
-              from ${table}
-              where ${table.organizationId} = ${organizationId}
-            ) nr
-            where nr.n <= ${limit}
-          )`;
+    const sessions = schema.codingSessionsTable;
+    // A record is of a session, or of one of its pieces: `<session>-c1`, ...
+    const ofTheSessions = sql`exists (
+      select 1 from ${sessions} cs
+      where cs.id = any(${sql.param(codingSessionIds)}::uuid[])
+        and cs.user_id = ${table.userId}
+        and (
+          ${table.sessionId} = cs.session_id
+          or left(${table.sessionId}, length(cs.session_id) + 2) = cs.session_id || '-c'
+        )
+    )`;
     return db
       .select({
         id: table.id,
@@ -292,7 +285,7 @@ class DreamerRecordModel {
         problems: table.problems,
       })
       .from(table)
-      .where(and(eq(table.organizationId, organizationId), newest))
+      .where(and(eq(table.organizationId, organizationId), ofTheSessions))
       .orderBy(asc(table.day), asc(table.sessionId), asc(table.id));
   }
 }

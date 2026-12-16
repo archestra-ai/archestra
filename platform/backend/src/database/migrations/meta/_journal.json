@@ -4859,6 +4859,13 @@
       "when": 1797387596195,
       "tag": "0693_dreamer_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 694,
+      "version": "7",
+      "when": 1797395365971,
+      "tag": "0694_dreamer_run_mining",
+      "breakpoints": true
     }
   ]
 }

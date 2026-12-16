@@ -44,6 +44,9 @@ export function runLabel(run: DreamerRun): string {
 export function runStatusLabel(run: DreamerRun): string {
   if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
   if (run.status === "queued") return "Queued";
+  if (run.status === "running" && run.stage === "miner") {
+    return `Miner ${run.sessionsMined}/${run.sessions ?? 0}`;
+  }
   const step =
     run.status === "done"
       ? "Done"

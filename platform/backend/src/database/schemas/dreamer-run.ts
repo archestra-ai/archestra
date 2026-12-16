@@ -42,9 +42,11 @@ const dreamerRunsTable = pgTable(
     error: text("error"),
     /** The run reads only each person's this many newest sessions; null for all. */
     sessionsLimit: integer("sessions_limit"),
-    /** How many sessions the run read; null until it read them. */
+    /** How many uploaded sessions the run took; null until it chose them. */
     sessions: integer("sessions"),
-    /** The step the run is at: `grouper` or `curator`; null before both. */
+    /** How many of those sessions the Miner went through so far. */
+    sessionsMined: integer("sessions_mined").notNull().default(0),
+    /** The step the run is at: `miner`, `grouper` or `curator`; null before all. */
     stage: text("stage").$type<DreamerRunStage>(),
     /** How many model calls the run made so far. */
     callsDone: integer("calls_done").notNull().default(0),

@@ -9,18 +9,15 @@ import {
   sessionPieces,
   systemPrompt,
 } from "@archestra/dreamer-rs";
-import { generateText } from "ai";
 import { createDirectLLMModel } from "@/clients/llm-client";
-import config from "@/config";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import CodingSessionModel from "@/models/coding-session";
 import DreamerRecordModel from "@/models/dreamer-record";
+import { dreamerGenerateText } from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
-import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
-import type { TaskHandlerContext } from "@/types";
 import type { DreamerProblem, DreamerTask } from "@/types/dreamer";
 import type {
   CodingSessionMinerState,
@@ -32,34 +29,20 @@ import {
 } from "@/utils/llm-resolution";
 
 /**
- * The dreamer's review of an uploaded coding session, on the deployment: the
- * same Miner that `archestra dreamer mine` runs on a computer, with the
- * organization's default model in place of `claude -p`. The session is cut at
- * its compactions, and each piece is reviewed as a session of its own, as the
- * CLI does. It reviews only the prompts that the last review did not, and
- * stores each piece's record where the dreamer job reads records
- * (`dreamer_records`). A piece the Miner finds private gets no record. Prompts
- * and answers are never logged.
+ * The Miner: the dreamer's review of an uploaded coding session, with the
+ * Miner's model of the dreamer settings. A dreamer run calls it for each
+ * session it takes, before it groups the records. The session is cut at its
+ * compactions, and each piece is reviewed as a session of its own. It reviews
+ * only the prompts that the last review did not, and stores each piece's
+ * record where the dreamer job reads records (`dreamer_records`). A piece the
+ * Miner finds private gets no record. Prompts and answers are never logged.
  */
-export async function handleCodingSessionMine(
-  payload: Record<string, unknown>,
-  context: TaskHandlerContext,
-): Promise<void> {
-  if (typeof payload.codingSessionId !== "string") {
-    throw new Error("Missing codingSessionId");
-  }
-  if (!config.dreamer.enabled) return;
-  try {
-    await review({
-      codingSessionId: payload.codingSessionId,
-      signal: context.shutdownSignal ?? new AbortController().signal,
-    });
-  } catch (error) {
-    if (context.shutdownSignal?.aborted) {
-      throw new TaskInterruptedByShutdownError();
-    }
-    throw error;
-  }
+export async function mineSession(params: {
+  codingSessionId: string;
+  ask: MinerAsk;
+  signal: AbortSignal;
+}): Promise<void> {
+  await review(params);
 }
 
 // === internal ===
@@ -73,7 +56,12 @@ const TITLE_CHARS = 120;
 
 const gunzipAsync = promisify(gunzip);
 
-type Ask = (params: { prompt: string; signal: AbortSignal }) => Promise<string>;
+/** One call to the Miner's model: `resolveMiner` makes it. */
+export type MinerAsk = (params: {
+  prompt: string;
+  signal: AbortSignal;
+}) => Promise<string>;
+type Ask = MinerAsk;
 
 /** The core's `Session`, as far as this module reads it. */
 type CoreSession = {
@@ -100,6 +88,7 @@ type Part = { done: number; upto: number };
 
 async function review(params: {
   codingSessionId: string;
+  ask: Ask;
   signal: AbortSignal;
 }): Promise<void> {
   // The session's transcript: `<session id>.jsonl`.
@@ -115,7 +104,6 @@ async function review(params: {
     pieces: { ...row.minerState?.pieces },
   };
   const thresholds = JSON.stringify(await coreThresholds(row.organizationId));
-  let ask: Ask | undefined;
   for (const piece of pieces) {
     const before = state.pieces[piece.id];
     // A piece the Miner found private is never reviewed again.
@@ -130,9 +118,8 @@ async function review(params: {
       }));
     if (parts.length === 0) continue;
 
-    ask ??= await resolveModel(row.organizationId);
     const after = await reviewPiece({
-      ask,
+      ask: params.ask,
       pieceJson,
       parts,
       before,
@@ -249,16 +236,17 @@ function toProblem(problem: CoreRecord["problems"][number]): DreamerProblem {
 }
 
 /**
- * A model call with the organization's default LLM key and the Miner's model
- * of the dreamer settings (else the organization's default model), as the
- * dreamer job makes them (`resolveModel` in services/dreamer-job.ts).
+ * A model call with the Miner's LLM key and model of the dreamer settings
+ * (else the organization's defaults), as the dreamer job makes its own calls
+ * (`resolveModel` in services/dreamer-job.ts). Throws `MinerModelError` when
+ * there is none.
  */
-async function resolveModel(organizationId: string): Promise<Ask> {
+export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
   const chosen = await resolveDreamerModel(organizationId, "miner");
-  if (!chosen) throw new Error(NO_MODEL);
+  if (!chosen) throw new MinerModelError(NO_MODEL);
   const { keyId, model } = chosen;
   const resolved = await resolveApiKeyFromChatApiKey(keyId);
-  if (!resolved) throw new Error(NO_MODEL);
+  if (!resolved) throw new MinerModelError(NO_MODEL);
   const llm = createDirectLLMModel({
     provider: resolved.provider,
     apiKey: resolved.apiKey ?? undefined,
@@ -275,9 +263,12 @@ async function resolveModel(organizationId: string): Promise<Ask> {
     }),
   );
   const system = systemPrompt();
-  return async ({ prompt, signal }) => {
-    const result = await generateText({
+  return ({ prompt, signal }) =>
+    dreamerGenerateText({
+      source: "dreamer:miner",
+      provider: resolved.provider,
       model: llm,
+      modelName: model.modelId,
       system,
       prompt,
       maxOutputTokens,
@@ -286,9 +277,10 @@ async function resolveModel(organizationId: string): Promise<Ask> {
         AbortSignal.timeout(CALL_TIMEOUT_MS),
       ]),
     });
-    return result.text;
-  };
 }
+
+/** The Miner has no model to call: its message is for people. */
+export class MinerModelError extends Error {}
 
 const NO_MODEL =
   "The dreamer needs the organization's default LLM API key and default model to review uploaded sessions.";

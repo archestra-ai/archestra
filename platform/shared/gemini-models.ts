@@ -40,16 +40,20 @@ const GEMINI_FAMILY_LEGACY_MAX_VERSION: GeminiVersion = [3, 0];
 const GEMINI_EMBEDDING_PREFIX = "gemini-embedding-";
 const RETIRED_GEMINI_EMBEDDING_MODELS = new Set(["gemini-embedding-2-preview"]);
 
-// Named image releases do not encode a Gemini generation. In particular, the
-// "2.1" in Nano Banana's name must not be compared to Gemini's 2.5 minimum.
-// Each one is listed explicitly because Vertex AI serves them only from
-// `locations/global`.
-// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
-// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
-const NAMED_GEMINI_IMAGE_MODELS = new Set([
-  "gemini-nano-banana-2.1",
-  "gemini-nano-banana-3",
-]);
+/**
+ * Named Nano Banana image releases (`gemini-nano-banana-2.1`,
+ * `gemini-nano-banana-3`, …). They do not encode a Gemini generation — the
+ * "2.1" must not be compared to Gemini's 2.5 minimum — and Vertex AI serves
+ * them only from `locations/global`. Matched by shape so the next release needs
+ * no code change.
+ * https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
+ */
+const NAMED_GEMINI_IMAGE_MODEL_RE =
+  /^gemini-nano-banana-\d+(?:\.\d+)?(?:-preview(?:-[\d-]+)?)?$/;
+
+function isNamedGeminiImageModel(lowerId: string): boolean {
+  return NAMED_GEMINI_IMAGE_MODEL_RE.test(lowerId);
+}
 
 /**
  * Lowest chat generation Vertex AI serves only from its `global` endpoint. The
@@ -83,31 +87,57 @@ const GEMINI_THINKING_MIN_VERSION: GeminiVersion = [2, 5];
 const GEMINI_THINKING_LEVEL_MIN_VERSION: GeminiVersion = [3, 0];
 
 /**
- * True when the model should appear in the selectable catalog: first-class
- * Gemini embeddings, or a text/image `gemini-`/`gemma-` chat model at or above
- * {@link GEMINI_FAMILY_MIN_VERSION}. Drops TTS/audio/live variants and
- * unbranded families (learnlm, aqa, *-bison, legacy embedding-001/text-embedding-*).
+ * Why a provider catalog id is or is not offered:
+ * - `usable` — first-class Gemini embeddings, named Nano Banana releases, and
+ *   text/image `gemini-`/`gemma-` chat models at or above
+ *   {@link GEMINI_FAMILY_MIN_VERSION}.
+ * - `excluded` — deliberately left out: TTS/audio/live transports, older
+ *   generations, retired embeddings.
+ * - `other-family` — not a `gemini-`/`gemma-` model (learnlm, aqa, *-bison,
+ *   imagen, veo, legacy text-embedding-*).
+ * - `unrecognized` — a `gemini-` id none of these rules can place, such as a
+ *   new named release. These are dropped from the catalog; the scheduled
+ *   Gemini catalog check reports them so a rule can be added.
  */
-export function isUsableGeminiCatalogModel(modelId: string): boolean {
+export type GeminiCatalogClassification =
+  | "usable"
+  | "excluded"
+  | "other-family"
+  | "unrecognized";
+
+export function classifyGeminiCatalogModel(
+  modelId: string,
+): GeminiCatalogClassification {
   const id = modelId.toLowerCase();
 
   if (RETIRED_GEMINI_EMBEDDING_MODELS.has(id)) {
-    return false;
+    return "excluded";
   }
   if (id.startsWith(GEMINI_EMBEDDING_PREFIX)) {
-    return true;
+    return "usable";
   }
-  if (NAMED_GEMINI_IMAGE_MODELS.has(id)) {
-    return true;
+  if (isNamedGeminiImageModel(id)) {
+    return "usable";
+  }
+  if (!id.startsWith("gemini-") && !id.startsWith("gemma-")) {
+    return "other-family";
   }
   if (NON_CHAT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
-    return false;
+    return "excluded";
   }
 
   const version = parseGeminiFamilyVersion(id);
-  return (
-    version !== null && compareVersion(version, GEMINI_FAMILY_MIN_VERSION) >= 0
-  );
+  if (version === null) {
+    return id.startsWith("gemini-") ? "unrecognized" : "other-family";
+  }
+  return compareVersion(version, GEMINI_FAMILY_MIN_VERSION) >= 0
+    ? "usable"
+    : "excluded";
+}
+
+/** True when the model should appear in the selectable catalog. */
+export function isUsableGeminiCatalogModel(modelId: string): boolean {
+  return classifyGeminiCatalogModel(modelId) === "usable";
 }
 
 /**
@@ -133,7 +163,7 @@ export function requiresGlobalVertexEndpoint(modelId: string): boolean {
     return false;
   }
 
-  if (NAMED_GEMINI_IMAGE_MODELS.has(id)) {
+  if (isNamedGeminiImageModel(id)) {
     return true;
   }
 
@@ -179,7 +209,7 @@ export function isGeminiImageGenerationModel(modelId: string): boolean {
   const id = modelId.toLowerCase();
   return (
     id.startsWith("gemini-") &&
-    (id.includes("image") || NAMED_GEMINI_IMAGE_MODELS.has(id))
+    (id.includes("image") || isNamedGeminiImageModel(id))
   );
 }
 

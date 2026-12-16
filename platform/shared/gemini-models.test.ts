@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  classifyGeminiCatalogModel,
   geminiAcceptedReasoningEfforts,
   geminiThinkingConfigForEffort,
   isGeminiImageGenerationModel,
@@ -43,7 +44,11 @@ describe("isUsableGeminiCatalogModel", () => {
     ["gemini-3.1-flash-image-preview", true],
     ["gemini-nano-banana-2.1", true],
     ["gemini-nano-banana-3", true],
+    // Future releases match by shape, with no code change.
+    ["gemini-nano-banana-4", true],
+    ["gemini-nano-banana-3.5-preview", true],
     ["gemini-nano-banana-unknown", false],
+    ["gemini-nano-banana-3-tts", false],
     ["gemini-2.0-flash-exp-image-generation", false],
     ["gemini-2.5-flash-preview-tts", false],
     ["gemini-2.0-flash-live-001", false],
@@ -61,6 +66,44 @@ describe("isUsableGeminiCatalogModel", () => {
   test("is case-insensitive", () => {
     expect(isUsableGeminiCatalogModel("Gemini-2.5-Pro")).toBe(true);
     expect(isUsableGeminiCatalogModel("GEMINI-1.5-PRO")).toBe(false);
+  });
+});
+
+describe("classifyGeminiCatalogModel", () => {
+  test.each([
+    ["gemini-3.5-flash", "usable"],
+    ["gemini-embedding-2", "usable"],
+    ["gemini-nano-banana-3", "usable"],
+    ["gemma-3-27b-it", "usable"],
+    // Deliberately left out.
+    ["gemini-1.5-pro-002", "excluded"],
+    ["gemma-2-9b-it", "excluded"],
+    ["gemini-2.5-flash-tts", "excluded"],
+    ["gemini-live-2.5-flash-native-audio", "excluded"],
+    ["gemini-embedding-2-preview", "excluded"],
+    // Not Gemini-family.
+    ["imagen-4.0-generate-001", "other-family"],
+    ["text-embedding-005", "other-family"],
+    ["aqa", "other-family"],
+    // Gemini ids no rule places: dropped, and reported by the catalog check.
+    ["gemini-omni-1.2-flash", "unrecognized"],
+    ["gemini-pro", "unrecognized"],
+    ["gemini-nano-banana-unknown", "unrecognized"],
+  ])("%s -> %s", (modelId, expected) => {
+    expect(classifyGeminiCatalogModel(modelId)).toBe(expected);
+  });
+
+  test("agrees with isUsableGeminiCatalogModel", () => {
+    for (const modelId of [
+      "gemini-3.5-flash",
+      "gemini-1.5-pro-002",
+      "gemini-omni-1.2-flash",
+      "aqa",
+    ]) {
+      expect(isUsableGeminiCatalogModel(modelId)).toBe(
+        classifyGeminiCatalogModel(modelId) === "usable",
+      );
+    }
   });
 });
 
@@ -237,7 +280,11 @@ describe("requiresGlobalVertexEndpoint", () => {
     // Nano Banana's version is independent of the numeric Gemini generation.
     ["gemini-nano-banana-2.1", true],
     ["gemini-nano-banana-3", true],
+    // Future releases match by shape, with no code change.
+    ["gemini-nano-banana-4", true],
+    ["gemini-nano-banana-3.5-preview", true],
     ["gemini-nano-banana-unknown", false],
+    ["gemini-nano-banana-3-tts", false],
     // Anything above the threshold is covered without touching the constant.
     ["gemini-4-pro", true],
     // The 2.5 family answers regionally as well, so it keeps the configured

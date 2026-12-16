@@ -317,14 +317,16 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 sign,
                 on,
                 action,
+                enabled,
             } => {
                 // By its action's app and part: the id stays when the part
-                // turns on or off.
+                // turns on or off, and while a run works on it.
                 let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
                 node.label = label_text(label);
                 node.icon = Some(Icon::sign(*sign));
-                node.action = Some(action.clone());
+                node.action = enabled.then(|| action.clone());
                 node.toggle = Some(Toggle::Check(*on));
+                node.enabled = *enabled;
                 node
             }
             Entry::Act {
@@ -896,6 +898,7 @@ mod tests {
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
                         part: None,
                     }],
+                    part_run: None,
                 },
                 AppLine {
                     id: "codex",
@@ -904,6 +907,7 @@ mod tests {
                     setup: None,
                     failed_run: false,
                     run: Vec::new(),
+                    part_run: None,
                 },
             ],
             bridge: Bridge::Stopped,

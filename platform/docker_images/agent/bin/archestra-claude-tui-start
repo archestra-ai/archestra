@@ -22,6 +22,11 @@ import time
 # command palette shows "/mcp  Manage MCP servers" while /mcp is typed.
 MENU_HEADING = re.compile(r"^\s*(?:Manage )?MCP servers\s*$", re.MULTILINE)
 
+# How long an open /mcp dialog may show the gateway as pending before it is
+# closed and reopened, doubling up to the cap.
+REOPEN_FIRST_S = 1.0
+REOPEN_MAX_S = 4.0
+
 
 def mcp_menu(screen: str) -> str | None:
     """The open /mcp dialog's text below its heading, or None."""
@@ -70,6 +75,10 @@ def main() -> int:
         opened = False
         ready = False
         next_probe = 0.0
+        # Every reopen leaves "/mcp ⎿ MCP dialog dismissed" in the transcript
+        # the person reads. Give each opened dialog longer to show the live
+        # state before closing it, instead of cycling it twice a second.
+        reopen_after = REOPEN_FIRST_S
         while child.poll() is None and time.monotonic() < deadline:
             screen = subprocess.check_output(
                 ["tmux", "capture-pane", "-p", "-t", pane], text=True
@@ -79,7 +88,8 @@ def main() -> int:
                 subprocess.run(["tmux", "send-keys", "-t", pane, "-l", "/mcp"], check=True)
                 subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"], check=True)
                 opened = True
-                next_probe = time.monotonic() + 0.5
+                next_probe = time.monotonic() + reopen_after
+                reopen_after = min(reopen_after * 2, REOPEN_MAX_S)
             if opened and menu is not None:
                 state = gateway_state(menu)
                 if state == "ready":

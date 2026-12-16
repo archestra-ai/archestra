@@ -124,10 +124,10 @@ export async function reassignEnvironmentDependents(params: {
     // Kept narrowed for the callbacks below.
     const id = entry.id;
     switch (entry.source) {
-      case "catalog":
+      case "catalog": {
         // Moving is a consequence of deleting the environment, so a server
         // managed as code moves too, like the agents and skills below.
-        await mutationCaller.asSideEffect(() =>
+        const moved = await mutationCaller.asSideEffect(() =>
           updateMcpCatalogItem({
             id,
             organizationId: params.organizationId,
@@ -142,7 +142,16 @@ export async function reassignEnvironmentDependents(params: {
           resourceType: "internalMcpCatalog",
           entry,
         });
+        // Rules that could not follow the server are still in this
+        // environment's policy: deleting it now would drop them.
+        if (moved?.guardrailsRules?.state === "failed") {
+          throw new ApiError(
+            409,
+            `${moved.guardrailsRules.reason.replace(/\.?$/, ".")} The environment was not deleted.`,
+          );
+        }
         break;
+      }
       case "agent":
         await AgentModel.update(entry.id, { environmentId: to });
         // The agent's code sandbox and engine follow its new environment.

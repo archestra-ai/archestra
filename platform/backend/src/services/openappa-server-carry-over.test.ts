@@ -16,7 +16,7 @@ import {
   getEnvironment,
 } from "@/services/environments/environment-api";
 import { guardrailsPolicyService } from "@/services/guardrails-policy";
-import { afterEach, describe, expect, test } from "@/test";
+import { afterEach, describe, expect, test, vi } from "@/test";
 import {
   getServerRulesCarryOver,
   previewServerGuardrailsMove,
@@ -58,6 +58,7 @@ describe("without Git sync, an MCP server's Guardrails follow it in the policy o
   const openappa = { ...config.openappa };
   afterEach(() => {
     config.openappa = { ...openappa };
+    vi.restoreAllMocks();
   });
 
   test("a clone in the built-in environment gets the policy's rules for its source under its own name, and a rename writes them under the new name, both in the policy itself and for a member with no Guardrails permission; the old name is free again; a server of the old name in another environment keeps the rules; a name the policy holds or another server carries is refused before anything changes; a server with no rules carries nothing", async ({
@@ -958,6 +959,77 @@ requires = { attention = ["blocked"] }
     } finally {
       await app.close();
     }
+  });
+
+  test("an environment is not deleted when a server's rules could not follow it to the environment its objects move to: the server has moved, its rules stay in the environment's policy, and the delete says why", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeTeam,
+  }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const admin = await makeUser({ email: "ada@example.com" });
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+    const [explore, launch] = await Promise.all(
+      ["Explore", "Launch"].map((name) =>
+        EnvironmentModel.create({ organizationId: org.id, name }),
+      ),
+    );
+    const server = await makeTeamServer({
+      organizationId: org.id,
+      teamId: payments.id,
+      name: "payments_api",
+      environmentId: explore.id,
+    });
+    await guardrailsPolicyService.update({
+      organizationId: org.id,
+      userId: admin.id,
+      content: ROOT,
+      expectedRevision: 0,
+    });
+    const level = async (environment: string) =>
+      guardrailsPolicyService.getLevel({
+        organizationId: org.id,
+        environment,
+      });
+    await guardrailsPolicyService.updateLevel({
+      organizationId: org.id,
+      userId: admin.id,
+      environment: explore.id,
+      content: EXPLORE,
+      expectedRevision: (await level(explore.id)).revision,
+    });
+    await openappaBatteriesService.recompileOrganizations([org.id]);
+
+    // The move was checked; writing Launch's policy then fails.
+    vi.spyOn(guardrailsPolicyService, "saveLevel").mockRejectedValueOnce(
+      new Error("database unavailable"),
+    );
+    await expect(
+      deleteEnvironmentAndReassign({
+        id: explore.id,
+        organizationId: org.id,
+        userId: admin.id,
+        targetEnvironmentId: launch.id,
+        reportStatus: () => {},
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      message:
+        "payments_api's Guardrails rules stay in the policy of the environment it left: they could not be moved along. The environment was not deleted.",
+    });
+    expect(
+      await EnvironmentModel.findByIdForOrganization(explore.id, org.id),
+    ).toMatchObject({ name: "Explore" });
+    expect(
+      await InternalMcpCatalogModel.findById(server.id, {
+        expandSecrets: false,
+      }),
+    ).toMatchObject({ environmentId: launch.id });
+    expect((await level(explore.id)).content).toBe(EXPLORE);
+    expect((await level(launch.id)).content).toBe("");
   });
 
   test("a move to an environment whose policy already has rules for the server's name goes ahead once its caller says which rules stand: the server's own over those for the same tools, in another environment's policy or in the policy itself, or the ones already there; a server that leaves the built-in environment takes the policy's rules for it along, which stay in the policy as well while a server of its name elsewhere follows them", async ({

@@ -788,5 +788,29 @@ describe("DeleteEnvironmentDialog", () => {
       await user.click(footerClose(dialog));
       expect(onClose).toHaveBeenCalledOnce();
     });
+
+    test("a server that moves while its rules could not follow it stops the run before the delete, so the rules left in the environment's policy are kept", async () => {
+      setPreviews({ crm: carried("crm", "policy"), notes: NOTHING });
+      move.mockResolvedValueOnce({
+        guardrailsRules: {
+          state: "failed",
+          reason:
+            "crm's Guardrails rules stay in the policy of the environment it left: they could not be moved along.",
+        },
+      });
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      const user = await pick("Keep");
+      await user.click(screen.getByRole("button", { name: "Move and delete" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Deleting Retiring",
+      });
+      await waitFor(() =>
+        expect(dialog).toHaveTextContent("Retiring was not deleted"),
+      );
+      expect(dialog).toHaveTextContent("crm moved to Keep");
+      expect(dialog).toHaveTextContent("they could not be moved along");
+      expect(move).toHaveBeenCalledOnce();
+      expect(remove).not.toHaveBeenCalled();
+    });
   });
 });

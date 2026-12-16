@@ -215,6 +215,12 @@ export function DeleteEnvironmentDialog({
           state: "moved",
           carried: moved?.guardrailsRules ?? null,
         });
+        // Rules that could not follow the server are still in this
+        // environment's policy: deleting it now would drop them.
+        if (moved?.guardrailsRules?.state === "failed") {
+          removal({ state: "stopped" });
+          return;
+        }
       } catch (error) {
         went(server.id, { state: "failed", reason: reasonOf(error) });
         removal({ state: "stopped" });

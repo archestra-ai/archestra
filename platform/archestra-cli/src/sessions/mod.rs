@@ -29,7 +29,7 @@ mod store;
 mod terminal;
 mod upload;
 
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -478,7 +478,8 @@ fn take_offer_of(home: &Path, context: &Context) -> bool {
 }
 
 /// After the first `archestra connect` in a terminal that connected an app:
-/// asks once per context whether to review the sessions now.
+/// once per context, the review of the sessions opens, with no question
+/// first. Nothing goes before the person chooses; Esc leaves it.
 pub fn offer_after_connect() {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return;
@@ -492,18 +493,9 @@ pub fn offer_after_connect() {
     if !take_offer_of(&home, &context) {
         return;
     }
-    print!(
-        "\nArchestra can keep your Claude Code sessions, so that it learns from them. Nothing goes before you choose.\nChoose the sessions to upload now? [y/N] "
+    println!(
+        "\nArchestra can keep your Claude Code sessions, so that it learns from them. Nothing goes before you choose. Esc leaves the review; `archestra sessions review` opens it again."
     );
-    let _ = io::stdout().flush();
-    let mut answer = String::new();
-    if io::stdin().lock().read_line(&mut answer).is_err() {
-        return;
-    }
-    if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
-        println!("Choose them later: `archestra sessions review`.");
-        return;
-    }
     if let Err(error) = review_on_terminal(&home, &context) {
         eprintln!("archestra: {error}");
     }

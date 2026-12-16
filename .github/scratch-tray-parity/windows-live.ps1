@@ -94,10 +94,22 @@ function NoDialog($when) {
 $env:USERPROFILE = $home_dir
 $env:HOME = $home_dir
 $exe_path = (Resolve-Path $Exe).Path
-$tray = Start-Process -FilePath $exe_path -ArgumentList 'tray', '--foreground' -PassThru
-Note "tray started, pid $($tray.Id)"
+function SaveEvidence {
+    if (Test-Path $log_file) { Copy-Item $log_file (Join-Path $Out 'tray.log') -Force }
+    Get-ChildItem -Recurse $archestra -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } | Set-Content (Join-Path $Out 'home-files.txt')
+}
+$tray = Start-Process -FilePath $exe_path -ArgumentList 'tray', '--foreground' -PassThru `
+    -RedirectStandardOutput (Join-Path $Out 'tray-stdout.txt') -RedirectStandardError (Join-Path $Out 'tray-stderr.txt')
+Note "tray started, pid $($tray.Id), home $home_dir"
 if (-not (WaitFor { [W]::FindWindow('ArchestraTray', $null) -ne [IntPtr]::Zero } 60)) {
     Fail 'the window of the tray icon did not appear'
+    if ($tray.HasExited) { Note "the tray ended with code $($tray.ExitCode)" } else { Note 'the tray still runs' }
+    SaveEvidence
+    foreach ($f in @('tray-stdout.txt', 'tray-stderr.txt', 'tray.log')) {
+        $path = Join-Path $Out $f
+        if (Test-Path $path) { Write-Host "----- $f"; Get-Content $path | Select-Object -Last 40 | ForEach-Object { Write-Host $_ } }
+    }
+    Get-Process | Where-Object { $_.ProcessName -like 'archestra*' } | ForEach-Object { Write-Host "process: $($_.Id) $($_.ProcessName) $($_.MainWindowTitle)" }
     throw 'no tray window'
 }
 $window = [W]::FindWindow('ArchestraTray', $null)
@@ -212,7 +224,7 @@ Shot 'after-remove'
 
 [void][W]::PostMessage($window, $QUIT_MESSAGE, [IntPtr]::Zero, [IntPtr]::Zero)
 Start-Sleep -Seconds 3
-if (Test-Path $log_file) { Copy-Item $log_file (Join-Path $Out 'tray.log') }
+SaveEvidence
 $notes | Set-Content -Path (Join-Path $Out 'notes.txt') -Encoding utf8
 
 $summary = @('## Live tray run on Windows', '') + ($notes | ForEach-Object { "- $_" })

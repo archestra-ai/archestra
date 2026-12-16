@@ -3,7 +3,11 @@ import { DrizzleQueryError } from "drizzle-orm/errors";
 import { describe, expect, test } from "vitest";
 import config from "@/config";
 import { openappaFailure } from "@/openappa/failure";
-import { ApiError, SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE } from "@/types";
+import {
+  ApiError,
+  MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+  SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
+} from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
 import { classifyErrorForTracking } from "./error-tracking-policy";
 
@@ -30,6 +34,23 @@ describe("classifyErrorForTracking", () => {
     ).toBe(true);
     expect(
       classifyErrorForTracking(namedError("ServerDrainingError")).report,
+    ).toBe(true);
+  });
+  test("drops the MCP gateway's authentication load shedding, not its other 503s", () => {
+    expect(
+      classifyErrorForTracking(
+        new ApiError(
+          503,
+          "Gateway authentication is busy. Retry shortly.",
+          MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+        ),
+      ),
+    ).toEqual({ report: false });
+    // Rate-limit storage being down is an outage, not load shedding.
+    expect(
+      classifyErrorForTracking(
+        new ApiError(503, "Gateway authentication is temporarily unavailable"),
+      ).report,
     ).toBe(true);
   });
   test("reports a genuine server-side bug (generic 500) without grouping", () => {

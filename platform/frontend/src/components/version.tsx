@@ -118,6 +118,8 @@ export const Version = memo(function Version({ inline = false }: VersionProps) {
     return null;
   }
   // In a footer slot it sits under the footer's buttons, which already pad.
+  // As a block footer it is exactly 48px tall (`leading-4` plus `py-4`): the
+  // settings section list leaves that much room for it under the page.
   const place = (node: ReactNode) =>
     !inline && footerSlot ? createPortal(node, footerSlot) : node;
 
@@ -127,7 +129,7 @@ export const Version = memo(function Version({ inline = false }: VersionProps) {
     // late would shift that content — including the auth surface's loading
     // indicator — up by half this height.
     return inline || footerSlot ? null : (
-      <div aria-hidden="true" className="py-4 text-[11px]">
+      <div aria-hidden="true" className="py-4 text-[11px] leading-4">
         &nbsp;
       </div>
     );
@@ -137,7 +139,7 @@ export const Version = memo(function Version({ inline = false }: VersionProps) {
     ? "text-xs text-muted-foreground"
     : footerSlot
       ? "text-[11px] leading-none tabular-nums text-muted-foreground"
-      : "text-[11px] tabular-nums text-muted-foreground text-center py-4";
+      : "text-[11px] leading-4 tabular-nums text-muted-foreground text-center py-4";
 
   // Custom footer text: show text with version, no upgrade link
   if (footerText) {

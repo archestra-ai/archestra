@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
-use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, branded};
+use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, PartRun, branded};
 use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
 use crate::connect::cancel::CANCEL_OPTION;
@@ -335,6 +335,13 @@ enum Job {
     Disconnect(&'static str),
     /// The sign-in of an app that is set up.
     SignIn(&'static str),
+    /// One part of the setup of an app turns on (`on`) or off. The rest of
+    /// the setup stays as it is.
+    Part {
+        app: &'static str,
+        part: crate::connect::plan::Part,
+        on: bool,
+    },
     /// A start, a stop, or a change of the start at login.
     Bridge,
     /// A deployment connects or disconnects, with its clients and its MCP
@@ -370,7 +377,7 @@ impl Job {
         }
         let app = |job: Self| match job {
             Self::Connect(app) => Some(app),
-            Self::Disconnect(app) | Self::SignIn(app) => Some(Some(app)),
+            Self::Disconnect(app) | Self::SignIn(app) | Self::Part { app, .. } => Some(Some(app)),
             _ => None,
         };
         let moves_bridge = |job: Self| matches!(job, Self::Bridge);
@@ -433,6 +440,24 @@ impl Runs {
             AppStatus::Cancelling
         } else {
             status
+        })
+    }
+
+    /// The part of the app `id` that a run turns on or off. The line of the
+    /// app stays as it is, with its parts: only that part is in work.
+    pub fn part(&self, id: &str) -> Option<PartRun> {
+        let (part, on) = self.lock().iter().find_map(|(job, _)| match *job {
+            Job::Part { app, part, on } if app == id => Some((part, on)),
+            _ => None,
+        })?;
+        let cancelling = self
+            .statuses
+            .running(id)
+            .is_some_and(|tracked| tracked.status().cancelling());
+        Some(PartRun {
+            part: part.name(),
+            on,
+            cancelling,
         })
     }
 
@@ -511,7 +536,12 @@ impl Runs {
             let key = match *job {
                 Job::Connect(None) | Job::Switch | Job::Clients => NO_APP,
                 Job::Sessions if id == sessions::SESSIONS_KEY => sessions::SESSIONS_KEY,
-                Job::Connect(Some(app)) | Job::SignIn(app) | Job::Disconnect(app) if app == id => {
+                Job::Connect(Some(app))
+                | Job::SignIn(app)
+                | Job::Disconnect(app)
+                | Job::Part { app, .. }
+                    if app == id =>
+                {
                     app
                 }
                 _ => continue,
@@ -1113,10 +1143,12 @@ fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, se
     };
     let product = product_of(&context);
     let cancel = Cancel::asking();
-    let job = if on {
-        Job::Connect(Some(app.id))
-    } else {
-        Job::Disconnect(app.id)
+    // A job of its own: the menu keeps the other parts of the app as they
+    // are, and shows only this one in work.
+    let job = Job::Part {
+        app: app.id,
+        part,
+        on,
     };
     let Some(_running) = seams.runs.begin(job, cancel.clone()) else {
         return busy(seams);
@@ -3009,6 +3041,77 @@ mod tests {
         perform(&action, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["The file is locked."]);
         assert!(person.notices()[0].failed);
+    }
+
+    /// A run that turns one part on is a run of that part, not a connect of
+    /// the app: the app keeps its line, and only the part is in work. A
+    /// second run of the app waits for it, and Cancel stops it.
+    #[test]
+    fn a_part_that_turns_on_is_in_work_and_the_app_is_not() {
+        let home = home();
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup-1",
+        );
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (asked, taken_back) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, cancel: &Cancel| {
+            started.send(()).expect("started");
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            taken_back.recv().expect("the test goes on");
+            Ran {
+                code: Some(1),
+                lines: Vec::new(),
+                cancelled: true,
+            }
+        });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::TogglePart {
+                        app: "claude-code",
+                        part: "proxy",
+                        on: true,
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("claude-code"), None);
+            assert_eq!(
+                test.runs.part("claude-code"),
+                Some(PartRun {
+                    part: "proxy",
+                    on: true,
+                    cancelling: false,
+                })
+            );
+            assert_eq!(test.runs.part("codex"), None);
+            let second = Person::default();
+            perform(
+                &Action::Connect { app: "claude-code" },
+                &test.seams(&program, &second),
+            );
+            assert_eq!(second.texts(), [BUSY]);
+            perform(
+                &Action::Cancel { app: "claude-code" },
+                &test.seams(&program, &person),
+            );
+            assert!(
+                test.runs
+                    .part("claude-code")
+                    .is_some_and(|run| run.cancelling)
+            );
+            asked.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert_eq!(test.runs.part("claude-code"), None);
     }
 
     /// The last part that connects an app takes the app off: the end says

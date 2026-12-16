@@ -1,50 +1,135 @@
 {
   "name": "gmailmcp__remote-mcp",
   "display_name": "Gmail",
-  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxLjMzZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjU2IDE5MyI+PHBhdGggZmlsbD0iIzQyODVmNCIgZD0iTTU4LjE4MiAxOTIuMDVWOTMuMTRMMjcuNTA3IDY1LjA3N0wwIDQ5LjUwNHYxMjUuMDkxYzAgOS42NTggNy44MjUgMTcuNDU1IDE3LjQ1NSAxNy40NTV6Ii8+PHBhdGggZmlsbD0iIzM0YTg1MyIgZD0iTTE5Ny44MTggMTkyLjA1aDQwLjcyN2M5LjY1OSAwIDE3LjQ1NS03LjgyNiAxNy40NTUtMTcuNDU1VjQ5LjUwNWwtMzEuMTU2IDE3LjgzN2wtMjcuMDI2IDI1Ljc5OHoiLz48cGF0aCBmaWxsPSIjZWE0MzM1IiBkPSJtNTguMTgyIDkzLjE0bC00LjE3NC0zOC42NDdsNC4xNzQtMzYuOTg5TDEyOCA2OS44NjhsNjkuODE4LTUyLjM2NGw0LjY2OSAzNC45OTJsLTQuNjY5IDQwLjY0NEwxMjggMTQ1LjUwNHoiLz48cGF0aCBmaWxsPSIjZmJiYzA0IiBkPSJNMTk3LjgxOCAxNy41MDRWOTMuMTRMMjU2IDQ5LjUwNFYyNi4yMzFjMC0yMS41ODUtMjQuNjQtMzMuODktNDEuODktMjAuOTQ1eiIvPjxwYXRoIGZpbGw9IiNjNTIyMWYiIGQ9Im0wIDQ5LjUwNGwyNi43NTkgMjAuMDdMNTguMTgyIDkzLjE0VjE3LjUwNEw0MS44OSA1LjI4NkMyNC42MS03LjY2IDAgNC42NDYgMCAyNi4yM3oiLz48L3N2Zz4=",
-  "description": "Official Google remote MCP server for Gmail. Search threads, read conversations, manage labels, and draft messages. OAuth 2.0.",
+  "description": "Google's official Gmail MCP server: search, read, draft, send, label, and filter email.",
+  "author": {
+    "name": "Google",
+    "url": "https://workspace.google.com/"
+  },
   "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-  "instructions": "**⚠️ Apply for the [Google Workspace Developer Preview Program](https://developers.google.com/workspace/preview) first.** The Gmail MCP server (`gmailmcp.googleapis.com`) is preview-only. You can enable the API and list its tools without enrollment, but every tool call fails with \"The caller does not have permission\" until your Google Workspace organization is accepted into the program. A Workspace super-admin must enroll and wait for acceptance before this connection will work.\n\n**Requires your own Google Cloud OAuth client** — these servers do not support dynamic client registration.\n\n1. Enable the APIs in your Google Cloud project:\n   ```\n   gcloud services enable gmail.googleapis.com gmailmcp.googleapis.com\n   ```\n2. Configure the OAuth consent screen, then add these scopes:\n- `https://www.googleapis.com/auth/gmail.readonly`\n- `https://www.googleapis.com/auth/gmail.compose`\n3. Create an OAuth client (**Web application**) and register this redirect URI:\n   `http://localhost:3000/oauth-callback`\n4. Paste the **Client ID** and **Client Secret** into this form.\n\nEndpoints (if not auto-discovered from the server URL):\n- Authorization Server URL — `https://accounts.google.com`\n- Authorization Endpoint — `https://accounts.google.com/o/oauth2/v2/auth`\n- Token Endpoint — `https://oauth2.googleapis.com/token`\n\nSetup guide: https://developers.google.com/workspace/guides/configure-mcp-servers",
+  "documentation": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxLjMzZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjU2IDE5MyI+PHBhdGggZmlsbD0iIzQyODVmNCIgZD0iTTU4LjE4MiAxOTIuMDVWOTMuMTRMMjcuNTA3IDY1LjA3N0wwIDQ5LjUwNHYxMjUuMDkxYzAgOS42NTggNy44MjUgMTcuNDU1IDE3LjQ1NSAxNy40NTV6Ii8+PHBhdGggZmlsbD0iIzM0YTg1MyIgZD0iTTE5Ny44MTggMTkyLjA1aDQwLjcyN2M5LjY1OSAwIDE3LjQ1NS03LjgyNiAxNy40NTUtMTcuNDU1VjQ5LjUwNWwtMzEuMTU2IDE3LjgzN2wtMjcuMDI2IDI1Ljc5OHoiLz48cGF0aCBmaWxsPSIjZWE0MzM1IiBkPSJtNTguMTgyIDkzLjE0bC00LjE3NC0zOC42NDdsNC4xNzQtMzYuOTg5TDEyOCA2OS44NjhsNjkuODE4LTUyLjM2NGw0LjY2OSAzNC45OTJsLTQuNjY5IDQwLjY0NEwxMjggMTQ1LjUwNHoiLz48cGF0aCBmaWxsPSIjZmJiYzA0IiBkPSJNMTk3LjgxOCAxNy41MDRWOTMuMTRMMjU2IDQ5LjUwNFYyNi4yMzFjMC0yMS41ODUtMjQuNjQtMzMuODktNDEuODktMjAuOTQ1eiIvPjxwYXRoIGZpbGw9IiNjNTIyMWYiIGQ9Im0wIDQ5LjUwNGwyNi43NTkgMjAuMDdMNTguMTgyIDkzLjE0VjE3LjUwNEw0MS44OSA1LjI4NkMyNC42MS03LjY2IDAgNC42NDYgMCAyNi4yM3oiLz48L3N2Zz4=",
+  "instructions": "Bring your own Google OAuth client (Google has no dynamic client registration). One client works for every Google Workspace server.\n\n1. Enable the APIs: `gcloud services enable gmail.googleapis.com gmailmcp.googleapis.com`\n2. In **Google Auth Platform → Clients**, create a **Web application** client, select **Use this client for an AI-powered agent**, and add the redirect URI shown below.\n3. Paste its Client ID and Client Secret below.\n\n[Setup guide](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server)",
   "tools": [
     {
       "name": "create_draft",
-      "description": "Generate email messages in the drafts folder for review"
+      "description": "Creates a new draft email in the authenticated user's Gmail account.\n\nThis tool takes recipient addresses (`to`, `cc`, `bcc`), a `subject`, and body content as inputs. Plain text body content can be provided in `body` (do NOT format `body` with Markdown), and rich-text HTML content can be provided in `htmlBody` (use valid HTML tags for formatting; if both are provided, `body` serves as the plain-text alternative). If the draft is created as a reply to an existing message, the ID of the original message should be passed to the tool in the `replyToMessageId` field. Set `includeSignature` to true to append the user's configured Gmail web signature to the draft.\n\nReturns a Draft object with the `id`, `threadId`, and `viewUrl` fields populated."
     },
     {
-      "name": "create_label",
-      "description": "Establish new organizational labels"
+      "name": "update_draft",
+      "description": "Updates an existing draft email in the authenticated user's Gmail account. This operation supports merge semantics: fields provided in the request (non-empty) will overwrite the corresponding fields in the draft, while omitted (or empty) fields will preserve their existing values. Plain text body content can be provided in `body` (do NOT format `body` with Markdown), and rich-text HTML content can be provided in `htmlBody` (use valid HTML tags for formatting; if only one is provided, the other is cleared to keep content in sync). WARNING: Attachments are NOT merged. If the draft contains attachments, they will be removed unless they are explicitly re-provided in the `attachments` field of this request.\n\nReturns a Draft object with the `id`, `threadId`, and `viewUrl` fields populated."
     },
     {
-      "name": "get_thread",
-      "description": "Retrieve the full content of a conversation"
+      "name": "send_message",
+      "description": "Sends a new email message immediately from the authenticated user's Gmail account.\n\nTo send an existing draft message, provide the `draftId`. To send a new message, provide recipients in `to`, `cc`, or `bcc`, a `subject`, and message content in `body` or `htmlBody` (plain text in `body`, rich HTML in `htmlBody`; do NOT format `body` with Markdown). To thread the message under an existing thread or conversation, provide `replyThreadId` (preferred for send-only clients) or `replyToMessageId`. If sending a new message, attachments can be included via the `attachments` field, but the combined size cannot exceed 25MB. Set `includeSignature` to true to append the user's configured Gmail web signature when sending a new message (ignored if `draftId` is provided).\n\nReturns a Message object with the `id`, `threadId`, and `viewUrl` (if available) fields populated (plus `labelIds` when `draftId` is provided)."
     },
     {
-      "name": "label_message",
-      "description": "Apply labels to individual messages"
+      "name": "reply",
+      "description": "Replies to a specific email message in the authenticated user's Gmail account. Supports replying to only the sender or to all recipients (reply-all) via the `replyAll` parameter.\n\nRequires the `messageId` of the message to reply to. Plain text body content can be provided in `body` (do NOT format `body` with Markdown), and rich-text HTML content in `htmlBody` (use valid HTML tags). If `htmlBody` is not provided, then `body` is required. If `body` is not provided, then `htmlBody` is required. Attachments can be included via the `attachments` field, but the combined size cannot exceed 25MB. Set `includeSignature` to true to append the user's configured Gmail web signature to the reply. To reply to an existing thread, retrieve the thread via `get_thread` first to find the `messageId` of the latest message in that thread.\n\nReturns a Message object with the `id`, `threadId`, and `viewUrl` (if available) fields populated."
     },
     {
-      "name": "label_thread",
-      "description": "Apply labels to entire conversations"
+      "name": "forward",
+      "description": "Forwards a specific email message in the authenticated user's Gmail account. Optional comments can be added before the forwarded message using `forwardText` for plain text (do NOT format with Markdown) or `htmlBody` for rich HTML. Additional attachments can be included via the `attachments` field (in addition to any attachments on the original message), but the combined size cannot exceed 25MB. Set `includeSignature` to true to append the user's configured Gmail web signature to the forwarded message.\n\nReturns a Message object with the `id`, `threadId`, `originalMessageId`, and `viewUrl` (if available) fields populated."
     },
     {
       "name": "list_drafts",
-      "description": "List unsent email compositions"
+      "description": "Lists draft emails from the authenticated user's Gmail account, optionally filtered by a query string.\n\nNote: An empty JSON object `{}` represents zero matching items, not an error."
     },
     {
-      "name": "list_labels",
-      "description": "Show available organizational labels"
+      "name": "get_draft",
+      "description": "Retrieves a specific draft email from the authenticated user's Gmail account by ID, including its `viewUrl` for viewing and editing in the Gmail Web UI.\n\nThe optional `messageFormat` parameter controls the format of the draft returned. By default (or with `PLAIN_TEXT`), it returns the plain text body without the HTML body. Use `MINIMAL` to return snippet and key headers, `METADATA_ONLY` to exclude snippet, subject, and body, `FULL_CONTENT` for the complete draft including the HTML body, or `RAW` for the raw MIME message content (supported only for simple body-only drafts such as `text/plain`, `text/html`, or `multipart/alternative`; drafts with attachments, inline images, calendar invites, complex multi-part bodies, or large remote-stored bodies return `INVALID_ARGUMENT` - use `PLAIN_TEXT` or `FULL_CONTENT` otherwise)."
+    },
+    {
+      "name": "get_thread",
+      "description": "Retrieves an email thread from the authenticated user's Gmail account, including its `viewUrl` and its messages (each with its own `viewUrl`).\n\nDraft messages within a thread are omitted.\n\nUse `messageFormat` to control the returned message format: `PLAIN_TEXT` (default; plain text body without HTML), `FULL_CONTENT` (only when the HTML body is needed), `MINIMAL` (subject and snippet only, no body), or `METADATA_ONLY` (basic metadata: message and thread IDs, sender, recipients, `addressDisplayNames`, `viewUrl`, labels, timestamp, and size estimate; excludes subject, snippet, and body)."
+    },
+    {
+      "name": "get_message",
+      "description": "Retrieves a single email message in Gmail by `messageId`, including `viewUrl`, body content, and attachment metadata.\n\nUse this tool to inspect one individual email (exact wording, body, or attachments) rather than an entire conversation thread. Draft messages are not supported.\n\nUse `messageFormat` to control the returned format: `PLAIN_TEXT` (default; plain text body without HTML), `FULL_CONTENT` (only when HTML is needed), `MINIMAL` (subject and snippet, no body), `METADATA_ONLY` (message/thread ID, sender, recipients, `addressDisplayNames`, `viewUrl`, labels, timestamp, size estimate; no subject, snippet, or body), or `RAW` (raw MIME; simple body-only messages only—attachments, inline images, calendar invites, complex multi-part bodies, or large remote-stored bodies return `INVALID_ARGUMENT`; use `PLAIN_TEXT` or `FULL_CONTENT` otherwise)."
     },
     {
       "name": "search_threads",
-      "description": "Find conversations matching search criteria"
+      "description": "Searches and lists email threads in Gmail with search `query` and pagination (`pageSize` 1-50, default 20; `pageToken`).\n\nUse this tool to find matching thread IDs before reading full conversations or applying actions. Each returned thread includes `id`, `messageCount`, `viewUrl`, and up to 5 related messages (`id`, `viewUrl`, `sender`, recipients, `date`, `labelIds`). Use `view` to control populated fields (defaults to `THREAD_VIEW_MINIMAL`, adding `subject` and `snippet`). Full bodies, attachment metadata, and messages beyond the 5-message subset are not returned.\n\nNegated queries (such as `-is:starred`) still return a thread if at least one message matches. For an inbox category tab, pair `in:inbox` with `category:` (such as `in:inbox category:promotions`).\n\nNote: An empty JSON object `{}` represents zero matching items, not an error."
     },
     {
-      "name": "unlabel_message",
-      "description": "Remove labels from individual messages"
+      "name": "label_thread",
+      "description": "Adds labels to an entire thread in the authenticated user's Gmail account. This operation affects all messages currently in the thread and any future messages added to it.\n\nIf unsure of a user label's ID, use the `list_labels` tool first to discover available labels and their IDs. To move a thread to a different inbox category tab, add the target `CATEGORY_*` label (e.g. `CATEGORY_PERSONAL` for Primary); Gmail automatically removes the previous category. To move a thread to Trash or mark it as Spam, please use the `trash_thread` or `mark_thread_spam` tool instead."
     },
     {
       "name": "unlabel_thread",
-      "description": "Remove labels from entire conversations"
+      "description": "Removes labels from an entire thread in the authenticated user's Gmail account. This operation affects all messages currently in the thread.\n\nUse `unlabel_thread` when removing labels from an email or thread (such as marking it as read by removing `UNREAD`, archiving it by removing `INBOX`, or removing user-defined labels), even if the thread currently contains only 1 message. If unsure of a user label's ID, use the `list_labels` tool first."
+    },
+    {
+      "name": "apply_sensitive_thread_label",
+      "description": "Prefer `trash_thread` or `mark_thread_spam` instead.\n\nAdds a sensitive label (Trash or Spam) to a single thread in the authenticated user's Gmail account. This operation affects all messages currently in the thread.\n\nUse `apply_sensitive_thread_label` when applying Trash or Spam to exactly 1 thread."
+    },
+    {
+      "name": "trash_thread",
+      "description": "Moves an entire thread to the Trash (soft delete) in the authenticated user's Gmail account. This operation affects all messages currently in the thread.\n\nThis is the default tool (along with `trash_message`) when a user asks to 'delete', 'remove', or 'get rid of' an email or thread without explicitly requesting permanent, irreversible deletion. Use `trash_thread` when trashing a thread, even if it currently contains only 1 message. Trashing at the thread level ensures all current messages in the thread are moved to Trash."
+    },
+    {
+      "name": "untrash_thread",
+      "description": "Removes an entire thread from the Trash in the authenticated user's Gmail account. This does not return the thread to the Inbox; to move it to the Inbox, add the `INBOX` label separately."
+    },
+    {
+      "name": "mark_thread_spam",
+      "description": "Marks an entire thread as Spam in the authenticated user's Gmail account. This operation affects all messages currently in the thread.\n\nUse `mark_thread_spam` when marking a thread as spam, even if it currently contains only 1 message. Marking spam at the thread level ensures all current messages in the thread are marked as Spam."
+    },
+    {
+      "name": "unmark_thread_spam",
+      "description": "Unmarks an entire thread as Spam in the authenticated user's Gmail account. This does not return the thread to the Inbox; to move it to the Inbox, add the `INBOX` label separately."
+    },
+    {
+      "name": "list_labels",
+      "description": "Lists all labels available in the authenticated user's Gmail account. Use this tool to discover the `labelId` and display `name` of each label in `labels` before calling `label_thread`, `unlabel_thread`, `label_message`, or `unlabel_message`. Note: the system labels, `DRAFT` and `SENT`, cannot be set on messages and are read only.\n\nInbox category tabs are represented by system labels: `CATEGORY_PERSONAL` (Primary), `CATEGORY_SOCIAL` (Social), `CATEGORY_PROMOTIONS` (Promotions), `CATEGORY_UPDATES` (Updates), and `CATEGORY_FORUMS` (Forums). A message has at most one category: adding a category label moves the message to that tab and automatically removes its previous category, and removing a category label without adding another moves the message to Primary.\n\nNote: An empty JSON object `{}` represents zero matching items, not an error."
+    },
+    {
+      "name": "label_message",
+      "description": "Adds one or more labels to a specific message in the authenticated user's Gmail account.\n\nTo find the message ID, use the `get_thread` tool. If unsure of a user label's ID, use the `list_labels` tool first to discover available labels and their IDs.\nTo move a message to a different inbox category tab, add the target `CATEGORY_*` label (e.g. `CATEGORY_PERSONAL` for Primary); Gmail automatically removes the previous category.\nTo move a specific message to Trash or mark it as Spam, please use the `trash_message` or `mark_message_spam` tool instead."
+    },
+    {
+      "name": "update_message_labels",
+      "description": "Atomically adds and/or removes labels from a specific message in the authenticated user's Gmail account.\n\nRequires at least one of `addLabelIds` or `removeLabelIds` to be provided. Moving an email between labels can be accomplished in a single call by specifying the target label in `addLabelIds` and the current label in `removeLabelIds`.\nFor inbox category tabs, adding the target `CATEGORY_*` label (e.g. `CATEGORY_PERSONAL` for Primary) is sufficient; Gmail automatically removes the previous category.\n`TRASH` and `SPAM` cannot be added or removed with this tool."
+    },
+    {
+      "name": "unlabel_message",
+      "description": "Removes one or more labels from a specific message in the authenticated user's Gmail account. To find the message ID, use the `get_thread` tool. If unsure of a user label's ID, use the `list_labels` tool first to discover available labels and their IDs."
+    },
+    {
+      "name": "apply_sensitive_message_label",
+      "description": "Prefer `trash_message` or `mark_message_spam` instead.\n\nAdds a sensitive label (Trash or Spam) to a single message in the authenticated user's Gmail account.\n\nUse `apply_sensitive_message_label` when applying Trash or Spam to exactly 1 message. If the message belongs to a thread that should be labeled as a whole, prefer `trash_thread` or `mark_thread_spam`.\n\nTo find the message ID, use the `get_thread` tool. To find the draft message ID, use tools like `list_drafts`."
+    },
+    {
+      "name": "trash_message",
+      "description": "Moves a specific message to the Trash (soft delete) in the authenticated user's Gmail account.\n\nThis is the default tool (along with `trash_thread`) when a user asks to 'delete', 'remove', or 'get rid of' a message without explicitly requesting permanent, irreversible deletion. Use `trash_message` when targeting a specific message within a thread. To trash an entire thread or a single-message thread, prefer `trash_thread`.\n\nTo find the message ID, use the `get_thread` tool. To find the draft message ID, use tools like `list_drafts`."
+    },
+    {
+      "name": "untrash_message",
+      "description": "Removes a specific message from the Trash in the authenticated user's Gmail account. This does not return the message to the Inbox; to move it to the Inbox, add the `INBOX` label separately.\n\nTo find the message ID, use the `get_thread` tool."
+    },
+    {
+      "name": "mark_message_spam",
+      "description": "Marks a specific message as Spam in the authenticated user's Gmail account.\n\nTo find the message ID, use the `get_thread` tool."
+    },
+    {
+      "name": "unmark_message_spam",
+      "description": "Unmarks a specific message as Spam in the authenticated user's Gmail account. This does not return the message to the Inbox; to move it to the Inbox, add the `INBOX` label separately.\n\nTo find the message ID, use the `get_thread` tool."
+    },
+    {
+      "name": "create_label",
+      "description": "Creates a new label in the authenticated user's Gmail account.\nSupports creating nested labels (sub-labels) using a forward slash (e.g., 'Projects/Alpha/Sprint-1').\nBy default, parent labels will be automatically created if they do not exist."
+    },
+    {
+      "name": "create_filter",
+      "description": "Creates a new email filter and routing rule in the authenticated user's Gmail account.\n\nA filter defines matching `criteria` and an `action` to apply to matching incoming messages. All populated `criteria` fields are combined with AND. Prefer dedicated criteria fields (`from`, `to`, `subject`, `containWords`, `doesNotContainWords`); `containWords` is OR-matched (matches if a message contains any entry). Use `query` only for Gmail search syntax they cannot express; `query` is mutually exclusive with `containWords` and `doesNotContainWords` (include all required and excluded word conditions in `query` instead).\n\nIn `action`, specify label IDs (not display names) in `addLabelIds` and `removeLabelIds` (for example, `STARRED` to star, or removing `INBOX` to auto-archive). A filter can add at most one user label and one `CATEGORY_*` label."
+    },
+    {
+      "name": "update_label",
+      "description": "Modifies an existing label's name, color, and visibility settings in the user's Gmail account."
+    },
+    {
+      "name": "list_filters",
+      "description": "Lists the user-defined email filters and routing rules in the authenticated user's Gmail account.\n\nThis tool supports pagination. It returns a list of filters, including their unique `id`, matching `criteria` (such as `from`, `to`, `subject`, `containWords`, `doesNotContainWords`, `query`), and the `action` applied to matched messages (such as `addLabelIds` or `removeLabelIds`).\n\nTo retrieve subsequent pages of results, pass the `nextPageToken` returned in the previous response as `pageToken`.\n\nNote: An empty JSON object `{}` represents zero matching items, not an error."
     }
   ],
   "prompts": [],
@@ -53,13 +138,21 @@
   "oauth_config": {
     "name": "Gmail",
     "server_url": "https://gmailmcp.googleapis.com/mcp/v1",
+    "auth_server_url": "https://accounts.google.com",
     "client_id": "",
     "redirect_uris": ["http://localhost:8080/oauth/callback"],
-    "scopes": ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose"],
+    "scopes": [
+      "https://www.googleapis.com/auth/gmail.readonly",
+      "https://www.googleapis.com/auth/gmail.compose",
+      "https://www.googleapis.com/auth/gmail.modify",
+      "https://www.googleapis.com/auth/gmail.settings.basic"
+    ],
     "description": "Gmail MCP Server (Google OAuth 2.0)",
     "default_scopes": [
       "https://www.googleapis.com/auth/gmail.readonly",
-      "https://www.googleapis.com/auth/gmail.compose"
+      "https://www.googleapis.com/auth/gmail.compose",
+      "https://www.googleapis.com/auth/gmail.modify",
+      "https://www.googleapis.com/auth/gmail.settings.basic"
     ],
     "supports_resource_metadata": true
   },
@@ -73,13 +166,10 @@
     },
     "works_in_archestra": true
   },
-  "author": {
-    "name": "Google"
-  },
   "server": {
     "type": "remote",
     "url": "https://gmailmcp.googleapis.com/mcp/v1",
-    "docs_url": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+    "docs_url": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server"
   },
   "github_info": null,
   "programming_language": null

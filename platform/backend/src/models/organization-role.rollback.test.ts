@@ -69,7 +69,7 @@ describe("OrganizationRoleModel", () => {
     test("returns valid permissions unchanged", () => {
       const permissions = {
         agent: ["read", "create"],
-        log: ["read"],
+        log: ["read", "read-metadata"],
       };
 
       expect(OrganizationRoleModel.sanitizePermissions(permissions)).toEqual(
@@ -85,7 +85,8 @@ describe("OrganizationRoleModel", () => {
           unknownResource: ["read"],
         }),
       ).toEqual({
-        log: ["read"],
+        // log:read implies log:read-metadata.
+        log: ["read", "read-metadata"],
         llmLimit: ["read"],
       });
     });

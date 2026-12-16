@@ -513,6 +513,7 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 status,
                 setup,
                 run: run_steps(sources.runs, app.id),
+                part_run: sources.runs.part(app.id),
             }
         })
         .collect()

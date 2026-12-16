@@ -14,6 +14,7 @@
 //! credential. The entries hold hashes, names and paths, no value.
 
 pub mod claude_code;
+pub mod codex;
 
 use super::paths::Environment;
 use super::profile::Os;
@@ -45,6 +46,7 @@ pub(crate) fn find_on(os: Os, client_id: &str, env: &Environment) -> Option<Lega
     }
     match client_id {
         claude_code::CLIENT_ID => claude_code::find(os, env),
+        codex::CLIENT_ID => codex::find(os, env),
         _ => None,
     }
 }
@@ -92,8 +94,13 @@ mod tests {
         std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
         std::fs::write(&path, "{}").expect("receipt");
         assert_eq!(find_on(Os::Unix, "claude-code", &env), None);
-        // The removal list of an earlier version is built in for Claude
-        // Code only.
+        // The same for Codex, whose startup check is its own.
+        std::fs::write(archestra.join("codex-startup-guard.sh"), "#!/bin/bash\n").expect("guard");
+        assert!(find_on(Os::Unix, "codex", &env).is_some());
+        let path = receipt::receipt_path(home.path(), "codex");
+        std::fs::write(&path, "{}").expect("receipt");
         assert_eq!(find_on(Os::Unix, "codex", &env), None);
+        // No removal list is built in for the other apps.
+        assert_eq!(find_on(Os::Unix, "cursor", &env), None);
     }
 }

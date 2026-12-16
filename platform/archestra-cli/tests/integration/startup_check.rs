@@ -378,10 +378,11 @@ fn the_whole_app_is_disconnected_from_the_screen() {
         assert_eq!(mock.revokes(), vec![plan.revoke_token.clone()], "{name}");
         assert!(pending::load(&home).is_empty(), "{name}");
         remove_program(&home);
-        assert_eq!(
-            computer.tree(),
-            before,
-            "{name}: the disconnect left a change"
+        let now = computer.tree();
+        assert!(
+            now == before,
+            "{name}: the disconnect left a change\n{}",
+            crate::connect::differences(&before, &now)
         );
     });
 }
@@ -514,10 +515,49 @@ fn the_permission_rules_follow_a_new_tool_prefix() {
     )
     .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
     remove_program(&home);
-    assert_eq!(computer.tree(), before, "the disconnect left a change");
+    let now = computer.tree();
+    assert!(
+        now == before,
+        "the disconnect left a change\n{}",
+        crate::connect::differences(&before, &now)
+    );
     assert!(
         rules("acme__")
             .iter()
             .all(|rule| !allow(&computer).contains(rule))
     );
+}
+
+#[test]
+fn the_program_answers_for_codex_too() {
+    let home = tempfile::tempdir().expect("home");
+    let ask = |app: &str| {
+        Command::new(PROGRAM)
+            .args([
+                "startup-check",
+                "run",
+                app,
+                "--shell",
+                "sh",
+                "--protocol",
+                "1",
+            ])
+            .args(["--", "exec", "hello"])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .env("ARCHESTRA_CODEX_GUARD", "0")
+            .stdin(Stdio::null())
+            .output()
+            .expect("the program runs")
+    };
+    // Not connected on this computer: Codex starts plainly.
+    let codex = ask("codex");
+    assert_eq!(codex.status.code(), Some(0));
+    assert_eq!(codex.stdout, b"R\0");
+    // An app without a check is a usage error: the function starts it
+    // plainly on its own.
+    let other = ask("gemini");
+    assert_eq!(other.status.code(), Some(2));
+    assert!(other.stdout.is_empty());
 }

@@ -70,7 +70,8 @@ function codexAttributionHeaderLines(proxy: SetupScriptProxySection): string {
   return lines.join("\n");
 }
 
-const CODEX_HELPER_APPROVALS_NOTICE =
+/** Printed once the guardrail helpers are approved; the plan prints it too. */
+export const CODEX_HELPER_APPROVALS_NOTICE =
   "Codex can call the guardrail helpers without asking each time. Required human reviews still apply.";
 
 /**

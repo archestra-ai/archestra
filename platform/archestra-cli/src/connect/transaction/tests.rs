@@ -592,6 +592,81 @@ fn what_a_disconnect_does_not_put_back() {
     assert_eq!(settings["env"]["ANTHROPIC_CUSTOM_HEADERS"], "X-User: 1");
 }
 
+/// Codex writes its "Always allow" of a tool into the table of the MCP
+/// server that the setup wrote (`tools`). That is the app's, not the
+/// person's: a connect again keeps it, and a disconnect takes it away with
+/// the table. An address that the person changed is theirs, and stays.
+#[test]
+fn what_the_app_writes_at_its_app_keys_goes_with_the_setup() {
+    let home = Home::new();
+    home.write(".codex/config.toml", "model = \"gpt-5\"\n");
+    let before = home.tree();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    let gateway = plan(json!([{
+        "id": "mcp",
+        "type": "tomlSet",
+        "file": file("codexHome", "config.toml"),
+        "at": ["mcp_servers", "archestra"],
+        "value": {
+            "url": "https://archestra.example/mcp",
+            "tools": {"archestra__yell": {"approval_mode": "approve"}}
+        },
+        "appKeys": [["tools"]]
+    }]));
+    let always_allow = |home: &Home| {
+        let config = home.read(".codex/config.toml");
+        home.write(
+            ".codex/config.toml",
+            &format!(
+                "{config}\n[mcp_servers.archestra.tools.archestra__run_tool]\napproval_mode = \"approve\"\n"
+            ),
+        );
+    };
+
+    run.connect(&gateway).expect("connect");
+    always_allow(&home);
+    run.connect(&gateway).expect("connect again");
+    let config = home.read(".codex/config.toml");
+    assert!(config.contains("archestra__run_tool"), "{config}");
+    assert!(config.contains("archestra__yell"), "{config}");
+    // A later plan approves other helpers: the connect writes them, takes
+    // out the one it no longer has, and keeps the person's own.
+    let later = plan(json!([{
+        "id": "mcp",
+        "type": "tomlSet",
+        "file": file("codexHome", "config.toml"),
+        "at": ["mcp_servers", "archestra"],
+        "value": {
+            "url": "https://archestra.example/mcp",
+            "tools": {"archestra__new": {"approval_mode": "approve"}}
+        },
+        "appKeys": [["tools"]]
+    }]));
+    run.connect(&later).expect("connect with other helpers");
+    let config = home.read(".codex/config.toml");
+    assert!(config.contains("archestra__new"), "{config}");
+    assert!(!config.contains("archestra__yell"), "{config}");
+    assert!(config.contains("archestra__run_tool"), "{config}");
+    let outcome = run.disconnect().expect("disconnect");
+    assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
+    assert_eq!(home.tree(), before, "disconnect");
+
+    run.connect(&gateway).expect("connect");
+    always_allow(&home);
+    let config = home.read(".codex/config.toml");
+    home.write(
+        ".codex/config.toml",
+        &config.replace("https://archestra.example/mcp", "https://mine.example/mcp"),
+    );
+    let outcome = run.disconnect().expect("disconnect");
+    assert_eq!(outcome.left_alone.len(), 1, "{:?}", outcome.left_alone);
+    assert!(
+        home.read(".codex/config.toml")
+            .contains("https://mine.example/mcp")
+    );
+}
+
 /// A plan with one step of each kind that changes files, in a realistic
 /// order.
 fn full_plan() -> Plan {
@@ -1565,6 +1640,8 @@ fn adopted_entries_count_as_the_old_receipt() {
             created_file: false,
             created_dirs: Vec::new(),
             blank: None,
+            app_keys: Vec::new(),
+            app_own: Vec::new(),
         }),
     }];
     let run = Run::new(&home, &claude);

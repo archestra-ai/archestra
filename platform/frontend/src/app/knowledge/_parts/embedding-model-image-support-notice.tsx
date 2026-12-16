@@ -11,7 +11,11 @@ import { Info, Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import type { ModelWithApiKeys } from "@/lib/llm-models.query";
 
 const DISMISSED_MODEL_STORAGE_PREFIX =
@@ -88,32 +92,37 @@ export function EmbeddingModelImageSupportNotice({
   return (
     <InlineNotice role="note" variant="warning" className={className}>
       <Info />
-      <code className="break-all font-medium">{modelKey}</code>
-      <InlineNoticeText className="flex-1 basis-64">
-        Handles text only. Choose a multimodal embedding model to sync supported
-        image files.{" "}
-        <a
-          href={getDocsUrl(
-            DocsPage.PlatformKnowledgeSettings,
-            "image-embedding",
-          )}
-          target="_blank"
-          rel="noreferrer"
-          className="underline decoration-dotted underline-offset-4 hover:decoration-solid"
-        >
-          Learn more
-        </a>
-      </InlineNoticeText>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <InlineNoticeBody>
+        <code className="break-all font-medium">{modelKey}</code>
+        <InlineNoticeText>
+          Handles text only. Choose a multimodal embedding model to sync
+          supported image files.{" "}
+          <a
+            href={getDocsUrl(
+              DocsPage.PlatformKnowledgeSettings,
+              "image-embedding",
+            )}
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-dotted underline-offset-4 hover:decoration-solid"
+          >
+            Learn more
+          </a>
+        </InlineNoticeText>
+      </InlineNoticeBody>
+      <div
+        data-slot="inline-notice-action"
+        className="ml-auto flex shrink-0 items-center gap-1"
+      >
         {showSettingsLink && (
-          <Button variant="outline" size="sm" asChild>
+          <Button variant="outline" size="xs" asChild>
             <Link href="/settings/knowledge#embedding-configuration">
               <Settings2 className="size-3.5" />
               <span>Embedding settings</span>
             </Link>
           </Button>
         )}
-        <Button variant="ghost" size="sm" onClick={handleDismiss}>
+        <Button variant="ghost" size="xs" onClick={handleDismiss}>
           <span>Dismiss</span>
         </Button>
       </div>

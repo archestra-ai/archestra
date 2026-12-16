@@ -797,7 +797,7 @@ jobs:
   # once with git and once without it: git is needed only for skills and
   # plugins, and without it a plan that has them is refused before anything
   # changes. A static release build with the dev commands connects Claude
-  # Code or Codex from each plan fixture in a Debian slim container and takes the
+  # Code from each plan fixture in a Debian slim container and takes the
   # setup off again; the checks are in platform/archestra-cli/tests/clean-image.
   # The macOS and Windows runners have Node and Python, so they cannot stand
   # in for a clean computer.

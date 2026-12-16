@@ -56,8 +56,8 @@ const LlmOauthClientProviderKeyBodySchema = z.object({
  * Both grant types share one body shape. `grantType` defaults to
  * `client_credentials` so existing callers keep working unchanged.
  * - client_credentials: a shared application credential scoped to the
- *   organization; requires selected `providerApiKeys` or current-and-future
- *   provider access when LLM Proxy is enabled. `redirectUris` is ignored.
+ *   organization; requires selected `providerApiKeys`, model pools, auto
+ *   routers or current-and-future provider access when LLM Proxy is enabled. `redirectUris` is ignored.
  * - authorization_code: requires `redirectUris`; its tokens are user-bound, so
  *   the proxy resolves the acting user's own provider keys, cost limits, and
  *   policies. `providerApiKeys` never apply — the acting user's own keys
@@ -194,13 +194,15 @@ const validateOauthClientBody = (
   if (
     value.scopes.includes(LLM_PROXY_OAUTH_SCOPE) &&
     !value.includeFutureProviders &&
-    (!value.providerApiKeys || value.providerApiKeys.length === 0)
+    !value.providerApiKeys?.length &&
+    !value.modelPoolIds?.length &&
+    !value.autoRouterIds?.length
   ) {
     ctx.addIssue({
       code: "custom",
       path: ["providerApiKeys"],
       message:
-        "At least one provider API key is required for client_credentials clients",
+        "At least one provider API key, model pool or auto router is required for client_credentials clients",
     });
   }
 };
@@ -409,6 +411,8 @@ export async function updateOauthClient(params: {
         provider,
         providerApiKeyId,
       })),
+    modelPoolIds: body.modelPoolIds ?? existing.modelPoolIds,
+    autoRouterIds: body.autoRouterIds ?? existing.autoRouterIds,
     allowedGatewayIds: body.allowedGatewayIds ?? existing.allowedGatewayIds,
     redirectUris: body.redirectUris ?? existing.redirectUris,
   });

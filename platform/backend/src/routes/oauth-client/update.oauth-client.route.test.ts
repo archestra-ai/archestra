@@ -308,3 +308,52 @@ test("an icon is kept when an update omits it and cleared by null", async ({
   expect(cleared.statusCode, cleared.body).toBe(200);
   expect(cleared.json().icon).toBeNull();
 });
+
+test("a client keeping its model pools may drop its last provider key", async ({
+  makeMember,
+  makeSecret,
+  makeLlmProviderApiKey,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  const secret = await makeSecret();
+  const key = await makeLlmProviderApiKey(ctx.organizationId, secret.id, {
+    provider: "openai",
+  });
+  const pool = await ModelPoolModel.create({
+    organizationId: ctx.organizationId,
+    input: {
+      name: "kept-pool",
+      members: [
+        {
+          providerApiKeyId: key.id,
+          modelId: "gpt-4o",
+          priority: 1,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    },
+  });
+  const { oauthClient } = await ManagedOauthClientModel.create({
+    organizationId: ctx.organizationId,
+    authorId: ctx.user.id,
+    name: "Pool client",
+    providerApiKeys: [{ provider: "openai", providerApiKeyId: key.id }],
+    modelPoolIds: [pool.id],
+  });
+  const update = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: `/api/oauth-clients/${oauthClient.id}`,
+      payload: { name: oauthClient.name, scopes: ["llm:proxy"], ...payload },
+    });
+
+  // The omitted pools stay on the client, so it still reaches the proxy.
+  const dropped = await update({ providerApiKeys: [] });
+  expect(dropped.statusCode, dropped.body).toBe(200);
+  expect(dropped.json()).toMatchObject({
+    providerApiKeys: [],
+    modelPoolIds: [pool.id],
+  });
+  expect((await update({ modelPoolIds: [] })).statusCode).toBe(400);
+});

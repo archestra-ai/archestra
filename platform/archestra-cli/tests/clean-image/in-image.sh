@@ -7,16 +7,17 @@
 # that `node`, `python3` and `python` are not on the PATH, and that git is
 # there or not as said. Then, for each plan of the folder (Windows plans
 # aside), on a scratch home folder that holds a person's own Claude Code
-# files and `.bashrc`:
+# and Codex files and `.bashrc`:
 #
 # - a plan that needs git, in an image without git: `archestra dev
 #   apply-plan` refuses, says to install git or untick skills and plugins,
-#   and changes nothing, and `claude` never runs;
+#   and changes nothing, and the app's command never runs;
 # - any other plan: `archestra dev apply-plan` connects, each step's change
 #   is in place, and `archestra dev undo <app>` brings the home folder back
 #   to what it was, byte for byte, with the same modes.
 #
-# `claude` is claude-stand-in.sh. The check stops at the first failure and
+# `claude` is claude-stand-in.sh and `codex` is codex-stand-in.sh; both log
+# their calls to one file. The check stops at the first failure and
 # prints the program's output.
 # shellcheck disable=SC2016 # `$name` in single quotes is a jq variable.
 set -eu
@@ -69,7 +70,8 @@ same_tree() { # same_tree <tree before> <what>
   fi
 }
 
-# A person's own files: Claude Code's two files, a shell profile, and the
+# A person's own files: Claude Code's two files, Codex's config, a shell
+# profile, and the
 # program, which `archestra connect` puts there before the setup (`dev
 # apply-plan` installs nothing).
 seed_home() {
@@ -77,6 +79,9 @@ seed_home() {
   printf '{\n  "numStartups": 12,\n  "theme": "dark"\n}\n' >"$home/.claude.json"
   printf '{\n  "permissions": {\n    "allow": [\n      "Bash(ls:*)"\n    ]\n  },\n  "env": {\n    "EDITOR": "vi"\n  }\n}\n' \
     >"$home/.claude/settings.json"
+  mkdir -p "$home/.codex"
+  printf '# My Codex settings.\nmodel = "gpt-5" # the default\nmodel_provider = "openai"\n\n[mcp_servers.notes]\ncommand = "notes-server"\n' \
+    >"$home/.codex/config.toml"
   printf '# my own lines\nexport EDITOR=vi\n' >"$home/.bashrc"
   printf 'program\n' >"$home/.archestra/bin/archestra"
   chmod 755 "$home/.archestra/bin/archestra"
@@ -87,6 +92,7 @@ file_of() { # file_of <base> <rel>
     home | claudeConfigHome) printf '%s/%s' "$home" "$2" ;;
     archestraDir) printf '%s/.archestra/%s' "$home" "$2" ;;
     claudeConfigDir) printf '%s/.claude/%s' "$home" "$2" ;;
+    codexHome) printf '%s/.codex/%s' "$home" "$2" ;;
     *) die "$name: unknown base $1" ;;
   esac
 }
@@ -100,6 +106,13 @@ run() { # run <output file> <arguments...>: sets $code
   code=$?
   set -e
 }
+
+# The line that holds the TOML value of a step (input) in its file: a table
+# has its header, any other value its `key = value` line. The fixtures' keys
+# and values need no other quoting than JSON's, which TOML shares for them.
+TOML_LINE='. as $step | ($step.at | map(if test("^[A-Za-z0-9_-]+$") then . else tojson end)) as $keys
+  | if ($step.value | type) == "object" then "[" + ($keys | join(".")) + "]"
+    else ($keys[-1]) + " = " + ($step.value | tojson) end'
 
 # Each step's change is in place after the connect.
 check_steps() {
@@ -132,24 +145,43 @@ check_steps() {
           fi
         done
         ;;
+      tomlSet)
+        file=$(file_of "$(jq -r .file.base "$step")" "$(jq -r .file.rel "$step")")
+        grep -qxF "$(jq -r "$TOML_LINE" "$step")" "$file" ||
+          die "$name: step $id is not in $file" "$dir/apply.out"
+        ;;
+      codexMarketplace)
+        grep -qxF "[marketplaces.$(jq -r .name "$step")]" "$home/.codex/config.toml" ||
+          die "$name: step $id: the marketplace is not in config.toml" "$dir/apply.out"
+        grep -qxF "plugin marketplace add $(jq -r .cloneUrl "$step")" "$dir/app.log" ||
+          die "$name: step $id: codex did not add the marketplace" "$dir/apply.out"
+        ;;
       claudeCodeMarketplace)
         jq -e --slurpfile step "$step" \
           '.extraKnownMarketplaces[$step[0].name].source.url == $step[0].cloneUrl' \
           "$home/.claude/settings.json" >/dev/null ||
           die "$name: step $id: the marketplace is not declared" "$dir/apply.out"
-        grep -qxF "plugin marketplace add --scope user $(jq -r .cloneUrl "$step")" "$dir/claude.log" ||
+        grep -qxF "plugin marketplace add --scope user $(jq -r .cloneUrl "$step")" "$dir/app.log" ||
           die "$name: step $id: claude did not add the marketplace" "$dir/apply.out"
         ;;
       command)
-        grep -qxF "$(jq -r '.argv[1:] | join(" ")' "$step")" "$dir/claude.log" ||
-          die "$name: step $id: claude did not run $(jq -c .argv "$step")" "$dir/apply.out"
+        grep -qxF "$(jq -r '.argv[1:] | join(" ")' "$step")" "$dir/app.log" ||
+          die "$name: step $id: the app did not run $(jq -c .argv "$step")" "$dir/apply.out"
         if [ "$(jq -r '.present // empty' "$step")" ]; then
           file=$(file_of "$(jq -r .present.file.base "$step")" "$(jq -r .present.file.rel "$step")")
-          jq -e --slurpfile doc "$file" '. as $step | $doc[0] | getpath($step.present.at) != null' "$step" \
-            >/dev/null || die "$name: step $id: its result is not in $file" "$dir/apply.out"
+          case $file in
+            *.toml)
+              # A table: its header.
+              grep -qxF "$(jq -r '{at: .present.at, value: {}} | '"$TOML_LINE" "$step")" "$file"
+              ;;
+            *)
+              jq -e --slurpfile doc "$file" '. as $step | $doc[0] | getpath($step.present.at) != null' "$step" \
+                >/dev/null
+              ;;
+          esac || die "$name: step $id: its result is not in $file" "$dir/apply.out"
         fi
         ;;
-      jsonRemove | note) ;; # Nothing to see on a home folder that never had the key.
+      jsonRemove | tomlRemove | note) ;; # Nothing to see on a home folder that never had the key.
       *) die "$name: step $id has the type $type, which this check does not know yet: teach it" "$dir/apply.out" ;;
     esac
     i=$((i + 1))
@@ -183,11 +215,13 @@ for plan in "$plans"/*.json; do
   home=$dir/home
   mkdir -p "$home" "$dir/bin"
   seed_home
-  printf '#!/bin/sh\nexec /bin/sh %s %s "$@"\n' "$here/claude-stand-in.sh" "$dir/claude.log" >"$dir/bin/claude"
-  chmod 755 "$dir/bin/claude"
-  : >"$dir/claude.log"
-  jq '[.steps[] | select(.type == "claudeCodeMarketplace") | {key: .cloneUrl, value: .name}] | from_entries' \
-    "$plan" >"$dir/claude.log.marketplaces.json"
+  for app_command in claude codex; do
+    printf '#!/bin/sh\nexec /bin/sh %s %s "$@"\n' "$here/$app_command-stand-in.sh" "$dir/app.log" >"$dir/bin/$app_command"
+    chmod 755 "$dir/bin/$app_command"
+  done
+  : >"$dir/app.log"
+  jq '[.steps[] | select(.type == "claudeCodeMarketplace" or .type == "codexMarketplace") | {key: .cloneUrl, value: .name}] | from_entries' \
+    "$plan" >"$dir/app.log.marketplaces.json"
   app=$(jq -r .clientId "$plan")
   before=$(tree_of "$home")
 
@@ -196,7 +230,7 @@ for plan in "$plans"/*.json; do
     refusal=$code
     [ "$refusal" -ne 0 ] || die "$name: dev apply-plan connected without git" "$dir/apply.out"
     grep -qF "$GIT_MESSAGE" "$dir/apply.out" || die "$name: no git message (exit $refusal)" "$dir/apply.out"
-    [ ! -s "$dir/claude.log" ] || die "$name: claude ran: $(cat "$dir/claude.log")"
+    [ ! -s "$dir/app.log" ] || die "$name: the app ran: $(cat "$dir/app.log")"
     same_tree "$before" "after the refusal"
     run "$dir/undo.out" dev undo "$app"
     if [ "$code" -ne 0 ] || ! grep -qF "There is nothing to remove." "$dir/undo.out"; then
@@ -214,12 +248,12 @@ for plan in "$plans"/*.json; do
   [ -f "$home/.archestra/connections/$app.json" ] || die "$name: no receipt" "$dir/apply.out"
   check_steps
   [ "$(tree_of "$home")" != "$before" ] || die "$name: the setup changed nothing" "$dir/apply.out"
-  calls=$(wc -l <"$dir/claude.log")
+  calls=$(wc -l <"$dir/app.log")
   run "$dir/undo.out" dev undo "$app"
   [ "$code" -eq 0 ] || die "$name: dev undo ended with $code" "$dir/undo.out"
   grep -qE '^  .+   disconnected$' "$dir/undo.out" || die "$name: not disconnected" "$dir/undo.out"
   same_tree "$before" "after dev undo"
-  echo "ok   $name: connected ($calls claude calls) and disconnected, home folder as before"
+  echo "ok   $name: connected ($calls app calls) and disconnected, home folder as before"
   connected=$((connected + 1))
 done
 

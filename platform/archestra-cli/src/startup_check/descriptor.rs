@@ -50,6 +50,10 @@ pub struct Descriptor {
     pub refresh: Option<Refresh>,
     #[serde(default)]
     pub permissions: Option<Permissions>,
+    /// The setup has the LLM proxy and the app must call each tool itself,
+    /// so the proxy sees it (Codex: no code mode, no web search of its own).
+    #[serde(default)]
+    pub direct_tools: bool,
 }
 
 impl Descriptor {
@@ -77,7 +81,7 @@ pub struct Resource {
     pub reference: Option<String>,
 }
 
-/// When the managed instructions are not passed to the app.
+/// When the managed instructions are not passed to the app, and how.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptRules {
@@ -85,6 +89,22 @@ pub struct PromptRules {
     pub skip_subcommands: Vec<String>,
     #[serde(default)]
     pub skip_flags: Vec<String>,
+    #[serde(default)]
+    pub style: PromptStyle,
+}
+
+/// How the instructions reach the app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PromptStyle {
+    /// `--append-system-prompt-file <file>` (Claude Code).
+    #[default]
+    AppendSystemPromptFile,
+    /// `-c developer_instructions="<text>"` (Codex).
+    CodexDeveloperInstructions,
+    /// A style from a newer deployment: no instructions argument.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Where the managed instructions come from.
@@ -100,6 +120,10 @@ pub struct Refresh {
     pub marketplace: String,
     #[serde(default)]
     pub plugins: Vec<String>,
+    /// The app's arguments for each command, in order. Absent: Claude
+    /// Code's commands for the marketplace and its plugins.
+    #[serde(default)]
+    pub commands: Option<Vec<Vec<String>>>,
 }
 
 /// The permission rules a setup owns, for the tool-prefix sync.
@@ -129,6 +153,11 @@ pub fn prompt_path(archestra_dir: &Path, client_id: &str) -> PathBuf {
 /// When the marketplace was last brought up to date.
 pub fn refresh_stamp_path(archestra_dir: &Path, client_id: &str) -> PathBuf {
     startup_dir(archestra_dir).join(format!("{client_id}.refresh"))
+}
+
+/// The model catalog the app reads when it must call tools directly.
+pub fn model_catalog_path(archestra_dir: &Path, client_id: &str) -> PathBuf {
+    startup_dir(archestra_dir).join(format!("{client_id}.models.json"))
 }
 
 /// The descriptor of the app, when there is one this program can use.
@@ -179,6 +208,53 @@ mod tests {
         assert_eq!(descriptor.resources[1].query, None);
         assert_eq!(descriptor.refresh.unwrap().plugins, ["acme", "tools"]);
         assert!(load(dir.path(), "codex").is_none());
+        // Fields that came later: their defaults for an older descriptor.
+        let descriptor = load(dir.path(), "claude-code").unwrap();
+        assert_eq!(
+            descriptor.prompt.unwrap().style,
+            PromptStyle::AppendSystemPromptFile
+        );
+        assert_eq!(descriptor.refresh.unwrap().commands, None);
+        assert!(!descriptor.direct_tools);
+    }
+
+    #[test]
+    fn reads_the_fields_of_codex() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = descriptor_path(dir.path(), "codex");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let codex = |style: &str| {
+            EXAMPLE
+                .replace("\"clientId\": \"claude-code\"", "\"clientId\": \"codex\"")
+                .replace(
+                    "\"skipFlags\": [\"--help\"] }",
+                    &format!("\"skipFlags\": [\"--help\"], \"style\": \"{style}\" }}"),
+                )
+                .replace(
+                    "\"plugins\": [\"acme\", \"tools\"] }",
+                    "\"plugins\": [\"tools\"], \"commands\": [[\"plugin\", \"marketplace\", \"upgrade\", \"acme\"]] }",
+                )
+                .replace("\"permissions\": {", "\"directTools\": true, \"permissions\": {")
+        };
+        std::fs::write(&path, codex("codexDeveloperInstructions")).unwrap();
+        let descriptor = load(dir.path(), "codex").unwrap();
+        assert_eq!(
+            descriptor.prompt.unwrap().style,
+            PromptStyle::CodexDeveloperInstructions
+        );
+        assert_eq!(
+            descriptor.refresh.unwrap().commands,
+            Some(vec![vec![
+                "plugin".to_owned(),
+                "marketplace".to_owned(),
+                "upgrade".to_owned(),
+                "acme".to_owned()
+            ]])
+        );
+        assert!(descriptor.direct_tools);
+        std::fs::write(&path, codex("somethingNewer")).unwrap();
+        let descriptor = load(dir.path(), "codex").unwrap();
+        assert_eq!(descriptor.prompt.unwrap().style, PromptStyle::Unknown);
     }
 
     #[test]

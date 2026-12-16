@@ -68,6 +68,18 @@ describe("setup documents and the archestra program", () => {
     expect(isSubsequence(lines(today), lines(program))).toBe(true);
   });
 
+  test("disconnect.md has the program remove Codex's setup once the program has Codex's plan", async () => {
+    await serve("0.3.0");
+    const program = await read("/disconnect.md?client=codex");
+    expect(program).toContain(
+      "When it lists codex with its deployment at http://127.0.0.1:3611,",
+    );
+    expect(program).toContain("Run archestra disconnect codex");
+    expect(
+      program.indexOf("### If the archestra program lists it"),
+    ).toBeLessThan(program.indexOf("### If the startup check is installed"));
+  });
+
   test("disconnect.md finds the program's setup by this deployment, also when the connection goes to another host", async () => {
     await serve("0.2.0");
     const text = await read(
@@ -89,7 +101,13 @@ describe("setup documents and the archestra program", () => {
       "archestra.internal:3000",
       "claude-code",
     ],
-    ["the app has no plan", "0.2.0", "127.0.0.1:3611", "codex"],
+    ["the app has no plan", "0.3.0", "127.0.0.1:3611", "copilot-cli"],
+    [
+      "the program is older than the app's plan needs",
+      "0.2.0",
+      "127.0.0.1:3611",
+      "codex",
+    ],
   ])(
     "disconnect.md keeps today's text when %s",
     async (_, version, host, client) => {

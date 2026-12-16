@@ -11,6 +11,7 @@ mod command;
 mod file_write;
 mod json;
 mod profile_block;
+pub(crate) mod toml;
 
 use super::command::{CommandEnv, CommandRunner};
 use super::edit::{EditCx, StepError};
@@ -116,6 +117,11 @@ pub(crate) fn apply(
         Action::ClaudeCodeMarketplace(marketplace) => {
             super::marketplace::apply(step, marketplace, cx, record)
         }
+        Action::TomlSet(set) => toml::set(step, set, cx, record),
+        Action::TomlRemove(remove) => toml::remove(step, remove, cx, record),
+        Action::CodexMarketplace(marketplace) => {
+            super::codex_marketplace::apply(step, marketplace, cx, record)
+        }
         Action::Note(note) => {
             let text = note.text.clone();
             cx.progress.line(match note.level {
@@ -142,12 +148,21 @@ pub(crate) fn holds(step: &Step, entries: &[JournalEntry], cx: &StepCx<'_>) -> b
         // A command that failed with a warning made no change to check:
         // running it again would only fail and warn again.
         Action::Command(_) if entries.iter().all(|entry| entry.before.is_none()) => true,
-        Action::Command(command) => command
-            .present
-            .as_ref()
-            .is_none_or(|present| json::key_exists(cx, &present.file, &present.at)),
+        Action::Command(command) => command.present.as_ref().is_none_or(|present| {
+            if cx
+                .path(&present.file)
+                .is_ok_and(|file| super::toml_text::is_toml(&file))
+            {
+                toml::key_exists(cx, &present.file, &present.at)
+            } else {
+                json::key_exists(cx, &present.file, &present.at)
+            }
+        }),
         Action::ProfileBlock(_) => profile_block::holds(entries),
         Action::ClaudeCodeMarketplace(marketplace) => super::marketplace::holds(marketplace, cx),
+        Action::TomlSet(set) => toml::holds(set, cx),
+        Action::TomlRemove(remove) => toml::removal_holds(remove, cx),
+        Action::CodexMarketplace(marketplace) => super::codex_marketplace::holds(marketplace, cx),
         Action::Note(_) => true,
     }
 }

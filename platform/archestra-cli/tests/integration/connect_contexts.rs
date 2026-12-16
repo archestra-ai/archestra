@@ -1485,3 +1485,88 @@ fn the_real_program_takes_the_context_file_beside_it() {
     let (code, _, err) = run(&["disconnect", "--yes"]);
     assert_eq!(code, Some(0), "{err}");
 }
+
+/// `archestra install --url`: the install adds that Archestra as a context,
+/// so the `archestra connect --host` command of its Connect page finds it.
+/// The first context is the current one; a second does not switch.
+#[test]
+fn install_adds_the_archestra_of_its_url_as_a_context() {
+    use archestra_cli::install::{add_context, added_line};
+
+    let home = tempfile::tempdir().expect("home");
+    let first = MockDeployment::start();
+    first.set_manifest(manifest());
+    let added = add_context(home.path(), &first.base_url).expect("added");
+    assert!(added.current && !added.already, "{added:?}");
+    assert_eq!(added.base_url, first.base_url);
+    assert_eq!(
+        added_line(&added),
+        Some(format!(
+            "Added the context `{}`. Commands now use it.",
+            added.name
+        ))
+    );
+
+    // The same install again changes nothing, and says nothing of it.
+    let again = add_context(home.path(), &format!("{}/connection", first.base_url)).expect("again");
+    assert!(again.already && again.current, "{again:?}");
+    assert_eq!(added_line(&again), None);
+
+    // Another Archestra is added, and the current one stays.
+    let other = second_deployment();
+    let second = add_context(home.path(), &other.base_url).expect("second");
+    assert!(!second.current && !second.already, "{second:?}");
+    assert_eq!(
+        added_line(&second),
+        Some(format!("Added the context `{}`.", second.name))
+    );
+    match contexts::load(home.path()) {
+        Loaded::Ready(contexts) => {
+            assert_eq!(contexts.contexts.len(), 2);
+            assert_eq!(
+                contexts.current().map(|context| context.base_url.as_str()),
+                Some(first.base_url.as_str())
+            );
+        }
+        other => panic!("contexts: {other:?}"),
+    }
+}
+
+/// An address with no Archestra is no context: the install says how to add
+/// it later, and adds nothing.
+#[test]
+fn install_says_how_to_add_a_context_that_it_could_not_add() {
+    use archestra_cli::install::{add_context, not_added_line};
+
+    let home = tempfile::tempdir().expect("home");
+    let gone = MockDeployment::start();
+    gone.set_no_manifest(true);
+    let error = add_context(home.path(), &gone.base_url).expect_err("no manifest");
+    let line = not_added_line(&gone.base_url, &error);
+    assert!(
+        line.starts_with(&format!(
+            "archestra: cannot add the context of {} (",
+            gone.base_url
+        )),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(&format!(
+            "To add it, run in a new terminal: archestra context add {}",
+            gone.base_url
+        )),
+        "{line}"
+    );
+    assert!(!home.path().join(".archestra/contexts.json").exists());
+
+    // A contexts file that stops `context add` too: no command to retry.
+    let line = not_added_line(&gone.base_url, &ContextError::Newer);
+    assert!(!line.contains("context add"), "{line}");
+    assert!(
+        line.starts_with(&format!(
+            "archestra: cannot add the context of {}. ",
+            gone.base_url
+        )),
+        "{line}"
+    );
+}

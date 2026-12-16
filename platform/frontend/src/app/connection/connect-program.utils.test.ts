@@ -6,6 +6,7 @@ import {
   connectProgramCommand,
   connectsWithProgram,
   defaultProgramTarget,
+  installAddsContext,
   offersProgramLinks,
   PROGRAM_TARGETS,
   programDownload,
@@ -160,6 +161,25 @@ describe("programLink", () => {
     expect(programLink({ action: "disconnect", clientId: "claude-code" })).toBe(
       "archestra://disconnect?app=claude-code",
     );
+  });
+});
+
+describe("installAddsContext", () => {
+  it("is one command from the program that adds the deployment at its install", () => {
+    expect(installAddsContext(manifest({ programVersion: "0.2.5" }))).toBe(
+      true,
+    );
+    expect(installAddsContext(manifest({ programVersion: "0.3.0" }))).toBe(
+      true,
+    );
+  });
+
+  it("keeps the context add for an older program, none served, or no manifest", () => {
+    expect(installAddsContext(manifest({ programVersion: "0.2.4" }))).toBe(
+      false,
+    );
+    expect(installAddsContext(manifest({ programVersion: null }))).toBe(false);
+    expect(installAddsContext(null)).toBe(false);
   });
 });
 

@@ -518,6 +518,13 @@ export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
  */
 export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
 
+/**
+ * The first program version whose `archestra install --url` adds that
+ * deployment as a context. The Connect page's CLI install command is one
+ * line from it on; before it, the command also runs `archestra context add`.
+ */
+export const INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION = "0.2.5";
+
 /** The program version each app's plan needs, when it needs more than the minimum. */
 export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
   Record<InstallerClientId, string>

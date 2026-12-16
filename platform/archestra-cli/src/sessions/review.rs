@@ -414,6 +414,77 @@ impl Review {
         }
     }
 
+    // By id, for an agent ([`super::mcp`]). It keeps its own choices
+    // ([`super::staged`]): these read the review and change nothing in it.
+
+    /// The row of a session.
+    pub(crate) fn row_of(&self, session_id: &str) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| row.session_id == session_id)
+    }
+
+    /// Archestra has the session of a row as it is: nothing of it goes.
+    pub(crate) fn is_uploaded(&self, index: usize) -> bool {
+        self.rows.get(index).is_none_or(|row| !row.is_open())
+    }
+
+    /// The search of the files of the sessions for which `keep` holds,
+    /// also those on Archestra. None: the query has no words.
+    pub(crate) fn search_job_where(
+        &self,
+        query: &str,
+        keep: impl Fn(usize) -> bool,
+    ) -> Option<SearchJob> {
+        let sessions = self
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| keep(*index))
+            .map(|(index, row)| (index, row.paths.clone()))
+            .collect();
+        SearchJob::new(query, sessions)
+    }
+
+    /// What the preview of a row reads for a search: its places, or with
+    /// `whole`, every message.
+    pub(crate) fn preview_with(
+        &self,
+        index: usize,
+        query: &str,
+        whole: bool,
+    ) -> Option<PreviewJob> {
+        let row = self.rows.get(index)?;
+        let job = PreviewJob::new(index, query, row.paths.clone());
+        Some(if whole { job.whole() } else { job })
+    }
+
+    /// The rule files and skills of the folders of these rows, each once,
+    /// in the order they were found.
+    pub(crate) fn setup_of_rows(&self, rows: impl IntoIterator<Item = usize>) -> Vec<usize> {
+        let mut found = BTreeSet::new();
+        for index in rows {
+            if let Some(folder) = self
+                .rows
+                .get(index)
+                .and_then(|row| self.folders.get(row.folder))
+            {
+                found.extend(folder.iter().copied());
+            }
+        }
+        found.into_iter().collect()
+    }
+
+    /// The rule file or skill at this path from `~`.
+    pub(crate) fn setup_of_path(&self, path: &str) -> Option<usize> {
+        self.setup.iter().position(|row| row.path == path)
+    }
+
+    /// The text of a rule file or skill.
+    pub(crate) fn setup_text(&self, index: usize) -> Option<&str> {
+        self.setup.get(index).map(|row| row.text.as_str())
+    }
+
     // The search, on both steps.
 
     /// The search of the files of every session not on Archestra, for

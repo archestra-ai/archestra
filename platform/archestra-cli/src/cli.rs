@@ -566,12 +566,19 @@ Actions:
   include <id>...   Choose these sessions for the next upload.
   upload-again <id>...
                     Send these sessions again with the next upload.
+  mcp               Run the MCP server that lets an agent (Claude Code)
+                    help you choose: it lists, searches and reads your
+                    sessions, rule files and skills, and stages a
+                    selection. Nothing goes before you confirm it.
+  mcp install       Add that MCP server to Claude Code, for all folders.
+  confirm           Show what an agent staged, and upload it after you
+                    confirm.
 
 Options:
   -h, --help        Show this text.
 
 The upload uses the setup of an app that is connected to this Archestra.
-With no connected app, it waits. Not on Linux yet.";
+With no connected app, it waits.";
 
 /// The line of the main help for the dreamer, shown only where it is on.
 const MAIN_HELP_DREAMER: &str =
@@ -964,7 +971,14 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
             }
             command(rest)
         }
-        ("review" | "upload" | "status" | "list", None) => {
+        ("mcp", None) => match rest.as_slice() {
+            [] => SessionsCommand::Mcp,
+            [word] if word == "install" => SessionsCommand::McpInstall,
+            [argument, ..] => {
+                return error(format!("`archestra sessions mcp` does not take {argument}"));
+            }
+        },
+        ("review" | "upload" | "status" | "list" | "confirm", None) => {
             if let Some(argument) = rest.first() {
                 return error(format!(
                     "`archestra sessions {action}` does not take {argument}"
@@ -974,6 +988,7 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
                 "review" => SessionsCommand::Review,
                 "upload" => SessionsCommand::Upload,
                 "status" => SessionsCommand::Status,
+                "confirm" => SessionsCommand::Confirm,
                 _ => SessionsCommand::List,
             }
         }
@@ -3121,6 +3136,9 @@ mod tests {
             (&["sessions", "upload"], SessionsCommand::Upload),
             (&["sessions", "status"], SessionsCommand::Status),
             (&["sessions", "list"], SessionsCommand::List),
+            (&["sessions", "confirm"], SessionsCommand::Confirm),
+            (&["sessions", "mcp"], SessionsCommand::Mcp),
+            (&["sessions", "mcp", "install"], SessionsCommand::McpInstall),
             (
                 &["sessions", "exclude", "s1", "s2"],
                 SessionsCommand::Exclude(ids()),

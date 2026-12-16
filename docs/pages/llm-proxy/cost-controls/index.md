@@ -36,7 +36,9 @@ Both metered and subscription traffic count toward [token and request limits](/d
 
 Archestra syncs per-million-token prices (input, output, cache read, and cache write) for common models automatically.
 
+- **Sync gaps:** if a later sync has no price for a model that had one, Archestra keeps the last synced price. A model does not fall back to the default price because a provider's catalog briefly left it out.
 - **OpenRouter:** when OpenRouter returns `usage.cost` on a response, Archestra records that exact amount instead of recalculating from the price table.
+- **Router models:** a router such as OpenRouter's `openrouter/auto` picks a model for each request and has no price of its own. When the reply names the model that answered and that model has a price, Archestra prices the request as that model. Limits on the router model still count the request.
 - **Custom or self-hosted models:** go to **Models**, edit the model, and open its **Pricing** tab to view or set rates per million tokens (see [Model Pricing, Limits, and Modalities](/docs/llm-proxy/providers#model-pricing-limits-and-modalities)). Until you set a price, Archestra charges `$50` per million input and output tokens, or `$30` for `mini`, `nano`, and `haiku` models. vLLM and Ollama models cost `$0`.
 - **Prompt caching:** cached input tokens are priced at the model's cache read and cache write rates.
 

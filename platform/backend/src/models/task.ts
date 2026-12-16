@@ -1,6 +1,12 @@
-import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, notInArray, type SQL, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
-import type { InsertTask, Task, TaskType } from "@/types";
+import type {
+  ClaimedTask,
+  InsertTask,
+  Task,
+  TaskClaim,
+  TaskType,
+} from "@/types";
 
 type StuckTaskTransition = Pick<Task, "taskType" | "periodic"> & {
   // The sweep's two UPDATEs can only produce these statuses.
@@ -23,13 +29,15 @@ class TaskModel {
    */
   static async dequeue(
     laneTaskTypes: readonly TaskType[],
-  ): Promise<Task | null> {
+  ): Promise<ClaimedTask | null> {
     if (laneTaskTypes.length === 0) return null;
     const types = sql.join(
       laneTaskTypes.map((type) => sql`${type}`),
       sql`, `,
     );
-    const { rows } = await db.execute<Task>(sql`
+    const { rows } = await db.execute<
+      Task & { claimGeneration: TaskClaim["generation"] }
+    >(sql`
       WITH next_task AS (
         SELECT id FROM tasks
         WHERE status = 'pending'
@@ -41,7 +49,11 @@ class TaskModel {
       )
       UPDATE tasks
       SET status = 'processing',
-          started_at = NOW(),
+          -- started_at is the claim's generation (the fence on every later
+          -- write), so it must differ from the previous claim's even when
+          -- both land in one transaction (NOW() is frozen there) or one
+          -- clock tick: a sweep keeps the old started_at for this to step past.
+          started_at = GREATEST(clock_timestamp(), started_at + INTERVAL '1 microsecond'),
           heartbeat_at = NOW(),
           attempt = attempt + 1
       FROM next_task
@@ -59,9 +71,13 @@ class TaskModel {
         tasks.completed_at AS "completedAt",
         tasks.last_error AS "lastError",
         tasks.periodic,
-        tasks.created_at AS "createdAt"
+        tasks.created_at AS "createdAt",
+        tasks.started_at::text AS "claimGeneration"
     `);
-    return rows[0] ?? null;
+    const row = rows[0];
+    if (!row) return null;
+    const { claimGeneration, ...task } = row;
+    return { ...task, claim: { id: task.id, generation: claimGeneration } };
   }
 
   /**
@@ -72,32 +88,39 @@ class TaskModel {
    * NOW(), and a host-timezone-serialized Date would shift the effective
    * timeout by the host's UTC offset (see resetStuckTasks).
    */
-  static async renewHeartbeats(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
+  static async renewHeartbeats(claims: TaskClaim[]): Promise<void> {
+    if (claims.length === 0) return;
 
-    const t = schema.tasksTable;
+    // Fenced: a worker that lost its claim must not keep the new owner's
+    // row looking alive, or a dead new owner would never be swept.
     await db
-      .update(t)
+      .update(schema.tasksTable)
       .set({ heartbeatAt: sql`NOW()` })
-      .where(and(inArray(t.id, ids), eq(t.status, "processing")));
+      .where(heldBy(claims));
   }
 
-  static async complete(id: string): Promise<Task | null> {
+  /**
+   * Every terminal or requeue write below is fenced by the claim: it applies
+   * only while the row is still `processing` under that claim's generation.
+   * null / 0 means the worker lost the row (swept and reclaimed, released at
+   * shutdown, or deleted) and its outcome must not overwrite the new state.
+   */
+  static async complete(claim: TaskClaim): Promise<Task | null> {
     const [result] = await db
       .update(schema.tasksTable)
       .set({ status: "completed", completedAt: new Date() })
-      .where(eq(schema.tasksTable.id, id))
+      .where(heldBy([claim]))
       .returning();
     return result ?? null;
   }
 
   static async fail(params: {
-    id: string;
+    claim: TaskClaim;
     error: string;
     attempt: number;
     maxAttempts: number;
   }): Promise<Task | null> {
-    const { id, error, attempt, maxAttempts } = params;
+    const { claim, error, attempt, maxAttempts } = params;
 
     if (attempt >= maxAttempts) {
       const [result] = await db
@@ -107,7 +130,7 @@ class TaskModel {
           lastError: error,
           completedAt: new Date(),
         })
-        .where(eq(schema.tasksTable.id, id))
+        .where(heldBy([claim]))
         .returning();
       return result ?? null;
     }
@@ -123,7 +146,7 @@ class TaskModel {
         lastError: error,
         scheduledFor,
       })
-      .where(eq(schema.tasksTable.id, id))
+      .where(heldBy([claim]))
       .returning();
     return result ?? null;
   }
@@ -251,27 +274,31 @@ class TaskModel {
     return rows.map((row) => row.id);
   }
 
-  static async releaseToQueue(ids: string[]): Promise<number> {
-    if (ids.length === 0) return 0;
+  static async releaseToQueue(claims: TaskClaim[]): Promise<number> {
+    if (claims.length === 0) return 0;
 
     const t = schema.tasksTable;
     const result = await db
       .update(t)
-      .set({
-        status: "pending",
-        startedAt: null,
-        heartbeatAt: null,
-        scheduledFor: new Date(),
-        // Decrement attempt so the interrupted attempt doesn't count against
-        // max retries (ack-late semantics). Must stay in this UPDATE: a
-        // separate statement lets another replica dequeue in between and the
-        // stale decrement would eat the new attempt's increment.
-        attempt: sql`GREATEST(${t.attempt} - 1, 0)`,
-      })
-      .where(and(inArray(t.id, ids), eq(t.status, "processing")))
+      .set(requeueWithoutSpendingAttempt(new Date()))
+      .where(heldBy(claims))
       .returning({ id: t.id });
 
     return result.length;
+  }
+
+  /**
+   * Hand a claimed task back to the queue to run again at `at`, on the same
+   * row and without spending an attempt: a handler waiting on something
+   * external (e.g. polling a provider batch) re-arms itself this way.
+   */
+  static async reschedule(claim: TaskClaim, at: Date): Promise<Task | null> {
+    const [result] = await db
+      .update(schema.tasksTable)
+      .set(requeueWithoutSpendingAttempt(at))
+      .where(heldBy([claim]))
+      .returning();
+    return result ?? null;
   }
 
   static async hasPendingOrProcessing(
@@ -532,6 +559,32 @@ class TaskModel {
 }
 
 export default TaskModel;
+
+function heldBy(claims: TaskClaim[]): SQL {
+  const t = schema.tasksTable;
+  const leases = sql.join(
+    claims.map(
+      (claim) => sql`(${claim.id}::uuid, ${claim.generation}::timestamp)`,
+    ),
+    sql`, `,
+  );
+  return sql`${t.status} = 'processing' AND (${t.id}, ${t.startedAt}) IN (${leases})`;
+}
+
+function requeueWithoutSpendingAttempt(scheduledFor: Date) {
+  const t = schema.tasksTable;
+  return {
+    status: "pending" as const,
+    startedAt: null,
+    heartbeatAt: null,
+    scheduledFor,
+    // Decrement attempt so the handed-back attempt doesn't count against max
+    // retries (ack-late semantics). Must stay in this UPDATE: a separate
+    // statement lets another replica dequeue in between and the stale
+    // decrement would eat the new attempt's increment.
+    attempt: sql<number>`GREATEST(${t.attempt} - 1, 0)`,
+  };
+}
 
 /**
  * Parse a naked `timestamp` column read as `::text` ("2026-08-20 10:00:00.123")

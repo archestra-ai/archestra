@@ -174,4 +174,15 @@ export const UpdateTaskSchema = createUpdateSchema(schema.tasksTable, {
 
 export type Task = z.infer<typeof SelectTaskSchema>;
 export type InsertTask = z.infer<typeof InsertTaskSchema>;
+
+/**
+ * A worker's lease on a task row. The generation is the claim's `started_at`
+ * as the DB's own text (microseconds, no client time zone), so it round-trips
+ * exactly; a reclaim stamps a new one, which fences out the previous worker.
+ */
+export type TaskClaim = {
+  readonly id: string;
+  readonly generation: string & { readonly __brand: "TaskClaimGeneration" };
+};
+export type ClaimedTask = Task & { readonly claim: TaskClaim };
 export type UpdateTask = z.infer<typeof UpdateTaskSchema>;

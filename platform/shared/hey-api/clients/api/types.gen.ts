@@ -59986,9 +59986,9 @@ export type ListUserLimitUsageData = {
          */
         environmentId?: string;
         /**
-         * Only users at or near their limit, on a custom limit, or with no limit.
+         * Only users at or near their limit, on a custom limit, on the organization's default user limit (`default`), or with no limit.
          */
-        status?: 'at' | 'near' | 'custom' | 'none';
+        status?: 'at' | 'near' | 'custom' | 'default' | 'none';
     };
     url: '/api/default-user-limits/users';
 };
@@ -60104,6 +60104,8 @@ export type ListUserLimitUsageResponses = {
             custom: number;
             none: number;
             organizationDefault: number;
+            organizationDefaultAt: number;
+            organizationDefaultNear: number;
             environmentDefault: number;
             flaggedCustom: number;
             spent: number;

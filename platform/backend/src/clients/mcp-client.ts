@@ -90,7 +90,11 @@ import {
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
-import { discoverOAuthEndpoints, refreshOAuthToken } from "@/routes/oauth";
+import {
+  discoverOAuthEndpoints,
+  refreshOAuthToken,
+  shouldProactivelyRefreshOAuthToken,
+} from "@/routes/oauth";
 import { secretManager } from "@/secrets-manager";
 import { llmProxyTiming } from "@/server/llm-proxy-timing";
 import {
@@ -515,7 +519,6 @@ type ToolCallAuthInfo = {
 type TransportKind = "stdio" | "http" | "desktop";
 
 const HTTP_CONCURRENCY_LIMIT = 4;
-const OAUTH_TOKEN_REFRESH_BUFFER_MS = 5 * TimeInMs.Minute;
 const CLIENT_CREDENTIALS_FALLBACK_TTL_MS = 5 * TimeInMs.Minute;
 // Idle TTL for shared MCP active connections. These clients can retain HTTP
 // session affinity, tool-name caches, and browser-backed remote state, so we
@@ -4140,8 +4143,11 @@ class McpClient {
       // read before it queued. When another caller already rotated the token
       // since then, use the stored one: refreshing again would retire the
       // fresh client that sibling calls are using and spend a rotating
-      // refresh token for nothing.
-      const storedSecret = (await secretManager().getSecret(secretId))?.secret;
+      // refresh token for nothing. The read skips the secrets cache, which
+      // does not see a rotation made on another replica.
+      const storedSecret = (
+        await secretManager().getSecret(secretId, { skipCache: true })
+      )?.secret;
       if (
         storedSecret &&
         storedSecret.access_token !== staleAccessToken &&
@@ -4166,6 +4172,7 @@ class McpClient {
       const outcome = await refreshOAuthToken({
         secretId,
         catalogId,
+        staleAccessToken,
         context: {
           installationId: targetMcpServerId,
           organizationId: params.organizationId,
@@ -4175,7 +4182,10 @@ class McpClient {
         return { refreshed: false, updatedSecret: null, outcome };
       }
 
-      const updatedSecret = await secretManager().getSecret(secretId);
+      // Uncached: the refresh may have kept tokens another replica stored.
+      const updatedSecret = await secretManager().getSecret(secretId, {
+        skipCache: true,
+      });
       if (!updatedSecret?.secret) {
         logger.warn(
           { secretId, catalogId },
@@ -7044,17 +7054,6 @@ function isAuthRelatedToolResult(result: {
   return isOAuthTokenFailureText(
     `${contentText}\n${structuredText}\n${metaText}`,
   );
-}
-
-function shouldProactivelyRefreshOAuthToken(
-  secrets: Record<string, unknown>,
-): boolean {
-  const expiresAt = secrets.expires_at;
-  if (typeof expiresAt !== "number") {
-    return false;
-  }
-
-  return expiresAt <= Date.now() + OAUTH_TOKEN_REFRESH_BUFFER_MS;
 }
 
 function isOAuthTokenFailureText(errorText: string): boolean {

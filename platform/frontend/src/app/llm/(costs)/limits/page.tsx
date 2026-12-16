@@ -305,6 +305,7 @@ import {
   formatLimit,
   LINK_CLASS,
   pluralUsers,
+  STATUS_META,
 } from "./_parts/user-limits-shared";
 
 export default function LimitsPage() {
@@ -907,24 +908,38 @@ export default function LimitsPage() {
         cell: ({ row }) => {
           if (row.original.kind === "default") {
             const { environmentId } = row.original.limit;
+            const environmentUsage =
+              environmentId === null
+                ? undefined
+                : userUsageSummary?.environments.find(
+                    (entry) => entry.environmentId === environmentId,
+                  );
             return (
               <DefaultLimitUsage
                 limit={row.original.limit}
                 // The organization default counts who it applies to; an
-                // environment counts who spent there, and opens that list.
-                users={
-                  environmentId === null
-                    ? userUsageSummary?.organizationDefault
-                    : userUsageSummary
-                      ? (userUsageSummary.environments.find(
-                          (entry) => entry.environmentId === environmentId,
-                        )?.users ?? 0)
-                      : undefined
-                }
-                onViewUsers={
-                  environmentId === null
+                // environment counts who spent there. Each opens its users.
+                usage={
+                  !userUsageSummary
                     ? undefined
-                    : () => overviewRef.current?.openRoster({ environmentId })
+                    : environmentId === null
+                      ? {
+                          users: userUsageSummary.organizationDefault,
+                          at: userUsageSummary.organizationDefaultAt,
+                          near: userUsageSummary.organizationDefaultNear,
+                        }
+                      : {
+                          users: environmentUsage?.users ?? 0,
+                          at: environmentUsage?.at ?? 0,
+                          near: environmentUsage?.near ?? 0,
+                        }
+                }
+                onViewUsers={() =>
+                  overviewRef.current?.openRoster(
+                    environmentId === null
+                      ? { filter: "default" }
+                      : { environmentId },
+                  )
                 }
               />
             );
@@ -2559,14 +2574,14 @@ function DefaultLimitAppliedTo({
  */
 function DefaultLimitUsage({
   limit,
-  users,
+  usage,
   onViewUsers,
 }: {
   limit: DefaultUserLimit;
-  /** Undefined while the count is loading. */
-  users: number | undefined;
-  /** Opens the users list; omitted when there is no list to narrow to. */
-  onViewUsers?: () => void;
+  /** Who the limit covers and how many are at or near it; undefined while loading. */
+  usage: { users: number; at: number; near: number } | undefined;
+  /** Opens the users list with each user's spend against the limit. */
+  onViewUsers: () => void;
 }) {
   const interval = limit.cleanupInterval;
   return (
@@ -2576,18 +2591,28 @@ function DefaultLimitUsage({
           <span>{formatLimit(limit.limitValue)}</span>
           <span className="text-muted-foreground"> per user</span>
         </p>
-        {users !== undefined && (
+        {usage !== undefined && (
           <p className="flex items-center gap-x-1.5 text-muted-foreground tabular-nums">
             <span aria-hidden>·</span>
-            {onViewUsers ? (
-              <UnstyledButton onClick={onViewUsers} className={LINK_CLASS}>
-                {pluralUsers(users)}
+            {usage.users > 0 ? (
+              <UnstyledButton
+                onClick={onViewUsers}
+                aria-label={`View usage of ${pluralUsers(usage.users)}`}
+                className={LINK_CLASS}
+              >
+                {pluralUsers(usage.users)}
               </UnstyledButton>
             ) : (
-              <span>{pluralUsers(users)}</span>
+              <span>{pluralUsers(usage.users)}</span>
             )}
           </p>
         )}
+        {usage && usage.at > 0 ? (
+          <DefaultLimitStatus status="at" count={usage.at} label="at limit" />
+        ) : null}
+        {usage && usage.near > 0 ? (
+          <DefaultLimitStatus status="near" count={usage.near} label="near" />
+        ) : null}
       </div>
       <p className="truncate text-xs text-muted-foreground">
         {CLEANUP_INTERVAL_LABELS[interval]}
@@ -2600,6 +2625,29 @@ function DefaultLimitUsage({
         )}
       </p>
     </div>
+  );
+}
+
+/** "● 2 at limit": how many users of a default user limit are at or near it. */
+function DefaultLimitStatus({
+  status,
+  count,
+  label,
+}: {
+  status: "at" | "near";
+  count: number;
+  label: string;
+}) {
+  return (
+    <p className="inline-flex items-center gap-1 tabular-nums">
+      <span
+        aria-hidden
+        className={cn("size-1.5 rounded-full", STATUS_META[status].dot)}
+      />
+      <span className={STATUS_META[status].text}>
+        {`${count.toLocaleString("en-US")} ${label}`}
+      </span>
+    </p>
   );
 }
 

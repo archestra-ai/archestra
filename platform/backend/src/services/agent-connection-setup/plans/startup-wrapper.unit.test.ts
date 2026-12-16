@@ -10,9 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import {
-  codexStartupWrapper,
-} from "./startup-wrapper";
+import { codexStartupWrapper } from "./startup-wrapper";
 
 // The shell functions run in real shells. Only the two programs are stand-ins:
 // `codex` records its arguments and exits 23, and `archestra` answers what a
@@ -210,10 +208,7 @@ finally:
 sys.stdout.write("Pkey=" + key + "\\0R\\0")
 `,
     );
-    await writeFile(
-      path.join(home, "block.sh"),
-      codexStartupWrapper(shell),
-    );
+    await writeFile(path.join(home, "block.sh"), codexStartupWrapper(shell));
     await writeFile(path.join(home, "drive.py"), PTY_DRIVER);
     const shellArgs =
       shell === "bash"

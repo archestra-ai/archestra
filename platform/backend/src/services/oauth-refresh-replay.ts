@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import config from "@/config";
+import { type Transaction, withDbTransaction } from "@/database";
 import logger from "@/logging";
 import {
   OAuthAccessTokenModel,
@@ -110,6 +111,11 @@ export async function shieldRefreshTokenGrant(params: {
   const revokedAgoMs = Date.now() - row.revoked.getTime();
   if (revokedAgoMs <= refreshTokenReuseGraceMs()) {
     const body = await reissueTokenPair(row);
+    if (!body) {
+      // Its grant was revoked meanwhile: better-auth finds no token and
+      // answers invalid_grant.
+      return { action: "forward" };
+    }
     logger.warn(
       { clientId, userId: row.userId, revokedAgoMs },
       "[oauth-refresh-replay] refresh token replayed within the reuse grace window — re-issuing a fresh pair for the same grant instead of invalidating the token family",
@@ -244,6 +250,20 @@ const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
  */
 async function reissueTokenPair(
   row: RefreshTokenRow,
+): Promise<Record<string, unknown> | null> {
+  return withDbTransaction(async (tx) => {
+    // A revocation of the grant waits for this transaction, or has already
+    // deleted the row: then nothing is issued.
+    if (!(await OAuthRefreshTokenModel.lockById({ id: row.id, tx }))) {
+      return null;
+    }
+    return insertTokenPair(row, tx);
+  });
+}
+
+async function insertTokenPair(
+  row: RefreshTokenRow,
+  tx: Transaction,
 ): Promise<Record<string, unknown>> {
   const now = Date.now();
   const accessToken = generateOpaqueToken();
@@ -261,6 +281,7 @@ async function reissueTokenPair(
     scopes,
     expiresAt: new Date(now + REFRESH_TOKEN_TTL_SECONDS * 1000),
     grantId: row.authorizationCodeId,
+    tx,
   });
   await OAuthAccessTokenModel.create({
     tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
@@ -272,6 +293,7 @@ async function reissueTokenPair(
     scopes,
     expiresAt: new Date(expiresAtSeconds * 1000),
     grantId: row.authorizationCodeId,
+    tx,
   });
 
   return {

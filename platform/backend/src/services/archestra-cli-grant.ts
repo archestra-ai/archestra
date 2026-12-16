@@ -384,9 +384,11 @@ export async function archestraCliAccount(grantId: string): Promise<{
 
 export async function revokeArchestraCliGrant(grantId: string) {
   const result = await withDbTransaction(async (tx) => {
-    // A token exchange in flight finishes first, so the deletes below see
-    // the token it issued ([`exchangeArchestraCliToken`]).
+    // A token exchange or a refresh replay in flight finishes first, so the
+    // deletes below see the tokens it issued ([`exchangeArchestraCliToken`],
+    // `shieldRefreshTokenGrant`).
     await OAuthAccessTokenModel.lockByGrantId({ grantId, tx });
+    await OAuthRefreshTokenModel.lockByGrantId({ grantId, tx });
     const setups = await ConnectionSetupModel.findByGrantId(grantId, tx);
     const revokedLinks: string[] = [];
     for (const setup of setups) {

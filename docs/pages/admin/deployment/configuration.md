@@ -442,6 +442,10 @@ These variables set each provider's deployment-wide endpoint and authentication.
   - Default: unset (uses [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials))
   - Needed only outside Google Cloud or without Workload Identity.
 
+- **`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`** - Path to an OIDC token file, such as a Kubernetes projected service account token, that a Gemini connection exchanges with Google Cloud when it names its own workload identity provider.
+  - Default: unset
+  - Used only by connections with a workload identity provider. See [Several Google Cloud projects](/docs/llm-proxy/providers/gemini#several-google-cloud-projects).
+
 ### Amazon Bedrock
 
 - **`ARCHESTRA_BEDROCK_BASE_URL`** - Custom Bedrock runtime endpoint.

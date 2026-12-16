@@ -21,6 +21,42 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr m);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr m, uint item, StringBuilder s, int n, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr m, int pos);
+    [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr m, uint item, uint flags);
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumProc p, IntPtr l);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+    // The labels of a menu, its submenus indented; separators are "---".
+    public static List<string> MenuLabels(IntPtr menu, string indent) {
+        List<string> found = new List<string>();
+        int count = GetMenuItemCount(menu);
+        for (int i = 0; i < count; i++) {
+            StringBuilder text = new StringBuilder(512);
+            GetMenuString(menu, (uint)i, text, 512, 0x400);
+            uint state = GetMenuState(menu, (uint)i, 0x400);
+            found.Add(indent + ((state & 0x800) != 0 ? "---" : text.ToString()));
+            IntPtr sub = GetSubMenu(menu, i);
+            if (sub != IntPtr.Zero) { found.AddRange(MenuLabels(sub, indent + "  ")); }
+        }
+        return found;
+    }
+    // The buttons of a window: their handle and their text.
+    public static List<KeyValuePair<IntPtr, string>> Buttons(IntPtr parent) {
+        List<KeyValuePair<IntPtr, string>> found = new List<KeyValuePair<IntPtr, string>>();
+        EnumChildWindows(parent, delegate (IntPtr h, IntPtr l) {
+            StringBuilder cls = new StringBuilder(64);
+            GetClassName(h, cls, 64);
+            if (cls.ToString() == "Button" && IsWindowVisible(h)) {
+                StringBuilder text = new StringBuilder(256);
+                GetWindowText(h, text, 256);
+                found.Add(new KeyValuePair<IntPtr, string>(h, text.ToString()));
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
     public static List<IntPtr> ByClass(string cls) {
         List<IntPtr> found = new List<IntPtr>();
         EnumWindows(delegate (IntPtr h, IntPtr l) {
@@ -118,46 +154,70 @@ Start-Sleep -Seconds 8
 $menu_item = New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
 $button = New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
 
-# Opens the menu as a click on the icon does. The items of its first level.
+# Opens the menu as a click on the icon does. The labels of its first level
+# (separators "---"), and its window.
+$MN_GETHMENU = 0x01E1
+$WM_KEYDOWN = 0x100
+$VK_DOWN = 0x28
+$VK_RETURN = 0x0D
+$BM_CLICK = 0xF5
+$script:popup = [IntPtr]::Zero
 function OpenMenu {
     [void][W]::PostMessage($window, $ICON_MESSAGE, [IntPtr]::Zero, [IntPtr]$WM_RBUTTONUP)
     if (-not (WaitFor { [W]::ByClass('#32768').Count -gt 0 } 15)) { throw 'the menu did not open' }
     Start-Sleep -Milliseconds 800
-    $popup = [W]::ByClass('#32768')[0]
-    return @($UIA::FromHandle($popup).FindAll([System.Windows.Automation.TreeScope]::Descendants, $menu_item))
+    $script:popup = [W]::ByClass('#32768')[0]
+    $menu = [W]::SendMessage($script:popup, $MN_GETHMENU, [IntPtr]::Zero, [IntPtr]::Zero)
+    return @([W]::MenuLabels($menu, '') | Where-Object { -not $_.StartsWith('  ') })
+}
+function AllLabels {
+    $menu = [W]::SendMessage($script:popup, $MN_GETHMENU, [IntPtr]::Zero, [IntPtr]::Zero)
+    return @([W]::MenuLabels($menu, ''))
 }
 function CloseMenu { [void][W]::PostMessage($window, $WM_CANCELMODE, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Seconds 1 }
-function Invoke-Item($item) { $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
+# Chooses the first line whose label matches, with the keys of the menu:
+# Down once per line before it that is not a separator, then Enter.
+function Choose($labels, $pattern) {
+    $steps = 0
+    foreach ($label in $labels) {
+        if ($label -ne '---') { $steps += 1 }
+        if ($label -like $pattern) {
+            for ($i = 0; $i -lt $steps; $i++) {
+                [void][W]::PostMessage($script:popup, $WM_KEYDOWN, [IntPtr]$VK_DOWN, [IntPtr]::Zero)
+                Start-Sleep -Milliseconds 150
+            }
+            [void][W]::PostMessage($script:popup, $WM_KEYDOWN, [IntPtr]$VK_RETURN, [IntPtr]::Zero)
+            return $true
+        }
+    }
+    CloseMenu
+    return $false
+}
 function CheckLabels($names, $where) {
     foreach ($name in $names) {
         if ($name.Contains($ELLIPSIS) -or $name.Contains('...')) { Fail "$where label ends in an ellipsis: $name" }
         if ($name -match 'Reconnect|Show status|Details') { Fail "$where has a removed item: $name" }
     }
 }
-
-# 1. The menu, and the menu of the clients, as they are drawn.
-$items = OpenMenu
-$names = @($items | ForEach-Object { $_.Current.Name })
-Note ("menu: " + ($names -join ' | '))
-CheckLabels $names 'the menu'
-$clients = $items | Where-Object { $_.Current.Name -like 'Clients*' } | Select-Object -First 1
-if ($clients) {
-    $clients.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
-    Start-Sleep -Seconds 1
-    $popups = [W]::ByClass('#32768')
-    $sub = @($UIA::FromHandle($popups[$popups.Count - 1]).FindAll([System.Windows.Automation.TreeScope]::Descendants, $menu_item) | ForEach-Object { $_.Current.Name })
-    Note ("clients menu: " + ($sub -join ' | '))
-    CheckLabels $sub 'the clients menu'
+function ClickButton($parent, $text) {
+    $b = [W]::Buttons($parent) | Where-Object { $_.Value -eq $text } | Select-Object -First 1
+    if (-not $b) { return $false }
+    [void][W]::SendMessage($b.Key, $BM_CLICK, [IntPtr]::Zero, [IntPtr]::Zero)
+    return $true
 }
+
+# 1. Every line of the menu, its submenus included.
+$top = OpenMenu
+$all = AllLabels
+Note ("menu: " + ($all -join ' | '))
+CheckLabels $all 'the menu'
 Shot 'menu'
 CloseMenu
 
-# 2. A click on the connected host disconnects it, with no question.
+# 2. A click on the host disconnects it, with no question.
 $before = NotificationCount
-$items = OpenMenu
-$host_item = $items | Where-Object { $_.Current.Name -like '*frontend.archestra.dev*' } | Select-Object -First 1
-if (-not $host_item) { Fail 'no line of the host'; throw 'no host' }
-Invoke-Item $host_item
+$top = OpenMenu
+if (-not (Choose $top '*frontend.archestra.dev*')) { Fail 'no line of the host'; throw 'no host' }
 if (WaitFor { (Contexts).disconnected -eq $true } 60) { Note 'the host disconnected' } else { Fail 'the host did not disconnect' }
 [void](WaitFor { (NotificationCount) -gt $before } 30)
 Note ("notification: " + (LastNotification))
@@ -166,9 +226,8 @@ Shot 'after-disconnect'
 
 # 3. A click on it again connects it, with no question.
 $before = NotificationCount
-$items = OpenMenu
-$host_item = $items | Where-Object { $_.Current.Name -like '*frontend.archestra.dev*' } | Select-Object -First 1
-Invoke-Item $host_item
+$top = OpenMenu
+[void](Choose $top '*frontend.archestra.dev*')
 if (WaitFor { (Contexts).disconnected -ne $true } 90) { Note 'the host connected' } else { Fail 'the host did not connect' }
 [void](WaitFor { (NotificationCount) -gt $before } 60)
 Note ("notification: " + (LastNotification))
@@ -176,51 +235,43 @@ NoDialog 'at the connect'
 Shot 'after-connect'
 
 # 4. A dialog has only OK: the one of "Check for updates".
-$items = OpenMenu
-$check = $items | Where-Object { $_.Current.Name -like 'Check for updates*' } | Select-Object -First 1
-if ($check) {
-    Invoke-Item $check
+$top = OpenMenu
+if (Choose $top 'Check for updates*') {
     if (WaitFor { [W]::ByClass('ArchestraTrayDialog').Count -gt 0 } 90) {
         Start-Sleep -Seconds 1
         Shot 'update-dialog'
-        $dialog = $UIA::FromHandle([W]::ByClass('ArchestraTrayDialog')[0])
-        $buttons = @($dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $button))
-        $labels = @($buttons | ForEach-Object { $_.Current.Name })
+        $dialog = [W]::ByClass('ArchestraTrayDialog')[0]
+        $labels = @([W]::Buttons($dialog) | ForEach-Object { $_.Value })
         Note ("update dialog buttons: " + ($labels -join ' | '))
         if (($labels.Count -ne 1) -or ($labels[0] -ne 'OK')) { Fail "the dialog has buttons other than OK: $($labels -join ', ')" }
-        Invoke-Item $buttons[0]
-        Start-Sleep -Seconds 1
+        [void](ClickButton $dialog 'OK')
+        if (-not (WaitFor { [W]::ByClass('ArchestraTrayDialog').Count -eq 0 } 15)) { Fail 'OK did not close the dialog' }
     } else { Note 'Check for updates showed no dialog in time' }
-} else {
-    Note ("no Check for updates line; menu: " + (@($items | ForEach-Object { $_.Current.Name }) -join ' | '))
-    CloseMenu
-}
+} else { Note 'no Check for updates line' }
 
 # 5. The hosts window: no "..." on its buttons, and Remove removes the host
 # with no question.
-$items = OpenMenu
-$manage = $items | Where-Object { $_.Current.Name -like 'Manage hosts*' } | Select-Object -First 1
-if (-not $manage) { Fail 'no Manage hosts line'; throw 'no Manage hosts' }
-Invoke-Item $manage
+$top = OpenMenu
+if (-not (Choose $top 'Manage hosts*')) { Fail 'no Manage hosts line'; throw 'no Manage hosts' }
 if (-not (WaitFor { [W]::ByClass('ArchestraTrayHosts').Count -gt 0 } 30)) { Fail 'the hosts window did not open'; throw 'no hosts window' }
 Start-Sleep -Seconds 2
 Shot 'hosts-window'
-$hosts = $UIA::FromHandle([W]::ByClass('ArchestraTrayHosts')[0])
-$buttons = @($hosts.FindAll([System.Windows.Automation.TreeScope]::Descendants, $button))
-$labels = @($buttons | ForEach-Object { $_.Current.Name })
+$hosts = [W]::ByClass('ArchestraTrayHosts')[0]
+$labels = @([W]::Buttons($hosts) | ForEach-Object { $_.Value })
 Note ("hosts window buttons: " + ($labels -join ' | '))
 CheckLabels $labels 'the hosts window'
 foreach ($want in @('Rename', 'Remove', 'Add from profile', 'Close')) {
     if ($labels -notcontains $want) { Fail "the hosts window has no button $want" }
 }
-$remove = $buttons | Where-Object { $_.Current.Name -eq 'Remove' } | Select-Object -First 1
 $before = NotificationCount
-Invoke-Item $remove
-if (WaitFor { @((Contexts).contexts).Count -eq 0 } 60) { Note 'the host was removed' } else { Fail 'the host was not removed' }
+[void](ClickButton $hosts 'Remove')
+$gone = { (-not (Test-Path $contexts_file)) -or (@((Contexts).contexts).Count -eq 0) }
+if (WaitFor $gone 60) { Note 'the host was removed' } else { Fail 'the host was not removed' }
 [void](WaitFor { (NotificationCount) -gt $before } 30)
 Note ("notification: " + (LastNotification))
 NoDialog 'at the removal'
 Shot 'after-remove'
+[void](ClickButton $hosts 'Close')
 
 [void][W]::PostMessage($window, $QUIT_MESSAGE, [IntPtr]::Zero, [IntPtr]::Zero)
 Start-Sleep -Seconds 3

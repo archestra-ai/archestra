@@ -47054,6 +47054,12 @@ export type GetNewChatBootstrapResponses = {
                 clientId?: string;
                 subscriptionId?: string;
             } | null;
+            vertexAiSettings: {
+                project?: string;
+                location?: string;
+                workloadIdentityProvider?: string;
+                serviceAccount?: string;
+            } | null;
             isSystem: boolean;
             isPrimary: boolean;
             requiresReauthentication?: boolean;
@@ -47101,6 +47107,12 @@ export type GetNewChatBootstrapResponses = {
                 tenantId?: string;
                 clientId?: string;
                 subscriptionId?: string;
+            } | null;
+            vertexAiSettings: {
+                project?: string;
+                location?: string;
+                workloadIdentityProvider?: string;
+                serviceAccount?: string;
             } | null;
             isSystem: boolean;
             isPrimary: boolean;
@@ -47682,6 +47694,12 @@ export type GetConversationBootstrapResponses = {
                     clientId?: string;
                     subscriptionId?: string;
                 } | null;
+                vertexAiSettings: {
+                    project?: string;
+                    location?: string;
+                    workloadIdentityProvider?: string;
+                    serviceAccount?: string;
+                } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
                 requiresReauthentication?: boolean;
@@ -47729,6 +47747,12 @@ export type GetConversationBootstrapResponses = {
                     tenantId?: string;
                     clientId?: string;
                     subscriptionId?: string;
+                } | null;
+                vertexAiSettings: {
+                    project?: string;
+                    location?: string;
+                    workloadIdentityProvider?: string;
+                    serviceAccount?: string;
                 } | null;
                 isSystem: boolean;
                 isPrimary: boolean;
@@ -112491,6 +112515,12 @@ export type GetLlmProviderApiKeysResponses = {
             clientId?: string;
             subscriptionId?: string;
         } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -112541,6 +112571,15 @@ export type CreateLlmProviderApiKeyData = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        /**
+         * Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.
+         */
+        vertexAiSettings?: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         /**
          * Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.
@@ -112678,6 +112717,12 @@ export type CreateLlmProviderApiKeyResponses = {
             clientId?: string;
             subscriptionId?: string;
         } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -112811,6 +112856,12 @@ export type GetAvailableLlmProviderApiKeysResponses = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -113033,6 +113084,12 @@ export type GetLlmProviderApiKeyResponses = {
             clientId?: string;
             subscriptionId?: string;
         } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
+        } | null;
         isSystem: boolean;
         isPrimary: boolean;
         requiresReauthentication?: boolean;
@@ -113082,6 +113139,15 @@ export type UpdateLlmProviderApiKeyData = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        /**
+         * Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.
+         */
+        vertexAiSettings?: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isPrimary?: boolean;
         awsAccessKeyId?: string;
@@ -113194,6 +113260,12 @@ export type UpdateLlmProviderApiKeyResponses = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;
@@ -113329,6 +113401,12 @@ export type ReconnectLlmProviderApiKeyResponses = {
             tenantId?: string;
             clientId?: string;
             subscriptionId?: string;
+        } | null;
+        vertexAiSettings: {
+            project?: string;
+            location?: string;
+            workloadIdentityProvider?: string;
+            serviceAccount?: string;
         } | null;
         isSystem: boolean;
         isPrimary: boolean;

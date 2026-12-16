@@ -4873,6 +4873,13 @@
       "when": 1797414677434,
       "tag": "0695_woozy_romulus",
       "breakpoints": true
+    },
+    {
+      "idx": 696,
+      "version": "7",
+      "when": 1797446346563,
+      "tag": "0696_chunky_rocket_raccoon",
+      "breakpoints": true
     }
   ]
 }

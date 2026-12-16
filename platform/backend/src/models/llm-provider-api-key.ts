@@ -506,6 +506,7 @@ class LlmProviderApiKeyModel {
         inferenceBaseUrl: schema.llmProviderApiKeysTable.inferenceBaseUrl,
         extraHeaders: schema.llmProviderApiKeysTable.extraHeaders,
         azureIdentity: schema.llmProviderApiKeysTable.azureIdentity,
+        vertexAiSettings: schema.llmProviderApiKeysTable.vertexAiSettings,
         scope: schema.llmProviderApiKeysTable.scope,
         userId: schema.llmProviderApiKeysTable.userId,
         teamId: schema.llmProviderApiKeysTable.teamId,
@@ -806,6 +807,7 @@ class LlmProviderApiKeyModel {
         inferenceBaseUrl: schema.llmProviderApiKeysTable.inferenceBaseUrl,
         extraHeaders: schema.llmProviderApiKeysTable.extraHeaders,
         azureIdentity: schema.llmProviderApiKeysTable.azureIdentity,
+        vertexAiSettings: schema.llmProviderApiKeysTable.vertexAiSettings,
         scope: schema.llmProviderApiKeysTable.scope,
         userId: schema.llmProviderApiKeysTable.userId,
         teamId: schema.llmProviderApiKeysTable.teamId,
@@ -2017,6 +2019,7 @@ class LlmProviderApiKeyModel {
         baseUrl: keys.baseUrl,
         extraHeaders: keys.extraHeaders,
         azureIdentity: keys.azureIdentity,
+        vertexAiSettings: keys.vertexAiSettings,
         isSystem: keys.isSystem,
       })
       .from(keys)
@@ -2089,6 +2092,7 @@ class LlmProviderApiKeyModel {
         ? Object.keys(row.extraHeaders).sort()
         : [],
       azureIdentity: row.azureIdentity ?? null,
+      vertexAiSettings: row.vertexAiSettings ?? null,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };

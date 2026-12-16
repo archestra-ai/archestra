@@ -9,12 +9,14 @@ import { CreatedByHeader } from "@/components/credential-billing/created-by-head
 import {
   deserializeAzureIdentity,
   deserializeExtraHeaders,
+  deserializeVertexAiSettings,
   LLM_PROVIDER_API_KEY_PLACEHOLDER,
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
   serializeAzureIdentity,
   serializeExtraHeaders,
+  serializeVertexAiSettings,
 } from "@/components/llm-provider-api-key-form";
 import { ResourceAccessSection } from "@/components/resource-access-section";
 import { StandardFormDialog } from "@/components/standard-dialog";
@@ -25,6 +27,7 @@ import {
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
+import { useFeature } from "@/lib/config/config.query";
 import { useModelProviderCatalog } from "@/lib/integration-overrides";
 import { useUpdateLlmProviderApiKey } from "@/lib/llm-provider-api-keys.query";
 import {
@@ -55,6 +58,7 @@ export function EditApiKeyDialog({
 }) {
   const updateMutation = useUpdateLlmProviderApiKey();
   const providerCatalog = useModelProviderCatalog();
+  const geminiVertexAiEnabled = useFeature("geminiVertexAiEnabled");
   // A personal subscription is managed like it was connected: signed in to,
   // not typed in, and never turned into an API key from here.
   const subscriptionKind = apiKey ? subscriptionKindOfCredential(apiKey) : null;
@@ -92,6 +96,7 @@ export function EditApiKeyDialog({
         inferenceBaseUrl: apiKey.inferenceBaseUrl ?? null,
         extraHeaders: deserializeExtraHeaders(apiKey.extraHeaders),
         azureIdentity: deserializeAzureIdentity(apiKey.azureIdentity),
+        vertexAiSettings: deserializeVertexAiSettings(apiKey.vertexAiSettings),
         shared: apiKey.userId === null,
 
         isPrimary: apiKey.isPrimary ?? false,
@@ -155,6 +160,14 @@ export function EditApiKeyDialog({
           azureIdentity:
             values.provider === "azure"
               ? serializeAzureIdentity({
+                  ...values,
+                  apiKey: apiKey.secretId || apiKeyChanged ? "set" : null,
+                })
+              : undefined,
+          // Sent for a keyless Gemini connection on Vertex AI only.
+          vertexAiSettings:
+            values.provider === "gemini" && geminiVertexAiEnabled
+              ? serializeVertexAiSettings({
                   ...values,
                   apiKey: apiKey.secretId || apiKeyChanged ? "set" : null,
                 })
@@ -269,6 +282,7 @@ export function EditApiKeyDialog({
               existingKeys={existingKeys}
               form={editForm}
               isPending={updateMutation.isPending}
+              geminiVertexAiEnabled={geminiVertexAiEnabled === true}
               progressive
               hidePermissions
               // Above Advanced, so the disclosure closes the dialog's content.

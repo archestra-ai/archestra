@@ -638,6 +638,7 @@ async function resolveModel(organizationId: string): Promise<Ask> {
       modelName: model.modelId,
       baseUrl: resolved.baseUrl,
       chatApiKeyId: keyId,
+      vertexAiSettings: resolved.vertexAiSettings,
     });
   } catch (error) {
     throw new DreamerRunError(

@@ -465,6 +465,7 @@ class EmbeddingService {
             apiKey: ctx.apiKey,
             baseUrl: ctx.baseUrl,
             azureIdentity: ctx.azureIdentity,
+            vertexAiSettings: ctx.vertexAiSettings,
             dimensions: ctx.dimensions,
             provider: ctx.provider,
           }),

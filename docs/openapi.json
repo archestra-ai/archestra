@@ -176181,6 +176181,29 @@
                             },
                             "additionalProperties": false
                           },
+                          "vertexAiSettings": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "project": {
+                                "type": "string",
+                                "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                              },
+                              "location": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                              },
+                              "workloadIdentityProvider": {
+                                "type": "string",
+                                "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                              },
+                              "serviceAccount": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -176331,6 +176354,7 @@
                           "inferenceBaseUrl",
                           "extraHeaders",
                           "azureIdentity",
+                          "vertexAiSettings",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -176447,6 +176471,29 @@
                             },
                             "additionalProperties": false
                           },
+                          "vertexAiSettings": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "project": {
+                                "type": "string",
+                                "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                              },
+                              "location": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                              },
+                              "workloadIdentityProvider": {
+                                "type": "string",
+                                "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                              },
+                              "serviceAccount": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -176597,6 +176644,7 @@
                           "inferenceBaseUrl",
                           "extraHeaders",
                           "azureIdentity",
+                          "vertexAiSettings",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -179711,6 +179759,29 @@
                                 },
                                 "additionalProperties": false
                               },
+                              "vertexAiSettings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "project": {
+                                    "type": "string",
+                                    "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                                  },
+                                  "workloadIdentityProvider": {
+                                    "type": "string",
+                                    "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                                  },
+                                  "serviceAccount": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -179861,6 +179932,7 @@
                               "inferenceBaseUrl",
                               "extraHeaders",
                               "azureIdentity",
+                              "vertexAiSettings",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -179977,6 +180049,29 @@
                                 },
                                 "additionalProperties": false
                               },
+                              "vertexAiSettings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "project": {
+                                    "type": "string",
+                                    "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                                  },
+                                  "workloadIdentityProvider": {
+                                    "type": "string",
+                                    "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                                  },
+                                  "serviceAccount": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -180127,6 +180222,7 @@
                               "inferenceBaseUrl",
                               "extraHeaders",
                               "azureIdentity",
+                              "vertexAiSettings",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -442665,6 +442761,29 @@
                         },
                         "additionalProperties": false
                       },
+                      "vertexAiSettings": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "project": {
+                            "type": "string",
+                            "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                          },
+                          "location": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "string",
+                            "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                          },
+                          "serviceAccount": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -442815,6 +442934,7 @@
                       "inferenceBaseUrl",
                       "extraHeaders",
                       "azureIdentity",
+                      "vertexAiSettings",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -443157,6 +443277,29 @@
                       }
                     }
                   },
+                  "vertexAiSettings": {
+                    "description": "Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "project": {
+                        "type": "string",
+                        "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                      },
+                      "location": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "string",
+                        "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                      },
+                      "serviceAccount": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                      }
+                    }
+                  },
                   "shared": {
                     "default": false,
                     "description": "Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.",
@@ -443484,6 +443627,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -443634,6 +443800,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -444050,6 +444217,29 @@
                         },
                         "additionalProperties": false
                       },
+                      "vertexAiSettings": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "project": {
+                            "type": "string",
+                            "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                          },
+                          "location": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "string",
+                            "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                          },
+                          "serviceAccount": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -444200,6 +444390,7 @@
                       "inferenceBaseUrl",
                       "extraHeaders",
                       "azureIdentity",
+                      "vertexAiSettings",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -444581,6 +444772,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -444731,6 +444945,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -445042,6 +445257,29 @@
                       }
                     }
                   },
+                  "vertexAiSettings": {
+                    "description": "Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "project": {
+                        "type": "string",
+                        "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                      },
+                      "location": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "string",
+                        "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                      },
+                      "serviceAccount": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                      }
+                    }
+                  },
                   "isPrimary": {
                     "type": "boolean"
                   },
@@ -445213,6 +445451,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -445363,6 +445624,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -446038,6 +446300,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -446188,6 +446473,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",

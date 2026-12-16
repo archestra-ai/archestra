@@ -231,6 +231,26 @@ describe("a2a v2 task methods", () => {
     throw new Error(`Task ${taskId} never reached ${state}`);
   }
 
+  test("files each send's model and tool calls under a run id the client knows", async () => {
+    mockExecutorText("done");
+
+    const plain = userMessage("plain question");
+    const sent = await rpc(1, "SendMessage", { message: plain });
+    expect(sent.result.message).toBeDefined();
+    expect(mockExecuteA2AMessage.mock.calls[0][0]).toMatchObject({
+      usageRunId: plain.messageId,
+    });
+
+    const background = await rpc(2, "SendMessage", {
+      message: userMessage("background question"),
+      configuration: { returnImmediately: true },
+    });
+    await pollTaskUntil(background.result.task.id, "TASK_STATE_COMPLETED");
+    expect(mockExecuteA2AMessage.mock.calls[1][0]).toMatchObject({
+      usageRunId: background.result.task.id,
+    });
+  });
+
   test("returnImmediately hands back the task handle, GetTask polls it to completion with artifacts", async () => {
     const gate = mockExecutorGated();
 

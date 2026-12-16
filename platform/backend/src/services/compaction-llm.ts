@@ -44,6 +44,8 @@ export async function resolveCompactionLlm(params: {
   fallbackAgentId: string;
   conversationId?: string;
   sessionId?: string;
+  /** Run the summary call is recorded under; see `createLLMModel`. */
+  runId?: string;
   source: InteractionSource;
 }): Promise<{
   model: LLMModel;
@@ -81,6 +83,7 @@ export async function resolveCompactionLlm(params: {
       baseUrl: llm.baseUrl,
       userId: params.userId,
       sessionId: params.sessionId,
+      runId: params.runId,
       source: params.source,
       chatApiKeyId: llm.chatApiKeyId,
     }),

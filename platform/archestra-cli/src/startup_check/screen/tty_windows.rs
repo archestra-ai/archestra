@@ -443,7 +443,8 @@ mod tests {
         assert_eq!(press(0x4e, u16::from(b'n')), Some(Key::N));
         assert_eq!(press(0x59, u16::from(b'Y')), Some(Key::Y));
         assert_eq!(press(0x51, u16::from(b'q')), Some(Key::Q));
-        assert_eq!(press(0x5a, u16::from(b'z')), Some(Key::Other));
+        // Another character is typed into a text field.
+        assert_eq!(press(0x5a, u16::from(b'z')), Some(Key::Char('z')));
         assert_eq!(press(VK_UP, 0), Some(Key::Up));
         assert_eq!(press(VK_NEXT, 0), Some(Key::PageDown));
         assert_eq!(press(VK_F1, 0), Some(Key::Other));

@@ -513,7 +513,7 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
     let menu = world.app_menu(&machine, "Claude Code");
     assert_eq!(menu[0], "Claude Code | Connected");
     assert!(
-        menu.contains(&"Sign-in to the MCP gateway\tSigned in".to_owned()),
+        menu.contains(&"[x] MCP gateway\tSigned in".to_owned()),
         "{menu:#?}"
     );
     assert!(!menu.contains(&"[Sign in to the MCP gateway]".to_owned()));

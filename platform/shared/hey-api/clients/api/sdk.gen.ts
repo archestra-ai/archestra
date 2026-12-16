@@ -7032,7 +7032,7 @@ export const getLlmProxyLogs = <ThrowOnError extends boolean = false>(options?: 
 export const getLlmProxyLogSummaries = <ThrowOnError extends boolean = false>(options?: Options<GetLlmProxyLogSummariesData, ThrowOnError>) => (options?.client ?? client).get<GetLlmProxyLogSummariesResponses, GetLlmProxyLogSummariesErrors, ThrowOnError>({ url: '/api/llm-proxy-logs/summaries', ...options });
 
 /**
- * List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization.
+ * List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization. [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.
  *
  * Authentication:
  *
@@ -7040,7 +7040,7 @@ export const getLlmProxyLogSummaries = <ThrowOnError extends boolean = false>(op
  *
  * Authorization:
  *
- * [`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization
+ * [`log:read-metadata`](/docs/reference/permissions#log:read-metadata): List your own LLM sessions with usage and tool outcomes, without prompts or responses
  *
  * [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.
  */

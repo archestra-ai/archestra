@@ -51,7 +51,7 @@ it("serializes grouped dimensions as a comma list and collects later pages", asy
     http.get(`${origin}/api/statistics/mcp-tool-calls`, ({ request }) => {
       const query = new URL(request.url).searchParams;
       expect(query.get("groupBy")).toBe("day,toolName");
-      expect(query.get("limit")).toBe("100");
+      expect(query.get("limit")).toBe("10000");
       const offset = Number(query.get("offset"));
       offsets.push(offset);
       return HttpResponse.json(
@@ -65,6 +65,7 @@ it("serializes grouped dimensions as a comma list and collects later pages", asy
             },
           ],
           offset === 0,
+          10_000,
         ),
       );
     }),
@@ -78,7 +79,38 @@ it("serializes grouped dimensions as a comma list and collects later pages", asy
     "first",
     "second",
   ]);
-  expect(offsets).toEqual([0, 100]);
+  expect(offsets).toEqual([0, 10_000]);
+});
+
+it("loads a tool call view of thousands of groups in one request", async () => {
+  const groups = Array.from({ length: 2_400 }, (_, i) => ({
+    day: "2026-01-01",
+    toolName: `tool_${i}`,
+    calls: 1,
+    errors: 0,
+  }));
+  let requests = 0;
+  server.use(
+    http.get(`${origin}/api/statistics/mcp-tool-calls`, ({ request }) => {
+      requests++;
+      const query = new URL(request.url).searchParams;
+      // Like the endpoint: at most 10,000 groups a page.
+      const limit = Math.min(Number(query.get("limit")), 10_000);
+      const offset = Number(query.get("offset"));
+      const data = groups.slice(offset, offset + limit);
+      return HttpResponse.json({
+        ...response(data, offset + limit < groups.length, limit),
+        totals: { calls: groups.length, errors: 0 },
+      });
+    }),
+  );
+  const { result } = renderHook(
+    () => useToolCallUsage({ timeframe: "30d", groupBy: ["day", "toolName"] }),
+    { wrapper },
+  );
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(result.current.data?.data).toHaveLength(groups.length);
+  expect(requests).toBe(1);
 });
 
 it("handles encrypted tool names and preserves error counts in the explorer", async () => {

@@ -43,6 +43,7 @@ import { handlePluginGithubSync } from "./plugin-github-sync-handler";
 import { handleScheduleTriggerRunExecution } from "./schedule-trigger-run-handler";
 import { handleSkillGithubSync } from "./skill-github-sync-handler";
 import { handleSkillPublicationBackfill } from "./skill-publication-backfill-handler";
+import { handleTaskHistoryCleanup } from "./task-history-cleanup-handler";
 import { reconcileToolSearchTexts } from "./tool-search-text-reconcile-handler";
 
 export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
@@ -90,6 +91,10 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
   taskQueueService.registerHandler(
     "headless_sandbox_cleanup",
     handleHeadlessSandboxCleanup,
+  );
+  taskQueueService.registerHandler(
+    "task_history_cleanup",
+    handleTaskHistoryCleanup,
   );
   taskQueueService.registerHandler(
     "kb_bm25_stats_refresh",

@@ -62,7 +62,10 @@ export const allAvailableActions: Record<Resource, Action[]> = {
   // Other
   chat: ["read", "create", "update", "delete", "full-view"],
   project: ["read", "create", "update", "delete"],
-  log: ["read", "admin"],
+  // "read-metadata" lists the caller's own sessions with usage and tool
+  // outcomes but no content, for integrations that report on their runs
+  // without reading prompts. "read" implies it (see withDerivedPermissions).
+  log: ["read", "read-metadata", "admin"],
   // "read" shows the consults and yells of your own sessions, and resolves
   // those yells; "admin" widens that to the whole organization. Separate from
   // `log`, so triaging Guardrails does not also open every member's LLM and
@@ -125,7 +128,7 @@ export const editorPermissions: Record<Resource, Action[]> = {
   project: ["read", "create", "update", "delete"],
   // Editors see only their own logs; org-wide visibility is each log
   // resource's `admin`, reserved for admin-tier roles.
-  log: ["read"],
+  log: ["read", "read-metadata"],
   guardrailsLog: ["read"],
 
   // Administration (overrides better-auth defaults to add "read" where needed)
@@ -243,16 +246,22 @@ export function findUngrantablePermissions(
 }
 
 /**
- * Fills in the permissions no one grants directly. Inviting people is part of
- * adding members, so a role's `invitation` actions always follow
+ * Fills in the permissions a role holds by implication. Inviting people is
+ * part of adding members, so a role's `invitation` actions always follow
  * `member:create` — Better Auth still checks `invitation` itself, which is why
- * the stored role carries it.
+ * the stored role carries it. And `log:read` includes `log:read-metadata`.
  */
 export function withDerivedPermissions(permissions: Permissions): Permissions {
   const { invitation: _invitation, ...granted } = permissions;
-  return granted.member?.includes("create")
+  const derived: Permissions = granted.member?.includes("create")
     ? { ...granted, invitation: [...allAvailableActions.invitation] }
     : granted;
+  // Reading logs includes reading their metadata. Roles stored before
+  // `log:read-metadata` existed keep the session list without an edit.
+  if (derived.log?.includes("read") && !derived.log.includes("read-metadata")) {
+    return { ...derived, log: [...derived.log, "read-metadata"] };
+  }
+  return derived;
 }
 
 export const adminPermissions: Record<Resource, Action[]> = {
@@ -270,7 +279,7 @@ export const adminPermissions: Record<Resource, Action[]> = {
  */
 export const platformAdminPermissions: Record<Resource, Action[]> = {
   ...allAvailableActions,
-  log: ["read"],
+  log: ["read", "read-metadata"],
   auditLog: ["read"],
   guardrailsLog: ["read"],
   member: allAvailableActions.member.filter((a) => a !== "impersonate"),
@@ -425,6 +434,8 @@ export const permissionDescriptions: Record<string, string> = {
   "project:delete": "Delete projects and schedules",
   "log:read":
     "View your own LLM proxy and MCP tool call logs in the active organization",
+  "log:read-metadata":
+    "List your own LLM sessions with usage and tool outcomes, without prompts or responses",
 
   // Administration
   "member:read": "View organization members and their roles",
@@ -874,8 +885,11 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetUniqueUserIds]: {
     log: ["read"],
   },
+  // `log:read-metadata` is enough for the session list: without `log:read`
+  // the handler returns the caller's sessions with their previews and
+  // titles withheld.
   [RouteId.GetInteractionSessions]: {
-    log: ["read"],
+    log: ["read-metadata"],
   },
   [RouteId.GetInteractionSessionLineage]: {
     log: ["read"],
@@ -886,7 +900,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetLlmProxyLogAutoRouting]: { log: ["read"] },
   [RouteId.GetLlmProxyLogExternalAgentIds]: { log: ["read"] },
   [RouteId.GetLlmProxyLogUserIds]: { log: ["read"] },
-  [RouteId.GetLlmProxyLogSessions]: { log: ["read"] },
+  [RouteId.GetLlmProxyLogSessions]: { log: ["read-metadata"] },
   [RouteId.GetLlmProxyLogSessionLineage]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessionChatErrors]: { log: ["read"] },
   [RouteId.GetLlmProxyLogSessionHandoffs]: { log: ["read"] },

@@ -16,6 +16,7 @@
     "src/knowledge-base/connectors/folder-traversal.ts",
     "src/knowledge-base/connectors/gdrive/gdrive-auth.ts",
     "src/knowledge-base/connectors/gdrive/gdrive-oauth.ts",
+    "src/knowledge-base/connectors/github/github-metadata-rules.ts",
     "src/knowledge-base/connectors/github/github-repository-settings.ts",
     "src/knowledge-base/connectors/grouped-pass.ts",
     "src/knowledge-base/connectors/overlapping-pages.ts",

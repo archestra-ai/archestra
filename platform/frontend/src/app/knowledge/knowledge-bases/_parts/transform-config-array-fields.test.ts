@@ -452,4 +452,39 @@ describe("transformConfigArrayFields", () => {
 
     expect(result.roleAudiences).toBeUndefined();
   });
+
+  it("parses GitHub metadata rules from YAML", () => {
+    const result = transformConfigArrayFields({
+      type: "github",
+      metadataRules:
+        '- paths: ["charts/app/**"]\n  metadata:\n    chartName: app\n  notes: [Standard chart.]',
+    });
+
+    expect(result.metadataRules).toEqual([
+      {
+        paths: ["charts/app/**"],
+        metadata: { chartName: "app" },
+        notes: ["Standard chart."],
+      },
+    ]);
+  });
+
+  it("turns blank GitHub metadata rules into an empty list", () => {
+    const result = transformConfigArrayFields({
+      type: "github",
+      metadataRules: "  ",
+    });
+
+    expect(result.metadataRules).toEqual([]);
+  });
+
+  it("keeps stored GitHub metadata rules that were not edited", () => {
+    const metadataRules = [{ paths: ["**"], metadata: { audience: "users" } }];
+    const result = transformConfigArrayFields({
+      type: "github",
+      metadataRules,
+    });
+
+    expect(result.metadataRules).toBe(metadataRules);
+  });
 });

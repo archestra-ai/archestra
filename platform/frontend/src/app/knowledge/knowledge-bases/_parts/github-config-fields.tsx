@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
+import { GithubMetadataRulesField } from "./github-metadata-rules-field";
 import { GithubRepositorySettings } from "./github-repository-settings";
 
 interface GithubConfigFieldsProps {
@@ -178,7 +179,10 @@ export function GithubConfigFields({
       )}
 
       {!hideRepositoryOptions && (
-        <GithubRepositorySettings form={form} prefix={prefix} />
+        <>
+          <GithubRepositorySettings form={form} prefix={prefix} />
+          <GithubMetadataRulesField form={form} prefix={prefix} />
+        </>
       )}
     </div>
   );

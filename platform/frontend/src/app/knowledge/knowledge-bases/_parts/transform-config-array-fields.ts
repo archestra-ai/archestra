@@ -1,3 +1,5 @@
+import { parseGithubMetadataRulesYaml } from "./github-metadata-rules-yaml";
+
 /**
  * Brace-wrap a bare M-Files vault GUID. M-Files Admin shows GUIDs
  * brace-wrapped and the backend requires that form, but pastes often arrive
@@ -207,6 +209,13 @@ export function transformConfigArrayFields(
         .map((s) => s.trim())
         .filter(Boolean);
     }
+  }
+
+  if (result.type === "github" && typeof result.metadataRules === "string") {
+    // The form validates the YAML before submit; anything still unparseable
+    // goes to the API as-is so it is rejected there rather than dropped.
+    const parsed = parseGithubMetadataRulesYaml(result.metadataRules);
+    if ("rules" in parsed) result.metadataRules = parsed.rules;
   }
 
   if (typeof result.projectIds === "string") {

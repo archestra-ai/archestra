@@ -11,6 +11,12 @@ export function githubRepositorySettingsWriteError(
   if (omittedGlobalExclusions) {
     return "This configuration would discard existing repository settings. Reload the connector settings before saving, or reset the setting explicitly.";
   }
+  const omittedMetadataRules =
+    (current.metadataRules?.length ?? 0) > 0 &&
+    next.metadataRules === undefined;
+  if (omittedMetadataRules) {
+    return "This configuration would discard the connector's metadata rules. Reload the connector settings before saving, or set metadataRules to an empty list to remove them.";
+  }
   if ((current.repositoryOverrides?.length ?? 0) === 0) return null;
   return next.repositoryOverrides !== undefined
     ? null
@@ -18,7 +24,15 @@ export function githubRepositorySettingsWriteError(
 }
 
 function syncConfiguration(config: GithubConfig) {
-  const { repositoryOverrides: _overrides, ...base } = config;
+  // Metadata rules only change what repository files are labelled with. Every
+  // pass re-reads every selected file and the labels are part of its content
+  // hash, so the next pass refreshes the affected documents without
+  // restarting the issue and pull request cursor.
+  const {
+    repositoryOverrides: _overrides,
+    metadataRules: _metadataRules,
+    ...base
+  } = config;
   const defaults = resolveGithubRepositorySettings(
     { ...config, repositoryOverrides: [] },
     { owner: config.owner, name: "" },

@@ -172,6 +172,7 @@ import {
   calculateUsageCost,
   handleError,
   isRetryableUpstreamConnectionFailure,
+  pickSessionAffinityHeaders,
   planDispatchModeToolCallRewrites,
   recordBlockedToolCallMetrics,
   reportBillableUsageMetrics,
@@ -1575,6 +1576,10 @@ export async function handleLLMProxy<
       }
     }
 
+    // Session-affinity routing hints (opaque session IDs) that providers such
+    // as Fireworks use to keep a session on the replica holding its cache.
+    const sessionAffinityHeaders = pickSessionAffinityHeaders(headersObj);
+
     // Per-key extra HTTP headers (e.g. RBAC headers required by Kubeflow-style
     // gateways). Looked up by chat_api_key ID — set whenever the call resolved
     // through a DB-managed key (auth override, JWKS, virtual key). Raw-bearer
@@ -1606,8 +1611,10 @@ export async function handleLLMProxy<
       );
     }
     // Merge per-key extra headers behind any provider-forwarded headers
-    // (anthropic-beta etc.) so protocol-level headers always win.
+    // (anthropic-beta etc.) so protocol-level headers always win. A key's
+    // configured headers win over the client's session-affinity hints.
     const mergedHeaders: Record<string, string> = {
+      ...sessionAffinityHeaders,
       ...(perKeyExtraHeaders ?? {}),
       ...headersToForward,
     };

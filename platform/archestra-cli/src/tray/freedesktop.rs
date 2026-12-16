@@ -319,11 +319,14 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 action,
             } => {
                 // By its action's app and part: the id stays when the part
-                // turns on or off.
-                let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
+                // turns on or off. With no action, by its label.
+                let name = action
+                    .as_ref()
+                    .map_or_else(|| format!("switch {label}"), action_key);
+                let mut node = Node::new(ids.of(key(format!("{parent}/{name}"))));
                 node.label = label_text(label);
                 node.icon = Some(Icon::sign(*sign));
-                node.action = Some(action.clone());
+                node.action = action.clone();
                 node.toggle = Some(Toggle::Check(*on));
                 node
             }

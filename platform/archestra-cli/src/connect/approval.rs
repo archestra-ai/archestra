@@ -243,6 +243,67 @@ pub enum Fresh {
     FirstTime,
 }
 
+/// The setups the deployment built for a signed-in program, with no
+/// approval: one per app it could set up, and why it left out the others.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Prepared {
+    pub setups: Vec<PreparedSetup>,
+    pub refused: Vec<RefusedApp>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedSetup {
+    pub client_id: String,
+    pub setup_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusedApp {
+    pub client_id: String,
+    pub reason: String,
+}
+
+/// Asks the deployment to build the setup of each of `apps` for this
+/// computer's sign-in, with no approval: from the Connect page's choices of
+/// `run`, else the app's earlier setup, else the page's defaults. Each
+/// setup's plan then comes from [`refresh`] with its marker token.
+pub async fn prepare(
+    remote: &Remote,
+    apps: &[RequestedApp],
+    device_name: &str,
+    run: Option<&str>,
+) -> Result<Prepared, RemoteError> {
+    let token = remote.connect_token().await?;
+    let clients: Vec<Value> = apps
+        .iter()
+        .map(|app| {
+            let mut client = json!({ "clientId": app.client_id, "mode": app.mode.name() });
+            if let Some(setup_id) = &app.previous_setup_id {
+                client["previousSetupId"] = json!(setup_id);
+            }
+            client
+        })
+        .collect();
+    let mut body = json!({
+        "token": token,
+        "clients": clients,
+        "platform": platform(),
+        "programVersion": PROGRAM_VERSION,
+    });
+    let device_name: String = device_name.trim().chars().take(64).collect();
+    if !device_name.is_empty() {
+        body["deviceName"] = json!(device_name);
+    }
+    if let Some(run) = run {
+        body["run"] = json!(run);
+    }
+    let answer = remote.post("/api/client-connections/setups", &body).await?;
+    read(remote, answer)
+}
+
 /// Asks for the fresh plan of a setup with the setup's token: a client
 /// that the deployment remembers connects again with no approval. `run`: a
 /// connect run that this program took, so that the page follows the

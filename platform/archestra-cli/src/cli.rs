@@ -122,18 +122,6 @@ Options:
   --local           Forget the sign-in on this device only, with no network.
   -h, --help        Show this text.";
 
-const ACCOUNT_STATUS_HELP: &str = "\
-Usage: archestra status [options]
-
-Shows who this device is signed in to Archestra as, and how each app is
-connected.
-
-Options:
-  --url <url>       The Archestra to show.
-  --context <name>  The context to show, when it is not the current one.
-  --host <host>     The context to show, by its host.
-  -h, --help        Show this text.";
-
 const TOKEN_HELP: &str = "\
 Usage: archestra token --url <url> --for mcp|llm [--resource <url>] [--format headers|raw]
 
@@ -704,7 +692,6 @@ pub enum Command {
     Connect(ConnectArgs),
     Disconnect(DisconnectArgs),
     Logout(AccountArgs),
-    Status(AccountArgs),
     /// `archestra token`: what an app runs for a short-lived token.
     Token(TokenArgs),
     /// `archestra --no-llm-proxy claude|codex [<args>]`.
@@ -762,7 +749,6 @@ pub enum Help {
     Install,
     Login,
     Logout,
-    Status,
     Token,
     Connect,
     Disconnect,
@@ -791,7 +777,6 @@ impl Help {
             Self::Install => INSTALL_HELP,
             Self::Login => LOGIN_HELP,
             Self::Logout => LOGOUT_HELP,
-            Self::Status => ACCOUNT_STATUS_HELP,
             Self::Token => TOKEN_HELP,
             Self::Connect => CONNECT_HELP,
             Self::Disconnect => DISCONNECT_HELP,
@@ -890,7 +875,6 @@ impl std::fmt::Display for Help {
             Self::Install => INSTALL,
             Self::Login => LOGIN,
             Self::Logout => LOGOUT,
-            Self::Status => STATUS,
             Self::Token => TOKEN,
             Self::Connect => CONNECT,
             Self::Disconnect => DISCONNECT,
@@ -917,7 +901,6 @@ impl std::fmt::Display for Help {
 const INSTALL: &str = "install";
 const LOGIN: &str = "login";
 const LOGOUT: &str = "logout";
-const STATUS: &str = "status";
 const TOKEN: &str = "token";
 const NO_LLM_PROXY: &str = "--no-llm-proxy";
 const BACKGROUND: &str = "background";
@@ -952,7 +935,6 @@ pub fn parse(
         INSTALL => parse_install(arguments),
         LOGIN => parse_login(arguments),
         LOGOUT => parse_account(Help::Logout, arguments),
-        STATUS => parse_account(Help::Status, arguments),
         TOKEN => parse_token(arguments),
         NO_LLM_PROXY => parse_run_app(arguments),
         BACKGROUND => parse_background(arguments),
@@ -1370,11 +1352,7 @@ fn parse_account(
     if more_than_one(&args.url, &args.context, &args.host) {
         return Err(refuse(URL_AND_CONTEXT));
     }
-    Ok(Invocation::Run(if command == Help::Logout {
-        Command::Logout(args)
-    } else {
-        Command::Status(args)
-    }))
+    Ok(Invocation::Run(Command::Logout(args)))
 }
 
 /// `archestra token --url <url> --for mcp|llm [--resource <url>] [--format headers|raw]`.
@@ -3045,7 +3023,7 @@ mod tests {
     }
 
     #[test]
-    fn logout_and_status_take_the_deployment() {
+    fn logout_takes_the_deployment() {
         assert_eq!(
             parse_strs(&["logout", "--context", "staging"]),
             Ok(Invocation::Run(Command::Logout(AccountArgs {
@@ -3059,22 +3037,6 @@ mod tests {
                 local: true,
                 ..AccountArgs::default()
             })))
-        );
-        assert_eq!(
-            parse_strs(&["status"]),
-            Ok(Invocation::Run(Command::Status(AccountArgs::default())))
-        );
-        // --local is a word of logout only.
-        assert!(matches!(
-            parse_strs(&["status", "--local"]),
-            Err(CliError::UnknownArgument {
-                command: Help::Status,
-                ..
-            })
-        ));
-        assert_eq!(
-            parse_strs(&["status", "--help"]),
-            Ok(Invocation::Help(Help::Status))
         );
     }
 

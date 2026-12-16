@@ -521,6 +521,7 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                     .get(app.id)
                     .is_some_and(|tracked| tracked.status().failed()),
                 run: run_steps(sources.runs, app.id),
+                part_run: sources.runs.part(app.id),
             }
         })
         .collect()

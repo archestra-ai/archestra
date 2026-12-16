@@ -317,10 +317,12 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 sign,
                 on,
                 action,
+                enabled,
             } => {
                 // By its action's app and part: the id stays when the part
-                // turns on or off. With no action, by its label without the
-                // state after a tab, which can change.
+                // turns on or off, and while a run works on it. With no
+                // action, by its label without the state after a tab, which
+                // can change.
                 let name = action.as_ref().map_or_else(
                     || {
                         let named = label
@@ -333,8 +335,10 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 let mut node = Node::new(ids.of(key(format!("{parent}/{name}"))));
                 node.label = label_text(label);
                 node.icon = Some(Icon::sign(*sign));
-                node.action = action.clone();
+                // A line that waits for a run sends nothing.
+                node.action = action.clone().filter(|_| *enabled);
                 node.toggle = Some(Toggle::Check(*on));
+                node.enabled = *enabled;
                 node
             }
             Entry::Act {
@@ -906,6 +910,7 @@ mod tests {
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
                         part: None,
                     }],
+                    part_run: None,
                 },
                 AppLine {
                     id: "codex",
@@ -914,6 +919,7 @@ mod tests {
                     setup: None,
                     failed_run: false,
                     run: Vec::new(),
+                    part_run: None,
                 },
             ],
             bridge: Bridge::Stopped,
@@ -1016,12 +1022,14 @@ mod tests {
                         part: "tools",
                         on: false,
                     }),
+                    enabled: true,
                 },
                 Entry::Switch {
                     label: gateway.to_owned(),
                     sign: Sign::On,
                     on: true,
                     action: None,
+                    enabled: true,
                 },
             ],
         };

@@ -154,6 +154,20 @@ pub struct AppLine {
     /// The steps of the run of the app that is in work, as its status has
     /// them: the app's menu lists them while the run goes on. Empty: no run.
     pub run: Vec<Step>,
+    /// A run turns one part of the app's setup on or off. The app keeps its
+    /// status and its other parts meanwhile.
+    pub part_run: Option<PartRun>,
+}
+
+/// A run that turns one part of an app's setup on or off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartRun {
+    /// The name of the part (`tools`, `proxy`, …).
+    pub part: &'static str,
+    /// `true`: the run turns the part on; `false`: off.
+    pub on: bool,
+    /// The person cancelled the run, and it takes back what it did.
+    pub cancelling: bool,
 }
 
 /// A step of a run in work or of a setup, in the words of its status.
@@ -380,12 +394,14 @@ pub enum Entry {
     /// A part of an app's setup that a click turns on or off: its sign
     /// before its label, and a check mark while it is on. `None`: the check
     /// mark only says the state, and a click does nothing (the MCP gateway
-    /// once the app is signed in).
+    /// once the app is signed in). Not `enabled`: a run works on the app,
+    /// and the line waits, greyed, until it ends.
     Switch {
         label: String,
         sign: Sign,
         on: bool,
         action: Option<Action>,
+        enabled: bool,
     },
     /// A step that a click does: its sign before its label, and no check
     /// mark. The sign-in to the MCP gateway while it is needed.
@@ -901,13 +917,14 @@ fn in_work(state: &State) -> bool {
 /// A run works on one of the clients.
 fn any_in_work(apps: &[AppLine]) -> bool {
     apps.iter().any(|app| {
-        matches!(
-            app.status,
-            AppStatus::Connecting
-                | AppStatus::Cancelling
-                | AppStatus::SigningIn
-                | AppStatus::Disconnecting
-        )
+        app.part_run.is_some()
+            || matches!(
+                app.status,
+                AppStatus::Connecting
+                    | AppStatus::Cancelling
+                    | AppStatus::SigningIn
+                    | AppStatus::Disconnecting
+            )
     })
 }
 
@@ -953,6 +970,36 @@ fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
     let cancel = || action("Cancel", Action::Cancel { app: app.id });
     let mut entries = Vec::new();
     let (sign, detail) = app_face(app)?;
+    if let Some(part_run) = &app.part_run {
+        // A run turns one part on or off: the other parts stay as they
+        // are, and Cancel stops the run. The last part that turns off
+        // takes the app off before the run ends: its receipt is gone, and
+        // the line still shows the run and its Cancel until it ends.
+        let setup = app.setup.as_ref();
+        let steps = setup
+            .map(|setup| setup.steps.as_slice())
+            .unwrap_or_default();
+        let sign_in_needed = setup.is_some_and(|setup| setup.sign_in_needed);
+        entries.extend(part_run_entries(
+            app,
+            steps,
+            sign_in_needed,
+            part_run,
+            signs,
+        ));
+        if !part_run.cancelling {
+            if !entries.is_empty() {
+                entries.push(Entry::Separator);
+            }
+            entries.push(cancel());
+        }
+        let (sign, detail) = if app.status == AppStatus::Connected {
+            (sign, detail)
+        } else {
+            (Sign::Working, "Disconnecting…")
+        };
+        return Some(client_submenu(app, signs, sign, detail, entries));
+    }
     match &app.status {
         // A deployment that keeps the setup (Disconnected) connects it
         // again with no approval.
@@ -1018,7 +1065,18 @@ fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
             entries.extend(run_entries(&app.run, signs));
         }
     }
-    Some(Entry::Submenu {
+    Some(client_submenu(app, signs, sign, detail, entries))
+}
+
+/// The line of a client that opens its `entries`.
+fn client_submenu(
+    app: &AppLine,
+    signs: bool,
+    sign: Sign,
+    detail: &str,
+    entries: Vec<Entry>,
+) -> Entry {
+    Entry::Submenu {
         label: app.label.to_owned(),
         detail: (!signs).then(|| detail.to_owned()),
         icon: Some(Icon {
@@ -1026,7 +1084,123 @@ fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
             ..Icon::app(app.id)
         }),
         entries,
-    })
+    }
+}
+
+/// The steps of a connected app while a run turns one of its parts on or
+/// off. The part in work has the sign of the run and its check mark as it
+/// will be, with what the run says under it. The other steps keep their
+/// states, and their clicks wait for the end of the run. Before them: what
+/// the run does that the setup does not show, such as the approval in the
+/// browser.
+fn part_run_entries(
+    app: &AppLine,
+    steps: &[Step],
+    sign_in_needed: bool,
+    work: &PartRun,
+    signs: bool,
+) -> Vec<Entry> {
+    // A step of the run and a step of the setup are one step: the same
+    // part, or the same label with no part.
+    let same = |one: &Step, other: &Step| match (&one.part, &other.part) {
+        (Some(one), Some(other)) => one == other,
+        (None, None) => one.label == other.label,
+        _ => false,
+    };
+    let in_work = |step: &Step| step.part.as_deref() == Some(work.part);
+    let notes = |row: Option<&Step>| row.and_then(|row| row.note.clone()).map(Entry::Note);
+    let mut entries = Vec::new();
+    for row in app
+        .run
+        .iter()
+        .filter(|row| !steps.iter().any(|step| same(step, row)))
+    {
+        if in_work(row) {
+            entries.push(part_in_work(app.id, &row.label, Some(row), work, signs));
+        } else if row.sign != Sign::Off {
+            entries.push(step_entry(row, signs));
+        } else {
+            continue;
+        }
+        entries.extend(notes(Some(row)));
+    }
+    for step in steps {
+        let row = app.run.iter().find(|row| same(step, row));
+        if in_work(step) {
+            entries.push(part_in_work(app.id, &step.label, row, work, signs));
+            entries.extend(notes(row));
+            continue;
+        }
+        // A step with no part that the run works on, such as the sign-in:
+        // the run says its state.
+        let active = row.filter(|row| {
+            row.part.is_none() && matches!(row.sign, Sign::Working | Sign::Needs | Sign::Failed)
+        });
+        if let Some(row) = active {
+            entries.push(step_entry(row, signs));
+            entries.extend(notes(Some(row)));
+            continue;
+        }
+        // The other lines wait for the end of the run: a part keeps its
+        // check mark, greyed, and a sign-in that is needed only says so.
+        entries.push(match switch_entry(app.id, step, signs, sign_in_needed) {
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+                ..
+            } => Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+                enabled: false,
+            },
+            Entry::Act { label, sign, .. } if signs => Entry::Stated { label, sign },
+            Entry::Act { label, .. } => Entry::Note(label),
+            other => other,
+        });
+    }
+    entries
+}
+
+/// The line of the part that a run turns on or off: the sign of work, or
+/// the one of a step that needs the person or failed, and its check mark as
+/// the run will leave it (as it was, once the person cancelled the run).
+fn part_in_work(
+    app: &'static str,
+    label: &str,
+    row: Option<&Step>,
+    work: &PartRun,
+    signs: bool,
+) -> Entry {
+    let sign = match row.map(|row| row.sign) {
+        Some(sign @ (Sign::Needs | Sign::Failed)) => sign,
+        _ => Sign::Working,
+    };
+    let state = match (work.cancelling, work.on) {
+        (true, _) => "Cancelling…",
+        (false, true) => "Turning on…",
+        (false, false) => "Turning off…",
+    };
+    Entry::Switch {
+        label: if signs {
+            label.to_owned()
+        } else {
+            format!("{label}\t{state}")
+        },
+        sign,
+        // Cancel takes back what the run did: the part goes back to where
+        // it was.
+        on: work.on != work.cancelling,
+        action: Some(Action::TogglePart {
+            app,
+            part: work.part,
+            on: !work.on,
+        }),
+        enabled: false,
+    }
 }
 
 /// The sign and the words of the line of a client. `None`: the program
@@ -1100,6 +1274,7 @@ fn switch_entry(app: &'static str, step: &Step, signs: bool, sign_in_needed: boo
                 sign: step.sign,
                 on: true,
                 action: None,
+                enabled: true,
             };
         }
         return step_entry(step, signs);
@@ -1118,6 +1293,7 @@ fn switch_entry(app: &'static str, step: &Step, signs: bool, sign_in_needed: boo
             part: part.name(),
             on: !on,
         }),
+        enabled: true,
     }
 }
 
@@ -1384,6 +1560,7 @@ mod tests {
             setup: None,
             failed_run: false,
             run: Vec::new(),
+            part_run: None,
         }
     }
 
@@ -1478,12 +1655,14 @@ mod tests {
                     sign,
                     on,
                     action,
+                    enabled,
                 } => {
                     let mark = if *on { "[x] " } else { "[ ] " };
-                    let action = action
-                        .as_ref()
-                        .map(|action| format!(" -> {action:?}"))
-                        .unwrap_or_default();
+                    let action = match action {
+                        _ if !*enabled => " (waits)".to_owned(),
+                        Some(action) => format!(" -> {action:?}"),
+                        None => String::new(),
+                    };
                     lines.push(format!("{indent}{mark}[{sign:?}] {label}{action}"));
                 }
                 Entry::Act {
@@ -2711,6 +2890,122 @@ mod tests {
                 ("Sign-in to the MCP gateway", "Signed in", Sign::On, None),
             ]
         );
+    }
+
+    /// A run that turns one part on or off leaves the app connected: its
+    /// line keeps the sign of its setup, and its other parts keep their
+    /// states and check marks. The part in work has the sign of work and
+    /// its check mark as the run will leave it. The other parts wait for
+    /// the end of the run, and Cancel takes the place of Disconnect.
+    #[test]
+    fn a_part_in_work_leaves_the_rest_of_the_app_as_it_is() {
+        let steps = vec![
+            Step::of("Tools", "Connected", Sign::On).for_part("tools"),
+            Step::of("LLM proxy", "Connected", Sign::On).for_part("proxy"),
+            Step::of("Skills", "Off", Sign::Off).for_part("skills"),
+            Step::of("Launch check", "Connected", Sign::On).for_part("launch"),
+            Step::of("Sign-in to the MCP gateway", "Signed in", Sign::On),
+        ];
+        // What the run says of its steps: the ones that it does not do wait.
+        let run = vec![
+            Step::of("Tools", "Connected", Sign::On).for_part("tools"),
+            Step::of("LLM proxy", "Connected", Sign::On).for_part("proxy"),
+            Step {
+                note: Some("Approve it in the browser.".to_owned()),
+                ..Step::of("Skills", "Connecting…", Sign::Working).for_part("skills")
+            },
+            Step::of("Launch check", "Waiting", Sign::Off).for_part("launch"),
+            Step::of("Sign-in to the MCP gateway", "Waiting", Sign::Off),
+        ];
+        let turning_on = |cancelling: bool| State {
+            apps: vec![AppLine {
+                setup: Some(Setup {
+                    steps: steps.clone(),
+                    ..Setup::default()
+                }),
+                run: run.clone(),
+                part_run: Some(PartRun {
+                    part: "skills",
+                    on: true,
+                    cancelling,
+                }),
+                ..app("claude-code", "Claude Code", AppStatus::Connected)
+            }],
+            ..state()
+        };
+        assert_eq!(
+            clients(&turning_on(false)).1,
+            [
+                "[claude-code] Claude Code | Connected >",
+                "    [x] [On] Tools\tConnected (waits)",
+                "    [x] [On] LLM proxy\tConnected (waits)",
+                "    [x] [Working] Skills\tTurning on… (waits)",
+                "    Approve it in the browser.",
+                "    [x] [On] Launch check\tConnected (waits)",
+                "    [x] [On] MCP gateway\tSigned in (waits)",
+                "    ---",
+                "    Cancel -> Cancel { app: \"claude-code\" }",
+            ]
+        );
+        // Cancelled: the run takes itself back, with no second Cancel, and
+        // the part shows the state that it goes back to.
+        assert_eq!(
+            clients(&turning_on(true)).1[3..],
+            [
+                "    [ ] [Working] Skills\tCancelling… (waits)",
+                "    Approve it in the browser.",
+                "    [x] [On] Launch check\tConnected (waits)",
+                "    [x] [On] MCP gateway\tSigned in (waits)",
+            ]
+        );
+        // A cancelled turn-off goes back to on.
+        let mut turning_off = turning_on(true);
+        let off = turning_off.apps[0].part_run.as_mut().expect("the run");
+        (off.part, off.on) = ("proxy", false);
+        assert_eq!(
+            clients(&turning_off).1[2],
+            "    [x] [Working] LLM proxy\tCancelling… (waits)"
+        );
+        // The last part that turns off takes the app off before the run
+        // ends: with no receipt, the line still shows the run and Cancel.
+        let last = State {
+            apps: vec![AppLine {
+                run: vec![Step::of("Tools", "Disconnecting…", Sign::Working).for_part("tools")],
+                part_run: Some(PartRun {
+                    part: "tools",
+                    on: false,
+                    cancelling: false,
+                }),
+                ..app("claude-code", "Claude Code", AppStatus::NotConnected)
+            }],
+            ..state()
+        };
+        assert_eq!(
+            clients(&last).1,
+            [
+                "[claude-code] Claude Code | Disconnecting… >",
+                "    [ ] [Working] Tools\tTurning off… (waits)",
+                "    ---",
+                "    Cancel -> Cancel { app: \"claude-code\" }",
+            ]
+        );
+        // A sign-in that is needed only says so until the run ends: its
+        // click waits, as the parts do.
+        let mut needed = turning_on(false);
+        let setup = needed.apps[0].setup.as_mut().expect("the setup");
+        setup.sign_in_needed = true;
+        setup.steps[4] = Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs);
+        assert_eq!(clients(&needed).1[6], format!("    {SIGN_IN_ITEM}\tNeeded"));
+        // With pictures: the logo keeps the sign of the connected app.
+        let mut pictured = turning_on(false);
+        pictured.signs = true;
+        let (_, entries) = clients_menu(&pictured);
+        let Some(Entry::Submenu { icon, .. }) = entries.first() else {
+            panic!("the line of the client: {entries:?}");
+        };
+        assert_eq!(icon.and_then(|icon| icon.sign), Some(Sign::On));
+        // The line of the clients says that a run is in work.
+        assert_eq!(clients(&turning_on(false)).0, "Working…");
     }
 
     /// The menu of a connected app lists each step of its setup with its

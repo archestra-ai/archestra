@@ -28,6 +28,7 @@
 mod hosts_window;
 mod menu_icons;
 mod menu_tip;
+mod open_menu;
 mod review_window;
 mod rich_text;
 mod theme;
@@ -78,9 +79,9 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CreateIconFromResourceEx, CreatePopupMenu,
-    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
-    EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
-    ES_MULTILINE, ES_READONLY, GetClientRect, GetCursorPos, GetDlgCtrlID, GetDlgItem, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, EC_LEFTMARGIN,
+    EC_RIGHTMARGIN, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
+    ES_READONLY, GetClientRect, GetCursorPos, GetDlgCtrlID, GetDlgItem, GetMessageW,
     GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL,
     IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON, IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW,
     LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
@@ -129,6 +130,8 @@ const RESTART_MESSAGE: u32 = WM_APP + 3;
 const QUIT_MESSAGE: u32 = WM_APP + 4;
 /// The watch of the sessions asks to offer their review.
 const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
+/// A run changed or ended: the menu that is open shows it.
+const MENU_CHANGED_MESSAGE: u32 = WM_APP + 6;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
@@ -567,6 +570,7 @@ unsafe extern "system" fn window_procedure(
         WM_TIMER => {
             if !menu_tip::timer(wparam) {
                 refresh();
+                menu_changed(window);
             }
         }
         // The selection of the open menu moved: the tooltip follows it.
@@ -582,6 +586,7 @@ unsafe extern "system" fn window_procedure(
             }
         }
         INBOX_MESSAGE => take_messages(),
+        MENU_CHANGED_MESSAGE => menu_changed(window),
         OFFER_SESSIONS_MESSAGE => {
             if let Some(shared) = with_shared(Arc::clone) {
                 work(shared, |seams| {
@@ -719,11 +724,51 @@ fn take_messages() {
 }
 
 /// Builds the menu from the state, shows it at the pointer, and does what
-/// the person picked.
+/// the person picked. A menu whose lines changed while it was open opens
+/// again at the same point.
 fn show_menu(window: HWND) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    let mut at = None;
+    let action = loop {
+        let entries = menu_entries(&shared);
+        match popup(window, entries, at) {
+            open_menu::Closed::Picked(action) => break action,
+            open_menu::Closed::Reopen(point) => at = Some(point),
+            open_menu::Closed::Nothing => return,
+        }
+    };
+    match action {
+        // On this thread: the menu is the GUI.
+        Action::Quit => quit(),
+        Action::ManageHosts => hosts_window::show(&shared),
+        action => work(shared, move |seams| actions::perform(&action, seams)),
+    }
+}
+
+/// The state may have changed: the menu that is open shows it now.
+fn menu_changed(window: HWND) {
+    let Some(point) = open_menu::point() else {
+        return;
+    };
+    let Some(shared) = with_shared(Arc::clone) else {
+        return;
+    };
+    let entries = menu_entries(&shared);
+    let changed = open_menu::change(entries, tray_dpi(window), |entries| {
+        let mut actions = Vec::new();
+        let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
+        let menu = build_menu(entries, &mut actions, &mut icons)?;
+        Some((menu, actions, icons))
+    });
+    if let Some(actions) = changed {
+        menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
+    }
+}
+
+/// The lines of the menu, from the state.
+fn menu_entries(shared: &Shared) -> Vec<Entry> {
     let env = Environment::of_this_process(&shared.home);
     let check = shared
         .check
@@ -743,16 +788,7 @@ fn show_menu(window: HWND) {
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
-    let entries = model::menu(&state);
-    let Some(action) = popup(window, &entries) else {
-        return;
-    };
-    match action {
-        // On this thread: the menu is the GUI.
-        Action::Quit => quit(),
-        Action::ManageHosts => hosts_window::show(&shared),
-        action => work(shared, move |seams| actions::perform(&action, seams)),
-    }
+    model::menu(&state)
 }
 
 /// Runs `job` on a worker thread, with the seams of this computer.
@@ -774,6 +810,8 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             runs: &shared.runs,
         };
         let after = job(&seams);
+        // The run ended: the menu that is open shows its end.
+        shared.window.post(MENU_CHANGED_MESSAGE);
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
@@ -781,6 +819,7 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // them as they are now, and a new context may offer the review of
         // the sessions.
         shared.ask_apps();
+        shared.window.post(MENU_CHANGED_MESSAGE);
         shared.sessions.wake();
         match after {
             After::Nothing => {}
@@ -791,26 +830,24 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
     });
 }
 
-/// Shows the menu of `entries` and gives the action that the person
-/// picked.
-fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
+/// Shows the menu of `entries` at `at`, else at the pointer, and says how
+/// it closed.
+fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Closed {
     let mut actions = Vec::new();
-    let mut point = POINT::default();
-    // SAFETY: `point` is valid for the call.
-    unsafe { GetCursorPos(&mut point) };
+    let point = at.unwrap_or_else(|| {
+        let mut point = POINT::default();
+        // SAFETY: `point` is valid for the call.
+        unsafe { GetCursorPos(&mut point) };
+        point
+    });
     // The logos of the apps, at the scale of the screen where the menu
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-    let menu = build_menu(entries, &mut actions, &mut icons)?;
-    // The lines with a help text, by their ids: the menu tells the window
-    // its selection, and the tooltip of such a line shows when the
-    // selection rests on it.
-    let tips: Vec<(u32, String)> = actions
-        .iter()
-        .zip(1u32..)
-        .filter_map(|(action, id)| Some((id, model::help(action)?)))
-        .collect();
-    menu_tip::begin(window, &tips, tray_dpi(window));
+    let Some(menu) = build_menu(&entries, &mut actions, &mut icons) else {
+        return open_menu::Closed::Nothing;
+    };
+    menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
+    open_menu::opened(menu, point, entries, actions, icons);
     // SAFETY: the menu and the window are valid. The window must be in the
     // foreground, or the menu does not close when the person clicks
     // elsewhere; the WM_NULL after it is the documented companion of that.
@@ -826,14 +863,22 @@ fn popup(window: HWND, entries: &[Entry]) -> Option<Action> {
             std::ptr::null(),
         );
         PostMessageW(window, WM_NULL, 0, 0);
-        // It destroys the submenus with it.
-        DestroyMenu(menu);
         picked
     };
     menu_tip::end();
     // The ids start at 1: 0 is "no item".
-    let index = usize::try_from(picked).ok()?.checked_sub(1)?;
-    actions.get(index).cloned()
+    open_menu::closed(picked)
+}
+
+/// The lines with a help text, by their ids: the menu tells the window its
+/// selection, and the tooltip of such a line shows when the selection rests
+/// on it.
+fn tips_of(actions: &[Action]) -> Vec<(u32, String)> {
+    actions
+        .iter()
+        .zip(1u32..)
+        .filter_map(|(action, id)| Some((id, model::help(action)?)))
+        .collect()
 }
 
 /// A menu of the entries, its submenus included. The id of an item is its
@@ -909,17 +954,24 @@ fn build_menu(
                 sign,
                 on,
                 action,
+                enabled,
             } => {
                 // The sign stands in the check-mark column of Windows: the
-                // state says on or off at the right edge. With no action, a
-                // line with no id: a click closes the menu and does nothing.
-                let id = action.as_ref().map_or(0, |action| {
-                    actions.push(action.clone());
-                    actions.len()
-                });
+                // state says on or off at the right edge. With no action, or
+                // while a run works on the app, a line with no id: a click
+                // closes the menu and does nothing. A line that waits is
+                // greyed.
+                let id = match action {
+                    Some(action) if *enabled => {
+                        actions.push(action.clone());
+                        actions.len()
+                    }
+                    _ => 0,
+                };
+                let greyed = if *enabled { 0 } else { MF_GRAYED };
                 let state = if *on { "On" } else { "Off" };
                 let text = format!("{}\t{state}", menu_text(label));
-                append(MF_STRING, id, Some(&text));
+                append(MF_STRING | greyed, id, Some(&text));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
             Entry::Act {
@@ -1169,9 +1221,10 @@ impl Desktop for WinDesktop {
         crate::bridge::open_url::open_url(url)
     }
 
-    /// The menu shows the steps when it opens; the step that waits for the
-    /// person is a notification.
+    /// The menu shows the steps, also while it is open; the step that
+    /// waits for the person is a notification.
     fn status_changed(&self, tracked: &Arc<Tracked>) {
+        self.shared.window.post(MENU_CHANGED_MESSAGE);
         if let Some(notice) = self.shared.prompts.notice(tracked) {
             balloon(&self.shared, notice);
         }

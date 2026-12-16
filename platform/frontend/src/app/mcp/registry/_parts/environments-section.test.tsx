@@ -467,6 +467,7 @@ describe("environment folders under Git sync", () => {
         expect.objectContaining({
           id: "public",
           body: expect.objectContaining({ name: "Public tools v2" }),
+          quiet: true,
         }),
         expect.anything(),
       ),
@@ -484,6 +485,46 @@ describe("environment folders under Git sync", () => {
     expect(running).toHaveTextContent(
       "Waiting for its checks, then it merges by itself",
     );
+  });
+
+  test("under Git sync, a new environment that could not be created says why on its row, and the dialog can be closed", async () => {
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("create=1") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    vi.mocked(useFeature).mockImplementation((feature) =>
+      feature === "environmentNamespaces" ? [] : feature === "openappaEnabled",
+    );
+    vi.mocked(useAppaGithubSync).mockReturnValue({
+      data: { enabled: true, source: { repository: "acme/policies" } },
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useAppaGithubSync>);
+    mutation.mutate.mockImplementation((_variables, options) =>
+      options?.onError?.(new Error("An environment named Audit exists")),
+    );
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EnvironmentsSection canEdit canDelete />
+      </QueryClientProvider>,
+    );
+    const editor = within(screen.getByRole("dialog"));
+    fireEvent.change(editor.getByPlaceholderText("e.g. Production"), {
+      target: { value: "Audit" },
+    });
+    fireEvent.click(editor.getByRole("button", { name: "Save" }));
+    const running = await screen.findByRole("dialog", {
+      name: "Creating Audit",
+      hidden: true,
+    });
+    await waitFor(() =>
+      expect(running).toHaveTextContent(
+        "Audit was not created: An environment named Audit exists",
+      ),
+    );
+    expect(
+      within(running).getByRole("button", { name: "Close", hidden: true }),
+    ).toBeEnabled();
   });
 
   test("under Git sync, a new environment is created at once, with no preview, and its folder's pull request is followed", async () => {
@@ -543,7 +584,8 @@ describe("environment folders under Git sync", () => {
     expect(check).not.toHaveBeenCalled();
     await waitFor(() =>
       expect(mutation.mutate).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "Audit" }),
+        // The dialog says it was created: no toast says it over it.
+        expect.objectContaining({ name: "Audit", quiet: true }),
         expect.anything(),
       ),
     );

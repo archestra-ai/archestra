@@ -135,20 +135,25 @@ export function useEnvironmentDependents(
 export function useCreateEnvironment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (
-      body: archestraApiTypes.CreateEnvironmentData["body"],
-    ) => {
+    mutationFn: async ({
+      quiet,
+      ...body
+    }: archestraApiTypes.CreateEnvironmentData["body"] & {
+      /** The caller's dialog says how it went: no toast says it over it, and a failure throws to it. */
+      quiet?: boolean;
+    }) => {
       const { data, error } = await archestraApiSdk.createEnvironment({ body });
       if (error) {
+        if (quiet) throw toApiError(error);
         handleApiError(error);
         return null;
       }
       return data;
     },
-    onSuccess: (environment) => {
+    onSuccess: (environment, { quiet }) => {
       if (!environment) return;
       invalidateEnvironmentLists(queryClient);
-      toast.success(`${environment.name} added`);
+      if (!quiet) toast.success(`${environment.name} added`);
     },
   });
 }
@@ -159,21 +164,24 @@ export function useUpdateEnvironment() {
     mutationFn: async (params: {
       id: string;
       body: archestraApiTypes.UpdateEnvironmentData["body"];
+      /** The caller's dialog says how it went: no toast says it over it, and a failure throws to it. */
+      quiet?: boolean;
     }) => {
       const { data, error } = await archestraApiSdk.updateEnvironment({
         path: { id: params.id },
         body: params.body,
       });
       if (error) {
+        if (params.quiet) throw toApiError(error);
         handleApiError(error);
         return null;
       }
       return data;
     },
-    onSuccess: (environment) => {
+    onSuccess: (environment, { quiet }) => {
       if (!environment) return;
       invalidateEnvironmentLists(queryClient);
-      toast.success(`${environment.name} updated`);
+      if (!quiet) toast.success(`${environment.name} updated`);
     },
   });
 }

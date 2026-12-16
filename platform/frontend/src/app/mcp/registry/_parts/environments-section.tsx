@@ -912,6 +912,8 @@ function EnvironmentEditorDialog({
           validationRegex: validationRegexValue,
           trustedImageRegistries: trustedImageRegistriesValue,
           labels: finalLabels,
+          // Followed in the folders' dialog, which says how it went.
+          ...(after ? { quiet: true } : {}),
         },
         { onSuccess: (created) => created && saved(), onError: failed },
       );
@@ -940,6 +942,8 @@ function EnvironmentEditorDialog({
             trustedImageRegistries: trustedImageRegistriesValue,
             labels: finalLabels,
           },
+          // Followed in the folders' dialog, which says how it went.
+          ...(after ? { quiet: true } : {}),
         },
         { onSuccess: (updated) => updated && saved(), onError: failed },
       );

@@ -64,6 +64,12 @@ struct Mock {
 
 type Shared = Arc<Mutex<Mock>>;
 
+/// The personal rule file as the upload names it: from `~`, with the
+/// separator of this system.
+fn personal_rules() -> String {
+    "~/.claude/CLAUDE.md".replace('/', std::path::MAIN_SEPARATOR_STR)
+}
+
 fn lock(mock: &Shared) -> std::sync::MutexGuard<'_, Mock> {
     mock.lock().unwrap_or_else(|poison| poison.into_inner())
 }
@@ -431,7 +437,7 @@ async fn nothing_goes_before_the_review_and_all_goes_after_it() {
         assert_eq!(body["startedAt"], "2026-01-02T10:00:00Z");
         assert_eq!(body["endedAt"], "2026-01-02T11:00:00Z");
         // The personal rule file goes with it, with its text.
-        let (_, item) = &mock.setup["~/.claude/CLAUDE.md"];
+        let (_, item) = &mock.setup[&personal_rules()];
         assert_eq!(item["kind"], "rule");
         assert_eq!(item["text"], "Be brief.\n");
         assert_eq!(item["scope"], "personal");
@@ -540,19 +546,19 @@ async fn a_rule_file_or_skill_left_out_never_goes_and_leaves_archestra() {
     apply_review(home.path(), &review).unwrap();
     home.upload().await;
     let paths = |mock: &Shared| -> Vec<String> { lock(mock).setup.keys().cloned().collect() };
-    assert_eq!(paths(&mock), ["~/.claude/CLAUDE.md"]);
+    assert_eq!(paths(&mock), [personal_rules()]);
 
     // A later review keeps it out.
     home.approve_all();
     home.upload().await;
-    assert_eq!(paths(&mock), ["~/.claude/CLAUDE.md"]);
+    assert_eq!(paths(&mock), [personal_rules()]);
 
     // A file left out after an upload goes away from Archestra.
     let mut review = load_review(home.path()).unwrap();
     let rule = review
         .setup
         .iter()
-        .position(|row| row.path == "~/.claude/CLAUDE.md")
+        .position(|row| row.path == personal_rules())
         .unwrap();
     review.toggle_setup(rule);
     apply_review(home.path(), &review).unwrap();

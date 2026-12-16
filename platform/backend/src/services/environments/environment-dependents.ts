@@ -9,6 +9,7 @@ import {
   serviceAccountEmail,
 } from "@/auth/service-account-user-id";
 import { userHasPermission } from "@/auth/utils";
+import logger from "@/logging";
 import {
   AgentModel,
   AppModel,
@@ -143,11 +144,40 @@ export async function reassignEnvironmentDependents(params: {
           entry,
         });
         // Rules that could not follow the server are still in this
-        // environment's policy: deleting it now would drop them.
+        // environment's policy: deleting it now would drop them. The server
+        // goes back to them, so a delete tried again moves it again.
         if (moved?.guardrailsRules?.state === "failed") {
+          const back = await mutationCaller
+            .asSideEffect(() =>
+              updateMcpCatalogItem({
+                id,
+                organizationId: params.organizationId,
+                userId: params.userId,
+                body: { environmentId: params.id },
+                expectedEnvironmentId: to,
+                reportStatus: params.reportStatus,
+              }),
+            )
+            .then(
+              () => true,
+              (error) => {
+                logger.warn(
+                  { organizationId: params.organizationId, id, error },
+                  "An MCP server whose Guardrails rules could not follow it could not be moved back",
+                );
+                return false;
+              },
+            );
+          if (back)
+            await audit({
+              action: "internalMcpCatalog.updated",
+              resourceType: "internalMcpCatalog",
+              entry,
+              back: true,
+            });
           throw new ApiError(
             409,
-            `${moved.guardrailsRules.reason.replace(/\.?$/, ".")} The environment was not deleted.`,
+            `${moved.guardrailsRules.reason.replace(/\.?$/, ".")} ${back ? `${entry.name} was moved back, and the environment` : "The environment"} was not deleted.`,
           );
         }
         break;
@@ -531,6 +561,8 @@ function auditWriter(params: {
     action: InsertAuditLog["action"];
     resourceType: string;
     entry: DependentEntry;
+    /** A move back to the environment being deleted. */
+    back?: boolean;
   }) =>
     AuditLogModel.create({
       organizationId: params.organizationId,
@@ -545,8 +577,12 @@ function auditWriter(params: {
       resourceType: event.resourceType,
       resourceId: event.entry.id,
       resourceName: event.entry.name,
-      before: { environmentId: params.id },
-      after: { environmentId: params.targetEnvironmentId },
+      before: {
+        environmentId: event.back ? params.targetEnvironmentId : params.id,
+      },
+      after: {
+        environmentId: event.back ? params.id : params.targetEnvironmentId,
+      },
     });
 }
 

@@ -211,16 +211,36 @@ export function DeleteEnvironmentDialog({
           environmentBefore: target.id,
           quietGuardrails: "always",
         });
-        went(server.id, {
-          state: "moved",
-          carried: moved?.guardrailsRules ?? null,
-        });
+        const carried = moved?.guardrailsRules ?? null;
         // Rules that could not follow the server are still in this
-        // environment's policy: deleting it now would drop them.
-        if (moved?.guardrailsRules?.state === "failed") {
+        // environment's policy: deleting it now would drop them. The server
+        // goes back to them, so a delete tried again moves it again.
+        if (carried?.state === "failed") {
+          const back = await updateCatalog
+            .mutateAsync({
+              id: server.id,
+              data: { environmentId: target.id },
+              environmentBefore:
+                destinationId === "default" ? null : destinationId,
+              quietGuardrails: "always",
+            })
+            .then(
+              () => true,
+              () => false,
+            );
+          went(
+            server.id,
+            back
+              ? {
+                  state: "failed",
+                  reason: `${carried.reason.replace(/\.?$/, ".")} It was moved back.`,
+                }
+              : { state: "moved", carried },
+          );
           removal({ state: "stopped" });
           return;
         }
+        went(server.id, { state: "moved", carried });
       } catch (error) {
         went(server.id, { state: "failed", reason: reasonOf(error) });
         removal({ state: "stopped" });

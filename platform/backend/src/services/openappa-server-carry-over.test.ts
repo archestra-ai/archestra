@@ -961,7 +961,7 @@ requires = { attention = ["blocked"] }
     }
   });
 
-  test("an environment is not deleted when a server's rules could not follow it to the environment its objects move to: the server has moved, its rules stay in the environment's policy, and the delete says why", async ({
+  test("an environment is not deleted when a server's rules could not follow it to the environment its objects move to: the server goes back to its rules, the delete says why, and tried again it moves the server and its rules", async ({
     makeOrganization,
     makeUser,
     makeMember,
@@ -1018,7 +1018,7 @@ requires = { attention = ["blocked"] }
     ).rejects.toMatchObject({
       statusCode: 409,
       message:
-        "payments_api's Guardrails rules stay in the policy of the environment it left: they could not be moved along. The environment was not deleted.",
+        "payments_api's Guardrails rules stay in the policy of the environment it left: they could not be moved along. payments_api was moved back, and the environment was not deleted.",
     });
     expect(
       await EnvironmentModel.findByIdForOrganization(explore.id, org.id),
@@ -1027,9 +1027,29 @@ requires = { attention = ["blocked"] }
       await InternalMcpCatalogModel.findById(server.id, {
         expandSecrets: false,
       }),
-    ).toMatchObject({ environmentId: launch.id });
+    ).toMatchObject({ environmentId: explore.id });
     expect((await level(explore.id)).content).toBe(EXPLORE);
     expect((await level(launch.id)).content).toBe("");
+
+    // Tried again, the server and its rules move, then the environment goes.
+    await deleteEnvironmentAndReassign({
+      id: explore.id,
+      organizationId: org.id,
+      userId: admin.id,
+      targetEnvironmentId: launch.id,
+      reportStatus: () => {},
+    });
+    expect(
+      await EnvironmentModel.findByIdForOrganization(explore.id, org.id),
+    ).toBeNull();
+    expect(
+      await InternalMcpCatalogModel.findById(server.id, {
+        expandSecrets: false,
+      }),
+    ).toMatchObject({ environmentId: launch.id });
+    expect((await level(launch.id)).content).toContain(
+      "payments_api__refund_payment",
+    );
   });
 
   test("a move to an environment whose policy already has rules for the server's name goes ahead once its caller says which rules stand: the server's own over those for the same tools, in another environment's policy or in the policy itself, or the ones already there; a server that leaves the built-in environment takes the policy's rules for it along, which stay in the policy as well while a server of its name elsewhere follows them", async ({

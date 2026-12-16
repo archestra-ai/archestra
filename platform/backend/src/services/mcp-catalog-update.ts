@@ -424,7 +424,8 @@ export async function updateMcpCatalogItem(params: {
   userId: string;
   organizationId: string;
   reportStatus: InstallStatusReporter;
-  expectedEnvironmentId?: string;
+  /** The environment it must be in for the update to apply; null for the built-in one. */
+  expectedEnvironmentId?: string | null;
 }) {
   const { id, body, userId, organizationId, reportStatus } = params;
   if (isBuiltInCatalogId(id)) {

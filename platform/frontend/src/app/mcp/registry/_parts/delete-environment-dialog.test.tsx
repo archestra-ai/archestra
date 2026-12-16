@@ -789,7 +789,7 @@ describe("DeleteEnvironmentDialog", () => {
       expect(onClose).toHaveBeenCalledOnce();
     });
 
-    test("a server that moves while its rules could not follow it stops the run before the delete, so the rules left in the environment's policy are kept", async () => {
+    test("a server that moves while its rules could not follow it goes back to them and stops the run before the delete, so a delete tried again moves it again", async () => {
       setPreviews({ crm: carried("crm", "policy"), notes: NOTHING });
       move.mockResolvedValueOnce({
         guardrailsRules: {
@@ -807,9 +807,40 @@ describe("DeleteEnvironmentDialog", () => {
       await waitFor(() =>
         expect(dialog).toHaveTextContent("Retiring was not deleted"),
       );
+      expect(dialog).toHaveTextContent("crm stays in Retiring");
+      expect(dialog).toHaveTextContent(
+        "they could not be moved along. It was moved back.",
+      );
+      expect(move).toHaveBeenCalledTimes(2);
+      expect(move.mock.calls[1][0]).toMatchObject({
+        id: "crm",
+        data: { environmentId: target.id },
+      });
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    test("a server whose rules could not follow it and that could not be moved back shows where it is, and the delete stops", async () => {
+      setPreviews({ crm: carried("crm", "policy"), notes: NOTHING });
+      move
+        .mockResolvedValueOnce({
+          guardrailsRules: {
+            state: "failed",
+            reason:
+              "crm's Guardrails rules stay in the policy of the environment it left: they could not be moved along.",
+          },
+        })
+        .mockRejectedValueOnce(new Error("offline"));
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      const user = await pick("Keep");
+      await user.click(screen.getByRole("button", { name: "Move and delete" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Deleting Retiring",
+      });
+      await waitFor(() =>
+        expect(dialog).toHaveTextContent("Retiring was not deleted"),
+      );
       expect(dialog).toHaveTextContent("crm moved to Keep");
       expect(dialog).toHaveTextContent("they could not be moved along");
-      expect(move).toHaveBeenCalledOnce();
       expect(remove).not.toHaveBeenCalled();
     });
   });

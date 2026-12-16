@@ -577,30 +577,6 @@ impl Helper {
         }
     }
 
-    /// A question with two buttons. Exit code 0: the first.
-    pub fn question(self, title: &str, text: &str, yes: &str, no: &str) -> Vec<String> {
-        match self {
-            Self::Zenity => vec![
-                "--question".to_owned(),
-                format!("--title={title}"),
-                format!("--text={text}"),
-                format!("--ok-label={yes}"),
-                format!("--cancel-label={no}"),
-                "--no-markup".to_owned(),
-            ],
-            Self::Kdialog => vec![
-                "--title".to_owned(),
-                title.to_owned(),
-                "--yes-label".to_owned(),
-                yes.to_owned(),
-                "--no-label".to_owned(),
-                no.to_owned(),
-                "--yesno".to_owned(),
-                text.to_owned(),
-            ],
-        }
-    }
-
     /// A text with an OK button.
     pub fn message(self, title: &str, text: &str) -> Vec<String> {
         match self {
@@ -615,28 +591,6 @@ impl Helper {
                 title.to_owned(),
                 "--msgbox".to_owned(),
                 text.to_owned(),
-            ],
-        }
-    }
-
-    /// The text of a file in a box that the person can select and copy
-    /// from: the details of a run.
-    pub fn text_file(self, title: &str, file: &Path) -> Vec<String> {
-        match self {
-            Self::Zenity => vec![
-                "--text-info".to_owned(),
-                format!("--title={title}"),
-                format!("--filename={}", file.display()),
-                "--width=640".to_owned(),
-                "--height=420".to_owned(),
-            ],
-            Self::Kdialog => vec![
-                "--title".to_owned(),
-                title.to_owned(),
-                "--textbox".to_owned(),
-                file.display().to_string(),
-                "640".to_owned(),
-                "420".to_owned(),
             ],
         }
     }
@@ -848,7 +802,7 @@ pub fn autostart_entry(program: &Path, name: &str) -> Option<String> {
     ))
 }
 
-/// The terminals a link opens where nothing else can show a question, in
+/// The terminals a link opens where nothing else can show the run, in
 /// the order they are tried, with the words before the command.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const TERMINALS: &[(&str, &[&str])] = &[
@@ -888,7 +842,6 @@ mod tests {
                     label: "Claude Code",
                     status: AppStatus::Connecting,
                     setup: None,
-                    failed_run: true,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
                         state: "Working…".to_owned(),
@@ -902,7 +855,6 @@ mod tests {
                     label: "Codex",
                     status: AppStatus::NotConnected,
                     setup: None,
-                    failed_run: false,
                     run: Vec::new(),
                 },
             ],
@@ -913,7 +865,6 @@ mod tests {
             switching: false,
             busy: false,
             at_login: true,
-            keeps_setups: false,
             upload: false,
             signs: false,
         }
@@ -1530,37 +1481,17 @@ mod tests {
         assert_eq!(helpers(Some("KDE")), [Helper::Kdialog, Helper::Zenity]);
         assert_eq!(helpers(None), [Helper::Zenity, Helper::Kdialog]);
         assert_eq!(
-            Helper::Zenity.question("Archestra", "Disconnect <Codex>?", "Disconnect", "Cancel"),
+            Helper::Zenity.message("Archestra", "Open the <Connect> page."),
             [
-                "--question",
+                "--info",
                 "--title=Archestra",
-                "--text=Disconnect <Codex>?",
-                "--ok-label=Disconnect",
-                "--cancel-label=Cancel",
+                "--text=Open the <Connect> page.",
                 "--no-markup",
-            ]
-        );
-        assert_eq!(
-            Helper::Kdialog.question("Archestra", "Disconnect Codex?", "Disconnect", "Cancel"),
-            [
-                "--title",
-                "Archestra",
-                "--yes-label",
-                "Disconnect",
-                "--no-label",
-                "Cancel",
-                "--yesno",
-                "Disconnect Codex?",
             ]
         );
         assert_eq!(
             Helper::Kdialog.message("Archestra", "Open the Connect page."),
             ["--title", "Archestra", "--msgbox", "Open the Connect page."]
-        );
-        assert!(
-            Helper::Zenity
-                .text_file("Archestra", Path::new("/tmp/details.txt"))
-                .contains(&"--filename=/tmp/details.txt".to_owned())
         );
         // A list: each line with its place, which the helper prints.
         let rows = [

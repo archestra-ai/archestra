@@ -6,8 +6,9 @@
 //! 2. The sessions of the selected projects, each with a check box.
 //! 3. The rule files and skills that go with those sessions, each with a
 //!    check box.
-//! 4. The upload: a bar, how far it is, and what it printed, such as the
-//!    sign-in of this computer.
+//! 4. The upload: a bar and how far it is. Before the sessions go, the
+//!    line under the bar is the last one that the upload printed, such as
+//!    the sign-in of this computer.
 //!
 //! On the first two steps a search finds the sessions with words the person
 //! names, in their messages and Claude's answers; on the third it finds the
@@ -286,7 +287,6 @@ pub struct StepView {
     /// The label of each button; `None`: the step has not that button.
     pub buttons: [Option<String>; BUTTONS],
     pub has_rows: bool,
-    pub log: bool,
 }
 
 /// The label of the last button while the upload stops.
@@ -358,7 +358,6 @@ pub fn step_view(inputs: &StepInputs<'_>) -> StepView {
                 Some("Cancel".to_owned()),
             ],
             has_rows,
-            log: false,
         },
         Step::Sessions => StepView {
             step,
@@ -379,7 +378,6 @@ pub fn step_view(inputs: &StepInputs<'_>) -> StepView {
                 Some("Cancel".to_owned()),
             ],
             has_rows,
-            log: false,
         },
         Step::Setup => {
             let search = review.and_then(Review::setup_search);
@@ -414,7 +412,6 @@ pub fn step_view(inputs: &StepInputs<'_>) -> StepView {
                     Some("Cancel".to_owned()),
                 ],
                 has_rows,
-                log: false,
             }
         }
         Step::Upload => {
@@ -459,7 +456,6 @@ pub fn step_view(inputs: &StepInputs<'_>) -> StepView {
                 totals: String::new(),
                 buttons: [None, None, None, None, None, Some(close.to_owned())],
                 has_rows,
-                log: !upload.lines.is_empty(),
             }
         }
     }
@@ -470,7 +466,9 @@ pub fn totals_line(totals: Totals, review: &Review) -> String {
     format!("To upload: {}. {}", totals.line(), review.setup_line())
 }
 
-/// How far the upload is, under its bar.
+/// How far the upload is, under its bar. Before the sessions go: the last
+/// line that the upload printed, such as what to approve for the sign-in
+/// of this computer.
 pub fn upload_status(progress: Option<&Progress>, upload: &UploadShared) -> String {
     match progress.filter(|progress| progress.is_running()) {
         Some(progress) if progress.sessions_total > 0 => {
@@ -490,7 +488,13 @@ pub fn upload_status(progress: Option<&Progress>, upload: &UploadShared) -> Stri
         _ if upload.cancel.as_ref().is_some_and(Cancel::is_cancelled) => {
             "Stopping the upload…".to_owned()
         }
-        _ => "Starting the upload…".to_owned(),
+        _ => upload
+            .lines
+            .iter()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| "Starting the upload…".to_owned()),
     }
 }
 

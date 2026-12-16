@@ -58,9 +58,6 @@ pub struct State {
     pub busy: bool,
     /// The tray icon starts at login.
     pub at_login: bool,
-    /// The current deployment keeps the setup of a client that is
-    /// disconnected, and connects it again with no approval.
-    pub keeps_setups: bool,
     /// This desktop has the window of the upload of the Claude Code
     /// sessions: the menu has the line that opens it.
     pub upload: bool,
@@ -148,9 +145,6 @@ pub struct AppLine {
     /// The setup of an app that is connected, as `connect::status` says it.
     /// `None`: none, or its receipt cannot be read.
     pub setup: Option<Setup>,
-    /// The last run of the app failed: "Reconnect all" offers to set it up
-    /// again.
-    pub failed_run: bool,
     /// The steps of the run of the app that is in work, as its status has
     /// them: the app's menu lists them while the run goes on. Empty: no run.
     pub run: Vec<Step>,
@@ -198,7 +192,8 @@ pub struct Setup {
     pub steps: Vec<Step>,
     /// The sign-in to the MCP gateway is not done.
     pub sign_in_needed: bool,
-    /// A step needs the person, or failed: "Reconnect all" repairs it.
+    /// A step needs the person, or failed: the note under it says what to
+    /// do.
     pub needs_person: bool,
 }
 
@@ -298,10 +293,6 @@ pub enum Action {
     /// "Connect all": every client on this computer that the current
     /// deployment offers and that is not connected.
     ConnectAll,
-    /// "Reconnect" of the connected deployment: every client that is
-    /// connected gets its setup anew, and every client that the
-    /// deployment remembers is connected again.
-    ReconnectAll,
     /// "Add from profile…" of the hosts window: the dialog that opens the
     /// profile of a deployment, which the Connect page downloads.
     AddContext,
@@ -312,7 +303,7 @@ pub enum Action {
     RenameContext {
         name: String,
     },
-    /// Removes the context from this computer, after a yes.
+    /// Removes the context from this computer, with no question.
     RemoveContext {
         name: String,
     },
@@ -835,23 +826,6 @@ fn connect_all(state: &State) -> Entry {
     }
 }
 
-/// "Reconnect all", at the top of the clients: only while the connected
-/// host has something to repair or to bring back ([`reconnects`]), since a
-/// line that repairs has no place where nothing is broken. It sets up
-/// again each connected client whose setup is not whole, and brings back
-/// the ones that the host remembers. Greyed while a run is in work.
-fn reconnect_all(state: &State) -> Option<Entry> {
-    let connected = current(state).is_some_and(|current| current.connected);
-    if !connected || !reconnects(state) {
-        return None;
-    }
-    Some(if in_work(state) {
-        Entry::Note("Reconnect all".to_owned())
-    } else {
-        item("Reconnect all".to_owned(), Action::ReconnectAll, Mark::None)
-    })
-}
-
 /// A client is there to connect. Only once a check of the deployment got an
 /// answer: until then the menu does not know which clients it sets up on
 /// its Connect page only, and "Connect all" would find nothing to do.
@@ -866,25 +840,6 @@ fn connects(state: &State) -> bool {
                     | AppStatus::EarlierVersion
             )
         })
-}
-
-/// The connected deployment has a client with a reason to connect again,
-/// which needs no approval: one whose setup is not whole, and one that the
-/// deployment remembers. With every client connected and whole there is
-/// nothing to reconnect.
-fn reconnects(state: &State) -> bool {
-    state.keeps_setups
-        && state
-            .apps
-            .iter()
-            .any(|app| app.status == AppStatus::Remembered || repairs(app))
-}
-
-/// A connected client has a reason to be set up again: a step of its setup
-/// needs the person or failed, or its last run failed.
-fn repairs(app: &AppLine) -> bool {
-    app.status == AppStatus::Connected
-        && (app.setup.as_ref().is_some_and(|setup| setup.needs_person) || app.failed_run)
 }
 
 /// A run is in work: of a deployment, or of one of the clients.
@@ -911,17 +866,11 @@ fn any_in_work(apps: &[AppLine]) -> bool {
 /// the current deployment has no line: one that the deployment does not
 /// offer, and one that it sets up on its Connect page only.
 fn clients_entries(state: &State) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = Vec::new();
-    if let Some(reconnect) = reconnect_all(state) {
-        entries.push(reconnect);
-        entries.push(Entry::Separator);
-    }
-    entries.extend(
-        state
-            .apps
-            .iter()
-            .filter_map(|app| app_entry(app, state.signs)),
-    );
+    let mut entries: Vec<Entry> = state
+        .apps
+        .iter()
+        .filter_map(|app| app_entry(app, state.signs))
+        .collect();
     if !entries.is_empty() {
         entries.push(Entry::Separator);
     }
@@ -1364,7 +1313,6 @@ mod tests {
             label,
             status,
             setup: None,
-            failed_run: false,
             run: Vec::new(),
         }
     }
@@ -1389,7 +1337,6 @@ mod tests {
             switching: false,
             busy: false,
             at_login: true,
-            keeps_setups: true,
             upload: false,
             signs: false,
         }
@@ -1480,9 +1427,6 @@ mod tests {
     /// the separator over it).
     fn clients(state: &State) -> (String, Vec<String>) {
         let (detail, mut entries) = clients_menu(state);
-        if reconnect_line(state).is_some() {
-            entries.drain(..2);
-        }
         let last = entries.pop().expect("the line of the Connect page");
         assert!(
             matches!(
@@ -1498,15 +1442,6 @@ mod tests {
             entries.pop();
         }
         (detail, drawn(&entries))
-    }
-
-    /// The first line of the clients when it is "Reconnect all".
-    fn reconnect_line(state: &State) -> Option<String> {
-        let (_, entries) = clients_menu(state);
-        drawn(&entries)
-            .into_iter()
-            .next()
-            .filter(|line| line.starts_with("Reconnect all"))
     }
 
     #[test]
@@ -1934,10 +1869,9 @@ mod tests {
 
     /// "Connect all" stands at the top of the menu, over the line of the
     /// clients, always: with nothing to do it is a line that only says
-    /// something, and so it is while a run is in work. "Reconnect all" is
-    /// the first line of the clients only while a client has a reason to
-    /// connect again: nobody reconnects what is connected and whole. No
-    /// line disconnects them all: the click on the host does.
+    /// something, and so it is while a run is in work. No line connects
+    /// them again, and no line disconnects them all: the click on the host
+    /// does.
     #[test]
     fn the_lines_for_all_clients_are_always_at_the_top() {
         let with = |apps: Vec<AppLine>| State { apps, ..state() };
@@ -1961,52 +1895,33 @@ mod tests {
             );
             lines
         };
-        let connect_all = |state: &State| all(state)[0] == "Connect all -> ConnectAll";
-        // The line is there with something to do, and not there at all
-        // without: a greyed "Reconnect all" asks what there is to repair.
-        let reconnect_all = |state: &State| {
+        let connect_all = |state: &State| {
             assert_eq!(all(state).len(), 1);
-            match reconnect_line(state) {
-                Some(line) => {
-                    assert_eq!(line, "Reconnect all -> ReconnectAll");
-                    true
-                }
-                None => false,
-            }
+            all(state)[0] == "Connect all -> ConnectAll"
         };
         // The line of the connected host only disconnects it.
         let repeats = |state: &State| {
             drawn(&menu(state))[0]
                 != "acme.example.com · Connected -> DisconnectContext { name: \"acme.example.com\" }"
         };
-        // Every client is connected and its setup is whole: nothing to
-        // connect, and nothing to connect again.
+        // Every client is connected: nothing to connect, whether its setup
+        // is whole or a step of it needs the person, and no line that
+        // connects it again.
         let state = with(vec![connected()]);
         assert_eq!(all(&state), ["Connect all"]);
-        assert!(!reconnect_all(&state) && !repeats(&state));
-        // A connected client with a reason to be set up again: a step of
-        // its setup needs the person or failed, or its last run failed.
+        assert!(!repeats(&state));
         let unfinished = with(vec![AppLine {
             setup: Some(setup("Signed in", true)),
             ..connected()
         }]);
-        let failed = with(vec![AppLine {
-            failed_run: true,
-            ..connected()
-        }]);
-        for state in [&unfinished, &failed] {
-            assert!(!connect_all(state) && reconnect_all(state) && !repeats(state));
-        }
-        // A setup with every step done is no reason.
-        let whole = with(vec![AppLine {
-            setup: Some(Setup {
-                steps: vec![Step::of("Tools", "Connected", Sign::On)],
-                sign_in_needed: false,
-                needs_person: false,
-            }),
-            ..connected()
-        }]);
-        assert!(!reconnect_all(&whole) && !repeats(&whole));
+        assert!(!connect_all(&unfinished) && !repeats(&unfinished));
+        assert!(
+            !drawn(&menu(&unfinished))
+                .iter()
+                .any(|line| line.contains("Reconnect")),
+            "{:?}",
+            drawn(&menu(&unfinished))
+        );
         // None is connected, and the deployment remembers none.
         let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
         assert_eq!(all(&state), ["Connect all -> ConnectAll"]);
@@ -2023,25 +1938,16 @@ mod tests {
                 "{reach:?}"
             );
         }
-        // One that the deployment remembers connects with the others, or
-        // again alone.
+        // One that the deployment remembers connects with the others.
         let state = with(vec![app("codex", "Codex", AppStatus::Remembered)]);
-        assert!(connect_all(&state) && reconnect_all(&state) && !repeats(&state));
-        // A deployment that keeps no setup connects none again.
-        let keeps_none = State {
-            keeps_setups: false,
-            upload: false,
-            ..failed.clone()
-        };
-        assert_eq!(all(&keeps_none), ["Connect all"]);
-        assert!(!repeats(&keeps_none));
+        assert!(connect_all(&state) && !repeats(&state));
         // Nothing to connect for any.
         let nothing = with(vec![
             app("cursor", "Cursor", AppStatus::NotInstalled),
             app("pi", "Pi", AppStatus::Disabled),
             app("goose", "Goose", AppStatus::PageOnly),
         ]);
-        assert!(!connect_all(&nothing) && !reconnect_all(&nothing) && !repeats(&nothing));
+        assert!(!connect_all(&nothing) && !repeats(&nothing));
         // A greyed "Connect all" stands over no client that it could not
         // connect: the menu lists none of those.
         let page_only = with(vec![
@@ -2406,8 +2312,7 @@ mod tests {
                 }],
                 ..state()
             });
-            // The line of the client, after "Reconnect all" when there is
-            // one.
+            // The line of the client.
             let lines = clients(&state).1;
             let line = top(&state)
                 .iter()
@@ -2742,17 +2647,14 @@ mod tests {
             ]
         );
 
-        // A setup of before keeps no steps; a run that failed has a window.
+        // A setup of before keeps no steps.
         let others = State {
             apps: vec![
                 AppLine {
                     setup: Some(Setup::default()),
                     ..app("claude-code", "Claude Code", AppStatus::Connected)
                 },
-                AppLine {
-                    failed_run: true,
-                    ..app("codex", "Codex", AppStatus::NotConnected)
-                },
+                app("codex", "Codex", AppStatus::NotConnected),
                 app("cursor", "Cursor", AppStatus::SigningIn),
             ],
             ..state()

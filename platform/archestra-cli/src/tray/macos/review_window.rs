@@ -123,8 +123,6 @@ struct Controls {
     totals: Retained<NSTextField>,
     bar: Retained<NSProgressIndicator>,
     status: Retained<NSTextField>,
-    log: Retained<NSScrollView>,
-    log_text: Retained<NSTextView>,
     buttons: [Retained<NSButton>; BUTTONS],
     /// Adds the MCP server of the sessions to Claude Code, at the right of
     /// the heading.
@@ -539,14 +537,6 @@ fn make(mtm: MainThreadMarker, title: &str) -> Controls {
     bar.setMaxValue(1.0);
     let status = NSTextField::wrappingLabelWithString(&NSString::from_str(""), mtm);
     status.setFont(Some(&system_font()));
-    let (log, log_text) = text_box(
-        mtm,
-        &NSFont::monospacedSystemFontOfSize_weight(
-            NSFont::smallSystemFontSize(),
-            // SAFETY: the constant of AppKit.
-            unsafe { objc2_app_kit::NSFontWeightRegular },
-        ),
-    );
     let buttons: [Retained<NSButton>; BUTTONS] = std::array::from_fn(|index| {
         // SAFETY: `pressed:` is a method of the target that takes the
         // button; a thread-local keeps the target for the life of the
@@ -596,7 +586,6 @@ fn make(mtm: MainThreadMarker, title: &str) -> Controls {
         &**totals,
         &**bar,
         &**status,
-        &**log,
     ]
     .into_iter()
     .chain(lists.iter().map(|list| &***list as &NSView))
@@ -623,8 +612,6 @@ fn make(mtm: MainThreadMarker, title: &str) -> Controls {
         totals,
         bar,
         status,
-        log,
-        log_text,
         buttons,
         agent,
         timer: RefCell::new(None),
@@ -811,7 +798,6 @@ fn render() {
         .status
         .setStringValue(&NSString::from_str(&view.status));
     controls.status.setHidden(choosing);
-    controls.log.setHidden(!view.log);
     for (index, button) in controls.buttons.iter().enumerate() {
         match &view.buttons[index] {
             Some(label) => {
@@ -912,8 +898,6 @@ fn lay_out(controls: &Controls, view: &StepView) {
         top += 28.0;
         let height = text_height(&controls.status, inner);
         place(&controls.status, x, top, inner, height);
-        top += height + 10.0;
-        place(&controls.log, x, top, inner, bottom - top);
         return;
     }
 
@@ -1421,21 +1405,14 @@ fn tick() {
     render();
 }
 
-/// The upload printed lines, or ended: the box of its lines and its status
-/// follow.
+/// The upload ended: its status follows.
 fn upload_changed() {
     let Some(controls) = controls() else {
         return;
     };
-    let Some((lines, ended)) = with_wizard(|wizard| (wizard.new_lines(), wizard.ended())) else {
+    let Some(ended) = with_wizard(|wizard| wizard.ended()) else {
         return;
     };
-    if let Some(lines) = lines {
-        controls.log_text.setString(&NSString::from_str(&lines));
-        controls
-            .log_text
-            .scrollRangeToVisible(NSRange::new(lines.encode_utf16().count(), 0));
-    }
     if let Some(done) = ended {
         stop_timer(&controls);
         // SAFETY: the bar of the window, on the main thread.

@@ -739,14 +739,7 @@ fn restart(shared: &Arc<Shared>) -> bool {
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
             let text = actions::restart_to_use(&shared.product());
-            notify(
-                shared,
-                Notice {
-                    text,
-                    details: Vec::new(),
-                    failed: true,
-                },
-            );
+            notify(shared, Notice::warning(text));
             false
         }
     }

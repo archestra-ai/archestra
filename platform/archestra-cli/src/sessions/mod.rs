@@ -29,7 +29,7 @@ mod store;
 mod terminal;
 mod upload;
 
-use std::io::{self, IsTerminal};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 

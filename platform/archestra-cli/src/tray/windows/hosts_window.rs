@@ -1,5 +1,5 @@
 //! The hosts window: one row for each host with its name over its address,
-//! its state, and "Connect" or "Disconnect", "Rename…" and "Remove…"; then
+//! its state, and "Connect" or "Disconnect", "Rename…" and "Remove"; then
 //! a strip with "Add from profile…" and "Close". It draws
 //! [`HostsView`](crate::tray::model::HostsView), which it reads again on
 //! the timer of the tray icon while it is open, so it follows the runs
@@ -310,7 +310,7 @@ fn show_view(window: HWND) -> bool {
         let buttons = [
             (*toggle, toggle_action),
             ("Rename…", &host.rename),
-            ("Remove…", &host.remove),
+            ("Remove", &host.remove),
         ];
         for (part, (title, action)) in buttons.into_iter().enumerate() {
             set_text(window, first + 3 + part, title);
@@ -384,7 +384,7 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
         [
             widest(&["Connect", "Disconnect"]),
             widest(&["Rename…"]),
-            widest(&["Remove…"]),
+            widest(&["Remove"]),
         ],
         (widest(&[model::ADD_FROM_PROFILE]), widest(&["Close"])),
     );

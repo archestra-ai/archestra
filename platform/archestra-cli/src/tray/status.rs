@@ -639,7 +639,7 @@ pub struct RunStatus {
     app: Option<(String, String)>,
     approval: Option<Approval>,
     apps: Vec<AppSteps>,
-    /// The lines that the run printed, for Details.
+    /// The lines that the run printed: a failure is told with them.
     lines: Vec<String>,
     /// The text of an app that failed or did not change, as the run said it.
     app_failure: Option<String>,
@@ -702,8 +702,6 @@ pub struct View {
     pub running: bool,
     /// Cancel stops the run: a connect or a sign-in.
     pub can_cancel: bool,
-    /// The run printed lines: Details shows them.
-    pub has_details: bool,
 }
 
 /// What a notification shows of a run: the step that waits for the
@@ -910,7 +908,7 @@ impl RunStatus {
         self
     }
 
-    /// The lines of the last run, for Details.
+    /// The lines of the last run.
     pub fn with_lines(mut self, lines: Vec<String>) -> Self {
         self.lines = lines;
         self
@@ -946,7 +944,7 @@ impl RunStatus {
         self.apps.iter().map(|app| app.label.clone()).collect()
     }
 
-    /// The lines that the run printed, for Details.
+    /// The lines that the run printed.
     pub fn lines(&self) -> &[String] {
         &self.lines
     }
@@ -1463,7 +1461,6 @@ impl RunStatus {
                     self.kind,
                     Kind::Connect | Kind::SignIn | Kind::Disconnect | Kind::Operation
                 ),
-            has_details: !self.lines.is_empty(),
         }
     }
 
@@ -2054,7 +2051,7 @@ mod tests {
             )
         );
         assert_eq!(rows(&view), ["Approval in the browser | Waiting"]);
-        assert!(view.running && view.can_cancel && !view.has_details);
+        assert!(view.running && view.can_cancel);
 
         let status = applied(
             status,
@@ -2159,8 +2156,8 @@ mod tests {
             owned("Claude Code is connected to Acme AI", None, None)
         );
         assert_eq!(rows(&view)[6], "Sign-in to the MCP gateway | Signed in");
-        assert!(!view.running && view.has_details);
-        // Details: the lines of the run, as a terminal shows them.
+        assert!(!view.running);
+        // The lines of the run, as a terminal shows them.
         assert_eq!(
             status.lines(),
             [
@@ -2906,7 +2903,7 @@ mod tests {
             ]
         );
         assert!(
-            view.can_cancel && !view.has_details,
+            view.can_cancel && status.lines().is_empty(),
             "the lines are the new run's"
         );
         // It fails again: the body has the reason, the row no note.
@@ -3432,7 +3429,7 @@ mod tests {
                 "Sign-in to the MCP gateway | Needed",
             ]
         );
-        assert!(!view.running && !view.has_details);
+        assert!(!view.running);
         // The menu of the app lists the same steps in the same words.
         assert_eq!(
             setup_steps(&setup(Some(SIGN_IN_NEEDED))),
@@ -3451,7 +3448,6 @@ mod tests {
             owned("Claude Code is connected to Acme AI", None, None)
         );
         assert_eq!(rows(&view)[2], "Sign-in to the MCP gateway | Signed in");
-        assert!(view.has_details);
         let failed = RunStatus::setup(CLAUDE, "Acme AI", &setup(Some(SIGN_IN_FAILED)));
         assert_eq!(
             rows(&failed.view())[2],
@@ -3489,7 +3485,7 @@ mod tests {
         status.apply("a line");
         status.finish(End::connect("Archestra", &["Claude Code"], &[]), false);
         let view = status.view();
-        assert!(!view.running && view.has_details);
+        assert!(!view.running);
         let setup = RunStatus::setup(CLAUDE, "Archestra", &setup(None));
         assert!(!setup.view().running);
     }

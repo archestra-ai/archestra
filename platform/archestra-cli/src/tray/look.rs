@@ -40,8 +40,8 @@ impl Look {
                 content: Paint::Window,
                 text: Paint::WindowText,
                 secondary: Paint::GrayText,
-                details: Paint::Window,
-                details_text: Paint::WindowText,
+                panel: Paint::Window,
+                panel_text: Paint::WindowText,
                 footer: Paint::ButtonFace,
                 field: Paint::Window,
                 field_active: Paint::Window,
@@ -60,8 +60,8 @@ impl Look {
                 content: Paint::Rgb(0x2b, 0x2b, 0x2b),
                 text: Paint::Rgb(0xff, 0xff, 0xff),
                 secondary: Paint::Rgb(0xc5, 0xc5, 0xc5),
-                details: Paint::Rgb(0x1e, 0x1e, 0x1e),
-                details_text: Paint::Rgb(0xff, 0xff, 0xff),
+                panel: Paint::Rgb(0x1e, 0x1e, 0x1e),
+                panel_text: Paint::Rgb(0xff, 0xff, 0xff),
                 footer: Paint::Rgb(0x20, 0x20, 0x20),
                 // A text field of Windows 11 in dark: a little lighter than
                 // the window, and darker while the person types in it.
@@ -90,17 +90,18 @@ pub enum Paint {
     Rgb(u8, u8, u8),
 }
 
-/// The colours of a dialog: the area of the text and the details, and the
-/// strip with the buttons under it.
+/// The colours of a dialog: the area of the text, and the strip with the
+/// buttons under it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub content: Paint,
     pub text: Paint,
     /// The second text of a window: the lines under the main ones.
     pub secondary: Paint,
-    /// The box with the lines of a run.
-    pub details: Paint,
-    pub details_text: Paint,
+    /// The read-only panel of the review window of the sessions: the
+    /// preview of a session.
+    pub panel: Paint,
+    pub panel_text: Paint,
     pub footer: Paint,
     /// The field of a dialog that asks for a text, and the same while the
     /// person types in it.
@@ -193,15 +194,14 @@ pub struct Area {
 }
 
 /// Where everything of a dialog goes, as a Windows 11 message dialog has
-/// it: the text (and the box of the details) on the background of the
-/// window, then a strip with the buttons on the right.
+/// it: the text on the background of the window, then a strip with the
+/// buttons on the right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogLayout {
     /// The size of the client area.
     pub width: i32,
     pub height: i32,
     pub text: Area,
-    pub details: Option<Area>,
     /// The field of a dialog that asks for a text: its frame, and the text
     /// in it.
     pub field: Option<Area>,
@@ -219,12 +219,11 @@ pub struct DialogLayout {
 /// wider.
 pub fn dialog_layout(
     dpi: u32,
-    details: bool,
     buttons: &[i32],
     text_height: impl FnOnce(i32) -> i32,
 ) -> DialogLayout {
     let px = |value: i32| scaled(value, dpi);
-    let width = px(if details { 560 } else { 420 });
+    let width = px(420);
     let padding = px(24);
     let text_top = px(22);
     let text_height = text_height(width - 2 * padding).max(px(20));
@@ -234,20 +233,12 @@ pub fn dialog_layout(
         right: width - padding,
         bottom: text_top + text_height,
     };
-    let details = details.then(|| Area {
-        left: padding,
-        top: text.bottom + px(14),
-        right: width - padding,
-        bottom: text.bottom + px(14) + px(200),
-    });
-    let content_bottom = details.map_or(text.bottom, |area| area.bottom);
-    let footer_top = content_bottom + px(22);
+    let footer_top = text.bottom + px(22);
     let (buttons, height) = footer(dpi, width, footer_top, buttons, px(12));
     DialogLayout {
         width,
         height,
         text,
-        details,
         field: None,
         field_text: None,
         note: None,
@@ -321,7 +312,6 @@ pub fn field_layout(
         width,
         height,
         text,
-        details: None,
         field: Some(field),
         field_text: Some(field_text),
         note,
@@ -893,8 +883,8 @@ mod tests {
                 palette.content,
                 palette.text,
                 palette.secondary,
-                palette.details,
-                palette.details_text,
+                palette.panel,
+                palette.panel_text,
                 palette.footer,
             ]
             .iter()
@@ -912,7 +902,7 @@ mod tests {
         // High contrast: no grey of ours, the text of the theme.
         assert_eq!(Look::HighContrast.palette().secondary, Paint::WindowText);
         assert_eq!(Look::Light.palette().secondary, Paint::GrayText);
-        assert!(light_on_dark(dark.details_text, dark.details));
+        assert!(light_on_dark(dark.panel_text, dark.panel));
         assert_ne!(dark.content, dark.footer, "the strip of the buttons shows");
     }
 
@@ -940,7 +930,7 @@ mod tests {
     fn a_long_label_makes_its_button_of_a_dialog_wider() {
         // "Choose sessions" is about 100 px wide at 100%: wider than the
         // smallest button.
-        let layout = dialog_layout(96, false, &[100, 30], |_| 20);
+        let layout = dialog_layout(96, &[100, 30], |_| 20);
         let widths: Vec<i32> = layout
             .buttons
             .iter()
@@ -957,7 +947,7 @@ mod tests {
     #[test]
     fn a_dialog_at_150_percent_is_the_one_at_100_percent_made_larger() {
         let at = |dpi: u32| {
-            dialog_layout(dpi, false, &[0, 0], |width| {
+            dialog_layout(dpi, &[0, 0], |width| {
                 assert_eq!(width, scaled(420 - 48, dpi));
                 // Two lines of the message font.
                 scaled(32, dpi)
@@ -1001,19 +991,11 @@ mod tests {
     }
 
     #[test]
-    fn the_details_go_between_the_text_and_the_buttons() {
-        let layout = dialog_layout(96, true, &[0, 0], |_| 20);
-        let details = layout.details.expect("the box of the details");
-        assert_eq!(layout.width, 560);
-        assert_eq!(
-            (details.top, details.bottom),
-            (22 + 20 + 14, 22 + 20 + 14 + 200)
-        );
-        assert_eq!((details.left, details.right), (24, 536));
-        assert_eq!(layout.footer_top, details.bottom + 22);
+    fn a_text_of_no_height_still_gets_one_line() {
+        let layout = dialog_layout(96, &[0], |_| 0);
+        assert_eq!(layout.text.bottom, 22 + 20);
+        assert_eq!(layout.footer_top, layout.text.bottom + 22);
         assert_eq!(layout.height, layout.footer_top + 50);
-        // A text of no height still gets one line.
-        assert_eq!(dialog_layout(96, false, &[0], |_| 0).text.bottom, 22 + 20);
     }
 
     #[test]
@@ -1030,7 +1012,7 @@ mod tests {
         let text = layout.field_text.expect("the text of the field");
         assert_eq!((text.left, text.right), (34, 386));
         assert_eq!((text.top, text.bottom), (45, 60));
-        assert_eq!((layout.details, layout.note), (None, None));
+        assert_eq!(layout.note, None);
         assert_eq!(layout.footer_top, 67 + 24);
         assert_eq!((layout.width, layout.height), (420, 91 + 50));
         // The buttons end where the field ends.
@@ -1058,7 +1040,7 @@ mod tests {
         assert_eq!(field_frame(96, true), (8, 2));
         assert_eq!(field_frame(144, false), (12, 1));
         assert_eq!(field_frame(144, true), (12, 3));
-        assert_eq!(dialog_layout(96, false, &[0, 0], |_| 16).field, None);
+        assert_eq!(dialog_layout(96, &[0, 0], |_| 16).field, None);
     }
 
     #[test]

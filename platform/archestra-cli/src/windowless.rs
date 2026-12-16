@@ -27,8 +27,6 @@ pub fn open_console_for_a_person() {
 pub struct End {
     /// What went wrong, or the last line of the run.
     pub text: String,
-    /// Every line of the run, when there is more than the text.
-    pub details: Vec<String>,
 }
 
 /// The terminal of a run with no terminal. `show` shows its end, once.
@@ -68,12 +66,7 @@ impl<S: FnMut(&End)> WindowlessTerminal<S> {
         } else {
             warned.join("\n")
         };
-        let details = if self.lines.len() > 1 {
-            self.lines.iter().map(|(_, line)| line.clone()).collect()
-        } else {
-            Vec::new()
-        };
-        Some(End { text, details })
+        Some(End { text })
     }
 }
 
@@ -131,7 +124,7 @@ mod tests {
     }
 
     #[test]
-    fn the_end_is_the_last_line_with_the_run_under_it() {
+    fn the_end_is_the_last_line() {
         let shown = run(
             |terminal| {
                 terminal.say("archestra is installed.");
@@ -145,10 +138,6 @@ mod tests {
             shown,
             [End {
                 text: "Archestra is set up on this computer.".to_owned(),
-                details: vec![
-                    "archestra is installed.".to_owned(),
-                    "Archestra is set up on this computer.".to_owned(),
-                ],
             }]
         );
     }
@@ -167,25 +156,6 @@ mod tests {
         // Once: the end of the run showed it already.
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0].text, "archestra could not reach Archestra.");
-        assert_eq!(shown[0].details.len(), 3);
-    }
-
-    #[test]
-    fn one_line_has_no_details() {
-        let shown = run(
-            |terminal| {
-                terminal.warn("archestra cannot open this link.");
-                terminal.end_of_window();
-            },
-            true,
-        );
-        assert_eq!(
-            shown,
-            [End {
-                text: "archestra cannot open this link.".to_owned(),
-                details: Vec::new(),
-            }]
-        );
     }
 
     #[test]

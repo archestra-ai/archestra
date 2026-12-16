@@ -1,6 +1,6 @@
 //! The hosts window: one row for each host with its sign, its name over
 //! its address, its state, and "Connect" or "Disconnect", "Rename…" and
-//! "Remove…"; then "Add from profile…" and "Close". It draws
+//! "Remove"; then "Add from profile…" and "Close". It draws
 //! [`HostsView`], which it reads again on the timer of the item while it
 //! is open, and after each run that one of its buttons started.
 //!
@@ -294,7 +294,7 @@ fn host_row(
     for (title, action) in [
         (*toggle, toggle_action),
         ("Rename…", &host.rename),
-        ("Remove…", &host.remove),
+        ("Remove", &host.remove),
     ] {
         let control = button(mtm, title, Some(action), !busy, actions);
         row.addView_inGravity(&control, NSStackViewGravity::Trailing);

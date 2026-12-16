@@ -56073,6 +56073,7 @@ export type StartClientConnectionData = {
         deviceName?: string;
         programVersion?: string;
         run?: string;
+        signIn?: boolean;
     };
     path?: never;
     query?: never;
@@ -57358,6 +57359,7 @@ export type GetClientConnectionResponses = {
             };
             revokedInArchestra: boolean;
         }>;
+        signIn: boolean;
     };
 };
 
@@ -57373,6 +57375,9 @@ export type DecideClientConnectionData = {
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
             setupId: string;
         }>;
+    } | {
+        decision: 'approve';
+        signIn: true;
     } | {
         decision: 'deny';
     };

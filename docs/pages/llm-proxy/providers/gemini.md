@@ -115,7 +115,7 @@ See the [Vertex AI authentication guide](https://cloud.google.com/vertex-ai/docs
 
 ### Several Google Cloud Projects in One Deployment
 
-The settings above are the deployment's own: one project, one location, one set of credentials. Sometimes a team needs Gemini from a second project too, for example one billed to another cost center, or one in a cloud account your cluster reaches only through Workload Identity Federation.
+The settings above are the deployment's own: one project, one location, one set of credentials. Sometimes a team needs Gemini from a second project too, for example one billed to another cost center, or one your cluster reaches only through Workload Identity Federation because it runs outside Google Cloud.
 
 Each Gemini connection can carry its own settings. Go to **Model Providers → Add API Key**, pick **Gemini**, leave the API key empty (there is none on Vertex AI), and open **Advanced**:
 
@@ -132,14 +132,33 @@ Leave a field empty to use the deployment's value. Model discovery, chat, the LL
 
 #### The federated token
 
-A connection names the provider, never the token. Archestra reads the token from the file in [`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE), or from `AZURE_FEDERATED_TOKEN_FILE` when that is unset. On AKS with Workload Identity, that second variable is already set to the service account token Kubernetes mounts into the pod, so there is nothing to configure in Archestra.
+A connection names the provider, never the token. Archestra reads an OIDC token from the file in [`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE) and exchanges it with Google Cloud. It reads the file again whenever its Google credentials expire, so a token your platform rotates keeps working.
 
-On the Google Cloud side, create an OIDC provider in a workload identity pool that trusts your cluster's issuer, accepts the token's audience (`api://AzureADTokenExchange` for AKS), and maps `google.subject` to `assertion.sub`. Then grant either:
+Any OIDC token your platform issues will do. On Kubernetes, whatever the cloud, mount a projected service account token for Archestra's pod and point the variable at it:
+
+```yaml
+volumes:
+  - name: gcp-token
+    projected:
+      sources:
+        - serviceAccountToken:
+            path: token
+            audience: https://iam.googleapis.com/projects/<project number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>
+            expirationSeconds: 3600
+volumeMounts:
+  - name: gcp-token
+    mountPath: /var/run/secrets/gcp
+env:
+  - name: ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE
+    value: /var/run/secrets/gcp/token
+```
+
+On the Google Cloud side, create an OIDC provider in a workload identity pool that trusts your cluster's issuer and maps `google.subject` to `assertion.sub`. With no allowed audiences set, it accepts the audience in the example above. Then grant either:
 
 - `roles/aiplatform.user` in the project directly to `principal://iam.googleapis.com/projects/<project number>/locations/global/workloadIdentityPools/<pool>/subject/<subject>`, or
 - `roles/iam.workloadIdentityUser` on a service account to that principal, and `roles/aiplatform.user` in the project to the service account. Put that service account in the connection's **Service account** field.
 
-See [Workload Identity Federation with other clouds](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-clouds) for the provider setup.
+See [Workload Identity Federation with Kubernetes](https://cloud.google.com/iam/docs/workload-identity-federation-with-kubernetes) for the provider setup.
 
 ## Prompt Caching
 

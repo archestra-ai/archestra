@@ -46,7 +46,7 @@ A request runs even when its model lacks a price for some of the tokens it uses.
 
 - **Cache tokens:** Archestra charges a cache read at half the model's input price, and a cache write at the full input price. Anthropic, Amazon Bedrock, OpenAI, Gemini, and DeepSeek models get their provider's standard cache rates instead.
 - **Input or output:** when a provider key lists prices for a model but leaves out its input or output rate, Archestra uses the model's own price.
-- **To find unpriced models:** on **Models**, a model with no price of its own shows **Unpriced**. Hover it to see the default it is charged at. The **Pricing** filter lists every unpriced model, or only the ones that served requests in the last 30 days.
+- **To find unpriced models:** on **Models**, a model with no price of its own shows a warning icon next to its price. Hover it to see the default it is charged at. The **Pricing** filter lists every unpriced model, or only the ones that served requests in the last 30 days.
 - **To correct an estimate:** set the missing price on the model, then [recompute its past costs](#recompute-past-costs-after-a-price-change).
 - **Limits flagged by an earlier release:** a limit that an earlier release blocked for an unpriced request now blocks only on its spend. It keeps **Includes estimates** until you [reset it](/docs/llm-proxy/cost-controls/limits#reset-a-spend-limit) or its window ends. Those requests did not record which limits they were charged to, so recompute cannot clear it.
 

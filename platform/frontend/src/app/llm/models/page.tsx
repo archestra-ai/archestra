@@ -537,7 +537,7 @@ export default function ModelsPage() {
           ) : null;
           if (!pricePerMillionInput && !pricePerMillionOutput) {
             return (
-              <div className="space-y-1">
+              <div className="flex items-center gap-1.5">
                 <span className="text-sm text-muted-foreground">-</span>
                 {unpricedBadge}
               </div>
@@ -551,8 +551,10 @@ export default function ModelsPage() {
             : "-";
           return (
             <div className="space-y-1">
-              <span className="text-sm font-mono">{`${input} / ${output}`}</span>
-              {unpricedBadge}
+              <div className="flex items-center gap-1.5">
+                <span className="whitespace-nowrap text-sm font-mono">{`${input} / ${output}`}</span>
+                {unpricedBadge}
+              </div>
               {(row.original.longContextThreshold ??
                 row.original.syncedLongContextPricing?.threshold) != null && (
                 <div className="text-xs text-muted-foreground">

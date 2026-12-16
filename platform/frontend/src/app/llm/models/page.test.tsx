@@ -932,17 +932,20 @@ describe("ModelsPage", () => {
     renderPage();
 
     expect(await screen.findByText("router-used")).toBeVisible();
-    expect(screen.getByText("1,234 requests in 30 days")).toBeVisible();
     // Priced models and unpriced ones without traffic are filtered out.
     expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
     expect(screen.queryByText("idle")).not.toBeInTheDocument();
 
-    await user.hover(screen.getByText("Unpriced"));
-    expect(
-      await screen.findByRole("tooltip", {
-        name: /default estimate of \$50\.00 \/ \$50\.00 per 1M tokens/,
-      }),
-    ).toBeInTheDocument();
+    // The marker sits on the price's line; its details live in the tooltip.
+    const marker = screen.getByRole("button", {
+      name: "Unpriced: charged at the default estimate of $50.00 / $50.00 per 1M tokens. 1,234 requests in 30 days.",
+    });
+    await user.hover(marker);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(
+      /default estimate of \$50\.00 \/ \$50\.00 per 1M tokens/,
+    );
+    expect(tooltip).toHaveTextContent("1,234 requests in 30 days.");
   });
 
   it("hydrates filter state from the URL query params", async () => {

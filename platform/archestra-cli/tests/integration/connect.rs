@@ -215,7 +215,7 @@ impl Computer {
                 (
                     "claude",
                     format!(
-                        "#!/bin/sh\nexec '{}' '{}' '{}' \"$@\"\n",
+                        "#!/bin/sh\nexec '{}' -B '{}' '{}' \"$@\"\n",
                         python.display(),
                         stub.display(),
                         self.log().display()
@@ -236,7 +236,7 @@ impl Computer {
                 (
                     "claude.cmd",
                     format!(
-                        "@\"{}\" \"{}\" \"{}\" %*\r\n",
+                        "@\"{}\" -B \"{}\" \"{}\" %*\r\n",
                         python.display(),
                         stub.display(),
                         self.log().display()

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::connect::{Computer, FIXTURES, Run, app};
 use crate::connect_removal::{Connected, connected};
-use crate::harness::PYTHON;
+use crate::harness::{NO_BYTECODE, PYTHON};
 use crate::mock_deployment::MockDeployment;
 
 /// The program this build made.
@@ -146,6 +146,7 @@ fn on_a_terminal(
     std::fs::write(&steps_file, serde_json::to_string(&steps).expect("steps")).expect("steps file");
     let mut command = Command::new(on_path(PYTHON).expect("python is on PATH"));
     command
+        .arg(NO_BYTECODE)
         .arg(Path::new(FIXTURES).join("pty_drive.py"))
         .arg("60")
         .arg(&steps_file)

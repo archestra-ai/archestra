@@ -267,7 +267,6 @@ pub fn read(sources: &Sources<'_>) -> State {
                 switching: runs.switching(),
                 busy: runs.busy(),
                 at_login: sources.at_login,
-                keeps_setups: false,
                 upload: false,
                 signs: sources.signs,
             };
@@ -308,7 +307,6 @@ pub fn read(sources: &Sources<'_>) -> State {
         switching: runs.switching(),
         busy: runs.busy(),
         at_login: sources.at_login,
-        keeps_setups: current.is_some_and(|current| current.keeps_setups),
         upload: sources.upload,
         signs: sources.signs,
     }
@@ -432,7 +430,6 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         switching: false,
         busy: false,
         at_login: false,
-        keeps_setups: false,
         upload: false,
         signs: false,
     }
@@ -521,12 +518,8 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 label: app.label,
                 status,
                 setup,
-                failed_run: sources
-                    .runs
-                    .statuses()
-                    .get(app.id)
-                    .is_some_and(|tracked| tracked.status().failed()),
                 run: run_steps(sources.runs, app.id),
+                part_run: sources.runs.part(app.id),
             }
         })
         .collect()
@@ -892,7 +885,7 @@ mod tests {
     fn the_face_says_the_connection_to_the_current_context() {
         let home = home();
         let connecting = Face {
-            tooltip: "Acme AI\nConnecting to acme…".to_owned(),
+            tooltip: "Acme AI\nConnecting to acme".to_owned(),
             health: Health::Connecting,
         };
         assert_eq!(face(home.path(), None, None), connecting);
@@ -1020,7 +1013,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("acme", true, false), ("staging", false, false)]
         );
-        assert!(state.keeps_setups);
         let status = |state: &State, id: &str| {
             state
                 .apps
@@ -1054,7 +1046,6 @@ mod tests {
         store.by_id_mut(&acme.id).expect("acme").setup_refresh = false;
         contexts::save(home.path(), &store).expect("save");
         let state = read_with(home.path(), RUNNING, None, &runs);
-        assert!(!state.keeps_setups);
         assert_eq!(status(&state, "claude-code"), AppStatus::NotConnected);
 
         // A run over the clients of the deployment: the client that it

@@ -46,19 +46,18 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSAppearanceCustomization,
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy,
     NSBitmapFormat, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSEventMask, NSFont, NSImage,
-    NSMenu, NSMenuDelegate, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard,
-    NSPasteboardTypeString, NSScrollView, NSStatusBar, NSStatusItem, NSTextField, NSTextView,
-    NSVariableStatusItemLength,
+    NSMenu, NSMenuDelegate, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSStatusBar, NSStatusItem,
+    NSTextField, NSVariableStatusItemLength,
 };
 use objc2_foundation::{
-    NSArray, NSDate, NSDefaultRunLoopMode, NSObjectProtocol, NSSize, NSString, NSTimer, NSURL,
+    NSArray, NSDate, NSDefaultRunLoopMode, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes,
+    NSSize, NSString, NSTimer, NSURL,
 };
 use tracing::{debug, info, warn};
 
 use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
-    TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
@@ -156,6 +155,10 @@ struct Tray {
     /// What the item shows: the face, the menu bar it is for (dark or not),
     /// and the brand.
     shown: Option<(Face, bool, u64)>,
+    /// The menu is open: it follows the state while the person looks at it.
+    open: bool,
+    /// The lines that the menu shows.
+    entries: Vec<Entry>,
 }
 
 thread_local! {
@@ -232,7 +235,19 @@ define_class!(
         /// The menu is about to open: it is built again from the state.
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
-            build(self.mtm(), menu);
+            build(self.mtm(), menu, true);
+        }
+
+        /// The menu opened: until it closes, a change of the state shows
+        /// in it at once.
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, _menu: &NSMenu) {
+            set_open(true);
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, _menu: &NSMenu) {
+            set_open(false);
         }
     }
 );
@@ -436,6 +451,8 @@ fn show(
             actions: Vec::new(),
             base_url: current_base_url(home),
             shown: None,
+            open: false,
+            entries: Vec::new(),
         });
     });
     refresh(mtm);
@@ -446,15 +463,17 @@ fn show(
     }
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
-    // run loop keeps the timer.
+    // run loop keeps the timer. In the common modes: it fires while the
+    // menu is open too, which tracks the mouse in a mode of its own.
     unsafe {
-        NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+        let timer = NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
             REFRESH_INTERVAL.as_secs_f64(),
             &controller,
             sel!(refresh:),
             None,
             true,
         );
+        NSRunLoop::mainRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
     }
     // One "Start at login" for everything: a tray icon of before left the
     // MCP bridge with a switch of its own.
@@ -571,8 +590,10 @@ fn refresh(mtm: MainThreadMarker) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
-    // The hosts window, while it is open, follows the hosts.
+    // The hosts window, while it is open, follows the hosts, and the menu
+    // that is open follows the state.
     hosts_window::refresh(mtm);
+    menu_changed();
     let check = lock(&shared.check).clone();
     let leaving = shared.runs.leaving();
     let face = snapshot::face(&shared.home, check.as_ref(), leaving.as_deref());
@@ -697,8 +718,9 @@ fn line_picture(icon: Icon) -> Option<Retained<NSImage>> {
     image_of(&images, LINE_PICTURE)
 }
 
-/// Builds the menu from the state of the computer, as it opens.
-fn build(mtm: MainThreadMarker, menu: &NSMenu) {
+/// Builds the menu from the state of the computer, as it opens, and while
+/// it is open. Not `always`: only when its lines changed.
+fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
@@ -720,152 +742,257 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
         signs: true,
     });
     let entries = model::menu(&state);
+    let same = TRAY.with_borrow(|tray| tray.as_ref().is_some_and(|tray| tray.entries == entries));
+    if same && !always {
+        return;
+    }
     let controller = controller(mtm);
     let mut actions = Vec::new();
-    menu.removeAllItems();
-    add_entries(mtm, menu, &entries, &mut actions, &controller);
+    sync_entries(mtm, menu, &entries, &mut actions, &controller);
     TRAY.with_borrow_mut(|tray| {
         if let Some(tray) = tray {
             tray.actions = actions;
+            tray.entries = entries;
         }
     });
 }
 
-/// Adds the lines of `entries` to `menu`, its submenus included. The tag of
-/// a line with an action is its place in `actions`, plus 1.
-fn add_entries(
+/// Notes whether the menu is open.
+fn set_open(open: bool) {
+    TRAY.with_borrow_mut(|tray| {
+        if let Some(tray) = tray {
+            tray.open = open;
+        }
+    });
+}
+
+/// The state may have changed: the menu that is open shows it now. A
+/// closed menu is built when it opens. On the main thread; a worker hands
+/// it over with [`menu_changed_soon`].
+fn menu_changed() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let menu = TRAY.with_borrow(|tray| {
+        let tray = tray.as_ref().filter(|tray| tray.open)?;
+        tray.item.menu(mtm)
+    });
+    if let Some(menu) = menu {
+        build(mtm, &menu, false);
+    }
+}
+
+/// [`menu_changed`] from any thread: the main queue runs it while the menu
+/// is open too.
+fn menu_changed_soon() {
+    DispatchQueue::main().exec_async(menu_changed);
+}
+
+/// Makes the lines of `menu` those of `entries`, its submenus included. A
+/// line of the same kind in the same place is changed where it is, so a
+/// submenu that is open stays open while its lines change. The tag of a
+/// line with an action is its place in `actions`, plus 1.
+fn sync_entries(
     mtm: MainThreadMarker,
     menu: &NSMenu,
     entries: &[Entry],
     actions: &mut Vec<Action>,
     controller: &Controller,
 ) {
-    for entry in entries {
-        let item = match entry {
-            Entry::Separator => NSMenuItem::separatorItem(mtm),
-            Entry::Note(text) => {
-                let item = titled(mtm, text);
-                item.setEnabled(false);
-                item
+    for (index, entry) in entries.iter().enumerate() {
+        let at = index as isize;
+        let fresh = line_of(mtm, entry, actions, controller);
+        let existing = (at < menu.numberOfItems())
+            .then(|| menu.itemAtIndex(at))
+            .flatten();
+        let line = match existing {
+            Some(existing) if same_kind(&existing, entry) => {
+                copy_line(&fresh, &existing);
+                existing
             }
-            Entry::Item {
-                label,
-                action,
-                mark,
-                icon,
-            } => {
-                let item = titled(mtm, label);
-                if let Some(picture) = icon.and_then(line_picture) {
-                    item.setImage(Some(&picture));
-                }
-                match action {
-                    Some(action) => {
-                        if let Some(help) = model::help(action) {
-                            item.setToolTip(Some(&NSString::from_str(&help)));
-                        }
-                        actions.push(action.clone());
-                        item.setTag(actions.len() as isize);
-                        // SAFETY: `picked:` is a method of the controller
-                        // that takes the item. A menu item does not keep
-                        // its target alive: a thread-local keeps the
-                        // controller for the life of the process.
-                        unsafe {
-                            item.setTarget(Some(controller));
-                            item.setAction(Some(sel!(picked:)));
-                        }
-                        item.setEnabled(true);
-                    }
-                    None => item.setEnabled(false),
-                }
-                if *mark == Mark::Check(true) {
-                    item.setState(objc2_app_kit::NSControlStateValueOn);
-                }
-                item
+            Some(_) => {
+                menu.removeItemAtIndex(at);
+                menu.insertItem_atIndex(&fresh, at);
+                fresh
             }
-            Entry::Submenu {
-                label,
-                detail,
-                icon,
-                entries,
-            } => {
-                let item = titled(mtm, label);
-                if let Some(detail) = detail {
-                    item.setAttributedTitle(Some(&with_detail(label, detail)));
-                }
-                if let Some(picture) = icon.and_then(line_picture) {
-                    item.setImage(Some(&picture));
-                }
+            None => {
+                menu.addItem(&fresh);
+                fresh
+            }
+        };
+        if let Entry::Submenu { entries, .. } = entry {
+            let submenu = line.submenu().unwrap_or_else(|| {
                 let submenu = NSMenu::new(mtm);
                 submenu.setAutoenablesItems(false);
-                add_entries(mtm, &submenu, entries, actions, controller);
-                item.setSubmenu(Some(&submenu));
-                item.setEnabled(true);
-                item
+                line.setSubmenu(Some(&submenu));
+                submenu
+            });
+            sync_entries(mtm, &submenu, entries, actions, controller);
+        }
+    }
+    let wanted = entries.len() as isize;
+    while menu.numberOfItems() > wanted {
+        menu.removeItemAtIndex(menu.numberOfItems() - 1);
+    }
+}
+
+/// The line is of the kind of the entry: a separator, a line that opens a
+/// submenu, or another line.
+fn same_kind(item: &NSMenuItem, entry: &Entry) -> bool {
+    match entry {
+        Entry::Separator => item.isSeparatorItem(),
+        Entry::Submenu { .. } => item.hasSubmenu(),
+        _ => !item.isSeparatorItem() && !item.hasSubmenu(),
+    }
+}
+
+/// Gives `to` what `from` shows and does. Its submenu stays.
+fn copy_line(from: &NSMenuItem, to: &NSMenuItem) {
+    to.setTitle(&from.title());
+    to.setAttributedTitle(from.attributedTitle().as_deref());
+    to.setImage(from.image().as_deref());
+    to.setToolTip(from.toolTip().as_deref());
+    to.setTag(from.tag());
+    // SAFETY: the target is the controller, or none, with the action that
+    // it has: as [`line_of`] sets them.
+    unsafe {
+        to.setTarget(from.target().as_deref());
+        to.setAction(from.action());
+    }
+    to.setEnabled(from.isEnabled());
+    to.setState(from.state());
+}
+
+/// The line of `entry`, without the lines of its submenu: [`sync_entries`]
+/// adds them. The tag of a line with an action is its place in `actions`,
+/// plus 1.
+fn line_of(
+    mtm: MainThreadMarker,
+    entry: &Entry,
+    actions: &mut Vec<Action>,
+    controller: &Controller,
+) -> Retained<NSMenuItem> {
+    match entry {
+        Entry::Separator => NSMenuItem::separatorItem(mtm),
+        Entry::Note(text) => {
+            let item = titled(mtm, text);
+            item.setEnabled(false);
+            item
+        }
+        Entry::Item {
+            label,
+            action,
+            mark,
+            icon,
+        } => {
+            let item = titled(mtm, label);
+            if let Some(picture) = icon.and_then(line_picture) {
+                item.setImage(Some(&picture));
             }
-            Entry::Switch {
-                label,
-                sign,
-                on,
-                action,
-            } => {
-                // A part of a setup: its sign, and a check mark while it is
-                // on. A click turns it the other way; with no action, it
-                // does nothing, and the line is not disabled, which would
-                // make the sign faint.
-                let item = titled(mtm, label);
-                if let Some(picture) = line_picture(Icon::sign(*sign)) {
-                    item.setImage(Some(&picture));
-                }
-                if let Some(action) = action {
+            match action {
+                Some(action) => {
+                    if let Some(help) = model::help(action) {
+                        item.setToolTip(Some(&NSString::from_str(&help)));
+                    }
                     actions.push(action.clone());
                     item.setTag(actions.len() as isize);
-                    // SAFETY: as for an item above: the controller lives for
-                    // the life of the process.
+                    // SAFETY: `picked:` is a method of the controller
+                    // that takes the item. A menu item does not keep
+                    // its target alive: a thread-local keeps the
+                    // controller for the life of the process.
                     unsafe {
                         item.setTarget(Some(controller));
                         item.setAction(Some(sel!(picked:)));
                     }
+                    item.setEnabled(true);
                 }
-                item.setEnabled(true);
-                if *on {
-                    item.setState(objc2_app_kit::NSControlStateValueOn);
-                }
-                item
+                None => item.setEnabled(false),
             }
-            Entry::Act {
-                label,
-                sign,
-                action,
-            } => {
-                // A step that a click does: its sign, and no check mark.
-                let item = titled(mtm, label);
-                if let Some(picture) = line_picture(Icon::sign(*sign)) {
-                    item.setImage(Some(&picture));
-                }
+            if *mark == Mark::Check(true) {
+                item.setState(objc2_app_kit::NSControlStateValueOn);
+            }
+            item
+        }
+        Entry::Submenu {
+            label,
+            detail,
+            icon,
+            ..
+        } => {
+            let item = titled(mtm, label);
+            if let Some(detail) = detail {
+                item.setAttributedTitle(Some(&with_detail(label, detail)));
+            }
+            if let Some(picture) = icon.and_then(line_picture) {
+                item.setImage(Some(&picture));
+            }
+            item.setEnabled(true);
+            item
+        }
+        Entry::Switch {
+            label,
+            sign,
+            on,
+            action,
+            enabled,
+        } => {
+            // A part of a setup: its sign, and a check mark while it is
+            // on. A click turns it the other way; with no action, it does
+            // nothing, and the line is not disabled, which would make the
+            // sign faint.
+            let item = titled(mtm, label);
+            if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                item.setImage(Some(&picture));
+            }
+            if let Some(action) = action {
                 actions.push(action.clone());
                 item.setTag(actions.len() as isize);
-                // SAFETY: as for an item above: the controller lives for the
-                // life of the process.
+                // SAFETY: as for an item above: the controller lives for
+                // the life of the process.
                 unsafe {
                     item.setTarget(Some(controller));
                     item.setAction(Some(sel!(picked:)));
                 }
-                item.setEnabled(true);
-                item
             }
-            Entry::Stated { label, sign } => {
-                // Not disabled, which would make the sign faint: a line
-                // with no action, its text in the secondary colour.
-                let item = titled(mtm, label);
-                item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
-                if let Some(picture) = line_picture(Icon::sign(*sign)) {
-                    item.setImage(Some(&picture));
-                }
-                item.setEnabled(true);
-                item
+            // A run works on the app: the line waits for its end.
+            item.setEnabled(*enabled);
+            if *on {
+                item.setState(objc2_app_kit::NSControlStateValueOn);
             }
-        };
-        menu.addItem(&item);
+            item
+        }
+        Entry::Act {
+            label,
+            sign,
+            action,
+        } => {
+            // A step that a click does: its sign, and no check mark.
+            let item = titled(mtm, label);
+            if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                item.setImage(Some(&picture));
+            }
+            actions.push(action.clone());
+            item.setTag(actions.len() as isize);
+            // SAFETY: as for an item above: the controller lives for the
+            // life of the process.
+            unsafe {
+                item.setTarget(Some(controller));
+                item.setAction(Some(sel!(picked:)));
+            }
+            item.setEnabled(true);
+            item
+        }
+        Entry::Stated { label, sign } => {
+            // Not disabled, which would make the sign faint: a line
+            // with no action, its text in the secondary colour.
+            let item = titled(mtm, label);
+            item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
+            if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                item.setImage(Some(&picture));
+            }
+            item.setEnabled(true);
+            item
+        }
     }
 }
 
@@ -982,8 +1109,10 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runs: &shared.runs,
         };
         let after = job(&seams);
-        // The icon shows what the run left at once.
+        // The icon shows what the run left at once, and the menu that is
+        // open shows its end.
         refresh_now();
+        menu_changed_soon();
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
@@ -991,6 +1120,7 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // them as they are now, and a new context may offer the review of
         // the sessions.
         shared.ask_apps();
+        menu_changed_soon();
         shared.sessions.wake();
         match after {
             After::Nothing => {}
@@ -1024,14 +1154,7 @@ fn restart() {
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
             let text = actions::restart_to_use(&shared.product());
-            notify(
-                &shared,
-                Notice {
-                    text,
-                    details: Vec::new(),
-                    failed: true,
-                },
-            );
+            notify(&shared, Notice { text, failed: true });
         }
     }
 }
@@ -1045,19 +1168,13 @@ fn quit() {
     }
 }
 
-/// A notification: a banner. A run that failed with lines to read shows
-/// them in an alert, as a click on the notification of Windows does.
+/// A notification: a banner of the tray icon's own.
 fn notify(shared: &Arc<Shared>, notice: Notice) {
     // In the log too: a notification that was missed can be read there.
     info!(text = %notice.text, failed = notice.failed, "a notification");
     let title = shared.product();
     DispatchQueue::main().exec_async(move || {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        if notice.failed && !notice.details.is_empty() {
-            details_alert(mtm, &title, &notice.text, &notice.details);
-        } else {
+        if let Some(mtm) = MainThreadMarker::new() {
             banner::show(mtm, &title, &notice.text, notice.failed);
         }
     });
@@ -1108,47 +1225,6 @@ fn alert(
     usize::try_from(pressed).unwrap_or(usize::MAX)
 }
 
-/// A box of lines that the person reads, scrolls and selects, in the
-/// monospaced font.
-fn lines_box(mtm: MainThreadMarker, lines: &[String]) -> Retained<NSScrollView> {
-    let scroll = NSTextView::scrollableTextView(mtm);
-    scroll.setFrameSize(NSSize::new(460.0, 220.0));
-    if let Some(view) = scroll.documentView()
-        && let Ok(text) = view.downcast::<NSTextView>()
-    {
-        text.setEditable(false);
-        text.setSelectable(true);
-        text.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(
-            NSFont::smallSystemFontSize(),
-            // SAFETY: the constant of AppKit.
-            unsafe { objc2_app_kit::NSFontWeightRegular },
-        )));
-        text.setString(&NSString::from_str(&lines.join("\n")));
-    }
-    scroll
-}
-
-/// An alert with a text and the lines of a run under it, with Copy, which
-/// copies the lines, and Close.
-fn details_alert(mtm: MainThreadMarker, title: &str, text: &str, details: &[String]) {
-    let lines = lines_box(mtm, details);
-    loop {
-        let pressed = alert(mtm, title, text, &["Close", "Copy"], Some(&lines), true);
-        if pressed != 1 {
-            return;
-        }
-        copy_text(&details.join("\n"));
-    }
-}
-
-/// Puts `text` on the clipboard.
-fn copy_text(text: &str) {
-    let board = NSPasteboard::generalPasteboard();
-    board.clearContents();
-    // SAFETY: the constant of AppKit.
-    board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
-}
-
 /// The desktop of a worker: its alerts run on the main thread, and the
 /// worker waits for them.
 struct MacDesktop {
@@ -1156,21 +1232,6 @@ struct MacDesktop {
 }
 
 impl Desktop for MacDesktop {
-    fn ask(&self, question: &Question) -> bool {
-        let title = self.shared.product();
-        let question = question.clone();
-        run_on_main(move |mtm| {
-            alert(
-                mtm,
-                &title,
-                &question.text,
-                &[&question.yes, &question.no],
-                None,
-                false,
-            ) == 0
-        })
-    }
-
     fn tell(&self, text: &str) {
         let title = self.shared.product();
         let text = text.to_owned();
@@ -1247,9 +1308,10 @@ impl Desktop for MacDesktop {
         crate::bridge::open_url::open_url(url)
     }
 
-    /// The menu shows the steps when it opens; the step that waits for the
-    /// person is a notification.
+    /// The menu shows the steps, also while it is open; the step that
+    /// waits for the person is a notification.
     fn status_changed(&self, tracked: &Arc<Tracked>) {
+        menu_changed_soon();
         if let Some(notice) = self.shared.prompts.notice(tracked) {
             notify(&self.shared, notice);
         }
@@ -1271,17 +1333,13 @@ impl Desktop for MacDesktop {
     }
 }
 
-/// An alert of a run that has no tray icon: its end, with its lines. On
-/// the main thread of this run, as the app it is.
-pub(super) fn tell(title: &str, text: &str, details: &[String]) {
+/// An alert of a run that has no tray icon: its end. On the main thread of
+/// this run, as the app it is.
+pub(super) fn tell(title: &str, text: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         warn!(%text, "the end of the run is not shown: not on the main thread");
         return;
     };
     application(mtm);
-    if details.is_empty() {
-        alert(mtm, title, text, &["OK"], None, false);
-    } else {
-        details_alert(mtm, title, text, details);
-    }
+    alert(mtm, title, text, &["OK"], None, false);
 }

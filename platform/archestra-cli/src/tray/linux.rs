@@ -700,6 +700,9 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runs: &shared.runs,
         };
         let after = job(&seams);
+        // The run ended: the menu shows its end now, not at the next tick,
+        // and again once the apps said how their setups are.
+        shared.changed();
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
@@ -743,14 +746,7 @@ fn restart(shared: &Arc<Shared>) -> bool {
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
             let text = actions::restart_to_use(&shared.product());
-            notify(
-                shared,
-                Notice {
-                    text,
-                    details: Vec::new(),
-                    failed: true,
-                },
-            );
+            notify(shared, Notice::warning(text));
             false
         }
     }

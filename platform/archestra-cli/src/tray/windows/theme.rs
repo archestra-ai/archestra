@@ -348,7 +348,7 @@ pub(super) fn accent(look: Look) -> look::Paint {
     look::accent(look, palette).unwrap_or_else(|| look::default_accent(look))
 }
 
-/// The theme of a button or of the box of the details: the dark one of
+/// The theme of a button or of a field: the dark one of
 /// Explorer in the dark look, else the one of the system.
 pub(super) fn control(control: HWND, dark: bool) {
     themed(control, dark, "DarkMode_Explorer");

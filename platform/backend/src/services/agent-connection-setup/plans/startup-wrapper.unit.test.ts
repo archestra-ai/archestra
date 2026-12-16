@@ -10,7 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import { claudeCodeStartupWrapper } from "./startup-wrapper";
+import {
+  claudeCodeStartupWrapper,
+  codexStartupWrapper,
+} from "./startup-wrapper";
 
 // The shell functions run in real shells. Only the two programs are stand-ins:
 // `claude` records its arguments and exits 23, and `archestra` answers what a
@@ -227,6 +230,44 @@ sys.stdout.write("Pkey=" + key + "\\0R\\0")
   },
 );
 
+describe.each(["bash", "zsh"] as const)("Codex's %s function", (shell) => {
+  beforeEach(async () => {
+    await executable(
+      path.join(home, "path", "codex"),
+      `#!/bin/sh
+for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/codex-args"
+exit 23
+`,
+    );
+  });
+
+  test("asks the program about codex and starts codex with its arguments", async () => {
+    await program("printf 'P-c\\0Pweb_search=\"disabled\"\\0R\\0'");
+    const result = await runCodexSh(shell, ["exec", "hi"]);
+    expect(result.status).toBe(23);
+    expect(await codexArgs()).toEqual([
+      "-c",
+      'web_search="disabled"',
+      "exec",
+      "hi",
+    ]);
+    expect((await calls()).map((call) => call.slice(0, 3))).toEqual([
+      ["startup-check", "run", "codex"],
+      ["startup-check", "after-exit", "codex"],
+    ]);
+  });
+
+  test("starts a utility of codex, and its version, without the program", async () => {
+    await program("printf 'Pextra\\0R\\0'");
+    for (const first of ["login", "-V", "mcp"]) {
+      const result = await runCodexSh(shell, [first]);
+      expect(result.status).toBe(23);
+      expect(await codexArgs()).toEqual([first]);
+    }
+    expect(await calls()).toEqual([]);
+  });
+});
+
 describe.skipIf(!hasPwsh)("the PowerShell function", () => {
   test("starts the app plainly without the program", async () => {
     const result = await runPwsh(USER_ARGS);
@@ -300,6 +341,29 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
     expect(await claudeArgs()).toEqual(["mcp", "list"]);
     expect(await calls()).toEqual([]);
   });
+
+  // Codex takes its settings as `-c key=<TOML>`: quotes inside an
+  // argument, often with spaces. Windows PowerShell (the Legacy mode) leaves
+  // those quotes as they are, so the function escapes them itself.
+  test.each(["Legacy", "Standard"])(
+    "passes Codex's quoted settings whole in the %s mode",
+    async (mode) => {
+      const prepend = [
+        "-c",
+        'developer_instructions="Use the tools. Say \\"why\\" first."',
+        "-c",
+        'web_search="disabled"',
+        "C:\\a dir\\",
+      ];
+      await program(
+        `cat <<'JSON'\n${JSON.stringify({ run: true, prepend, append: [], messages: [] })}\nJSON`,
+        "powershell",
+      );
+      const result = await runCodexPwsh(mode, ["exec", "hi"]);
+      expect(result.status).toBe(23);
+      expect(await codexArgs()).toEqual([...prepend, "exec", "hi"]);
+    },
+  );
 });
 
 // ===
@@ -386,6 +450,51 @@ exit $rc`;
   return shell === "bash"
     ? run("bash", ["--norc", "--noprofile", "-c", script, "bash", ...args])
     : run("zsh", ["-f", "-c", script, "zsh", ...args]);
+}
+
+async function codexArgs(): Promise<string[]> {
+  const text = await readFile(path.join(home, "codex-args"), "utf8");
+  return text === "" ? [] : text.slice(0, -1).split("\0");
+}
+
+async function runCodexSh(shell: "bash" | "zsh", args: string[]) {
+  await writeFile(path.join(home, "block.sh"), codexStartupWrapper(shell));
+  const script = `. "$HOME/block.sh"
+codex "$@"`;
+  return shell === "bash"
+    ? run("bash", ["--norc", "--noprofile", "-c", script, "bash", ...args])
+    : run("zsh", ["-f", "-c", script, "zsh", ...args]);
+}
+
+async function runCodexPwsh(mode: string, args: string[]) {
+  await executable(
+    path.join(home, "path", "codex"),
+    `#!/bin/sh
+for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/codex-args"
+exit 23
+`,
+  );
+  await writeFile(
+    path.join(home, "block.ps1"),
+    codexStartupWrapper("powershell"),
+  );
+  await writeFile(path.join(home, "args.json"), JSON.stringify(args));
+  await writeFile(
+    path.join(home, "run.ps1"),
+    `$ErrorActionPreference = 'Stop'
+$PSNativeCommandArgumentPassing = '${mode}'
+. (Join-Path $env:HOME 'block.ps1')
+$testArgs = @(Get-Content -Raw (Join-Path $env:HOME 'args.json') | ConvertFrom-Json)
+codex @testArgs
+exit $LASTEXITCODE
+`,
+  );
+  return run("pwsh", [
+    "-NoProfile",
+    "-NonInteractive",
+    "-File",
+    path.join(home, "run.ps1"),
+  ]);
 }
 
 async function runPwsh(args: string[]) {

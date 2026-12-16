@@ -317,10 +317,12 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 sign,
                 on,
                 action,
+                enabled,
             } => {
                 // By its action's app and part: the id stays when the part
-                // turns on or off. With no action, by its label without the
-                // state after a tab, which can change.
+                // turns on or off, and while a run works on it. With no
+                // action, by its label without the state after a tab, which
+                // can change.
                 let name = action.as_ref().map_or_else(
                     || {
                         let named = label
@@ -333,8 +335,10 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 let mut node = Node::new(ids.of(key(format!("{parent}/{name}"))));
                 node.label = label_text(label);
                 node.icon = Some(Icon::sign(*sign));
-                node.action = action.clone();
+                // A line that waits for a run sends nothing.
+                node.action = action.clone().filter(|_| *enabled);
                 node.toggle = Some(Toggle::Check(*on));
+                node.enabled = *enabled;
                 node
             }
             Entry::Act {
@@ -587,30 +591,6 @@ impl Helper {
         }
     }
 
-    /// A question with two buttons. Exit code 0: the first.
-    pub fn question(self, title: &str, text: &str, yes: &str, no: &str) -> Vec<String> {
-        match self {
-            Self::Zenity => vec![
-                "--question".to_owned(),
-                format!("--title={title}"),
-                format!("--text={text}"),
-                format!("--ok-label={yes}"),
-                format!("--cancel-label={no}"),
-                "--no-markup".to_owned(),
-            ],
-            Self::Kdialog => vec![
-                "--title".to_owned(),
-                title.to_owned(),
-                "--yes-label".to_owned(),
-                yes.to_owned(),
-                "--no-label".to_owned(),
-                no.to_owned(),
-                "--yesno".to_owned(),
-                text.to_owned(),
-            ],
-        }
-    }
-
     /// A text with an OK button.
     pub fn message(self, title: &str, text: &str) -> Vec<String> {
         match self {
@@ -625,28 +605,6 @@ impl Helper {
                 title.to_owned(),
                 "--msgbox".to_owned(),
                 text.to_owned(),
-            ],
-        }
-    }
-
-    /// The text of a file in a box that the person can select and copy
-    /// from: the details of a run.
-    pub fn text_file(self, title: &str, file: &Path) -> Vec<String> {
-        match self {
-            Self::Zenity => vec![
-                "--text-info".to_owned(),
-                format!("--title={title}"),
-                format!("--filename={}", file.display()),
-                "--width=640".to_owned(),
-                "--height=420".to_owned(),
-            ],
-            Self::Kdialog => vec![
-                "--title".to_owned(),
-                title.to_owned(),
-                "--textbox".to_owned(),
-                file.display().to_string(),
-                "640".to_owned(),
-                "420".to_owned(),
             ],
         }
     }
@@ -858,7 +816,7 @@ pub fn autostart_entry(program: &Path, name: &str) -> Option<String> {
     ))
 }
 
-/// The terminals a link opens where nothing else can show a question, in
+/// The terminals a link opens where nothing else can show the run, in
 /// the order they are tried, with the words before the command.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const TERMINALS: &[(&str, &[&str])] = &[
@@ -898,22 +856,22 @@ mod tests {
                     label: "Claude Code",
                     status: AppStatus::Connecting,
                     setup: None,
-                    failed_run: true,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
-                        state: "Working…".to_owned(),
+                        state: "Working".to_owned(),
                         sign: Sign::Working,
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
                         part: None,
                     }],
+                    part_run: None,
                 },
                 AppLine {
                     id: "codex",
                     label: "Codex",
                     status: AppStatus::NotConnected,
                     setup: None,
-                    failed_run: false,
                     run: Vec::new(),
+                    part_run: None,
                 },
             ],
             bridge: Bridge::Stopped,
@@ -923,7 +881,6 @@ mod tests {
             switching: false,
             busy: false,
             at_login: true,
-            keeps_setups: false,
             upload: false,
             signs: false,
         }
@@ -1016,12 +973,14 @@ mod tests {
                         part: "tools",
                         on: false,
                     }),
+                    enabled: true,
                 },
                 Entry::Switch {
                     label: gateway.to_owned(),
                     sign: Sign::On,
                     on: true,
                     action: None,
+                    enabled: true,
                 },
             ],
         };
@@ -1070,20 +1029,20 @@ mod tests {
                 "0  [children-display=submenu]",
                 "  1 prod · Connected [enabled=false]",
                 "  2 my__staging · Disconnected [enabled=false]",
-                "  3 Manage hosts… []",
+                "  3 Manage hosts []",
                 "  4  [type=separator]",
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
-                "  7 Clients · Working… [children-display=submenu]",
-                "    8 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      9 Approval in the browser\tWorking… [enabled=false]",
+                "  7 Clients · Working [children-display=submenu]",
+                "    8 Claude Code\tConnecting [icon-data=claude-code children-display=submenu]",
+                "      9 Approval in the browser\tWorking [enabled=false]",
                 "      10 Check that the page shows the code ABCD-1234. [enabled=false]",
                 "      11  [type=separator]",
                 "      12 Cancel []",
                 "    13 Codex\tNot connected [icon-data=codex children-display=submenu]",
                 "      14 Connect []",
                 "    15  [type=separator]",
-                "    16 More clients… []",
+                "    16 More clients []",
                 "  17 Local MCP bridge [children-display=submenu]",
                 "    18 Stopped [enabled=false]",
                 "    19 Start []",
@@ -1146,7 +1105,7 @@ mod tests {
             [
                 "prod · Connected",
                 "my__staging · Disconnected",
-                "Manage hosts…",
+                "Manage hosts",
                 "",
                 "Connect all",
                 "",
@@ -1224,7 +1183,7 @@ mod tests {
         }
         let mut found = Vec::new();
         with_icon(&before, &mut found);
-        assert_eq!(found, ["Claude Code\tConnecting…", "Codex\tNot connected"]);
+        assert_eq!(found, ["Claude Code\tConnecting", "Codex\tNot connected"]);
     }
 
     /// With signs, each line with a state has the picture of it and no
@@ -1239,7 +1198,7 @@ mod tests {
             ..state
         };
         let mut running = signed(state());
-        running.apps[0].run = vec![Step::of("Tools", "Connecting…", Sign::Working)];
+        running.apps[0].run = vec![Step::of("Tools", "Connecting", Sign::Working)];
         let mut ids = Ids::default();
         let before = layout(&model::menu(&running), &mut ids);
 
@@ -1597,43 +1556,20 @@ mod tests {
         assert_eq!(helpers(Some("KDE")), [Helper::Kdialog, Helper::Zenity]);
         assert_eq!(helpers(None), [Helper::Zenity, Helper::Kdialog]);
         assert_eq!(
-            Helper::Zenity.question("Archestra", "Disconnect <Codex>?", "Disconnect", "Cancel"),
+            Helper::Zenity.message("Archestra", "Open the <Connect> page."),
             [
-                "--question",
+                "--info",
                 "--title=Archestra",
-                "--text=Disconnect <Codex>?",
-                "--ok-label=Disconnect",
-                "--cancel-label=Cancel",
+                "--text=Open the <Connect> page.",
                 "--no-markup",
-            ]
-        );
-        assert_eq!(
-            Helper::Kdialog.question("Archestra", "Disconnect Codex?", "Disconnect", "Cancel"),
-            [
-                "--title",
-                "Archestra",
-                "--yes-label",
-                "Disconnect",
-                "--no-label",
-                "Cancel",
-                "--yesno",
-                "Disconnect Codex?",
             ]
         );
         assert_eq!(
             Helper::Kdialog.message("Archestra", "Open the Connect page."),
             ["--title", "Archestra", "--msgbox", "Open the Connect page."]
         );
-        assert!(
-            Helper::Zenity
-                .text_file("Archestra", Path::new("/tmp/details.txt"))
-                .contains(&"--filename=/tmp/details.txt".to_owned())
-        );
         // A list: each line with its place, which the helper prints.
-        let rows = [
-            "prod · Connected".to_owned(),
-            "Add from profile…".to_owned(),
-        ];
+        let rows = ["prod · Connected".to_owned(), "Add from profile".to_owned()];
         let zenity = Helper::Zenity.list("Hosts", "Choose a host.", &rows, "Choose", "Close");
         // A name may have `&`: the text is plain, as in the other dialogs.
         assert!(zenity.starts_with(&[
@@ -1647,7 +1583,7 @@ mod tests {
             "0".to_owned(),
             "prod · Connected".to_owned(),
             "1".to_owned(),
-            "Add from profile…".to_owned(),
+            "Add from profile".to_owned(),
         ]));
         assert_eq!(
             Helper::Kdialog.list("Hosts", "Choose a host.", &rows, "Choose", "Close"),
@@ -1663,7 +1599,7 @@ mod tests {
                 "0",
                 "prod · Connected",
                 "1",
-                "Add from profile…",
+                "Add from profile",
             ]
         );
     }

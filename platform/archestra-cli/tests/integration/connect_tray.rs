@@ -4,7 +4,6 @@
 //! link` hands a link to a tray icon that runs, and a double-click that set
 //! the computer up starts one.
 
-use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
@@ -14,8 +13,8 @@ use archestra_cli::contexts::Contexts;
 use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::links::commands::{self as link_commands, HANDED_TO_TRAY, PRESS_ENTER};
 use archestra_cli::tray::actions::{
-    self, AtLogin, Cancel, Desktop, FileQuestion, Line, Notice, Program, Question, Ran, Runs,
-    Seams, TextQuestion,
+    self, AtLogin, Cancel, Desktop, FileQuestion, Line, Notice, Program, Ran, Runs, Seams,
+    TextQuestion,
 };
 use archestra_cli::tray::model::{self, Action, AppStatus, Entry};
 use archestra_cli::tray::snapshot::{self, Sources};
@@ -216,11 +215,9 @@ impl Printed {
     }
 }
 
-/// The desktop: the answers to the dialogs, and what it showed.
+/// The desktop: what it showed.
 #[derive(Default)]
 struct Screen {
-    answers: RefCell<VecDeque<bool>>,
-    asked: RefCell<Vec<String>>,
     /// The file that the person chooses in the dialog of the system.
     chosen: RefCell<Option<PathBuf>>,
     /// The messages, where a test expects one.
@@ -230,13 +227,6 @@ struct Screen {
 }
 
 impl Screen {
-    fn answering(answers: &[bool]) -> Self {
-        Self {
-            answers: RefCell::new(answers.iter().copied().collect()),
-            ..Self::default()
-        }
-    }
-
     /// Each run as it ended, as the menu shows it: its title, then its
     /// body, in sentences.
     fn ends(&self) -> Vec<String> {
@@ -261,14 +251,6 @@ impl Screen {
 }
 
 impl Desktop for Screen {
-    fn ask(&self, question: &Question) -> bool {
-        self.asked.borrow_mut().push(question.text.clone());
-        self.answers
-            .borrow_mut()
-            .pop_front()
-            .expect("an answer to the dialog")
-    }
-
     fn tell(&self, text: &str) {
         match &self.told {
             Some(told) => told.borrow_mut().push(text.to_owned()),
@@ -432,7 +414,9 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
         world.app_lines(&machine),
         [
             ("claude-code", AppStatus::NotConnected),
-            ("cursor", AppStatus::NotConnected)
+            ("cursor", AppStatus::NotConnected),
+            // The scratch home has Codex's folder and a `codex` command.
+            ("codex", AppStatus::NotConnected)
         ]
     );
 
@@ -442,11 +426,9 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
         runs,
         ["connect claude-code --yes --context lab --events --cancel-on-stdin"]
     );
-    assert!(screen.asked.borrow().is_empty(), "a connect asks nothing");
-    // The menu shows the end, with the lines of the run for Details; a
-    // connect that went well is no notification.
+    // The menu shows the end; a connect that went well is no
+    // notification.
     assert_eq!(screen.ends(), ["Claude Code is connected to Archestra."]);
-    assert!(screen.drawn.borrow().last().expect("the end").has_details);
     assert!(screen.notices.borrow().is_empty());
     // The approval in the browser, as the command does it.
     assert_eq!(machine.opened.borrow().len(), 1);
@@ -456,21 +438,7 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
         ("claude-code", AppStatus::Connected)
     );
 
-    // A no in the dialog: nothing runs.
-    let screen = Screen::answering(&[false]);
-    let runs = world.click(
-        &Action::Disconnect { app: "claude-code" },
-        &machine,
-        &screen,
-    );
-    assert!(runs.is_empty());
-    assert_eq!(
-        *screen.asked.borrow(),
-        ["Disconnect Claude Code from Archestra?"]
-    );
-    assert!(world.receipt().is_some());
-
-    let screen = Screen::answering(&[true]);
+    let screen = Screen::default();
     let runs = world.click(
         &Action::Disconnect { app: "claude-code" },
         &machine,
@@ -562,11 +530,12 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
         "{rows:#?}"
     );
     assert!(!rows.iter().any(|row| row.contains("Done")), "{rows:#?}");
-    // The menu lists the same steps.
+    // The menu lists the same steps. A sign-in that is done is the MCP
+    // gateway part: checked, with its state.
     let menu = world.app_menu(&machine, "Claude Code");
     assert_eq!(menu[0], "Claude Code | Connected");
     assert!(
-        menu.contains(&"Sign-in to the MCP gateway\tSigned in".to_owned()),
+        menu.contains(&"[x] MCP gateway\tSigned in".to_owned()),
         "{menu:#?}"
     );
     assert!(!menu.contains(&"[Sign in to the MCP gateway]".to_owned()));
@@ -616,7 +585,7 @@ fn a_sign_in_that_did_not_finish_is_needed_and_the_menu_runs_it() {
 }
 
 #[test]
-fn an_approval_that_is_not_given_is_a_notification_with_the_details() {
+fn an_approval_that_is_not_given_is_a_failed_notification() {
     let world = World::new();
     world.with_tray_contexts(&[("lab", &world.mock.base_url)]);
     world.mock.decide("denied", 0);
@@ -624,7 +593,7 @@ fn an_approval_that_is_not_given_is_a_notification_with_the_details() {
     world.click(&Action::Connect { app: "claude-code" }, &machine, &screen);
     let notice = &screen.notices.borrow()[0];
     assert!(notice.failed);
-    assert!(!notice.details.is_empty());
+    assert!(!notice.text.is_empty());
     assert!(world.receipt().is_none());
 }
 
@@ -638,12 +607,7 @@ fn the_menu_switches_the_context_as_the_command_does() {
     let use_main = Action::UseContext {
         name: "main".to_owned(),
     };
-    // A no in the dialog: nothing runs.
-    let (machine, screen) = (Machine::default(), Screen::answering(&[false]));
-    assert!(world.click(&use_main, &machine, &screen).is_empty());
-    assert_eq!(*screen.asked.borrow(), ["Connect to main?"]);
-
-    let screen = Screen::answering(&[true]);
+    let (machine, screen) = (Machine::default(), Screen::default());
     let runs = world.click(&use_main, &machine, &screen);
     assert_eq!(runs, ["context use main --events --cancel-on-stdin"]);
     assert_eq!(screen.ends(), ["Connected to main."]);
@@ -655,9 +619,9 @@ fn the_menu_switches_the_context_as_the_command_does() {
     assert_eq!(current.as_deref(), Some("main"));
 }
 
-/// "Add from profile…" takes the profile that the Connect page of another
+/// "Add from profile" takes the profile that the Connect page of another
 /// deployment downloaded: its deployment is added, the file goes, and
-/// nothing is connected. A click on the host then connects it. "Remove…"
+/// nothing is connected. A click on the host then connects it. "Remove"
 /// then disconnects the app that is connected to the deployment, switches
 /// away from it and removes it.
 #[test]
@@ -693,8 +657,6 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
             .collect::<Vec<_>>(),
         other => panic!("contexts: {other:?}"),
     };
-    let shown = |base_url: &str| base_url.trim_start_matches("http://").to_owned();
-
     let screen = Screen {
         chosen: RefCell::new(Some(profile.clone())),
         ..Screen::default()
@@ -708,8 +670,8 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
     assert!(world.receipt().is_some());
     assert!(world.mock.revokes().is_empty());
 
-    // A click on the new host, and a yes, connects it.
-    let screen = Screen::answering(&[true]);
+    // A click on the new host connects it.
+    let screen = Screen::default();
     let runs = world.click(
         &Action::UseContext {
             name: second.clone(),
@@ -745,8 +707,8 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
     );
 
     // The first deployment is not the current one, and no app is connected
-    // to it any more: a yes removes it.
-    let screen = Screen::answering(&[true]);
+    // to it any more: a click removes it.
+    let screen = Screen::default();
     let runs = world.click(
         &Action::RemoveContext {
             name: first.clone(),
@@ -754,19 +716,12 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         &machine,
         &screen,
     );
-    assert_eq!(
-        *screen.asked.borrow(),
-        [format!(
-            "Remove {} from this computer?",
-            shown(&world.mock.base_url)
-        )]
-    );
     assert_eq!(runs, [format!("context remove {first}")]);
     assert!(screen.notices.borrow().is_empty());
     assert_eq!(summary(), [(second.clone(), true)]);
 
     // The last one goes too: the menu is the one of a new computer.
-    let screen = Screen::answering(&[true]);
+    let screen = Screen::default();
     world.click(&Action::RemoveContext { name: second }, &machine, &screen);
     assert!(summary().is_empty());
     let env = world.computer.env(false);
@@ -788,7 +743,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
 }
 
 /// The link that a Connect page shows to a person who has the program:
-/// its deployment is added after a yes, and used.
+/// its deployment is added with no question, and used.
 #[test]
 fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
     let world = World::new();
@@ -814,12 +769,8 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
         );
     };
 
-    let screen = Screen::answering(&[true]);
+    let screen = Screen::default();
     follow(&screen);
-    assert_eq!(
-        *screen.asked.borrow(),
-        [format!("Add the Archestra deployment {host}?")]
-    );
     assert_eq!(
         *program.runs.borrow(),
         [
@@ -844,8 +795,8 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
 }
 
 /// A deployment that keeps setups, with Claude Code connected: a click on
-/// its line takes it off with its client after a yes, the menu says so, a
-/// click on the line again connects it with no approval, and "Remove…" ends
+/// its line takes it off with its client, the menu says so, a
+/// click on the line again connects it with no approval, and "Remove" ends
 /// the setup for good and connects no other deployment.
 #[test]
 fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_them_back() {
@@ -878,21 +829,12 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         (label.clone(), action.clone(), model::health(&state))
     };
     let (label, click, _) = lines();
-    assert_eq!(label, format!("{shown} · Connecting…"));
+    assert_eq!(label, format!("{shown} · Connecting"));
     let disconnect = Action::DisconnectContext { name: name.clone() };
     assert_eq!(click, Some(disconnect.clone()));
 
-    // A no in the dialog: nothing runs.
-    let screen = Screen::answering(&[false]);
-    assert!(world.click(&disconnect, &machine, &screen).is_empty());
-    assert_eq!(
-        *screen.asked.borrow(),
-        ["Disconnect all your clients from Archestra?"]
-    );
-    assert!(world.receipt().is_some());
-
-    // A yes: one run, and the client is remembered.
-    let screen = Screen::answering(&[true]);
+    // One run, and the client is remembered.
+    let screen = Screen::default();
     let runs = world.click(&disconnect, &machine, &screen);
     assert_eq!(
         runs,
@@ -918,13 +860,9 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ["Claude Code | Disconnected", "[Connect]"]
     );
 
-    // A click on the line again: connected after a yes, with no approval,
-    // in one run.
-    let screen = Screen {
-        ..Screen::answering(&[true])
-    };
+    // A click on the line again: connected with no approval, in one run.
+    let screen = Screen::default();
     let runs = world.click(&connect, &machine, &screen);
-    assert_eq!(*screen.asked.borrow(), [format!("Connect to {shown}?")]);
     assert_eq!(
         runs,
         [format!("context use {name} --events --cancel-on-stdin")]
@@ -955,9 +893,9 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ("claude-code", AppStatus::Connected)
     );
 
-    // A disconnect again, then "Connect all" and "Reconnect all": the same
-    // client, after a yes, in one run each, with no approval.
-    let screen = Screen::answering(&[true]);
+    // A disconnect again, then "Connect all": the same client, in one
+    // run, with no approval.
+    let screen = Screen::default();
     let runs = world.click(&disconnect, &machine, &screen);
     assert_eq!(
         runs,
@@ -969,12 +907,8 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         world.app_lines(&machine)[0],
         ("claude-code", AppStatus::Remembered)
     );
-    let screen = Screen::answering(&[true]);
+    let screen = Screen::default();
     let runs = world.click(&Action::ConnectAll, &machine, &screen);
-    assert_eq!(
-        *screen.asked.borrow(),
-        ["Connect all your clients to Archestra?"]
-    );
     assert_eq!(
         runs,
         [format!(
@@ -989,31 +923,17 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
 
     // "Connect all" again: nothing is left to connect. The end
     // says what is connected, then only what is left: no search before it.
-    let screen = Screen::answering(&[true]);
+    let screen = Screen::default();
     world.click(&Action::ConnectAll, &machine, &screen);
     assert_eq!(
         screen.ends(),
         ["Claude Code is already connected to Archestra. Connect Cursor on the Connect page."]
     );
     assert!(screen.notices.borrow().is_empty());
-    let screen = Screen::answering(&[true]);
-    let runs = world.click(&Action::ReconnectAll, &machine, &screen);
-    assert_eq!(
-        *screen.asked.borrow(),
-        ["Reconnect all your clients to Archestra?"]
-    );
-    assert_eq!(
-        runs,
-        [format!(
-            "connect --again --yes --context {name} --events --cancel-on-stdin"
-        )]
-    );
-    assert_eq!(screen.ends(), ["Claude Code is connected to Archestra."]);
-    assert!(screen.notices.borrow().is_empty());
     assert_eq!(world.mock.starts().len(), 1, "no approval");
     assert!(world.mock.revokes().is_empty());
 
-    // "Remove…" of the connected deployment, with another one in the
+    // "Remove" of the connected deployment, with another one in the
     // list: the client is disconnected for good, and the other one is not
     // connected in its place.
     let other = super::contexts_of_the_computer::second_deployment();
@@ -1023,17 +943,11 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     };
     stored.add(&other.base_url, Some("staging"));
     contexts::save(&world.computer.home(), &stored).expect("save");
-    let screen = Screen::answering(&[true]);
+    let screen = Screen::default();
     let runs = world.click(
         &Action::RemoveContext { name: name.clone() },
         &machine,
         &screen,
-    );
-    assert_eq!(
-        *screen.asked.borrow(),
-        [format!(
-            "Remove {shown} from this computer? Claude Code is disconnected from it."
-        )]
     );
     assert_eq!(
         runs,
@@ -1116,7 +1030,6 @@ fn a_link_handed_over_runs_the_connect_of_its_context() {
     );
     assert_eq!(screen.ends(), ["Claude Code is connected to Archestra."]);
     assert!(screen.notices.borrow().is_empty());
-    assert!(screen.asked.borrow().is_empty());
 }
 
 /// The link of a download's run, as the setup hands it over: the connect
@@ -1467,10 +1380,9 @@ fn a_link_from_the_os_starts_the_tray_icon_when_none_runs() {
 }
 
 /// A link from the OS with no terminal and no tray (a Linux desktop with
-/// no tray host): the desktop's own dialogs take it, after the tray icon
-/// could not. Where they cannot (and no terminal opens either), the run
-/// follows the link with no window and says why it stopped. A link in a
-/// terminal never goes there.
+/// no tray host): the desktop takes it, after the tray icon could not.
+/// Where it cannot (and no terminal opens either), the run follows the
+/// link with no window. A link in a terminal never goes there.
 #[test]
 fn a_link_with_no_tray_and_no_terminal_goes_to_the_desktop() {
     let world = World::new().connected();
@@ -1487,20 +1399,21 @@ fn a_link_with_no_tray_and_no_terminal_goes_to_the_desktop() {
     assert!(away.said.is_empty() && away.warned.is_empty());
     assert!(away.questions.is_empty());
 
-    // In a terminal: the run asks there.
+    // In a terminal: the run follows it there.
     let mut person = Person::default();
     follow(&world, link, true, &mut person, &desktop);
     assert_eq!(desktop.followed_without_terminal.borrow().len(), 1);
 
-    // Nothing on the desktop can ask: the run with no window says why it
-    // stopped, in its end. The app stays connected.
+    // Nothing on the desktop can show the run: it follows the link with no
+    // window, which needs no question.
+    let world = World::new().connected();
     let bare = Machine::default();
     let mut away = Person::away();
     let exit = follow(&world, link, true, &mut away, &bare);
     assert_eq!(*bare.followed_without_terminal.borrow(), [link]);
-    assert_eq!(exit, Exit::Usage);
-    assert_eq!(away.warned.len(), 1);
-    assert!(world.receipt().is_some());
+    assert_eq!(exit, Exit::Done, "{:?}", away.warned);
+    assert!(away.questions.is_empty());
+    assert!(world.receipt().is_none());
 }
 
 #[test]

@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::connect::{Computer, FIXTURES, Run, app};
 use crate::connect_removal::{Connected, connected};
-use crate::harness::PYTHON;
+use crate::harness::{NO_BYTECODE, PYTHON};
 use crate::mock_deployment::MockDeployment;
 
 /// The program this build made.
@@ -146,6 +146,7 @@ fn on_a_terminal(
     std::fs::write(&steps_file, serde_json::to_string(&steps).expect("steps")).expect("steps file");
     let mut command = Command::new(on_path(PYTHON).expect("python is on PATH"));
     command
+        .arg(NO_BYTECODE)
         .arg(Path::new(FIXTURES).join("pty_drive.py"))
         .arg("60")
         .arg(&steps_file)
@@ -337,13 +338,7 @@ fn the_whole_app_is_disconnected_from_the_screen() {
         install_program(&home);
         let connect_calls = computer.calls().len();
 
-        let terminal = on_a_terminal(
-            &computer,
-            shell,
-            program,
-            "claude hello",
-            &[("[D]", "d"), ("[Esc]", "\r")],
-        );
+        let terminal = on_a_terminal(&computer, shell, program, "claude hello", &[("[D]", "d")]);
 
         let name = shell.name();
         let shown = &terminal.output;
@@ -352,8 +347,11 @@ fn the_whole_app_is_disconnected_from_the_screen() {
             i64::from(SESSION_STATUS),
             "{name}:\n{shown}"
         );
+        assert!(
+            !shown.contains("Disconnect Claude Code from Archestra?"),
+            "{name}:\n{shown}"
+        );
         for text in [
-            "Disconnect Claude Code from Archestra?",
             "✓ Claude Code is fully disconnected from Archestra",
             "Disconnected Claude Code from Archestra.",
             "To connect again, use the Connect page in Archestra.",
@@ -380,10 +378,11 @@ fn the_whole_app_is_disconnected_from_the_screen() {
         assert_eq!(mock.revokes(), vec![plan.revoke_token.clone()], "{name}");
         assert!(pending::load(&home).is_empty(), "{name}");
         remove_program(&home);
-        assert_eq!(
-            computer.tree(),
-            before,
-            "{name}: the disconnect left a change"
+        let now = computer.tree();
+        assert!(
+            now == before,
+            "{name}: the disconnect left a change\n{}",
+            crate::connect::differences(&before, &now)
         );
     });
 }
@@ -516,10 +515,49 @@ fn the_permission_rules_follow_a_new_tool_prefix() {
     )
     .unwrap_or_else(|error| panic!("{error}\n{}", run.progress.text()));
     remove_program(&home);
-    assert_eq!(computer.tree(), before, "the disconnect left a change");
+    let now = computer.tree();
+    assert!(
+        now == before,
+        "the disconnect left a change\n{}",
+        crate::connect::differences(&before, &now)
+    );
     assert!(
         rules("acme__")
             .iter()
             .all(|rule| !allow(&computer).contains(rule))
     );
+}
+
+#[test]
+fn the_program_answers_for_codex_too() {
+    let home = tempfile::tempdir().expect("home");
+    let ask = |app: &str| {
+        Command::new(PROGRAM)
+            .args([
+                "startup-check",
+                "run",
+                app,
+                "--shell",
+                "sh",
+                "--protocol",
+                "1",
+            ])
+            .args(["--", "exec", "hello"])
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PATH", home.path())
+            .env("ARCHESTRA_CODEX_GUARD", "0")
+            .stdin(Stdio::null())
+            .output()
+            .expect("the program runs")
+    };
+    // Not connected on this computer: Codex starts plainly.
+    let codex = ask("codex");
+    assert_eq!(codex.status.code(), Some(0));
+    assert_eq!(codex.stdout, b"R\0");
+    // An app without a check is a usage error: the function starts it
+    // plainly on its own.
+    let other = ask("gemini");
+    assert_eq!(other.status.code(), Some(2));
+    assert!(other.stdout.is_empty());
 }

@@ -258,6 +258,8 @@
     "src/services/active-chat-run.ts",
     "src/services/agent-connection-setup/plans/index.ts",
     "src/services/agent-connection-setup/plans/claude-code.ts",
+    "src/services/agent-connection-setup/plans/codex.ts",
+    "src/services/agent-connection-setup/plans/startup-descriptor.ts",
     "src/services/agent-credential-readiness.ts",
     "src/services/agent-export.ts",
     "src/services/agent-knowledge-source-exclusions.ts",

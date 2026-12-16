@@ -21,6 +21,10 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 /// The Python of the test MCP servers: `python` on Windows (the installers
 /// and `actions/setup-python` have no `python3` there), `python3` elsewhere.
 pub const PYTHON: &str = if cfg!(windows) { "python" } else { "python3" };
+/// Python writes no bytecode: the Python of macOS writes it under
+/// `$HOME/Library/Caches`, and a test that runs with the home of its
+/// computer would find it there as a change.
+pub const NO_BYTECODE: &str = "-B";
 
 /// Short waits, so that the tests are quick. The sync interval is long: a
 /// test that is not about it gets no sync that it did not ask for.
@@ -70,7 +74,7 @@ impl TestDir {
     /// the root folder of this test.
     pub fn stdio_command(&self) -> String {
         format!(
-            "{PYTHON} '{FIXTURES}/files_mcp_server.py' '{}' --pid-file '{}'",
+            "{PYTHON} {NO_BYTECODE} '{FIXTURES}/files_mcp_server.py' '{}' --pid-file '{}'",
             self.root().display(),
             self.pid_file().display()
         )
@@ -80,7 +84,7 @@ impl TestDir {
     /// command that each user adds arguments to.
     pub fn stdio_command_with_no_options(&self) -> String {
         format!(
-            "{PYTHON} '{FIXTURES}/files_mcp_server.py' '{}'",
+            "{PYTHON} {NO_BYTECODE} '{FIXTURES}/files_mcp_server.py' '{}'",
             self.root().display()
         )
     }
@@ -213,6 +217,7 @@ impl HttpFixture {
 
     pub fn start_on(root: &Path, port: u16) -> Self {
         let child = Command::new(PYTHON)
+            .arg(NO_BYTECODE)
             .arg(format!("{FIXTURES}/http_mcp_server.py"))
             .arg(root)
             .arg(port.to_string())
@@ -267,7 +272,7 @@ pub async fn pid_in(pid_file: &Path, previous: Option<u32>) -> u32 {
 /// program that the tests use.
 fn python_on_pid(code: &str, pid: u32) -> bool {
     Command::new(PYTHON)
-        .args(["-c", code])
+        .args([NO_BYTECODE, "-c", code])
         .arg(pid.to_string())
         .stderr(Stdio::null())
         .status()

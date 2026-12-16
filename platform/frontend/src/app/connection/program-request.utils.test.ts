@@ -160,6 +160,25 @@ test("on Windows the details name the paths as Windows writes them", () => {
   ]);
 });
 
+test("Codex's changes name its folder, and say where CODEX_HOME moves it", () => {
+  const changes = programChanges({
+    clientId: "codex",
+    label: "Codex",
+    platform: "macos",
+    deviceName: "laptop",
+  });
+  expect(changes.items.map((item) => item.text)).toEqual([
+    "~/.codex/config.toml",
+    "~/.codex/.tmp/",
+    "~/.codex/plugins/",
+    "~/.archestra/",
+    "Your bash and zsh profiles",
+  ]);
+  expect(changes.note).toBe(
+    "If CODEX_HOME is set on laptop, Codex's files are in that folder instead.",
+  );
+});
+
 /** An earlier setup's fields; the server sends a null provider too. */
 type EarlierSetup = Partial<
   Omit<NonNullable<RequestedApp["previous"]>, "provider"> & {

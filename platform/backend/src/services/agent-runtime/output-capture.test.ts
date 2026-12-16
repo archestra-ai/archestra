@@ -132,6 +132,48 @@ describe("AgentRuntimeOutputCapture", () => {
     expect(capture.retainedLogs.endsWith(finalLine)).toBe(true);
   });
 
+  test("keeps the byte-exact tail across many small multibyte chunks", async () => {
+    const chunks = Array.from(
+      { length: 600 },
+      (_, index) => `${index}:${"🦞".repeat(1000)}\n`,
+    );
+    const capture = new AgentRuntimeOutputCapture({
+      backend: outputBackend({ liveChunks: chunks }),
+      session,
+      maxTranscriptBytes: 20,
+    });
+
+    await capture.follow();
+
+    const tail = Buffer.from(chunks.join(""))
+      .subarray(-RETAINED_LOG_BYTES)
+      .toString("utf8")
+      .replace(/^\uFFFD/, "");
+    expect(capture.retainedLogs).toBe(tail);
+    expect(capture.transcript).toBe(tail);
+  });
+
+  test("retains the tail of long output in time proportional to the output", async () => {
+    const chunk = `${"x".repeat(4095)}\n`;
+    const chunks = Array.from({ length: 4096 }, () => chunk);
+    const capture = new AgentRuntimeOutputCapture({
+      backend: outputBackend({ liveChunks: [...chunks, "final answer\n"] }),
+      session,
+      maxTranscriptBytes: 20,
+    });
+
+    const started = performance.now();
+    await capture.follow();
+    const retained = capture.retainedLogs;
+    const elapsed = performance.now() - started;
+
+    expect(Buffer.byteLength(retained)).toBe(RETAINED_LOG_BYTES);
+    expect(retained.endsWith("final answer\n")).toBe(true);
+    // 16 MiB of 4 KiB chunks. Re-encoding the whole 1 MiB tail on every
+    // chunk takes seconds; work proportional to each chunk takes milliseconds.
+    expect(elapsed).toBeLessThan(1000);
+  });
+
   test("separates a normalized readable transcript from terminal output", async () => {
     const readable = JSON.stringify({
       version: 1,

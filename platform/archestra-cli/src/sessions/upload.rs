@@ -1,4 +1,5 @@
-//! One upload: the sessions the person approved, then the rule files and
+//! One upload: the sessions Archestra does not have as they are here, but
+//! those of the skip list ([`super::skip`]), then the rule files and
 //! skills of the folders of the sessions on Archestra. A session is sent
 //! whole, each file once: it counts as uploaded only when Archestra has
 //! all its files. An upload that stops, with no network, sends the rest the
@@ -17,7 +18,8 @@ use super::api::{Api, ApiError, SESSIONS_CLIENT, ServerSetupItem, SessionBody};
 use super::device::{self, DeviceError};
 use super::progress::{self, Outcome, Progress};
 use super::scan::{Found, scan};
-use super::store::{Decision, FileHash, SessionState, Store};
+use super::skip::{SkipList, Subject};
+use super::store::{FileHash, SessionState, Store};
 use crate::agent_files::claude_dir;
 use crate::agent_files::setup::{self, SetupItem};
 use crate::bridge::backoff::Backoff;
@@ -55,6 +57,10 @@ pub enum UploadError {
     Device(#[from] DeviceError),
     #[error("archestra could not read or write its files of the sessions: {0}")]
     Files(#[from] io::Error),
+    /// The skip list cannot be read: nothing goes, so that nothing it
+    /// leaves out goes by mistake.
+    #[error("{0}")]
+    SkipList(String),
 }
 
 /// Writes the progress to `progress.json` and shows it to the caller.
@@ -112,6 +118,8 @@ pub(crate) async fn run(
     let Some(_lock) = store.lock_upload()? else {
         return Err(UploadError::Busy);
     };
+    super::migrate(home, &store).map_err(UploadError::SkipList)?;
+    let skip = SkipList::read(home).map_err(UploadError::SkipList)?;
     let api = Api::new(home, context)?;
     let api = &api;
     let mut signed_in = false;
@@ -160,7 +168,10 @@ pub(crate) async fn run(
     }
 
     let waiting: Vec<usize> = (0..found.len())
-        .filter(|index| found[*index].entry.state() == SessionState::Waiting)
+        .filter(|index| {
+            let session = &found[*index];
+            session.entry.state() != SessionState::Uploaded && !skip.skips(home, subject(session))
+        })
         .collect();
     progress.sessions_total = waiting.len();
     progress.bytes_total = waiting
@@ -181,11 +192,7 @@ pub(crate) async fn run(
         match result {
             Ok(files) => {
                 let session = &mut found[index];
-                session.entry.uploaded = files.clone();
-                session.entry.decision = Decision::Approved {
-                    files,
-                    again: false,
-                };
+                session.entry.uploaded = files;
                 store.save_entry(&session.id, &session.entry)?;
                 progress.sessions_done += 1;
             }
@@ -204,7 +211,7 @@ pub(crate) async fn run(
 
     let mut setup_failed = false;
     if !stopped {
-        match send_setup(home, &store, api, retry, &found, &server.setup).await {
+        match send_setup(home, &store, api, retry, &found, &server.setup, &skip).await {
             Ok(()) => {}
             Err(Failure::Session(reason)) => {
                 setup_failed = true;
@@ -229,8 +236,6 @@ pub(crate) async fn run(
     Ok(progress)
 }
 
-/// Sends one session: its files, then those Archestra lacks (all of them
-/// for "upload again"). The files Archestra has of it after.
 /// Signs this computer in for the upload. The terminal, or the window of
 /// the tray icon, shows what to approve.
 async fn sign_in_for_upload(home: &Path, api: &Api, sign_in: SignIn) -> Result<(), UploadError> {
@@ -243,6 +248,17 @@ async fn sign_in_for_upload(home: &Path, api: &Api, sign_in: SignIn) -> Result<(
     Ok(())
 }
 
+/// What the skip list looks at of a session.
+pub(crate) fn subject(session: &Found) -> Subject<'_> {
+    Subject {
+        id: &session.id,
+        project: &session.entry.scanned.project,
+        cwd: &session.entry.scanned.cwd,
+    }
+}
+
+/// Sends one session: its description, then the files Archestra lacks.
+/// The files Archestra has of it after.
 async fn send(
     api: &Api,
     retry: &Retry,
@@ -266,12 +282,8 @@ async fn send(
     let missing = retried(retry, move || api.put_session(id, body))
         .await
         .map_err(Failure::of)?;
-    let again = matches!(
-        session.entry.decision,
-        Decision::Approved { again: true, .. }
-    );
     for file in &files {
-        if !again && !missing.contains(&file.path) {
+        if !missing.contains(&file.path) {
             progress.bytes_done += file.size;
             continue;
         }
@@ -290,10 +302,10 @@ async fn send(
 }
 
 fn changed() -> String {
-    "it changed after the review. Review it again: `archestra sessions review`.".to_owned()
+    "it changed during the upload. The next upload sends it.".to_owned()
 }
 
-/// The gzip of a file that still has the hash of the review.
+/// The gzip of a file that still has the hash of the scan.
 async fn gzip_of(path: &Path, sha256: &str) -> Result<bytes::Bytes, Failure> {
     let path = path.to_path_buf();
     let sha256 = sha256.to_owned();
@@ -321,7 +333,7 @@ async fn gzip_of(path: &Path, sha256: &str) -> Result<bytes::Bytes, Failure> {
 }
 
 /// Sends the rule files and skills of the folders of the sessions that
-/// Archestra has, but those the person left out, when they are not what it
+/// Archestra has, but those the person left out or the skip list names, when they are not what it
 /// has already. Archestra keeps the set it gets: one left out after an
 /// earlier upload goes away there.
 async fn send_setup(
@@ -331,6 +343,7 @@ async fn send_setup(
     retry: &Retry,
     found: &[Found],
     known: &[ServerSetupItem],
+    skip: &SkipList,
 ) -> Result<(), Failure> {
     let folders: Vec<(&str, &str)> = found
         .iter()
@@ -345,7 +358,7 @@ async fn send_setup(
     }
     let excluded = store.state().excluded_items;
     let mut items = setup::collect(home, &claude_dir(home), &folders);
-    items.retain(|item| !excluded.contains(&item.path));
+    items.retain(|item| !excluded.contains(&item.path) && !skip.skips_file(home, &item.path));
     items.truncate(SETUP_MAX);
     if same_setup(&items, known) {
         return Ok(());

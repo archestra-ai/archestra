@@ -175,6 +175,7 @@ export function RosterSheet({
     at: summary?.at ?? 0,
     near: summary?.near ?? 0,
     custom: summary?.custom ?? 0,
+    default: summary?.organizationDefault ?? 0,
     none: summary?.none ?? 0,
   };
   // Empty buckets stay out of the way unless they are the active one.
@@ -409,6 +410,7 @@ const FILTERS: { value: RosterFilter; label: string; dot?: string }[] = [
   { value: "at", label: "At limit", dot: STATUS_META.at.dot },
   { value: "near", label: "Near limit", dot: STATUS_META.near.dot },
   { value: "custom", label: "Custom limit" },
+  { value: "default", label: "Default user limit" },
   { value: "none", label: "No limit", dot: UNLIMITED_DOT },
 ];
 

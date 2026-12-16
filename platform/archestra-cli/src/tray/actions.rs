@@ -43,7 +43,7 @@ const BUSY: &str = "Another run is in work. Try again when it ends.";
 /// it took itself back.
 const NOT_FINISHED: &str =
     "The run ended before it put everything back. Check your clients in the menu.";
-/// The files that the dialog of "Load new profile…" shows first: the
+/// The files that the dialog of "Add from profile" shows first: the
 /// profile that a Connect page downloads, as a browser names it.
 pub const PROFILE_PATTERN: &str = "archestra-context*.json";
 
@@ -1390,7 +1390,7 @@ fn bridge(command: &str, done: Option<&str>, fallback: &str, cancel: Cancel, sea
 /// thing to a person.
 pub const UPDATE_KEY: &str = "(update)";
 
-/// "Update to …": `archestra update --events`, with its steps in the status of the update.
+/// "Update to <version>": `archestra update --events`, with its steps in the status of the update.
 /// When the program in `~/.archestra/bin` is then another one than this,
 /// the tray icon starts again from it.
 fn update(seams: &Seams<'_>) -> After {
@@ -1408,7 +1408,7 @@ fn update(seams: &Seams<'_>) -> After {
 }
 
 /// "Check for updates": `archestra update --check --events`, with no
-/// window. The menu says "Checking for updates…" meanwhile, and a dialog
+/// window. The menu says "Checking for updates" meanwhile, and a dialog
 /// says when this is the latest version. A newer one is installed at once,
 /// as "Update to <version>" does.
 fn check_for_updates(seams: &Seams<'_>) -> After {
@@ -1547,7 +1547,7 @@ fn run_of(
     ran
 }
 
-/// "Add from profile…": the person chooses the profile that a Connect page
+/// "Add from profile": the person chooses the profile that a Connect page
 /// downloaded, and its deployment is added ([`add_host`]). The title of the
 /// dialog says where a profile comes from, for a person who has none yet.
 fn add_from_file(seams: &Seams<'_>) {
@@ -1575,13 +1575,13 @@ fn add_from_file(seams: &Seams<'_>) {
 }
 
 /// The hosts window of a desktop with no window of its own: a list of the
-/// hosts with their states and "Add from profile…", then for a host what
+/// hosts with their states and "Add from profile", then for a host what
 /// to do with it. It comes back to the list after each change, until the
 /// person closes it.
 ///
 /// The list is a dialog that the person reads, so the restart after an
 /// update waits for it as for every dialog ([`Runs::quiet`]). A second
-/// "Manage hosts…" while it is open opens no second list.
+/// "Manage hosts" while it is open opens no second list.
 fn manage_hosts(seams: &Seams<'_>) -> After {
     let home = seams.env.home();
     let Some(_open) = seams.runs.open_hosts() else {
@@ -1613,7 +1613,7 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
             Some(host) => {
                 let choices = [
                     host.toggle.clone(),
-                    ("Rename…", host.rename.clone()),
+                    ("Rename", host.rename.clone()),
                     ("Remove", host.remove.clone()),
                 ];
                 let question = ListQuestion {
@@ -1818,7 +1818,7 @@ fn not_added(reason: &str) -> String {
     }
 }
 
-/// "Rename…": a window asks for the name, the one thing of a deployment
+/// "Rename": a window asks for the name, the one thing of a deployment
 /// that a person chooses, and shows the address, which says which
 /// deployment it is under any name. An empty or an unchanged name changes
 /// nothing. One that is refused is said in a message, and the window opens
@@ -4350,7 +4350,7 @@ mod tests {
                     "Check for updates: Version 9.9.9 found".to_owned(),
                     "Download: Downloaded".to_owned(),
                     "Installation: Installed".to_owned(),
-                    "Restart: Working…".to_owned(),
+                    "Restart: Working".to_owned(),
                 ],
             )
         );
@@ -4458,7 +4458,7 @@ mod tests {
                 "Check for updates: Version 9.9.9 found",
                 "Download: Downloaded",
                 "Installation: Installed",
-                "Restart: Working…",
+                "Restart: Working",
             ]
         );
     }

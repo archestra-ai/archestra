@@ -878,7 +878,7 @@ mod tests {
     fn the_face_says_the_connection_to_the_current_context() {
         let home = home();
         let connecting = Face {
-            tooltip: "Acme AI\nConnecting to acme…".to_owned(),
+            tooltip: "Acme AI\nConnecting to acme".to_owned(),
             health: Health::Connecting,
         };
         assert_eq!(face(home.path(), None), connecting);

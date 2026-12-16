@@ -599,7 +599,7 @@ fn the_menu_switches_the_context_as_the_command_does() {
     assert_eq!(current.as_deref(), Some("main"));
 }
 
-/// "Add from profile…" takes the profile that the Connect page of another
+/// "Add from profile" takes the profile that the Connect page of another
 /// deployment downloaded: its deployment is added, the file goes, and
 /// nothing is connected. A click on the host then connects it. "Remove"
 /// then disconnects the app that is connected to the deployment, switches
@@ -822,7 +822,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         (label.clone(), action.clone(), model::health(&state))
     };
     let (label, click, _) = lines();
-    assert_eq!(label, format!("{shown} · Connecting…"));
+    assert_eq!(label, format!("{shown} · Connecting"));
     let disconnect = Action::DisconnectContext { name: name.clone() };
     assert_eq!(click, Some(disconnect.clone()));
 

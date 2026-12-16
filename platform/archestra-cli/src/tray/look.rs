@@ -426,7 +426,7 @@ pub struct HostRowLayout {
 
 /// Where everything of the hosts window goes: a text over the rows when
 /// there is one, a row for each host, then a strip with "Add from
-/// profile…" on the left and "Close" on the right.
+/// profile" on the left and "Close" on the right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostsLayout {
     pub width: i32,
@@ -836,7 +836,7 @@ mod tests {
 
     /// The hosts window: the rows one under the other, each with its
     /// buttons in the same columns at the right edge and its state left of
-    /// them; the strip with "Add from profile…" on the left and "Close" on
+    /// them; the strip with "Add from profile" on the left and "Close" on
     /// the right. At 200% everything is twice as large.
     #[test]
     fn the_hosts_window_has_its_buttons_in_columns() {

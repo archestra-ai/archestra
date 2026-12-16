@@ -844,7 +844,7 @@ mod tests {
                     setup: None,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
-                        state: "Working…".to_owned(),
+                        state: "Working".to_owned(),
                         sign: Sign::Working,
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
                         part: None,
@@ -954,20 +954,20 @@ mod tests {
                 "0  [children-display=submenu]",
                 "  1 prod · Connected [enabled=false]",
                 "  2 my__staging · Disconnected [enabled=false]",
-                "  3 Manage hosts… []",
+                "  3 Manage hosts []",
                 "  4  [type=separator]",
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
-                "  7 Clients · Working… [children-display=submenu]",
-                "    8 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      9 Approval in the browser\tWorking… [enabled=false]",
+                "  7 Clients · Working [children-display=submenu]",
+                "    8 Claude Code\tConnecting [icon-data=claude-code children-display=submenu]",
+                "      9 Approval in the browser\tWorking [enabled=false]",
                 "      10 Check that the page shows the code ABCD-1234. [enabled=false]",
                 "      11  [type=separator]",
                 "      12 Cancel []",
                 "    13 Codex\tNot connected [icon-data=codex children-display=submenu]",
                 "      14 Connect []",
                 "    15  [type=separator]",
-                "    16 More clients… []",
+                "    16 More clients []",
                 "  17 Local MCP bridge [children-display=submenu]",
                 "    18 Stopped [enabled=false]",
                 "    19 Start []",
@@ -1030,7 +1030,7 @@ mod tests {
             [
                 "prod · Connected",
                 "my__staging · Disconnected",
-                "Manage hosts…",
+                "Manage hosts",
                 "",
                 "Connect all",
                 "",
@@ -1108,7 +1108,7 @@ mod tests {
         }
         let mut found = Vec::new();
         with_icon(&before, &mut found);
-        assert_eq!(found, ["Claude Code\tConnecting…", "Codex\tNot connected"]);
+        assert_eq!(found, ["Claude Code\tConnecting", "Codex\tNot connected"]);
     }
 
     /// With signs, each line with a state has the picture of it and no
@@ -1123,7 +1123,7 @@ mod tests {
             ..state
         };
         let mut running = signed(state());
-        running.apps[0].run = vec![Step::of("Tools", "Connecting…", Sign::Working)];
+        running.apps[0].run = vec![Step::of("Tools", "Connecting", Sign::Working)];
         let mut ids = Ids::default();
         let before = layout(&model::menu(&running), &mut ids);
 
@@ -1494,10 +1494,7 @@ mod tests {
             ["--title", "Archestra", "--msgbox", "Open the Connect page."]
         );
         // A list: each line with its place, which the helper prints.
-        let rows = [
-            "prod · Connected".to_owned(),
-            "Add from profile…".to_owned(),
-        ];
+        let rows = ["prod · Connected".to_owned(), "Add from profile".to_owned()];
         let zenity = Helper::Zenity.list("Hosts", "Choose a host.", &rows, "Choose", "Close");
         // A name may have `&`: the text is plain, as in the other dialogs.
         assert!(zenity.starts_with(&[
@@ -1511,7 +1508,7 @@ mod tests {
             "0".to_owned(),
             "prod · Connected".to_owned(),
             "1".to_owned(),
-            "Add from profile…".to_owned(),
+            "Add from profile".to_owned(),
         ]));
         assert_eq!(
             Helper::Kdialog.list("Hosts", "Choose a host.", &rows, "Choose", "Close"),
@@ -1527,7 +1524,7 @@ mod tests {
                 "0",
                 "prod · Connected",
                 "1",
-                "Add from profile…",
+                "Add from profile",
             ]
         );
     }

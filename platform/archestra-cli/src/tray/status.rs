@@ -130,7 +130,7 @@ impl StepState {
             Self::Waiting => "Not started",
             // These two steps are the person's: nothing works meanwhile.
             Self::Working if matches!(step, Step::Approval | Step::SignIn) => "Waiting for you",
-            Self::Working | Self::SigningOut => "Working…",
+            Self::Working | Self::SigningOut => "Working",
             Self::Cancelled => "Cancelled",
             Self::Failed(_) => "Failed",
             Self::NeedsStep(_) if step == Step::SignIn => "Needed",
@@ -1934,7 +1934,7 @@ mod tests {
                 false,
                 "Not started",
             ),
-            (S::Part, K::Connect, &StepState::Working, true, "Working…"),
+            (S::Part, K::Connect, &StepState::Working, true, "Working"),
             // The approval and the sign-in in work wait for the person.
             (
                 S::Approval,
@@ -1955,7 +1955,7 @@ mod tests {
                 K::Disconnect,
                 &StepState::SigningOut,
                 true,
-                "Working…",
+                "Working",
             ),
             (
                 S::Part,
@@ -2014,10 +2014,10 @@ mod tests {
         assert_eq!(
             attention,
             [
-                "Working…",
+                "Working",
                 "Waiting for you",
                 "Waiting for you",
-                "Working…",
+                "Working",
                 "Failed",
                 "Failed",
                 "Needs a step",
@@ -2097,7 +2097,7 @@ mod tests {
             [
                 "Approval in the browser | Approved",
                 "Tools | Connected",
-                "LLM proxy | Working…",
+                "LLM proxy | Working",
                 "Skills | Waiting",
                 "Plugins | Waiting",
                 "Launch check | Waiting",
@@ -2705,7 +2705,7 @@ mod tests {
                 .collect::<Vec<_>>()[..3],
             [
                 "Approval in the browser | Approved",
-                "Tools | Working…",
+                "Tools | Working",
                 "LLM proxy | Waiting"
             ]
         );
@@ -2954,7 +2954,7 @@ mod tests {
             view.title, "Connecting Claude Code",
             "the browser is not asked yet"
         );
-        assert_eq!(rows(&view)[2], "Sign-in to the MCP gateway | Working…");
+        assert_eq!(rows(&view)[2], "Sign-in to the MCP gateway | Working");
         assert_eq!(status.prompt(), None);
         let status = applied(
             status,
@@ -2983,7 +2983,7 @@ mod tests {
         assert_eq!(
             rows(&view),
             [
-                "Sign-in to the MCP gateway | Working…",
+                "Sign-in to the MCP gateway | Working",
                 "Tools | Waiting",
                 "LLM proxy | Waiting"
             ]

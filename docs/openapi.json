@@ -218290,13 +218290,14 @@
                 "at",
                 "near",
                 "custom",
+                "default",
                 "none"
               ]
             },
             "in": "query",
             "name": "status",
             "required": false,
-            "description": "Only users at or near their limit, on a custom limit, or with no limit."
+            "description": "Only users at or near their limit, on a custom limit, on the organization's default user limit (`default`), or with no limit."
           }
         ],
         "responses": {
@@ -218515,6 +218516,16 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
+                        "organizationDefaultAt": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "organizationDefaultNear": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
                         "environmentDefault": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -218578,6 +218589,8 @@
                         "custom",
                         "none",
                         "organizationDefault",
+                        "organizationDefaultAt",
+                        "organizationDefaultNear",
                         "environmentDefault",
                         "flaggedCustom",
                         "spent",

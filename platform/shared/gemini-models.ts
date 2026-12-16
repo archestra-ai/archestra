@@ -40,10 +40,38 @@ const GEMINI_FAMILY_LEGACY_MAX_VERSION: GeminiVersion = [3, 0];
 const GEMINI_EMBEDDING_PREFIX = "gemini-embedding-";
 const RETIRED_GEMINI_EMBEDDING_MODELS = new Set(["gemini-embedding-2-preview"]);
 
-// Named image releases do not encode a Gemini generation. In particular, the
-// "2.1" in Nano Banana's name must not be compared to Gemini's 2.5 minimum.
+// Named Nano Banana image releases do not encode a Gemini generation. In
+// particular, the "2.1" in Nano Banana's name must not be compared to Gemini's
+// 2.5 minimum. Every release so far is image output and served only from
+// `locations/global`:
 // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
-const NAMED_GEMINI_IMAGE_MODELS = new Set(["gemini-nano-banana-2.1"]);
+// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
+const NAMED_GEMINI_IMAGE_MODEL_RE = /^gemini-nano-banana-\d+(?:\.\d+)?$/;
+
+// Gemini Robotics ER: a GenerateContent text model (built on Gemini 3.5 Flash)
+// served only from `locations/global`. Its id carries the release, not a
+// Gemini generation. `gemini-robotics-er-2-preview-info` is listed in the
+// catalog but has no model page, so it is left out.
+// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/robotics-er-2
+const NAMED_GEMINI_ROBOTICS_MODEL_RE =
+  /^gemini-robotics-er-\d+(?:\.\d+)?(?:-preview)?(?:-\d[\d-]*)?$/;
+const UNDOCUMENTED_GEMINI_ROBOTICS_MODEL_RE = /^gemini-robotics-er-.*-info$/;
+
+/**
+ * Named Gemini release lines the chat cannot serve, with the reason:
+ * - Gemini Omni (`gemini-omni-*`): video output through the Interactions API
+ *   only; GenerateContent is not supported.
+ *   https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/omni-1-2-flash
+ * - Gemini Transcribe (`gemini-transcribe-N`): speech-to-text that takes audio
+ *   input only (no text prompt or system instructions), served only from the
+ *   `us` and `eu` multi-regions.
+ *   https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/transcribe-1
+ */
+const NON_CHAT_NAMED_GEMINI_MODEL_RES = [
+  /^gemini-omni-/,
+  /^gemini-transcribe-\d/,
+  UNDOCUMENTED_GEMINI_ROBOTICS_MODEL_RE,
+];
 
 /**
  * Lowest chat generation Vertex AI serves only from its `global` endpoint. The
@@ -78,9 +106,11 @@ const GEMINI_THINKING_LEVEL_MIN_VERSION: GeminiVersion = [3, 0];
 
 /**
  * True when the model should appear in the selectable catalog: first-class
- * Gemini embeddings, or a text/image `gemini-`/`gemma-` chat model at or above
- * {@link GEMINI_FAMILY_MIN_VERSION}. Drops TTS/audio/live variants and
- * unbranded families (learnlm, aqa, *-bison, legacy embedding-001/text-embedding-*).
+ * Gemini embeddings, named Nano Banana and Robotics ER releases, or a
+ * text/image `gemini-`/`gemma-` chat model at or above
+ * {@link GEMINI_FAMILY_MIN_VERSION}. Drops TTS/audio/live variants, named
+ * releases the chat cannot serve (Omni, Transcribe) and unbranded families
+ * (learnlm, aqa, *-bison, legacy embedding-001/text-embedding-*).
  */
 export function isUsableGeminiCatalogModel(modelId: string): boolean {
   const id = modelId.toLowerCase();
@@ -91,10 +121,13 @@ export function isUsableGeminiCatalogModel(modelId: string): boolean {
   if (id.startsWith(GEMINI_EMBEDDING_PREFIX)) {
     return true;
   }
-  if (NAMED_GEMINI_IMAGE_MODELS.has(id)) {
+  if (isNamedGlobalGeminiModel(id)) {
     return true;
   }
-  if (NON_CHAT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
+  if (
+    NON_CHAT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern)) ||
+    NON_CHAT_NAMED_GEMINI_MODEL_RES.some((pattern) => pattern.test(id))
+  ) {
     return false;
   }
 
@@ -115,7 +148,7 @@ export function isUsableGeminiCatalogModel(modelId: string): boolean {
  *   {@link GEMINI_GLOBAL_ENDPOINT_MIN_EMBEDDING_VERSION} on.
  * - `gemini-<major>.<minor>` chat models — global from
  *   {@link GEMINI_GLOBAL_ENDPOINT_MIN_VERSION} on.
- * - Named Nano Banana image releases — global-only.
+ * - Named Nano Banana image and Robotics ER releases — global-only.
  *
  * Only meaningful in Vertex AI mode; the Gemini API (API-key mode) has one
  * global host and no notion of a location.
@@ -127,7 +160,7 @@ export function requiresGlobalVertexEndpoint(modelId: string): boolean {
     return false;
   }
 
-  if (NAMED_GEMINI_IMAGE_MODELS.has(id)) {
+  if (isNamedGlobalGeminiModel(id)) {
     return true;
   }
 
@@ -173,7 +206,7 @@ export function isGeminiImageGenerationModel(modelId: string): boolean {
   const id = modelId.toLowerCase();
   return (
     id.startsWith("gemini-") &&
-    (id.includes("image") || NAMED_GEMINI_IMAGE_MODELS.has(id))
+    (id.includes("image") || NAMED_GEMINI_IMAGE_MODEL_RE.test(id))
   );
 }
 
@@ -338,6 +371,14 @@ export function geminiFamily(modelId: string): string | undefined {
 
 const GEMINI_TEXT_FAMILY_RE =
   /^(gemini-\d+(?:\.\d+)?-(?:flash-lite|flash|pro))(?:-(?:preview(?:-(?:customtools|\d[\d-]*))?|latest|\d[\d-]*))?$/;
+
+/** Named releases whose id carries no Gemini generation, all global-only. */
+function isNamedGlobalGeminiModel(lowerId: string): boolean {
+  return (
+    NAMED_GEMINI_IMAGE_MODEL_RE.test(lowerId) ||
+    NAMED_GEMINI_ROBOTICS_MODEL_RE.test(lowerId)
+  );
+}
 
 type GeminiVersion = readonly [major: number, minor: number];
 

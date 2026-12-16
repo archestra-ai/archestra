@@ -5,19 +5,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use dreamer_core::{AgentSetup, RuleFile, Skill, SkillScope};
 
-use super::git;
+use crate::agent_files::{description, git, tilde};
 
 /// The characters of a file that go to Archestra.
 const TEXT_CHARS: usize = 20_000;
-/// The characters at the start of a skill's file its description is looked
-/// for in.
-const FRONT_MATTER_CHARS: usize = 3000;
-/// The characters of a skill's description.
-const DESCRIPTION_CHARS: usize = 300;
 /// The text of a personal rule file of a repo that is not there yet.
 const NO_FILE: &str = "(the file does not exist yet)";
 
@@ -151,22 +146,6 @@ fn add_skills(skills: &mut Vec<Skill>, home: &Path, folder: &Path, scope: &Skill
     }
 }
 
-/// The `description:` line of a skill's front matter.
-fn description(text: &str) -> String {
-    let start: String = text.chars().take(FRONT_MATTER_CHARS).collect();
-    let found = start.lines().find_map(|line| {
-        let value = line.strip_prefix("description:")?.trim();
-        (!value.is_empty()).then_some(value)
-    });
-    let value = found.unwrap_or_default().trim_matches(['"', '\'']);
-    if value.chars().count() <= DESCRIPTION_CHARS {
-        return value.to_owned();
-    }
-    let mut cut: String = value.chars().take(DESCRIPTION_CHARS).collect();
-    cut.push('…');
-    cut
-}
-
 /// The text of a file, at most `TEXT_CHARS`; "" when it is not there.
 fn read(path: &Path) -> String {
     let Ok(bytes) = fs::read(path) else {
@@ -178,23 +157,10 @@ fn read(path: &Path) -> String {
         .collect()
 }
 
-/// A path as a proposal shows it: in the home folder, from `~`. A path
-/// that was made real (`canonicalize`) is matched with the real home folder.
-fn tilde(home: &Path, path: &Path) -> String {
-    let real = home.canonicalize().ok();
-    let rest = path
-        .strip_prefix(home)
-        .ok()
-        .or_else(|| path.strip_prefix(real.as_deref()?).ok());
-    match rest {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~{MAIN_SEPARATOR}{}", rest.display()),
-        None => path.display().to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::MAIN_SEPARATOR;
+
     use super::*;
 
     fn write(path: &Path, text: &str) {

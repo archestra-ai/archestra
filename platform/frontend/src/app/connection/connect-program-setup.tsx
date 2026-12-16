@@ -236,8 +236,8 @@ export function ProgramDownloadTile({
         </p>
       )}
       {/* Windows opens the file from the browser's downloads, which the
-          browser shows by itself. A Mac opens the app from the Downloads
-          folder, unpacked first where the browser left the zip. Linux, and
+          browser shows by itself. A Mac opens the app from the disk image
+          that the browser left in the Downloads folder. Linux, and
           a Mac where the deployment serves no app, open no downloaded
           program with a click: one line in a terminal starts the file. */}
       {downloaded &&
@@ -417,32 +417,15 @@ function ProgramTargetSelect({
 }
 
 /**
- * Where the downloaded app is on a Mac, in the words of the browser that
- * saved it: Safari unpacks a zip by itself, Chrome and Firefox leave it.
- * macOS asks once before it opens an app from the internet.
+ * Where the downloaded app is on a Mac: on the disk image in the Downloads
+ * folder, the same in every browser, to drag to Applications. macOS asks once before it opens an app
+ * from the internet.
  */
 function OpenMacApp() {
-  const zip = `${PROGRAM_NAME}.zip`;
   return (
     <p className="mt-3 px-1 text-sm">
-      {unpacksDownloads()
-        ? `Double-click ${PROGRAM_NAME} in your Downloads folder.`
-        : `Double-click ${zip} in your Downloads folder, then double-click ${PROGRAM_NAME}.`}{" "}
-      When macOS asks, choose Open.
+      {`Double-click ${PROGRAM_NAME}.dmg in your Downloads folder, drag ${PROGRAM_NAME} to Applications, then open it from there. When macOS asks, choose Open.`}
     </p>
-  );
-}
-
-/**
- * Whether this browser unpacks a downloaded zip by itself: Safari does, by
- * its default "Open safe files after downloading". Chromium and Firefox
- * builds on a Mac name themselves in the user agent; Safari does not.
- */
-function unpacksDownloads(): boolean {
-  const agent = navigator.userAgent;
-  return (
-    /Macintosh/.test(agent) &&
-    !/Chrome|Chromium|CriOS|Edg|Firefox|FxiOS|OPR/.test(agent)
   );
 }
 

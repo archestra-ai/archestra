@@ -28,6 +28,8 @@
 mod hosts_window;
 mod menu_icons;
 mod menu_tip;
+mod review_window;
+mod rich_text;
 mod status_window;
 mod theme;
 
@@ -94,6 +96,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
+use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
@@ -104,6 +107,7 @@ use super::handover::{Listener, Message};
 use super::login::{self, TrayLogin};
 use super::look::{self, Look, Paint};
 use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
+use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{START_WAIT, TrayArgs};
@@ -123,6 +127,8 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
+/// The watch of the sessions asks to offer their review.
+const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
@@ -186,6 +192,9 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// Offers the review of the Claude Code sessions, once for each
+    /// context.
+    sessions: Arc<Watch>,
 }
 
 impl Shared {
@@ -379,6 +388,10 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         hosts_window: Mutex::new(0),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
+        sessions: Watch::start(home, {
+            let window = Window::of(window);
+            move || window.post(OFFER_SESSIONS_MESSAGE)
+        }),
     });
     let (inbox_sender, inbox) = mpsc::channel();
     let face = face_now(&shared);
@@ -569,6 +582,14 @@ unsafe extern "system" fn window_procedure(
             }
         }
         INBOX_MESSAGE => take_messages(),
+        OFFER_SESSIONS_MESSAGE => {
+            if let Some(shared) = with_shared(Arc::clone) {
+                work(shared, |seams| {
+                    actions::sessions::offer(seams);
+                    After::Nothing
+                });
+            }
+        }
         RESTART_MESSAGE => restart(),
         QUIT_MESSAGE => quit(),
         // The scale of the screen changed: the icon is made again for it.
@@ -718,6 +739,7 @@ fn show_menu(window: HWND) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        upload: true,
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
@@ -755,8 +777,11 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup: the menu shows it as it is now.
+        // A run may have changed a setup or the context: the menu shows
+        // them as they are now, and a new context may offer the review of
+        // the sessions.
         shared.ask_apps();
+        shared.sessions.wake();
         match after {
             After::Nothing => {}
             After::Quit => shared.window.post(QUIT_MESSAGE),
@@ -1121,6 +1146,10 @@ impl Desktop for WinDesktop {
 
     fn status_changed(&self, tracked: &Arc<Tracked>) {
         status_window::changed(&self.shared, tracked);
+    }
+
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        review_window::open(window)
     }
 }
 
@@ -1536,12 +1565,20 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
     });
     let font = message_font(dpi);
     let text_height = |width| measure(&text, width, font);
+    // The width of each label: a long one makes its button wider.
+    let labels: Vec<i32> = (0..buttons)
+        .map(|index| {
+            // SAFETY: plain call; null for a control that is not there.
+            let control = unsafe { GetDlgItem(window, (FIRST_BUTTON + index) as i32) };
+            text_width(&wide(control_text(control)), font)
+        })
+        .collect();
     let layout = if field {
         // The height of a line of the font: of the text in the field.
         let line = measure_with(&wide("Ag"), 0, font, DT_SINGLELINE).1;
-        look::field_layout(dpi, buttons, note, line, text_height)
+        look::field_layout(dpi, &labels, note, line, text_height)
     } else {
-        look::dialog_layout(dpi, details, buttons, text_height)
+        look::dialog_layout(dpi, details, &labels, text_height)
     };
     // No borrow while a control is moved: Windows sends messages then.
     let before = DIALOG.with_borrow_mut(|state| {
@@ -2310,4 +2347,27 @@ fn class_icons() -> (HICON, HICON) {
         }
     });
     (or_stock_icon(large as HICON), or_stock_icon(small as HICON))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The offer of the review of the sessions, in its dialog: for a look
+    /// (`--ignored`), not for a check.
+    #[test]
+    #[ignore = "opens a dialog on the desktop"]
+    fn offer_dialog_for_a_look() {
+        let question = actions::sessions::offer_question("Archestra");
+        let pressed = dialog(&Dialog {
+            title: "Archestra".to_owned(),
+            text: question.text,
+            details: None,
+            field: None,
+            note: None,
+            buttons: vec![question.yes, question.no],
+            copy: None,
+        });
+        println!("pressed: {pressed:?}");
+    }
 }

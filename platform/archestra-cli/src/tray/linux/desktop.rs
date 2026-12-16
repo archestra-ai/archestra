@@ -26,6 +26,7 @@ use tracing::{info, warn};
 use zbus::export::futures_core::Stream;
 use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Structure};
 
+use super::super::actions::sessions::{Confirmed, ReviewWindow};
 use super::super::actions::{
     self, AtLogin, Desktop, FileQuestion, ListQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
@@ -34,7 +35,7 @@ use super::super::child::ChildProgram;
 use super::super::freedesktop::{self, Helper, Pixmap};
 use super::super::status::Tracked;
 use super::super::{instance, product};
-use super::{PIXMAPS, in_a_desktop};
+use super::{PIXMAPS, in_a_desktop, review_dialogs};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 use crate::layout;
@@ -492,6 +493,12 @@ impl Screen {
         notifier.clone()
     }
 
+    /// The desktop has a helper for dialogs: the review of the sessions
+    /// needs it.
+    pub(super) fn has_helper(&self) -> bool {
+        self.helper.is_some()
+    }
+
     /// Something can ask a question: the helper, or notifications with
     /// buttons.
     fn can_ask(&self) -> bool {
@@ -727,6 +734,13 @@ impl Desktop for Screen {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
     }
+
+    /// The review of the sessions in the dialogs of the helper; this worker
+    /// waits for the person to confirm it. With no helper there is none:
+    /// the menu has no "Dreamer upload" then.
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        review_dialogs::open(self.helper?, &self.home, window)
+    }
 }
 
 /// A text in a dialog of the helper; with `details`, Details and Close, and
@@ -759,16 +773,21 @@ fn show_details(helper: Option<Helper>, home: &Path, text: &str, lines: &[String
     }
 }
 
-/// Runs the helper with `arguments` and waits. `Some(true)`: the first
-/// button (or OK); `Some(false)`: the second, or the dialog was closed.
-/// `None`: it did not run.
-fn run_helper(helper: Helper, arguments: &[String]) -> Option<bool> {
+/// The command of the helper, in a locale that reads UTF-8.
+pub(super) fn helper_command(helper: Helper) -> Command {
     let mut command = Command::new(helper.program());
     let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
     if let Some(locale) = freedesktop::helper_locale(locale.each_ref().map(Option::as_deref)) {
         command.env("LC_ALL", locale);
     }
-    let status = command
+    command
+}
+
+/// Runs the helper with `arguments` and waits. `Some(true)`: the first
+/// button (or OK); `Some(false)`: the second, or the dialog was closed.
+/// `None`: it did not run.
+fn run_helper(helper: Helper, arguments: &[String]) -> Option<bool> {
+    let status = helper_command(helper)
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -791,12 +810,7 @@ fn run_helper(helper: Helper, arguments: &[String]) -> Option<bool> {
 /// the helper printed; `Some(None)`: the second, or the dialog was closed.
 /// `None`: it did not run.
 fn read_helper(helper: Helper, arguments: &[String]) -> Option<Option<String>> {
-    let mut command = Command::new(helper.program());
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
-    if let Some(locale) = freedesktop::helper_locale(locale.each_ref().map(Option::as_deref)) {
-        command.env("LC_ALL", locale);
-    }
-    let output = command
+    let output = helper_command(helper)
         .args(arguments)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

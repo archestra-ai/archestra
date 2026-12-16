@@ -172,6 +172,21 @@ export const AUDIT_DECISIONS = {
     reason:
       "files attached to room messages; high-volume content, read only by the people in the room",
   },
+  codingSessionsTable: {
+    audited: false,
+    reason:
+      "coding sessions each person's signed-in archestra program uploads; their own content, not configuration",
+  },
+  codingSessionFilesTable: {
+    audited: false,
+    reason:
+      "files of uploaded coding sessions; high-volume content, read only by the person who uploaded them",
+  },
+  agentSetupItemsTable: {
+    audited: false,
+    reason:
+      "rule files and skills each person's archestra program uploads with their sessions; a copy of files on their computer, not configuration",
+  },
   dreamerRecordsTable: {
     audited: false,
     reason:

@@ -22,6 +22,22 @@ pub(crate) fn remote(cwd: &str) -> String {
     }
 }
 
+/// A remote with no secret in it, for what goes to Archestra: an address
+/// with a scheme (`https://`, `ssh://`) loses its user part
+/// (`user:token@`), and keeps its host and path. The short form of ssh
+/// (`git@host:org/repo.git`) names a user and no password: it stays.
+pub(crate) fn without_secrets(remote: &str) -> String {
+    let Some((scheme, rest)) = remote.split_once("://") else {
+        return remote.to_owned();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{path}")
+}
+
 /// The main checkout of the repo a folder is in: for a worktree, the folder
 /// of the repo it belongs to.
 pub(crate) fn checkout(cwd: &str) -> String {
@@ -51,9 +67,17 @@ fn existing(cwd: &str) -> Option<&Path> {
     folder.parent().map(|_| folder)
 }
 
-/// What git prints, trimmed; "" when it fails.
+/// What git prints, trimmed; "" when it fails. On Windows git gets no
+/// console window: the tray icon reads the sessions and has no console,
+/// and each git would open a window of its own.
 fn git(folder: &Path, args: &[&str]) -> String {
-    Command::new("git")
+    let mut command = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    command
         .arg("-C")
         .arg(folder)
         .args(args)
@@ -111,6 +135,32 @@ mod tests {
         fs_create(&plain);
         assert_eq!(remote(plain.to_str().unwrap()), "");
         assert_eq!(checkout(""), "");
+    }
+
+    #[test]
+    fn a_remote_loses_its_user_part_and_keeps_its_host_and_path() {
+        for (given, kept) in [
+            (
+                "https://user:secret@github.com/org/demo.git",
+                "https://github.com/org/demo.git",
+            ),
+            (
+                "https://ghp_token@github.com/org/demo",
+                "https://github.com/org/demo",
+            ),
+            (
+                "ssh://git:pass@example.com:2222/org/demo.git",
+                "ssh://example.com:2222/org/demo.git",
+            ),
+            (
+                "https://github.com/org/demo.git",
+                "https://github.com/org/demo.git",
+            ),
+            ("git@github.com:org/demo.git", "git@github.com:org/demo.git"),
+            ("", ""),
+        ] {
+            assert_eq!(without_secrets(given), kept, "{given}");
+        }
     }
 
     fn fs_create(path: &Path) {

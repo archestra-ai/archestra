@@ -104,6 +104,29 @@ export function shouldForwardAnthropicBeta(
 }
 
 /**
+ * Client headers that ask the upstream to route a conversation's requests to
+ * the same replica. Providers such as Fireworks read them to keep a session
+ * on one prompt cache. They carry an opaque session ID, no credential, so
+ * every route forwards them to every upstream, whatever its wire format.
+ */
+const SESSION_AFFINITY_HEADERS = [
+  "x-claude-code-session-id",
+  "x-session-affinity",
+] as const;
+
+/** The inbound session-affinity headers to forward upstream. */
+export function pickSessionAffinityHeaders(
+  headers: Record<string, unknown>,
+): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const name of SESSION_AFFINITY_HEADERS) {
+    const value = headers[name];
+    if (typeof value === "string" && value.length > 0) picked[name] = value;
+  }
+  return picked;
+}
+
+/**
  * Normalize tool calls from either streaming or non-streaming responses
  * into the shape OpenAPPA rules on.
  *

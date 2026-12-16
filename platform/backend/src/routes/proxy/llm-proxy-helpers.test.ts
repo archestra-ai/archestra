@@ -51,6 +51,7 @@ import {
   handleError,
   isRetryableUpstreamConnectionFailure,
   normalizeToolCallsForPolicy,
+  pickSessionAffinityHeaders,
   planDispatchModeToolCallRewrites,
   recordBlockedToolCallMetrics,
   shouldForwardAnthropicBeta,
@@ -2073,3 +2074,30 @@ async function attestedIdentity(declarations: GatewayToolDeclaration[]) {
   expect(identity.mode).toBe("attested");
   return identity;
 }
+
+describe("pickSessionAffinityHeaders", () => {
+  test("picks only the session-affinity headers", () => {
+    expect(
+      pickSessionAffinityHeaders({
+        "x-claude-code-session-id": "cc-session-1",
+        "x-session-affinity": "affinity-1",
+        authorization: "Bearer secret",
+        "x-api-key": "secret",
+        "x-archestra-virtual-key": "secret",
+        "user-agent": "claude-cli/2.0.0",
+      }),
+    ).toEqual({
+      "x-claude-code-session-id": "cc-session-1",
+      "x-session-affinity": "affinity-1",
+    });
+  });
+
+  test("skips empty and repeated (array) values", () => {
+    expect(
+      pickSessionAffinityHeaders({
+        "x-claude-code-session-id": "",
+        "x-session-affinity": ["a", "b"],
+      }),
+    ).toEqual({});
+  });
+});

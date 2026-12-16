@@ -153,53 +153,6 @@ export function proposalDiff(proposal: DreamerProposal): {
   }
 }
 
-// === Sending sessions ===
-
-/**
- * Adds the lines that turn the dreamer on to the config file of the machine.
- * Until they are there, the CLI does not know the word `dreamer`.
- */
-export const DREAMER_ON_COMMAND = `mkdir -p ~/.archestra && printf 'dreamer:\\n  enabled: true\\n' \\
-  >> ~/.archestra/config.yaml`;
-
-/** Sends the person's sessions; it asks y/n in a terminal before it starts. */
-export const DREAMER_MINE_COMMAND = "archestra dreamer mine";
-
-/**
- * What a person pastes into a coding agent so that it connects the machine
- * for them. The agent must not ask for the API key in the chat, and must not
- * send the sessions itself: that command asks the person y/n in a terminal.
- */
-export function dreamerSendPrompt(
-  appName: string,
-  installCommand: string,
-  connectCommand: string,
-): string {
-  return [
-    `Connect this machine to the ${appName} dreamer. Run commands 1 to 3 in order.`,
-    "",
-    "1. Install the archestra CLI:",
-    "",
-    installCommand,
-    "",
-    "2. Turn the dreamer on in the config file of the CLI, ~/.archestra/config.yaml. If the file already has a `dreamer:` section, set `enabled: true` in it and do not run this command:",
-    "",
-    DREAMER_ON_COMMAND,
-    "",
-    "3. Connect it:",
-    "",
-    connectCommand,
-    "",
-    "This command reads my API key from the ARCHESTRA_API_KEY variable, or asks for it on standard input. If the variable is not set, do not ask me to paste the key here: ask me to run this command myself in a terminal.",
-    "",
-    "4. Then my sessions are sent with:",
-    "",
-    DREAMER_MINE_COMMAND,
-    "",
-    `Do not run \`${DREAMER_MINE_COMMAND}\` yourself: it asks me y/n in a terminal. Ask me to run it.`,
-  ].join("\n");
-}
-
 // === The owner filter ===
 
 /**

@@ -810,7 +810,7 @@ async fn the_prompt_names_what_the_scan_found_and_the_files_that_go_along() {
         "{prompt}"
     );
     assert!(
-        prompt.ends_with(&format!("`file: <path>`:\n- {}", personal_rules())),
+        prompt.ends_with(&format!("`file: <folder>/**`:\n- {}", personal_rules())),
         "{prompt}"
     );
 

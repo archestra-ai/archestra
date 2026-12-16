@@ -238,7 +238,7 @@ fn show(upload: UploadDialog, confirm: Sender<Option<Confirmed>>) -> io::Result<
     child(window, "STATIC", ASK_AGENT, SS_NOPREFIX, 0, ASK_ID);
     child(window, "BUTTON", COPY, push, 0, COPY_ID);
     let read_only = edit | ES_READONLY as u32;
-    let prompt = crlf(&dialog.prompt);
+    let prompt = crlf(&dialog.shown_prompt);
     child(
         window,
         "EDIT",
@@ -737,18 +737,10 @@ fn loaded(window: HWND) {
     let Some(read) = read.flatten() else {
         return;
     };
-    let loaded = with_state(|state| {
+    let upload = with_state(|state| {
         state.dialog.loaded(read);
-        (
-            state.dialog.buttons().upload_enabled,
-            crlf(&state.dialog.prompt),
-        )
+        state.dialog.buttons().upload_enabled
     });
-    let upload = loaded.as_ref().map(|(upload, _)| *upload);
-    // The prompt names what the read found.
-    if let Some((_, prompt)) = &loaded {
-        set_text(window, PROMPT_ID, prompt);
-    }
     refresh(window);
     let focus = if upload == Some(true) {
         UPLOAD_ID

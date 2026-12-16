@@ -223,6 +223,35 @@ fn pending_of(home: &Path, store: &Store, found: &[Found]) -> Pending {
     }
 }
 
+/// The rule files of the upload, one a line, and its skills, one line for
+/// each folder of skills: `12 skills in ~/code/.claude/skills`.
+fn setup_lines(paths: &[String]) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut skills: Vec<(String, usize)> = Vec::new();
+    for path in paths {
+        let skill_folder = Path::new(path)
+            .file_name()
+            .filter(|name| *name == "SKILL.md")
+            .and_then(|_| Path::new(path).parent()?.parent());
+        match skill_folder {
+            Some(folder) => {
+                let folder = folder.to_string_lossy().into_owned();
+                match skills.iter_mut().find(|(known, _)| *known == folder) {
+                    Some((_, count)) => *count += 1,
+                    None => skills.push((folder, 1)),
+                }
+            }
+            None => files.push(path.clone()),
+        }
+    }
+    files.extend(
+        skills
+            .into_iter()
+            .map(|(folder, count)| format!("{} in {folder}", plural(count, "skill"))),
+    );
+    files
+}
+
 /// The most folders the prompt names for one project, and the most rule
 /// files and skills it names.
 const PROMPT_FOLDERS: usize = 5;
@@ -283,16 +312,14 @@ pub fn agent_prompt(home: &Path, product: &str, pending: &Pending) -> String {
     }
     if !pending.setup.is_empty() {
         prompt.push_str(
-            "\n\nThese rule files and skills go with them. Leave one out with a line `file: <path>`:",
+            "\n\nThese rule files and skills go with them. Leave one out with a line `file: <path>`, or a folder of skills with `file: <folder>/**`:",
         );
-        for path in pending.setup.iter().take(PROMPT_FILES) {
-            prompt.push_str(&format!("\n- {path}"));
+        let lines = setup_lines(&pending.setup);
+        for line in lines.iter().take(PROMPT_FILES) {
+            prompt.push_str(&format!("\n- {line}"));
         }
-        if pending.setup.len() > PROMPT_FILES {
-            prompt.push_str(&format!(
-                "\n- and {} more",
-                pending.setup.len() - PROMPT_FILES
-            ));
+        if lines.len() > PROMPT_FILES {
+            prompt.push_str(&format!("\n- and {} more", lines.len() - PROMPT_FILES));
         }
     }
     prompt

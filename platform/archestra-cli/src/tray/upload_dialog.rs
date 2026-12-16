@@ -29,6 +29,10 @@ pub const ASK_AGENT: &str = "Ask Claude in any session";
 pub const COPY: &str = "Copy";
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub const COPIED: &str = "Copied";
+/// The tip of Copy: it copies more than the dialog shows.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const COPY_TIP: &str =
+    "Copies the request with the projects, folders and files that the upload sends.";
 pub const PASTE: &str = "Paste what Claude wrote";
 pub const CANCEL: &str = "Cancel";
 pub const UPLOAD: &str = "Upload";
@@ -160,8 +164,13 @@ pub struct Dialog {
     pending: Option<Pending>,
     /// "Leave some sessions out" is checked.
     pub leave_out: bool,
-    /// The prompt for the agent.
+    /// The prompt for the agent, as Copy gives it: the request, and what
+    /// the scan found once the sessions are read.
     pub prompt: String,
+    /// The request alone, as the dialog shows it. Linux shows the whole
+    /// prompt, to be copied from its text box.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub shown_prompt: String,
     /// The skip list as the file had it when the dialog read it last.
     on_disk: String,
     /// The text of the skip list in the dialog.
@@ -197,6 +206,7 @@ impl Dialog {
         let running = running_upload(progress().as_ref());
         let mut dialog = Self {
             prompt: skip::agent_prompt(&home, &target),
+            shown_prompt: skip::agent_prompt(&home, &target),
             home,
             target,
             phase: Phase::Looking,

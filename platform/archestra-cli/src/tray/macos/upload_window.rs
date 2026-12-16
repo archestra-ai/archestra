@@ -39,7 +39,8 @@ use super::to_front;
 use crate::sessions::skip::SHOWN_PATH;
 use crate::tray::actions::sessions::{Confirmed, UploadDialog};
 use crate::tray::upload_dialog::{
-    ASK_AGENT, Buttons, COPIED, COPY, Dialog, LEAVE_OUT, Opened, PASTE, Phase, Wake, kept_note,
+    ASK_AGENT, Buttons, COPIED, COPY, COPY_TIP, Dialog, LEAVE_OUT, Opened, PASTE, Phase, Wake,
+    kept_note,
 };
 
 /// The width of the window, in points.
@@ -302,7 +303,9 @@ fn make(mtm: MainThreadMarker, title: &str, dialog: &Dialog) -> Controls {
     let prompt = panel(mtm);
     prompt.setFillColor(&NSColor::labelColor().colorWithAlphaComponent(0.05));
     let prompt_text = label(mtm, &system_font());
-    prompt_text.setStringValue(&NSString::from_str(&dialog.prompt));
+    prompt_text.setStringValue(&NSString::from_str(&dialog.shown_prompt));
+    // SAFETY: a tool tip of a button of this window.
+    copy.setToolTip(Some(&NSString::from_str(COPY_TIP)));
     let skip_label = label(mtm, &section);
     skip_label.setStringValue(&NSString::from_str(PASTE));
     // The box that takes what Claude wrote: a frame in the accent colour
@@ -577,12 +580,7 @@ fn render() {
             NSSize::new(width - copy_width - GAP, 16.0),
         ));
         y += copy.height + SMALL_GAP;
-        // The prompt in its panel: it names what the read found.
-        if let Some(prompt) = with_dialog(|dialog| dialog.prompt.clone()) {
-            controls
-                .prompt_text
-                .setStringValue(&NSString::from_str(&prompt));
-        }
+        // The request in its panel; Copy adds what the read found.
         let text_width = width - 2.0 * PADDING;
         let text_height = height_of(&controls.prompt_text, text_width);
         place(&controls.prompt, y, text_height + 2.0 * PADDING);

@@ -1336,8 +1336,93 @@ fn a_profile_adds_its_deployment_while_it_does_not_answer() {
     let added = contexts.by_address(address).expect("the context");
     assert_eq!(added.deployment_id.as_deref(), Some("deployment-2"));
     assert_eq!(added.app_name.as_deref(), Some("Archestra"));
+    assert!(added.unanswered);
     assert!(!world.summary()[1].2);
     assert!(!file.exists());
+
+    // On a computer with no context it is not the current one either: its
+    // release line is not known, and a switch to it checks it first.
+    let world = World::new();
+    let download = Download::new();
+    let file = download.naming(address, "deployment-2");
+    let mut person = Person::away();
+    let add = ContextCommand::Add {
+        target: file.to_string_lossy().into_owned(),
+        name: None,
+        use_it: false,
+    };
+    assert_eq!(
+        world.context(add, &mut person, &Machine::default()),
+        Exit::Done
+    );
+    assert_eq!(world.summary(), [(name, address.to_owned(), false)]);
+}
+
+#[test]
+fn a_profile_of_an_archestra_that_answers_and_cannot_be_used_is_refused() {
+    let world = World::new().connected();
+    let other = MockDeployment::start();
+    other.set_no_manifest(false);
+    let download = Download::new();
+    let file = download.naming(&other.base_url, "deployment-2");
+    let mut person = Person::away();
+    let add = ContextCommand::Add {
+        target: file.to_string_lossy().into_owned(),
+        name: None,
+        use_it: false,
+    };
+    assert_ne!(
+        world.context(add, &mut person, &Machine::default()),
+        Exit::Done
+    );
+    assert_eq!(world.summary().len(), 1, "nothing was added");
+}
+
+#[test]
+fn a_host_added_without_an_answer_connects_only_to_the_deployment_of_its_profile() {
+    let world = World::new();
+    let name = context_name(&world.mock.base_url);
+    // What an add of a profile that names `deployment-9` leaves while its
+    // address does not answer. Now `deployment-1` answers there.
+    let mut contexts = Contexts::empty();
+    let id = contexts.add(&world.mock.base_url, None);
+    let context = contexts.by_id_mut(&id).expect("the context");
+    context.deployment_id = Some("deployment-9".to_owned());
+    context.unanswered = true;
+    contexts::save(&world.home(), &contexts).expect("save");
+    let use_it = || ContextCommand::Use { name: name.clone() };
+
+    let mut person = Person::away();
+    assert_ne!(
+        world.context(use_it(), &mut person, &Machine::default()),
+        Exit::Done
+    );
+    assert!(
+        person.warned.iter().any(|line| line.contains(&format!(
+            "is not the one that the profile of `{name}` names. Nothing was changed."
+        ))),
+        "{:?}",
+        person.warned
+    );
+    assert_eq!(
+        world.summary(),
+        [(name.clone(), world.mock.base_url.clone(), false)]
+    );
+
+    // The profile of the deployment that answers: connected, and checked.
+    let mut contexts = world.contexts();
+    contexts.by_id_mut(&id).expect("the context").deployment_id = Some("deployment-1".to_owned());
+    contexts::save(&world.home(), &contexts).expect("save");
+    let mut person = Person::away();
+    assert_eq!(
+        world.context(use_it(), &mut person, &Machine::default()),
+        Exit::Done,
+        "{:?}",
+        person.warned
+    );
+    let contexts = world.contexts();
+    assert_eq!(contexts.current.as_deref(), Some(id.as_str()));
+    assert!(!contexts.by_id(&id).expect("the context").unanswered);
 }
 
 /// The program of a download, with its context file beside it, run as a

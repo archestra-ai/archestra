@@ -954,6 +954,11 @@ impl RunStatus {
         self.ended(|end| *end == AppEnd::Connected)
     }
 
+    /// The run named no client: it moved none.
+    pub fn names_no_client(&self) -> bool {
+        self.apps.is_empty()
+    }
+
     /// The names of the clients that an operation disconnected.
     pub fn disconnected(&self) -> Vec<String> {
         self.ended(|end| *end == AppEnd::Disconnected)

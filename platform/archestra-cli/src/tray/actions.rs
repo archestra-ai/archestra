@@ -384,6 +384,19 @@ pub struct Runs {
     /// The work of the menu in progress ([`Runs::work`]): a run, and also a
     /// dialog that asks before one starts.
     working: std::sync::atomic::AtomicUsize,
+    /// The list of the hosts is open ([`Runs::open_hosts`]).
+    hosts_open: AtomicBool,
+}
+
+/// The list of the hosts, open while it lives.
+pub struct HostsOpen<'r> {
+    runs: &'r Runs,
+}
+
+impl Drop for HostsOpen<'_> {
+    fn drop(&mut self) {
+        self.runs.hosts_open.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Runs {
@@ -442,6 +455,11 @@ impl Runs {
     pub fn work(&self) -> Working<'_> {
         self.working.fetch_add(1, Ordering::SeqCst);
         Working { runs: self }
+    }
+
+    /// Opens the list of the hosts. `None`: it is open already.
+    pub fn open_hosts(&self) -> Option<HostsOpen<'_>> {
+        (!self.hosts_open.swap(true, Ordering::SeqCst)).then_some(HostsOpen { runs: self })
     }
 
     /// No run, and no work of the menu with a dialog that the person may be
@@ -1312,9 +1330,11 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     let status = tracked.status();
     // A connect needs no answer of the deployment when no client moves: it
     // is the connected one then, and the window says whether it answers,
-    // as the menu says it after the next check.
+    // as the menu says it after the next check. A connect that moved a
+    // client had the answer.
     let unanswered = ran.succeeded()
         && matches!(operation, Operation::Connect(_))
+        && status.names_no_client()
         && seams.program.answers(&context.base_url) == Some(false);
     let outcome = if unanswered {
         End::operation_failed(
@@ -1611,8 +1631,15 @@ fn add_from_file(seams: &Seams<'_>) {
 /// hosts with their states and "Add from profile…", then for a host what
 /// to do with it. It comes back to the list after each change, until the
 /// person closes it.
+///
+/// The list is a dialog that the person reads, so the restart after an
+/// update waits for it as for every dialog ([`Runs::quiet`]). A second
+/// "Manage hosts…" while it is open opens no second list.
 fn manage_hosts(seams: &Seams<'_>) -> After {
     let home = seams.env.home();
+    let Some(_open) = seams.runs.open_hosts() else {
+        return After::Nothing;
+    };
     loop {
         let view = super::snapshot::hosts(home, None, seams.runs);
         let mut rows: Vec<String> = view
@@ -1660,10 +1687,8 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
             }
             None => Action::AddContext,
         };
-        if view.busy {
-            seams.desktop.notify(Notice::warning(BUSY.to_owned()));
-            continue;
-        }
+        // Each action says by itself when a run is in work: one that ended
+        // while the person chose may go on.
         let after = perform(&action, seams);
         if after != After::Nothing {
             return after;
@@ -1682,7 +1707,7 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
         context,
         was_known,
         ran,
-    }) = add_context(target, None, seams)
+    }) = add_context(target, None, AfterAdd::AsItIs, seams)
     else {
         return;
     };
@@ -1713,44 +1738,36 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
 /// makes the current one, is disconnected until then. A deployment that
 /// does not answer is added too: the profile names it.
 fn add_host(file: &Path, seams: &Seams<'_>) {
-    let home = seams.env.home();
-    let connected_before = connected_id(home);
     let Some(Adding {
         context,
         was_known,
         ran,
-    }) = add_context(&file.to_string_lossy(), Some(file), seams)
+    }) = add_context(
+        &file.to_string_lossy(),
+        Some(file),
+        AfterAdd::Disconnected,
+        seams,
+    )
     else {
         return;
     };
     let name = shown(&context);
-    if was_known {
-        return seams.desktop.notify(Notice::done(
-            format!("{name} is on this computer already."),
-            &ran,
-        ));
-    }
-    if connected_before.is_none()
-        && connected_id(home).as_deref() == Some(context.id.as_str())
-        && let Ok(mut contexts) = contexts::load(home).ready()
-    {
-        contexts.disconnected = true;
-        if let Err(error) = contexts::save(home, &contexts) {
-            tracing::warn!("the added host stays connected: {error}");
-        }
-    }
-    seams.desktop.notify(Notice::done(
-        format!("Added {name}. To connect it, choose it in the menu."),
-        &ran,
-    ));
+    let text = if was_known {
+        format!("{name} is on this computer already.")
+    } else {
+        format!("Added {name}. To connect it, choose it in the menu.")
+    };
+    seams.desktop.notify(Notice::done(text, &ran));
 }
 
-/// The id of the connected context, if one is.
-fn connected_id(home: &Path) -> Option<String> {
-    contexts::load(home)
-        .ready()
-        .ok()
-        .and_then(|contexts| contexts.connected().map(|context| context.id.clone()))
+/// What an add leaves of a new context that the run made the connected one
+/// (the first context of a computer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterAdd {
+    /// It stays connected: the caller connects it next.
+    AsItIs,
+    /// It is disconnected until the person connects it.
+    Disconnected,
 }
 
 /// What an add left: the context of the target, whether it was one before,
@@ -1763,52 +1780,56 @@ struct Adding {
 
 /// `archestra context add <target>`, a profile (`file`) or the address of a
 /// link. `None`: it added nothing, and the person was told why.
-fn add_context(target: &str, file: Option<&Path>, seams: &Seams<'_>) -> Option<Adding> {
+fn add_context(
+    target: &str,
+    file: Option<&Path>,
+    added: AfterAdd,
+    seams: &Seams<'_>,
+) -> Option<Adding> {
     let home = seams.env.home();
-    let ids = |home: &Path| -> Vec<String> {
-        contexts::load(home)
-            .ready()
-            .map(|contexts| contexts.contexts.into_iter().map(|c| c.id).collect())
-            .unwrap_or_default()
-    };
-    // The address of the target, read before the run: the run takes the
-    // profile away.
-    let address = match file {
+    // The address and the deployment of the target, read before the run:
+    // the run takes the profile away.
+    let (address, deployment) = match file {
         Some(file) => context_file::read(file)
             .ok()
-            .map(|profile| profile.base_url),
-        None => Some(target.to_owned()),
+            .map_or((None, None), |profile| {
+                (Some(profile.base_url), profile.deployment_id)
+            }),
+        None => (Some(target.to_owned()), None),
     };
-    let (known, ran) = {
-        let Some(_running) = seams.runs.begin(Job::Switch, Cancel::default()) else {
-            seams.desktop.notify(Notice::warning(BUSY.to_owned()));
-            return None;
-        };
-        let known = ids(home);
-        (
-            known,
-            run(seams, &["context", "add", target], &Cancel::default()),
-        )
+    // The run and what follows it hold the switch: no other run writes the
+    // contexts in between.
+    let Some(_running) = seams.runs.begin(Job::Switch, Cancel::default()) else {
+        seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+        return None;
     };
+    let before = contexts::load(home).ready().ok();
+    let known: Vec<String> = before
+        .as_ref()
+        .map(|contexts| contexts.contexts.iter().map(|c| c.id.clone()).collect())
+        .unwrap_or_default();
+    let connected_before = before.as_ref().is_some_and(|c| c.connected().is_some());
+    let ran = run(seams, &["context", "add", target], &Cancel::default());
     // The deployment of the target: the context that the run added, else
-    // the one of its address.
-    let added = contexts::load(home)
+    // the one of its address or of its deployment.
+    let mut contexts = contexts::load(home)
         .ready()
         .ok()
-        .filter(|_| ran.succeeded())
-        .and_then(|contexts| {
-            let new = contexts
-                .contexts
-                .iter()
-                .find(|context| !known.contains(&context.id));
-            new.or_else(|| {
-                address
+        .filter(|_| ran.succeeded());
+    let found = contexts.as_ref().and_then(|contexts| {
+        contexts
+            .contexts
+            .iter()
+            .find(|context| !known.contains(&context.id))
+            .or_else(|| address.as_deref().and_then(|a| contexts.by_address(a)))
+            .or_else(|| {
+                deployment
                     .as_deref()
-                    .and_then(|address| contexts.by_address(address))
+                    .and_then(|d| contexts.by_deployment(d))
             })
             .cloned()
-        });
-    let Some(context) = added else {
+    });
+    let Some(context) = found else {
         let said = ran
             .failure()
             .unwrap_or_else(|| "the run did not end".to_owned());
@@ -1824,6 +1845,19 @@ fn add_context(target: &str, file: Option<&Path>, seams: &Seams<'_>) -> Option<A
         return None;
     };
     let was_known = known.contains(&context.id);
+    // A new context that the add made the connected one has no clients and
+    // no MCP bridge yet: marking it disconnected stops nothing.
+    if added == AfterAdd::Disconnected
+        && !was_known
+        && !connected_before
+        && let Some(contexts) = contexts.as_mut()
+        && contexts.connected().is_some_and(|c| c.id == context.id)
+    {
+        contexts.disconnected = true;
+        if let Err(error) = contexts::save(home, contexts) {
+            tracing::warn!("the added host stays connected: {error}");
+        }
+    }
     Some(Adding {
         context,
         was_known,
@@ -2989,6 +3023,29 @@ mod tests {
         );
         assert_eq!(connect(true), ("Connected to staging".to_owned(), None));
         assert!(test.runs.idle());
+
+        // A connect that moved clients had the answer: no second question
+        // to the deployment can turn it into "Can't reach".
+        let program = Scripted::new(home.path()).answering(false).then(|home, _| {
+            used(home, "staging");
+            said(0, SWITCH_EVENTS)
+        });
+        let person = Person {
+            keeps_windows: true,
+            ..Person::answering(&[true])
+        };
+        perform(&use_staging, &test.seams(&program, &person));
+        let last = person.drawn.lock().unwrap().last().cloned().expect("end");
+        assert_eq!(last.title, "Connected to staging");
+    }
+
+    #[test]
+    fn the_list_of_the_hosts_opens_once() {
+        let runs = Runs::default();
+        let open = runs.open_hosts().expect("the list");
+        assert!(runs.open_hosts().is_none(), "a second click opens no list");
+        drop(open);
+        assert!(runs.open_hosts().is_some());
     }
 
     /// A click on a deployment asks first: it moves every client. Then it
@@ -3587,6 +3644,27 @@ mod tests {
         assert_eq!(program.runs().len(), 1);
         assert_eq!(person.texts(), ["staging is on this computer already."]);
         assert!(is_connected(home.path(), "acme"));
+
+        // A deployment that is a host at another address: the run names
+        // it by its deployment, and so does the notice.
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        let staging = contexts.find("staging").expect("staging").id.clone();
+        contexts.by_id_mut(&staging).expect("staging").deployment_id = Some("d-2".to_owned());
+        contexts::save(home.path(), &contexts).expect("save");
+        let elsewhere = profile(
+            downloads.path(),
+            r#"{ "format": 1, "kind": "archestra-context", "baseUrl": "https://other.example.com", "deploymentId": "d-2" }"#,
+        );
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                0,
+                &["`https://other.example.com` is the context `staging` already."],
+            )
+        });
+        let person = Person::choosing(Some(&elsewhere));
+        perform(&Action::AddContext, &test.seams(&program, &person));
+        assert_eq!(person.texts(), ["staging is on this computer already."]);
+        assert!(person.told().is_empty());
 
         // Cancel: nothing.
         let program = Scripted::new(home.path());

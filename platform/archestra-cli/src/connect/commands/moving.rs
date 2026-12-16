@@ -534,6 +534,22 @@ pub(super) fn admit(home: &Path, remote: &Remote, manifest: Option<&Manifest>) -
                 .and_then(|id| contexts.by_deployment(id))
         })
         .cloned();
+    // A profile added the context while its deployment did not answer: the
+    // first answer must come from the deployment that the profile names.
+    if let (Some(target), Some(manifest)) = (&target, manifest)
+        && target.unanswered
+        && let (Some(named), Some(answered)) = (
+            target.deployment_id.as_deref(),
+            manifest.deployment_id.as_deref(),
+        )
+        && named != answered
+    {
+        return Err(failed(format!(
+            "The Archestra at {} is not the one that the profile of `{}` names. Nothing was changed.",
+            contexts::host_of(remote.base_url()),
+            target.name
+        )));
+    }
     if target.is_some() && target.as_ref().map(|target| &target.id) == contexts.current.as_ref() {
         return Ok(());
     }

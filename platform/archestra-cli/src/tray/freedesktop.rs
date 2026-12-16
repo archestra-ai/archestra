@@ -254,18 +254,28 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 mark,
                 icon,
             } => {
-                let name = match action {
-                    Some(action) => format!("{parent}/{}", action_key(action)),
-                    // A host during a run: by its name, which stays when
-                    // its state changes ("prod · Connected", "Can't reach
-                    // prod").
-                    None => {
+                // A host keeps its id when it connects or disconnects, and
+                // during a run, when it has no action: it is named by the
+                // name that its line shows, which stays when its state
+                // changes ("prod · Connected", "Can't reach prod").
+                let host = match action {
+                    None
+                    | Some(
+                        Action::UseContext { .. }
+                        | Action::ConnectContext { .. }
+                        | Action::DisconnectContext { .. },
+                    ) => {
                         let named = label
                             .split_once(" · ")
                             .map_or(label.as_str(), |(name, _)| name);
-                        let named = named.strip_prefix("Can't reach ").unwrap_or(named);
-                        format!("{parent}/item {named}")
+                        Some(named.strip_prefix("Can't reach ").unwrap_or(named))
                     }
+                    Some(_) => None,
+                };
+                let name = match (host, action) {
+                    (Some(named), _) => format!("{parent}/host {named}"),
+                    (None, Some(action)) => format!("{parent}/{}", action_key(action)),
+                    (None, None) => unreachable!("a line with no action is a host"),
                 };
                 let mut node = Node::new(ids.of(key(name)));
                 node.label = label_text(label);
@@ -322,10 +332,6 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
 fn action_key(action: &Action) -> String {
     match action {
         Action::AtLogin { .. } => "AtLogin".to_owned(),
-        // A host keeps its id when it connects or disconnects.
-        Action::UseContext { name }
-        | Action::ConnectContext { name }
-        | Action::DisconnectContext { name } => format!("host {name}"),
         action => format!("{action:?}"),
     }
 }
@@ -652,6 +658,8 @@ impl Helper {
                 // is what the helper prints.
                 let mut arguments = vec![
                     "--list".to_owned(),
+                    // A name may have `&` or `<`: not markup.
+                    "--no-markup".to_owned(),
                     format!("--title={title}"),
                     format!("--text={text}"),
                     format!("--ok-label={yes}"),
@@ -933,6 +941,44 @@ mod tests {
         for child in &node.children {
             drawn(child, &format!("{indent}  "), lines);
         }
+    }
+
+    /// A host keeps its id when a run starts and ends and when it connects
+    /// or disconnects, also when the name that its line shows is not the
+    /// name of its context: the panel changes the line in place.
+    #[test]
+    fn a_host_keeps_its_id_through_a_run_and_a_switch() {
+        let host = |connected: bool| ContextLine {
+            name: "127.0.0.1-3611".to_owned(),
+            base_url: "http://127.0.0.1:3611".to_owned(),
+            current: true,
+            connected,
+        };
+        let mut ids = Ids::default();
+        let mut first_line = |state: &State| {
+            let tree = layout(&model::menu(state), &mut ids);
+            let line = tree.children.first().expect("the line of the host");
+            (line.id, line.label.clone(), line.action.clone())
+        };
+        let mut busy = state();
+        busy.contexts = Contexts::Ready(vec![host(true)]);
+        let mut idle = busy.clone();
+        idle.apps[0].status = AppStatus::Connected;
+        idle.apps[0].run = Vec::new();
+        let mut disconnected = idle.clone();
+        disconnected.contexts = Contexts::Ready(vec![host(false)]);
+
+        let (during, label, action) = first_line(&busy);
+        assert_eq!(
+            (label.as_str(), action),
+            ("127.0.0.1:3611 · Connected", None)
+        );
+        let (after, _, action) = first_line(&idle);
+        assert!(matches!(action, Some(Action::DisconnectContext { .. })));
+        let (off, label, action) = first_line(&disconnected);
+        assert_eq!(label, "127.0.0.1:3611 · Disconnected");
+        assert!(matches!(action, Some(Action::ConnectContext { .. })));
+        assert_eq!((during, after), (off, off));
     }
 
     /// The menu of the model goes to the desktop as it is: the same lines,
@@ -1517,7 +1563,12 @@ mod tests {
             "Add from profile…".to_owned(),
         ];
         let zenity = Helper::Zenity.list("Hosts", "Choose a host.", &rows, "Choose", "Close");
-        assert!(zenity.starts_with(&["--list".to_owned(), "--title=Hosts".to_owned()]));
+        // A name may have `&`: the text is plain, as in the other dialogs.
+        assert!(zenity.starts_with(&[
+            "--list".to_owned(),
+            "--no-markup".to_owned(),
+            "--title=Hosts".to_owned()
+        ]));
         assert!(zenity.contains(&"--print-column=1".to_owned()));
         assert!(zenity.contains(&"--hide-column=1".to_owned()));
         assert!(zenity.ends_with(&[

@@ -695,13 +695,16 @@ async fn add(
     }
     // A profile names its deployment, so it is added while that does not
     // answer: a deployment that is down or out of reach now is still the
-    // one the person chose. An address alone needs the answer.
+    // one the person chose. An address alone needs the answer, and so does
+    // an Archestra that answered and cannot be used.
     let (manifest, unanswered) = match manifest::fetch(&remote).await {
         Ok(manifest) => {
             named_in(&remote, file, &manifest)?;
             (Some(manifest), None)
         }
-        Err(error) if file.is_some() => (None, Some(error.to_string())),
+        Err(error @ manifest::ManifestError::Remote(_)) if file.is_some() => {
+            (None, Some(error.to_string()))
+        }
         Err(error) => return Err(ContextError::Address(error.to_string())),
     };
     // Another address of an Archestra that is a context: that one.
@@ -720,16 +723,19 @@ async fn add(
             if let Some(context) = contexts.by_id_mut(&id) {
                 context.deployment_id.clone_from(&file.deployment_id);
                 context.app_name.clone_from(&file.app_name);
+                context.unanswered = true;
             }
         }
     }
     // With no current context the new one is it, as a switch makes it: a
     // deployment of a newer release line than this program's is added, and
-    // is not the current one.
-    let theirs = manifest
-        .as_ref()
-        .and_then(|manifest| manifest.platform_version.as_deref());
-    if contexts.current().is_none() && line::check(&contexts, theirs).is_ok() {
+    // is not the current one. One that did not answer is not either: its
+    // line is not known, and a switch to it checks the line and the
+    // deployment first.
+    if let Some(manifest) = &manifest
+        && contexts.current().is_none()
+        && line::check(&contexts, manifest.platform_version.as_deref()).is_ok()
+    {
         contexts.current = Some(id.clone());
     }
     save(home, &contexts).map_err(ContextError::Write)?;
@@ -779,6 +785,7 @@ fn named_in(
 /// the manifest, and what it says of the line of this program.
 pub(crate) fn fill_from(contexts: &mut Contexts, id: &str, manifest: &Manifest) {
     if let Some(context) = contexts.by_id_mut(id) {
+        context.unanswered = false;
         if manifest.deployment_id.is_some() {
             context.deployment_id.clone_from(&manifest.deployment_id);
         }

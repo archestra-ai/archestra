@@ -8,7 +8,11 @@ import {
   StandardFormDialog,
 } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { useFeature } from "@/lib/config/config.query";
 import {
   type EnvironmentFoldersPreview,
@@ -264,19 +268,26 @@ export function EnvironmentFoldersProgress() {
   return (
     <>
       {pending && folders.pull ? (
-        <InlineNotice variant="info" className="gap-y-2">
+        <InlineNotice variant="info" className="gap-x-3">
           <FolderGit2 aria-hidden />
-          <span className="font-medium">
-            The environments' folders are being brought in line
-          </span>
-          <InlineNoticeText className="w-full">
-            {folders.mergeHeld
-              ? `Pull request #${folders.pull.number} did not merge by itself: ${folders.mergeHeld}.`
-              : folders.autoMerge
-                ? `Pull request #${folders.pull.number} on the policy repository merges by itself once its checks pass.`
-                : `Pull request #${folders.pull.number} on the policy repository waits for someone to review and merge it.`}
-          </InlineNoticeText>
-          <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+          <InlineNoticeBody>
+            <span className="font-medium">
+              The environments' folders are being brought in line
+            </span>
+            <InlineNoticeText>
+              {folders.mergeHeld
+                ? `Pull request #${folders.pull.number} did not merge by itself: ${folders.mergeHeld}.`
+                : folders.autoMerge
+                  ? `Pull request #${folders.pull.number} on the policy repository merges by itself once its checks pass.`
+                  : `Pull request #${folders.pull.number} on the policy repository waits for someone to review and merge it.`}
+            </InlineNoticeText>
+          </InlineNoticeBody>
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            onClick={() => setOpen(true)}
+          >
             Show progress
           </Button>
         </InlineNotice>

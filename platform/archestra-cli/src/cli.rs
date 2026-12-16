@@ -18,8 +18,10 @@ use archestra_cli::background::BackgroundArgs;
 use archestra_cli::bridge::start::StartArgs;
 use archestra_cli::connect::apps::APPS;
 use archestra_cli::connect::cancel::CANCEL_OPTION;
+use archestra_cli::connect::choice;
 use archestra_cli::connect::commands::{
-    AccountArgs, ConnectArgs, DisconnectArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
+    AccountArgs, ConnectArgs, DisconnectArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor,
+    TokenFormat,
 };
 use archestra_cli::connect::plan::Part;
 use archestra_cli::contexts::commands::ContextCommand;
@@ -40,7 +42,8 @@ Commands:
   login             Sign this device in to Archestra with one approval in
                     the browser, and connect its apps.
   logout            Sign this device out, and take its apps off.
-  status            Show who this device is signed in as, and its apps.
+  parts             Choose what this device connects for every app: the
+                    LLM proxy, the MCP gateway, skills and plugins.
   connect [<app>]   Connect the apps on this device to Archestra: Claude
                     Code and more.
   disconnect [<app>]
@@ -107,6 +110,24 @@ Options:
   --context <name>  The context to sign in to, when it is not the current one.
   --host <host>     The context to sign in to, by its host.
   --no-open         Print the approval address; do not open the browser.
+  -h, --help        Show this text.";
+
+const PARTS_HELP: &str = "\
+Usage: archestra parts [on|off <part>] [options]
+
+Shows or chooses what this device connects, for every app and every
+Archestra: proxy (the LLM proxy), tools (the MCP gateway), skills and
+plugins. With no action it shows the choice.
+
+- off <part>: every app that is connected now loses the part, and no app
+  gets it at its next connect.
+- on <part>: every app that is connected now gets the part again, and
+  the next connects bring it.
+
+Options:
+  --url <url>       The Archestra whose connected apps change now.
+  --context <name>  The context whose connected apps change now.
+  --host <host>     The context whose connected apps change now, by its host.
   -h, --help        Show this text.";
 
 const LOGOUT_HELP: &str = "\
@@ -692,6 +713,8 @@ pub enum Command {
     Connect(ConnectArgs),
     Disconnect(DisconnectArgs),
     Logout(AccountArgs),
+    /// `archestra parts [on|off <part>]`.
+    Parts(PartsArgs),
     /// `archestra token`: what an app runs for a short-lived token.
     Token(TokenArgs),
     /// `archestra --no-llm-proxy claude|codex [<args>]`.
@@ -749,6 +772,7 @@ pub enum Help {
     Install,
     Login,
     Logout,
+    Parts,
     Token,
     Connect,
     Disconnect,
@@ -777,6 +801,7 @@ impl Help {
             Self::Install => INSTALL_HELP,
             Self::Login => LOGIN_HELP,
             Self::Logout => LOGOUT_HELP,
+            Self::Parts => PARTS_HELP,
             Self::Token => TOKEN_HELP,
             Self::Connect => CONNECT_HELP,
             Self::Disconnect => DISCONNECT_HELP,
@@ -875,6 +900,7 @@ impl std::fmt::Display for Help {
             Self::Install => INSTALL,
             Self::Login => LOGIN,
             Self::Logout => LOGOUT,
+            Self::Parts => PARTS,
             Self::Token => TOKEN,
             Self::Connect => CONNECT,
             Self::Disconnect => DISCONNECT,
@@ -901,6 +927,7 @@ impl std::fmt::Display for Help {
 const INSTALL: &str = "install";
 const LOGIN: &str = "login";
 const LOGOUT: &str = "logout";
+const PARTS: &str = "parts";
 const TOKEN: &str = "token";
 const NO_LLM_PROXY: &str = "--no-llm-proxy";
 const BACKGROUND: &str = "background";
@@ -935,6 +962,7 @@ pub fn parse(
         INSTALL => parse_install(arguments),
         LOGIN => parse_login(arguments),
         LOGOUT => parse_account(Help::Logout, arguments),
+        PARTS => parse_parts(arguments),
         TOKEN => parse_token(arguments),
         NO_LLM_PROXY => parse_run_app(arguments),
         BACKGROUND => parse_background(arguments),
@@ -1201,6 +1229,8 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--list" => args.list = true,
             "--json" => args.json = true,
             "--no-open" => args.no_open = true,
+            // For the tray icon: not in the help.
+            "--grant-only" => args.grant_only = true,
             "--no-sign-in" => args.no_sign_in = true,
             "--sign-in" => args.sign_in = true,
             "--part" => {
@@ -1353,6 +1383,52 @@ fn parse_account(
         return Err(refuse(URL_AND_CONTEXT));
     }
     Ok(Invocation::Run(Command::Logout(args)))
+}
+
+/// `archestra parts [on|off <part>] [--url|--context|--host] [--grant-only]`.
+fn parse_parts(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let refuse = |text: &str| CliError::Apps {
+        command: Help::Parts,
+        text: text.to_owned(),
+    };
+    let mut args = PartsArgs {
+        set: None,
+        url: None,
+        context: None,
+        host: None,
+        grant_only: false,
+    };
+    while let Some(argument) = arguments.next() {
+        match argument.as_str() {
+            "on" | "off" if args.set.is_none() => {
+                let named = arguments
+                    .next()
+                    .ok_or(refuse("name the part: proxy, tools, skills or plugins"))?;
+                let part = Part::from_name(&named)
+                    .filter(|part| choice::CHOOSABLE.contains(part))
+                    .ok_or(refuse("a part is proxy, tools, skills or plugins"))?;
+                args.set = Some((part, argument == "on"));
+            }
+            "--url" => args.url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
+            "--context" => {
+                args.context = Some(arguments.next().ok_or(refuse("--context needs a name"))?);
+            }
+            "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
+            // For the tray icon: not in the help.
+            "--grant-only" => args.grant_only = true,
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Parts)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Parts,
+                    argument,
+                });
+            }
+        }
+    }
+    if more_than_one(&args.url, &args.context, &args.host) {
+        return Err(refuse(URL_AND_CONTEXT));
+    }
+    Ok(Invocation::Run(Command::Parts(args)))
 }
 
 /// `archestra token --url <url> --for mcp|llm [--resource <url>] [--format headers|raw]`.
@@ -3037,6 +3113,53 @@ mod tests {
                 local: true,
                 ..AccountArgs::default()
             })))
+        );
+    }
+
+    #[test]
+    fn parts_shows_or_turns_a_part_on_or_off_for_every_app() {
+        let parts = |set: Option<(Part, bool)>| PartsArgs {
+            set,
+            url: None,
+            context: None,
+            host: None,
+            grant_only: false,
+        };
+        assert_eq!(
+            parse_strs(&["parts"]),
+            Ok(Invocation::Run(Command::Parts(parts(None))))
+        );
+        assert_eq!(
+            parse_strs(&["parts", "off", "proxy"]),
+            Ok(Invocation::Run(Command::Parts(parts(Some((
+                Part::Proxy,
+                false
+            ))))))
+        );
+        assert_eq!(
+            parse_strs(&["parts", "on", "tools", "--context", "lab", "--grant-only"]),
+            Ok(Invocation::Run(Command::Parts(PartsArgs {
+                context: Some("lab".to_owned()),
+                grant_only: true,
+                ..parts(Some((Part::Tools, true)))
+            })))
+        );
+        // The launch check is no choice, and a part needs a name.
+        for wrong in [&["parts", "off", "launch"][..], &["parts", "on"]] {
+            assert!(
+                matches!(
+                    parse_strs(wrong),
+                    Err(CliError::Apps {
+                        command: Help::Parts,
+                        ..
+                    })
+                ),
+                "{wrong:?}"
+            );
+        }
+        assert_eq!(
+            parse_strs(&["parts", "--help"]),
+            Ok(Invocation::Help(Help::Parts))
         );
     }
 

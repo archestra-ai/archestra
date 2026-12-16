@@ -355,8 +355,8 @@ impl World {
             .collect()
     }
 
-    /// The line of an app in the menu now, and its submenu, as text.
-    fn app_menu(&self, machine: &Machine, label: &str) -> Vec<String> {
+    /// The line of an app in the menu now: its label and its state.
+    fn app_line(&self, machine: &Machine, label: &str) -> String {
         let env = self.computer.env(false);
         let state = snapshot::read(&Sources {
             env: &env,
@@ -382,25 +382,8 @@ impl World {
         clients
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Submenu {
-                    label: line,
-                    detail,
-                    entries,
-                    ..
-                } if line == label => {
-                    let mut lines = vec![format!("{line} | {}", detail.unwrap_or_default())];
-                    lines.extend(entries.into_iter().map(|entry| match entry {
-                        Entry::Note(text) => text,
-                        Entry::Separator => "---".to_owned(),
-                        Entry::Item { label, .. } => format!("[{label}]"),
-                        Entry::Submenu { label, .. } => format!("{label} >"),
-                        Entry::Stated { label, .. } => label,
-                        Entry::Switch { label, on, .. } => {
-                            format!("[{}] {label}", if on { "x" } else { " " })
-                        }
-                        Entry::Act { label, .. } => format!("[{label}]"),
-                    }));
-                    Some(lines)
+                Entry::Item { label: line, .. } if line.starts_with(&format!("{label} · ")) => {
+                    Some(line)
                 }
                 _ => None,
             })
@@ -551,14 +534,11 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
         "{rows:#?}"
     );
     assert!(!rows.iter().any(|row| row.contains("Done")), "{rows:#?}");
-    // The menu lists the same steps.
-    let menu = world.app_menu(&machine, "Claude Code");
-    assert_eq!(menu[0], "Claude Code | Connected");
-    assert!(
-        menu.contains(&"Sign-in to the MCP gateway\tSigned in".to_owned()),
-        "{menu:#?}"
+    // The menu's line of the app says the same.
+    assert_eq!(
+        world.app_line(&machine, "Claude Code"),
+        "Claude Code · Connected"
     );
-    assert!(!menu.contains(&"[Sign in to the MCP gateway]".to_owned()));
 }
 
 /// A sign-in that did not finish leaves the app set up: the end says that
@@ -580,18 +560,9 @@ fn a_sign_in_that_did_not_finish_is_needed_and_the_menu_runs_it() {
         ["Claude Code is set up. Sign-in needed: use Sign in to the MCP gateway in the menu."]
     );
     assert!(screen.notices.borrow()[0].failed);
-    let menu = world.app_menu(&machine, "Claude Code");
-    assert_eq!(menu[0], "Claude Code | Sign-in needed");
-    // One line: the step that failed is the item that signs in.
-    assert!(
-        menu.contains(&"[Sign in to the MCP gateway\tFailed]".to_owned()),
-        "{menu:#?}"
-    );
-    assert!(
-        !menu
-            .iter()
-            .any(|line| line.starts_with("Sign-in to the MCP gateway")),
-        "{menu:#?}"
+    assert_eq!(
+        world.app_line(&machine, "Claude Code"),
+        "Claude Code · Sign-in needed"
     );
 
     let screen = Screen::default();
@@ -602,8 +573,8 @@ fn a_sign_in_that_did_not_finish_is_needed_and_the_menu_runs_it() {
         ["Claude Code is signed in to the MCP gateway."]
     );
     assert_eq!(
-        world.app_menu(&machine, "Claude Code")[0],
-        "Claude Code | Connected"
+        world.app_line(&machine, "Claude Code"),
+        "Claude Code · Connected"
     );
 }
 
@@ -915,8 +886,8 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ("claude-code", AppStatus::Remembered)
     );
     assert_eq!(
-        world.app_menu(&machine, "Claude Code"),
-        ["Claude Code | Disconnected", "[Connect]"]
+        world.app_line(&machine, "Claude Code"),
+        "Claude Code · Disconnected"
     );
 
     // A click on the line again: connected after a yes, with no approval,

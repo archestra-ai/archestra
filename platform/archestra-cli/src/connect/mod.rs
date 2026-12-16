@@ -42,6 +42,7 @@ pub mod approval;
 pub mod apps;
 mod base64;
 pub mod cancel;
+pub mod choice;
 pub mod command;
 pub mod commands;
 pub mod config;

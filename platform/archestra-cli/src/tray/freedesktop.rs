@@ -927,6 +927,7 @@ mod tests {
             keeps_setups: false,
             upload: false,
             account: Account::NotOffered,
+            chosen_off: Vec::new(),
             signs: false,
         }
     }
@@ -1077,31 +1078,20 @@ mod tests {
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
                 "  7 Clients · Working… [children-display=submenu]",
-                "    8 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      9 Approval in the browser\tWorking… [enabled=false]",
-                "      10 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "      11  [type=separator]",
-                "      12 Cancel []",
-                "    13 Codex\tNot connected [icon-data=codex children-display=submenu]",
-                "      14 Connect []",
-                "    15  [type=separator]",
-                "    16 More clients… []",
-                "  17 Local MCP bridge [children-display=submenu]",
-                "    18 Stopped [enabled=false]",
-                "    19 Start []",
-                "  20  [type=separator]",
-                "  21 Check for updates []",
-                "  22 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  23 Quit []",
+                "    8 Claude Code · Connecting… [enabled=false icon-data=claude-code]",
+                "    9 Codex · Not connected [enabled=false icon-data=codex]",
+                "  10 Local MCP bridge [children-display=submenu]",
+                "    11 Stopped [enabled=false]",
+                "    12 Start []",
+                "  13  [type=separator]",
+                "  14 Check for updates []",
+                "  15 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  16 Quit []",
             ]
         );
-        assert_eq!(
-            tree.find(14).and_then(|node| node.action.clone()),
-            Some(Action::Connect { app: "codex" })
-        );
-        // While a run is in work, the hosts do nothing, nor do the notes;
-        // the hosts window opens all the same.
-        for id in [1, 2, 5, 18] {
+        // While a run is in work, the hosts do nothing, nor do the notes
+        // and the lines of the apps; the hosts window opens all the same.
+        for id in [1, 2, 5, 8, 9, 11] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
@@ -1169,7 +1159,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(13).expect("the line of Codex");
+        let codex = before.find(9).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1185,7 +1175,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(13).expect("the same line").icon,
+            after.find(9).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1226,7 +1216,10 @@ mod tests {
         }
         let mut found = Vec::new();
         with_icon(&before, &mut found);
-        assert_eq!(found, ["Claude Code\tConnecting…", "Codex\tNot connected"]);
+        assert_eq!(
+            found,
+            ["Claude Code · Connecting…", "Codex · Not connected"]
+        );
     }
 
     /// With signs, each line with a state has the picture of it and no
@@ -1277,41 +1270,12 @@ mod tests {
                 ("prod", Icon::sign(Sign::On), false),
                 ("my__staging", Icon::sign(Sign::Off), false),
                 ("Clients", Icon::sign(Sign::Working), true),
-                ("Claude Code", working, true),
-                ("Tools", Icon::sign(Sign::Working), true),
-                ("Codex", off, true),
+                // An app's line says its state only: nothing to click.
+                ("Claude Code", working, false),
+                ("Codex", off, false),
                 ("Local MCP bridge", Icon::sign(Sign::Off), true),
             ]
         );
-
-        assert_eq!(
-            labelled(&before, "Tools").and_then(|step| step.action.clone()),
-            None
-        );
-        // The step is done: the same line, with another picture.
-        fn labelled<'n>(node: &'n Node, label: &str) -> Option<&'n Node> {
-            if node.label == label {
-                return Some(node);
-            }
-            node.children
-                .iter()
-                .find_map(|child| labelled(child, label))
-        }
-        let step = labelled(&before, "Tools").expect("the line of the step").id;
-        running.apps[0].run = vec![Step::of("Tools", "Connected", Sign::On)];
-        let after = layout(&model::menu(&running), &mut ids);
-        let done = after.find(step).expect("the same line");
-        assert_eq!(
-            (done.label.as_str(), done.icon),
-            ("Tools", Some(Icon::sign(Sign::On)))
-        );
-        let Changes { changed, lost, .. } = changes(&before, &after);
-        assert_eq!(lost, Vec::new());
-        assert!(changed.iter().any(|(id, properties)| *id == step
-            && properties.contains(&(
-                "icon-data",
-                Property::Bytes(menu_icon(Icon::sign(Sign::On)).expect("a picture"))
-            ))));
 
         // Each sign is a PNG file of the size of a menu, and not the file
         // of another sign.
@@ -1474,13 +1438,13 @@ mod tests {
     fn an_item_keeps_its_id_while_the_menu_changes() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let connect_codex = before
-            .find(14)
+        let start_bridge = before
+            .find(12)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 23;
+        let quit = 16;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1495,17 +1459,17 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&connect_codex), Some(14));
+        assert_eq!(find(&start_bridge), Some(12));
         assert_eq!(find(&Action::Quit), Some(quit));
-        // The Cancel of Claude Code is gone, and its id is no other item.
-        assert!(after.find(12).is_none());
+        // The line of Claude Code is gone, and its id is no other item.
+        assert!(after.find(8).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(22).expect("the start at login");
+        let switch = after.find(15).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1535,12 +1499,12 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(22, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(15, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
-        // The app has the steps of its run now: its submenu is read again.
-        assert_eq!(parents, [app.id]);
+        // The line of an app has no submenu: nothing to read again.
+        assert_eq!(parents, Vec::<i32>::new());
         assert_eq!(changes(&before, &before), Changes::default());
     }
 
@@ -1555,14 +1519,13 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [7, 17]);
+        assert_eq!(submenus, [7, 10]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
-        // The apps are one level down, behind the line of the clients. The
-        // hosts are lines of the top, with nothing behind them.
-        assert_eq!(unread_submenus(&tree, 2), [8, 13]);
-        assert_eq!(unread_submenus(&tree, 3), Vec::<i32>::new());
+        // The apps are lines of the clients, with nothing behind them, as
+        // the hosts are lines of the top.
+        assert_eq!(unread_submenus(&tree, 2), Vec::<i32>::new());
     }
 
     #[test]

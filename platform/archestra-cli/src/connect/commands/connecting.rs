@@ -67,6 +67,18 @@ pub fn connect(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
     exit
 }
 
+/// [`connect`] as a step of another run, which ends the events itself.
+pub(super) fn connect_within(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
+    let mut handed_over = false;
+    match run(args, host, &mut handed_over) {
+        Ok(exit) => exit,
+        Err(stop) => {
+            host.terminal.warn(&stop.text);
+            stop.exit
+        }
+    }
+}
+
 fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Result<Exit, Stop> {
     if args.sign_in {
         return sign_in_only(args, host);
@@ -521,6 +533,12 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                     approved,
                 )
             }
+            None if args.grant_only => {
+                return Err(failed(format!(
+                    "archestra is not signed in to {}, so it connects no app with no approval. Run `archestra login`. {nothing_else}",
+                    crate::contexts::host_of(remote.base_url())
+                )));
+            }
             None => {
                 // With no sign-in yet, the approval is this program's
                 // sign-in: the browser approves it alone, and the deployment
@@ -799,10 +817,12 @@ fn every_unconnected(
     let ids: Vec<String> = rows
         .iter()
         .filter(|row| {
+            // A setup of an earlier revision gets today's.
             matches!(
                 row.status,
                 Status::NotConnected
                     | Status::Remembered
+                    | Status::UpdateAvailable
                     | Status::Elsewhere { .. }
                     | Status::ElsewhereUnknown
             )

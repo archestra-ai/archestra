@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use tokio::runtime::Runtime;
 
+use super::ConnectArgs;
 use super::connecting::{Connected, Reporter, failure_text, stop_of};
 use super::disconnecting::{Gone, How, remove_client};
 use super::signing_in::{self, SignedIn};
@@ -32,6 +33,7 @@ use super::{
 };
 use crate::connect::approval::{self, Fresh, PlanFetchError};
 use crate::connect::apps::App;
+use crate::connect::choice;
 use crate::connect::events::{AppState, Event, SignInState};
 use crate::connect::manifest::{self, Manifest};
 use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part};
@@ -192,11 +194,12 @@ pub(super) fn reconnect(
     // The parts the person keeps off on this computer stay off, unless this
     // run turns them on again. A Connect page click chose the parts: the
     // plan gives what it asked for, the parts turned off here included.
+    // The parts chosen off for every app stay off too.
     let kept_off: Vec<Part> = match (&kept, &record) {
         _ if from_page => Vec::new(),
-        (Kept::Receipt(receipt), _) => receipt.off.clone(),
-        (Kept::Record, Some(record)) => record.off.clone(),
-        (Kept::Record, None) => Vec::new(),
+        (Kept::Receipt(receipt), _) => choice::with_chosen(engine.env.home(), &receipt.off),
+        (Kept::Record, Some(record)) => choice::with_chosen(engine.env.home(), &record.off),
+        (Kept::Record, None) => choice::off(engine.env.home()),
     };
     let off: Vec<Part> = kept_off
         .iter()
@@ -324,7 +327,8 @@ enum Kept {
 /// The receipt is of the deployment at `remote`, whose context is
 /// `context`.
 /// The parts the person turned off on this computer for the app `id` of
-/// this deployment: in its receipt, or in what the deployment remembers.
+/// this deployment: in its receipt, or in what the deployment remembers,
+/// and the parts chosen off for every app.
 pub(super) fn kept_off(
     home: &std::path::Path,
     remote: &Remote,
@@ -336,12 +340,13 @@ pub(super) fn kept_off(
         .flatten()
         .filter(|receipt| is_of(receipt, remote, context))
     {
-        return receipt.off;
+        return choice::with_chosen(home, &receipt.off);
     }
-    context
+    let kept = context
         .and_then(|context| remembered::load(home, context, id))
         .map(|record| record.off)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    choice::with_chosen(home, &kept)
 }
 
 fn is_of(receipt: &Receipt, remote: &Remote, context: Option<&Context>) -> bool {
@@ -968,7 +973,21 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
 /// its next client, or after its last one, and takes back what it did.
 pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     let exit = match connect_deployment(name, host) {
-        Ok(exit) => exit,
+        // A deployment that signs this computer in: every app on it
+        // connects with the sign-in, or the sign-in comes first.
+        Ok((Exit::Done, Some(target))) => {
+            host.terminal.say("");
+            super::connecting::connect_within(
+                &ConnectArgs {
+                    context: Some(target),
+                    all: true,
+                    yes: true,
+                    ..ConnectArgs::default()
+                },
+                host,
+            )
+        }
+        Ok((exit, _)) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             stop.exit
@@ -978,7 +997,13 @@ pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     exit
 }
 
-fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, Stop> {
+/// Connects the deployment and the apps it remembers. With it, the name of
+/// the context when the deployment signs this computer in, so that the
+/// other apps connect with the sign-in too.
+fn connect_deployment(
+    name: Option<&str>,
+    host: &mut Host<'_>,
+) -> Result<(Exit, Option<String>), Stop> {
     let engine = Engine {
         env: host.env,
         runner: host.runner,
@@ -1039,7 +1064,10 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
         // The person cancelled, in the middle or after the last client:
         // the run takes back what it did, as `connect --all` does.
         _ if cancel.is_requested() => {
-            return Ok(end_cancelled(&engine, &runtime, bridge, trail, terminal));
+            return Ok((
+                end_cancelled(&engine, &runtime, bridge, trail, terminal),
+                None,
+            ));
         }
         Ok(made) => made,
         Err(reason) => {
@@ -1049,13 +1077,17 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
             for line in undone.lines() {
                 terminal.say(&line);
             }
-            return Ok(Exit::Failed);
+            return Ok((Exit::Failed, None));
         }
     };
+    let signs_in = manifest
+        .as_ref()
+        .filter(|manifest| manifest.cli_grant)
+        .map(|_| target.name.clone());
     let (name, address) = (&target.name, &target.base_url);
     if made.already {
         terminal.say(&format!("`{name}` (`{address}`) is connected already."));
-        return Ok(Exit::Done);
+        return Ok((Exit::Done, signs_in));
     }
     for moved in &made.on {
         if matches!(moved.end, Reconnected::FirstTime(_)) {
@@ -1078,7 +1110,7 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
             "The MCP bridge is not linked to `{name}`, so it is stopped. `archestra bridge start` links it."
         ));
     }
-    Ok(Exit::Done)
+    Ok((Exit::Done, signs_in))
 }
 
 /// `archestra context disconnect [<name>]`: every client of the connected

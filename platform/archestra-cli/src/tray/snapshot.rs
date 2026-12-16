@@ -70,6 +70,8 @@ pub struct Check {
     pub page_only: Vec<String>,
     /// It offers the sign-in of `archestra login`.
     pub sign_in: bool,
+    /// The apps connected to it by an earlier revision of their setup.
+    pub outdated: Vec<String>,
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
@@ -82,6 +84,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
         offered: None,
         page_only: Vec::new(),
         sign_in: false,
+        outdated: Vec::new(),
     };
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
@@ -122,6 +125,21 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                     .map(|app| app.id.clone())
                     .collect(),
                 sign_in: manifest.cli_grant,
+                outdated: manifest
+                    .apps
+                    .iter()
+                    .filter(|app| {
+                        receipt::load(home, &app.id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|receipt| {
+                                crate::connect::remote::origin_of(&receipt.base_url)
+                                    == crate::connect::remote::origin_of(base_url)
+                                    && receipt.revision < app.revision
+                            })
+                    })
+                    .map(|app| app.id.clone())
+                    .collect(),
             }
         }
         Err(ManifestError::Remote(_)) => unreachable,
@@ -276,6 +294,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 keeps_setups: false,
                 upload: false,
                 account: Account::NotOffered,
+                chosen_off: Vec::new(),
                 signs: sources.signs,
             };
         }
@@ -322,6 +341,7 @@ pub fn read(sources: &Sources<'_>) -> State {
             current.map(|current| current.base_url.as_str()),
             check,
         ),
+        chosen_off: crate::connect::choice::off(home),
         signs: sources.signs,
     }
 }
@@ -455,6 +475,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         keeps_setups: false,
         upload: false,
         account: Account::NotOffered,
+        chosen_off: Vec::new(),
         signs: false,
     }
 }
@@ -863,6 +884,7 @@ mod tests {
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: false,
+            outdated: Vec::new(),
         };
         let stopped = Status {
             running: false,
@@ -927,6 +949,7 @@ mod tests {
             offered: None,
             page_only: Vec::new(),
             sign_in,
+            outdated: Vec::new(),
         };
         let account = |check: Option<&Check>| {
             read_with(home.path(), stopped, check, &Runs::default()).account
@@ -963,6 +986,7 @@ mod tests {
             offered: None,
             page_only: Vec::new(),
             sign_in: false,
+            outdated: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&check)),
@@ -1083,6 +1107,7 @@ mod tests {
             offered: None,
             page_only: Vec::new(),
             sign_in: false,
+            outdated: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&answered)),

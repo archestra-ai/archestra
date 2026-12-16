@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use account::{
-    AccountArgs, LLM_PROXY_VARIABLE, RunAppArgs, TokenArgs, TokenFor, TokenFormat, logout,
-    run_without_llm_proxy, status, token,
+    AccountArgs, LLM_PROXY_VARIABLE, PartsArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
+    logout, parts, run_without_llm_proxy, status, token,
 };
 pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
 pub use disconnecting::{disconnect, disconnect_all, disconnect_app};
@@ -110,6 +110,10 @@ pub struct ConnectArgs {
     /// `archestra login`: every app that the deployment can set up, each
     /// through the one approval, which signs this computer in.
     pub login: bool,
+    /// `--grant-only` (the tray icon's connect of a new app): only with the
+    /// sign-in of this computer. A run that would need an approval in the
+    /// browser fails instead.
+    pub grant_only: bool,
 }
 
 /// `archestra disconnect [<app>] [options]`.

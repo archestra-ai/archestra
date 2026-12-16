@@ -203,6 +203,9 @@ fn main() -> ExitCode {
         Command::Logout(args) => {
             for_the_apps_with(Shown::Terminal, |host| commands::logout(&args, host))
         }
+        Command::Parts(args) => {
+            for_the_apps_with(Shown::Terminal, |host| commands::parts(&args, host))
+        }
         Command::Token(args) => {
             let Some(home) = std::env::home_dir() else {
                 eprintln!("archestra: cannot find the home folder");

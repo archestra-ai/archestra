@@ -11,8 +11,9 @@ use std::path::Path;
 use serde_json::json;
 
 use super::{ConnectArgs, DisconnectArgs, Exit, Host, connect, disconnect};
-use crate::connect::receipt;
+use crate::connect::plan::Part;
 use crate::connect::remote::{Remote, origin_of};
+use crate::connect::{choice, receipt, remembered};
 use crate::contexts;
 use crate::grant::{self, GrantError, Purpose};
 
@@ -296,6 +297,120 @@ fn deployment_of(args: &AccountArgs, home: &Path, host: &mut Host<'_>) -> Option
             None
         }
     }
+}
+
+/// `archestra parts [on|off <part>]`: what this computer connects, for
+/// every app and every deployment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartsArgs {
+    /// `None`: show the choice.
+    pub set: Option<(Part, bool)>,
+    pub url: Option<String>,
+    pub context: Option<String>,
+    pub host: Option<String>,
+    /// The tray icon's run: an approval in the browser is not started.
+    pub grant_only: bool,
+}
+
+/// Shows or changes what this computer connects. A change applies to every
+/// app connected to the deployment now; the others take it when they
+/// connect.
+pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
+    let home = host.env.home().to_path_buf();
+    let Some((part, on)) = args.set else {
+        let off = choice::off(&home);
+        for part in choice::CHOOSABLE {
+            let state = if off.contains(&part) { "off" } else { "on" };
+            host.terminal.say(&format!("{:<14}{state}", part.label()));
+        }
+        return Exit::Done;
+    };
+    if let Err(error) = choice::set(&home, part, on) {
+        host.terminal
+            .warn(&format!("archestra could not keep the choice: {error}"));
+        return Exit::Failed;
+    }
+    if on {
+        forget_kept_off(&home, part);
+    }
+    let Some(origin) = deployment_of(
+        &AccountArgs {
+            url: args.url.clone(),
+            context: args.context.clone(),
+            host: args.host.clone(),
+            local: false,
+        },
+        &home,
+        host,
+    ) else {
+        // No deployment: the choice is kept for the next connect.
+        return Exit::Done;
+    };
+    let mut exit = Exit::Done;
+    for id in apps_of(&home, &origin) {
+        let changed = if on {
+            connect(
+                &ConnectArgs {
+                    app: Some(id),
+                    url: Some(origin.clone()),
+                    yes: true,
+                    parts: vec![part],
+                    grant_only: args.grant_only,
+                    no_open: args.grant_only,
+                    ..ConnectArgs::default()
+                },
+                host,
+            )
+        } else {
+            disconnect(
+                &DisconnectArgs {
+                    app: Some(id),
+                    yes: true,
+                    parts: vec![part],
+                    ..DisconnectArgs::default()
+                },
+                host,
+            )
+        };
+        if changed != Exit::Done {
+            exit = Exit::Failed;
+        }
+    }
+    host.terminal.say(&format!(
+        "{} is {} for every app.",
+        part.label(),
+        if on { "on" } else { "off" }
+    ));
+    exit
+}
+
+/// `part` is on again: no app keeps it off on this computer, of any
+/// deployment it remembers.
+fn forget_kept_off(home: &Path, part: Part) {
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return;
+    };
+    for context in &contexts.contexts {
+        for (_, mut record) in remembered::of_context(home, context) {
+            if !record.off.contains(&part) {
+                continue;
+            }
+            record.off.retain(|kept| *kept != part);
+            if let Err(error) = remembered::save(home, context, &record) {
+                tracing::warn!(%error, "a remembered setup keeps the part off");
+            }
+        }
+    }
+}
+
+/// The apps connected to the deployment of `origin` on this computer.
+fn apps_of(home: &Path, origin: &str) -> Vec<String> {
+    crate::connect::apps::APPS
+        .iter()
+        .filter_map(|app| receipt::load(home, app.id).ok().flatten())
+        .filter(|receipt| origin_of(&receipt.base_url) == origin)
+        .map(|receipt| receipt.client_id)
+        .collect()
 }
 
 /// The apps whose receipt is a setup of the grant of `origin`.

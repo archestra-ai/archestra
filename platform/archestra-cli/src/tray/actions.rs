@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
 use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, branded};
+use super::snapshot::Check;
 use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
 use crate::connect::cancel::CANCEL_OPTION;
@@ -28,7 +29,9 @@ use crate::connect::paths::Environment;
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
-use crate::contexts::{self, BridgeControl, Context, ContextError, context_file, names};
+use crate::contexts::{
+    self, BridgeControl, Context, ContextError, context_file, names, same_address,
+};
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
@@ -692,6 +695,11 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 toggle_part(app, part, *on, seams);
             }
         }
+        Action::ChooseParts { part, on } => {
+            if let Some(part) = crate::connect::plan::Part::from_name(part) {
+                choose_part(part, *on, seams);
+            }
+        }
         Action::UseContext { name } | Action::ConnectContext { name } => {
             if let Some(context) = known(home, name) {
                 confirmed(&Operation::Connect(&context), seams);
@@ -797,6 +805,185 @@ fn sign_out(context: &Context, seams: &Seams<'_>) {
             &ran,
             &format!("The sign-out of {product} did not finish."),
         ));
+    }
+}
+
+/// "Choose what to connect": the part on or off for every app, now and at
+/// each connect. Turning a part off asks first.
+fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
+    let label = super::model::chosen_label(part);
+    if !on {
+        let question = Question {
+            text: format!("Turn off {label} for every client?"),
+            yes: "Turn off".to_owned(),
+            no: "Cancel".to_owned(),
+        };
+        if !seams.desktop.ask(&question) {
+            return;
+        }
+    }
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return busy(seams);
+    };
+    let home = seams.env.home();
+    let mut arguments = vec!["parts", if on { "on" } else { "off" }, part.name()];
+    let context = current(home);
+    if let Some(context) = &context {
+        arguments.extend(["--context", &context.name]);
+    }
+    // Never an approval in the browser from a switch.
+    arguments.push("--grant-only");
+    let ran = run(seams, &arguments, &cancel);
+    let state = if on { "on" } else { "off" };
+    if ran.succeeded() {
+        seams.desktop.notify(Notice::done(
+            format!("{label} is {state} for every client."),
+            &ran,
+        ));
+    } else {
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("{label} is {state} from now on, but not every client took it."),
+        ));
+    }
+}
+
+/// What the tray icon connected on its own lately: a set of apps whose
+/// connect did not finish is not tried again at every check.
+#[derive(Debug, Default)]
+pub struct AutoConnect {
+    tried: Mutex<Option<(Vec<&'static str>, Instant)>>,
+}
+
+/// How long a set of apps whose connect did not finish waits before the
+/// tray icon tries it again.
+const AUTO_CONNECT_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// The apps that a signed-in computer connects on its own now: on this
+/// computer, offered by the connected deployment, and neither connected nor
+/// kept by it (a client that the person disconnected stays off), or
+/// connected by an earlier revision of their setup. None while the
+/// deployment does not answer, offers no sign-in, or this computer is not
+/// signed in to it.
+pub fn waiting_apps(
+    env: &Environment,
+    runner: &dyn CommandRunner,
+    check: &Check,
+) -> Vec<&'static str> {
+    let home = env.home();
+    if !check.reachable || !check.sign_in {
+        return Vec::new();
+    }
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return Vec::new();
+    };
+    let Some(context) = contexts
+        .connected()
+        .filter(|context| same_address(&context.base_url, &check.base_url))
+    else {
+        return Vec::new();
+    };
+    if crate::grant::signed_in(home, &crate::connect::remote::origin_of(&check.base_url)).is_none()
+    {
+        return Vec::new();
+    }
+    let offered = check.offered.as_deref().unwrap_or_default();
+    apps::APPS
+        .iter()
+        .filter(|app| offered.iter().any(|id| id == app.id))
+        .filter(|app| match receipt::load(home, app.id) {
+            Ok(Some(_)) => check.outdated.iter().any(|id| id == app.id),
+            Ok(None) => {
+                remembered::load(home, context, app.id).is_none()
+                    && crate::connect::legacy::find(app.id, env).is_none()
+                    && app.is_found(env, runner)
+            }
+            Err(_) => false,
+        })
+        .map(|app| app.id)
+        .collect()
+}
+
+/// Connects the [`waiting_apps`] with the sign-in, with no question and no
+/// approval, when no run is in work. `true`: it ran.
+pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> bool {
+    let waiting = waiting_apps(seams.env, seams.runner, check);
+    // The caller dispatches it only while the tray icon is quiet: here no
+    // run of its own may have started since.
+    if waiting.is_empty() || !seams.runs.idle() {
+        return false;
+    }
+    {
+        let tried = memory.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        if tried
+            .as_ref()
+            .is_some_and(|(apps, at)| *apps == waiting && at.elapsed() < AUTO_CONNECT_RETRY)
+        {
+            return false;
+        }
+    }
+    let home = seams.env.home();
+    let Some(context) = current(home) else {
+        return false;
+    };
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return false;
+    };
+    tracing::info!(apps = ?waiting, "the tray icon connects the apps that wait, with the sign-in");
+    let ran = run(
+        seams,
+        &[
+            "connect",
+            "--all",
+            "--yes",
+            "--grant-only",
+            "--no-open",
+            "--context",
+            &context.name,
+        ],
+        &cancel,
+    );
+    let connected: Vec<&str> = waiting
+        .iter()
+        .filter(|id| {
+            receipt::load(home, id)
+                .ok()
+                .flatten()
+                .is_some_and(|receipt| {
+                    same_address(&receipt.base_url, &check.base_url)
+                        && !check.outdated.iter().any(|outdated| outdated == *id)
+                })
+        })
+        .filter_map(|id| apps::find(id).map(|app| app.label))
+        .collect();
+    let product = product_of(&context);
+    if ran.succeeded() {
+        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        if !connected.is_empty() {
+            seams.desktop.notify(Notice::plain(format!(
+                "Connected {} to {product}.",
+                names_of(&connected)
+            )));
+        }
+    } else {
+        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((waiting, Instant::now()));
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("A new client did not connect to {product}."),
+        ));
+    }
+    true
+}
+
+/// "A", "A and B", "A, B and C".
+fn names_of(labels: &[&str]) -> String {
+    match labels {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }
 
@@ -2672,6 +2859,191 @@ mod tests {
                 "Claude Code is already connected to Acme AI. Connect Cursor on the Connect page."
                     .to_owned()
             )
+        );
+    }
+
+    /// What the check of the tray icon found at `acme`: a deployment that
+    /// signs this computer in and offers Claude Code.
+    fn signing_in_check() -> Check {
+        Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: true,
+            update: None,
+            offered: Some(vec!["claude-code".to_owned()]),
+            page_only: Vec::new(),
+            sign_in: true,
+            outdated: Vec::new(),
+        }
+    }
+
+    /// Claude Code is on the computer of `home`.
+    fn with_claude_code(home: &Path) {
+        let program = home.join(".local/bin/claude");
+        std::fs::create_dir_all(program.parent().expect("a folder")).expect("folder");
+        std::fs::write(&program, "").expect("claude");
+    }
+
+    /// A signed-in computer connects an app that is new on it with the
+    /// sign-in, with no question and no approval, and says so once.
+    #[test]
+    fn a_new_app_connects_on_its_own_with_the_sign_in() {
+        let home = home();
+        with_claude_code(home.path());
+        let check = signing_in_check();
+        let test = Test::new(home.path());
+        // Not signed in: nothing waits, a connect would need the browser.
+        assert!(waiting_apps(&test.env, &NoCommands, &check).is_empty());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        assert_eq!(
+            waiting_apps(&test.env, &NoCommands, &check),
+            ["claude-code"]
+        );
+        // A deployment that does not sign in, or does not answer: none.
+        for other in [
+            Check {
+                sign_in: false,
+                ..signing_in_check()
+            },
+            Check {
+                reachable: false,
+                ..signing_in_check()
+            },
+        ] {
+            assert!(waiting_apps(&test.env, &NoCommands, &other).is_empty());
+        }
+
+        let program = Scripted::new(home.path()).then(|home, _| {
+            write_receipt(home, "claude-code", "https://acme.example.com", "setup");
+            said(0, &[])
+        });
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        assert!(auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(
+            program.runs(),
+            ["connect --all --yes --grant-only --no-open --context acme"]
+        );
+        assert!(person.asked().is_empty());
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.clone()),
+            Some("Connected Claude Code to Acme AI.".to_owned())
+        );
+        // Connected: nothing waits any more.
+        assert!(!auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs().len(), 1);
+    }
+
+    /// An app that the person disconnected stays off: the deployment keeps
+    /// its setup, and only a connect of the person brings it back. A setup
+    /// of an earlier revision is brought up to date.
+    #[test]
+    fn a_kept_app_stays_off_and_an_earlier_setup_is_brought_up_to_date() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").clone();
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup",
+        );
+        let receipt = receipt::load(home.path(), "claude-code")
+            .expect("a receipt")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &remembered::Remembered::of(&receipt))
+            .expect("remembered");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "claude-code")).expect("off");
+        assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
+
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup",
+        );
+        assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
+        let outdated = Check {
+            outdated: vec!["claude-code".to_owned()],
+            ..signing_in_check()
+        };
+        assert_eq!(
+            waiting_apps(&test.env, &NoCommands, &outdated),
+            ["claude-code"]
+        );
+    }
+
+    /// A connect of its own that did not finish is not tried again at the
+    /// next check, but after a while.
+    #[test]
+    fn an_auto_connect_that_failed_waits_before_it_tries_again() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let program =
+            Scripted::new(home.path()).then(|_, _| said(1, &["!The deployment said no."]));
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        let check = signing_in_check();
+        assert!(auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert!(person.notices().last().is_some_and(|notice| notice.failed));
+        assert!(!auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs().len(), 1);
+    }
+
+    /// "Choose what to connect" turns a part off for every client after a
+    /// yes, and on with no question, with no approval in the browser.
+    #[test]
+    fn a_choice_turns_a_part_off_and_on_for_every_client() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let off = Action::ChooseParts {
+            part: "proxy",
+            on: false,
+        };
+        let person = Person::answering(&[false]);
+        perform(&off, &test.seams(&program, &person));
+        assert!(program.runs().is_empty());
+        let person = Person::answering(&[true]);
+        perform(&off, &test.seams(&program, &person));
+        perform(
+            &Action::ChooseParts {
+                part: "proxy",
+                on: true,
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            program.runs(),
+            [
+                "parts off proxy --context acme --grant-only",
+                "parts on proxy --context acme --grant-only"
+            ]
+        );
+        assert_eq!(person.asked().len(), 1);
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.clone()),
+            Some("LLM proxy is on for every client.".to_owned())
         );
     }
 

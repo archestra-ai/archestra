@@ -408,7 +408,8 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ) {
         return reply.status(400).send({
           error: "invalid_scope",
-          error_description: "The connect scope is reserved for the archestra program.",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
         });
       }
       if (clientId) {
@@ -1082,7 +1083,8 @@ const authRoutes: FastifyPluginAsyncZod = async (fastify) => {
       ) {
         return reply.status(400).send({
           error: "invalid_scope",
-          error_description: "The connect scope is reserved for the archestra program.",
+          error_description:
+            "The connect scope is reserved for the archestra program.",
         });
       }
 

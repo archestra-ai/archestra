@@ -1,3 +1,5 @@
+-- drizzle-migration-linter: allow-breaking
+-- drizzle-migration-linter: reason=All constraints target dreamer_settings, created empty in this migration. There are no existing rows to check. Deleting an organization removes its settings; deleting a model or an LLM API key only clears the setting that names it.
 CREATE TABLE "dreamer_settings" (
 	"organization_id" text PRIMARY KEY NOT NULL,
 	"miner_llm_api_key_id" uuid,

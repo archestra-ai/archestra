@@ -126,7 +126,9 @@ export async function ensureCimdClientRegistered(
   // document; when absent, default to every scope a third-party client may
   // hold. The first-party CLI's connect scope is never included.
   if (metadata.scope?.split(" ").includes(CONNECT_OAUTH_SCOPE)) {
-    throw new CimdError("The connect scope is reserved for the archestra program.");
+    throw new CimdError(
+      "The connect scope is reserved for the archestra program.",
+    );
   }
   const scopes = metadata.scope
     ? metadata.scope.split(" ").filter(Boolean)

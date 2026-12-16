@@ -16,7 +16,11 @@ filesystem = "HFS+"
 files = [app]
 symlinks = {"Applications": "/Applications"}
 icon = defines["icon"]  # noqa: F821
-hide_extensions = [name]
+# No hide_extensions: dmgbuild hides an extension with a com.apple.FinderInfo
+# attribute on the app, which a signed app must not carry: codesign refuses to
+# sign it ("resource fork, Finder information, or similar detritus not
+# allowed") and `codesign --verify --strict` rejects it once signed. Finder
+# hides ".app" by default anyway.
 
 background = defines["background"]  # noqa: F821
 window_rect = ((200, 120), (640, 360))

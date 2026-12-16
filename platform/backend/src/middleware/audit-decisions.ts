@@ -224,6 +224,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: dreamer proposal × lesson; dreamer is not audited",
   },
+  dreamerTombstonesTable: {
+    audited: false,
+    reason:
+      "dreamer bookkeeping of retracted session pieces, written by deletes and runs, not by people",
+  },
   dreamerLabelsTable: {
     audited: false,
     reason:

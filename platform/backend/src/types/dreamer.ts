@@ -245,7 +245,7 @@ export type DreamerRun = z.infer<typeof DreamerRunSchema>;
 /** A run over each person's newest sessions; with no `sessions`, over all of them. */
 export const StartDreamerRunBodySchema = z
   .object({ sessions: z.number().int().min(1).max(100_000).optional() })
-  .optional();
+  .nullish();
 
 // === Settings ===
 

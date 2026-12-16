@@ -384,7 +384,16 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         if !manifest.takes_start_exclude() && !args.parts.is_empty() {
             for (id, _) in &wanted {
                 if let Some((row, _)) = first.iter().find(|(row, _)| row.app.id == *id) {
-                    let names: Vec<&str> = args.parts.iter().map(|part| part.label()).collect();
+                    // The launch check comes with the others: none to tick.
+                    let names: Vec<&str> = args
+                        .parts
+                        .iter()
+                        .filter(|part| part.is_resource())
+                        .map(|part| part.label())
+                        .collect();
+                    if names.is_empty() {
+                        continue;
+                    }
                     terminal.say(&format!(
                         "{}: the approval starts from the earlier setup. Turn on {} there.",
                         row.app.label,
@@ -499,12 +508,13 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             let mut one = apply(row, &started, &reporter, &engine, context.as_ref(), off);
             match &mut one {
                 Ended::Connected(connected) => {
-                    // The approval asked for the part, and the setup still
-                    // has none: the deployment does not give it.
+                    // The person asked for the part, and the approved
+                    // setup has none: it was left out there, or the
+                    // deployment does not give it.
                     let given = connected.plan.shown_parts();
                     for part in args.parts.iter().filter(|part| !given.contains(part)) {
                         terminal.say(&format!(
-                            "{}: this deployment does not give {}, so it stays off.",
+                            "{}: the approved setup has no {}, so it stays off.",
                             row.app.label,
                             part.label()
                         ));

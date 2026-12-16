@@ -3,6 +3,8 @@ import {
   programChanges,
   type RequestedApp,
   rowStart,
+  rowStartsFrom,
+  rowStatus,
   shownRequestApps,
 } from "./program-request.utils";
 
@@ -122,6 +124,23 @@ test("a current app shows only when its setup was revoked or the page chose othe
     "cursor",
     "opencode",
   ]);
+});
+
+test("a connected app the page chose other parts for says so", () => {
+  const chosen = {
+    ...app("claude-code"),
+    mode: "current" as const,
+    fromPage: { exclude: ["proxy" as const], gateway: null, plugins: null },
+  };
+  expect(rowStatus(chosen, "Claude Code")).toBe("Connected");
+  expect(
+    rowStartsFrom({
+      app: chosen,
+      label: "Claude Code",
+      deviceName: null,
+      appName: "Archestra",
+    }),
+  ).toBe("Starts from your choices on the Connect page.");
 });
 
 test("on Windows the details name the paths as Windows writes them", () => {

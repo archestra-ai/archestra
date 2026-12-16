@@ -1052,13 +1052,23 @@ impl AppSession<'_, '_> {
         }
         let mut reduced = receipt.clone();
         // The parts that come off leave the parts of the setup: the list
-        // and the tray icon show what stays.
-        if let Some(parts) = parts {
-            reduced.parts.retain(|status| {
-                Part::from_name(&status.part).is_none_or(|part| !parts.contains(&part))
-            });
-        }
+        // and the tray icon show what stays. A part with changes still in
+        // the receipt (its commands not yet undone, or failed) stays on, at
+        // every save: a run that stops part way shows what is on.
         let save = |reduced: &mut Receipt, rest: &[Option<UndoEntry>]| {
+            if let Some(parts) = parts {
+                reduced.parts = receipt
+                    .parts
+                    .iter()
+                    .filter(|status| {
+                        Part::from_name(&status.part).is_none_or(|part| {
+                            !parts.contains(&part)
+                                || rest.iter().flatten().any(|entry| entry.part == Some(part))
+                        })
+                    })
+                    .cloned()
+                    .collect();
+            }
             reduced.undo = rest.iter().flatten().cloned().collect();
             if from_file && !reduced.undo.is_empty() {
                 reduced.save(&home)
@@ -1115,30 +1125,11 @@ impl AppSession<'_, '_> {
         for item in &left_alone {
             self.say(Line::Warn(item.to_string()));
         }
-        let rest: Vec<UndoEntry> = rest.into_iter().flatten().collect();
-        let (receipt_after, revoke_token) = if rest.is_empty() {
+        let (receipt_after, revoke_token) = if rest.iter().all(Option::is_none) {
             receipt::remove(&home, &id)?;
             (None, from_file.then(|| receipt.revoke_token.clone()))
         } else {
-            // A part whose changes did not all come off stays on: it keeps
-            // its line in the list and the tray menu.
-            if let Some(parts) = parts {
-                reduced.parts = receipt
-                    .parts
-                    .iter()
-                    .filter(|status| {
-                        Part::from_name(&status.part).is_none_or(|part| {
-                            !parts.contains(&part)
-                                || rest.iter().any(|entry| entry.part == Some(part))
-                        })
-                    })
-                    .cloned()
-                    .collect();
-            }
-            reduced.undo = rest;
-            if from_file {
-                reduced.save(&home)?;
-            }
+            save(&mut reduced, &rest)?;
             (from_file.then_some(reduced), None)
         };
         Ok(DisconnectOutcome {

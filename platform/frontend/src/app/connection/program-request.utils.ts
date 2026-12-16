@@ -138,7 +138,9 @@ function earlierStart(app: RequestedApp): RowStart {
 /** The row's status, as `archestra connect` names it in the terminal. */
 export function rowStatus(app: RequestedApp, appName: string): string {
   if (app.revokedInArchestra) return `Disconnected in ${appName}`;
-  return app.mode === "update" ? "Update available" : "Not connected";
+  if (app.mode === "update") return "Update available";
+  // A connected app shows when the Connect page chose other parts for it.
+  return app.mode === "current" ? "Connected" : "Not connected";
 }
 
 /** Under the app's name: where its choices start, when that needs saying. */
@@ -153,6 +155,8 @@ export function rowStartsFrom(params: {
     return app.previous && !app.fromPage
       ? `You revoked its access in ${appName}. Approving connects it again, starting from its earlier choices.`
       : `You revoked its access in ${appName}. Approving connects it again.`;
+  if (app.mode === "current" && app.fromPage)
+    return "Starts from your choices on the Connect page.";
   if (app.mode !== "update") return null;
   if (app.fromPage) return "Starts from your choices on the Connect page.";
   if (app.fromProgram)

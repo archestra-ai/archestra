@@ -179,3 +179,46 @@ fn a_launch_check_the_setup_has_not_is_refused_without_an_approval() {
     assert_eq!(world.mock.starts().len(), starts, "no approval");
     assert!(world.receipt().is_some(), "still connected");
 }
+
+/// Asked for with a part the setup has not, the launch check waits for the
+/// approval of that part, which may bring it.
+#[test]
+fn a_launch_check_asked_for_with_another_part_goes_to_the_approval() {
+    let world = World::new();
+    let mut keeps = manifest();
+    keeps["setupRefresh"] = json!(true);
+    world.mock.set_manifest(keeps);
+    let mut plan = plan_json(EVERYTHING, &world.mock.base_url);
+    plan["steps"]
+        .as_array_mut()
+        .expect("the steps")
+        .retain(|step| step["part"] != "launch" && step["part"] != "proxy");
+    world.mock.set_plan("claude-code", plan);
+    let world = world.connected();
+    assert!(!shown(&world, Part::Launch) && !shown(&world, Part::Proxy));
+    let starts = world.mock.starts().len();
+    let mut person = Person::away();
+    let args = world.args(ConnectArgs {
+        app: Some("claude-code".to_owned()),
+        parts: vec![Part::Proxy, Part::Launch],
+        yes: true,
+        ..ConnectArgs::default()
+    });
+    let exit = world.connect(args, &mut person, &Machine::default());
+    assert!(
+        !person.text().contains("cannot turn it on")
+            && person.text().contains("Turn on LLM proxy there."),
+        "{}",
+        person.text()
+    );
+    assert_eq!(world.mock.starts().len(), starts + 1, "an approval");
+    // The mock approves the same setup: it still has neither part.
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(
+        person
+            .text()
+            .contains("the approved setup has no LLM proxy, so it stays off"),
+        "{}",
+        person.text()
+    );
+}

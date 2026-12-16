@@ -200,12 +200,20 @@ pub(super) fn reconnect(
     // here, and the ones this run turns on.
     // The approval chooses only the parts that connect the app to
     // Archestra: a part that comes with them (the launch check) cannot be
-    // asked for, and an approval would not add it.
+    // asked for. An approval for the other parts may bring it; with none
+    // to ask for, there is no approval to start.
     let given = plan.shown_parts();
+    let missing = |part: &&Part| !given.contains(part);
+    let asks = client
+        .turn_on
+        .iter()
+        .filter(missing)
+        .any(|part| part.is_resource());
     if let Some(part) = client
         .turn_on
         .iter()
-        .find(|part| !part.is_resource() && !given.contains(part))
+        .filter(missing)
+        .find(|part| !asks && !part.is_resource())
     {
         stays_off(&plan.revoke_token);
         return Reconnected::Failed(format!(

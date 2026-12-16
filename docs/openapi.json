@@ -211349,6 +211349,9 @@
                       "run": {
                         "type": "string",
                         "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "signIn": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -216411,6 +216414,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "signIn": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -216424,7 +216430,8 @@
                     "userCode",
                     "expiresAt",
                     "kind",
-                    "clients"
+                    "clients",
+                    "signIn"
                   ],
                   "additionalProperties": false
                 }
@@ -216752,6 +216759,27 @@
                     "required": [
                       "decision",
                       "setups"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "decision": {
+                        "type": "string",
+                        "enum": [
+                          "approve"
+                        ]
+                      },
+                      "signIn": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "decision",
+                      "signIn"
                     ]
                   },
                   {

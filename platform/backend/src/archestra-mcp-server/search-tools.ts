@@ -23,13 +23,15 @@ import {
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import safeRegex from "safe-regex2";
 import { z } from "zod";
-import type { TargetInstallCaller } from "@/clients/mcp-client";
+import type {
+  TargetInstallCaller,
+  TargetInstallRefusal,
+} from "@/clients/mcp-client";
 import logger from "@/logging";
 import {
   AgentModel,
   ConversationEnabledToolModel,
   InternalMcpCatalogModel,
-  McpServerModel,
 } from "@/models";
 import {
   isAppaDelegatedRun,
@@ -211,6 +213,8 @@ type SearchCandidate = {
   server: string | null;
   catalogName: string | null;
   available: boolean;
+  /** Why a tool that is not available cannot run, in words for the model. */
+  unavailableReason: string | null;
   inputParameters: InputParameterSummary[];
   searchText: {
     name: string;
@@ -348,6 +352,7 @@ export const __test = {
       server: null,
       catalogName: null,
       available: true,
+      unavailableReason: null,
       inputParameters: [],
       searchText: buildSearchText({
         name: input.toolName,
@@ -458,12 +463,40 @@ async function getSearchableTools(params: {
     organizationId,
     exclusionSets,
   });
-  // Describe each third-party tool the way the installation its run_tool call
-  // would use describes it, before ranking reads the descriptions.
+  // Resolve the same row that run_tool dispatches and use it for both
+  // availability and descriptions. An older duplicate must not supply a
+  // connection for the first (newest) discoverable tool of the same name.
+  const tools = [...assignedTools, ...discoverableTools];
+  const seenNames = new Set<string>();
+  const mcpTools = tools.filter((tool) => {
+    if (seenNames.has(tool.name)) return false;
+    seenNames.add(tool.name);
+    return tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID;
+  });
+  const listing = { agentId, tokenAuth: params.tokenAuth };
+  let installs:
+    | {
+        installByToolName: Map<string, string>;
+        refusalByToolName: Map<string, TargetInstallRefusal>;
+      }
+    | undefined;
+  if (mcpTools.length) {
+    // Dynamic import: mcp-client reaches the built-in tools that call it.
+    const { default: mcpClient } = await import("@/clients/mcp-client");
+    installs = await mcpClient.resolveToolInstallsForCaller({
+      ...listing,
+      tools: mcpTools,
+      search: {
+        assignedNames,
+        exclusionSets,
+        visibleCatalogIds: new Set(tools.map((tool) => tool.catalogId)),
+      },
+    });
+  }
   const describedTools = await describeToolsForCaller({
-    tools: [...assignedTools, ...discoverableTools],
-    agentId,
-    tokenAuth: params.tokenAuth,
+    ...listing,
+    tools,
+    installByToolName: installs?.installByToolName,
   });
   // OpenAPPA runtime and policy read tools are reachable on every agent when
   // the feature is on; policy writes come only from assignment or Auto mode.
@@ -567,7 +600,6 @@ async function getSearchableTools(params: {
       : [];
 
   const catalogsById = await getCatalogsById(filteredTools);
-  const catalogsWithInstalls = await getCatalogIdsWithInstalls(filteredTools);
   const candidates = new Map<string, SearchCandidate>();
   // First occurrence wins on duplicate names: assigned tools come before the
   // discoverable ones, and the discoverable set is ordered newest-first — the
@@ -597,7 +629,8 @@ async function getSearchableTools(params: {
           tool.catalogId != null
             ? (catalogsById.get(tool.catalogId) ?? null)
             : null,
-        catalogsWithInstalls,
+        hasInstall: installs?.installByToolName.has(tool.name) ?? false,
+        refusal: installs?.refusalByToolName.get(tool.name),
       }),
     );
   }
@@ -619,6 +652,26 @@ async function getSearchableTools(params: {
   );
 }
 
+function connectionGuidance(refusal: TargetInstallRefusal | undefined): string {
+  switch (refusal) {
+    case "organization_token":
+      return "This tool requires a personal or team token. Switch tokens to use it.";
+    case "browser_runtime_unavailable":
+      return "The browser runtime is unavailable in this environment. Ask an administrator to check the browser settings.";
+    case "no_enterprise_install":
+      return "Ask an administrator to install the enterprise-managed MCP server.";
+    case "missing_token_auth":
+      return "Authenticate with a gateway token to use this tool.";
+    case "reconnect_required":
+      return "Reconnect the MCP server to use this tool.";
+    case "no_install":
+      return "No MCP connection is available for this account. Ask the user to connect the server in the MCP registry.";
+    case "missing_catalog_id":
+    case undefined:
+      return "This connection is unavailable. Ask an administrator to check access to the MCP server.";
+  }
+}
+
 function toAssignedToolCandidate(params: {
   tool: {
     name: string;
@@ -627,19 +680,20 @@ function toAssignedToolCandidate(params: {
     catalogId: string | null;
   };
   catalog: SearchCatalogMeta | null;
-  catalogsWithInstalls: Set<string>;
+  hasInstall: boolean;
+  refusal?: TargetInstallRefusal;
 }): SearchCandidate {
-  const { catalog, catalogsWithInstalls, tool } = params;
+  const { catalog, hasInstall, tool } = params;
   const source = archestraMcpBranding.isToolName(tool.name)
     ? "archestra"
     : "mcp";
-  // Built-in Archestra tools and proxy-sniffed tools (no catalog) are always
-  // available; a third-party tool is available only while its catalog still
-  // has an installed connection.
+  // Hosted apps run in-process. Like built-ins and proxy-sniffed tools,
+  // they do not need an upstream installation.
   const available =
-    source === "archestra" || tool.catalogId == null
-      ? true
-      : catalogsWithInstalls.has(tool.catalogId);
+    source === "archestra" ||
+    tool.catalogId == null ||
+    catalog?.serverType === "app" ||
+    hasInstall;
   const parsedToolName =
     source === "mcp"
       ? parseFullToolName(tool.name)
@@ -666,6 +720,7 @@ function toAssignedToolCandidate(params: {
     server: parsedToolName.serverName ?? null,
     catalogName: source === "mcp" ? (catalog?.name ?? null) : null,
     available,
+    unavailableReason: available ? null : connectionGuidance(params.refusal),
     inputParameters,
     searchText: buildSearchText({
       name: tool.name,
@@ -689,6 +744,7 @@ function toDelegationToolCandidate(tool: Tool): SearchCandidate {
     server: null,
     catalogName: null,
     available: true,
+    unavailableReason: null,
     inputParameters,
     searchText: buildSearchText({
       name: tool.name,
@@ -723,26 +779,6 @@ async function getCatalogsById(
         serverType: catalog.serverType,
       },
     ]),
-  );
-}
-
-// A tool is runnable only while its catalog still has an installed connection;
-// this resolves, in one query, which of the given tools' catalogs do.
-async function getCatalogIdsWithInstalls(
-  tools: Array<{ catalogId: string | null }>,
-): Promise<Set<string>> {
-  const catalogIds = Array.from(
-    new Set(
-      tools
-        .map((tool) => tool.catalogId)
-        .filter((catalogId): catalogId is string => catalogId != null),
-    ),
-  );
-  const installs = await McpServerModel.findByCatalogIds(catalogIds);
-  return new Set(
-    installs
-      .map((server) => server.catalogId)
-      .filter((catalogId): catalogId is string => catalogId != null),
   );
 }
 
@@ -950,9 +986,7 @@ function toSearchResult(candidate: SearchCandidate) {
     source: candidate.source,
     server: candidate.server,
     available: candidate.available,
-    unavailableReason: candidate.available
-      ? null
-      : "MCP connection not installed — reconnect the server to use this tool.",
+    unavailableReason: candidate.unavailableReason,
     params: formatParamsSignature(candidate.inputParameters),
   };
 }

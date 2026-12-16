@@ -439,7 +439,7 @@ type TargetInstall = {
 };
 
 /** Why no installation can serve a tool call for this caller. */
-type TargetInstallRefusal =
+export type TargetInstallRefusal =
   | "browser_runtime_unavailable"
   | "reconnect_required"
   | "no_enterprise_install"
@@ -5370,12 +5370,18 @@ class McpClient {
    * mode overriding a static pin, the catalog's service-account pin, then the
    * caller's own, team, and org connections) without connecting upstream or
    * recording anything. Listing surfaces use it to describe a tool the way the
-   * installation that will run it describes it. Keyed by tool name; tools
-   * whose call would be refused are absent.
+   * installation that will run it describes it. Keep refusals separate so
+   * search can explain how to recover without disclosing installation IDs.
    */
   async resolveToolInstallsForCaller(params: {
     agentId: string;
     tokenAuth?: TargetInstallCaller;
+    /** Search can list both assigned and dynamically discoverable tools. */
+    search?: {
+      assignedNames: ReadonlySet<string>;
+      exclusionSets: AgentToolExclusionSets;
+      visibleCatalogIds: ReadonlySet<string | null>;
+    };
     tools: Array<{
       name: string;
       catalogId: string | null;
@@ -5383,14 +5389,15 @@ class McpClient {
       parameters?: unknown;
       meta?: Record<string, unknown> | null;
     }>;
-  }): Promise<Map<string, string>> {
+  }) {
     const { agentId, tokenAuth } = params;
-    const resolved = new Map<string, string>();
+    const installByToolName = new Map<string, string>();
+    const refusalByToolName = new Map<string, TargetInstallRefusal>();
     const tools = params.tools.filter(
       (tool) => tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID,
     );
     if (tools.length === 0) {
-      return resolved;
+      return { installByToolName, refusalByToolName };
     }
 
     const [assigned, accessAllTools] = await Promise.all([
@@ -5405,6 +5412,22 @@ class McpClient {
     for (const assignment of assigned) {
       if (!assignmentByName.has(assignment.toolName)) {
         assignmentByName.set(assignment.toolName, assignment);
+      }
+    }
+    // Mirror dispatch when two catalogs share a name. Only an excluded
+    // assignment can yield to a dynamically discovered row. Otherwise the
+    // first assignment wins, and its own catalog must be visible.
+    const { search } = params;
+    if (search) {
+      for (const [name, assignment] of assignmentByName) {
+        if (
+          !search.assignedNames.has(name) &&
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name },
+            search.exclusionSets,
+          )
+        )
+          assignmentByName.delete(name);
       }
     }
     const assignments = tools.map((tool): McpToolAssignment => {
@@ -5448,25 +5471,53 @@ class McpClient {
       pinnedServers,
     );
 
+    // Search lists whole catalogs. Resolve each distinct connection policy
+    // once per listing, including refusals, so a managed browser lookup or
+    // connection log does not repeat for every tool on the same server.
+    const installs = new Map<
+      string,
+      TargetInstall | { refusal: TargetInstallRefusal }
+    >();
     for (const assignment of assignments) {
+      if (
+        search &&
+        (!search.visibleCatalogIds.has(assignment.catalogId) ||
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name: assignment.toolName },
+            search.exclusionSets,
+          ))
+      ) {
+        continue;
+      }
       const catalogItem = assignment.catalogId
         ? catalogItems.get(assignment.catalogId)
         : undefined;
       // Hosted apps serve their tools in-process; there is no install to pick.
       if (!catalogItem || catalogItem.serverType === "app") continue;
-      const target = await this.resolveTargetInstall({
-        tool: assignment,
-        toolName: assignment.toolName,
-        owner: agentOwner(agentId),
-        tokenAuth,
-        catalogItem,
-        serverLookup,
-      });
-      if (!("refusal" in target)) {
-        resolved.set(assignment.toolName, target.targetMcpServerId);
+      const key = JSON.stringify([
+        catalogItem.id,
+        assignment.credentialResolutionMode,
+        assignment.mcpServerId,
+      ]);
+      let target = installs.get(key);
+      if (!target) {
+        target = await this.resolveTargetInstall({
+          tool: assignment,
+          toolName: assignment.toolName,
+          owner: agentOwner(agentId),
+          tokenAuth,
+          catalogItem,
+          serverLookup,
+        });
+        installs.set(key, target);
+      }
+      if ("refusal" in target) {
+        refusalByToolName.set(assignment.toolName, target.refusal);
+      } else {
+        installByToolName.set(assignment.toolName, target.targetMcpServerId);
       }
     }
-    return resolved;
+    return { installByToolName, refusalByToolName };
   }
 
   /**

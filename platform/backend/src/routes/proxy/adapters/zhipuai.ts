@@ -27,7 +27,7 @@ import {
   extractCommonToolCallArguments,
 } from "@/types";
 import { fetchWithAbortSignal } from "@/utils/client-disconnect-signal";
-import { toOpenAiStreamUsage } from "./openai-sse-chunk";
+import { toOpenAiStreamUsageWithCache } from "./openai-sse-chunk";
 import { upstreamHttpError } from "./upstream-http-error";
 
 // =============================================================================
@@ -538,8 +538,14 @@ class ZhipuaiResponseAdapter implements LLMResponseAdapter<ZhipuaiResponse> {
     if (!this.response.usage) {
       return { inputTokens: 0, outputTokens: 0 };
     }
-    const { input, output } = zhipuaiUsageTokens(this.response.usage);
-    return { inputTokens: input, outputTokens: output };
+    const { input, output, cacheRead } = zhipuaiUsageTokens(
+      this.response.usage,
+    );
+    return {
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadTokens: cacheRead,
+    };
   }
 
   getFinishReasons(): string[] {
@@ -705,9 +711,11 @@ class ZhipuaiStreamAdapter implements LLMStreamAdapter<
     // `include_usage` request sends it on a trailing chunk with `choices: []` —
     // returning early on that chunk would drop the token counts entirely.
     if (chunk.usage) {
+      const { input, output, cacheRead } = zhipuaiUsageTokens(chunk.usage);
       this.state.usage = {
-        inputTokens: chunk.usage.prompt_tokens ?? 0,
-        outputTokens: chunk.usage.completion_tokens ?? 0,
+        inputTokens: input,
+        outputTokens: output,
+        cacheReadTokens: cacheRead,
       };
     }
 
@@ -889,7 +897,7 @@ class ZhipuaiStreamAdapter implements LLMStreamAdapter<
     // carries no streamable content), so without this the synthesized final
     // chunk is the client's last chance to learn the token counts and it
     // arrives empty. Shape mirrors `toProviderResponse()` below.
-    const usage = toOpenAiStreamUsage(this.state.usage);
+    const usage = toOpenAiStreamUsageWithCache(this.state.usage);
     if (usage) {
       finalChunk.usage = usage;
     }
@@ -933,13 +941,9 @@ class ZhipuaiStreamAdapter implements LLMStreamAdapter<
             : ((this.state.stopReason as Zhipuai.Types.FinishReason) ?? "stop"),
         },
       ],
-      usage: {
-        prompt_tokens: this.state.usage?.inputTokens ?? 0,
-        completion_tokens: this.state.usage?.outputTokens ?? 0,
-        total_tokens:
-          (this.state.usage?.inputTokens ?? 0) +
-          (this.state.usage?.outputTokens ?? 0),
-      },
+      usage: toOpenAiStreamUsageWithCache(
+        this.state.usage ?? { inputTokens: 0, outputTokens: 0 },
+      ),
     };
   }
 }

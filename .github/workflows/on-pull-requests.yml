@@ -985,6 +985,8 @@ jobs:
             rustup show
             pnpm exec turbo build --filter="@backend^..."
           }
+          # The Dreamer's curator agent: a plain binary the backend spawns, not a package.
+          (cd archestra-rs && cargo build --release --locked -p dreamer-curator-agent)
 
       - name: Verify native addons and pack shard dependencies
         id: bundle
@@ -993,7 +995,8 @@ jobs:
         run: |
           node ../.github/scripts/verify-backend-napi.cjs
           tar -czf /tmp/backend-test-napi.tar.gz \
-            archestra-rs/{app-runtime-rs,dreamer-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node
+            archestra-rs/{app-runtime-rs,dreamer-rs,image-rs,openappa-rs,router-rs}/index.linux-x64-gnu.node \
+            archestra-rs/target/release/dreamer-curator-agent
           echo "artifact-name=backend-test-napi-${RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
 
       # A same-run artifact works even on a cold cache. Merge-group cache

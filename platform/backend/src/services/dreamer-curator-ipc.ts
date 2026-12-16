@@ -1,0 +1,186 @@
+/**
+ * The wire contract with the `dreamer-curator-agent` binary, mirrored from
+ * `archestra-rs/dreamer-curator-agent/src/ipc.rs`. Everything the binary sends
+ * is parsed strictly: it reads repo content chosen by a model.
+ */
+import { z } from "zod";
+
+// ===== stdin / stdout =====
+
+/** What the host decides per scope; the relay adds the socket and the token. */
+export interface CuratorScopeInput {
+  /** `null` for a personal scope that spans no single repo. */
+  canonical_repo: string | null;
+  commit_sha: string | null;
+  /** The read-only checkout at `commit_sha`; `null` runs without repo tools. */
+  repo_root: string | null;
+  corpus_stats: Record<string, unknown>;
+  insights: Array<{ insight_id: string } & Record<string, unknown>>;
+  budgets: Record<string, unknown>;
+  rejected_feedback: unknown[];
+  dismissed_insight_keys: string[];
+  system_prompt: string;
+  model: string;
+  max_turns: number;
+  timeout_secs: number;
+}
+
+export const CuratorOutputSchema = z.strictObject({
+  skipped: z.array(
+    z.strictObject({ insight_id: z.string(), reason: z.string() }),
+  ),
+});
+export type CuratorOutput = z.infer<typeof CuratorOutputSchema>;
+
+// ===== Socket: model turns =====
+
+const JsonObjectSchema = z.record(z.string(), z.unknown());
+
+const WireToolCallSchema = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  arguments: JsonObjectSchema,
+});
+
+export const WireMessageSchema = z.discriminatedUnion("role", [
+  z.strictObject({ role: z.literal("system"), content: z.string() }),
+  z.strictObject({ role: z.literal("user"), content: z.string() }),
+  z.strictObject({
+    role: z.literal("assistant"),
+    content: z.string(),
+    toolCalls: z.array(WireToolCallSchema),
+  }),
+  z.strictObject({
+    role: z.literal("tool"),
+    toolCallId: z.string(),
+    name: z.string(),
+    content: z.string(),
+    isError: z.boolean(),
+  }),
+]);
+export type WireMessage = z.infer<typeof WireMessageSchema>;
+
+const WireToolSchema = z.strictObject({
+  name: z.string().min(1),
+  description: z.string(),
+  parameters: JsonObjectSchema,
+});
+export type WireTool = z.infer<typeof WireToolSchema>;
+
+const WireToolChoiceSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("auto") }),
+  z.strictObject({ type: z.literal("none") }),
+  z.strictObject({ type: z.literal("required") }),
+  z.strictObject({
+    type: z.literal("tools"),
+    names: z.array(z.string()).min(1),
+  }),
+]);
+export type WireToolChoice = z.infer<typeof WireToolChoiceSchema>;
+
+/**
+ * The relay's own blob, echoed back by the agent: the provider SDK's
+ * assistant messages of every earlier turn, in order, so reasoning signatures
+ * survive across turns while the relay keeps no state between frames.
+ */
+export const ProviderMetaSchema = z.strictObject({
+  turns: z.array(
+    // Empty for a turn whose answer was empty.
+    z.array(z.looseObject({ role: z.literal("assistant") })),
+  ),
+});
+export type ProviderMeta = z.infer<typeof ProviderMetaSchema>;
+
+export const ChatTurnRequestSchema = z.strictObject({
+  token: z.string(),
+  messages: z.array(WireMessageSchema),
+  tools: z.array(WireToolSchema),
+  toolChoice: WireToolChoiceSchema.optional(),
+  providerMeta: ProviderMetaSchema.optional(),
+});
+export type ChatTurnRequest = z.infer<typeof ChatTurnRequestSchema>;
+
+export interface ChatTurnReply {
+  content: string;
+  toolCalls: Array<z.infer<typeof WireToolCallSchema>>;
+  usage: { inputTokens: number; outputTokens: number };
+  providerMeta: ProviderMeta;
+}
+
+// ===== Socket: host tools =====
+
+const TargetRefSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("repo_file"), rel_path: z.string() }),
+  z.strictObject({ kind: z.literal("repo_skill"), skill_path: z.string() }),
+  z.strictObject({ kind: z.literal("personal_settings"), path: z.string() }),
+  z.strictObject({ kind: z.literal("personal_skill"), name: z.string() }),
+  z.strictObject({ kind: z.literal("personal_rule") }),
+]);
+export const ResolveTargetArgsSchema = z.strictObject({
+  target: TargetRefSchema,
+  citations: z.array(z.string()),
+});
+export type ResolveTargetArgs = z.infer<typeof ResolveTargetArgsSchema>;
+
+export type ResolveTargetResult =
+  | {
+      status: "resolved";
+      destination: string;
+      base_text: string;
+      base_hash: string;
+      remaining_budget_lines: number;
+    }
+  | { status: "abstain"; reason: string };
+
+export const SubmitProposalArgsSchema = z.strictObject({
+  insight_ids: z.array(z.string()),
+  change: z.enum(["rule", "skill_edit", "new_skill", "setup"]),
+  target: TargetRefSchema,
+  edits: z.array(z.strictObject({ old: z.string(), new: z.string() })),
+  citations: z.array(z.string()),
+  grounding: z.array(
+    z.strictObject({
+      kind: z.enum([
+        "path",
+        "command",
+        "script",
+        "env",
+        "flag",
+        "skill",
+        "table",
+        "route",
+      ]),
+      value: z.string(),
+    }),
+  ),
+  rationale: z.string(),
+});
+export type SubmitProposalArgs = z.infer<typeof SubmitProposalArgsSchema>;
+
+export type SubmitProposalResult =
+  | { status: "accepted"; proposal_ref: string }
+  | { status: "rejected"; reason: string };
+
+export const HostToolRequestSchema = z.strictObject({
+  token: z.string(),
+  hostTool: z.enum(["resolve_target", "submit_proposal"]),
+  args: z.unknown(),
+  toolCallId: z.string().min(1),
+});
+
+/** The model's call a host tool answers; receipts are keyed on its id. */
+export interface HostToolCall {
+  toolCallId: string;
+}
+
+/** The host side of `resolve_target` and `submit_proposal` for one scope. */
+export interface CuratorHostTools {
+  resolveTarget(
+    args: ResolveTargetArgs,
+    call: HostToolCall,
+  ): Promise<ResolveTargetResult>;
+  submitProposal(
+    args: SubmitProposalArgs,
+    call: HostToolCall,
+  ): Promise<SubmitProposalResult>;
+}

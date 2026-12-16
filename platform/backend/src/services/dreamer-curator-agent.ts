@@ -1,0 +1,686 @@
+import { execFile, spawn } from "node:child_process";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import {
+  jsonSchema,
+  type ModelMessage,
+  type ToolChoice,
+  type ToolSet,
+  tool,
+} from "ai";
+import logger from "@/logging";
+import {
+  type ChatTurnReply,
+  type ChatTurnRequest,
+  ChatTurnRequestSchema,
+  type CuratorHostTools,
+  type CuratorOutput,
+  CuratorOutputSchema,
+  type CuratorScopeInput,
+  HostToolRequestSchema,
+  type ProviderMeta,
+  ResolveTargetArgsSchema,
+  SubmitProposalArgsSchema,
+  type WireMessage,
+  type WireTool,
+  type WireToolChoice,
+} from "./dreamer-curator-ipc";
+import { type DreamerModelParams, dreamerChatTurn } from "./dreamer-llm";
+
+/** `config.dreamer.curatorIsolation`. */
+export type CuratorIsolation = "process" | "sandbox";
+
+/** Why a run produced no result. Callers branch on `kind`. */
+export type CuratorRunFailure =
+  | { kind: "foreign_frame" }
+  | { kind: "protocol"; detail: string }
+  | { kind: "model_failed"; cause: unknown }
+  | { kind: "host_tool_failed"; tool: string; cause: unknown }
+  | { kind: "timed_out" }
+  | { kind: "aborted" }
+  | {
+      kind: "exited";
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      /** Kept for the caller, never logged: it may quote repo or model text. */
+      stderrTail: string;
+    }
+  | { kind: "invalid_output" }
+  | { kind: "spawn_failed"; cause: unknown };
+
+export type CuratorRunResult =
+  | { ok: true; output: CuratorOutput }
+  | { ok: false; failure: CuratorRunFailure };
+
+/** The model of the scope; the relay serves the agent's turns with it. */
+export type CuratorChatParams = Omit<
+  DreamerModelParams,
+  "system" | "abortSignal"
+>;
+
+/**
+ * Run the curator agent for one scope: a private socket relays its model turns
+ * to {@link dreamerChatTurn} and its host-tool calls to `hostTools`; the child
+ * gets no environment beyond what git needs, and its whole process group dies
+ * at the wall-clock limit, on `abortSignal`, or on the first relay failure.
+ */
+export async function runCuratorAgent(params: {
+  binaryPath: string;
+  isolation: CuratorIsolation;
+  input: CuratorScopeInput;
+  chat: CuratorChatParams;
+  hostTools: CuratorHostTools;
+  abortSignal?: AbortSignal;
+}): Promise<CuratorRunResult> {
+  const { binaryPath, isolation, input } = params;
+  if (isolation === "sandbox") await assertSandboxUsable();
+
+  const runController = new AbortController();
+  // A caller's abort also cancels the model call in flight.
+  params.abortSignal?.addEventListener("abort", () => runController.abort(), {
+    once: true,
+  });
+  const relay = await startCuratorRelay({
+    chat: params.chat,
+    hostTools: params.hostTools,
+    abortSignal: runController.signal,
+  });
+  try {
+    const workDir = path.join(relay.dir, "work");
+    await mkdir(workDir, { mode: 0o700 });
+    const cwd = input.repo_root ?? workDir;
+    const env: Record<string, string> = {
+      PATH:
+        isolation === "sandbox"
+          ? SANDBOX_PATH
+          : (process.env.PATH ?? SANDBOX_PATH),
+      HOME: workDir,
+      LC_ALL: "C",
+      GIT_NO_LAZY_FETCH: "1",
+      GIT_TERMINAL_PROMPT: "0",
+    };
+    const [command, args] =
+      isolation === "sandbox"
+        ? [
+            "bwrap",
+            bwrapArgs({
+              binaryPath,
+              repoRoot: input.repo_root,
+              runDir: relay.dir,
+              cwd,
+            }),
+          ]
+        : [binaryPath, []];
+    const stdin = JSON.stringify({
+      ...input,
+      socket_path: relay.socketPath,
+      token: relay.token,
+    });
+    const exit = await runChild({
+      command,
+      args,
+      cwd,
+      env,
+      stdin,
+      wallClockMs: (input.timeout_secs + KILL_GRACE_SECS) * 1000,
+      abortSignal: params.abortSignal,
+      relayFailed: relay.failed,
+    });
+    runController.abort();
+    await relay.settled();
+
+    const relayFailure = relay.failure();
+    if (relayFailure) return failed(relayFailure);
+    switch (exit.kind) {
+      case "timed_out":
+      case "aborted":
+        return failed({ kind: exit.kind });
+      case "spawn_failed":
+        return failed({ kind: "spawn_failed", cause: exit.cause });
+      case "relay_failed":
+        return failed({ kind: "protocol", detail: "relay failed" });
+      case "exited":
+        break;
+    }
+    if (exit.code !== 0) {
+      return failed({
+        kind: "exited",
+        code: exit.code,
+        signal: exit.signal,
+        stderrTail: exit.stderrTail,
+      });
+    }
+    const output = parseOutput(exit.stdout);
+    return output ? { ok: true, output } : failed({ kind: "invalid_output" });
+  } finally {
+    runController.abort();
+    await relay.close();
+  }
+}
+
+/**
+ * The agent binary: the image's copy, else the newest local cargo build.
+ * Throws with the build command when there is none.
+ */
+export function resolveCuratorAgentBinary(): string {
+  if (existsSync(IMAGE_BINARY)) return IMAGE_BINARY;
+  const builds = ["release", "debug"]
+    .map((profile) => path.join(CARGO_TARGET, profile, BINARY_NAME))
+    .filter((candidate) => existsSync(candidate))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  const [newest] = builds;
+  if (!newest) {
+    throw new Error(
+      `The ${BINARY_NAME} binary is missing: not at ${IMAGE_BINARY} nor under ${CARGO_TARGET}. Build it with \`cargo build -p ${BINARY_NAME}\` in platform/archestra-rs.`,
+    );
+  }
+  return newest;
+}
+
+/**
+ * The bwrap command line: no network, read-only system and repo, a fresh
+ * /tmp, and only the run's own directory (the socket) writable.
+ */
+function bwrapArgs(params: {
+  binaryPath: string;
+  repoRoot: string | null;
+  runDir: string;
+  cwd: string;
+}): string[] {
+  const roBind = (target: string) => ["--ro-bind", target, target];
+  return [
+    "--die-with-parent",
+    "--new-session",
+    "--unshare-all",
+    "--unshare-net",
+    ...roBind("/usr"),
+    // Merged-/usr systems have these as symlinks; the -try forms skip absent ones.
+    ...["/bin", "/lib", "/lib64", "/etc/ld.so.cache"].flatMap((target) => [
+      "--ro-bind-try",
+      target,
+      target,
+    ]),
+    "--proc",
+    "/proc",
+    "--dev",
+    "/dev",
+    "--tmpfs",
+    "/tmp",
+    // After the tmpfs, so paths under /tmp stay visible at the same place.
+    ...roBind(params.binaryPath),
+    ...(params.repoRoot ? roBind(params.repoRoot) : []),
+    "--bind",
+    params.runDir,
+    params.runDir,
+    "--chdir",
+    params.cwd,
+    "--",
+    params.binaryPath,
+  ];
+}
+
+/**
+ * The relay alone: a 0700 directory holding a socket that answers one frame
+ * per connection, checked against a fresh bearer token.
+ * @public — exported for testability
+ */
+export async function startCuratorRelay(params: {
+  chat: CuratorChatParams;
+  hostTools: CuratorHostTools;
+  abortSignal: AbortSignal;
+}) {
+  const dir = await mkdtemp(path.join(tmpdir(), "dreamer-"));
+  const socketPath = path.join(dir, "relay.sock");
+  if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
+    await rm(dir, { recursive: true, force: true });
+    throw new Error(
+      `The curator relay socket path is too long for a Unix socket: ${socketPath}`,
+    );
+  }
+  const token = randomBytes(32).toString("base64url");
+  const tokenBytes = Buffer.from(token);
+  let failure: CuratorRunFailure | undefined;
+  const failedController = new AbortController();
+  const inFlight = new Set<Promise<void>>();
+
+  const fail = (reason: CuratorRunFailure) => {
+    // Once the run is ending, a call cut short is a consequence, not a cause.
+    if (params.abortSignal.aborted) return;
+    failure ??= reason;
+    failedController.abort();
+  };
+
+  const handleFrame = async (line: string): Promise<unknown> => {
+    let frame: unknown;
+    try {
+      frame = JSON.parse(line);
+    } catch {
+      fail({ kind: "protocol", detail: "a frame is not JSON" });
+      return errorReply("malformed frame");
+    }
+    if (!hasToken(frame, tokenBytes)) {
+      fail({ kind: "foreign_frame" });
+      return errorReply("unauthorized");
+    }
+    if (failure || params.abortSignal.aborted) {
+      return errorReply("the run has ended");
+    }
+    if (typeof frame === "object" && frame !== null && "hostTool" in frame) {
+      return handleHostTool(frame);
+    }
+    const parsed = ChatTurnRequestSchema.safeParse(frame);
+    if (!parsed.success) {
+      fail({ kind: "protocol", detail: "invalid model turn frame" });
+      return errorReply("invalid model turn frame");
+    }
+    try {
+      return await relayChatTurn(parsed.data, params.chat, params.abortSignal);
+    } catch (error) {
+      if (error instanceof ProtocolError) {
+        fail({ kind: "protocol", detail: error.message });
+        return errorReply(error.message);
+      }
+      fail({ kind: "model_failed", cause: error });
+      return errorReply("the model call failed");
+    }
+  };
+
+  const handleHostTool = async (frame: unknown): Promise<unknown> => {
+    const parsed = HostToolRequestSchema.safeParse(frame);
+    if (!parsed.success) {
+      fail({ kind: "protocol", detail: "invalid host tool frame" });
+      return errorReply("invalid host tool frame");
+    }
+    const { hostTool, args, toolCallId } = parsed.data;
+    const call = { toolCallId };
+    try {
+      switch (hostTool) {
+        case "resolve_target": {
+          const typed = ResolveTargetArgsSchema.safeParse(args);
+          if (!typed.success) break;
+          return {
+            result: await params.hostTools.resolveTarget(typed.data, call),
+          };
+        }
+        case "submit_proposal": {
+          const typed = SubmitProposalArgsSchema.safeParse(args);
+          if (!typed.success) break;
+          return {
+            result: await params.hostTools.submitProposal(typed.data, call),
+          };
+        }
+      }
+    } catch (error) {
+      fail({ kind: "host_tool_failed", tool: hostTool, cause: error });
+      return errorReply("the host tool failed");
+    }
+    fail({ kind: "protocol", detail: `invalid ${hostTool} arguments` });
+    return errorReply(`invalid ${hostTool} arguments`);
+  };
+
+  const server: Server = createServer((socket) => {
+    const work = serveConnection(socket, handleFrame, fail).finally(() =>
+      inFlight.delete(work),
+    );
+    inFlight.add(work);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => resolve());
+  });
+
+  const settled = async () => {
+    while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
+  };
+  return {
+    dir,
+    socketPath,
+    token,
+    failed: failedController.signal,
+    failure: () => failure,
+    /** Resolves once every frame in progress has its reply. */
+    settled,
+    close: async () => {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await settled();
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+// ===== Internal helpers =====
+
+const BINARY_NAME = "dreamer-curator-agent";
+const IMAGE_BINARY = `/app/bin/${BINARY_NAME}`;
+const CARGO_TARGET = fileURLToPath(
+  new URL("../../../archestra-rs/target", import.meta.url),
+);
+const SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin";
+/** The agent stops itself at `timeout_secs`; this is for one that does not. */
+const KILL_GRACE_SECS = 15;
+/** `sun_path` on macOS; Linux allows 108. */
+const MAX_SOCKET_PATH_BYTES = 103;
+/** A model turn frame carries the whole conversation so far. */
+const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+const MAX_STDOUT_BYTES = 1024 * 1024;
+const STDERR_TAIL_BYTES = 4096;
+
+class ProtocolError extends Error {}
+
+function failed(failure: CuratorRunFailure): CuratorRunResult {
+  const exit =
+    failure.kind === "exited"
+      ? { code: failure.code, signal: failure.signal }
+      : {};
+  logger.warn(
+    { kind: failure.kind, ...exit },
+    "[dreamer] The curator agent failed",
+  );
+  return { ok: false, failure };
+}
+
+function errorReply(message: string) {
+  return { error: message };
+}
+
+function hasToken(frame: unknown, expected: Buffer): boolean {
+  if (typeof frame !== "object" || frame === null || !("token" in frame)) {
+    return false;
+  }
+  const { token } = frame;
+  if (typeof token !== "string") return false;
+  const given = Buffer.from(token);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+/** One newline-terminated request in, one newline-terminated reply out. */
+async function serveConnection(
+  socket: Socket,
+  handleFrame: (line: string) => Promise<unknown>,
+  fail: (reason: CuratorRunFailure) => void,
+): Promise<void> {
+  const line = await new Promise<string | undefined>((resolve) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    socket.on("data", (chunk: Buffer) => {
+      const newline = chunk.indexOf(0x0a);
+      const part = newline === -1 ? chunk : chunk.subarray(0, newline);
+      chunks.push(part);
+      size += part.length;
+      if (size > MAX_FRAME_BYTES) {
+        fail({ kind: "protocol", detail: "a frame is too large" });
+        socket.destroy();
+        resolve(undefined);
+      } else if (newline !== -1) {
+        socket.removeAllListeners("data");
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      }
+    });
+    socket.on("error", () => resolve(undefined));
+    socket.on("end", () => resolve(undefined));
+  });
+  if (line === undefined) return;
+  const reply = await handleFrame(line);
+  await new Promise<void>((resolve) => {
+    socket.end(`${JSON.stringify(reply)}\n`, () => resolve());
+    socket.on("error", () => resolve());
+  });
+}
+
+async function relayChatTurn(
+  request: ChatTurnRequest,
+  chat: CuratorChatParams,
+  abortSignal: AbortSignal,
+): Promise<ChatTurnReply> {
+  const earlier = request.providerMeta?.turns ?? [];
+  const { system, messages } = toModelMessages(request.messages, earlier);
+  const { tools, toolChoice } = toToolSet(request.tools, request.toolChoice);
+  const turn = await dreamerChatTurn({
+    ...chat,
+    system,
+    messages,
+    tools,
+    toolChoice,
+    abortSignal,
+  });
+  const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
+    if (typeof input !== "object" || input === null || Array.isArray(input)) {
+      throw new ProtocolError(`the model called ${toolName} without an object`);
+    }
+    return {
+      id: toolCallId,
+      name: toolName,
+      arguments: input as Record<string, unknown>,
+    };
+  });
+  return {
+    content: turn.content,
+    toolCalls,
+    usage: turn.usage,
+    providerMeta: {
+      turns: [...earlier, turn.providerMeta as ProviderMeta["turns"][number]],
+    },
+  };
+}
+
+/**
+ * The agent's conversation as SDK messages. Each assistant message is taken
+ * from the relay's own record of that turn, so the provider sees exactly what
+ * it answered, reasoning included.
+ */
+function toModelMessages(
+  wire: WireMessage[],
+  earlier: ProviderMeta["turns"],
+): { system: string; messages: ModelMessage[] } {
+  const assistantCount = wire.filter((m) => m.role === "assistant").length;
+  if (assistantCount !== earlier.length) {
+    throw new ProtocolError(
+      "the conversation does not match the relay's record of earlier turns",
+    );
+  }
+  const systemParts: string[] = [];
+  const messages: ModelMessage[] = [];
+  let assistantIndex = 0;
+  for (const message of wire) {
+    switch (message.role) {
+      case "system":
+        if (messages.length === 0) systemParts.push(message.content);
+        else messages.push({ role: "system", content: message.content });
+        break;
+      case "user":
+        messages.push({ role: "user", content: message.content });
+        break;
+      case "assistant":
+        messages.push(
+          ...(earlier[assistantIndex++] as unknown as ModelMessage[]),
+        );
+        break;
+      case "tool": {
+        const part = {
+          type: "tool-result" as const,
+          toolCallId: message.toolCallId,
+          toolName: message.name,
+          output: message.isError
+            ? { type: "error-text" as const, value: message.content }
+            : { type: "text" as const, value: message.content },
+        };
+        const last = messages.at(-1);
+        if (last?.role === "tool") last.content.push(part);
+        else messages.push({ role: "tool", content: [part] });
+        break;
+      }
+    }
+  }
+  return { system: systemParts.join("\n\n"), messages };
+}
+
+function toToolSet(
+  wire: WireTool[],
+  choice: WireToolChoice | undefined,
+): { tools: ToolSet; toolChoice: ToolChoice<ToolSet> | undefined } {
+  const only =
+    choice?.type === "tools" && choice.names.length > 1
+      ? new Set(choice.names)
+      : undefined;
+  const tools: ToolSet = {};
+  for (const definition of wire) {
+    if (only && !only.has(definition.name)) continue;
+    tools[definition.name] = tool({
+      description: definition.description,
+      inputSchema: jsonSchema(definition.parameters),
+    });
+  }
+  switch (choice?.type) {
+    case undefined:
+      return { tools, toolChoice: undefined };
+    case "auto":
+    case "none":
+    case "required":
+      return { tools, toolChoice: choice.type };
+    case "tools": {
+      const [first] = choice.names;
+      // A choice of several tools is "required" over just those.
+      return choice.names.length === 1 && first !== undefined
+        ? { tools, toolChoice: { type: "tool", toolName: first } }
+        : { tools, toolChoice: "required" };
+    }
+  }
+}
+
+type ChildExit =
+  | {
+      kind: "exited";
+      code: number | null;
+      signal: NodeJS.Signals | null;
+      stdout: string;
+      stderrTail: string;
+    }
+  | { kind: "timed_out" }
+  | { kind: "aborted" }
+  | { kind: "relay_failed" }
+  | { kind: "spawn_failed"; cause: unknown };
+
+async function runChild(params: {
+  command: string;
+  args: string[];
+  cwd: string;
+  env: Record<string, string>;
+  stdin: string;
+  wallClockMs: number;
+  abortSignal: AbortSignal | undefined;
+  relayFailed: AbortSignal;
+}): Promise<ChildExit> {
+  return new Promise<ChildExit>((resolve) => {
+    let killedFor: "timed_out" | "aborted" | "relay_failed" | undefined;
+    const child = spawn(params.command, params.args, {
+      cwd: params.cwd,
+      env: params.env,
+      // Its own process group, so one kill reaches the git it runs too.
+      detached: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const killGroup = () => {
+      if (child.pid === undefined) return;
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // The group is already gone.
+      }
+    };
+    const stop = (reason: NonNullable<typeof killedFor>) => {
+      killedFor ??= reason;
+      killGroup();
+    };
+    const timer = setTimeout(() => stop("timed_out"), params.wallClockMs);
+    const onAbort = () => stop("aborted");
+    const onRelayFailed = () => stop("relay_failed");
+    params.abortSignal?.addEventListener("abort", onAbort, { once: true });
+    params.relayFailed.addEventListener("abort", onRelayFailed, {
+      once: true,
+    });
+    if (params.abortSignal?.aborted) onAbort();
+
+    let stdout = "";
+    let stdoutBytes = 0;
+    let stderrTail = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutBytes += chunk.length;
+      if (stdoutBytes <= MAX_STDOUT_BYTES) stdout += chunk.toString("utf8");
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString("utf8")).slice(
+        -STDERR_TAIL_BYTES,
+      );
+    });
+    // The child may exit before reading its input.
+    child.stdin.on("error", () => {});
+    child.stdin.end(params.stdin);
+
+    let done = false;
+    const finish = (exit: ChildExit) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      params.abortSignal?.removeEventListener("abort", onAbort);
+      params.relayFailed.removeEventListener("abort", onRelayFailed);
+      // Whatever the agent left running in its group goes with it.
+      killGroup();
+      resolve(exit);
+    };
+    child.once("error", (cause) => finish({ kind: "spawn_failed", cause }));
+    child.once("close", (code, signal) => {
+      if (killedFor) return finish({ kind: killedFor });
+      if (stdoutBytes > MAX_STDOUT_BYTES) {
+        return finish({ kind: "exited", code, signal, stdout: "", stderrTail });
+      }
+      finish({ kind: "exited", code, signal, stdout, stderrTail });
+    });
+  });
+}
+
+function parseOutput(stdout: string): CuratorOutput | undefined {
+  try {
+    const parsed = CuratorOutputSchema.safeParse(JSON.parse(stdout));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+let sandboxProbe: Promise<void> | undefined;
+
+/**
+ * Sandbox mode runs only where bwrap can make its namespaces; anything else
+ * stops the run before the agent starts, never falling back to `process`.
+ */
+async function assertSandboxUsable(): Promise<void> {
+  if (process.platform !== "linux") {
+    throw new Error(
+      "ARCHESTRA_DREAMER_CURATOR_ISOLATION=sandbox needs Linux with bubblewrap (bwrap).",
+    );
+  }
+  sandboxProbe ??= promisify(execFile)(
+    "bwrap",
+    ["--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "true"],
+    { env: { PATH: SANDBOX_PATH }, timeout: 10_000 },
+  ).then(
+    () => undefined,
+    (error: unknown) => {
+      sandboxProbe = undefined;
+      const stderr =
+        typeof error === "object" && error !== null && "stderr" in error
+          ? String(error.stderr).trim()
+          : "";
+      throw new Error(
+        `ARCHESTRA_DREAMER_CURATOR_ISOLATION=sandbox, but bubblewrap cannot run: ${stderr || String(error)}`,
+      );
+    },
+  );
+  return sandboxProbe;
+}

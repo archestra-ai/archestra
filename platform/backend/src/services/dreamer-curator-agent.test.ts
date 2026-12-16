@@ -1,0 +1,363 @@
+import { execFileSync } from "node:child_process";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { asc, eq } from "drizzle-orm";
+import { delay, HttpResponse, http } from "msw";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { createDirectLLMModel } from "@/clients/llm-client";
+import db, { schema } from "@/database";
+import { useMswServer } from "@/test/msw";
+import {
+  resolveCuratorAgentBinary,
+  runCuratorAgent,
+  startCuratorRelay,
+} from "./dreamer-curator-agent";
+import type {
+  CuratorHostTools,
+  CuratorScopeInput,
+  HostToolCall,
+  ResolveTargetArgs,
+} from "./dreamer-curator-ipc";
+
+const BASE_URL = "https://llm.test/v1";
+const MODEL = "curator-model";
+const server = useMswServer();
+
+let binaryPath: string;
+let fixture: { dir: string; repo: string; commit: string };
+
+beforeAll(async () => {
+  // Fails, never skips: these are the gate for the agent's relay.
+  binaryPath = resolveCuratorAgentBinary();
+  fixture = await makeFixtureRepo();
+});
+
+afterAll(async () => {
+  await rm(fixture.dir, { recursive: true, force: true });
+});
+
+describe("runCuratorAgent", () => {
+  test("a provider 500 then an answer: two awaited redacted rows", async () => {
+    const provider = serveAnswers(
+      () => HttpResponse.json({ error: { message: "down" } }, { status: 500 }),
+      () =>
+        toolCalls([
+          call("call-1", "finish_curation", {
+            skipped: [{ insight_id: "i-1", reason: "already documented" }],
+          }),
+        ]),
+    );
+
+    const result = await runCuratorAgent(runParams(stubHostTools()));
+
+    expect(result).toEqual({
+      ok: true,
+      output: {
+        skipped: [{ insight_id: "i-1", reason: "already documented" }],
+      },
+    });
+    expect(provider.bodies).toHaveLength(2);
+    const rows = await curatorRows();
+    expect(rows.map(({ failed }) => failed)).toEqual([true, false]);
+  });
+
+  test("a multi-turn tool loop: repo tools, a host tool, one row per provider attempt", async () => {
+    const resolveArgs: ResolveTargetArgs = {
+      target: { kind: "repo_file", rel_path: "AGENTS.md" },
+      citations: ["p1"],
+    };
+    const provider = serveAnswers(
+      () =>
+        toolCalls([
+          call("call-1", "read_file", { path: "README.md" }),
+          call("call-2", "git_log", {}),
+        ]),
+      () => toolCalls([call("call-3", "resolve_target", resolveArgs)]),
+      () =>
+        toolCalls([
+          call("call-4", "finish_curation", {
+            skipped: [{ insight_id: "i-1", reason: "no target" }],
+          }),
+        ]),
+    );
+    const hostTools = stubHostTools();
+
+    const result = await runCuratorAgent(runParams(hostTools));
+
+    expect(result).toEqual({
+      ok: true,
+      output: { skipped: [{ insight_id: "i-1", reason: "no target" }] },
+    });
+    expect(hostTools.resolveCalls).toEqual([
+      { args: resolveArgs, call: { toolCallId: "call-3" } },
+    ]);
+    // The repo tools ran in the checkout, and their results reached the model.
+    const toolResults = provider.bodies[1].messages.filter(
+      (message) => message.role === "tool",
+    );
+    expect(toolResults.map((message) => message.tool_call_id)).toEqual([
+      "call-1",
+      "call-2",
+    ]);
+    expect(String(toolResults[0].content)).toContain(FIXTURE_SECRET);
+    expect(String(toolResults[1].content)).toContain(SECOND_COMMIT);
+    // Every earlier assistant turn went back to the provider intact.
+    const lastAssistantCalls = provider.bodies[2].messages
+      .filter((message) => message.role === "assistant")
+      .map((message) =>
+        (message.tool_calls as Array<{ id: string }>).map(({ id }) => id),
+      );
+    expect(lastAssistantCalls).toEqual([["call-1", "call-2"], ["call-3"]]);
+
+    const rows = await curatorRows();
+    expect(rows).toHaveLength(provider.bodies.length);
+    expect(rows.every(({ failed }) => failed === false)).toBe(true);
+    for (const row of rows) {
+      expect(JSON.stringify([row.request, row.response])).not.toContain(
+        FIXTURE_SECRET,
+      );
+    }
+  });
+
+  test("an agent killed after a committed host-tool turn fails typed, with no further model call", async () => {
+    const provider = serveAnswers(() =>
+      toolCalls([
+        call("call-1", "resolve_target", {
+          target: { kind: "repo_file", rel_path: "AGENTS.md" },
+          citations: [],
+        }),
+      ]),
+    );
+    const controller = new AbortController();
+    const hostTools = stubHostTools(() => controller.abort());
+
+    const result = await runCuratorAgent({
+      ...runParams(hostTools),
+      abortSignal: controller.signal,
+    });
+
+    expect(result).toEqual({ ok: false, failure: { kind: "aborted" } });
+    expect(hostTools.resolveCalls).toHaveLength(1);
+    expect(provider.bodies).toHaveLength(1);
+    expect(await curatorRows()).toHaveLength(1);
+  });
+
+  test("an abort during a model call fails typed as aborted, its attempt still logged", async () => {
+    const controller = new AbortController();
+    const provider = serveAnswers(async () => {
+      controller.abort();
+      // Held open: the abort, not this answer, ends the call.
+      await delay(10_000);
+      return toolCalls([call("call-1", "finish_curation", { skipped: [] })]);
+    });
+
+    const result = await runCuratorAgent({
+      ...runParams(stubHostTools()),
+      abortSignal: controller.signal,
+    });
+
+    expect(result).toEqual({ ok: false, failure: { kind: "aborted" } });
+    expect(provider.bodies).toHaveLength(1);
+    expect((await curatorRows()).map(({ failed }) => failed)).toEqual([true]);
+  });
+
+  test("stdout outside the contract is rejected", async () => {
+    const script = path.join(fixture.dir, "extra-field-agent.sh");
+    await writeFile(
+      script,
+      `#!/bin/sh\ncat >/dev/null\necho '{"skipped":[],"proposals":[]}'\n`,
+    );
+    await chmod(script, 0o755);
+
+    const result = await runCuratorAgent({
+      ...runParams(stubHostTools()),
+      binaryPath: script,
+    });
+
+    expect(result).toEqual({ ok: false, failure: { kind: "invalid_output" } });
+  });
+});
+
+describe("startCuratorRelay", () => {
+  test("a frame with a wrong token is refused before any model or host call", async () => {
+    const provider = serveAnswers();
+    const hostTools = stubHostTools();
+    const relay = await startCuratorRelay({
+      chat: chatParams(),
+      hostTools,
+      abortSignal: new AbortController().signal,
+    });
+    try {
+      const reply = await sendFrame(relay.socketPath, {
+        token: `${relay.token}x`,
+        hostTool: "resolve_target",
+        args: { target: { kind: "personal_rule" }, citations: [] },
+        toolCallId: "call-1",
+      });
+
+      expect(reply).toHaveProperty("error");
+      expect(relay.failure()).toEqual({ kind: "foreign_frame" });
+      expect(relay.failed.aborted).toBe(true);
+      expect(hostTools.resolveCalls).toEqual([]);
+      expect(provider.bodies).toEqual([]);
+      expect(await curatorRows()).toEqual([]);
+    } finally {
+      await relay.close();
+    }
+  });
+});
+
+// === helpers ===
+
+const FIXTURE_SECRET = "run the integration tests with make test-db";
+const SECOND_COMMIT = "document the test database";
+
+async function makeFixtureRepo() {
+  const dir = await mkdtemp(path.join(tmpdir(), "curator-fixture-"));
+  const repo = path.join(dir, "repo");
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-C",
+        repo,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { encoding: "utf8" },
+    ).trim();
+  execFileSync("git", ["init", "-q", repo]);
+  await writeFile(path.join(repo, "README.md"), "# app\n");
+  git("add", ".");
+  git("commit", "-q", "-m", "initial commit");
+  await writeFile(path.join(repo, "README.md"), `# app\n\n${FIXTURE_SECRET}\n`);
+  git("commit", "-q", "-am", SECOND_COMMIT);
+  return { dir, repo, commit: git("rev-parse", "HEAD") };
+}
+
+function scopeInput(): CuratorScopeInput {
+  return {
+    canonical_repo: "github.com/acme/app",
+    commit_sha: fixture.commit,
+    repo_root: fixture.repo,
+    corpus_stats: { n: 4 },
+    insights: [{ insight_id: "i-1", summary: "tests need a database" }],
+    budgets: { rule_lines: 3 },
+    rejected_feedback: [],
+    dismissed_insight_keys: [],
+    system_prompt: "You curate.",
+    model: MODEL,
+    max_turns: 6,
+    timeout_secs: 60,
+  };
+}
+
+function chatParams() {
+  return {
+    source: "dreamer:run" as const,
+    provider: "openai" as const,
+    model: createDirectLLMModel({
+      provider: "openai",
+      apiKey: "test-key",
+      modelName: MODEL,
+      baseUrl: BASE_URL,
+    }),
+    modelName: MODEL,
+    maxOutputTokens: undefined,
+  };
+}
+
+function runParams(hostTools: CuratorHostTools) {
+  return {
+    binaryPath,
+    isolation: "process" as const,
+    input: scopeInput(),
+    chat: chatParams(),
+    hostTools,
+  };
+}
+
+/** Host tools that abstain and remember what they were asked. */
+function stubHostTools(onResolve?: () => void) {
+  const resolveCalls: Array<{ args: ResolveTargetArgs; call: HostToolCall }> =
+    [];
+  return {
+    resolveCalls,
+    async resolveTarget(args: ResolveTargetArgs, call: HostToolCall) {
+      resolveCalls.push({ args, call });
+      onResolve?.();
+      return { status: "abstain" as const, reason: "no such target" };
+    },
+    async submitProposal() {
+      return { status: "rejected" as const, reason: "not in this test" };
+    },
+  };
+}
+
+type ProviderBody = { messages: Array<Record<string, unknown>> };
+
+function serveAnswers(...answers: Array<() => Response | Promise<Response>>) {
+  const bodies: ProviderBody[] = [];
+  server.use(
+    http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+      bodies.push((await request.json()) as ProviderBody);
+      const answer = answers[bodies.length - 1];
+      if (!answer) throw new Error("unexpected provider request");
+      return answer();
+    }),
+  );
+  return { bodies };
+}
+
+function call(id: string, name: string, args: unknown) {
+  return {
+    id,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  };
+}
+
+function toolCalls(calls: Array<ReturnType<typeof call>>) {
+  return HttpResponse.json({
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    created: 0,
+    model: MODEL,
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content: null, tool_calls: calls },
+        finish_reason: "tool_calls",
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  });
+}
+
+async function curatorRows() {
+  return db
+    .select()
+    .from(schema.interactionsTable)
+    .where(eq(schema.interactionsTable.source, "dreamer:run"))
+    .orderBy(asc(schema.interactionsTable.id));
+}
+
+function sendFrame(socketPath: string, frame: unknown): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection(socketPath);
+    let reply = "";
+    socket.on("connect", () => socket.write(`${JSON.stringify(frame)}\n`));
+    socket.on("data", (chunk) => {
+      reply += chunk.toString("utf8");
+    });
+    socket.on("end", () => resolve(JSON.parse(reply)));
+    socket.on("error", reject);
+  });
+}

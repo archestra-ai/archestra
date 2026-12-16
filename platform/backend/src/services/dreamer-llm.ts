@@ -4,6 +4,7 @@ import {
   APICallError,
   generateText,
   type ModelMessage,
+  type ToolChoice,
   type ToolSet,
 } from "ai";
 import type { LLMModel } from "@/clients/llm-client";
@@ -20,7 +21,7 @@ import { uuidv7 } from "@/utils/uuid";
 
 type DreamerSource = "dreamer:miner" | "dreamer:run";
 
-interface DreamerModelParams {
+export interface DreamerModelParams {
   source: DreamerSource;
   provider: SupportedProvider;
   model: LLMModel;
@@ -28,6 +29,12 @@ interface DreamerModelParams {
   system: string;
   maxOutputTokens: number | undefined;
   abortSignal: AbortSignal;
+}
+
+export interface DreamerTurnInput {
+  messages: ModelMessage[];
+  tools?: ToolSet;
+  toolChoice?: ToolChoice<ToolSet>;
 }
 
 export interface DreamerToolCall {
@@ -62,7 +69,7 @@ export interface DreamerTurn {
  * does, on 429, 5xx and network errors, each time as a new attempt.
  */
 export async function dreamerChatTurn(
-  params: DreamerModelParams & { messages: ModelMessage[]; tools?: ToolSet },
+  params: DreamerModelParams & DreamerTurnInput,
 ): Promise<DreamerTurn> {
   for (let attempt = 1; ; attempt++) {
     const attemptId = uuidv7();
@@ -138,7 +145,7 @@ export type AttemptOutcome =
 
 async function callProvider(
   attemptId: string,
-  params: DreamerModelParams & { messages: ModelMessage[]; tools?: ToolSet },
+  params: DreamerModelParams & DreamerTurnInput,
 ): Promise<AttemptOutcome> {
   const startTime = Date.now();
   return startActiveLlmSpan({
@@ -156,6 +163,7 @@ async function callProvider(
           system: params.system,
           messages: params.messages,
           tools: params.tools,
+          toolChoice: params.toolChoice,
           maxOutputTokens: params.maxOutputTokens,
           abortSignal: params.abortSignal,
           maxRetries: 0,

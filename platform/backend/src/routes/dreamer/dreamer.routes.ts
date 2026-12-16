@@ -4,7 +4,9 @@ import { z } from "zod";
 import config from "@/config";
 import { dreamerService } from "@/services/dreamer";
 import {
+  getDreamerRepoAccess,
   getDreamerSettings,
+  putDreamerRepoAccess,
   putDreamerSettings,
 } from "@/services/dreamer-settings";
 import {
@@ -23,6 +25,7 @@ import {
   DreamerProposalDetailSchema,
   DreamerProposalSchema,
   DreamerRecordSchema,
+  DreamerRepoAccessSchema,
   DreamerRecordSummarySchema,
   DreamerRunSchema,
   DreamerSettingsSchema,
@@ -170,6 +173,45 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await putDreamerSettings({
+          organizationId: request.organizationId,
+          userId: request.user.id,
+          body: request.body,
+        }),
+      ),
+  );
+
+  fastify.get(
+    "/api/dreamer/settings/repo-access",
+    {
+      schema: {
+        operationId: RouteId.GetDreamerRepoAccess,
+        hide: true,
+        description:
+          "Get the GitHub App the Curator reads private repositories with, and the repositories it may read.",
+        tags: ["Dreamer"],
+        response: constructResponseSchema(DreamerRepoAccessSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(await getDreamerRepoAccess(request.organizationId)),
+  );
+
+  fastify.put(
+    "/api/dreamer/settings/repo-access",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerRepoAccess,
+        hide: true,
+        description:
+          "Replace the GitHub App the Curator reads private repositories with (a GitHub App config of the organization; null reads public repositories only), and the repositories it may read (canonical host/owner/repo; null or empty for any).",
+        tags: ["Dreamer"],
+        body: DreamerRepoAccessSchema,
+        response: constructResponseSchema(DreamerRepoAccessSchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await putDreamerRepoAccess({
           organizationId: request.organizationId,
           userId: request.user.id,
           body: request.body,

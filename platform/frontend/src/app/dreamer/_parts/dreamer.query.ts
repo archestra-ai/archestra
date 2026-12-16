@@ -1,4 +1,4 @@
-import { archestraApiClient } from "@archestra/shared";
+import { archestraApiClient, archestraApiSdk } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
@@ -410,6 +410,10 @@ export type DreamerSettingsInput = {
   minerModelId: string | null;
   runLlmApiKeyId: string | null;
   runModelId: string | null;
+  /** One of the run's key's models; null for the run's model. */
+  grouperModelId: string | null;
+  /** Mine through OpenRouter's Batch API where the Miner's model allows it. */
+  minerBatch: boolean;
   thresholds: DreamerThresholds;
 };
 
@@ -472,6 +476,67 @@ export function useSaveDreamerSettings() {
   });
 }
 
+/**
+ * The GitHub App the Curator reads private repositories with, and the only
+ * repositories it reads (canonical `host/owner/repo`; null for any).
+ * Organization admins only.
+ */
+export type DreamerRepoAccess = {
+  githubAppConfigId: string | null;
+  repoAllowlist: string[] | null;
+};
+
+export function useDreamerRepoAccess(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: dreamerKeys.repoAccess,
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerRepoAccess;
+      }>({ url: "/api/dreamer/settings/repo-access" });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+  });
+}
+
+export function useSaveDreamerRepoAccess() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DreamerRepoAccess) => {
+      const { data, error } = await archestraApiClient.put<{
+        200: DreamerRepoAccess;
+      }>({
+        url: "/api/dreamer/settings/repo-access",
+        body,
+        headers: { "Content-Type": "application/json" },
+      });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      toast.success("Repository access saved");
+      queryClient.setQueryData(dreamerKeys.repoAccess, data);
+    },
+  });
+}
+
+/** The organization's GitHub Apps, for the Curator's repository access. */
+export function useGithubAppConfigs(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ["github-app-configs"] as const,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.listGithubAppConfigs();
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+  });
+}
+
 // === internal ===
 
 /** How often the runs are read again while one is queued or running. */
@@ -484,6 +549,7 @@ const dreamerKeys = {
   insights: ["dreamer", "insights"] as const,
   records: ["dreamer", "records"] as const,
   settings: ["dreamer", "settings"] as const,
+  repoAccess: ["dreamer", "settings", "repo-access"] as const,
   people: ["dreamer", "people"] as const,
 };
 

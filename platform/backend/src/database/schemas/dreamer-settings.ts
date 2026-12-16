@@ -48,7 +48,7 @@ const dreamerSettingsTable = pgTable("dreamer_settings", {
     () => runtimeCredentialDefinitionsTable.id,
     { onDelete: "set null" },
   ),
-  /** The repos the Curator may read with the app; null for none. */
+  /** The only repos the Curator may read, canonical; null for any. */
   repoAllowlist: text("repo_allowlist").array(),
   /** Mine through OpenRouter's Batch API when the Miner's model allows it. */
   minerBatch: boolean("miner_batch").notNull().default(false),

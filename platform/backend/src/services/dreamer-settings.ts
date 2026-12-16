@@ -1,9 +1,13 @@
 import { defaultThresholds } from "@archestra/dreamer-rs";
 import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
 import DreamerSettingsModel from "@/models/dreamer-settings";
+import GithubAppConfigModel from "@/models/github-app-config";
+import { CredentialAccess } from "@/services/credential-access";
+import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import { getAvailableLlmProviderApiKeys } from "@/services/llm-provider-api-key";
 import { ApiError } from "@/types";
 import type {
+  DreamerRepoAccess,
   DreamerSettings,
   DreamerThresholds,
   PutDreamerSettingsBody,
@@ -11,9 +15,10 @@ import type {
 
 /**
  * The organization's settings of the dreamer: the LLM key and the model of
- * the Miner, the same of the run (the Grouper and the Curator), and the
+ * the Miner, the same of the run (the Grouper and the Curator), the Grouper's
+ * own model under the run's key, whether the Miner batches, and the
  * thresholds of the steps. A step with no key uses the organization's
- * default key and model.
+ * default key and model. The repository access is apart: admins only.
  */
 export async function getDreamerSettings(
   organizationId: string,
@@ -25,13 +30,19 @@ export async function getDreamerSettings(
     minerModelId: row?.minerModelId ?? null,
     runLlmApiKeyId: row?.runLlmApiKeyId ?? null,
     runModelId: row?.runModelId ?? null,
+    grouperModelId: row?.grouperModelId ?? null,
+    minerBatch: row?.minerBatch ?? false,
     thresholds: { ...defaults, ...row?.thresholds },
     defaultThresholds: defaults,
     updatedAt: row?.updatedAt ?? null,
   };
 }
 
-/** A key must be one the caller may use, and the model one of that key's. */
+/**
+ * A key must be one the caller may use, and the model one of that key's. The
+ * Grouper's model must be one of the run's key, or of the organization's
+ * default key when the run has none.
+ */
 export async function putDreamerSettings(params: {
   organizationId: string;
   userId: string;
@@ -57,17 +68,33 @@ export async function putDreamerSettings(params: {
       throw new ApiError(400, "Choose a model of the chosen LLM API key.");
     }
   }
+  if (body.grouperModelId) {
+    const keyId =
+      body.runLlmApiKeyId ??
+      (await OrganizationModel.getById(organizationId))?.defaultLlmApiKeyId;
+    const models = keyId
+      ? await LlmProviderApiKeyModelLinkModel.getModelsForApiKey(keyId)
+      : [];
+    if (!models.some(({ id }) => id === body.grouperModelId)) {
+      throw new ApiError(
+        400,
+        "Choose a Grouper model of the run's LLM API key.",
+      );
+    }
+  }
   await DreamerSettingsModel.put({ organizationId, ...body });
   return getDreamerSettings(organizationId);
 }
 
 /**
  * The key and the model of a step: the settings' key and model, else the
- * organization's default key and model. Null when there is none.
+ * organization's default key and model. The Grouper runs under the run's
+ * key, with its own model while that key still has it, else the run's model.
+ * Null when there is none.
  */
 export async function resolveDreamerModel(
   organizationId: string,
-  step: "miner" | "run",
+  step: "miner" | "run" | "grouper",
 ) {
   const row = await DreamerSettingsModel.find(organizationId);
   let keyId = step === "miner" ? row?.minerLlmApiKeyId : row?.runLlmApiKeyId;
@@ -78,10 +105,69 @@ export async function resolveDreamerModel(
     modelId = organization?.defaultModelId ?? null;
   }
   if (!keyId || !modelId) return null;
-  const model = (
-    await LlmProviderApiKeyModelLinkModel.getModelsForApiKey(keyId)
-  ).find(({ id }) => id === modelId);
+  const models =
+    await LlmProviderApiKeyModelLinkModel.getModelsForApiKey(keyId);
+  const grouperModelId = step === "grouper" ? row?.grouperModelId : null;
+  const model =
+    models.find(({ id }) => id === grouperModelId) ??
+    models.find(({ id }) => id === modelId);
   return model ? { keyId, model } : null;
+}
+
+export async function getDreamerRepoAccess(
+  organizationId: string,
+): Promise<DreamerRepoAccess> {
+  const row = await DreamerSettingsModel.find(organizationId);
+  return {
+    githubAppConfigId: row?.githubAppConfigId ?? null,
+    repoAllowlist: row?.repoAllowlist ?? null,
+  };
+}
+
+/**
+ * The App must be a GitHub App config of the organization the caller may
+ * read: a personal access token cannot be narrowed to one repository. The
+ * allowlist is stored canonical, and empty as null (any repository).
+ */
+export async function putDreamerRepoAccess(params: {
+  organizationId: string;
+  userId: string;
+  body: DreamerRepoAccess;
+}): Promise<DreamerRepoAccess> {
+  const { organizationId, userId, body } = params;
+  if (body.githubAppConfigId) {
+    const app = await GithubAppConfigModel.findByIdForOrganization({
+      id: body.githubAppConfigId,
+      organizationId,
+    });
+    if (!app) {
+      throw new ApiError(400, "Choose a GitHub App of this organization.");
+    }
+    await CredentialAccess.require({
+      organizationId,
+      userId,
+      id: app.id,
+      action: "read",
+    });
+  }
+  const repos = (body.repoAllowlist ?? []).map((entry) => {
+    // A remote, or the canonical `host/owner/repo` the settings show.
+    const repo =
+      canonicalRepoOf(entry) ?? canonicalRepoOf(`https://${entry.trim()}`);
+    if (!repo) {
+      throw new ApiError(
+        400,
+        `Write each repository as host/owner/repo: ${entry}`,
+      );
+    }
+    return repo;
+  });
+  await DreamerSettingsModel.putRepoAccess({
+    organizationId,
+    githubAppConfigId: body.githubAppConfigId,
+    repoAllowlist: repos.length > 0 ? [...new Set(repos)] : null,
+  });
+  return getDreamerRepoAccess(organizationId);
 }
 
 /** The organization's thresholds, as `dreamer_core::Thresholds` reads them. */

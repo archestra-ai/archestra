@@ -262,6 +262,16 @@ const PROMPT_FILES: usize = 40;
 /// rule files and skills that go with it.
 pub fn agent_prompt(home: &Path, product: &str, pending: &Pending) -> String {
     let mut prompt = skip::agent_prompt(home, product);
+    prompt.push_str(&scan_lines(home, pending));
+    prompt.push_str("\n\n");
+    prompt.push_str(&skip::save_instruction(home));
+    prompt
+}
+
+/// What the scan found that would go, for the prompt: the projects with
+/// their folders and transcripts, and the rule files and skills.
+fn scan_lines(home: &Path, pending: &Pending) -> String {
+    let mut prompt = String::new();
     if pending.sessions.is_empty() {
         return prompt;
     }
@@ -447,13 +457,13 @@ fn upload_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, Sessio
     }
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         println!(
-            "\nPut what Claude wrote in {}, then upload: `archestra sessions upload --now`.",
+            "\nClaude saves the skip list to {}. Then upload: `archestra sessions upload --now`.",
             skip::SHOWN_PATH
         );
         return Ok(ExitCode::SUCCESS);
     }
     println!(
-        "\nPaste what Claude wrote, then press Enter on an empty line. It is kept in {} for later uploads.\nPress Enter now to upload with the skip list as it is, or Ctrl-C to cancel.",
+        "\nClaude saves the skip list to {}, which later uploads use too. Press Enter when it is done, or paste what Claude wrote and press Enter on an empty line. Ctrl-C cancels.",
         skip::SHOWN_PATH
     );
     loop {

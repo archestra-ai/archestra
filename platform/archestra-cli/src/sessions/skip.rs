@@ -209,6 +209,15 @@ fn parse_line(line: &str) -> Result<Option<(Rule, &str)>, ()> {
     let line = line
         .trim_start_matches(['-', '*', '•', ' ', '\t'])
         .trim_matches('`');
+    // A line with no key: a session id or a folder, then the reason.
+    let (head, why) = split_reason(line);
+    let head = unquoted(head.trim().trim_matches('`'));
+    if is_session_id(&head) {
+        return Ok(Some((Rule::Session(head), why)));
+    }
+    if is_path(&head) {
+        return Ok(Some((Rule::Folder(head), why)));
+    }
     let (key, rest) = line.split_once([':', '=']).ok_or(())?;
     let key = key.trim().trim_matches(['`', '*']).to_ascii_lowercase();
     let (value, why) = split_reason(rest);
@@ -228,6 +237,41 @@ fn parse_line(line: &str) -> Result<Option<(Rule, &str)>, ()> {
         return Err(());
     }
     Ok(Some((rule, why)))
+}
+
+/// An id as Claude Code names a session: a UUID.
+fn is_session_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
+/// A folder written alone: from `/`, from `~`, or from a drive letter.
+fn is_path(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.starts_with(['/', '~'])
+        || (bytes.len() > 2
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+}
+
+/// The instruction at the end of the prompt: where the agent saves the
+/// skip list, and in which form, so that the dialog shows it at once.
+pub fn save_instruction(home: &Path) -> String {
+    format!(
+        "Save the skip list to {} in this format: keep the lines that are there, add yours, and create the file if it is missing. Then show the same lines in one code block.
+
+skip:
+  - project: <repo name>          # why
+  - folder: <folder>              # why; <folder>/** for its subfolders too
+  - session: <session id>         # why
+  - file: <rule file or skill>    # why",
+        path(home).display()
+    )
 }
 
 /// The value and the reason after it: after `#`, or after a dash with
@@ -367,6 +411,28 @@ mod tests {
             wrong,
             "Line 2 is not a project, a folder or a session id: - repo: sales"
         );
+    }
+
+    #[test]
+    fn ids_and_folders_with_no_key_read_as_sessions_and_folders() {
+        let list = SkipList::parse(
+            "2b54b9a9-cc30-458b-a767-343662c21515 — customer data: same text\n/Users/anna — personal: home-folder sessions\n- ~/notes # personal\n",
+        )
+        .unwrap();
+        assert_eq!(
+            list.rules,
+            [
+                Rule::Session("2b54b9a9-cc30-458b-a767-343662c21515".into()),
+                Rule::Folder("/Users/anna".into()),
+                Rule::Folder("~/notes".into()),
+            ]
+        );
+        assert_eq!(
+            list.to_yaml(),
+            "skip:\n  - session: 2b54b9a9-cc30-458b-a767-343662c21515  # customer data: same text\n  - folder: /Users/anna  # personal: home-folder sessions\n  - folder: ~/notes  # personal\n"
+        );
+        // Prose is still not a rule.
+        assert!(SkipList::parse("What's fine to upload:\n").is_err());
     }
 
     #[test]

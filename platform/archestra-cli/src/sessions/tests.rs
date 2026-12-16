@@ -810,7 +810,19 @@ async fn the_prompt_names_what_the_scan_found_and_the_files_that_go_along() {
         "{prompt}"
     );
     assert!(
-        prompt.ends_with(&format!("`file: <folder>/**`:\n- {}", personal_rules())),
+        prompt.contains(&format!("`file: <folder>/**`:\n- {}\n\n", personal_rules())),
+        "{prompt}"
+    );
+    // It ends with where the agent saves the list, and in which form.
+    assert!(
+        prompt.contains(&format!(
+            "Save the skip list to {} in this format:",
+            skip::path(home.path()).display()
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with("  - file: <rule file or skill>    # why"),
         "{prompt}"
     );
 

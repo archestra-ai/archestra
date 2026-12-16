@@ -20,12 +20,12 @@ describe("findGeminiCatalogDrift", () => {
   test("reports a gemini- id no rule places", () => {
     expect(
       findGeminiCatalogDrift({
-        models: [listed("gemini-omni-1.2-flash", {}, ["global", REGION])],
+        models: [listed("gemini-aurora-1-flash", {}, ["global", REGION])],
         region: REGION,
       }),
     ).toEqual([
       {
-        modelId: "gemini-omni-1.2-flash",
+        modelId: "gemini-aurora-1-flash",
         kind: "unrecognized",
         detail: expect.stringContaining("listed in global, us-central1"),
       },
@@ -42,6 +42,9 @@ describe("findGeminiCatalogDrift", () => {
           listed("gemini-live-2.5-flash-native-audio"),
           listed("gemini-3.5-transcribe-live"),
           listed("gemini-embedding-2-preview"),
+          // Named releases the chat cannot serve (Omni, Transcribe).
+          listed("gemini-omni-1.2-flash"),
+          listed("gemini-transcribe-1"),
           // Not Gemini at all.
           listed("imagen-4.0-generate-001"),
           listed("text-embedding-005"),
@@ -57,10 +60,11 @@ describe("findGeminiCatalogDrift", () => {
         models: [
           listed("gemini-nano-banana-2.1"),
           listed("gemini-nano-banana-3"),
+          listed("gemini-nano-banana-next"),
         ],
         region: REGION,
       }).map(({ modelId, kind }) => ({ modelId, kind })),
-    ).toEqual([{ modelId: "gemini-nano-banana-3", kind: "unrecognized" }]);
+    ).toEqual([{ modelId: "gemini-nano-banana-next", kind: "unrecognized" }]);
   });
 
   test("reports a model routed to the region that only global serves", () => {

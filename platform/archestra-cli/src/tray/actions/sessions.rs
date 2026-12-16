@@ -146,10 +146,11 @@ fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
     }
 }
 
-/// The end in the review window, or in a notification when it is closed.
+/// The end in the review window. With the window closed, an end that
+/// failed is a notification; one that went well the menu shows.
 fn show_end(seams: &Seams<'_>, view: &dyn UploadView, end: &End) {
     view.ended(end);
-    if !view.is_open() {
+    if !view.is_open() && end.failed {
         seams.desktop.notify(Notice {
             text: end.text.clone(),
             failed: end.failed,

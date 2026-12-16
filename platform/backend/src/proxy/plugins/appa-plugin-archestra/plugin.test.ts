@@ -2896,10 +2896,9 @@ describe("asking through the client's own question tool", () => {
       shortQuestion: "Approve the Bash command?",
       callPreview: "**Bash command**\n\n```sh\ngit status\n```",
       plainCallPreview: "command: git push origin main",
-      options: [
-        { label: "main", preview: "command: git push origin main" },
-        { label: "feature" },
-      ],
+      // An option-level preview fails the ordinary schema, so such a call
+      // stays the gateway's; the proxy-like fields above are dropped.
+      options: [{ label: "main" }, { label: "feature" }],
     };
 
     try {
@@ -3270,6 +3269,49 @@ describe("asking through the client's own question tool", () => {
       await plugin.onCleanup(context);
     }
   });
+
+  test.each([
+    { case: "one option", options: ["main"] },
+    { case: "duplicate labels", options: ["main", { label: "main" }] },
+  ])(
+    "leaves an ordinary question with $case to the gateway instead of OpenCode's form",
+    async ({ options }) => {
+      const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
+      const context = requestContext({ sessionId: "opencode-bad-options" });
+      const trusted = context.resources.get(
+        APPA_PLUGIN_TRUSTED_CONTEXT,
+      ) as Record<string, unknown>;
+      trusted.request = {
+        tools: {
+          control: { name: "archestra__execute_remedy_plan" },
+          notice: { name: "archestra__get_remedy_plans" },
+          askUser: { name: "archestra__ask_user" },
+          platformToolNames: new Set(["archestra__ask_user"]),
+          namespaces: new Map(),
+        },
+        customTools: new Set(),
+        declaredTools: [{ name: "question" }],
+      };
+      context.headers = { "x-opencode-session": "s" };
+      try {
+        await plugin.onSessionInit(context);
+        const outcome = await plugin.onPrepareToolCalls({
+          ...context,
+          toolCalls: [
+            {
+              id: "call_bad_options",
+              name: "archestra__ask_user",
+              arguments: JSON.stringify({ question: "Which branch?", options }),
+            },
+          ],
+        });
+        // No rewrite: the call reaches the gateway's ask_user as it is.
+        expect(outcome).toBeUndefined();
+      } finally {
+        await plugin.onCleanup(context);
+      }
+    },
+  );
 
   test("keeps the provider question id when no server-held review replaces the text", async () => {
     const plugin = new AppaPluginArchestra([new AppaOpenCodeAdapter()]);
@@ -10459,7 +10501,10 @@ describe("rendering runtime text for this client", () => {
     ) as Record<string, unknown>;
     trusted.request = {
       tools: undefined,
-      historicalControlToolName: "archestra__execute_remedy_plan",
+      historicalControl: {
+        toolName: "archestra__execute_remedy_plan",
+        callIds: new Set(["remedy"]),
+      },
       customTools: new Set(),
     };
     const processProxyResults = vi
@@ -10468,7 +10513,11 @@ describe("rendering runtime text for this client", () => {
     const remedy = {
       id: "remedy",
       name: "archestra__execute_remedy_plan",
-      content: "Command running in background.",
+      content: JSON.stringify({
+        ok: false,
+        outcome: "review_required",
+        offer_id: "offer-1",
+      }),
       isError: false,
     };
     try {
@@ -10477,11 +10526,31 @@ describe("rendering runtime text for this client", () => {
         ...context,
         toolResults: [remedy],
       } as never);
-      const isControlResult =
-        processProxyResults.mock.calls[0]?.[0].isControlResult;
+      const { isControlResult, pendingReviewResult } =
+        processProxyResults.mock.calls[0]?.[0] ?? {};
 
       expect(isControlResult?.(remedy)).toBe(true);
-      expect(isControlResult?.({ ...remedy, name: "Bash" })).toBe(false);
+      // Only the receipt binds a call: an ordinary result of the same name is
+      // not the remedy's.
+      expect(isControlResult?.({ ...remedy, id: "ordinary" })).toBe(false);
+
+      // The result's own text vouches for nothing: no review is staged yet.
+      expect(await pendingReviewResult?.(remedy)).toBeUndefined();
+      // The review the gateway staged for that call is still the answer.
+      await stageHitlReview({
+        session: trusted.session as AppaTrustedContext["session"],
+        review: { offerId: "offer-1", text: "Canonical pending review." },
+      });
+      expect(
+        JSON.parse((await pendingReviewResult?.(remedy)) ?? "null"),
+      ).toMatchObject({
+        ok: false,
+        outcome: "review_required",
+        offer_id: "offer-1",
+      });
+      expect(
+        await pendingReviewResult?.({ ...remedy, id: "ordinary" }),
+      ).toBeUndefined();
     } finally {
       processProxyResults.mockRestore();
     }

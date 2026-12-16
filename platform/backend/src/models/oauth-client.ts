@@ -224,6 +224,7 @@ class OAuthClientModel {
       .values({
         id: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
         clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+        // white-label-ok: the first-party client of the `archestra` program, which keeps its name in every deployment
         name: "Archestra CLI",
         clientSecret: null,
         redirectUris: [],

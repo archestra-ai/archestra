@@ -241,7 +241,7 @@ describe("POST /api/client-connections/refresh", () => {
     const refused = await refresh(byProgram.token);
     expect(refused.statusCode).toBe(401);
     expect(refused.json().error.message).toBe(
-      "Your Archestra sign-in is not valid. Run archestra login again.",
+      "Your sign-in is not valid. Run archestra login again.",
     );
 
     // As the Connect page's own disconnect, or an admin's, leaves the setup.

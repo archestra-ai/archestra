@@ -11,6 +11,7 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
+import { githubCopilotCatalogModelId } from "@/services/github-copilot-model";
 import type { BillingAttribution } from "@/utils/billable-usage";
 import { primaryBillingUsage } from "@/utils/billable-usage";
 import { ObservedProviderUsageError } from "@/utils/observed-provider-usage-error";
@@ -1550,8 +1551,13 @@ async function handleObservedLLMProxy<
         model: requestedModel,
         baseUrl: effectiveBaseUrl,
       });
-  const actualModel = endpointModel.model;
-  if (actualModel !== requestedModel) requestAdapter.setModel(actualModel);
+  if (endpointModel.model !== requestedModel)
+    requestAdapter.setModel(endpointModel.model);
+  // The upstream gets the caller's spelling; records, prices and model checks
+  // use the catalog's.
+  const actualModel = modelPoolPlan
+    ? endpointModel.model
+    : githubCopilotCatalogModelId(providerName, endpointModel.model);
   const billingEndpoint = isFireworksEndpoint(effectiveBaseUrl)
     ? ("fireworks" as const)
     : ("other" as const);

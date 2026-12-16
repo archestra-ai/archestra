@@ -12,7 +12,7 @@
 //! are the `archestra://` links of Archestra pages. [`layout`] has the files
 //! that the program keeps in the home folder of the user, [`rooms`] has the
 //! rooms that coding sessions share (off by default), [`sessions`] uploads
-//! the person's Claude Code sessions after their review, [`shell_path`] puts
+//! the person's Claude Code sessions, less those of their skip list, [`shell_path`] puts
 //! the program on the `PATH`, [`status`] prints what the tray icon's menu
 //! shows, [`update`] brings the
 //! program to the one that Archestra serves, [`tray`] is the tray icon with

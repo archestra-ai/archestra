@@ -824,6 +824,45 @@ class KbFileModel {
     });
   }
 
+  /**
+   * Rewrite the ACL of the documents behind each knowledge file or knowledge
+   * base policy in `policies` (others are skipped), for grants that changed
+   * outside the permissions editor.
+   */
+  static async refreshDocumentAclForPolicies(
+    policies: ReadonlyArray<{
+      organizationId: string;
+      resource: ScopedResource;
+      scope: string;
+    }>,
+  ): Promise<void> {
+    const knowledge = policies.filter(
+      (policy) =>
+        policy.resource === "knowledgeFile" ||
+        policy.resource === "knowledgeBase",
+    );
+    const wholeOrganizations = new Set(
+      knowledge
+        .filter((policy) => policy.scope === "*")
+        .map((policy) => policy.organizationId),
+    );
+    for (const organizationId of wholeOrganizations)
+      await KbFileModel.refreshDocumentAclForOrganization({ organizationId });
+    for (const policy of knowledge) {
+      if (wholeOrganizations.has(policy.organizationId)) continue;
+      if (policy.resource === "knowledgeFile")
+        await KbFileModel.refreshDocumentAcl({
+          fileId: policy.scope,
+          organizationId: policy.organizationId,
+        });
+      else
+        await KbFileModel.refreshDocumentAclForKnowledgeBase({
+          knowledgeBaseId: policy.scope,
+          organizationId: policy.organizationId,
+        });
+    }
+  }
+
   private static async refreshDocumentAclBatch(params: {
     fileIds: string[];
     organizationId: string;

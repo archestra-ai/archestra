@@ -37,6 +37,7 @@ import {
 import AuditLogModel from "@/models/audit-log";
 import InvitationModel from "@/models/invitation";
 import McpServerModel from "@/models/mcp-server";
+import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
 import SecretModel from "@/models/secret";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -5235,6 +5236,40 @@ describe("membership removal cleanup", () => {
       .from(schema.usersTable)
       .where(eq(schema.usersTable.id, leaver.id));
     expect(userRow).toBeUndefined();
+  });
+
+  test("a user who deletes their account loses the grants others gave them", async ({
+    makeAgent,
+    makeMember,
+    makeOrganization,
+    makeSession,
+    makeUser,
+  }) => {
+    const owner = await makeUser();
+    const leaver = await makeUser();
+    const org = await makeOrganization();
+    await makeMember(owner.id, org.id, { role: "admin" });
+    await makeMember(leaver.id, org.id, { role: "member" });
+    const agent = await makeAgent({
+      organizationId: org.id,
+      authorId: owner.id,
+      agentType: "agent",
+      access: { users: [leaver.id] },
+    });
+
+    const deleted = await requestAuth({
+      path: "/delete-user",
+      session: await makeSession(leaver.id),
+      body: {},
+    });
+    expect(deleted.status, await deleted.clone().text()).toBe(200);
+
+    const policy = await ResourcePermissionPolicyModel.find({
+      organizationId: org.id,
+      resource: "agent",
+      scope: agent.id,
+    });
+    expect(policy?.grants.map((grant) => grant.subject.id)).toEqual([owner.id]);
   });
 });
 

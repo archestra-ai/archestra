@@ -115,6 +115,10 @@ pub(crate) struct Input {
     pub(crate) organization_id: String,
     #[serde(default)]
     pub(crate) caller_id: Option<String>,
+    /// The host's agent the request came through. Only names who a dispatch's
+    /// consult rows are filed under; no decision reads it.
+    #[serde(default)]
+    pub(crate) agent_id: Option<String>,
     pub(crate) session_id: String,
     #[serde(default)]
     pub(crate) parent_id: Option<String>,

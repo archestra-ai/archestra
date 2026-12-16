@@ -18,7 +18,7 @@ use archestra_cli::tray::actions::{
 };
 use archestra_cli::tray::model::{self, Action, AppStatus, Entry};
 use archestra_cli::tray::snapshot::{self, Sources};
-use archestra_cli::tray::status::{Button, Tracked, View};
+use archestra_cli::tray::status::{Tracked, View};
 
 use super::*;
 
@@ -225,8 +225,6 @@ struct Screen {
     /// The messages, where a test expects one.
     told: Option<RefCell<Vec<String>>>,
     notices: RefCell<Vec<Notice>>,
-    /// The status windows stay open, and what each showed.
-    keeps_windows: bool,
     drawn: RefCell<Vec<View>>,
 }
 
@@ -277,12 +275,6 @@ impl Desktop for Screen {
 
     fn open(&self, url: &str) -> bool {
         panic!("a browser that no test expects: {url}");
-    }
-
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        if self.keeps_windows {
-            tracked.set_shown(true);
-        }
     }
 
     fn status_changed(&self, tracked: &Arc<Tracked>) {
@@ -403,6 +395,10 @@ impl World {
                         Entry::Item { label, .. } => format!("[{label}]"),
                         Entry::Submenu { label, .. } => format!("{label} >"),
                         Entry::Stated { label, .. } => label,
+                        Entry::Switch { label, on, .. } => {
+                            format!("[{}] {label}", if on { "x" } else { " " })
+                        }
+                        Entry::Act { label, .. } => format!("[{label}]"),
                     }));
                     Some(lines)
                 }
@@ -486,23 +482,21 @@ fn the_menu_connects_and_disconnects_an_app_with_the_deployment() {
     );
 }
 
-/// The window of a connect: its rows come from the events of the real
-/// command, from the approval to the sign-in, and it shows the end in place
-/// of a notification.
+/// The status of a connect: its rows come from the events of the real
+/// command, from the approval to the sign-in, and its end is a
+/// notification.
 #[test]
-fn the_window_of_a_connect_follows_the_command_to_the_sign_in() {
+fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
     let world = World::new();
     world.with_tray_contexts(&[("lab", &world.mock.base_url)]);
     let machine = Machine::default();
     let screen = Screen {
-        keeps_windows: true,
         ..Screen::default()
     };
     world.click(&Action::Connect { app: "claude-code" }, &machine, &screen);
-    assert!(
-        screen.notices.borrow().is_empty(),
-        "the window shows the end"
-    );
+    // The end is a notification. The steps that wait for the person are
+    // notifications of each desktop (`actions::Prompts`).
+    assert_eq!(screen.texts(), ["Claude Code is connected to Archestra."]);
     let drawn = screen.drawn.borrow();
     let row_states = |view: &View| -> Vec<String> {
         view.rows
@@ -588,12 +582,15 @@ fn a_sign_in_that_did_not_finish_is_needed_and_the_menu_runs_it() {
     assert!(screen.notices.borrow()[0].failed);
     let menu = world.app_menu(&machine, "Claude Code");
     assert_eq!(menu[0], "Claude Code | Sign-in needed");
+    // One line: the step that failed is the item that signs in.
     assert!(
-        menu.contains(&"Sign-in to the MCP gateway\tFailed".to_owned()),
+        menu.contains(&"[Sign in to the MCP gateway\tFailed]".to_owned()),
         "{menu:#?}"
     );
     assert!(
-        menu.contains(&"[Sign in to the MCP gateway]".to_owned()),
+        !menu
+            .iter()
+            .any(|line| line.starts_with("Sign-in to the MCP gateway")),
         "{menu:#?}"
     );
 
@@ -923,9 +920,8 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     );
 
     // A click on the line again: connected after a yes, with no approval,
-    // in one window.
+    // in one run.
     let screen = Screen {
-        keeps_windows: true,
         ..Screen::answering(&[true])
     };
     let runs = world.click(&connect, &machine, &screen);
@@ -934,7 +930,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         runs,
         [format!("context use {name} --events --cancel-on-stdin")]
     );
-    assert!(screen.notices.borrow().is_empty(), "the window says it");
+    assert_eq!(screen.notices.borrow().len(), 1, "the end only");
     let last = screen.drawn.borrow().last().cloned().expect("the end");
     assert_eq!(last.title, format!("Connected to {shown}"));
     assert_eq!(last.body, None);
@@ -943,9 +939,15 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         .iter()
         .map(|row| format!("{} | {}", row.label, row.state))
         .collect();
-    // One row for the client, and no approval. The app kept its sign-in:
-    // the body would ask for one otherwise.
-    assert_eq!(rows, ["Claude Code | Connected"]);
+    assert_eq!(rows[0], "Claude Code | Connected");
+    assert!(
+        rows.contains(&"Sign-in to the MCP gateway | Signed in".to_owned()),
+        "the app kept its sign-in: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|row| row.starts_with("Approval")),
+        "{rows:?}"
+    );
     assert_eq!(world.mock.starts().len(), 1, "no approval");
     assert!(machine.opened.borrow().is_empty());
     assert!(machine.sign_ins.borrow().is_empty() && machine.captured.borrow().is_empty());
@@ -955,7 +957,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     );
 
     // A disconnect again, then "Connect all" and "Reconnect all": the same
-    // client, after a yes, in one window each, with no approval.
+    // client, after a yes, in one run each, with no approval.
     let screen = Screen::answering(&[true]);
     let runs = world.click(&disconnect, &machine, &screen);
     assert_eq!(
@@ -985,29 +987,13 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ["Claude Code is connected to Archestra. Connect Cursor on the Connect page."]
     );
 
-    // "Connect all" again: nothing is left to connect. The title says what
-    // is connected, the body only what is left (and not the search before
-    // it), and the window opens the Connect page.
-    let screen = Screen {
-        keeps_windows: true,
-        ..Screen::answering(&[true])
-    };
+    // "Connect all" again: nothing is left to connect. The notification
+    // says what is connected, then only what is left: no search before it.
+    let screen = Screen::answering(&[true]);
     world.click(&Action::ConnectAll, &machine, &screen);
-    let last = screen.drawn.borrow().last().cloned().expect("the end");
     assert_eq!(
-        (last.title.as_str(), last.body.as_deref()),
-        (
-            "Claude Code is already connected to Archestra",
-            Some("Connect Cursor on the Connect page.")
-        )
-    );
-    assert_eq!(
-        last.page,
-        Some(format!("{}/connection", world.mock.base_url))
-    );
-    assert_eq!(
-        last.buttons(),
-        [Button::Details, Button::OpenPage, Button::Close]
+        screen.texts(),
+        ["Claude Code is already connected to Archestra. Connect Cursor on the Connect page."]
     );
     let screen = Screen::answering(&[true]);
     let runs = world.click(&Action::ReconnectAll, &machine, &screen);

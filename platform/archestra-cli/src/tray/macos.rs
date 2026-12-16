@@ -5,9 +5,9 @@
 //! thread-local of that thread. Each click runs on a thread of its own (a
 //! worker), so the menu never waits: a worker asks its questions in alerts
 //! that the main thread shows for it ([`dispatch2::run_on_main`]), and
-//! waits for the answer. The alerts, the menu and the status windows
-//! ([`status_window`]) are AppKit's own, in the person's appearance, light
-//! or dark.
+//! waits for the answer. The alerts and the menu are AppKit's own, in the
+//! person's appearance, light or dark. A run shows its steps in the submenu
+//! of its app, and the step that waits for the person is a notification.
 //!
 //! The tray icon is the app `~/Applications/Archestra.app`
 //! ([`super::launcher`]): macOS gives it the `archestra://` links as Apple
@@ -27,7 +27,6 @@
 
 mod hosts_window;
 mod review_window;
-mod status_window;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -56,7 +55,8 @@ use tracing::{debug, info, warn};
 
 use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
+    TextQuestion,
 };
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
@@ -116,6 +116,8 @@ pub(super) struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// The steps that waited for the person, notified once each.
+    prompts: Prompts,
     /// Offers the review of the Claude Code sessions, once for each
     /// context.
     sessions: Arc<Watch>,
@@ -421,6 +423,7 @@ fn show(
         login,
         check: Mutex::new(None),
         asked: Mutex::default(),
+        prompts: Prompts::default(),
         wake: Mutex::new(wake),
         sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
     });
@@ -785,6 +788,53 @@ fn add_entries(
                 submenu.setAutoenablesItems(false);
                 add_entries(mtm, &submenu, entries, actions, controller);
                 item.setSubmenu(Some(&submenu));
+                item.setEnabled(true);
+                item
+            }
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+            } => {
+                // A part of a setup: its sign, and a check mark while it is
+                // on. A click turns it the other way.
+                let item = titled(mtm, label);
+                if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                    item.setImage(Some(&picture));
+                }
+                actions.push(action.clone());
+                item.setTag(actions.len() as isize);
+                // SAFETY: as for an item above: the controller lives for the
+                // life of the process.
+                unsafe {
+                    item.setTarget(Some(controller));
+                    item.setAction(Some(sel!(picked:)));
+                }
+                item.setEnabled(true);
+                if *on {
+                    item.setState(objc2_app_kit::NSControlStateValueOn);
+                }
+                item
+            }
+            Entry::Act {
+                label,
+                sign,
+                action,
+            } => {
+                // A step that a click does: its sign, and no check mark.
+                let item = titled(mtm, label);
+                if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                    item.setImage(Some(&picture));
+                }
+                actions.push(action.clone());
+                item.setTag(actions.len() as isize);
+                // SAFETY: as for an item above: the controller lives for the
+                // life of the process.
+                unsafe {
+                    item.setTarget(Some(controller));
+                    item.setAction(Some(sel!(picked:)));
+                }
                 item.setEnabled(true);
                 item
             }
@@ -1188,18 +1238,12 @@ impl Desktop for MacDesktop {
         crate::bridge::open_url::open_url(url)
     }
 
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        let (shared, tracked) = (Arc::clone(&self.shared), Arc::clone(tracked));
-        run_on_main(move |mtm| status_window::show(mtm, &shared, &tracked));
-    }
-
+    /// The menu shows the steps when it opens; the step that waits for the
+    /// person is a notification.
     fn status_changed(&self, tracked: &Arc<Tracked>) {
-        let tracked = Arc::clone(tracked);
-        DispatchQueue::main().exec_async(move || {
-            if let Some(mtm) = MainThreadMarker::new() {
-                status_window::changed(mtm, &tracked);
-            }
-        });
+        if let Some(notice) = self.shared.prompts.notice(tracked) {
+            notify(&self.shared, notice);
+        }
     }
 
     /// The review window of the sessions, on the main thread; this worker

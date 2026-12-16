@@ -192,6 +192,27 @@ fn run_with(args: &DisconnectArgs, host: &mut Host<'_>, records: bool) -> Result
         return Ok(Ran::AllOut);
     }
 
+    // Some parts of one app: the rest of its setup stays.
+    if !args.parts.is_empty()
+        && let Some(app) = named
+    {
+        return Ok(match rows.iter().find(|row| row.app.id == app.id) {
+            Some(
+                row @ Row {
+                    setup: Setup::Receipt { .. },
+                    ..
+                },
+            ) => remove_parts(row, &args.parts, &engine, terminal),
+            _ => {
+                terminal.say(&format!(
+                    "{} is not connected on this computer. There is no part to turn off.",
+                    app.label
+                ));
+                Ran::AllOut
+            }
+        });
+    }
+
     let chosen: Vec<&Row> = match named {
         Some(app) => match rows.iter().find(|row| row.app.id == app.id) {
             Some(row) => vec![row],
@@ -588,6 +609,207 @@ fn remove_one(
         notes,
         base_url: removed.base_url,
     }
+}
+
+/// Turns some parts of an app's setup off on this computer
+/// (`archestra disconnect <app> --part`): their changes come off, and its
+/// receipt keeps them off, so that the next fresh plan of the setup leaves
+/// them out too. The setup in Archestra stays as it is. The last part that
+/// connects the app to Archestra disconnects the app, keeping its setup.
+fn remove_parts(
+    row: &Row,
+    parts: &[Part],
+    engine: &Engine<'_>,
+    terminal: &mut dyn Terminal,
+) -> Ran {
+    let (label, id) = (row.app.label, row.app.id);
+    let Setup::Receipt { receipt, .. } = &row.setup else {
+        return Ran::AllOut;
+    };
+    let on: Vec<Part> = removal::connected_parts(receipt).collect();
+    let going: Vec<Part> = Part::ALL
+        .into_iter()
+        .filter(|part| parts.contains(part) && on.contains(part))
+        .collect();
+    // A part that the setup shows as on with nothing written for it here (a
+    // step the person does by hand): turning it off only notes it, as the
+    // menu shows the parts from the same list.
+    let noted: Vec<Part> = receipt
+        .part_switches()
+        .into_iter()
+        .filter(|(part, is_on)| *is_on && parts.contains(part) && !on.contains(part))
+        .map(|(part, _)| part)
+        .collect();
+    for part in parts
+        .iter()
+        .filter(|part| !on.contains(part) && !noted.contains(part))
+    {
+        terminal.say(&format!(
+            "{label}: {} is not on. Nothing to turn off.",
+            part.label()
+        ));
+    }
+    if going.is_empty() {
+        if noted.is_empty() {
+            return Ran::AllOut;
+        }
+        return note_off(receipt, &noted, engine, terminal, label, id);
+    }
+    // Nothing that connects the app would stay: the app is disconnected,
+    // and its setup kept for its next connect.
+    let stays_connected = on
+        .iter()
+        .any(|part| part.is_resource() && !going.contains(part));
+    if !stays_connected {
+        terminal.say(&format!(
+            "{label}: no other part connects it to Archestra, so archestra disconnects it."
+        ));
+        let ended = remove_one(
+            row,
+            How::Keep,
+            engine,
+            engine.env,
+            engine.progress,
+            terminal,
+        );
+        terminal.say("");
+        terminal.say(&format!("{label}: {}", ended.summary));
+        for note in ended.notes {
+            terminal.say(&note);
+        }
+        return match ended.state {
+            Gone::Whole { .. } => Ran::AllOut,
+            Gone::Partly => Ran::LeftBehind,
+            Gone::Failed => Ran::StillConnected,
+        };
+    }
+    let progress = engine.progress;
+    let signs_out = going.contains(&Part::Tools)
+        && receipt
+            .sign_in
+            .as_ref()
+            .is_some_and(|sign_in| sign_in.sign_out_argv().is_some());
+    progress.event(&Event::leaving(id, label, going.clone(), signs_out));
+    let part_event = |part: Part, state: PartState, detail: Option<String>| {
+        progress.event(&Event::Part {
+            app: id.to_owned(),
+            part,
+            state,
+            detail,
+        });
+    };
+    terminal.say("");
+    terminal.say(label);
+    for part in &going {
+        part_event(*part, PartState::Working, None);
+    }
+    let removed =
+        match removal::disconnect_parts(engine, row.app.spec(), &going, RevokeWait::COMMAND) {
+            Ok(removed) => removed,
+            Err(error) => {
+                for part in &going {
+                    part_event(*part, PartState::Failed, Some(error.to_string()));
+                }
+                progress.event(&Event::ended(id, AppState::Failed, Some(error.to_string())));
+                terminal.warn(&format!("{label}: {error}."));
+                return Ran::StillConnected;
+            }
+        };
+    // What could not come off stays on, and in the receipt.
+    let stays = parts_of(
+        &removed
+            .outcome
+            .receipt
+            .as_ref()
+            .map(|receipt| receipt.undo.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(removed.outcome.left_behind.iter().cloned())
+            .collect::<Vec<_>>(),
+    );
+    let off: Vec<Part> = going
+        .iter()
+        .copied()
+        .filter(|part| !stays.contains(part))
+        .chain(noted.iter().copied())
+        .collect();
+    if let Some(mut kept) = removed.outcome.receipt.clone() {
+        kept.turn_off(&off);
+        if let Err(error) = kept.save(engine.env.home()) {
+            terminal.warn(&format!(
+                "{label}: archestra could not note the parts that are off ({error}). Its next connect turns them on again."
+            ));
+        }
+    }
+    for part in going.iter().chain(&noted) {
+        if off.contains(part) {
+            part_event(*part, PartState::Done, None);
+        } else {
+            part_event(
+                *part,
+                PartState::Failed,
+                Some("Some of it could not be removed.".to_owned()),
+            );
+        }
+    }
+    for note in removal_notes(label, &removed) {
+        terminal.say(&note);
+    }
+    let names: Vec<&str> = off.iter().map(|part| part.label()).collect();
+    if off.len() == going.len() + noted.len() {
+        progress.event(&Event::ended(id, AppState::Connected, None));
+        terminal.say("");
+        terminal.say(&format!(
+            "{label}: {} off. The rest stays connected. `archestra connect {id} --part <part>` turns a part on again.",
+            names.join(", ")
+        ));
+        Ran::AllOut
+    } else {
+        progress.event(&Event::ended(
+            id,
+            AppState::Failed,
+            Some("Some of its setup could not be removed.".to_owned()),
+        ));
+        Ran::LeftBehind
+    }
+}
+
+/// Turns off parts that have nothing written on this computer: the receipt
+/// notes them as off, and nothing else changes.
+fn note_off(
+    receipt: &Receipt,
+    parts: &[Part],
+    engine: &Engine<'_>,
+    terminal: &mut dyn Terminal,
+    label: &str,
+    id: &str,
+) -> Ran {
+    let progress = engine.progress;
+    let mut kept = receipt.clone();
+    kept.turn_off(parts);
+    if let Err(error) = kept.save(engine.env.home()) {
+        terminal.warn(&format!(
+            "{label}: archestra could not note the parts that are off ({error})."
+        ));
+        progress.event(&Event::ended(id, AppState::Failed, Some(error.to_string())));
+        return Ran::StillConnected;
+    }
+    for part in parts {
+        progress.event(&Event::Part {
+            app: id.to_owned(),
+            part: *part,
+            state: PartState::Done,
+            detail: None,
+        });
+    }
+    progress.event(&Event::ended(id, AppState::Connected, None));
+    let names: Vec<&str> = parts.iter().map(|part| part.label()).collect();
+    terminal.say("");
+    terminal.say(&format!(
+        "{label}: {} off. The rest stays connected. `archestra connect {id} --part <part>` turns a part on again.",
+        names.join(", ")
+    ));
+    Ran::AllOut
 }
 
 /// The parts that entries of a setup belong to, in the order shown.

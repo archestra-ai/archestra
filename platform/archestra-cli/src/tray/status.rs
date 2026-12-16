@@ -1,11 +1,12 @@
-//! The status window of a run of the tray icon, as plain data with no OS
-//! types, so that every system tests it.
+//! The status of a run of the tray icon, as plain data with no OS types,
+//! so that every system tests it.
 //!
 //! A connect, a disconnect or a sign-in from the tray icon runs the program
 //! with `--events` (`connect::events` has the names and the states): each
-//! line that the run prints goes to [`RunStatus::apply`], and the window of
-//! each OS draws [`RunStatus::view`]. The rows come only from the events and
-//! the receipts: the tray icon has no connect logic of its own.
+//! line that the run prints goes to [`RunStatus::apply`]: the submenu of
+//! the app shows [`RunStatus::rows_of`], and a notification the step that
+//! waits for the person ([`RunStatus::prompt`]) and the end. The rows come
+//! only from the events and the receipts: the tray icon has no connect logic of its own.
 //!
 //! The words follow one rule: each fact once. The title says what the
 //! person does now, or what happened. The body is there only when it adds
@@ -14,17 +15,16 @@
 //! and the body does not say it already. A state word says what happened
 //! to that step.
 //!
-//! One window for each app ([`Board`]): a second connect of the app shows
-//! the window of the first, and the sign-in after a connect shows in the
-//! window of that connect.
+//! One status for each app ([`Board`]): a second connect of the app finds
+//! the first one at work, and the sign-in after a connect goes on in the
+//! status of that connect.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
 use super::model::{SIGN_IN_ITEM, Sign, Step as MenuStep, branded};
-use crate::connect::receipt::{PART_DONE, PART_NEEDS_STEP, SIGN_IN_FAILED};
+use crate::connect::receipt::{PART_DONE, PART_NEEDS_STEP, PART_OFF, SIGN_IN_FAILED};
 use crate::connect::status::{AppStatus as Setup, SIGN_IN_LABEL};
 use crate::contexts::sentence;
 
@@ -42,7 +42,7 @@ const NOTHING_CHANGED: &str = "Nothing was changed.";
 const NOT_EVERYTHING_PUT_BACK: &str = "Not everything was put back";
 /// What the program says when it could not open the browser
 /// (`connect::commands::connecting`): the person then opens the approval
-/// address by hand, and the window shows it.
+/// address by hand, and the status shows it.
 const NO_BROWSER: &str = "archestra could not open the browser";
 
 /// What a run does.
@@ -116,10 +116,12 @@ pub enum StepState {
     SigningOut,
     /// The sign-in: the earlier sign-in of the app is cleared.
     SignedOut,
+    /// A part that the person turned off on this computer.
+    Off,
 }
 
 impl StepState {
-    /// The state in the words of the window and of the menu. A step that
+    /// The state in the words of the status and of the menu. A step that
     /// waits when the run is over did not start. "Done" is no word: each
     /// step says what happened to it.
     pub fn words(&self, step: Step, kind: Kind, running: bool) -> &'static str {
@@ -134,6 +136,7 @@ impl StepState {
             Self::NeedsStep(_) if step == Step::SignIn => "Needed",
             Self::NeedsStep(_) => "Needs a step",
             Self::SignedOut => "Signed out",
+            Self::Off => "Off",
             Self::Done => match (step, kind) {
                 (Step::Approval, _) => "Approved",
                 (Step::Part, Kind::Disconnect) => "Disconnected",
@@ -160,7 +163,7 @@ impl StepState {
     /// The state as the picture of a line of the menu.
     pub fn sign(&self) -> Sign {
         match self {
-            Self::Waiting | Self::Cancelled => Sign::Off,
+            Self::Waiting | Self::Cancelled | Self::Off => Sign::Off,
             Self::Working | Self::SigningOut => Sign::Working,
             Self::Done | Self::SignedOut => Sign::On,
             Self::NeedsStep(_) => Sign::Needs,
@@ -193,7 +196,7 @@ struct Approval {
 impl Approval {
     /// The note of the approval in a menu, which has no body: the code to
     /// compare. The address, when the browser did not open, is in the
-    /// notification and in "Show status…": a menu line that long would be
+    /// notification: a menu line that long would be
     /// as wide as the screen. Only a program that sends no code gets it.
     fn menu_note(&self) -> Option<String> {
         match (&self.code, self.url.as_ref().filter(|_| self.by_hand)) {
@@ -256,59 +259,6 @@ enum AppEnd {
 }
 
 impl AppSteps {
-    /// The run works on the app now: it started, and did not end. A run
-    /// works on one client at a time.
-    fn in_work(&self) -> bool {
-        self.end.is_none()
-    }
-
-    /// The row of the app in an operation: how the run went for it, or
-    /// where it is. `said`: a note, or `None` when the body says it.
-    fn row(&self, running: bool, said: &dyn Fn(Option<&str>) -> Option<String>) -> Row {
-        let any = |state: fn(&StepState) -> bool| {
-            self.parts.iter().any(|part| state(&part.state))
-                || self.sign_in.as_ref().is_some_and(state)
-        };
-        let (state, sign, reason) = match &self.end {
-            // How to sign in, as the app says it, once the run ended: the
-            // body of the end names the clients, not the steps of each one.
-            Some(AppEnd::Connected) => (
-                "Connected",
-                Sign::On,
-                self.sign_in
-                    .as_ref()
-                    .filter(|_| !running)
-                    .and_then(StepState::reason),
-            ),
-            Some(AppEnd::Disconnected) => ("Disconnected", Sign::Off, None),
-            Some(AppEnd::Failed(reason)) => ("Failed", Sign::Failed, Some(reason.as_str())),
-            Some(AppEnd::Unchanged(reason)) => ("Not changed", Sign::Off, Some(reason.as_str())),
-            // The sign-in is the person's step, in the browser.
-            None if running && self.sign_in == Some(StepState::Working) => {
-                ("Waiting for you", Sign::Working, None)
-            }
-            None if running => ("Working…", Sign::Working, None),
-            // The run ended before the app did.
-            None if any(|state| matches!(state, StepState::Failed(_))) => {
-                ("Failed", Sign::Failed, None)
-            }
-            None if any(|state| *state == StepState::Cancelled) => ("Cancelled", Sign::Off, None),
-            None if any(|state| *state != StepState::Waiting) => ("Stopped", Sign::Off, None),
-            None => ("Not started", Sign::Off, None),
-        };
-        Row {
-            label: self.label.clone(),
-            state: state.to_owned(),
-            sign,
-            // How to sign in later is no news: a client that connected keeps
-            // its state in the secondary colour.
-            attention: matches!(sign, Sign::Working | Sign::Failed)
-                || (reason.is_some() && self.end != Some(AppEnd::Connected)),
-            note: said(reason),
-            indent: false,
-        }
-    }
-
     fn new(id: &str, label: &str, leaving: bool) -> Self {
         Self {
             id: id.to_owned(),
@@ -330,16 +280,16 @@ struct PartStep {
 }
 
 /// How a run ended: the text of its notification, and the title and the
-/// body of its window.
+/// body of its status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct End {
     /// The text of the notification at the end: whole sentences.
     pub text: String,
     /// The notification has the warning icon.
     pub failed: bool,
-    /// The title of the window: what happened, with no period.
+    /// The title of the status: what happened, with no period.
     pub title: String,
-    /// The body of the window: a reason or a next step. `None`: the title
+    /// The body of the status: a reason or a next step. `None`: the title
     /// says it all.
     pub body: Option<String>,
 }
@@ -467,6 +417,44 @@ impl End {
         }
     }
 
+    /// A part of an app's setup that turned on or off.
+    pub fn part_switched(app: &str, part: &str, on: bool) -> Self {
+        let state = if on { "on" } else { "off" };
+        Self {
+            text: format!("{part} of {app} is {state}."),
+            failed: false,
+            title: format!("{part} of {app} is {state}"),
+            body: None,
+        }
+    }
+
+    /// A switch of a part that the person cancelled.
+    pub fn part_cancelled(app: &str, part: &str, on: bool) -> Self {
+        let state = if on { "off" } else { "on" };
+        Self {
+            text: format!("Cancelled. {part} of {app} stays {state}."),
+            failed: false,
+            title: format!("{part} of {app} stays {state}"),
+            body: Some(NOTHING_CHANGED.to_owned()),
+        }
+    }
+
+    /// A switch of a part that did not happen: `reason`, as the run said
+    /// it. Turning on a part the setup lacks waits for an approval that
+    /// was not given.
+    pub fn part_not_switched(app: &str, part: &str, on: bool, reason: Option<String>) -> Self {
+        let title = format!(
+            "{part} of {app} could not be turned {}",
+            if on { "on" } else { "off" }
+        );
+        Self {
+            body: reason.as_deref().and_then(|reason| without(reason, &title)),
+            text: reason.unwrap_or_else(|| format!("{title}.")),
+            failed: true,
+            title,
+        }
+    }
+
     /// A disconnect that failed: `reason`, as the run said it.
     pub fn still_connected(app: &str, reason: Option<String>) -> Self {
         let title = format!("{app} is still connected");
@@ -489,9 +477,10 @@ impl End {
         if !needing.is_empty() {
             let needing: Vec<&str> = needing.iter().map(String::as_str).collect();
             body.push(format!(
-                "{} {} you to sign in when you first use {}.",
+                "{} {} a sign-in: use {SIGN_IN_ITEM} in the menu of the {} icon, or sign in when you first use {}.",
                 clients(&needing),
-                if needing.len() == 1 { "asks" } else { "ask" },
+                needs(&needing),
+                status.product,
                 it(&needing),
             ));
         }
@@ -576,7 +565,7 @@ impl End {
 }
 
 /// The clients of a sentence of an operation: their names, up to three;
-/// "4 clients" from four. The rows of the window name each one.
+/// "4 clients" from four. The submenu of each app has its steps.
 pub fn clients(labels: &[&str]) -> String {
     if labels.len() > MOST_NAMED {
         format!("{} clients", labels.len())
@@ -639,7 +628,7 @@ fn without(reason: &str, title: &str) -> Option<String> {
     (!left.is_empty()).then_some(left)
 }
 
-/// What the window of a run shows.
+/// What the status of a run shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunStatus {
     kind: Kind,
@@ -659,7 +648,7 @@ pub struct RunStatus {
     end: Option<End>,
     /// The person cancelled the run.
     cancelled: bool,
-    /// What an operation does, the title of its window while it runs.
+    /// What an operation does, the title of its status while it runs.
     doing: Option<String>,
     /// How far an operation is, the body of its window while it runs.
     progress: Option<String>,
@@ -670,12 +659,9 @@ pub struct RunStatus {
     closing: Vec<String>,
     /// The steps of an update. `None`: the run is no update.
     update: Option<UpdateSteps>,
-    /// The Connect page of the deployment, when the run left out a client
-    /// that is set up there: the end of the window opens it.
-    page: Option<String>,
 }
 
-/// One row of the window.
+/// One row of a status: a step and its state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub label: String,
@@ -690,9 +676,12 @@ pub struct Row {
     pub note: Option<String>,
     /// A step of one app among several.
     pub indent: bool,
+    /// The part of the setup the row is (`tools`, `proxy`, …). `None`: the
+    /// row of the approval, the sign-in, an app or an update.
+    pub part: Option<String>,
 }
 
-/// The window, ready to draw.
+/// A run in words: what the menu and the notifications say of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
     /// What the person does now, or what happened.
@@ -715,74 +704,19 @@ pub struct View {
     pub can_cancel: bool,
     /// The run printed lines: Details shows them.
     pub has_details: bool,
-    /// The Connect page, once the run ended: a button opens it.
-    pub page: Option<String>,
 }
 
-/// What a desktop with no window of the run shows in a notification: the
-/// step that waits for the person.
+/// What a notification shows of a run: the step that waits for the
+/// person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Prompt {
-    /// The summary of the notification: the title of the window.
+    /// The summary of the notification: the title of the status.
     pub title: String,
-    /// Its text: the body of the window, with the code in its sentence.
+    /// Its text: the body of the status, with the code in its sentence.
     pub body: String,
 }
 
-/// A button of the status window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Button {
-    /// Copies the address of the approval, when the browser did not open.
-    CopyAddress,
-    /// Stops the run.
-    Cancel,
-    /// The lines of the run, with Copy.
-    Details,
-    /// Opens the Connect page, where the clients that the run left out are
-    /// set up.
-    OpenPage,
-    /// Closes the window. The run goes on.
-    Close,
-}
-
-impl Button {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::CopyAddress => "Copy address",
-            Self::Cancel => "Cancel",
-            Self::Details => "Details",
-            Self::OpenPage => "Open Connect page",
-            Self::Close => "Close",
-        }
-    }
-}
-
-impl View {
-    /// The buttons, in their order: Cancel while a run that can stop is in
-    /// work (a disconnect cannot: Close), with "Copy address" on its left
-    /// while the address shows; then Details, "Open Connect page" and Close
-    /// at the end. The last one is the default at the end.
-    pub fn buttons(&self) -> Vec<Button> {
-        if self.running {
-            return match (self.can_cancel, self.address.is_some()) {
-                (true, true) => vec![Button::CopyAddress, Button::Cancel],
-                (true, false) => vec![Button::Cancel],
-                (false, _) => vec![Button::Close],
-            };
-        }
-        let mut buttons = Vec::new();
-        if self.has_details {
-            buttons.push(Button::Details);
-        }
-        if self.page.is_some() {
-            buttons.push(Button::OpenPage);
-        }
-        buttons.push(Button::Close);
-        buttons
-    }
-}
-
-/// The title and the body of the window while a run goes on.
+/// The title and the body of the status while a run goes on.
 struct Words {
     title: String,
     body: Option<String>,
@@ -812,7 +746,7 @@ impl Words {
 }
 
 impl RunStatus {
-    /// A connect. Before the plan is known the window shows the approval
+    /// A connect. Before the plan is known the status shows the approval
     /// only.
     pub fn connect(app: Option<(&str, &str)>, product: &str) -> Self {
         Self {
@@ -839,7 +773,7 @@ impl RunStatus {
     }
 
     /// A run over the clients of a deployment. `doing`: what it does, the
-    /// title of its window while it runs. The approval shows only when the
+    /// title of its status while it runs. The approval shows only when the
     /// run asks for one.
     pub fn operation(doing: &str, product: &str) -> Self {
         Self {
@@ -848,9 +782,9 @@ impl RunStatus {
         }
     }
 
-    /// An update. The window shows the check first, and the other steps
+    /// An update. The status shows the check first, and the other steps
     /// once the check found a program to install. "Check for updates" has
-    /// no window, and reads what its run found from this status.
+    /// no status of its own, and reads what its run found from this status.
     pub fn update(product: &str) -> Self {
         Self {
             update: Some(UpdateSteps {
@@ -864,8 +798,8 @@ impl RunStatus {
         }
     }
 
-    /// The setup of `app` as `connect::status` says it, with no run: what
-    /// the window shows when the person asks for it.
+    /// The setup of `app` as `connect::status` says it, with no run: where
+    /// a sign-in of the app starts from.
     pub fn setup(app: (&str, &str), product: &str, setup: &Setup) -> Self {
         let parts = setup
             .parts
@@ -875,6 +809,7 @@ impl RunStatus {
                 label: part.label.clone(),
                 state: match part.state.as_str() {
                     PART_DONE => StepState::Done,
+                    PART_OFF => StepState::Off,
                     PART_NEEDS_STEP => {
                         StepState::NeedsStep(part.detail.clone().unwrap_or_default())
                     }
@@ -925,13 +860,7 @@ impl RunStatus {
             cancelling: false,
             closing: Vec::new(),
             update: None,
-            page: None,
         }
-    }
-
-    /// The run left out a client that the Connect page at `url` sets up.
-    pub fn offer_page(&mut self, url: String) {
-        self.page = Some(url);
     }
 
     /// What the check of an update found. `None`: the check did not end,
@@ -952,14 +881,14 @@ impl RunStatus {
     }
 
     /// The program of the update is installed: the tray icon starts again
-    /// from it, and the window says so until then.
+    /// from it, and the status says so until then.
     pub fn restarting(&mut self) {
         if let Some(update) = &mut self.update {
             update.restart = StepState::Working;
         }
     }
 
-    /// The sign-in of the app, in the window of its last run or of its
+    /// The sign-in of the app, in the status of its last run or of its
     /// setup: the sign-in waits, and the other rows stay as they were.
     pub fn signing_in(mut self) -> Self {
         self.kind = Kind::SignIn;
@@ -1025,12 +954,6 @@ impl RunStatus {
     /// The product name of the Archestra of the run.
     pub fn product(&self) -> &str {
         &self.product
-    }
-
-    /// The text of the notification of the end: whole sentences. `None`:
-    /// the run goes on.
-    pub fn end_text(&self) -> Option<&str> {
-        self.end.as_ref().map(|end| end.text.as_str())
     }
 
     /// Why the run failed, as it said it: the text of an app that failed,
@@ -1444,8 +1367,7 @@ impl RunStatus {
         );
     }
 
-    /// The end of the run, with the words of its notification and its
-    /// window. A step that was in work did not finish; an approval or a
+    /// The end of the run, with the words of its notification. A step that was in work did not finish; an approval or a
     /// sign-in that never started was not a step of this run, unless the
     /// program said that the setup has it.
     pub fn finish(&mut self, end: End, cancelled: bool) {
@@ -1493,7 +1415,7 @@ impl RunStatus {
         self.end = Some(end);
     }
 
-    /// The window as it is now.
+    /// The run in words, as it is now.
     pub fn view(&self) -> View {
         let running = self.is_running();
         let words = match &self.end {
@@ -1542,7 +1464,6 @@ impl RunStatus {
                     Kind::Connect | Kind::SignIn | Kind::Disconnect | Kind::Operation
                 ),
             has_details: !self.lines.is_empty(),
-            page: self.page.clone().filter(|_| !running),
         }
     }
 
@@ -1559,8 +1480,8 @@ impl RunStatus {
         rows
     }
 
-    /// The rows of the window, or those of one app (`only`). `body`: what
-    /// the body of the window says; a note that it says already goes, and
+    /// The rows of the status, or those of one app (`only`). `body`: what
+    /// the body of the status says; a note that it says already goes, and
     /// a failed approval has its reason there.
     fn rows(&self, only: Option<&str>, body: Option<&str>) -> Vec<Row> {
         let running = self.is_running();
@@ -1569,11 +1490,11 @@ impl RunStatus {
         let several = only.is_none() && self.app.is_none() && (self.apps.len() > 1 || whole);
         let said = |note: Option<&str>| -> Option<String> {
             let note = note?.trim();
-            let in_body =
-                body.is_some_and(|body| body.to_lowercase().contains(&note.to_lowercase()));
+            let in_body = body.is_some_and(|body| body.contains(note));
             (!note.is_empty() && !in_body).then(|| note.to_owned())
         };
         let row = |step: Step, label: &str, state: &StepState, kind: Kind, indent: bool| Row {
+            part: None,
             label: label.to_owned(),
             state: state.words(step, kind, running).to_owned(),
             sign: state.sign(),
@@ -1608,90 +1529,39 @@ impl RunStatus {
             }
         }
         if let Some(approval) = &self.approval {
-            // Once an operation ended, its approval is no news.
-            let past = whole && !running && approval.state == StepState::Done;
-            if !past {
-                rows.push(row(
-                    Step::Approval,
-                    APPROVAL_LABEL,
-                    &approval.state,
-                    self.kind,
-                    false,
-                ));
-            }
+            rows.push(row(
+                Step::Approval,
+                APPROVAL_LABEL,
+                &approval.state,
+                self.kind,
+                false,
+            ));
         }
-        // The clients whose sign-in the body of the end names.
-        let signing_later = if running {
-            Vec::new()
-        } else {
-            self.sign_ins_needed()
-        };
         for steps in self
             .apps
             .iter()
             .filter(|steps| only.is_none_or(|app| steps.id == app))
         {
-            if whole && several {
-                // An operation has one row for each client, and the steps
-                // of one only while it is in work, or of the steps that
-                // the person must see: one that failed, or that needs a
-                // step the body does not say.
-                rows.push(steps.row(running, &said));
-                let kind = if steps.leaving {
-                    Kind::Disconnect
-                } else {
-                    Kind::Connect
-                };
-                let in_work = running && steps.in_work();
-                let shown = |step: Step, state: &StepState| {
-                    in_work
-                        || match state {
-                            StepState::Failed(_) => {
-                                !(step == Step::SignIn && signing_later.contains(&steps.label))
-                            }
-                            StepState::NeedsStep(_) => {
-                                step != Step::SignIn && said(state.reason()).is_some()
-                            }
-                            _ => false,
-                        }
-                };
-                let sign_in = steps
-                    .sign_in
-                    .as_ref()
-                    .filter(|state| shown(Step::SignIn, state))
-                    .map(|state| row(Step::SignIn, SIGN_IN_LABEL, state, kind, true));
-                let parts = steps
-                    .parts
-                    .iter()
-                    .filter(|part| shown(Step::Part, &part.state))
-                    .map(|part| {
-                        let mut line = row(Step::Part, &part.label, &part.state, kind, true);
-                        // The reason of the client says it already.
-                        if let (Some(AppEnd::Failed(reason)), Some(note)) = (&steps.end, &line.note)
-                            && reason.to_lowercase().contains(&note.to_lowercase())
-                        {
-                            line.note = None;
-                        }
-                        line
-                    });
-                if kind == Kind::Disconnect {
-                    rows.extend(sign_in);
-                    rows.extend(parts);
-                } else {
-                    rows.extend(parts);
-                    rows.extend(sign_in);
-                }
-                continue;
-            }
             if several {
-                // The line of an app among several.
+                // The client of an operation says how the run ended for it.
+                let (state, sign, reason) = match steps.end.as_ref().filter(|_| whole) {
+                    None if running => ("", Sign::Working, None),
+                    None => ("", Sign::Off, None),
+                    Some(AppEnd::Connected) => ("Connected", Sign::On, None),
+                    Some(AppEnd::Disconnected) => ("Disconnected", Sign::Off, None),
+                    Some(AppEnd::Failed(reason)) => ("Failed", Sign::Failed, Some(reason.as_str())),
+                    Some(AppEnd::Unchanged(reason)) => {
+                        ("Not changed", Sign::Off, Some(reason.as_str()))
+                    }
+                };
                 rows.push(Row {
                     label: steps.label.clone(),
-                    state: String::new(),
-                    sign: if running { Sign::Working } else { Sign::Off },
-                    attention: false,
-                    note: None,
+                    state: state.to_owned(),
+                    sign,
+                    attention: reason.is_some(),
+                    note: said(reason),
                     indent: false,
+                    part: None,
                 });
             }
             // The words of a part say which way its client goes.
@@ -1704,10 +1574,10 @@ impl RunStatus {
                 .sign_in
                 .as_ref()
                 .map(|state| row(Step::SignIn, SIGN_IN_LABEL, state, kind, several));
-            let parts = steps
-                .parts
-                .iter()
-                .map(|part| row(Step::Part, &part.label, &part.state, kind, several));
+            let parts = steps.parts.iter().map(|part| Row {
+                part: Some(part.part.clone()),
+                ..row(Step::Part, &part.label, &part.state, kind, several)
+            });
             // The rows in the order of the run: a disconnect clears the
             // sign-in first.
             if kind == Kind::Disconnect {
@@ -1721,8 +1591,8 @@ impl RunStatus {
         rows
     }
 
-    /// What the person must do now for the run, for a notification where
-    /// the desktop has no window of the run: the approval in the browser,
+    /// What the person must do now for the run, for a notification: the
+    /// approval in the browser,
     /// with the code to compare, or the sign-in to the MCP gateway. `None`:
     /// nothing waits for the person.
     pub fn prompt(&self) -> Option<Prompt> {
@@ -1847,7 +1717,7 @@ impl RunStatus {
     }
 }
 
-/// The steps of a setup and their states, in the words of its window: the
+/// The steps of a setup and their states, in the words of its status: the
 /// lines of the app's menu.
 pub fn setup_steps(setup: &Setup) -> Vec<MenuStep> {
     RunStatus::setup(("", ""), "", setup)
@@ -1859,11 +1729,12 @@ pub fn setup_steps(setup: &Setup) -> Vec<MenuStep> {
             state: row.state,
             sign: row.sign,
             note: None,
+            part: row.part,
         })
         .collect()
 }
 
-/// A step of the setup needs the person, or failed: its window says what
+/// A step of the setup needs the person, or failed: its status says what
 /// to do under the step.
 pub fn setup_needs_person(setup: &Setup) -> bool {
     RunStatus::setup(("", ""), "", setup)
@@ -1919,16 +1790,15 @@ pub fn connect_end(product: &str, connected: &[&str], sign_in_needed: &[&str]) -
     parts.join(" ")
 }
 
-/// The window of a run that picks its apps, and of no app.
+/// The status of a run that picks its apps, and of no app.
 pub const NO_APP: &str = "";
 
-/// The status of the last run of an app, which its window shows.
+/// The status of the last run of an app: the menu of the app shows its
+/// steps, and notifications what waits for the person and the end.
 #[derive(Debug)]
 pub struct Tracked {
     key: String,
     status: Mutex<RunStatus>,
-    /// Its window is open.
-    shown: AtomicBool,
 }
 
 impl Tracked {
@@ -1949,23 +1819,13 @@ impl Tracked {
         self.lock().is_running()
     }
 
-    /// The window shows it. Set by the window: open when it is asked to
-    /// show, closed when the person closes it.
-    pub fn set_shown(&self, shown: bool) {
-        self.shown.store(shown, Ordering::SeqCst);
-    }
-
-    pub fn is_shown(&self) -> bool {
-        self.shown.load(Ordering::SeqCst)
-    }
-
     fn lock(&self) -> MutexGuard<'_, RunStatus> {
         // A worker that panicked left the status whole.
         self.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// The last status of each app, shared by the runs and the windows.
+/// The last status of each app, shared by the runs and the menu.
 #[derive(Debug, Default)]
 pub struct Board {
     tracked: Mutex<Vec<Arc<Tracked>>>,
@@ -1979,8 +1839,7 @@ impl Board {
             .cloned()
     }
 
-    /// Puts `status` in the place of the app's last one: its window, when
-    /// open, shows it from now on.
+    /// Puts `status` in the place of the app's last one.
     pub fn put(&self, key: &str, status: RunStatus) -> Arc<Tracked> {
         let mut tracked = self.lock();
         if let Some(found) = tracked.iter().find(|tracked| tracked.key == key) {
@@ -1990,7 +1849,6 @@ impl Board {
         let new = Arc::new(Tracked {
             key: key.to_owned(),
             status: Mutex::new(status),
-            shown: AtomicBool::new(false),
         });
         tracked.push(Arc::clone(&new));
         new
@@ -2222,7 +2080,7 @@ mod tests {
         assert!(view.rows[0].attention);
         // No address in the window: the browser opened it.
         assert_eq!(view.address, None);
-        assert_eq!(view.buttons(), [Button::Cancel]);
+        assert!(view.can_cancel);
 
         let status = applied(
             status,
@@ -2302,10 +2160,6 @@ mod tests {
         );
         assert_eq!(rows(&view)[6], "Sign-in to the MCP gateway | Signed in");
         assert!(!view.running && view.has_details);
-        assert_eq!(
-            status.end_text(),
-            Some("Claude Code is connected to Acme AI.")
-        );
         // Details: the lines of the run, as a terminal shows them.
         assert_eq!(
             status.lines(),
@@ -2782,7 +2636,7 @@ mod tests {
             Some("https://acme.example.com/connection/approve?request=r1")
         );
         assert_eq!(rows(&view), ["Approval in the browser | Waiting for you"]);
-        assert_eq!(view.buttons(), [Button::CopyAddress, Button::Cancel]);
+        assert!(view.can_cancel && view.address.is_some());
         // The menu has the code; the address is in the notification.
         assert_eq!(
             status.rows_of("claude-code")[0].note.as_deref(),
@@ -2797,11 +2651,10 @@ mod tests {
         // After the approval the address goes, and its button.
         let view = applied(status, &[r#"{"event":"approval","state":"approved"}"#]).view();
         assert_eq!((&view.code, &view.address), (&None, &None));
-        assert_eq!(view.buttons(), [Button::Cancel]);
+        assert!(view.can_cancel);
     }
 
-    /// Where the desktop has no window of the run (Linux), a notification
-    /// asks for the steps of the person: its summary is the title, its text
+    /// A notification asks for the steps of the person: its summary is the title, its text
     /// the body with the code in the sentence.
     #[test]
     fn the_prompt_names_what_the_person_must_do_now() {
@@ -3140,7 +2993,7 @@ mod tests {
         );
         // Cancel stops a disconnect too: the run puts the app back.
         assert!(view.can_cancel);
-        assert_eq!(view.buttons(), [Button::Cancel]);
+        assert!(view.can_cancel);
         status = applied(
             status,
             &[
@@ -3319,7 +3172,7 @@ mod tests {
         assert_eq!(words(&view), owned("Connecting to staging", None, None));
         // Every operation stops by Cancel, once.
         assert!(view.rows.is_empty() && view.can_cancel);
-        assert_eq!(view.buttons(), [Button::Cancel]);
+        assert!(view.can_cancel);
         let mut cancelling = start.clone();
         cancelling.cancel_requested();
         assert!(cancelling.cancelling() && !cancelling.view().can_cancel);
@@ -3339,7 +3192,7 @@ mod tests {
         assert_eq!(
             rows(&off.view()),
             [
-                "Claude Code | Working…",
+                "Claude Code | ",
                 "  Sign-in to the MCP gateway | Signed out",
                 "  Tools | Disconnected",
             ]
@@ -3357,7 +3210,7 @@ mod tests {
         assert_eq!(
             rows(&on.view()),
             [
-                "Claude Code | Working…",
+                "Claude Code | ",
                 "  Tools | Connected",
                 "  Sign-in to the MCP gateway | Signed in",
             ]
@@ -3424,13 +3277,14 @@ mod tests {
             End::operation_failed("staging is not connected".to_owned(), reason),
             false,
         );
-        // A client that the run only names has its row too, with why; a
-        // client that ended well is one row.
+        // A client that the run only names has its row too, with why.
         assert_eq!(
             rows(&ended.view()),
             [
                 "Approval in the browser | Failed",
                 "Claude Code | Connected",
+                "  Tools | Connected",
+                "  Sign-in to the MCP gateway | Signed in",
                 "Codex | Not changed | Codex was not connected.",
                 "Cursor | Failed",
             ]
@@ -3460,7 +3314,7 @@ mod tests {
         assert_eq!(
             end.body.as_deref(),
             Some(
-                "Acme AI now uses it. Cursor needs your approval again: connect it from Clients. Claude Code asks you to sign in when you first use it."
+                "Acme AI now uses it. Cursor needs your approval again: connect it from Clients. Claude Code needs a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use it."
             )
         );
         assert!(end.text.starts_with("Added staging. Acme AI now uses it. "));
@@ -3472,107 +3326,6 @@ mod tests {
         assert_eq!(
             (plain.text.as_str(), plain.body),
             ("Connected to staging.", None)
-        );
-    }
-
-    /// An operation over many clients stays short: a client that ended is
-    /// one row, only the one in work shows its steps, and the end counts
-    /// the clients that it would otherwise name one by one.
-    #[test]
-    fn an_operation_over_many_clients_shows_the_steps_of_the_one_in_work() {
-        let started = [
-            ("claude-code", "Claude Code"),
-            ("codex", "Codex"),
-            ("cursor", "Cursor"),
-            ("opencode", "OpenCode"),
-            ("copilot-cli", "Copilot CLI"),
-        ];
-        let mut lines = vec![r#"{"event":"approval","state":"approved"}"#.to_owned()];
-        for (id, label) in started {
-            lines.push(format!(
-                r#"{{"event":"app","app":"{id}","label":"{label}","state":"started","parts":[{{"part":"tools","label":"Tools"}}],"signIn":true}}"#
-            ));
-            lines.push(format!(
-                r#"{{"event":"part","app":"{id}","part":"tools","state":"done"}}"#
-            ));
-            lines.push(format!(
-                r#"{{"event":"signIn","app":"{id}","state":"skipped","detail":"Start {label} and run /mcp."}}"#
-            ));
-            lines.push(format!(
-                r#"{{"event":"app","app":"{id}","state":"connected"}}"#
-            ));
-        }
-        lines.push(
-            r#"{"event":"app","app":"goose","label":"Goose","state":"started","parts":[{"part":"tools","label":"Tools"},{"part":"skills","label":"Skills"}],"signIn":true}"#
-                .to_owned(),
-        );
-        lines.push(r#"{"event":"part","app":"goose","part":"tools","state":"done"}"#.to_owned());
-        lines.push(
-            r#"{"event":"part","app":"goose","part":"skills","state":"failed","detail":"Its file is locked."}"#
-                .to_owned(),
-        );
-        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let mut status = applied(
-            RunStatus::operation("Connecting your clients to Acme AI", "Acme AI"),
-            &lines,
-        );
-        assert_eq!(
-            rows(&status.view()),
-            [
-                "Approval in the browser | Approved",
-                "Claude Code | Connected",
-                "Codex | Connected",
-                "Cursor | Connected",
-                "OpenCode | Connected",
-                "Copilot CLI | Connected",
-                "Goose | Working…",
-                "  Tools | Connected",
-                "  Skills | Failed | Its file is locked.",
-                "  Sign-in to the MCP gateway | Waiting",
-            ]
-        );
-        status.apply(
-            r#"{"event":"app","app":"goose","state":"failed","text":"Goose was not connected: its file is locked."}"#,
-        );
-        status.apply(r#"{"event":"end","code":0}"#);
-        let end = End::operation(
-            format!(
-                "{} are connected to Acme AI",
-                clients(
-                    &status
-                        .connected()
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                )
-            ),
-            None,
-            &status,
-        );
-        assert_eq!(end.title, "5 clients are connected to Acme AI");
-        assert_eq!(
-            end.body.as_deref(),
-            Some("5 clients ask you to sign in when you first use them.")
-        );
-        status.finish(end, false);
-        assert_eq!(
-            rows(&status.view()),
-            [
-                // How to sign in, as each app says it, once the run ended.
-                "Claude Code | Connected | Start Claude Code and run /mcp.",
-                "Codex | Connected | Start Codex and run /mcp.",
-                "Cursor | Connected | Start Cursor and run /mcp.",
-                "OpenCode | Connected | Start OpenCode and run /mcp.",
-                "Copilot CLI | Connected | Start Copilot CLI and run /mcp.",
-                "Goose | Failed | Goose was not connected: its file is locked.",
-                // The step that failed, with no second copy of the reason.
-                "  Skills | Failed",
-            ]
-        );
-        // Up to three clients, a sentence names each one.
-        assert_eq!(
-            clients(&["Codex", "Cursor", "Goose"]),
-            "Codex, Cursor and Goose"
         );
     }
 
@@ -3684,8 +3437,8 @@ mod tests {
         assert_eq!(
             setup_steps(&setup(Some(SIGN_IN_NEEDED))),
             [
-                MenuStep::of("Tools", "Connected", Sign::On),
-                MenuStep::of("Plugins", "Needs a step", Sign::Needs),
+                MenuStep::of("Tools", "Connected", Sign::On).for_part("tools"),
+                MenuStep::of("Plugins", "Needs a step", Sign::Needs).for_part("plugins"),
                 MenuStep::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
             ]
         );
@@ -3725,29 +3478,20 @@ mod tests {
     }
 
     #[test]
-    fn cancel_while_it_runs_details_and_close_at_the_end() {
+    fn cancel_while_it_runs_and_only_once() {
         let mut status = RunStatus::connect(Some(CLAUDE), "Archestra");
-        assert_eq!(status.view().buttons(), [Button::Cancel]);
+        assert!(status.view().can_cancel);
         let mut disconnect = RunStatus::disconnect(CLAUDE, "Archestra");
-        assert_eq!(disconnect.view().buttons(), [Button::Cancel]);
+        assert!(disconnect.view().can_cancel);
         // After Cancel the run puts back what it did: no second Cancel.
         disconnect.cancel_requested();
-        assert_eq!(disconnect.view().buttons(), [Button::Close]);
+        assert!(!disconnect.view().can_cancel);
         status.apply("a line");
         status.finish(End::connect("Archestra", &["Claude Code"], &[]), false);
-        assert_eq!(status.view().buttons(), [Button::Details, Button::Close]);
+        let view = status.view();
+        assert!(!view.running && view.has_details);
         let setup = RunStatus::setup(CLAUDE, "Archestra", &setup(None));
-        assert_eq!(setup.view().buttons(), [Button::Close]);
-        assert_eq!(
-            [
-                Button::CopyAddress,
-                Button::Cancel,
-                Button::Details,
-                Button::Close
-            ]
-            .map(Button::label),
-            ["Copy address", "Cancel", "Details", "Close"]
-        );
+        assert!(!setup.view().running);
     }
 
     #[test]
@@ -3755,16 +3499,14 @@ mod tests {
         let board = Board::default();
         assert!(board.get("claude-code").is_none());
         let first = board.put("claude-code", RunStatus::connect(Some(CLAUDE), "Archestra"));
-        first.set_shown(true);
         assert!(board.running("claude-code").is_some());
         first.update(|status| {
             status.finish(End::connect("Archestra", &["Claude Code"], &[]), false);
         });
         assert!(board.running("claude-code").is_none());
-        // The next run of the app shows in the same window.
+        // The next run of the app takes its place.
         let second = board.put("claude-code", RunStatus::disconnect(CLAUDE, "Archestra"));
         assert!(Arc::ptr_eq(&first, &second));
-        assert!(second.is_shown());
         assert_eq!(second.status().kind(), Kind::Disconnect);
         assert!(board.get(NO_APP).is_none());
     }

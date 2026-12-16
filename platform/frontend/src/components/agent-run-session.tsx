@@ -5,6 +5,7 @@ import {
   Activity,
   Bot,
   Copy,
+  Eye,
   History,
   Info,
   Loader2,
@@ -37,6 +38,7 @@ import { CopyableCode } from "@/components/copyable-code";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExecTerminalStatus } from "@/components/exec/exec-terminal-progress";
 import { StandardDialog } from "@/components/standard-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -47,6 +49,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { WorkspaceRetention } from "@/components/workspace-retention";
 import {
   useCancelAgentRun,
@@ -504,23 +511,14 @@ export function AgentRunChatSession({
               }}
             />
           ) : run ? (
-            <>
-              {live && !isOwner && (
-                <div className="shrink-0 overflow-hidden rounded-md border bg-slate-950">
-                  <ExecTerminalStatus
-                    title="Read-only terminal"
-                    detail="Only the person who started this run can attach to it. You're viewing its terminal output in read-only mode."
-                    compact
-                  />
-                </div>
-              )}
-              <AgentRunLogs
-                ref={logsRef}
-                key={run.taskId}
-                run={run}
-                sessionId={isOwner ? run.sessionId : undefined}
-              />
-            </>
+            <AgentRunLogs
+              ref={logsRef}
+              key={run.taskId}
+              run={run}
+              title={live ? "Live terminal" : "Output"}
+              sessionId={isOwner ? run.sessionId : undefined}
+              actions={live && !isOwner ? <ReadOnlyTerminalBadge /> : null}
+            />
           ) : null}
         </section>
         {run && embedded && detailsOpen && (
@@ -726,6 +724,24 @@ function workspaceNoticeFor({
     default:
       return "The Agent is busy or changing state. Try again shortly.";
   }
+}
+
+/** Says, in the terminal's own header, that this viewer cannot type into it. */
+function ReadOnlyTerminalBadge() {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge variant="outline" className="gap-1.5 font-normal" tabIndex={0}>
+          <Eye className="size-3" aria-hidden />
+          Read-only
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">
+        Only the person who started this run can attach to it. You see its
+        output as it is written.
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 function RunProjectLink({ projectId }: { projectId: string }) {

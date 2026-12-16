@@ -403,6 +403,22 @@ echo VERIFIED
     expect(result.stdout).toContain("VERIFIED");
   }, 30_000);
 
+  it("shows the attention label in the status bar in full", () => {
+    const result = runInContainer(`
+printf 'echo ready\\n' > /var/run/archestra/turns/1.request
+wait_for /var/run/archestra/turns/1.exit
+tmux set-option -t agent @archestra_attention 0
+test "$(tmux display-message -p -t agent '#{T:status-left}')" = '[agent] '
+tmux set-option -t agent @archestra_attention 1
+tmux set-option -t agent @archestra_attention_label 'Waiting for input'
+test "$(tmux display-message -p -t agent '#{T:status-left}')" = '#[fg=yellow,bold]Waiting for input#[default] [agent] '
+test "$(tmux show-option -v -t agent status-left-length)" -ge 30
+echo VERIFIED
+`);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("VERIFIED");
+  }, 30_000);
+
   it("records terminal input and detachment without treating daemon output as activity", () => {
     const result = runInContainer(`
 python3 - <<'PY'

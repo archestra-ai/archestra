@@ -49,7 +49,19 @@ vi.mock("@/components/agent-run-terminal", () => ({
 
 vi.mock("@/components/agent-run-logs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/agent-run-logs")>()),
-  AgentRunLogs: () => <div>Retained run output</div>,
+  AgentRunLogs: ({
+    title,
+    actions,
+  }: {
+    title?: string;
+    actions?: import("react").ReactNode;
+  }) => (
+    <div>
+      <span>{title}</span>
+      {actions}
+      <div>Retained run output</div>
+    </div>
+  ),
 }));
 
 const shareDialogState = vi.hoisted(() => ({ open: false }));
@@ -361,13 +373,11 @@ describe("AgentRunChatSession", () => {
     // Read-only log stream instead of the interactive terminal.
     expect(screen.getByText("Retained run output")).toBeInTheDocument();
     expect(screen.queryByText("Live terminal task-1")).not.toBeInTheDocument();
-    // While the run is live, the shared viewer is told why the terminal is read-only.
-    expect(
-      screen.getByText(/viewing its terminal output in read-only mode/i),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("Read-only terminal").closest("[role=status]"),
-    ).toHaveTextContent("Read-only terminal");
+    // While the run is live, the terminal's own header says it is read-only:
+    // one panel, not a banner above a second "Output" panel.
+    expect(screen.getByText("Live terminal")).toBeInTheDocument();
+    expect(screen.getByText("Read-only")).toBeInTheDocument();
+    expect(screen.queryByText("Output")).not.toBeInTheDocument();
     // None of the owner-only controls are rendered.
     expect(
       screen.queryByRole("button", { name: "Stop" }),

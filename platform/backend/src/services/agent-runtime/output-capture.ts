@@ -31,7 +31,10 @@ export class AgentRuntimeOutputCapture {
         "streamOutput" | "snapshotOutput"
       >;
       session: AgentRunRecord;
+      /** A bounded startup preview, for A2A artifact deltas. */
       onTextDelta?: (delta: string) => void;
+      /** Every terminal byte, for a live viewer of the run's output. */
+      onTerminalOutput?: (chunk: string) => void;
       maxTranscriptBytes?: number;
       throwOnStreamError?: boolean;
       throwOnSnapshotError?: boolean;
@@ -180,6 +183,7 @@ export class AgentRuntimeOutputCapture {
     if (!chunk) return;
     this.fullTranscript.append(chunk);
     this.retainedLogsValue = retainLogTail(this.retainedLogsValue, chunk);
+    this.params.onTerminalOutput?.(chunk);
     // The terminal has its own live stream and retained transcript. A2A deltas
     // repeatedly rewrite the response artifact; forwarding every TUI repaint
     // builds a database queue that can outlive the completed runtime by minutes.

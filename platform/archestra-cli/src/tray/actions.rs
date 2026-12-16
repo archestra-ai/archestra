@@ -4278,7 +4278,7 @@ mod tests {
             &test.seams(&program, &person),
         );
         // Nothing runs, and nothing says so.
-        assert!(person.notices().is_empty());
+        assert!(person.notices().is_empty() && person.told().is_empty());
         assert!(program.runs().is_empty());
 
         // An unknown one: added and connected, with no question.

@@ -444,7 +444,7 @@ These variables set each provider's deployment-wide endpoint and authentication.
 
 - **`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`** - Path to an OIDC token file, such as a Kubernetes projected service account token, that a Gemini connection exchanges with Google Cloud when it names its own workload identity provider.
   - Default: unset
-  - Used only by connections with a workload identity provider. See [Several Google Cloud projects in one deployment](/docs/llm-proxy/providers/gemini#several-google-cloud-projects-in-one-deployment).
+  - Used only by connections with a workload identity provider. See [Several Google Cloud projects](/docs/llm-proxy/providers/gemini#several-google-cloud-projects).
 
 ### Amazon Bedrock
 

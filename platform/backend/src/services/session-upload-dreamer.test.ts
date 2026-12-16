@@ -9,12 +9,15 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
+import DreamerRunModel from "@/models/dreamer-run";
 import {
   signedInDevice,
   sha256,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
+import type { DreamerCitation } from "@/types/dreamer";
+import { dreamerService } from "./dreamer";
 import { mineSession, resolveMiner } from "./session-upload-dreamer";
 
 const BASE_URL = "https://llm.test/v1";
@@ -153,6 +156,181 @@ describe("mineSession", () => {
     );
     expect(records).toHaveLength(2);
   });
+
+  test("a piece the Miner finds private after it had a record is retracted: the proposals citing it lose it, and one citing only it goes", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
+    const model = serveModelBy(() => answer);
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+    const other = await makeUser();
+    const cite = (userId: string, pieceKey: string): DreamerCitation => ({
+      pieceKey,
+      userId,
+      canonicalRepo: "example.com/org/demo",
+      day: "2026-12-01",
+      contentHash: null,
+    });
+    const onlyHers = await proposal(owner.organizationId, [
+      cite(owner.userId, "s1"),
+    ]);
+    const shared = await proposal(owner.organizationId, [
+      cite(owner.userId, "s1"),
+      cite(other.id, "s9"),
+    ]);
+    await db.insert(schema.dreamerLabelsTable).values({
+      organizationId: owner.organizationId,
+      targetType: "proposal",
+      targetId: onlyHers,
+      label: "good",
+    });
+
+    answer = '{"skip": "medical"}';
+    await upload({ ...owner, prompts: 12 });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+    expect(
+      await db
+        .select({
+          pieceKey: schema.dreamerTombstonesTable.pieceKey,
+          reason: schema.dreamerTombstonesTable.reason,
+        })
+        .from(schema.dreamerTombstonesTable),
+    ).toEqual([{ pieceKey: "s1", reason: "skipped" }]);
+    const proposals = await db
+      .select({
+        id: schema.dreamerProposalsTable.id,
+        citations: schema.dreamerProposalsTable.citations,
+      })
+      .from(schema.dreamerProposalsTable);
+    expect(proposals).toEqual([
+      { id: shared, citations: [cite(other.id, "s9")] },
+    ]);
+    expect(await db.select().from(schema.dreamerLabelsTable)).toEqual([]);
+  });
+
+  test("a session its person deleted is never published again, nor sent to the model", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const caller = {
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+    };
+    const sent = {
+      sessionId: "s1",
+      repo: "git@example.com:org/demo.git",
+      project: "demo",
+      day: "2026-12-01",
+      title: "the page",
+      promptsReviewed: 3,
+      minerVersion: "cli",
+      tasks: [{ id: "t0", did: "built the page", skill: null, steps: "" }],
+      problems: [],
+    };
+    expect(
+      await dreamerService.saveRecords({ caller, records: [sent] }),
+    ).toEqual({ created: 1, updated: 0 });
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    await dreamerService.deleteRecord({ caller, id: record.id });
+
+    expect(
+      await dreamerService.saveRecords({ caller, records: [sent] }),
+    ).toEqual({ created: 0, updated: 0 });
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+
+    expect(model.prompts).toEqual([]);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+  });
+
+  test("a piece no longer in the session loses its record, and leaves no tombstone", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    serveModel('{"tasks": [{"id": "", "did": "built the page"}]}');
+    const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
+    await mine(id);
+
+    // Sent again without the compaction: one piece of six prompts.
+    await upload({ ...owner, prompts: 6 });
+    await mine(id);
+
+    expect(
+      await db
+        .select({
+          sessionId: schema.dreamerRecordsTable.sessionId,
+          promptsReviewed: schema.dreamerRecordsTable.promptsReviewed,
+        })
+        .from(schema.dreamerRecordsTable),
+    ).toEqual([{ sessionId: "s1", promptsReviewed: 6 }]);
+    expect(await db.select().from(schema.dreamerTombstonesTable)).toEqual([]);
+    const [session] = await db
+      .select({ minerState: schema.codingSessionsTable.minerState })
+      .from(schema.codingSessionsTable)
+      .where(eq(schema.codingSessionsTable.id, id));
+    expect(Object.keys(session.minerState?.pieces ?? {})).toEqual(["s1"]);
+  });
+
+  test("a piece whose day is not a date is never sent to the model", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    // Readable as a time, so the piece is long enough to review, but no day.
+    const id = await upload({
+      ...owner,
+      prompts: 3,
+      timestamp: (minutes) =>
+        `2026-02-31T10:${String(minutes).padStart(2, "0")}:00.000Z`,
+    });
+
+    await mine(id);
+
+    expect(model.prompts).toEqual([]);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+  });
 });
 
 // === helpers ===
@@ -169,8 +347,41 @@ async function mine(codingSessionId: string) {
   });
 }
 
+/** A proposal of a past run, resting on `citations`. */
+async function proposal(
+  organizationId: string,
+  citations: DreamerCitation[],
+): Promise<string> {
+  const run = await DreamerRunModel.create({
+    organizationId,
+    startedByUserId: null,
+    pipelineVersion: "test",
+  });
+  const [row] = await db
+    .insert(schema.dreamerProposalsTable)
+    .values({
+      organizationId,
+      runId: run.id,
+      changeKind: "rule",
+      scope: "personal",
+      repo: null,
+      target: "CLAUDE.md",
+      body: { text: "Run the page tests first." },
+      sessionsN: 1,
+      sessionsM: 1,
+      citations,
+    })
+    .returning({ id: schema.dreamerProposalsTable.id });
+  return row.id;
+}
+
 /** The model, giving the same answer to every prompt. */
 function serveModel(content: string) {
+  return serveModelBy(() => content);
+}
+
+/** The model, answering each prompt with what `answer` says then. */
+function serveModelBy(answer: () => string) {
   const prompts: string[] = [];
   server.use(
     http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
@@ -188,7 +399,7 @@ function serveModel(content: string) {
         choices: [
           {
             index: 0,
-            message: { role: "assistant", content },
+            message: { role: "assistant", content: answer() },
             finish_reason: "stop",
           },
         ],
@@ -246,9 +457,13 @@ async function upload(params: {
   deviceId: string;
   prompts: number;
   compactAfter?: number;
+  /** The timestamp of the message this many minutes in. */
+  timestamp?: (minutes: number) => string;
 }): Promise<string> {
-  const at = (minutes: number) =>
-    new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString();
+  const at =
+    params.timestamp ??
+    ((minutes: number) =>
+      new Date(Date.UTC(2026, 11, 1, 10, minutes)).toISOString());
   const lines = Array.from({ length: params.prompts }, (_, n) =>
     JSON.stringify({
       type: "user",

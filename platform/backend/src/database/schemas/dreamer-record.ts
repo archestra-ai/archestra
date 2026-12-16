@@ -8,7 +8,11 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { DreamerProblem, DreamerTask } from "@/types/dreamer";
+import type {
+  DreamerEntryIdFloor,
+  DreamerStoredProblem,
+  DreamerStoredTask,
+} from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
@@ -35,15 +39,20 @@ const dreamerRecordsTable = pgTable(
     promptsReviewed: integer("prompts_reviewed").notNull(),
     minerVersion: text("miner_version").notNull(),
     /** Each with an id (`t0`, `t1`, ...) that insights and lessons cite. */
-    tasks: jsonb("tasks").$type<DreamerTask[]>().notNull().default([]),
+    tasks: jsonb("tasks").$type<DreamerStoredTask[]>().notNull().default([]),
     /** Each with an id (`p0`, `p1`, ...) that insights and lessons cite. */
-    problems: jsonb("problems").$type<DreamerProblem[]>().notNull().default([]),
+    problems: jsonb("problems")
+      .$type<DreamerStoredProblem[]>()
+      .notNull()
+      .default([]),
     /**
      * The piece's friction (`dreamer_core::PieceFriction`'s value); null for
      * records mined before it was kept.
      * Each entry's content hash lives in its `tasks`/`problems` element.
      */
     friction: integer("friction"),
+    /** Null for records written before it was kept. */
+    entryIdFloor: jsonb("entry_id_floor").$type<DreamerEntryIdFloor>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

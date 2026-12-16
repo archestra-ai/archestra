@@ -287,6 +287,16 @@ export const PutDreamerSettingsBodySchema = z
     minerModelId: z.string().uuid().nullable(),
     runLlmApiKeyId: z.string().uuid().nullable(),
     runModelId: z.string().uuid().nullable(),
+    /**
+     * The Grouper's model, one of the run's key (the organization's default
+     * key when the run has none); null for the run's model.
+     */
+    grouperModelId: z.string().uuid().nullable(),
+    /**
+     * Mine through OpenRouter's Batch API, where the Miner's model is served
+     * by OpenRouter.
+     */
+    minerBatch: z.boolean(),
     thresholds: DreamerThresholdsSchema,
   })
   .refine(
@@ -304,12 +314,33 @@ export const DreamerSettingsSchema = z.object({
   minerModelId: z.string().uuid().nullable(),
   runLlmApiKeyId: z.string().uuid().nullable(),
   runModelId: z.string().uuid().nullable(),
+  grouperModelId: z.string().uuid().nullable(),
+  minerBatch: z.boolean(),
   thresholds: DreamerThresholdsSchema,
   /** The pipeline's own thresholds. */
   defaultThresholds: DreamerThresholdsSchema,
   updatedAt: z.date().nullable(),
 });
 export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
+
+/**
+ * What the Curator may read beyond public github.com repositories: the
+ * organization's GitHub App, and the repositories it may read at all. Only
+ * organization admins read or change it.
+ */
+export const DreamerRepoAccessSchema = z.object({
+  /** A GitHub App config of the organization; null reads public repos only. */
+  githubAppConfigId: z.string().uuid().nullable(),
+  /**
+   * The only repositories read, as canonical `host/owner/repo`; null for
+   * any. An empty list is stored as null.
+   */
+  repoAllowlist: z
+    .array(z.string().min(1).max(NAME_MAX))
+    .max(ITEMS_MAX)
+    .nullable(),
+});
+export type DreamerRepoAccess = z.infer<typeof DreamerRepoAccessSchema>;
 
 // === Labels ===
 
@@ -518,6 +549,19 @@ export type DreamerCitation = {
   /** The hash of the cited entries; null for legacy snapshots. */
   contentHash: string | null;
 };
+
+/**
+ * A task or problem as a record stores it: with the hash of its content, so
+ * a link to it holds only while the entry still says the same.
+ */
+export type DreamerStoredTask = DreamerTask & { contentHash?: string };
+export type DreamerStoredProblem = DreamerProblem & { contentHash?: string };
+
+/**
+ * The next free entry number of a record, per kind (`t`, `p`): an id once
+ * given is never given to another entry of the record.
+ */
+export type DreamerEntryIdFloor = { t: number; p: number };
 
 /** Why a piece may never be evidence again: its owner deleted it, or the Miner skipped it as private. */
 export type DreamerTombstoneReason = "deleted" | "skipped";

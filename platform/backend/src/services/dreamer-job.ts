@@ -14,6 +14,11 @@ import { createDirectLLMModel } from "@/clients/llm-client";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import CodingSessionModel from "@/models/coding-session";
+import {
+  type DreamerEvidenceVersion,
+  dreamerEvidence,
+  evidenceVersionOf,
+} from "@/models/dreamer-evidence";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
@@ -67,63 +72,93 @@ class DreamerJob {
    */
   async run(params: { runId: string; signal?: AbortSignal }): Promise<void> {
     const signal = params.signal ?? new AbortController().signal;
-    const run = await DreamerRunModel.findForJob(params.runId);
-    if (!run || run.status === "done" || run.status === "failed") return;
-    try {
-      const ask = await resolveModel(run.organizationId);
-      await DreamerRunModel.markRunning(run.id);
-      let state: JobState | null = isJobState(run.state) ? run.state : null;
-      if (!state) {
-        const sessions = await CodingSessionModel.findForRun(
-          run.organizationId,
-          run.sessionsLimit,
-        );
-        await this.mine({
-          runId: run.id,
-          organizationId: run.organizationId,
-          codingSessionIds: sessions.map(({ id }) => id),
-          signal,
+    for (let restarts = 0; ; restarts++) {
+      const run = await DreamerRunModel.findForJob(params.runId);
+      if (!run || run.status === "done" || run.status === "failed") return;
+      try {
+        const ask = await resolveModel(run.organizationId);
+        // After a lost claim, only a scrubbed run is taken again: one another
+        // worker holds is left to it.
+        const claimed = await DreamerRunModel.claim(run.id, {
+          scrubbed: restarts > 0,
         });
-        state = await this.prepare(
-          run.organizationId,
-          sessions.map(({ id }) => id),
-        );
-        await DreamerRunModel.saveState({ id: run.id, state });
-      }
-      const calls = new Calls({ runId: run.id, ask });
-      const curating =
-        state.stage === "grouper"
-          ? await this.group({
-              runId: run.id,
-              organizationId: run.organizationId,
-              state,
-              calls,
-              signal,
-            })
-          : state;
-      await this.curate({ runId: run.id, state: curating, calls, signal });
-      await this.save({
-        runId: run.id,
-        organizationId: run.organizationId,
-        state: curating,
-      });
-      logger.info({ runId: run.id }, "Dreamer run done");
-    } catch (error) {
-      if (signal.aborted) throw error;
-      const message =
-        error instanceof DreamerRunError
-          ? error.message
-          : "The run failed unexpectedly";
-      // The message of an unexpected error may quote session data.
-      logger.warn(
-        {
+        if (!claimed) return;
+        const { claim } = claimed;
+        const checkpoint = async (state: JobState) => {
+          if (
+            !(await DreamerRunModel.saveState({ id: run.id, claim, state }))
+          ) {
+            throw new RunScrubbedError();
+          }
+        };
+        let state: JobState | null = isJobState(claimed.state)
+          ? claimed.state
+          : null;
+        if (!state) {
+          // Evidence retracted since the last run (also by an older worker)
+          // leaves before anything is read or mined.
+          await dreamerEvidence.reconcile(run.organizationId);
+          const sessions = await CodingSessionModel.findForRun(
+            run.organizationId,
+            run.sessionsLimit,
+          );
+          await this.mine({
+            runId: run.id,
+            organizationId: run.organizationId,
+            codingSessionIds: sessions.map(({ id }) => id),
+            signal,
+          });
+          state = await this.prepare(
+            run.organizationId,
+            sessions.map(({ id }) => id),
+          );
+          await checkpoint(state);
+        }
+        const calls = new Calls({ runId: run.id, ask });
+        const curating =
+          state.stage === "grouper"
+            ? await this.group({
+                organizationId: run.organizationId,
+                state,
+                calls,
+                checkpoint,
+                signal,
+              })
+            : state;
+        await this.curate({ state: curating, calls, checkpoint, signal });
+        await this.save({
           runId: run.id,
-          error: message,
-          errorName: error instanceof Error ? error.name : typeof error,
-        },
-        "Dreamer run failed",
-      );
-      await DreamerRunModel.markFailed({ id: run.id, error: message });
+          claim,
+          organizationId: run.organizationId,
+          state: curating,
+        });
+        logger.info({ runId: run.id }, "Dreamer run done");
+        return;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (error instanceof RunScrubbedError && restarts < MAX_RESTARTS) {
+          logger.info(
+            { runId: run.id },
+            "Dreamer run: evidence it read was retracted; starting again",
+          );
+          continue;
+        }
+        const message =
+          error instanceof DreamerRunError
+            ? error.message
+            : "The run failed unexpectedly";
+        // The message of an unexpected error may quote session data.
+        logger.warn(
+          {
+            runId: run.id,
+            error: message,
+            errorName: error instanceof Error ? error.name : typeof error,
+          },
+          "Dreamer run failed",
+        );
+        await DreamerRunModel.markFailed({ id: run.id, error: message });
+        return;
+      }
     }
   }
 
@@ -261,6 +296,9 @@ class DreamerJob {
     return {
       version: STATE_VERSION,
       stage: "grouper",
+      evidence: Object.fromEntries(
+        records.map((record) => [record.id, evidenceVersionOf(record)]),
+      ),
       refs: Object.fromEntries(refs),
       insightIds,
       entries,
@@ -280,13 +318,13 @@ class DreamerJob {
 
   /** The Grouper's calls, one after the other; then the Curator's start. */
   private async group(params: {
-    runId: string;
     organizationId: string;
     state: GrouperStage;
     calls: Calls;
+    checkpoint: (state: JobState) => Promise<void>;
     signal: AbortSignal;
   }): Promise<CuratorStage> {
-    const { runId, state, calls, signal } = params;
+    const { state, calls, checkpoint, signal } = params;
     for (;;) {
       const call = JSON.parse(grouperNextCall(state.grouper)) as Call | null;
       if (!call) break;
@@ -295,7 +333,7 @@ class DreamerJob {
         signal,
         apply: (answer) => grouperApply(state.grouper, call.id, answer),
       });
-      await DreamerRunModel.saveState({ id: runId, state });
+      await checkpoint(state);
     }
     const insights = JSON.parse(grouperFinish(state.grouper)) as CoreInsight[];
     const setups = await DreamerSetupModel.findForUsers({
@@ -305,6 +343,7 @@ class DreamerJob {
     const next: CuratorStage = {
       version: state.version,
       stage: "curator",
+      evidence: state.evidence,
       refs: state.refs,
       insightIds: state.insightIds,
       entries: state.entries,
@@ -321,25 +360,23 @@ class DreamerJob {
         }),
       ),
     };
-    await DreamerRunModel.saveState({ id: runId, state: next });
+    await checkpoint(next);
     return next;
   }
 
   /** The Curator's calls, up to CURATOR_CONCURRENCY at a time. */
   private async curate(params: {
-    runId: string;
     state: CuratorStage;
     calls: Calls;
+    checkpoint: (state: JobState) => Promise<void>;
     signal: AbortSignal;
   }): Promise<void> {
-    const { runId, state, calls } = params;
+    const { state, calls, checkpoint } = params;
     // Saves run one after the other, each with the state as it is then, so
     // the last one written is the newest.
     let saving: Promise<void> = Promise.resolve();
     const save = () => {
-      saving = saving
-        .catch(() => {})
-        .then(() => DreamerRunModel.saveState({ id: runId, state }));
+      saving = saving.catch(() => {}).then(() => checkpoint(state));
       return saving;
     };
     for (;;) {
@@ -367,6 +404,7 @@ class DreamerJob {
   /** Store the output and mark the run done. */
   private async save(params: {
     runId: string;
+    claim: string;
     organizationId: string;
     state: CuratorStage;
   }): Promise<void> {
@@ -429,9 +467,11 @@ class DreamerJob {
       );
     }
 
-    await DreamerRunModel.saveOutput({
+    const saved = await DreamerRunModel.saveOutput({
       runId: params.runId,
+      claim: params.claim,
       organizationId: params.organizationId,
+      evidence: state.evidence ?? null,
       insights: state.insights.map((insight) => ({
         key: insight.id,
         id: state.insightIds[insight.id] ?? null,
@@ -446,6 +486,7 @@ class DreamerJob {
         seen: Object.values(state.refs).map(refKey),
       } satisfies DoneState,
     });
+    if (!saved) throw new RunScrubbedError();
   }
 }
 
@@ -477,6 +518,8 @@ export async function handleDreamerRun(
 const dreamerJob = new DreamerJob();
 
 const STATE_VERSION = 1;
+/** Starts over after a retraction scrubbed the run, before it gives up. */
+const MAX_RESTARTS = 3;
 const CURATOR_CONCURRENCY = 4;
 /** Sessions the Miner goes through at once. */
 const MINER_CONCURRENCY = 4;
@@ -535,6 +578,11 @@ type CuratorOutput = { proposals: CoreProposal[]; no_change: CoreLesson[] };
 /** What a run keeps between its calls, in `dreamer_runs.state`. */
 type JobBase = {
   version: typeof STATE_VERSION;
+  /**
+   * The evidence version of each record the run read; absent in a state
+   * saved before versions were kept.
+   */
+  evidence?: Record<string, DreamerEvidenceVersion>;
   /** The core's entry ids, each with the record entry it is. */
   refs: Record<string, EntryRef>;
   /** The insights of earlier runs: the core's id of each, with its row id. */
@@ -560,6 +608,12 @@ type DoneState = {
 
 /** A failure the run reports as it is: plain, with no session data in it. */
 class DreamerRunError extends Error {}
+
+/**
+ * The run's state was dropped while the worker held it (a piece it quotes
+ * was retracted): the worker starts the run again from its records.
+ */
+class RunScrubbedError extends Error {}
 
 /** The model calls of one run, and what to do with an answer with no JSON. */
 class Calls {

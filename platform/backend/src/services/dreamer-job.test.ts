@@ -8,7 +8,7 @@ import {
   OrganizationModel,
 } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
-import DreamerRecordModel from "@/models/dreamer-record";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSetupModel from "@/models/dreamer-setup";
 import {
@@ -18,6 +18,7 @@ import {
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
+import { dreamerService } from "./dreamer";
 import { handleDreamerRun } from "./dreamer-job";
 
 const BASE_URL = "https://llm.test/v1";
@@ -256,9 +257,10 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
     sessionId: string;
     day: string;
     what: string;
+    prompts?: number;
   }) => {
     await upload(params);
-    await DreamerRecordModel.upsertMany({
+    await dreamerEvidence.publishRecords({
       organizationId: organization.id,
       userId: params.user.id,
       records: [
@@ -601,6 +603,285 @@ describe("handleDreamerRun", () => {
     expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
       1,
     );
+  });
+
+  test("a run whose piece is retracted while it curates starts again without it, and ends done", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    // Enough sessions for a rule without Bob's.
+    await world.record({
+      user: world.alice,
+      sessionId: "dddd4444-0004",
+      day: "2026-12-04",
+      what: "The deploy login expired on Friday",
+    });
+    const [bobs] = await db
+      .select()
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.userId, world.bob.id));
+    let retracted = false;
+    const retractBobs = async () => {
+      retracted = true;
+      await dreamerService.deleteRecord({
+        caller: { organizationId: world.organization.id, userId: world.bob.id },
+        id: bobs.id,
+      });
+    };
+    let curatorCalls = 0;
+    serveModel((prompt) => {
+      if (prompt.startsWith("You decide what to change")) curatorCalls++;
+      return undefined;
+    });
+    // Bob deletes his session while the Curator answers the first time.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.clone().json()) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        const prompt =
+          body.messages.find(({ role }) => role === "user")?.content ?? "";
+        if (!retracted && prompt.startsWith("You decide what to change")) {
+          await retractBobs();
+        }
+        return undefined;
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({
+      status: "done",
+      claimToken: null,
+    });
+    expect(curatorCalls).toBe(2);
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals.length).toBeGreaterThan(0);
+    for (const { citations } of proposals) {
+      expect(citations?.map(({ userId }) => userId)).not.toContain(
+        world.bob.id,
+      );
+    }
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerInsightEntriesTable)
+        .where(eq(schema.dreamerInsightEntriesTable.recordId, bobs.id)),
+    ).toEqual([]);
+  });
+
+  test("a worker whose run another worker took leaves it to that worker", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    let other: string | null = null;
+    serveModel();
+    // Another worker claims the run while the Curator answers.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.clone().json()) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        const prompt =
+          body.messages.find(({ role }) => role === "user")?.content ?? "";
+        if (other === null && prompt.startsWith("You decide what to change")) {
+          const claimed = await DreamerRunModel.claim(id);
+          other = claimed?.claim ?? null;
+        }
+        return undefined;
+      }),
+    );
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({
+      status: "running",
+      claimToken: other,
+      error: null,
+    });
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+  });
+
+  test("a re-mine keeps every proposal that cites the piece, whatever its label, though the run then fails", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const sessionId = "aaaa1111-0001";
+    await world.record({
+      user: world.alice,
+      sessionId,
+      day: "2026-12-01",
+      what: "The deploy login expired",
+      prompts: 3,
+    });
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    const [insight] = await db
+      .insert(schema.dreamerInsightsTable)
+      .values({ organizationId: world.organization.id, what: "Logins expire" })
+      .returning();
+    await db.insert(schema.dreamerInsightEntriesTable).values({
+      insightId: insight.id,
+      recordId: record.id,
+      entryId: "p0",
+    });
+    const citations = [
+      {
+        pieceKey: sessionId,
+        userId: world.alice.id,
+        canonicalRepo: "example.com/org/demo",
+        day: "2026-12-01",
+        contentHash: null,
+      },
+    ];
+    const { id: earlierRun } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const proposals = await db
+      .insert(schema.dreamerProposalsTable)
+      .values(
+        ["accepted", "dismissed", "pending"].map((target) => ({
+          organizationId: world.organization.id,
+          runId: earlierRun,
+          changeKind: "rule" as const,
+          scope: "personal" as const,
+          target,
+          body: {},
+          sessionsN: 1,
+          sessionsM: 1,
+          citations,
+        })),
+      )
+      .returning({ id: schema.dreamerProposalsTable.id });
+    await db.insert(schema.dreamerLabelsTable).values([
+      {
+        organizationId: world.organization.id,
+        targetType: "proposal",
+        targetId: proposals[0].id,
+        label: "good",
+      },
+      {
+        organizationId: world.organization.id,
+        targetType: "proposal",
+        targetId: proposals[1].id,
+        label: "bad",
+        feedback: "Not for this repo",
+      },
+    ]);
+    // The Miner reads the session anew and words the problem differently;
+    // the Grouper then fails the run.
+    serveModel((prompt) =>
+      isGrouper(prompt)
+        ? "No JSON here."
+        : prompt.includes("[User]: prompt 0")
+          ? JSON.stringify({
+              problems: [
+                { id: "", what: "The deploy login expired mid-release" },
+              ],
+            })
+          : undefined,
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "failed", state: null });
+    const [remined] = await db.select().from(schema.dreamerRecordsTable);
+    expect(remined.problems).toEqual([
+      expect.objectContaining({
+        id: "p1",
+        what: "The deploy login expired mid-release",
+      }),
+    ]);
+    // The old wording leaves its insight; the snapshots stay as written.
+    expect(await db.select().from(schema.dreamerInsightsTable)).toEqual([]);
+    expect(
+      await db
+        .select({ citations: schema.dreamerProposalsTable.citations })
+        .from(schema.dreamerProposalsTable),
+    ).toEqual(proposals.map(() => ({ citations })));
+    expect(await db.select().from(schema.dreamerLabelsTable)).toHaveLength(2);
+    // Alice still sees all three, with their labels; Bob none.
+    const seen = (userId: string) =>
+      dreamerService.listProposals({
+        caller: { organizationId: world.organization.id, userId },
+      });
+    expect(
+      (await seen(world.alice.id))
+        .map(({ target, label }) => [target, label?.label ?? null])
+        .sort(),
+    ).toEqual([
+      ["accepted", "good"],
+      ["dismissed", "bad"],
+      ["pending", null],
+    ]);
+    expect(await seen(world.bob.id)).toEqual([]);
+  });
+
+  test("a session its person deleted is not sent to the Miner again", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await world.record({
+      user: world.alice,
+      sessionId: "aaaa1111-0001",
+      day: "2026-12-01",
+      what: "The deploy login expired",
+      prompts: 3,
+    });
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    await dreamerService.deleteRecord({
+      caller: { organizationId: world.organization.id, userId: world.alice.id },
+      id: record.id,
+    });
+    const model = serveModel();
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.prompts.filter((p) => p.includes("[User]: prompt 0"))).toEqual(
+      [],
+    );
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
   });
 
   test("without a default model the run fails and says what to set", async ({

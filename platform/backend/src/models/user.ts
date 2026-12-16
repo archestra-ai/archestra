@@ -15,11 +15,12 @@ import {
   sql,
 } from "drizzle-orm";
 import config from "@/config";
-import db, { schema, type Transaction } from "@/database";
+import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { PreparedQuery } from "@/database/prepared-query";
 import logger from "@/logging";
 import type { UpdateUser } from "@/types";
 import AgentModel from "./agent";
+import { retractDreamerUser } from "./dreamer-evidence";
 import InteractionUserActivityModel from "./interaction-user-activity";
 import KbFileModel from "./kb-file";
 import McpServerModel from "./mcp-server";
@@ -337,6 +338,7 @@ class UserModel {
       await AgentModel.deletePersonalAgentsForUser({ userId, tx });
       await SkillModel.deletePersonalSkillsForUser(userId, tx);
       await ResourcePermissionPolicyModel.removeUserGrants({ userId, tx });
+      await retractDreamerUser(tx, userId);
       const result = await tx
         .delete(schema.usersTable)
         .where(eq(schema.usersTable.id, userId))
@@ -405,10 +407,15 @@ class UserModel {
       );
     }
 
-    const result = await db
-      .delete(schema.usersTable)
-      .where(eq(schema.usersTable.id, userId))
-      .returning();
+    // Their dreamer evidence leaves every proposal and label with the row,
+    // atomically: a failure here keeps the user rather than half of them.
+    const result = await withDbTransaction(async (deleting) => {
+      await retractDreamerUser(deleting, userId);
+      return deleting
+        .delete(schema.usersTable)
+        .where(eq(schema.usersTable.id, userId))
+        .returning();
+    });
     const deleted = result.length > 0;
     logger.debug({ deleted }, "UserModel.delete: completed");
     return deleted;

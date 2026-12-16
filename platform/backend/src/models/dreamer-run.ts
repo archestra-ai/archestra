@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type {
   DreamerChangeKind,
@@ -7,6 +8,12 @@ import type {
   DreamerRunStage,
   DreamerScope,
 } from "@/types/dreamer";
+import {
+  type DreamerEvidenceVersion,
+  deleteUncitedProposals,
+  evidenceVersionOf,
+  snapshotCitations,
+} from "./dreamer-evidence";
 
 /** Runs are the organization's: anyone who reads dreamer sees them all. */
 class DreamerRunModel {
@@ -44,6 +51,9 @@ class DreamerRunModel {
           status: "failed",
           error: "The run stopped without finishing",
           finishedAt: new Date(),
+          // A failed run never resumes: the state, which quotes sessions, goes.
+          state: null,
+          claimToken: null,
         })
         .where(
           and(active, lt(table.updatedAt, new Date(Date.now() - staleAfterMs))),
@@ -146,15 +156,55 @@ class DreamerRunModel {
       .where(eq(schema.dreamerRunsTable.id, id));
   }
 
-  /** Keep the job's state, so a stopped run resumes from it, and its step. */
+  /**
+   * The worker takes the run: it is running, under a new claim, from the
+   * state it has now (null: from its records). Null when the run is over.
+   * Retracting a piece the state quotes drops the state and the claim, so a
+   * worker still holding the old state can save nothing more. With
+   * `scrubbed`, only a run left with no claim (by such a retraction): a
+   * worker that lost its claim to another one does not take it back.
+   */
+  static async claim(
+    id: string,
+    options: { scrubbed?: boolean } = {},
+  ): Promise<{ claim: string; state: Record<string, unknown> | null } | null> {
+    const table = schema.dreamerRunsTable;
+    const [run] = await db
+      .update(table)
+      .set({ status: "running", claimToken: randomUUID() })
+      .where(
+        and(
+          eq(table.id, id),
+          inArray(table.status, ["queued", "running"]),
+          options.scrubbed ? isNull(table.claimToken) : undefined,
+        ),
+      )
+      .returning({ claim: table.claimToken, state: table.state });
+    return run?.claim ? { claim: run.claim, state: run.state } : null;
+  }
+
+  /**
+   * Keep the job's state, so a stopped run resumes from it, and its step.
+   * False, and nothing kept, when the worker no longer holds the claim.
+   */
   static async saveState(params: {
     id: string;
+    claim: string;
     state: Record<string, unknown> & { stage: DreamerRunStage };
-  }): Promise<void> {
-    await db
-      .update(schema.dreamerRunsTable)
+  }): Promise<boolean> {
+    const table = schema.dreamerRunsTable;
+    const saved = await db
+      .update(table)
       .set({ state: params.state, stage: params.state.stage })
-      .where(eq(schema.dreamerRunsTable.id, params.id));
+      .where(
+        and(
+          eq(table.id, params.id),
+          eq(table.status, "running"),
+          eq(table.claimToken, params.claim),
+        ),
+      )
+      .returning({ id: table.id });
+    return saved.length > 0;
   }
 
   /** Count one more model call of the run. */
@@ -165,22 +215,17 @@ class DreamerRunModel {
       .where(eq(schema.dreamerRunsTable.id, id));
   }
 
-  static async markRunning(id: string): Promise<void> {
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({ status: "running" })
-      .where(
-        and(
-          eq(schema.dreamerRunsTable.id, id),
-          eq(schema.dreamerRunsTable.status, "queued"),
-        ),
-      );
-  }
-
+  /** The run failed: it never resumes, so its state, which quotes sessions, goes. */
   static async markFailed(params: { id: string; error: string }) {
     await db
       .update(schema.dreamerRunsTable)
-      .set({ status: "failed", error: params.error, finishedAt: new Date() })
+      .set({
+        status: "failed",
+        error: params.error,
+        finishedAt: new Date(),
+        state: null,
+        claimToken: null,
+      })
       .where(
         and(
           eq(schema.dreamerRunsTable.id, params.id),
@@ -195,10 +240,20 @@ class DreamerRunModel {
    * An insight with an `id` is one of an earlier run and keeps it; one
    * without is new. `key`s are the run's own names for its insights and
    * lessons, which lessons and proposals refer to.
+   *
+   * Only evidence that still stands is published: a record that is gone,
+   * tombstoned, or whose entries changed since the run read it (its version
+   * in `evidence`; null for a run from before versions, which checks only
+   * that the record is there) is dropped from every insight and lesson, and a
+   * proposal left citing nothing is not kept. Each proposal's citations are
+   * snapshotted from what is kept. False, and nothing stored, when the
+   * worker no longer holds the claim.
    */
   static async saveOutput(params: {
     runId: string;
+    claim: string;
     organizationId: string;
+    evidence: Record<string, DreamerEvidenceVersion> | null;
     insights: Array<{
       key: string;
       id: string | null;
@@ -226,16 +281,52 @@ class DreamerRunModel {
       lessonKeys: string[];
     }>;
     state: Record<string, unknown>;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const { runId, organizationId } = params;
     // A millisecond apart: the read side sorts by creation time, and so
     // keeps the job's order.
     const base = Date.now();
-    await withDbTransaction(async (tx) => {
+    return withDbTransaction(async (tx) => {
+      const runs = schema.dreamerRunsTable;
+      const [held] = await tx
+        .select({ id: runs.id })
+        .from(runs)
+        .where(
+          and(
+            eq(runs.id, runId),
+            eq(runs.status, "running"),
+            eq(runs.claimToken, params.claim),
+          ),
+        )
+        .for("update");
+      if (!held) return false;
+
+      const standing = await standingRecords(tx, {
+        organizationId,
+        recordIds: [
+          ...new Set(
+            [...params.insights, ...params.lessons].flatMap((item) =>
+              item.entries.map((entry) => entry.recordId),
+            ),
+          ),
+        ],
+        evidence: params.evidence,
+      });
+      const stands = (entries: EntryRef[]) =>
+        entries.filter((entry) => standing.has(entry.recordId));
+      const earlier = await existingInsights(
+        tx,
+        params.insights.flatMap((insight) => insight.id ?? []),
+      );
+
       const insightIds = new Map<string, string>();
       for (const [k, insight] of params.insights.entries()) {
-        let id = insight.id;
+        const entries = stands(insight.entries);
+        let id =
+          insight.id !== null && earlier.has(insight.id) ? insight.id : null;
         if (id === null) {
+          // A new insight with no evidence left is not kept.
+          if (entries.length === 0) continue;
           const [row] = await tx
             .insert(schema.dreamerInsightsTable)
             .values({
@@ -249,11 +340,11 @@ class DreamerRunModel {
           id = row.id;
         }
         insightIds.set(insight.key, id);
-        if (insight.entries.length === 0) continue;
+        if (entries.length === 0) continue;
         const added = await tx
           .insert(schema.dreamerInsightEntriesTable)
           .values(
-            insight.entries.map((entry) => ({
+            entries.map((entry) => ({
               ...entry,
               insightId: id,
               addedRunId: runId,
@@ -261,7 +352,7 @@ class DreamerRunModel {
           )
           .onConflictDoNothing()
           .returning({ entryId: schema.dreamerInsightEntriesTable.entryId });
-        if (insight.id !== null && added.length > 0) {
+        if (insight.id === id && added.length > 0) {
           await tx
             .update(schema.dreamerInsightsTable)
             .set({ updatedRunId: runId })
@@ -285,22 +376,23 @@ class DreamerRunModel {
           })
           .returning({ id: schema.dreamerLessonsTable.id });
         lessonIds.set(lesson.key, row.id);
-        const insights = lesson.insightKeys.map((key) => ({
-          lessonId: row.id,
-          insightId: required(insightIds, key, "insight"),
-        }));
+        const insights = lesson.insightKeys.flatMap((key) => {
+          const insightId = insightIds.get(key);
+          if (insightId) return [{ lessonId: row.id, insightId }];
+          if (params.insights.some((insight) => insight.key === key)) return [];
+          throw new Error(`The run's output names an unknown insight ${key}`);
+        });
         if (insights.length > 0) {
           await tx
             .insert(schema.dreamerLessonInsightsTable)
             .values(insights)
             .onConflictDoNothing();
         }
-        if (lesson.entries.length > 0) {
+        const entries = stands(lesson.entries);
+        if (entries.length > 0) {
           await tx
             .insert(schema.dreamerLessonEntriesTable)
-            .values(
-              lesson.entries.map((entry) => ({ ...entry, lessonId: row.id })),
-            )
+            .values(entries.map((entry) => ({ ...entry, lessonId: row.id })))
             .onConflictDoNothing();
         }
       }
@@ -329,16 +421,21 @@ class DreamerRunModel {
             .onConflictDoNothing();
         }
       }
+      const ofRun = sql`p.run_id = ${runId}`;
+      await snapshotCitations(tx, ofRun);
+      await deleteUncitedProposals(tx, ofRun);
 
       await tx
-        .update(schema.dreamerRunsTable)
+        .update(runs)
         .set({
           status: "done",
           error: null,
           state: params.state,
+          claimToken: null,
           finishedAt: new Date(),
         })
-        .where(eq(schema.dreamerRunsTable.id, runId));
+        .where(eq(runs.id, runId));
+      return true;
     });
   }
 }
@@ -391,6 +488,63 @@ async function insertRun(tx: Transaction, params: NewRun) {
     .values({ ...params, seq: Number(last?.seq ?? 0) + 1 })
     .returning({ id: table.id, seq: table.seq });
   return run;
+}
+
+/**
+ * The records among `recordIds` whose evidence still stands: there, not
+ * tombstoned, and (with `evidence`) with the entries the run read.
+ */
+async function standingRecords(
+  tx: Transaction,
+  params: {
+    organizationId: string;
+    recordIds: string[];
+    evidence: Record<string, DreamerEvidenceVersion> | null;
+  },
+): Promise<Set<string>> {
+  if (params.recordIds.length === 0) return new Set();
+  const records = schema.dreamerRecordsTable;
+  const rows = await tx
+    .select({
+      id: records.id,
+      tasks: records.tasks,
+      problems: records.problems,
+    })
+    .from(records)
+    .where(
+      and(
+        inArray(records.id, params.recordIds),
+        eq(records.organizationId, params.organizationId),
+        sql`not exists (
+          select 1 from ${schema.dreamerTombstonesTable} t
+          where t.organization_id = ${records.organizationId}
+            and t.user_id = ${records.userId}
+            and t.piece_key = ${records.sessionId}
+        )`,
+      ),
+    );
+  const { evidence } = params;
+  return new Set(
+    rows
+      .filter(
+        (row) =>
+          evidence === null || evidence[row.id] === evidenceVersionOf(row),
+      )
+      .map((row) => row.id),
+  );
+}
+
+/** The insights among `ids` that are still there. */
+async function existingInsights(
+  tx: Transaction,
+  ids: string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await tx
+    .select({ id: schema.dreamerInsightsTable.id })
+    .from(schema.dreamerInsightsTable)
+    .where(inArray(schema.dreamerInsightsTable.id, ids));
+  return new Set(rows.map((row) => row.id));
 }
 
 function required(ids: Map<string, string>, key: string, what: string) {

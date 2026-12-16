@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import config from "@/config";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerLessonModel from "@/models/dreamer-lesson";
@@ -57,12 +58,17 @@ class DreamerService {
     return config.dreamer.enabled;
   }
 
+  /**
+   * Store the caller's records: a session sent before replaces its record.
+   * A session its person deleted (or the Miner found private) stays out.
+   */
   async saveRecords(params: {
     caller: DreamerCaller;
     records: DreamerRecordInput[];
   }) {
-    return DreamerRecordModel.upsertMany({
-      ...params.caller,
+    return dreamerEvidence.publishRecords({
+      organizationId: params.caller.organizationId,
+      userId: params.caller.userId,
       records: params.records,
     });
   }
@@ -159,18 +165,27 @@ class DreamerService {
   }
 
   /**
-   * Delete the caller's own record. Only its person may; anyone else gets
-   * 404.
+   * Delete the caller's own record, for good: its session never comes back
+   * as evidence, and leaves every proposal it is cited in (a proposal left
+   * with none is deleted). Only its person may; anyone else gets 404.
    */
   async deleteRecord(params: {
     caller: DreamerCaller;
     id: string;
   }): Promise<void> {
-    const deleted = await DreamerRecordModel.deleteForOwner({
-      ...params.caller,
+    const { organizationId, userId } = params.caller;
+    const pieceKey = await DreamerRecordModel.findOwnPieceKey({
+      organizationId,
+      userId,
       id: params.id,
     });
-    if (!deleted) throw new ApiError(404, "Record not found");
+    if (pieceKey === null) throw new ApiError(404, "Record not found");
+    await dreamerEvidence.retract({
+      organizationId,
+      userId,
+      pieceKey,
+      reason: "deleted",
+    });
   }
 
   /**
@@ -300,17 +315,23 @@ class DreamerService {
     const insightIds = [
       ...new Set(lessonRows.flatMap((lesson) => lesson.insightIds)),
     ];
+    const team = row.scope === "team";
+    // Behind a personal proposal, an insight the viewer may not see on its
+    // own would name other people's work and repos: it stays out.
     const insights = await this.insightsWithLabels(
       viewer,
       await DreamerInsightModel.findByIds({
         organizationId: viewer.organizationId,
         ids: insightIds,
+        viewer: team ? undefined : viewer,
       }),
     );
     const insightEntries = await this.resolveEntries({
       viewer,
-      refs: await DreamerInsightModel.findEntryRefs(insightIds),
-      team: row.scope === "team",
+      refs: await DreamerInsightModel.findEntryRefs(
+        insights.map((insight) => insight.id),
+      ),
+      team,
     });
     return {
       ...proposal,

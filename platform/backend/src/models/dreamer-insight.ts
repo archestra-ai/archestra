@@ -61,9 +61,14 @@ class DreamerInsightModel {
 
   /**
    * Insights of a lesson or proposal the viewer already may see: they come
-   * with it, whatever their own scope.
+   * with it, whatever their own scope. With a viewer, only those the viewer
+   * may see on their own (the insights behind a personal proposal).
    */
-  static async findByIds(params: { organizationId: string; ids: string[] }) {
+  static async findByIds(params: {
+    organizationId: string;
+    ids: string[];
+    viewer?: DreamerViewer;
+  }) {
     if (params.ids.length === 0) return [];
     return db
       .select(insightColumns())
@@ -72,6 +77,7 @@ class DreamerInsightModel {
         and(
           inArray(schema.dreamerInsightsTable.id, params.ids),
           eq(schema.dreamerInsightsTable.organizationId, params.organizationId),
+          params.viewer ? dreamerVisibility.insight(params.viewer) : undefined,
         ),
       )
       .orderBy(

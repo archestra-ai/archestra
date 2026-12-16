@@ -12,7 +12,7 @@ import {
 import { createDirectLLMModel } from "@/clients/llm-client";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import CodingSessionModel from "@/models/coding-session";
-import DreamerRecordModel from "@/models/dreamer-record";
+import { dreamerEvidence } from "@/models/dreamer-evidence";
 import { dreamerGenerateText } from "@/services/dreamer-llm";
 import {
   coreThresholds,
@@ -33,9 +33,12 @@ import {
  * Miner's model of the dreamer settings. A dreamer run calls it for each
  * session it takes, before it groups the records. The session is cut at its
  * compactions, and each piece is reviewed as a session of its own. It reviews
- * only the prompts that the last review did not, and stores each piece's
- * record where the dreamer job reads records (`dreamer_records`). A piece the
- * Miner finds private gets no record. Prompts and answers are never logged.
+ * only the prompts that the last review did not, and publishes each piece's
+ * record through the evidence boundary (`dreamerEvidence`), where the dreamer
+ * job reads records. A piece the Miner finds private is retracted, with any
+ * record it had; a tombstoned piece, or one with no valid day, is never sent
+ * to the model. A piece that is no longer in the session (it was cut at other
+ * compactions) loses its record. Prompts and answers are never logged.
  */
 export async function mineSession(params: {
   codingSessionId: string;
@@ -108,6 +111,9 @@ async function review(params: {
     const before = state.pieces[piece.id];
     // A piece the Miner found private is never reviewed again.
     if (before?.skipped) continue;
+    // The record's day; checked before the model is paid for the piece.
+    const day = dayOf(piece);
+    if (day === null) continue;
     const pieceJson = JSON.stringify(piece);
     const reviewed = before?.reviewedPrompts ?? 0;
     const parts = (JSON.parse(minerParts(pieceJson, thresholds)) as Part[])
@@ -117,6 +123,13 @@ async function review(params: {
         upto: part.upto,
       }));
     if (parts.length === 0) continue;
+    const ref = {
+      organizationId: row.organizationId,
+      userId: row.userId,
+      pieceKey: piece.id,
+    };
+    const read = await dreamerEvidence.read(ref);
+    if (read.tombstoned) continue;
 
     const after = await reviewPiece({
       ask: params.ask,
@@ -125,25 +138,27 @@ async function review(params: {
       before,
       signal: params.signal,
     });
-    if (after.record) {
+    if (after.skipped) {
+      await dreamerEvidence.retract({ ...ref, reason: "skipped" });
+    } else if (after.record) {
       const done = after.record as Partial<CoreRecord>;
-      await DreamerRecordModel.upsertMany({
-        organizationId: row.organizationId,
-        userId: row.userId,
-        records: [
-          {
-            sessionId: piece.id,
-            repo: row.repo,
-            project: row.project,
-            day: (piece.end ?? "").slice(0, 10),
-            title: titleOf(piece),
-            promptsReviewed: piece.prompts,
-            minerVersion: pipelineVersion(),
-            tasks: (done.tasks ?? []).map(toTask),
-            problems: (done.problems ?? []).map(toProblem),
-          },
-        ],
+      const outcome = await dreamerEvidence.publish({
+        piece: ref,
+        version: read.version,
+        record: {
+          repo: row.repo,
+          project: row.project,
+          day,
+          title: titleOf(piece),
+          promptsReviewed: piece.prompts,
+          minerVersion: pipelineVersion(),
+          tasks: (done.tasks ?? []).map(toTask),
+          problems: (done.problems ?? []).map(toProblem),
+        },
       });
+      // Retracted or changed meanwhile: the review is dropped, and a piece
+      // still there is reviewed again next time.
+      if (outcome === "tombstoned" || outcome === "stale") continue;
     }
     // Saved after each piece: a retry goes on from the next one.
     state.pieces[piece.id] = after;
@@ -152,6 +167,22 @@ async function review(params: {
       minerState: state,
     });
   }
+
+  const vanished = await dreamerEvidence.vanishedPieces({
+    organizationId: row.organizationId,
+    userId: row.userId,
+    sessionId: row.sessionId,
+    keep: pieces.map((piece) => piece.id),
+  });
+  if (vanished.length === 0) return;
+  // The state first: a stop in between leaves a record the next review
+  // finds again, never a state whose record is gone (which reads as deleted
+  // by its person).
+  for (const { pieceKey } of vanished) {
+    if (!state.pieces[pieceKey]?.skipped) delete state.pieces[pieceKey];
+  }
+  await CodingSessionModel.saveMinerState({ id: row.id, minerState: state });
+  await dreamerEvidence.supersede(vanished);
 }
 
 /** The Miner's review of one piece, part by part, from its last record. */
@@ -208,6 +239,16 @@ async function answer(params: {
   throw new Error("The model's answer held no JSON object", {
     cause: failure,
   });
+}
+
+/** The day the piece ended, `YYYY-MM-DD`; null when it has none that is a date. */
+function dayOf(piece: CoreSession): string | null {
+  const day = (piece.end ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const date = new Date(`${day}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(day)
+    ? day
+    : null;
 }
 
 function titleOf(session: CoreSession): string {

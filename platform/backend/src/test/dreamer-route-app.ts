@@ -13,6 +13,7 @@ import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
 import type { User } from "@/types";
 import type {
   DreamerChangeKind,
+  DreamerCitation,
   DreamerLessonChangeKind,
   DreamerRecordInput,
   DreamerScope,
@@ -57,13 +58,21 @@ export interface DreamerTestApp {
     changeKind?: DreamerLessonChangeKind;
     entries?: EntryRef[];
   }): Promise<string>;
+  /**
+   * A proposal as the job writes it. Without `citations` it is one from
+   * before snapshots (null), whose audience is read from its links.
+   */
   makeProposal(params: {
     runId: string;
     scope: DreamerScope;
     lessonIds: string[];
     changeKind?: DreamerChangeKind;
+    citations?: DreamerCitation[];
   }): Promise<string>;
 }
+
+/** The repo of the records below: a remote, which has a canonical repo. */
+export const DREAMER_TEST_REPO = "git@github.com:archestra-ai/archestra.git";
 
 /** A record as a CLI sends it; fields given replace these. */
 export function dreamerRecord(
@@ -71,7 +80,7 @@ export function dreamerRecord(
 ) {
   return {
     sessionId: "session-1",
-    repo: "archestra",
+    repo: DREAMER_TEST_REPO,
     project: "platform",
     day: "2026-12-01",
     title: "Fix the flaky build",
@@ -196,11 +205,12 @@ export function useDreamerTestApp(): DreamerTestApp {
           runId: params.runId,
           changeKind: params.changeKind ?? "rule",
           scope: params.scope,
-          repo: params.scope === "team" ? "archestra" : null,
+          repo: params.scope === "team" ? DREAMER_TEST_REPO : null,
           target: "CLAUDE.md",
           body: { rule: "Check the runner image before rerunning CI." },
           sessionsN: 2,
           sessionsM: 5,
+          citations: params.citations,
         })
         .returning({ id: schema.dreamerProposalsTable.id });
       await db.insert(schema.dreamerProposalLessonsTable).values(

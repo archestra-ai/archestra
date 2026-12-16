@@ -3611,7 +3611,9 @@ mod tests {
         assert_eq!(last.body.as_deref(), Some(body));
         assert_eq!(
             person.notices().last().map(|notice| notice.text.clone()),
-            Some(format!("Claude Code and Codex are connected to Acme AI. {body}"))
+            Some(format!(
+                "Claude Code and Codex are connected to Acme AI. {body}"
+            ))
         );
         assert_eq!(
             rows_of(last),

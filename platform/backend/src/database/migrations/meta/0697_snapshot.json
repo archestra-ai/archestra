@@ -1,5 +1,5 @@
 {
-  "id": "bbc653bf-7b8d-42c4-8800-d71117fe750b",
+  "id": "9a828221-4bbc-42e2-b897-5030ee7caae3",
   "prevId": "faea0855-e1cc-45d5-b219-603065d526db",
   "version": "7",
   "dialect": "postgresql",
@@ -9877,12 +9877,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "oauth_grant_id": {
-          "name": "oauth_grant_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "connect_result": {
           "name": "connect_result",
           "type": "jsonb",
@@ -9963,21 +9957,6 @@
           "columns": [
             {
               "expression": "token_start",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "connection_setups_oauth_grant_id_idx": {
-          "name": "connection_setups_oauth_grant_id_idx",
-          "columns": [
-            {
-              "expression": "oauth_grant_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -20600,6 +20579,12 @@
         },
         "azure_identity": {
           "name": "azure_identity",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "vertex_ai_settings": {
+          "name": "vertex_ai_settings",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

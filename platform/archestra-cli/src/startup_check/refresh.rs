@@ -1,6 +1,7 @@
 //! After the app exits, at most once a day: bring the skills marketplace and
 //! its plugins up to date through the app's own commands
-//! (`claude plugin marketplace update`, `claude plugin update -y`).
+//! (`claude plugin marketplace update`, `claude plugin update -y`), or the
+//! commands the descriptor lists (Codex).
 //!
 //! The time taken before the commands goes into a stamp file, and only when
 //! every command succeeded, so a failure is tried again at the next exit.
@@ -34,8 +35,16 @@ pub fn now_seconds() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// The commands, in order: the marketplace first, then each plugin.
+/// The commands, in order: the descriptor's own, or else the marketplace
+/// first, then each plugin.
 pub fn commands(refresh: &Refresh) -> Vec<Vec<String>> {
+    if let Some(commands) = &refresh.commands {
+        return commands
+            .iter()
+            .filter(|arguments| !arguments.is_empty())
+            .cloned()
+            .collect();
+    }
     let mut out = vec![vec![
         "plugin".to_owned(),
         "marketplace".to_owned(),
@@ -110,7 +119,34 @@ mod tests {
         Refresh {
             marketplace: "acme".into(),
             plugins: vec!["acme".into(), "tools".into()],
+            commands: None,
         }
+    }
+
+    fn codex_refresh() -> Refresh {
+        let list = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+        Refresh {
+            marketplace: "acme".into(),
+            plugins: vec!["tools".into()],
+            commands: Some(vec![
+                list(&["plugin", "marketplace", "upgrade", "acme"]),
+                list(&["plugin", "remove", "tools@acme"]),
+                Vec::new(),
+                list(&["plugin", "add", "tools@acme"]),
+            ]),
+        }
+    }
+
+    #[test]
+    fn the_descriptor_can_list_the_commands() {
+        assert_eq!(
+            commands(&codex_refresh()),
+            [
+                vec!["plugin", "marketplace", "upgrade", "acme"],
+                vec!["plugin", "remove", "tools@acme"],
+                vec!["plugin", "add", "tools@acme"],
+            ]
+        );
     }
 
     #[test]
@@ -160,6 +196,15 @@ mod tests {
             "plugin marketplace update acme\nplugin update -y acme@acme\nplugin update -y tools@acme\n"
         );
         assert!(stamp_value(&stamp) > 0);
+
+        std::fs::remove_file(&log).unwrap();
+        let codex_stamp = dir.path().join("state").join("codex.refresh");
+        assert!(run(&ok, &codex_refresh(), &codex_stamp, REFRESH_TIMEOUT));
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "plugin marketplace upgrade acme\nplugin remove tools@acme\nplugin add tools@acme\n"
+        );
+        assert!(stamp_value(&codex_stamp) > 0);
 
         let failing = dir.path().join("failing");
         std::fs::create_dir(&failing).unwrap();

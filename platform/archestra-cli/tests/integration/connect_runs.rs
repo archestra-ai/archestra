@@ -301,9 +301,9 @@ fn a_click_on_the_page_turns_on_a_part_that_is_off_here() {
     assert!(receipt.parts.iter().any(|status| status.part == "proxy"));
 }
 
-/// A new address: the run is taken only after the yes, never before.
+/// A new address: it is added with no question, and the run is taken.
 #[test]
-fn the_run_of_a_new_address_is_taken_only_after_the_yes() {
+fn the_run_of_a_new_address_is_taken_with_no_question() {
     let world = World::new();
     let other = second_deployment();
     world.knows(&[("main", &other.base_url)]);
@@ -312,14 +312,9 @@ fn the_run_of_a_new_address_is_taken_only_after_the_yes() {
     let link = link_of(&world.mock.base_url, Some("claude-code"));
 
     let mut person = Person::default();
-    person.confirms.push_back(false);
-    assert_eq!(world.follow(&link, &mut person, &machine), Exit::Done);
-    assert!(world.mock.takes().is_empty());
-
-    let mut person = Person::default();
-    person.confirms.push_back(true);
     let exit = world.follow(&link, &mut person, &machine);
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
     assert_eq!(world.mock.takes(), [RUN]);
     assert_eq!(world.started_with().as_deref(), Some(RUN));
 }
@@ -460,37 +455,12 @@ fn the_archestra_of_a_download_is_added_under_the_rule_of_a_link() {
         download: vec![download_of(&world.mock.base_url)],
         ..Machine::default()
     };
-    let question = format!(
-        "This download is from the Archestra at `{}`. Add it?",
-        host(&world.mock.base_url)
-    );
-
-    // No: the setup of before, and nothing taken.
-    let mut person = Person::default();
-    person.confirms.push_back(false);
-    assert_eq!(
-        world.set_up_from_download(false, &mut person, &machine),
-        Exit::Done
-    );
-    assert_eq!(person.questions, [question]);
-    assert_eq!(person.said, [SET_UP_PRESS_CONNECT]);
-    assert!(world.mock.takes().is_empty());
-    assert_eq!(world.contexts_now().0.len(), 1);
-
-    // No person to ask: the same.
+    // Added with no question, also with no person, and the run connects
+    // with it: it is the connected one.
     let mut person = Person::away();
-    assert_eq!(
-        world.set_up_from_download(false, &mut person, &machine),
-        Exit::Done
-    );
-    assert_eq!(person.said, [SET_UP_PRESS_CONNECT]);
-    assert!(world.mock.takes().is_empty());
-
-    // Yes: added, and the run connects with it: it is the connected one.
-    let mut person = Person::default();
-    person.confirms.push_back(true);
     let exit = world.set_up_from_download(false, &mut person, &machine);
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
     let name = context_name(&world.mock.base_url);
     assert!(person.has_line(&format!("Added the context `{name}`.")));
     assert_eq!(world.contexts_now().1.as_deref(), Some(name.as_str()));

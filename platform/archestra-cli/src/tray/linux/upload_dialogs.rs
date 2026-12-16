@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use tracing::warn;
 
-use super::desktop::{helper_command, tell_with};
+use super::desktop::helper_command;
 use crate::sessions::Pending;
 use crate::sessions::skip::SHOWN_PATH;
 use crate::tray::actions::sessions::{Confirmed, UploadDialog};
@@ -273,24 +273,15 @@ impl Dialogs {
         }
     }
 
-    /// The end of the upload, and its lines in Details. The dialog closes
-    /// after it: while it is open, the tray action shows the end here and
-    /// not in a notification.
+    /// The end of the upload. The dialog closes after it: while it is open,
+    /// the tray action shows the end here and not in a notification.
     fn end(&self, dialog: &mut Dialog) {
         let text = upload_text(dialog);
-        let (failed, lines) = dialog
+        let failed = dialog
             .upload
             .as_ref()
-            .map_or((false, Vec::new()), |upload| {
-                let shared = lock(upload);
-                let failed = shared.end.as_ref().is_some_and(|end| end.failed);
-                (failed, shared.lines.clone())
-            });
-        if lines.is_empty() {
-            self.message(&text, failed);
-        } else {
-            tell_with(self.helper, &dialog.home, &self.title, &text, &lines);
-        }
+            .is_some_and(|upload| lock(upload).end.as_ref().is_some_and(|end| end.failed));
+        self.message(&text, failed);
         dialog.closed();
     }
 

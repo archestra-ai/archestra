@@ -91,3 +91,53 @@ test("gateway log tools paginate sessions and enforce own-log visibility", async
     interaction: { id: own.id },
   });
 });
+
+test("list_llm_sessions gives a metadata-only caller its run without content", async ({
+  makeAgent,
+  makeInteraction,
+  makeMember,
+  makeOrganization,
+  makeUser,
+}) => {
+  const organization = await makeOrganization();
+  const reader = await makeUser();
+  await makeMember(reader.id, organization.id, {
+    role: "fixed:logs:metadata-reader",
+  });
+  const agent = await makeAgent({ organizationId: organization.id });
+  const runId = crypto.randomUUID();
+  const own = await makeInteraction(agent.id, {
+    userId: reader.id,
+    sessionId: crypto.randomUUID(),
+    runId,
+    inputTokens: 12,
+  });
+  const context: ArchestraContext = {
+    agent: { id: agent.id, name: agent.name },
+    organizationId: organization.id,
+    userId: reader.id,
+  };
+
+  const sessions = await executeArchestraTool(
+    getArchestraToolFullName("list_llm_sessions"),
+    { run_id: runId },
+    context,
+  );
+  expect(sessions.isError).toBe(false);
+  expect(
+    (sessions.structuredContent as { data: Record<string, unknown>[] }).data,
+  ).toEqual([
+    expect.objectContaining({
+      totalInputTokens: 12,
+      lastUserMessagePreview: null,
+      toolCalls: { total: 0, succeeded: 0, failed: 0, blocked: 0 },
+    }),
+  ]);
+
+  const detail = await executeArchestraTool(
+    getArchestraToolFullName("get_llm_interaction"),
+    { interaction_id: own.id },
+    context,
+  );
+  expect(detail.isError).toBe(true);
+});

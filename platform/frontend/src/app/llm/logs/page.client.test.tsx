@@ -218,6 +218,35 @@ describe("LlmProxyLogsPage proxy filter", () => {
     });
   });
 
+  it("finds the session holding a run when the search is a run ID", () => {
+    const runId = "0f8c2a51-7d3e-4b8a-9c41-2e6f5a7b9d10";
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams({ search: runId }) as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    vi.mocked(useInteractionSessions).mockReturnValue({
+      data: {
+        data: [makeSessionSummary({ sessionId: "conversation-of-the-run" })],
+        pagination: makePagination(),
+      },
+      isFetching: false,
+    } as unknown as ReturnType<typeof useInteractionSessions>);
+
+    render(<LlmProxyLogsPage />);
+
+    // The ID goes to the server as one that may name a session or a run.
+    const query = vi.mocked(useInteractionSessions).mock.lastCall?.[0];
+    expect(query?.sessionOrRunId).toBe(runId);
+    expect(query?.sessionId).toBeUndefined();
+    expect(
+      screen.getByPlaceholderText("Search logs by session or run ID"),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Enter a valid session or run ID"),
+    ).not.toBeInTheDocument();
+  });
+
   it("presents session context and usage without separate source and details columns", () => {
     vi.mocked(useInteractionSessions).mockReturnValue({
       data: {

@@ -5,6 +5,7 @@ import type {
 } from "@/types/connection-setup";
 import type { SetupScriptContext } from "../types";
 import { buildClaudeCodePlan } from "./claude-code";
+import { buildCodexPlan } from "./codex";
 
 /**
  * Plans for `archestra connect`: what a redeemed batch ticket returns in
@@ -42,4 +43,5 @@ export const CONNECT_PLAN_BUILDERS: Partial<
   Record<ConnectionSetupClientId, ConnectPlanBuilder>
 > = {
   "claude-code": buildClaudeCodePlan,
+  codex: buildCodexPlan,
 };

@@ -17,15 +17,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tracing::warn;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     DT_SINGLELINE, DeleteObject, FF_MODERN, FIXED_PITCH, GetMonitorInfoW, HDC, HFONT,
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, RDW_ALLCHILDREN, RDW_ERASE,
     RDW_INVALIDATE, RedrawWindow, SetBkColor, SetTextColor,
 };
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
+use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Controls::{
     BST_CHECKED, CLR_DEFAULT, EM_SETMARGINS, ICC_PROGRESS_CLASS, INITCOMMONCONTROLSEX,
     PBM_SETBARCOLOR, PBM_SETBKCOLOR, PBM_SETMARQUEE, PBM_SETPOS, PBM_SETRANGE32, PBS_MARQUEE,
@@ -46,10 +50,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{
-    DETAILS_ID, DIALOG, DIALOG_EX_STYLE, DIALOG_STYLE, DialogState, FIELD_ID, FIRST_BUTTON,
-    NOTE_ID, SS_NOPREFIX, apply_look, class_icons, control_text, copy_text, copy_to_clipboard,
-    dialog_procedure, font_at, measure, measure_with, message_font, set_window_icons, text_width,
-    theme, window_dpi, work_area_at_pointer,
+    DIALOG, DIALOG_EX_STYLE, DIALOG_STYLE, DialogState, FIELD_ID, FIRST_BUTTON, NOTE_ID,
+    SS_NOPREFIX, apply_look, class_icons, control_text, copy_text, dialog_procedure, font_at,
+    measure, measure_with, message_font, set_window_icons, text_width, theme, window_dpi,
+    work_area_at_pointer,
 };
 use crate::bridge::win32::wide;
 use crate::sessions::Pending;
@@ -75,9 +79,9 @@ const COPIED_FOR: Duration = Duration::from_secs(2);
 /// often, in milliseconds.
 const BAR_RANGE: f64 = 1000.0;
 const MARQUEE_MS: LPARAM = 30;
-/// The ids of the controls. The prompt, the skip list and the note have
-/// the ids of the dialogs' details, field and note, so that the look draws
-/// them as it draws those. The buttons of the strip have the ids from
+/// The ids of the controls. The skip list and the note have the ids of
+/// the dialogs' field and note, so that the look draws them as it draws
+/// those. The buttons of the strip have the ids from
 /// `FIRST_BUTTON` up, as a dialog's do.
 const HEADING_ID: usize = 31;
 const LEAVE_OUT_ID: usize = 32;
@@ -87,7 +91,7 @@ const SKIP_LABEL_ID: usize = 35;
 const ERROR_ID: usize = 36;
 const BAR_ID: usize = 37;
 const STATUS_ID: usize = 38;
-const PROMPT_ID: usize = DETAILS_ID;
+const PROMPT_ID: usize = 39;
 const SKIP_LIST_ID: usize = FIELD_ID;
 const DISMISS_ID: usize = FIRST_BUTTON;
 const UPLOAD_ID: usize = FIRST_BUTTON + 1;
@@ -861,11 +865,7 @@ fn command(window: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
 fn style_controls(window: HWND) {
     let Some((dark, track, accent)) = DIALOG.with_borrow(|state| {
         let colours = state.colours.as_ref()?;
-        Some((
-            state.look?.is_dark(),
-            colours.details.colour,
-            colours.accent,
-        ))
+        Some((state.look?.is_dark(), colours.panel.colour, colours.accent))
     }) else {
         return;
     };
@@ -929,19 +929,20 @@ unsafe extern "system" fn upload_procedure(
         WM_TIMER if wparam == TICK_TIMER => tick(window),
         LOADED_MESSAGE => loaded(window),
         UPLOAD_MESSAGE => refresh(window),
-        // The error in red, and Copy on the background of the text, not
-        // of the strip of the buttons.
+        // The prompt on its grey panel, the error in red, and Copy on the
+        // background of the text, not of the strip of the buttons.
         WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
             // SAFETY: the control that asks.
             let id = unsafe { GetDlgCtrlID(lparam as HWND) } as usize;
             let picked = DIALOG.with_borrow(|state| {
                 let colours = state.colours.as_ref()?;
-                let text = match (message, id) {
-                    (WM_CTLCOLORSTATIC, ERROR_ID) => colours.error,
-                    (WM_CTLCOLORBTN, COPY_ID) => colours.text,
+                let (fill, text) = match (message, id) {
+                    (WM_CTLCOLORSTATIC, PROMPT_ID) => (&colours.panel, colours.panel_text),
+                    (WM_CTLCOLORSTATIC, ERROR_ID) => (&colours.content, colours.error),
+                    (WM_CTLCOLORBTN, COPY_ID) => (&colours.content, colours.text),
                     _ => return None,
                 };
-                Some((colours.content.colour, colours.content.brush, text))
+                Some((fill.colour, fill.brush, text))
             });
             let Some((background, brush, text)) = picked else {
                 // SAFETY: the arguments are those that Windows gave.
@@ -1007,4 +1008,41 @@ unsafe extern "system" fn upload_procedure(
         _ => return unsafe { dialog_procedure(window, message, wparam, lparam) },
     }
     0
+}
+
+/// Puts `text` on the clipboard of Windows, for `window`.
+fn copy_to_clipboard(window: HWND, text: &str) -> io::Result<()> {
+    /// Text in UTF-16, as the clipboard of Windows takes it.
+    const CF_UNICODETEXT: u32 = 13;
+    let units = wide(text);
+    let bytes = units.len() * size_of::<u16>();
+    // SAFETY: the clipboard is opened for this window and closed below; the
+    // memory is written within its size, and the clipboard owns it after
+    // SetClipboardData.
+    unsafe {
+        if OpenClipboard(window) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let result = (|| {
+            EmptyClipboard();
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+            if memory.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let target = GlobalLock(memory).cast::<u16>();
+            if target.is_null() {
+                GlobalFree(memory);
+                return Err(io::Error::last_os_error());
+            }
+            std::ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
+            GlobalUnlock(memory);
+            if SetClipboardData(CF_UNICODETEXT, memory).is_null() {
+                GlobalFree(memory);
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        })();
+        CloseClipboard();
+        result
+    }
 }

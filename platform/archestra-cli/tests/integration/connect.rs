@@ -2,7 +2,8 @@
 //! `tests/fixtures/plans` on a scratch home folder, with real processes. A
 //! `claude` shim on `PATH` starts the Python stand-in
 //! `tests/fixtures/claude_stub.py`, which changes Claude Code's files the
-//! way `claude plugin ...` does and logs every call.
+//! way `claude plugin ...` does and logs every call; a `codex` shim starts
+//! `tests/fixtures/codex_stub.py`, which does the same for Codex.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -89,6 +90,20 @@ const SETTINGS: &str = r#"{
 }
 "#;
 
+/// The user's own Codex config: a connect keeps its text, and a disconnect
+/// puts back the provider it chose.
+const CODEX_CONFIG: &str = r#"# My Codex settings.
+model = "gpt-5" # the default
+model_provider = "openai"
+
+[mcp_servers.notes]
+command = "notes-server"
+args = ["--quiet"]
+
+[profiles.fast]
+model = "gpt-5-mini"
+"#;
+
 /// A scratch computer: a home folder, a folder with the `claude` and `git`
 /// shims, and the log of the stand-in.
 pub(crate) struct Computer {
@@ -110,6 +125,9 @@ impl Computer {
         std::fs::create_dir_all(settings.parent().expect("parent")).expect("config dir");
         std::fs::write(claude_json, CLAUDE_JSON).expect(".claude.json");
         std::fs::write(settings, SETTINGS).expect("settings.json");
+        let codex_config = computer.codex_config();
+        std::fs::create_dir_all(codex_config.parent().expect("parent")).expect("codex home");
+        std::fs::write(codex_config, CODEX_CONFIG).expect("config.toml");
         computer.write_shims();
         computer
     }
@@ -122,7 +140,8 @@ impl Computer {
             .steps
             .iter()
             .filter_map(|step| match &step.action {
-                Action::ClaudeCodeMarketplace(marketplace) => {
+                Action::ClaudeCodeMarketplace(marketplace)
+                | Action::CodexMarketplace(marketplace) => {
                     Some((marketplace.clone_url.as_str(), marketplace.name.as_str()))
                 }
                 _ => None,
@@ -183,6 +202,15 @@ impl Computer {
             .unwrap_or_else(|| self.home().join(".claude"))
     }
 
+    /// Codex's `config.toml` here: in the config folder (`CODEX_HOME`)
+    /// when the test sets one.
+    pub(crate) fn codex_config(&self) -> PathBuf {
+        self.config_dir
+            .clone()
+            .unwrap_or_else(|| self.home().join(".codex"))
+            .join("config.toml")
+    }
+
     /// `.claude.json` and `settings.json`.
     pub(crate) fn claude_files(&self) -> (PathBuf, PathBuf) {
         let claude_json = match &self.config_dir {
@@ -207,6 +235,7 @@ impl Computer {
         )
         .expect("python is on PATH");
         let stub = Path::new(FIXTURES).join("claude_stub.py");
+        let codex_stub = Path::new(FIXTURES).join("codex_stub.py");
         std::fs::create_dir_all(self.bin()).expect("bin");
         #[cfg(unix)]
         {
@@ -215,9 +244,18 @@ impl Computer {
                 (
                     "claude",
                     format!(
-                        "#!/bin/sh\nexec '{}' '{}' '{}' \"$@\"\n",
+                        "#!/bin/sh\nexec '{}' -B '{}' '{}' \"$@\"\n",
                         python.display(),
                         stub.display(),
+                        self.log().display()
+                    ),
+                ),
+                (
+                    "codex",
+                    format!(
+                        "#!/bin/sh\nexec '{}' -B '{}' '{}' \"$@\"\n",
+                        python.display(),
+                        codex_stub.display(),
                         self.log().display()
                     ),
                 ),
@@ -236,9 +274,18 @@ impl Computer {
                 (
                     "claude.cmd",
                     format!(
-                        "@\"{}\" \"{}\" \"{}\" %*\r\n",
+                        "@\"{}\" -B \"{}\" \"{}\" %*\r\n",
                         python.display(),
                         stub.display(),
+                        self.log().display()
+                    ),
+                ),
+                (
+                    "codex.cmd",
+                    format!(
+                        "@\"{}\" -B \"{}\" \"{}\" %*\r\n",
+                        python.display(),
+                        codex_stub.display(),
                         self.log().display()
                     ),
                 ),
@@ -251,12 +298,14 @@ impl Computer {
     }
 
     /// The environment of a terminal on this computer. With a config
-    /// folder, zsh also reads its files from another folder (`ZDOTDIR`).
+    /// folder, zsh also reads its files from another folder (`ZDOTDIR`),
+    /// and Codex uses the config folder as its home (`CODEX_HOME`).
     pub(crate) fn env(&self, with_config_dir: bool) -> Environment {
         let env = Environment::new(self.home()).with("PATH", OsString::from(self.bin()));
         match (&self.config_dir, with_config_dir) {
             (Some(dir), true) => env
                 .with("CLAUDE_CONFIG_DIR", dir.clone())
+                .with("CODEX_HOME", dir.clone())
                 .with("ZDOTDIR", self.zdotdir()),
             _ => env,
         }
@@ -313,7 +362,8 @@ impl Computer {
         out
     }
 
-    /// The calls of the stand-in so far: `(arguments, CLAUDE_CONFIG_DIR)`.
+    /// The calls of the stand-ins so far: `(arguments, CLAUDE_CONFIG_DIR)`
+    /// for `claude`, `(arguments, CODEX_HOME)` for `codex`.
     pub(crate) fn calls(&self) -> Vec<(String, Option<String>)> {
         let Ok(text) = std::fs::read_to_string(self.log()) else {
             return Vec::new();
@@ -328,11 +378,41 @@ impl Computer {
                     .iter()
                     .map(|arg| arg.as_str().expect("arg"))
                     .collect();
-                let config_dir = record["claudeConfigDir"].as_str().map(str::to_owned);
+                let config_dir = record
+                    .get("configDir")
+                    .unwrap_or(&record["claudeConfigDir"])
+                    .as_str()
+                    .map(str::to_owned);
                 (argv.join(" "), config_dir)
             })
             .collect()
     }
+}
+
+/// The paths that differ between two trees, each with its text on both
+/// sides: the message of a failed comparison.
+pub(crate) fn differences(
+    left: &BTreeMap<String, Option<Vec<u8>>>,
+    right: &BTreeMap<String, Option<Vec<u8>>>,
+) -> String {
+    let text = |bytes: Option<&Option<Vec<u8>>>| match bytes {
+        None => "(missing)".to_owned(),
+        Some(None) => "(folder)".to_owned(),
+        Some(Some(bytes)) => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    left.keys()
+        .chain(right.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter(|path| left.get(*path) != right.get(*path))
+        .map(|path| {
+            format!(
+                "--- {path}\n{}\n+++ {path}\n{}\n",
+                text(left.get(path)),
+                text(right.get(path))
+            )
+        })
+        .collect()
 }
 
 pub(crate) struct Run {
@@ -361,7 +441,7 @@ impl Run {
 
     pub(crate) fn connect(&self, plan: &Plan) -> Result<ConnectOutcome, ConnectError> {
         let engine = self.engine();
-        let mut session = engine.open(app()).expect("open");
+        let mut session = engine.open(app_for(&plan.client_id)).expect("open");
         session.connect(
             plan,
             &ConnectRequest {
@@ -373,17 +453,27 @@ impl Run {
         )
     }
 
-    fn disconnect(&self) -> DisconnectOutcome {
+    fn disconnect(&self, client_id: &str) -> DisconnectOutcome {
         let engine = self.engine();
-        let mut session = engine.open(app()).expect("open");
+        let mut session = engine.open(app_for(client_id)).expect("open");
         session.disconnect(None).expect("disconnect")
     }
 }
 
 pub(crate) fn app() -> AppSpec {
+    app_for("claude-code")
+}
+
+/// The app of a plan: Claude Code or Codex.
+pub(crate) fn app_for(client_id: &str) -> AppSpec {
+    let command = match client_id {
+        "claude-code" => "claude",
+        "codex" => "codex",
+        other => panic!("no stand-in for {other}"),
+    };
     AppSpec {
-        client_id: "claude-code".to_owned(),
-        command: "claude".to_owned(),
+        client_id: client_id.to_owned(),
+        command: command.to_owned(),
     }
 }
 
@@ -421,7 +511,19 @@ fn secrets_of(plan: &Plan) -> Vec<String> {
                     .filter(|value| key_prefixes.iter().any(|prefix| value.starts_with(prefix)))
                     .map(str::to_owned),
             ),
-            Action::ClaudeCodeMarketplace(marketplace) => {
+            // Codex's provider carries the virtual key, and the key a
+            // client passes through, as values of the table.
+            Action::TomlSet(set) => {
+                let header =
+                    |name: &str| set.value["http_headers"][name].as_str().map(str::to_owned);
+                secrets.extend(
+                    set.value["experimental_bearer_token"]
+                        .as_str()
+                        .map(str::to_owned),
+                );
+                secrets.extend(header("X-Archestra-Virtual-Key"));
+            }
+            Action::ClaudeCodeMarketplace(marketplace) | Action::CodexMarketplace(marketplace) => {
                 let url = reqwest::Url::parse(&marketplace.clone_url).expect("clone URL");
                 secrets.extend(url.password().map(str::to_owned));
                 let segments: Vec<&str> = url.path_segments().into_iter().flatten().collect();
@@ -447,7 +549,9 @@ fn every_plan_has_secrets_to_look_for() {
         let has_secret_steps = plan.steps.iter().any(|step| {
             matches!(
                 step.action,
-                Action::ClaudeCodeMarketplace(_) | Action::JsonStringLines(_)
+                Action::ClaudeCodeMarketplace(_)
+                    | Action::CodexMarketplace(_)
+                    | Action::JsonStringLines(_)
             )
         });
         if has_secret_steps && name != SAMPLE {
@@ -553,6 +657,14 @@ fn plugin_calls(plan: &Plan) -> (Vec<String>, Vec<String>) {
                 ));
                 undo.push(format!("plugin marketplace remove --scope user {name}"));
             }
+            Some("codexMarketplace") => {
+                let name = step["name"].as_str().expect("name");
+                connect.push(format!(
+                    "plugin marketplace add {}",
+                    step["cloneUrl"].as_str().expect("url")
+                ));
+                undo.push(format!("plugin marketplace remove {name}"));
+            }
             Some("command") => {
                 let words = |argv: &Value| {
                     argv.as_array().expect("argv")[1..]
@@ -572,7 +684,7 @@ fn plugin_calls(plan: &Plan) -> (Vec<String>, Vec<String>) {
 }
 
 /// Connect, connect again, disconnect: each plan, with and without
-/// `CLAUDE_CONFIG_DIR`.
+/// `CLAUDE_CONFIG_DIR` (`CODEX_HOME` for Codex).
 fn connect_and_disconnect(with_config_dir: bool) {
     for (name, plan) in plans() {
         let computer = Computer::for_plan(&plan, with_config_dir);
@@ -611,9 +723,8 @@ fn connect_and_disconnect(with_config_dir: bool) {
         if name == SAMPLE {
             check_sample(&computer);
         }
-        let receipt_path = computer
-            .home()
-            .join(".archestra/connections/claude-code.json");
+        let receipt_key = format!(".archestra/connections/{}.json", plan.client_id);
+        let receipt_path = computer.home().join(&receipt_key);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -635,12 +746,19 @@ fn connect_and_disconnect(with_config_dir: bool) {
                 run.progress.text()
             );
         }
+        let config_base = match plan.client_id.as_str() {
+            "codex" => archestra_cli::connect::Base::CodexHome,
+            _ => archestra_cli::connect::Base::ClaudeConfigDir,
+        };
+        let config_home = match (plan.client_id.as_str(), &computer.config_dir) {
+            ("codex", Some(dir)) => dir.clone(),
+            ("codex", None) => computer.home().join(".codex"),
+            _ => computer.claude_dir(),
+        };
         assert_eq!(
-            outcome
-                .receipt
-                .paths
-                .get(archestra_cli::connect::Base::ClaudeConfigDir),
-            Some(computer.claude_dir().as_path())
+            outcome.receipt.paths.get(config_base),
+            Some(config_home.as_path()),
+            "{name}"
         );
         assert!(!computer.home().join(".archestra/connect/journal").exists());
         let after = computer.tree();
@@ -675,14 +793,17 @@ fn connect_and_disconnect(with_config_dir: bool) {
             "{name}"
         );
         let mut now = computer.tree();
-        let receipt_key = ".archestra/connections/claude-code.json".to_owned();
         now.insert(receipt_key.clone(), after[&receipt_key].clone());
-        assert_eq!(now, after, "{name}: the second connect changed files");
+        assert!(
+            now == after,
+            "{name}: the second connect changed files\n{}",
+            differences(&after, &now)
+        );
 
-        // Disconnect, from a terminal without CLAUDE_CONFIG_DIR: the
-        // receipt's config folder counts.
+        // Disconnect, from a terminal without CLAUDE_CONFIG_DIR (or
+        // CODEX_HOME): the receipt's config folder counts.
         let disconnect = Run::new(&computer, false);
-        let outcome = disconnect.disconnect();
+        let outcome = disconnect.disconnect(&plan.client_id);
         assert!(
             outcome.left_alone.is_empty(),
             "{name}: {:?}",
@@ -708,21 +829,22 @@ fn connect_and_disconnect(with_config_dir: bool) {
             calls.iter().all(|call| call.1 == expected_dir),
             "{name}: {calls:?}"
         );
-        assert_eq!(
-            computer.tree(),
-            before,
-            "{name}: the disconnect left a change"
+        let now = computer.tree();
+        assert!(
+            now == before,
+            "{name}: the disconnect left a change\n{}",
+            differences(&before, &now)
         );
     }
 }
 
 #[test]
-fn a_claude_code_plan_connects_and_disconnects_exactly() {
+fn each_plan_connects_and_disconnects_exactly() {
     connect_and_disconnect(false);
 }
 
 #[test]
-fn a_claude_code_plan_connects_and_disconnects_exactly_with_claude_config_dir() {
+fn each_plan_connects_and_disconnects_exactly_with_a_config_folder() {
     connect_and_disconnect(true);
 }
 
@@ -752,10 +874,11 @@ fn a_failed_step_rolls_back_through_the_stand_in() {
         let (connect_calls, undo_calls) = plugin_calls(&plan);
         let calls: Vec<String> = computer.calls().into_iter().map(|call| call.0).collect();
         assert_eq!(calls, [connect_calls, undo_calls].concat(), "{name}");
-        assert_eq!(
-            computer.tree(),
-            before,
-            "{name}: the rollback left a change"
+        let now = computer.tree();
+        assert!(
+            now == before,
+            "{name}: the rollback left a change\n{}",
+            differences(&before, &now)
         );
     }
 }
@@ -785,9 +908,10 @@ fn crash_and_recover(name: &str, plan: &Plan, step: usize) {
         at: StopAt::AfterChange,
     });
     assert!(matches!(run.connect(plan), Err(ConnectError::Stopped)));
-    let journal_path = computer
-        .home()
-        .join(".archestra/connect/journal/claude-code.json");
+    let journal_path = computer.home().join(format!(
+        ".archestra/connect/journal/{}.json",
+        plan.client_id
+    ));
     let journal = std::fs::read_to_string(&journal_path).expect("journal");
     for secret in secrets_of(plan) {
         assert!(
@@ -798,7 +922,7 @@ fn crash_and_recover(name: &str, plan: &Plan, step: usize) {
     // The next run, from another terminal, puts everything back first.
     let next = Run::new(&computer, false);
     let engine = next.engine();
-    let session = engine.open(app()).expect("open");
+    let session = engine.open(app_for(&plan.client_id)).expect("open");
     let recovery = session.recovered().expect("a recovery");
     assert!(!recovery.committed);
     assert_eq!(recovery.revoke_token, Some(plan.revoke_token.clone()));

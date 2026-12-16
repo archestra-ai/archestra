@@ -20,7 +20,7 @@ mod store;
 mod upload;
 
 use std::collections::BTreeSet;
-use std::io::{self, BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -562,7 +562,8 @@ fn take_offer_of(home: &Path, context: &Context) -> bool {
 }
 
 /// After the first `archestra connect` in a terminal that connected an app:
-/// asks once per context whether to upload the sessions now.
+/// once per context, the upload opens with no question first. Nothing goes
+/// before the person presses Enter; Ctrl-C leaves it.
 pub fn offer_after_connect() {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return;
@@ -576,18 +577,9 @@ pub fn offer_after_connect() {
     if !take_offer_of(&home, &context) {
         return;
     }
-    print!(
-        "\nArchestra can learn from your Claude Code sessions. You can leave some out first.\nUpload them now? [y/N] "
+    println!(
+        "\nArchestra can learn from your Claude Code sessions. Nothing goes before you press Enter; `archestra sessions upload` brings this back later."
     );
-    let _ = io::stdout().flush();
-    let mut answer = String::new();
-    if io::stdin().lock().read_line(&mut answer).is_err() {
-        return;
-    }
-    if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
-        println!("Upload them later: `archestra sessions upload`.");
-        return;
-    }
     if let Err(error) = upload_on_terminal(&home, &context) {
         eprintln!("archestra: {error}");
     }

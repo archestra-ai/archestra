@@ -7,9 +7,7 @@
 
 use std::path::PathBuf;
 
-use super::{
-    Cancel, Job, Question, Ran, Seams, current, end, no_current, plain, product, product_of,
-};
+use super::{Cancel, Job, Ran, Seams, current, end, no_current, plain, product, product_of};
 use crate::sessions::{self, Outcome, Pending, Progress, UPLOAD_ARGS};
 use crate::tray::model::UPLOAD_SESSIONS;
 use crate::tray::status::{End, RunStatus};
@@ -206,26 +204,11 @@ fn sessions_word(count: usize) -> String {
 }
 
 /// At the first start of the tray icon with a context, and once for each
-/// context: the question whether to upload the sessions now
-/// ([`sessions::take_offer`] says when).
+/// context: the upload dialog opens, with no question first
+/// ([`sessions::take_offer`] says when). Nothing goes before the person
+/// presses Upload.
 pub fn offer(seams: &Seams<'_>) {
-    if seams
-        .desktop
-        .ask(&offer_question(&product(seams.env.home())))
-    {
-        upload(seams);
-    }
-}
-
-/// The question of [`offer`].
-pub fn offer_question(product: &str) -> Question {
-    Question {
-        text: format!(
-            "{product} can learn from your Claude Code sessions. Upload them? You can leave some out first."
-        ),
-        yes: "Upload sessions".to_owned(),
-        no: "Later".to_owned(),
-    }
+    upload(seams);
 }
 
 #[cfg(test)]

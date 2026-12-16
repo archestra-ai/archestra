@@ -201,4 +201,31 @@ describe("GET /api/dreamer/insights", () => {
       insightId,
     );
   });
+
+  test("a person's filter keeps the insights that come from them alone", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    const s1 = await ctx.recordId(ctx.alice, "s1");
+    const s2 = await ctx.recordId(ctx.bob, "s2");
+    const runId = await ctx.makeRun();
+    const alone = await ctx.makeInsight({
+      runId,
+      entries: [{ recordId: s1, entryId: "t0" }],
+    });
+    const together = await ctx.makeInsight({
+      runId,
+      entries: [
+        { recordId: s1, entryId: "p0" },
+        { recordId: s2, entryId: "t0" },
+      ],
+    });
+    const idsFor = async (owner: string) =>
+      (await get(ctx.alice, `/api/dreamer/insights?owner=${owner}`))
+        .json()
+        .map((item: { id: string }) => item.id);
+
+    expect(await idsFor("mine")).toEqual([alone]);
+    expect(await idsFor(ctx.alice.id)).toEqual([alone]);
+    expect(await idsFor("shared")).toEqual([together]);
+  });
 });

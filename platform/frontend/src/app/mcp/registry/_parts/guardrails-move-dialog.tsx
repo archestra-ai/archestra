@@ -326,11 +326,7 @@ export function GuardrailsMoveDialog({
             />
             {/* A move that follows the rename waits for this dialog. */}
             {run.state === "moved" && !finished && !next ? (
-              <ClosesSafelyHint
-                where={
-                  deleting ? "on the MCP registry" : "on the server's page"
-                }
-              />
+              <ClosesSafelyHint what="Guardrails" />
             ) : null}
           </>
         ) : (
@@ -433,15 +429,12 @@ export function GuardrailsMoveDialog({
 
 /**
  * Said while the pull request is on its way, once the dialog can be closed:
- * closing it loses nothing, and `where` names the Show progress that opens
- * it again.
+ * closing it loses nothing. `what` names what keeps updating.
  */
-export function ClosesSafelyHint({ where }: { where: string }) {
+export function ClosesSafelyHint({ what }: { what: string }) {
   return (
     <p className="text-sm text-muted-foreground">
-      You can close this window. Guardrails keep updating in the background, and{" "}
-      <span className="font-medium text-foreground">Show progress</span> {where}{" "}
-      opens this again.
+      {`You can close this window. ${what} keep updating in the background.`}
     </p>
   );
 }

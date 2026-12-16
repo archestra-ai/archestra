@@ -25,6 +25,11 @@ import { FinishSetupHost } from "./finish-setup-dialog";
 import { GithubManagedPolicyNotice } from "./github-managed-policy-notice";
 
 vi.mock("@/lib/clients/auth/auth-client");
+// Guardrails is on: the environments' pull request notice reads it.
+vi.mock("@/lib/config/config.query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config/config.query")>()),
+  useFeature: (feature: string) => feature === "openappaEnabled",
+}));
 
 const server = setupServer();
 beforeAll(() => {
@@ -175,6 +180,65 @@ test("a pending setup pull request shows the Finish setup notice, whose wizard l
   expect(await screen.findByText("Git sync failed")).toBeVisible();
   expect(
     screen.queryByText("Finish the Git sync setup"),
+  ).not.toBeInTheDocument();
+  client.clear();
+});
+
+test("the environments' pull request shows on the Guardrails pages beside the sync's state, and not in a toolbar's chip", async () => {
+  server.use(
+    http.get("http://localhost:9000/api/openappa/github-sync", () =>
+      HttpResponse.json({
+        enabled: true,
+        githubWebUrl: "https://github.com",
+        source: {
+          repo: "example/policies",
+          ref: "main",
+          path: "appa.toml",
+          interval: "1h",
+          setupPullRequestNumber: null,
+          lastSyncError: null,
+        },
+        environmentFolders: {
+          state: "pull_open",
+          changes: [
+            "Removes environments/review: the Review environment was deleted in Archestra.",
+          ],
+          pull: {
+            number: 41,
+            url: "https://github.com/example/policies/pull/41",
+          },
+          autoMerge: false,
+          checkedAt: "2026-09-15T12:00:00Z",
+        },
+      }),
+    ),
+  );
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <GithubManagedPolicyNotice hideHealthy />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByText("Environments' guardrails are updating"),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "Pull request #41 on the policy repository waits for someone to review and merge it.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Show progress" })).toBeVisible();
+  cleanup();
+  render(
+    <QueryClientProvider client={client}>
+      <GithubManagedPolicyNotice healthyOnly />
+    </QueryClientProvider>,
+  );
+  // The status is read already: a toolbar's chip does not repeat the notice.
+  expect(
+    screen.queryByText("Environments' guardrails are updating"),
   ).not.toBeInTheDocument();
   client.clear();
 });

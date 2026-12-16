@@ -722,7 +722,7 @@ function DeletionProgress({
         </ul>
       </div>
       {looked && folders.state === "pull_open" ? (
-        <ClosesSafelyHint where="above the environments" />
+        <ClosesSafelyHint what="Environment guardrails" />
       ) : null}
       {removal.state === "failed" || removal.state === "stopped" ? (
         <p className="text-destructive text-sm">

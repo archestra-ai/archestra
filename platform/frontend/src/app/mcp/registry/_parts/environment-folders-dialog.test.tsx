@@ -61,7 +61,7 @@ describe("EnvironmentFoldersDialog", () => {
       "Waiting for its checks, then it merges by itself",
     );
     expect(dialog).toHaveTextContent(
-      "You can close this window. Guardrails keep updating in the background, and Show progress above the environments opens this again.",
+      "You can close this window. Environment guardrails keep updating in the background.",
     );
     await user.keyboard("{Escape}");
     expect(onDone).not.toHaveBeenCalled();

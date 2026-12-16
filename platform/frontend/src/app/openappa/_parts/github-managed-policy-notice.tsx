@@ -1,6 +1,10 @@
 "use client";
 
 import { AlertTriangle, ExternalLink, LockKeyhole } from "lucide-react";
+import {
+  EnvironmentFoldersProgress,
+  useEnvironmentFoldersPending,
+} from "@/app/mcp/registry/_parts/environment-folders-dialog";
 import Link from "@/components/link";
 import { Badge } from "@/components/ui/badge";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
@@ -16,17 +20,35 @@ type AppaGithubSyncStatus = NonNullable<
   ReturnType<typeof useAppaGithubSync>["data"]
 >;
 
-export function GithubManagedPolicyNotice({
-  validationDirectory,
-  hideHealthy = false,
-  healthyOnly = false,
-}: {
+export function GithubManagedPolicyNotice(
+  props: GithubManagedPolicyNoticeProps = {},
+) {
+  const folders = useEnvironmentFoldersPending();
+  const notice = <SyncNotice {...props} />;
+  // The environments' pull request shows wherever the setup's notice does;
+  // a toolbar's chip leaves it to the page's notices.
+  if (!folders || props.healthyOnly) return notice;
+  return (
+    <div className="space-y-2">
+      <EnvironmentFoldersProgress />
+      {notice}
+    </div>
+  );
+}
+
+type GithubManagedPolicyNoticeProps = {
   validationDirectory?: string;
   /** The page links to the repository elsewhere; show only states that ask for something. */
   hideHealthy?: boolean;
   /** Only the chip a healthy sync shows, to sit in a toolbar; whatever asks for something is shown elsewhere. */
   healthyOnly?: boolean;
-} = {}) {
+};
+
+function SyncNotice({
+  validationDirectory,
+  hideHealthy = false,
+  healthyOnly = false,
+}: GithubManagedPolicyNoticeProps) {
   const { data } = useAppaGithubSync();
   const pieces = useFinishSetupPieces();
   const git = appaGitHost(data);

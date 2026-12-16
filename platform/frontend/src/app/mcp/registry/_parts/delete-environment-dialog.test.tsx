@@ -451,7 +451,7 @@ describe("DeleteEnvironmentDialog", () => {
       "https://github.com/acme/policies/pull/9",
     );
     expect(running).toHaveTextContent(
-      "You can close this window. Guardrails keep updating in the background, and Show progress above the environments opens this again.",
+      "You can close this window. Environment guardrails keep updating in the background.",
     );
     // A stray key does not lose it.
     await userEvent.keyboard("{Escape}");
@@ -747,7 +747,7 @@ describe("DeleteEnvironmentDialog", () => {
         "opened on the policy repository. Removes environments/retiring: the Retiring environment was deleted in Archestra.",
       );
       expect(dialog).toHaveTextContent(
-        "You can close this window. Guardrails keep updating in the background, and Show progress above the environments opens this again.",
+        "You can close this window. Environment guardrails keep updating in the background.",
       );
 
       // Merged and applied, the folders match again.

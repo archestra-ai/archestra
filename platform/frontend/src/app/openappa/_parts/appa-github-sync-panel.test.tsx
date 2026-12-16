@@ -29,6 +29,11 @@ import {
   OpenAppaSourceForm,
 } from "./appa-github-sync-panel";
 
+// Guardrails is on: the environments' pull request notice reads it.
+vi.mock("@/lib/config/config.query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config/config.query")>()),
+  useFeature: (feature: string) => feature === "openappaEnabled",
+}));
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/hooks/use-app-name", () => ({ useAppName: () => "Acme AI" }));
 vi.mock("sonner");
@@ -1266,6 +1271,36 @@ test("with setup complete the card says self-service is Enabled, where the serve
     "https://github.com/example/policies/tree/main",
   );
   expect(screen.queryByRole("button", { name: "Finish setup" })).toBeNull();
+});
+
+test("the environments' pull request shows on the card, and Show progress opens its progress", async () => {
+  state = {
+    ...state,
+    environmentFolders: {
+      state: "pull_open",
+      changes: ["Creates environments/audit for the Audit environment."],
+      pull: { number: 41, url: "https://github.com/example/policies/pull/41" },
+      autoMerge: true,
+      checkedAt: "2026-09-15T12:00:00Z",
+    },
+  };
+  show();
+  expect(
+    await screen.findByText("Environments' guardrails are updating"),
+  ).toBeVisible();
+  expect(
+    screen.getByText(
+      "Pull request #41 on the policy repository merges by itself once its checks pass.",
+    ),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show progress" }));
+  const progress = await screen.findByRole("dialog", {
+    name: "Environments' folders on the policy repository",
+  });
+  expect(within(progress).getByRole("link", { name: "#41" })).toHaveAttribute(
+    "href",
+    "https://github.com/example/policies/pull/41",
+  );
 });
 
 test("the card says whether auto-merge is enabled, in both states, and offers no control for it", async () => {

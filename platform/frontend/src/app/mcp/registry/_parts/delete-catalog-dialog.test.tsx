@@ -137,7 +137,7 @@ describe("DeleteCatalogDialog", () => {
     );
     expect(running).toHaveTextContent("Git sync applies it");
     expect(running).toHaveTextContent(
-      "You can close this window. Guardrails keep updating in the background, and Show progress on the MCP registry opens this again.",
+      "You can close this window. Guardrails keep updating in the background.",
     );
 
     await user.keyboard("{Escape}");

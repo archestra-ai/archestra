@@ -341,7 +341,7 @@ describe("GuardrailsMoveDialog", () => {
       "Waiting for its checks, then it merges by itself",
     );
     expect(dialog).toHaveTextContent(
-      "You can close this window. Guardrails keep updating in the background, and Show progress on the server's page opens this again.",
+      "You can close this window. Guardrails keep updating in the background.",
     );
 
     progress({

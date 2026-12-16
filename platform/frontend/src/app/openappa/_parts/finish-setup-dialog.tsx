@@ -34,6 +34,7 @@ import {
 } from "@/lib/openappa-github-sync.query";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
+import { ActionNotice } from "./action-notice";
 import { appaGitHost, shownFailure } from "./appa-git-host";
 import {
   type AppPermission,
@@ -348,25 +349,19 @@ export function FinishSetupNotice({ pieces }: { pieces: FinishSetupPieces }) {
     organizationSettings: ["update"],
   });
   return (
-    <InlineNotice variant="info">
-      <ListChecks aria-hidden />
-      <span className="font-medium">Finish the Git sync setup</span>
-      <InlineNoticeText className="flex-1">
-        {finishSetupSummary(pieces, git.changeRequestShort)}
-      </InlineNoticeText>
-      {canManage ? (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          className="ml-auto"
-          data-slot="inline-notice-action"
-          onClick={() => openWizard.set(pieces)}
-        >
-          <span>Finish setup</span>
-        </Button>
-      ) : null}
-    </InlineNotice>
+    <ActionNotice
+      icon={<ListChecks aria-hidden />}
+      title="Finish the Git sync setup"
+      text={finishSetupSummary(pieces, git.changeRequestShort)}
+      {...(canManage
+        ? {
+            action: {
+              label: "Finish setup",
+              onClick: () => openWizard.set(pieces),
+            },
+          }
+        : {})}
+    />
   );
 }
 

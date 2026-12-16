@@ -9,6 +9,7 @@ import {
 import { AlertTriangle, GitBranch } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { EnvironmentFoldersProgress } from "@/app/mcp/registry/_parts/environment-folders-dialog";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import {
@@ -276,6 +277,7 @@ export function AppaGithubSyncPanel() {
                     <FinishSetupNotice pieces={pieces} />
                   </GitSourceNotice>
                 ) : null}
+                {connected ? <EnvironmentFoldersProgress inCard /> : null}
                 {syncError ? (
                   <GitSourceError
                     title="Could not sync policy"

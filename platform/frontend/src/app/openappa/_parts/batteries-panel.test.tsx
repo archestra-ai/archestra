@@ -40,6 +40,11 @@ vi.mock("@/app/_parts/use-settings-area-access");
 vi.mock("@/components/editor", () => ({
   Editor: ({ value }: { value: string }) => <pre>{value}</pre>,
 }));
+// Guardrails is on: the environments' pull request notice reads it.
+vi.mock("@/lib/config/config.query", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/config/config.query")>()),
+  useFeature: (feature: string) => feature === "openappaEnabled",
+}));
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/navigation");
 vi.mock("sonner");

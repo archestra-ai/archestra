@@ -1,6 +1,10 @@
 "use client";
 
 import { MessageCircle } from "lucide-react";
+import {
+  EnvironmentFoldersProgress,
+  useEnvironmentFoldersPending,
+} from "@/app/mcp/registry/_parts/environment-folders-dialog";
 import { ExternalDocsLink } from "@/components/external-docs-link";
 import { OpenAppaMascot } from "@/components/openappa-mascot";
 import { useHasPermissions } from "@/lib/auth/auth.query";
@@ -22,10 +26,12 @@ export function OverviewSetupCards() {
   const { isFresh } = useOpenAppaSetupState();
   const failed = useSyncFailureShown();
   const pieces = useFinishSetupPieces();
+  const folders = useEnvironmentFoldersPending();
   if (isFresh === undefined) return null;
   if (isFresh) return <PolicyStep />;
   // A failed sync, or a setup that still waits on something.
-  if (!failed && !pieces) return null;
+  if (!failed && !pieces)
+    return folders ? <EnvironmentFoldersProgress /> : null;
   return <GithubManagedPolicyNotice />;
 }
 

@@ -2,17 +2,14 @@
 
 import { FolderGit2, LoaderCircle } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { ActionNotice } from "@/app/openappa/_parts/action-notice";
+import { GitSourceNotice } from "@/components/git/git-source-card";
 import { ProgressRow } from "@/components/progress-row";
 import {
   StandardDialog,
   StandardFormDialog,
 } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
 import { useFeature } from "@/lib/config/config.query";
 import {
   type EnvironmentFoldersPreview,
@@ -187,7 +184,7 @@ export function EnvironmentFoldersDialog({
           </ul>
         ) : null}
         {started && writes && saved && !finished ? (
-          <ClosesSafelyHint where="above the environments" />
+          <ClosesSafelyHint what="Environment guardrails" />
         ) : null}
         {started ? null : (
           <>
@@ -255,11 +252,29 @@ function FoldersAsked({
 }
 
 /**
- * While the pull request that brings the environments' folders in line is
- * open, says so above the environments, with its progress: closing the
- * dialog that saved an environment early does not lose it.
+ * Whether the pull request that brings the environments' folders in line is
+ * open: what {@link EnvironmentFoldersProgress} says, for a page that shows
+ * it beside other notices.
  */
-export function EnvironmentFoldersProgress() {
+export function useEnvironmentFoldersPending(): boolean {
+  const guardrails = useFeature("openappaEnabled") === true;
+  const folders = useAppaGithubSync({ enabled: guardrails }).data
+    ?.environmentFolders;
+  return guardrails && folders?.state === "pull_open" && !!folders.pull;
+}
+
+/**
+ * While the pull request that brings the environments' folders in line is
+ * open, says so, with its progress: above the environments, on the Git sync
+ * settings and on the Guardrails pages. Closing the dialog that saved an
+ * environment early does not lose it.
+ */
+export function EnvironmentFoldersProgress({
+  inCard = false,
+}: {
+  /** Inside the Git sync settings card, lined up with its text. */
+  inCard?: boolean;
+} = {}) {
   const guardrails = useFeature("openappaEnabled") === true;
   const [open, setOpen] = useState(false);
   const sync = useAppaGithubSync({
@@ -269,33 +284,24 @@ export function EnvironmentFoldersProgress() {
   const folders = guardrails ? sync.data?.environmentFolders : undefined;
   const pending = folders?.state === "pull_open" && !!folders.pull;
   if (!folders || (!pending && !open)) return null;
+  const notice =
+    pending && folders.pull ? (
+      <ActionNotice
+        icon={<FolderGit2 aria-hidden />}
+        title="Environments' guardrails are updating"
+        text={
+          folders.mergeHeld
+            ? `Pull request #${folders.pull.number} did not merge by itself: ${folders.mergeHeld}.`
+            : folders.autoMerge
+              ? `Pull request #${folders.pull.number} on the policy repository merges by itself once its checks pass.`
+              : `Pull request #${folders.pull.number} on the policy repository waits for someone to review and merge it.`
+        }
+        action={{ label: "Show progress", onClick: () => setOpen(true) }}
+      />
+    ) : null;
   return (
     <>
-      {pending && folders.pull ? (
-        <InlineNotice variant="info" className="gap-x-3">
-          <FolderGit2 aria-hidden />
-          <InlineNoticeBody>
-            <span className="font-medium">
-              Environments' guardrails are updating
-            </span>
-            <InlineNoticeText>
-              {folders.mergeHeld
-                ? `Pull request #${folders.pull.number} did not merge by itself: ${folders.mergeHeld}.`
-                : folders.autoMerge
-                  ? `Pull request #${folders.pull.number} on the policy repository merges by itself once its checks pass.`
-                  : `Pull request #${folders.pull.number} on the policy repository waits for someone to review and merge it.`}
-            </InlineNoticeText>
-          </InlineNoticeBody>
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-auto"
-            onClick={() => setOpen(true)}
-          >
-            Show progress
-          </Button>
-        </InlineNotice>
-      ) : null}
+      {notice && inCard ? <GitSourceNotice>{notice}</GitSourceNotice> : notice}
       <StandardDialog
         open={open}
         onOpenChange={setOpen}

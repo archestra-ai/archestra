@@ -8,7 +8,6 @@
 //! window procedure is a plain function. Each click runs on a thread of its
 //! own (a worker), so the menu never waits: the dialogs of a worker are
 //! windows of that thread, and its notifications are balloons of the icon.
-//! A click on a balloon opens the details of its run.
 //!
 //! A connect, a sign-in and a disconnect show their steps in the submenu
 //! of their app; the step that waits for the person is a balloon.
@@ -42,9 +41,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
-use windows_sys::Win32::Foundation::{
-    COLORREF, GlobalFree, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
-};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
     CreateFontIndirectW, CreatePen, CreateRoundRectRgn, CreateSolidBrush, DT_CALCRECT, DT_NOPREFIX,
@@ -57,11 +54,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
-use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
-};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::UI::Controls::Dialogs::{
     CommDlgExtendedError, GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
     OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
@@ -74,32 +67,31 @@ use windows_sys::Win32::UI::HiDpi::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::Shell::{
     FOLDERID_Downloads, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_LARGE_ICON,
-    NIIF_USER, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK,
-    NOTIFYICONDATAW, SHGetKnownFolderPath, Shell_NotifyIconW,
+    NIIF_USER, NIIF_WARNING, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    SHGetKnownFolderPath, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CreateIconFromResourceEx, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, EC_LEFTMARGIN,
-    EC_RIGHTMARGIN, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
-    ES_READONLY, GetClientRect, GetCursorPos, GetDlgCtrlID, GetDlgItem, GetMessageW,
-    GetWindowTextLengthW, GetWindowTextW, HICON, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL,
-    IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON, IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW,
-    LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG,
-    MoveWindow, NONCLIENTMETRICSW, PostMessageW, PostQuitMessage, RegisterClassExW,
-    RegisterWindowMessageW, SM_CXICON, SM_CXSMICON, SPI_GETNONCLIENTMETRICS, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetTimer, SetWindowPos,
-    ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_LBUTTONUP, WM_MENUSELECT, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON,
-    WM_SETTINGCHANGE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
-    WS_CHILD, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_POPUP,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    EC_RIGHTMARGIN, EN_KILLFOCUS, EN_SETFOCUS, ES_AUTOHSCROLL, GetClientRect, GetCursorPos,
+    GetDlgCtrlID, GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HICON, HMENU,
+    ICON_BIG, ICON_SMALL, IDC_ARROW, IDCANCEL, IDI_APPLICATION, IDI_WARNING, IDOK, IMAGE_ICON,
+    IsDialogMessageW, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, LoadImageW, MF_CHECKED, MF_GRAYED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, MoveWindow, NONCLIENTMETRICSW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SM_CXICON, SM_CXSMICON,
+    SPI_GETNONCLIENTMETRICS, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP,
+    WM_MENUSELECT, WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETICON, WM_SETTINGCHANGE,
+    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD,
+    WS_EX_APPWINDOW, WS_EX_DLGMODALFRAME, WS_OVERLAPPED, WS_POPUP, WS_SYSMENU, WS_TABSTOP,
+    WS_VISIBLE,
 };
 
 use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
-    TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
 use super::badge;
 use super::brand;
@@ -140,15 +132,12 @@ const TIMER_ID: usize = 1;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
 /// The text of a static control, as a dialog has it: `&` is not a mnemonic.
 const SS_NOPREFIX: u32 = 0x80;
-/// The format of a text with UTF-16 characters on the clipboard.
-const CF_UNICODETEXT: u32 = 13;
 /// A static control of one line: a text that is too long ends with "…".
 const SS_ENDELLIPSIS: u32 = 0x4000;
-/// The ids of the controls of a dialog: the text, the box of the details,
-/// the field of a dialog that asks for a text, the line under that field,
-/// and the buttons from `FIRST_BUTTON` up.
+/// The ids of the controls of a dialog: the text, the field of a dialog
+/// that asks for a text, the line under that field, and the buttons from
+/// `FIRST_BUTTON` up.
 const TEXT_ID: usize = 10;
-const DETAILS_ID: usize = 11;
 const FIELD_ID: usize = 12;
 const NOTE_ID: usize = 13;
 const FIRST_BUTTON: usize = 100;
@@ -182,8 +171,6 @@ struct Shared {
     login: TrayLogin<SystemRunKey>,
     /// The last check of the current Archestra.
     check: Mutex<Option<Check>>,
-    /// The details of the last notification, for a click on it.
-    details: Mutex<Option<(String, Vec<String>)>>,
     /// The program that the runs start: this one.
     program: PathBuf,
     /// The steps that waited for the person, notified once each.
@@ -385,7 +372,6 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         runs: Runs::default(),
         login,
         check: Mutex::new(None),
-        details: Mutex::new(None),
         program: std::env::current_exe()?,
         prompts: Prompts::default(),
         hosts_window: Mutex::new(0),
@@ -576,13 +562,10 @@ unsafe extern "system" fn window_procedure(
         // The selection of the open menu moved: the tooltip follows it.
         WM_MENUSELECT => menu_tip::selected(wparam, lparam),
         ICON_MESSAGE => {
-            // The low word of `lparam` is the mouse message on the icon, or
-            // the click on a balloon.
+            // The low word of `lparam` is the mouse message on the icon.
             let event = (lparam & 0xffff) as u32;
             if event == WM_LBUTTONUP || event == WM_RBUTTONUP {
                 show_menu(window);
-            } else if event == NIN_BALLOONUSERCLICK {
-                show_details();
             }
         }
         INBOX_MESSAGE => take_messages(),
@@ -1016,14 +999,7 @@ fn restart() {
             warn!(%error, "the tray icon did not start again");
             if let Some(shared) = with_shared(Arc::clone) {
                 let text = actions::restart_to_use(&shared.product());
-                balloon(
-                    &shared,
-                    Notice {
-                        text,
-                        details: Vec::new(),
-                        failed: true,
-                    },
-                );
+                balloon(&shared, Notice { text, failed: true });
             }
         }
     }
@@ -1080,19 +1056,10 @@ fn copy_text(field: &mut [u16], text: &str) {
 }
 
 /// A notification: a balloon of the icon, which Windows 10 and 11 show as a
-/// toast. A click on it shows the details of its run.
+/// toast.
 fn balloon(shared: &Shared, notice: Notice) {
     // In the log too: a notification that was missed can be read there.
     info!(text = %notice.text, failed = notice.failed, "a notification");
-    let mut text = notice.text.clone();
-    if notice.failed && !notice.details.is_empty() {
-        text.push_str("\nClick for the details.");
-    }
-    *shared
-        .details
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) =
-        (!notice.details.is_empty()).then(|| (notice.text.clone(), notice.details.clone()));
     let icons = shared.icons();
     // A notification leaves the icon as it is: no badge is read here.
     let mut data = icon_data(shared, &icons, Health::NotConnected);
@@ -1113,7 +1080,7 @@ fn balloon(shared: &Shared, notice: Notice) {
     } else {
         NIIF_INFO | NIIF_LARGE_ICON
     };
-    copy_text(&mut data.szInfo, &text);
+    copy_text(&mut data.szInfo, &notice.text);
     copy_text(&mut data.szInfoTitle, &shared.product());
     // SAFETY: `data` is filled in and lives for the call; the lock keeps
     // the icons until the taskbar has copied them.
@@ -1122,60 +1089,19 @@ fn balloon(shared: &Shared, notice: Notice) {
     }
 }
 
-/// The details of the last notification, in a dialog of a thread of its
-/// own.
-fn show_details() {
-    let Some(shared) = with_shared(Arc::clone) else {
-        return;
-    };
-    let Some((text, details)) = shared
-        .details
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-    else {
-        return;
-    };
-    std::thread::spawn(move || {
-        dialog(&Dialog {
-            title: shared.product(),
-            text,
-            details: Some(details),
-            field: None,
-            note: None,
-            buttons: vec!["Copy".to_owned(), "Close".to_owned()],
-            copy: Some(0),
-        });
-    });
-}
-
 /// The desktop of a worker: its dialogs are windows of its thread.
 struct WinDesktop {
     shared: Arc<Shared>,
 }
 
 impl Desktop for WinDesktop {
-    fn ask(&self, question: &Question) -> bool {
-        dialog(&Dialog {
-            title: self.shared.product(),
-            text: question.text.clone(),
-            details: None,
-            field: None,
-            note: None,
-            buttons: vec![question.yes.clone(), question.no.clone()],
-            copy: None,
-        }) == Some(0)
-    }
-
     fn tell(&self, text: &str) {
         dialog(&Dialog {
             title: self.shared.product(),
             text: text.to_owned(),
-            details: None,
             field: None,
             note: None,
             buttons: vec!["OK".to_owned()],
-            copy: None,
         });
     }
 
@@ -1185,11 +1111,9 @@ impl Desktop for WinDesktop {
         let pressed = dialog(&Dialog {
             title: question.title.clone(),
             text: question.label.clone(),
-            details: None,
             field: Some(question.text.clone()),
             note: question.note.clone(),
             buttons: vec![question.yes.clone(), question.no.clone()],
-            copy: None,
         });
         match pressed {
             Some(0) => DIALOG.with_borrow_mut(|state| state.answer.take()),
@@ -1235,39 +1159,28 @@ impl Desktop for WinDesktop {
     }
 }
 
-/// A dialog of a run that has no tray icon: its end, with its lines.
-pub(super) fn tell(title: &str, text: &str, details: &[String]) {
-    let lines = !details.is_empty();
+/// A dialog of a run that has no tray icon: its end, with OK.
+pub(super) fn tell(title: &str, text: &str) {
     dialog(&Dialog {
         title: title.to_owned(),
         text: text.to_owned(),
-        details: lines.then(|| details.to_vec()),
         field: None,
         note: None,
-        // As the details of a notification.
-        buttons: if lines {
-            vec!["Copy".to_owned(), "Close".to_owned()]
-        } else {
-            vec!["OK".to_owned()]
-        },
-        copy: lines.then_some(0),
+        buttons: vec!["OK".to_owned()],
     });
 }
 
-/// A dialog: a text, the lines of a run under it, and buttons. The first
-/// button is the default one (Enter); Esc and the close box are the last.
+/// A dialog: a text and buttons. The first button is the default one
+/// (Enter); Esc and the close box are the last.
 struct Dialog {
     title: String,
     text: String,
-    details: Option<Vec<String>>,
     /// A field of one line under the text, with this text in it, selected.
     /// The first button takes what the person typed.
     field: Option<String>,
     /// A line under the field, which the person reads and cannot change.
     note: Option<String>,
     buttons: Vec<String>,
-    /// The button that copies the text and the details, and does not close.
-    copy: Option<usize>,
 }
 
 /// The style of the window of a dialog.
@@ -1282,12 +1195,8 @@ struct DialogState {
     /// The button pressed: the end of the dialog.
     pressed: Option<usize>,
     buttons: usize,
-    copy: Option<usize>,
-    copied: String,
-    /// The text and whether there are details: laid out again at another
-    /// scale.
+    /// The text: laid out again at another scale.
     text: Vec<u16>,
-    details: bool,
     /// It asks for a text, and what its field held at its end.
     field: bool,
     answer: Option<String>,
@@ -1318,8 +1227,10 @@ struct Colours {
     /// The second text of a dialog: the notes, and the texts that need
     /// nothing of the person.
     secondary: COLORREF,
-    details: Fill,
-    details_text: COLORREF,
+    /// The read-only panel of the review window: the preview of a session,
+    /// and the track of its lists.
+    panel: Fill,
+    panel_text: COLORREF,
     footer: Fill,
     /// The field of a dialog that asks for a text, and the same while the
     /// person types in it.
@@ -1347,8 +1258,8 @@ impl Colours {
             content: Fill::of(palette.content),
             text: colour(palette.text),
             secondary: colour(palette.secondary),
-            details: Fill::of(palette.details),
-            details_text: colour(palette.details_text),
+            panel: Fill::of(palette.panel),
+            panel_text: colour(palette.panel_text),
             footer: Fill::of(palette.footer),
             field: Fill::of(palette.field),
             field_active: Fill::of(palette.field_active),
@@ -1361,7 +1272,7 @@ impl Colours {
     fn release(&self) {
         for fill in [
             &self.content,
-            &self.details,
+            &self.panel,
             &self.footer,
             &self.field,
             &self.field_active,
@@ -1494,19 +1405,6 @@ fn show_dialog(dialog: &Dialog) -> io::Result<usize> {
     };
     let text = wide(&dialog.text);
     child("STATIC", &text, SS_NOPREFIX, 0, TEXT_ID);
-    let mut copied = dialog.text.clone();
-    if let Some(details) = &dialog.details {
-        let lines = details.join("\r\n");
-        copied.push_str("\r\n\r\n");
-        copied.push_str(&lines);
-        child(
-            "EDIT",
-            &wide(&lines),
-            (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32 | WS_VSCROLL | WS_TABSTOP,
-            WS_EX_CLIENTEDGE,
-            DETAILS_ID,
-        );
-    }
     // Before the buttons: Tab goes from the field to them. The field has
     // no edge of its own: the dialog draws its frame (`paint_field`), as a
     // text field of Windows 11 has it.
@@ -1549,10 +1447,7 @@ fn show_dialog(dialog: &Dialog) -> io::Result<usize> {
     DIALOG.with_borrow_mut(|state| {
         *state = DialogState {
             buttons: dialog.buttons.len(),
-            copy: dialog.copy,
-            copied,
             text,
-            details: dialog.details.is_some(),
             field: field.is_some(),
             note: dialog.note.is_some(),
             ..DialogState::default()
@@ -1636,15 +1531,8 @@ fn window_dpi(window: HWND) -> u32 {
 /// Lays the dialog out at `dpi`: the font of that scale, the place of each
 /// control, the icons of its window. Gives the size of the window.
 fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
-    let (text, details, field, note, buttons) = DIALOG.with_borrow(|state| {
-        (
-            state.text.clone(),
-            state.details,
-            state.field,
-            state.note,
-            state.buttons,
-        )
-    });
+    let (text, field, note, buttons) =
+        DIALOG.with_borrow(|state| (state.text.clone(), state.field, state.note, state.buttons));
     let font = message_font(dpi);
     let text_height = |width| measure(&text, width, font);
     // The width of each label: a long one makes its button wider.
@@ -1660,7 +1548,7 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
         let line = measure_with(&wide("Ag"), 0, font, DT_SINGLELINE).1;
         look::field_layout(dpi, &labels, note, line, text_height)
     } else {
-        look::dialog_layout(dpi, details, &labels, text_height)
+        look::dialog_layout(dpi, &labels, text_height)
     };
     // No borrow while a control is moved: Windows sends messages then.
     let before = DIALOG.with_borrow_mut(|state| {
@@ -1687,9 +1575,6 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
         }
     };
     place(TEXT_ID, layout.text);
-    if let Some(details) = layout.details {
-        place(DETAILS_ID, details);
-    }
     if let Some(field) = layout.field_text {
         place(FIELD_ID, field);
         // The frame gives the room beside the text. After the font: a font
@@ -1772,9 +1657,8 @@ fn apply_look(window: HWND) {
     theme::title_bar(window, look);
     if changed {
         let dark = look.is_dark();
-        let controls = [DETAILS_ID, FIELD_ID]
-            .into_iter()
-            .chain((0..buttons).map(|index| FIRST_BUTTON + index));
+        let controls =
+            std::iter::once(FIELD_ID).chain((0..buttons).map(|index| FIRST_BUTTON + index));
         for id in controls {
             // SAFETY: a control of this dialog, or null.
             let control = unsafe { GetDlgItem(window, id as i32) };
@@ -1848,7 +1732,7 @@ unsafe extern "system" fn dialog_procedure(
                 }
                 return 0;
             }
-            let (buttons, copy) = DIALOG.with_borrow(|state| (state.buttons, state.copy));
+            let buttons = DIALOG.with_borrow(|state| state.buttons);
             let last = buttons.saturating_sub(1);
             let pressed = match id {
                 _ if id == IDOK as usize => Some(0),
@@ -1857,15 +1741,8 @@ unsafe extern "system" fn dialog_procedure(
                     .checked_sub(FIRST_BUTTON)
                     .filter(|index| *index < buttons),
             };
-            match pressed {
-                Some(index) if Some(index) == copy => {
-                    let text = DIALOG.with_borrow(|state| state.copied.clone());
-                    if let Err(error) = copy_to_clipboard(window, &text) {
-                        warn!(%error, "the details were not copied");
-                    }
-                }
-                Some(index) => finish(window, index),
-                None => {}
+            if let Some(index) = pressed {
+                finish(window, index);
             }
             0
         }
@@ -1907,9 +1784,8 @@ unsafe extern "system" fn dialog_procedure(
             paint_field(window, wparam as HDC);
             1
         }
-        // The colours of the text, of the box of the details (read only, it
-        // asks as a static control does), of the field, of the line under
-        // it and around the buttons.
+        // The colours of the text, of the field, of the line under it and
+        // around the buttons.
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
             // SAFETY: the control that asks.
             let id = unsafe { GetDlgCtrlID(lparam as HWND) } as usize;
@@ -1917,8 +1793,6 @@ unsafe extern "system" fn dialog_procedure(
                 let colours = state.colours.as_ref()?;
                 let (fill, text) = if message == WM_CTLCOLORBTN {
                     (&colours.footer, colours.text)
-                } else if id == DETAILS_ID {
-                    (&colours.details, colours.details_text)
                 } else if id == FIELD_ID {
                     (colours.field_fill(state.field_focused), colours.text)
                 } else if id == NOTE_ID {
@@ -2206,40 +2080,6 @@ fn downloads_folder() -> Option<Vec<u16>> {
     folder
 }
 
-fn copy_to_clipboard(window: HWND, text: &str) -> io::Result<()> {
-    let units = wide(text);
-    let bytes = units.len() * size_of::<u16>();
-    // SAFETY: the clipboard is opened for this window and closed below; the
-    // memory is written within its size, and the clipboard owns it after
-    // SetClipboardData.
-    unsafe {
-        if OpenClipboard(window) == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let result = (|| {
-            EmptyClipboard();
-            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
-            if memory.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let target = GlobalLock(memory).cast::<u16>();
-            if target.is_null() {
-                GlobalFree(memory);
-                return Err(io::Error::last_os_error());
-            }
-            std::ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
-            GlobalUnlock(memory);
-            if SetClipboardData(CF_UNICODETEXT, memory).is_null() {
-                GlobalFree(memory);
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        })();
-        CloseClipboard();
-        result
-    }
-}
-
 /// The font of message boxes, at the scale `dpi`.
 fn message_font(dpi: u32) -> HFONT {
     font_at(dpi, |_| {})
@@ -2405,27 +2245,4 @@ fn class_icons() -> (HICON, HICON) {
         }
     });
     (or_stock_icon(large as HICON), or_stock_icon(small as HICON))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The offer of the review of the sessions, in its dialog: for a look
-    /// (`--ignored`), not for a check.
-    #[test]
-    #[ignore = "opens a dialog on the desktop"]
-    fn offer_dialog_for_a_look() {
-        let question = actions::sessions::offer_question("Archestra");
-        let pressed = dialog(&Dialog {
-            title: "Archestra".to_owned(),
-            text: question.text,
-            details: None,
-            field: None,
-            note: None,
-            buttons: vec![question.yes, question.no],
-            copy: None,
-        });
-        println!("pressed: {pressed:?}");
-    }
 }

@@ -137,8 +137,6 @@ pub struct Wizard {
     /// The preview that is read, by number, and how to stop it.
     preview_number: usize,
     preview_stop: Option<Arc<AtomicBool>>,
-    /// The lines of the upload that the window shows.
-    shown_lines: usize,
 }
 
 /// A wizard that opened, and the read of the sessions that it waits for:
@@ -189,7 +187,6 @@ impl Wizard {
                 search_stop: None,
                 preview_number: 0,
                 preview_stop: None,
-                shown_lines: 0,
             },
             load: (!attached).then_some(window.load),
         }
@@ -565,17 +562,6 @@ impl Wizard {
         }
     }
 
-    /// The lines of the upload, when they changed since the window showed
-    /// them last.
-    pub fn new_lines(&mut self) -> Option<String> {
-        let upload = lock(&self.upload);
-        if upload.lines.len() == self.shown_lines {
-            return None;
-        }
-        self.shown_lines = upload.lines.len();
-        Some(upload.lines.join("\n"))
-    }
-
     /// The upload ended: `Some(true)` when it went well.
     pub fn ended(&self) -> Option<bool> {
         lock(&self.upload).end.as_ref().map(|end| !end.failed)
@@ -696,13 +682,28 @@ mod tests {
         assert_eq!(wizard.step, Step::Upload);
         let confirmed = confirmed.try_recv().expect("sent").expect("a review");
         assert_eq!(confirmed.review.to_upload(), sample_review().to_upload());
-        // The upload reaches the window through the view of the action.
-        confirmed.view.line("Uploading 1 of 3: Fix the login");
+        // What the upload prints before the sessions go (such as what to
+        // approve for a sign-in) is the text under its bar, and no box of
+        // lines shows.
+        // A sign-in prints the address and the code on lines of their own:
+        // the person needs both, also when the browser did not open.
+        for line in [
+            "Reading your Claude Code sessions…",
+            "",
+            "Sign this computer in to Archestra to upload the sessions.",
+            "This device is not authorized. Approve it in the browser:",
+            "https://acme.example.com/device?code=ABCD-1234",
+            "Make sure the code ABCD-1234 matches the code in the browser.",
+        ] {
+            confirmed.view.line(line);
+        }
         assert_eq!(
-            wizard.new_lines().as_deref(),
-            Some("Uploading 1 of 3: Fix the login")
+            wizard.view().status,
+            "Sign this computer in to Archestra to upload the sessions.\n\
+             This device is not authorized. Approve it in the browser:\n\
+             https://acme.example.com/device?code=ABCD-1234\n\
+             Make sure the code ABCD-1234 matches the code in the browser."
         );
-        assert_eq!(wizard.new_lines(), None);
         assert_eq!(wizard.view().buttons[CANCEL].as_deref(), Some("Stop"));
     }
 

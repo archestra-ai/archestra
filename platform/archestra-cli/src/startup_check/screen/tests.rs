@@ -670,23 +670,19 @@ fn the_countdown_reaches_one_second() {
 }
 
 #[test]
-fn d_then_esc_goes_back_to_the_wait() {
+fn d_during_the_wait_disconnects_the_app_at_once() {
     let run = Case::new()
         .answers(r#"{"status":"ok"}"#)
-        .keys(&[(ms(50), Key::D), (secs(1), Key::Esc)])
+        .keys(&[(ms(50), Key::D)])
         .run();
-    assert!(run.terminal.saw("  Disconnect Claude Code from Archestra?"));
-    assert!(run.terminal.saw("  [Esc]    Back"));
-    assert_eq!(run.connection.app_disconnects, 0);
-    assert!(run.terminal.last().contains("✓ Tools"));
-    assert!(run.end.health.is_some());
+    assert!(!run.terminal.saw("  Disconnect Claude Code from Archestra?"));
+    assert_eq!(run.connection.app_disconnects, 1);
+    assert!(run.end.app_disconnected);
 }
 
 #[test]
-fn d_then_enter_on_a_healthy_launch_disconnects_the_app() {
-    let run = Case::new()
-        .keys(&[(secs(2), Key::D), (secs(3), Key::Enter)])
-        .run();
+fn d_on_a_healthy_launch_disconnects_the_app_at_once() {
+    let run = Case::new().keys(&[(secs(2), Key::D)]).run();
     assert_eq!(run.connection.app_disconnects, 1);
     assert!(run.end.app_disconnected);
     assert!(run.end.health.is_some());
@@ -697,20 +693,6 @@ fn d_then_enter_on_a_healthy_launch_disconnects_the_app() {
             "To connect again, use the Connect page in Archestra.",
         ]
     );
-}
-
-#[test]
-fn keys_typed_before_the_confirmation_do_not_confirm() {
-    // The Enter typed with the D is dropped; the confirmation then waits.
-    let run = Case::new()
-        .keys(&[
-            (secs(2), Key::D),
-            (secs(2), Key::Enter),
-            (secs(4), Key::Esc),
-        ])
-        .run();
-    assert_eq!(run.connection.app_disconnects, 0);
-    assert!(!run.end.app_disconnected);
 }
 
 #[test]

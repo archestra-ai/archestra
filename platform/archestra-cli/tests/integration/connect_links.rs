@@ -5,7 +5,6 @@
 
 use archestra_cli::connect::commands::PRESS_CONNECT;
 use archestra_cli::contexts::{Contexts, Loaded};
-use archestra_cli::layout;
 use archestra_cli::links::commands::{self as link_commands, PRESS_ENTER};
 use archestra_cli::links::register::Registered;
 
@@ -88,7 +87,7 @@ fn a_link_of_a_context_connects_with_it_and_makes_it_the_connected_one() {
 }
 
 #[test]
-fn a_link_of_a_new_address_asks_only_when_the_computer_knows_another_archestra() {
+fn a_link_of_a_new_address_adds_it_with_no_question() {
     let world = World::new();
     let machine = Machine::default();
     let link = connect_link(&world.mock.base_url, Some("claude-code"));
@@ -110,30 +109,13 @@ fn a_link_of_a_new_address_asks_only_when_the_computer_knows_another_archestra()
     );
     assert!(world.receipt().is_some());
 
-    // Another Archestra while one is known: the one question. No changes
-    // nothing, and tells that Archestra nothing.
+    // Another Archestra while one is known: also no question. The new one
+    // is added and is the connected one, and the app moves to it.
     let other = second_deployment();
-    let other_host = other.base_url.trim_start_matches("http://").to_owned();
     let link = connect_link(&other.base_url, Some("claude-code"));
     let mut person = Person::default();
-    person.confirms.push_back(false);
-    assert_eq!(world.link(&link, false, &mut person, &machine), Exit::Done);
-    assert_eq!(
-        person.questions,
-        [format!(
-            "A page asks to connect this computer to the Archestra at `{other_host}`. Add it?"
-        )]
-    );
-    assert!(person.has_line("Nothing was changed."));
-    assert_eq!(world.known().0.len(), 1);
-    assert!(other.starts().is_empty());
-
-    // Yes: the new one is added and is the connected one, and the app
-    // moves to it with no further question.
-    let mut person = Person::default();
-    person.confirms.push_back(true);
     let exit = world.link(&link, false, &mut person, &machine);
-    assert_eq!(person.questions.len(), 1, "{:?}", person.questions);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
     let (known, current) = world.known();
     assert_eq!(known.len(), 2);
@@ -142,7 +124,6 @@ fn a_link_of_a_new_address_asks_only_when_the_computer_knows_another_archestra()
 
     // An address whose manifest does not answer is not added.
     let mut person = Person::default();
-    person.confirms.push_back(true);
     let link = connect_link("http://127.0.0.1:9", None);
     assert_eq!(
         world.link(&link, false, &mut person, &machine),
@@ -152,27 +133,15 @@ fn a_link_of_a_new_address_asks_only_when_the_computer_knows_another_archestra()
 }
 
 #[test]
-fn a_link_disconnect_asks_first() {
+fn a_link_disconnect_disconnects_with_no_question() {
     let world = World::new().connected();
     let machine = Machine::default();
-    let name = context_name(&world.mock.base_url);
 
-    let mut person = Person::default();
-    person.confirms.push_back(false);
-    assert_eq!(
-        world.link(DISCONNECT_LINK, false, &mut person, &machine),
-        Exit::Done
-    );
-    assert_eq!(
-        person.questions,
-        [format!("Disconnect `Claude Code` from `{name}`?")]
-    );
-    assert!(world.receipt().is_some());
-
-    let mut person = Person::default();
-    person.confirms.push_back(true);
-    let exit = world.link(DISCONNECT_LINK, false, &mut person, &machine);
+    // Also with no person at the terminal.
+    let mut person = Person::away();
+    let exit = world.link(DISCONNECT_LINK, true, &mut person, &machine);
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
     assert!(world.receipt().is_none());
     assert_eq!(world.mock.revokes().len(), 1);
 
@@ -189,10 +158,10 @@ fn a_link_disconnect_asks_first() {
 }
 
 /// `archestra://context?url=<origin>` in a terminal: a deployment that the
-/// computer knows becomes the current one with no question, and another
-/// one is added and used only after a yes.
+/// computer knows becomes the current one, and another one is added and
+/// used. Neither asks, so neither needs a person.
 #[test]
-fn a_context_link_switches_and_adds_only_after_a_yes() {
+fn a_context_link_adds_and_switches_with_no_question() {
     let world = World::new().connected();
     let machine = Machine::default();
     let first = context_name(&world.mock.base_url);
@@ -205,50 +174,16 @@ fn a_context_link_switches_and_adds_only_after_a_yes() {
         )
     };
 
-    // With no person: refused, with the way that needs none.
+    // One that the computer does not know: added, and the current one.
     let mut person = Person::away();
-    assert_eq!(
-        world.link(&link_of(&other.base_url), true, &mut person, &machine),
-        Exit::Usage
-    );
-    let host = other.base_url.trim_start_matches("http://");
-    assert_eq!(
-        person.warned,
-        [format!(
-            "archestra asks before it adds the deployment `{host}`, and no person is at this terminal. Download its profile on its Connect page (\"Download profile\"), then run `archestra context add <the file>`."
-        )]
-    );
-    assert_eq!(world.known().0.len(), 1);
-
-    // A no: nothing changes.
-    let mut person = Person::default();
-    person.confirms.push_back(false);
-    assert_eq!(
-        world.link(&link_of(&other.base_url), false, &mut person, &machine),
-        Exit::Done
-    );
-    assert_eq!(
-        person.questions,
-        [format!("Add the Archestra deployment `{host}`?")]
-    );
-    assert_eq!(
-        world.known(),
-        (
-            vec![(first.clone(), world.mock.base_url.clone())],
-            Some(first.clone())
-        )
-    );
-
-    // A yes: added, and the current one.
-    let mut person = Person::default();
-    person.confirms.push_back(true);
-    let exit = world.link(&link_of(&other.base_url), false, &mut person, &machine);
+    let exit = world.link(&link_of(&other.base_url), true, &mut person, &machine);
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
     let (known, current) = world.known();
     assert_eq!(known.len(), 2);
     assert_eq!(current.as_deref(), Some(second.as_str()));
 
-    // One that the computer knows: no question, also with no person.
+    // One that the computer knows: the current one again.
     let mut person = Person::away();
     assert_eq!(
         world.link(&link_of(&world.mock.base_url), true, &mut person, &machine),
@@ -262,35 +197,8 @@ fn a_context_link_switches_and_adds_only_after_a_yes() {
 fn with_no_person_a_link_names_the_command_to_run_by_hand() {
     let world = World::new().connected();
     let machine = Machine::default();
-    let other = second_deployment();
 
-    // A new address: asked first, so refused.
-    let mut person = Person::away();
-    let link = connect_link(&other.base_url, Some("claude-code"));
-    assert_eq!(world.link(&link, true, &mut person, &machine), Exit::Usage);
-    assert_eq!(person.warned.len(), 1);
-    assert!(
-        person.warned[0].ends_with("Press Connect on the Connect page of that Archestra again."),
-        "{:?}",
-        person.warned
-    );
-    assert_eq!(world.known().0.len(), 1);
-
-    // A disconnect: asked first, so refused.
-    let mut person = Person::away();
-    assert_eq!(
-        world.link(DISCONNECT_LINK, true, &mut person, &machine),
-        Exit::Usage
-    );
-    assert_eq!(
-        person.warned,
-        [
-            "archestra asks before it disconnects Claude Code, and no person is at this terminal. Run `archestra disconnect claude-code` in a terminal."
-        ]
-    );
-    assert!(world.receipt().is_some());
-
-    // The checklist of a context needs a person too.
+    // The checklist of a context needs a person.
     let mut person = Person::away();
     let link = connect_link(&world.mock.base_url, None);
     assert_eq!(world.link(&link, true, &mut person, &machine), Exit::Usage);
@@ -317,53 +225,19 @@ fn with_no_person_a_link_names_the_command_to_run_by_hand() {
 }
 
 #[test]
-fn enter_does_not_add_another_archestra() {
-    let world = World::new();
-    let machine = Machine::default();
-    let other = second_deployment();
-
-    // With a context, Enter is a no.
-    world.with_contexts(&[("main", &other.base_url)]);
-    let mut person = Person::default();
-    let link = connect_link(&world.mock.base_url, Some("claude-code"));
-    assert_eq!(world.link(&link, false, &mut person, &machine), Exit::Done);
-    assert_eq!(person.questions.len(), 1);
-    assert!(person.has_line("Nothing was changed."));
-    assert_eq!(world.known().0.len(), 1);
-
-    // With none, the person pressed the button of their first Archestra a
-    // moment ago: it is added with no question.
-    std::fs::remove_file(layout::contexts_path(&world.computer.home())).expect("no context");
-    let mut person = Person::default();
-    let exit = world.link(&link, false, &mut person, &machine);
-    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
-    assert!(person.questions.is_empty(), "{:?}", person.questions);
-    let name = context_name(&world.mock.base_url);
-    assert!(person.has_line(&format!("Added the context `{name}`.")));
-    assert_eq!(world.known().1, Some(name));
-    assert!(world.receipt().is_some());
-}
-
-#[test]
 fn only_a_run_that_the_os_started_waits_for_enter() {
     let world = World::new();
     let machine = Machine::default();
-    // Another Archestra is known: the link asks before it adds this one.
-    world.with_contexts(&[("main", "https://main.example.com")]);
-    let link = connect_link(&world.mock.base_url, None);
+    // An address that does not answer: the run ends at once.
+    let link = connect_link("http://127.0.0.1:9", None);
 
     let mut person = Person::default();
-    person.confirms.push_back(false);
     world.link(&link, true, &mut person, &machine);
-    assert_eq!(
-        person.questions.last().map(String::as_str),
-        Some(PRESS_ENTER)
-    );
+    assert_eq!(person.questions, [PRESS_ENTER]);
 
     let mut person = Person::default();
-    person.confirms.push_back(false);
     world.link(&link, false, &mut person, &machine);
-    assert_eq!(person.questions.len(), 1);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
 }
 
 #[test]

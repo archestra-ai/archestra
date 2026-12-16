@@ -44,9 +44,8 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSAppearanceCustomization,
     NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSApplicationActivationPolicy,
     NSBitmapFormat, NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSEventMask, NSFont, NSImage,
-    NSMenu, NSMenuDelegate, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSPasteboard,
-    NSPasteboardTypeString, NSScrollView, NSStatusBar, NSStatusItem, NSTextField, NSTextView,
-    NSVariableStatusItemLength,
+    NSMenu, NSMenuDelegate, NSMenuItem, NSModalResponseOK, NSOpenPanel, NSStatusBar, NSStatusItem,
+    NSTextField, NSVariableStatusItemLength,
 };
 use objc2_foundation::{
     NSArray, NSDate, NSDefaultRunLoopMode, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes,
@@ -56,8 +55,7 @@ use tracing::{debug, info, warn};
 
 use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
-    TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
@@ -1143,14 +1141,7 @@ fn restart() {
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
             let text = actions::restart_to_use(&shared.product());
-            notify(
-                &shared,
-                Notice {
-                    text,
-                    details: Vec::new(),
-                    failed: true,
-                },
-            );
+            notify(&shared, Notice { text, failed: true });
         }
     }
 }
@@ -1164,20 +1155,11 @@ fn quit() {
     }
 }
 
-/// A notification. A run that failed with lines to read shows them in an
-/// alert, as a click on the notification of Windows does.
+/// A notification.
 fn notify(shared: &Arc<Shared>, notice: Notice) {
     // In the log too: a notification that was missed can be read there.
     info!(text = %notice.text, failed = notice.failed, "a notification");
     let title = shared.product();
-    if notice.failed && !notice.details.is_empty() {
-        DispatchQueue::main().exec_async(move || {
-            if let Some(mtm) = MainThreadMarker::new() {
-                details_alert(mtm, &title, &notice.text, &notice.details);
-            }
-        });
-        return;
-    }
     std::thread::spawn(move || {
         let shown = std::process::Command::new("/usr/bin/osascript")
             .args([
@@ -1235,47 +1217,6 @@ fn alert(
     usize::try_from(pressed).unwrap_or(usize::MAX)
 }
 
-/// A box of lines that the person reads, scrolls and selects, in the
-/// monospaced font.
-fn lines_box(mtm: MainThreadMarker, lines: &[String]) -> Retained<NSScrollView> {
-    let scroll = NSTextView::scrollableTextView(mtm);
-    scroll.setFrameSize(NSSize::new(460.0, 220.0));
-    if let Some(view) = scroll.documentView()
-        && let Ok(text) = view.downcast::<NSTextView>()
-    {
-        text.setEditable(false);
-        text.setSelectable(true);
-        text.setFont(Some(&NSFont::monospacedSystemFontOfSize_weight(
-            NSFont::smallSystemFontSize(),
-            // SAFETY: the constant of AppKit.
-            unsafe { objc2_app_kit::NSFontWeightRegular },
-        )));
-        text.setString(&NSString::from_str(&lines.join("\n")));
-    }
-    scroll
-}
-
-/// An alert with a text and the lines of a run under it, with Copy, which
-/// copies the lines, and Close.
-fn details_alert(mtm: MainThreadMarker, title: &str, text: &str, details: &[String]) {
-    let lines = lines_box(mtm, details);
-    loop {
-        let pressed = alert(mtm, title, text, &["Close", "Copy"], Some(&lines), true);
-        if pressed != 1 {
-            return;
-        }
-        copy_text(&details.join("\n"));
-    }
-}
-
-/// Puts `text` on the clipboard.
-fn copy_text(text: &str) {
-    let board = NSPasteboard::generalPasteboard();
-    board.clearContents();
-    // SAFETY: the constant of AppKit.
-    board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
-}
-
 /// The desktop of a worker: its alerts run on the main thread, and the
 /// worker waits for them.
 struct MacDesktop {
@@ -1283,21 +1224,6 @@ struct MacDesktop {
 }
 
 impl Desktop for MacDesktop {
-    fn ask(&self, question: &Question) -> bool {
-        let title = self.shared.product();
-        let question = question.clone();
-        run_on_main(move |mtm| {
-            alert(
-                mtm,
-                &title,
-                &question.text,
-                &[&question.yes, &question.no],
-                None,
-                false,
-            ) == 0
-        })
-    }
-
     fn tell(&self, text: &str) {
         let title = self.shared.product();
         let text = text.to_owned();
@@ -1392,17 +1318,13 @@ impl Desktop for MacDesktop {
     }
 }
 
-/// An alert of a run that has no tray icon: its end, with its lines. On
-/// the main thread of this run, as the app it is.
-pub(super) fn tell(title: &str, text: &str, details: &[String]) {
+/// An alert of a run that has no tray icon: its end. On the main thread of
+/// this run, as the app it is.
+pub(super) fn tell(title: &str, text: &str) {
     let Some(mtm) = MainThreadMarker::new() else {
         warn!(%text, "the end of the run is not shown: not on the main thread");
         return;
     };
     application(mtm);
-    if details.is_empty() {
-        alert(mtm, title, text, &["OK"], None, false);
-    } else {
-        details_alert(mtm, title, text, details);
-    }
+    alert(mtm, title, text, &["OK"], None, false);
 }

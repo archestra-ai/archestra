@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::connect::{Computer, FIXTURES, Run, app};
 use crate::connect_removal::{Connected, connected};
-use crate::harness::PYTHON;
+use crate::harness::{NO_BYTECODE, PYTHON};
 use crate::mock_deployment::MockDeployment;
 
 /// The program this build made.
@@ -146,6 +146,7 @@ fn on_a_terminal(
     std::fs::write(&steps_file, serde_json::to_string(&steps).expect("steps")).expect("steps file");
     let mut command = Command::new(on_path(PYTHON).expect("python is on PATH"));
     command
+        .arg(NO_BYTECODE)
         .arg(Path::new(FIXTURES).join("pty_drive.py"))
         .arg("60")
         .arg(&steps_file)
@@ -337,13 +338,7 @@ fn the_whole_app_is_disconnected_from_the_screen() {
         install_program(&home);
         let connect_calls = computer.calls().len();
 
-        let terminal = on_a_terminal(
-            &computer,
-            shell,
-            program,
-            "claude hello",
-            &[("[D]", "d"), ("[Esc]", "\r")],
-        );
+        let terminal = on_a_terminal(&computer, shell, program, "claude hello", &[("[D]", "d")]);
 
         let name = shell.name();
         let shown = &terminal.output;
@@ -352,8 +347,11 @@ fn the_whole_app_is_disconnected_from_the_screen() {
             i64::from(SESSION_STATUS),
             "{name}:\n{shown}"
         );
+        assert!(
+            !shown.contains("Disconnect Claude Code from Archestra?"),
+            "{name}:\n{shown}"
+        );
         for text in [
-            "Disconnect Claude Code from Archestra?",
             "✓ Claude Code is fully disconnected from Archestra",
             "Disconnected Claude Code from Archestra.",
             "To connect again, use the Connect page in Archestra.",

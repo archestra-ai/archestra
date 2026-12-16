@@ -20,6 +20,8 @@ struct Fake {
     /// The scope and resource of each exchange.
     exchanges: Vec<(String, Option<String>)>,
     revoked: Vec<String>,
+    /// The body of each device registration.
+    devices: Vec<Value>,
     /// Every refresh is refused, as after a revoke.
     revoked_grant: bool,
 }
@@ -41,6 +43,7 @@ fn serve() -> (String, Shared) {
                 .route("/api/client-connections/whoami", post(whoami_route))
                 .route("/api/auth/oauth2/token", post(token))
                 .route("/api/auth/oauth2/revoke", post(revoke))
+                .route("/api/desktop-devices/grant", post(device))
                 .with_state(state);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             sender.send(listener.local_addr().unwrap()).unwrap();
@@ -48,6 +51,15 @@ fn serve() -> (String, Shared) {
         });
     });
     (format!("http://{}", receiver.recv().unwrap()), shared)
+}
+
+async fn device(State(fake): State<Shared>, Json(body): Json<Value>) -> Json<Value> {
+    let mut fake = fake.lock().unwrap();
+    fake.devices.push(body);
+    Json(json!({
+        "deviceKey": format!("archestra_dev_{}", fake.devices.len()),
+        "tunnelId": "tunnel_0123456789abcdef0123456789abcdef",
+    }))
 }
 
 fn account() -> Value {
@@ -322,4 +334,40 @@ fn a_sign_out_revokes_the_refresh_token_and_forgets_the_grant() {
         run(remote.credential(&marker("setup"))),
         Err(RemoteError::SignedOut { .. })
     ));
+}
+
+/// The MCP bridge and the session uploads sign this device in with the
+/// grant: one call with a connect token, no approval. With no grant for
+/// the deployment there is nothing to sign in with.
+#[test]
+fn the_device_of_the_bridge_signs_in_with_the_grant() {
+    let (home, remote, fake) = signed_in_home();
+    let http = crate::bridge::http_client().unwrap();
+    let config = run(crate::bridge::sign_in::with_grant(
+        home.path(),
+        &http,
+        remote.base_url(),
+    ))
+    .expect("a device");
+    assert_eq!(config.api_key, "archestra_dev_1");
+    assert_eq!(config.tunnel_id, "tunnel_0123456789abcdef0123456789abcdef");
+    assert_eq!(config.base_url, remote.base_url());
+    let devices = fake.lock().unwrap().devices.clone();
+    assert_eq!(devices.len(), 1);
+    assert!(
+        devices[0]["token"]
+            .as_str()
+            .is_some_and(|token| token.starts_with("cli_at_")),
+        "{devices:?}"
+    );
+
+    let other = tempfile::tempdir().unwrap();
+    assert!(
+        run(crate::bridge::sign_in::with_grant(
+            other.path(),
+            &http,
+            remote.base_url(),
+        ))
+        .is_none()
+    );
 }

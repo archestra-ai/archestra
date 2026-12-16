@@ -121,6 +121,9 @@ pub fn logout(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
         Ok(()) => {
             host.terminal
                 .say(&format!("archestra is signed out of {shown}."));
+            if let Some(line) = sign_out_device(&home, &origin) {
+                host.terminal.say(&line);
+            }
             exit
         }
         Err(error) => {
@@ -402,6 +405,44 @@ fn forget_kept_off(home: &Path, part: Part) {
             }
         }
     }
+}
+
+/// The device of the MCP bridge and the session uploads at `origin` goes
+/// with the sign-in: its bridge turns off and Archestra removes the device.
+/// The bridge's config file keeps its MCP servers; the next sign-in
+/// registers the device again. What the logout says of it, when there was
+/// a device.
+fn sign_out_device(home: &Path, origin: &str) -> Option<String> {
+    let contexts = contexts::load(home).ready().ok()?;
+    let path = contexts
+        .contexts
+        .iter()
+        .find(|context| origin_of(&context.base_url) == origin)?
+        .bridge_config_path(home)?;
+    let config = crate::bridge::config::Config::load(&path).ok().flatten()?;
+    if config.control_plane.api_key.is_empty()
+        || origin_of(&config.control_plane.base_url) != origin
+    {
+        return None;
+    }
+    let was_on = crate::bridge::is_on(&path);
+    if let Err(error) = crate::bridge::turn_off(&path) {
+        tracing::warn!(%error, "the MCP bridge was not turned off");
+    }
+    // The key stays in the file, refused from now on: the bridge and the
+    // uploads sign in again when they meet the refusal.
+    let removal = runtime().block_on(crate::bridge::remove::unlink(&path));
+    let bridge = if was_on {
+        " The MCP bridge is stopped: `archestra bridge start` starts it again after `archestra login`."
+    } else {
+        ""
+    };
+    Some(match removal {
+        crate::bridge::remove::DeviceRemoval::Failed { reason, .. } => format!(
+            "Archestra did not remove this device ({reason}): remove it under Account > Devices.{bridge}"
+        ),
+        _ => format!("This device is signed out too.{bridge}"),
+    })
 }
 
 /// The apps connected to the deployment of `origin` on this computer.

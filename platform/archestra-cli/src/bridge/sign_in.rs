@@ -49,6 +49,11 @@ pub(crate) async fn sign_in(
     base_url: &str,
     options: &SignInOptions<'_>,
 ) -> Result<ControlPlaneConfig, SignInError> {
+    if let Some(home) = std::env::home_dir()
+        && let Some(config) = with_grant(&home, http, base_url).await
+    {
+        return Ok(config);
+    }
     let start = control_plane::start_sign_in(
         http,
         base_url,
@@ -95,6 +100,45 @@ pub(crate) async fn sign_in(
             }
         }
     }
+}
+
+/// The device signed in with the sign-in of `archestra login`, when this
+/// computer holds one for the deployment: no approval in the browser. None
+/// with no sign-in, or a deployment that does not register a device for it
+/// (from before the route): the approval runs then.
+pub(crate) async fn with_grant(
+    home: &std::path::Path,
+    http: &reqwest::Client,
+    base_url: &str,
+) -> Option<ControlPlaneConfig> {
+    crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url))?;
+    let remote = crate::connect::remote::Remote::new(base_url)
+        .ok()?
+        .with_home(home);
+    let token = crate::grant::connect_token(home, &remote)
+        .await
+        .inspect_err(|error| warn!(%error, "the sign-in gave no token for this device"))
+        .ok()?;
+    let device = control_plane::register_with_grant(
+        http,
+        base_url,
+        &token,
+        &device_name(),
+        std::env::consts::OS,
+    )
+    .await
+    .inspect_err(|error| warn!(%error, "the device was not registered with the sign-in"))
+    .ok()?;
+    if !is_valid_tunnel_id(&device.tunnel_id) || !device.device_key.starts_with(DEVICE_KEY_PREFIX) {
+        warn!("the deployment registered the device with no valid tunnel id or key");
+        return None;
+    }
+    println!("This device is signed in with the sign-in of archestra.");
+    Some(ControlPlaneConfig {
+        base_url: base_url.to_owned(),
+        tunnel_id: device.tunnel_id,
+        api_key: device.device_key,
+    })
 }
 
 /// What the terminal says while the sign-in waits for the user.

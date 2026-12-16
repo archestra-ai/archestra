@@ -57,6 +57,7 @@ import {
   ModelModel,
 } from "@/models";
 import type { SubagentBinding } from "@/openappa/subagent-binding";
+import { errorMessage } from "@/routes/chat/error-message";
 import {
   formatUnavailableToolErrorDetails,
   getUnavailableToolErrorDetails,
@@ -68,7 +69,10 @@ import { usesStepPromptCache } from "@/routes/chat/normalization/apply-prompt-ca
 import { chatAttachmentInlineByteLimit } from "@/routes/chat/normalization/enforce-request-size-limit";
 import { prepareMessagesForProvider } from "@/routes/chat/normalization/prepare-for-provider";
 import { buildOllamaNativeProviderOptions } from "@/routes/chat/ollama-native-params";
-import { createToolCallRepair } from "@/routes/chat/tool-call-repair";
+import {
+  createInvalidToolInputTracker,
+  createToolCallRepair,
+} from "@/routes/chat/tool-call-repair";
 import {
   type A2AOAuthExecution,
   authorizeA2AOAuthExecution,
@@ -661,19 +665,25 @@ export async function executeA2AMessage(
         },
       }),
     });
+    const invalidToolInput = createInvalidToolInputTracker();
     const baseConfig = {
       model,
       system: systemPrompt,
+      experimental_transform: invalidToolInput.transform,
       tools: mcpTools,
       stopWhen: [
         stepCountIs(MAX_AGENT_STEPS),
         repeatCeilingStopCondition(repeatTracker),
       ],
-      // Feeds the repeat ceiling above the one call shape it cannot otherwise
-      // see: a tool that is not in the tool list never reaches an execute
-      // wrapper, so nothing fingerprints it.
-      onStepFinish: (step: StepResult<ToolSet>) =>
-        recordUnavailableToolCallStep(repeatTracker, step),
+      // Feeds the repeat ceiling the call shapes it cannot otherwise see: a
+      // tool that is not in the tool list, and arguments that stay invalid
+      // after repair, never reach an execute wrapper, so nothing fingerprints
+      // them. Without this a model resending the same bad arguments loops
+      // until the step limit.
+      onStepFinish: (step: StepResult<ToolSet>) => {
+        recordUnavailableToolCallStep(repeatTracker, step);
+        repeatTracker.recordInvalidInputStep(step.toolCalls);
+      },
       abortSignal,
       // A malformed tool call is a model mistake, not a caller mistake, so it
       // must not end the run. Headless surfaces (ChatOps, scheduled runs,
@@ -825,6 +835,16 @@ export async function executeA2AMessage(
               responseUiMessage = responseMessage;
             },
             onError: (error) => {
+              // Arguments no repair could fix: the SDK already reports them to
+              // the model as a tool error and continues, so this must not end
+              // the run. Headless runs have no one to retry by hand.
+              if (invalidToolInput.isInvalidToolInput(error)) {
+                logger.info(
+                  { agentId: agent.id, error: errorMessage(error) },
+                  "Returning invalid tool input as tool-level error in A2A execution",
+                );
+                return errorMessage(error);
+              }
               // a nonexistent-tool call is recoverable: the SDK already feeds the
               // tool-error back to the model and continues the loop, so return the
               // recovery text as the part's errorText instead of killing the run
@@ -1066,6 +1086,18 @@ export function createLiveSubagentToolCallEmitter(params: {
   const calls = new Map<string, { toolName: string; input: unknown }>();
   return (chunk) => {
     switch (chunk.type) {
+      case "tool-input-error": {
+        const call = { toolName: chunk.toolName, input: chunk.input };
+        calls.set(chunk.toolCallId, call);
+        bridge.emit({
+          parentToolCallId,
+          toolCallId: chunk.toolCallId,
+          ...call,
+          state: "output-error",
+          errorText: chunk.errorText,
+        });
+        return;
+      }
       case "tool-input-available": {
         const call = { toolName: chunk.toolName, input: chunk.input };
         calls.set(chunk.toolCallId, call);

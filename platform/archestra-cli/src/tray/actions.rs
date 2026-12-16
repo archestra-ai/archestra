@@ -2613,13 +2613,22 @@ mod tests {
         });
         let person = Person::answering(&[true]);
         perform(&Action::ConnectAll, &test.seams(&program, &person));
+        // The menu says it, with no notification.
+        let last = person
+            .drawn
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("the end");
         assert_eq!(
-            person.notices().last().map(|notice| notice.text.clone()),
-            Some(
-                "Claude Code is already connected to Acme AI. Connect Cursor on the Connect page."
-                    .to_owned()
+            (last.title.as_str(), last.body.as_deref()),
+            (
+                "Claude Code is already connected to Acme AI",
+                Some("Connect Cursor on the Connect page.")
             )
         );
+        assert!(person.notices().is_empty());
     }
 
     /// A home folder with the contexts `acme` (current, named "Acme AI")

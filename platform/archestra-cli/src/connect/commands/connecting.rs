@@ -610,13 +610,22 @@ fn every_unconnected(
             .filter(|row| row.status.is_own())
             .map(|row| row.app.label.as_str())
             .collect();
-        terminal.say(&match connected.as_slice() {
-            [] => format!("No client on this computer can connect to {deployment}."),
-            [one] => format!("{one} is already connected to {deployment}."),
-            many => format!("{} are already connected to {deployment}.", names(many)),
-        });
-        for line in left_out_lines(rows) {
-            terminal.say(&line);
+        let left_out = left_out_lines(rows);
+        // The sentences of the clients left out say what there is to do;
+        // with none of them, the run says that there is nothing.
+        match connected.as_slice() {
+            [] if !left_out.is_empty() => {}
+            [] => terminal.say(&format!(
+                "No client on this computer can connect to {deployment}."
+            )),
+            [one] => terminal.say(&format!("{one} is already connected to {deployment}.")),
+            many => terminal.say(&format!(
+                "{} are already connected to {deployment}.",
+                names(many)
+            )),
+        }
+        for line in &left_out {
+            terminal.say(line);
         }
         return None;
     }

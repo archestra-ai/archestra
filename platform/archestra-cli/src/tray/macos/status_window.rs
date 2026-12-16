@@ -18,9 +18,9 @@ use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBackingStoreType, NSButton, NSColor, NSFont, NSImageView, NSLayoutAttribute,
-    NSLayoutConstraintOrientation, NSLayoutPriorityRequired, NSScrollView, NSStackView,
-    NSStackViewGravity, NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSLayoutConstraintOrientation, NSLayoutPriorityRequired, NSScrollView, NSScrollerStyle,
+    NSStackView, NSStackViewGravity, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
+    NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSEdgeInsets, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -259,9 +259,13 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
     // window is: the states of the rows line up with the last button.
     let mut full_width = Vec::new();
     if !view.rows.is_empty() {
-        let rows = rows_view(mtm, &view.rows);
+        let (rows, scrolls) = rows_view(mtm, &view.rows);
         stack.addArrangedSubview(&rows);
-        full_width.push(rows);
+        // Rows that scroll keep the width of the text, with the states at
+        // its right edge too.
+        if !scrolls {
+            full_width.push(rows);
+        }
     }
     if let Some(last) = stack.arrangedSubviews().lastObject() {
         stack.setCustomSpacing_afterView(18.0, &last);
@@ -277,10 +281,11 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
     Retained::into_super(stack)
 }
 
-/// The rows with the notes under them. Taller than [`MOST_ROWS_HEIGHT`],
-/// they scroll, and show first the row that needs the person: the client
-/// in work, or the first one that failed.
-fn rows_view(mtm: MainThreadMarker, rows: &[Row]) -> Retained<NSView> {
+/// The rows with the notes under them, and whether they scroll. Taller
+/// than [`MOST_ROWS_HEIGHT`], they scroll at the width of the text, and show
+/// first the row that needs the person: the client in work, or the first
+/// one that failed.
+fn rows_view(mtm: MainThreadMarker, rows: &[Row]) -> (Retained<NSView>, bool) {
     let stack = NSStackView::new(mtm);
     stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
     stack.setAlignment(NSLayoutAttribute::Leading);
@@ -332,7 +337,7 @@ fn rows_view(mtm: MainThreadMarker, rows: &[Row]) -> Retained<NSView> {
             .widthAnchor()
             .constraintGreaterThanOrEqualToConstant(WIDTH)
             .setActive(true);
-        return Retained::into_super(stack);
+        return (Retained::into_super(stack), false);
     }
     stack.setFrame(NSRect::new(
         NSPoint::new(0.0, 0.0),
@@ -342,10 +347,17 @@ fn rows_view(mtm: MainThreadMarker, rows: &[Row]) -> Retained<NSView> {
     let scroll = NSScrollView::new(mtm);
     scroll.setHasVerticalScroller(true);
     scroll.setAutohidesScrollers(true);
+    // A scroller over the rows, as on a trackpad, also with a mouse: one
+    // beside them would take its width from the states at the right edge.
+    scroll.setScrollerStyle(NSScrollerStyle::Overlay);
     scroll.setDrawsBackground(false);
     scroll.setFrameSize(NSSize::new(WIDTH, MOST_ROWS_HEIGHT));
     scroll.setDocumentView(Some(&stack));
     scroll.setTranslatesAutoresizingMaskIntoConstraints(false);
+    scroll
+        .widthAnchor()
+        .constraintEqualToConstant(WIDTH)
+        .setActive(true);
     scroll
         .heightAnchor()
         .constraintEqualToConstant(MOST_ROWS_HEIGHT)
@@ -370,7 +382,7 @@ fn rows_view(mtm: MainThreadMarker, rows: &[Row]) -> Retained<NSView> {
     let clip = scroll.contentView();
     clip.scrollToPoint(NSPoint::new(0.0, y));
     scroll.reflectScrolledClipView(&clip);
-    Retained::into_super(scroll)
+    (Retained::into_super(scroll), true)
 }
 
 fn system_font() -> Retained<NSFont> {

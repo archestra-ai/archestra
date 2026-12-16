@@ -716,10 +716,13 @@ pub fn helper_locale(values: [Option<&str>; 3]) -> Option<&'static str> {
 
 /// The text of "Show status…" in a dialog: the title, the body in one
 /// style of text (the code in its sentence, the address on a line of its
-/// own), then each step with its state and the note under it.
+/// own), the address of the Connect page when the run offers it (a dialog
+/// has no button for it), then each step with its state and the note under
+/// it.
 pub fn status_text(view: &View) -> String {
     let mut lines = vec![view.title.clone()];
     lines.extend(view.plain_body.clone());
+    lines.extend(view.page.clone());
     if !view.rows.is_empty() {
         lines.push(String::new());
     }
@@ -1623,6 +1626,17 @@ mod tests {
         assert_eq!(
             status_text(&view),
             "Claude Code needs a sign-in\nIt is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.\n\nTools: Connected\nPlugins: Needs a step\n    Install the plugin.\nSign-in to the MCP gateway: Needed"
+        );
+        // A dialog has no button for the Connect page: its address is a
+        // line under the body.
+        let page = View {
+            page: Some("https://acme.example.com/connection".to_owned()),
+            rows: Vec::new(),
+            ..view
+        };
+        assert_eq!(
+            status_text(&page),
+            "Claude Code needs a sign-in\nIt is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.\nhttps://acme.example.com/connection"
         );
         // The approval: the code in the sentence, the address on its line.
         let approval = crate::tray::status::RunStatus::connect(

@@ -1295,9 +1295,12 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
     let mut status = tracked.status();
     // The clients that "Connect all" left out: one sentence for each
     // reason. The window opens the Connect page that sets some of them up.
+    // Only "Connect all" leaves clients out, and says so once it went well.
+    let left_out_said = matches!(operation, Operation::ConnectAll(_)) && ran.succeeded();
     let (reasons, left_out): (Vec<LeftOut>, Vec<String>) = status
         .lines()
         .iter()
+        .filter(|_| left_out_said)
         .filter_map(|line| Some((LeftOut::said_in(line)?, plain(line))))
         .unzip();
     if reasons.contains(&LeftOut::ConnectPage) {
@@ -2846,12 +2849,12 @@ mod tests {
             )
         );
         // No approval was asked for: the window has no row for one.
-        // One row for each client: the body says the sign-in.
+        // One row for each client, with how to sign in as the app says it.
         assert_eq!(
             rows_of(last),
             [
                 "Claude Code | Disconnected",
-                "Codex | Connected",
+                "Codex | Connected (Use Sign in to the MCP gateway in the menu.)",
                 "Cursor | Not changed",
             ]
         );
@@ -3065,11 +3068,14 @@ mod tests {
                 crate::tray::status::Button::Close,
             ]
         );
-        // One row for each client: the approval is over, and the body says
-        // the sign-in once for both.
+        // One row for each client, with how to sign in as the app says it;
+        // the approval is over.
         assert_eq!(
             rows_of(last),
-            ["Claude Code | Connected", "Codex | Connected"]
+            [
+                "Claude Code | Connected (Sign in when you first use it.)",
+                "Codex | Connected (Sign in when you first use it.)",
+            ]
         );
         perform(&Action::ReconnectAll, &seams);
         let last = person.drawn.lock().unwrap().last().cloned().expect("end");

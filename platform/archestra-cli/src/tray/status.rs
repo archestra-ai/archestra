@@ -270,7 +270,16 @@ impl AppSteps {
                 || self.sign_in.as_ref().is_some_and(state)
         };
         let (state, sign, reason) = match &self.end {
-            Some(AppEnd::Connected) => ("Connected", Sign::On, None),
+            // How to sign in, as the app says it, once the run ended: the
+            // body of the end names the clients, not the steps of each one.
+            Some(AppEnd::Connected) => (
+                "Connected",
+                Sign::On,
+                self.sign_in
+                    .as_ref()
+                    .filter(|_| !running)
+                    .and_then(StepState::reason),
+            ),
             Some(AppEnd::Disconnected) => ("Disconnected", Sign::Off, None),
             Some(AppEnd::Failed(reason)) => ("Failed", Sign::Failed, Some(reason.as_str())),
             Some(AppEnd::Unchanged(reason)) => ("Not changed", Sign::Off, Some(reason.as_str())),
@@ -291,7 +300,10 @@ impl AppSteps {
             label: self.label.clone(),
             state: state.to_owned(),
             sign,
-            attention: reason.is_some() || matches!(sign, Sign::Working | Sign::Failed),
+            // How to sign in later is no news: a client that connected keeps
+            // its state in the secondary colour.
+            attention: matches!(sign, Sign::Working | Sign::Failed)
+                || (reason.is_some() && self.end != Some(AppEnd::Connected)),
             note: said(reason),
             indent: false,
         }
@@ -1543,7 +1555,8 @@ impl RunStatus {
         let several = only.is_none() && self.app.is_none() && (self.apps.len() > 1 || whole);
         let said = |note: Option<&str>| -> Option<String> {
             let note = note?.trim();
-            let in_body = body.is_some_and(|body| body.contains(note));
+            let in_body =
+                body.is_some_and(|body| body.to_lowercase().contains(&note.to_lowercase()));
             (!note.is_empty() && !in_body).then(|| note.to_owned())
         };
         let row = |step: Step, label: &str, state: &StepState, kind: Kind, indent: bool| Row {
@@ -3463,7 +3476,7 @@ mod tests {
                 r#"{{"event":"part","app":"{id}","part":"tools","state":"done"}}"#
             ));
             lines.push(format!(
-                r#"{{"event":"signIn","app":"{id}","state":"skipped","detail":"Sign in when you first use it."}}"#
+                r#"{{"event":"signIn","app":"{id}","state":"skipped","detail":"Start {label} and run /mcp."}}"#
             ));
             lines.push(format!(
                 r#"{{"event":"app","app":"{id}","state":"connected"}}"#
@@ -3525,11 +3538,12 @@ mod tests {
         assert_eq!(
             rows(&status.view()),
             [
-                "Claude Code | Connected",
-                "Codex | Connected",
-                "Cursor | Connected",
-                "OpenCode | Connected",
-                "Copilot CLI | Connected",
+                // How to sign in, as each app says it, once the run ended.
+                "Claude Code | Connected | Start Claude Code and run /mcp.",
+                "Codex | Connected | Start Codex and run /mcp.",
+                "Cursor | Connected | Start Cursor and run /mcp.",
+                "OpenCode | Connected | Start OpenCode and run /mcp.",
+                "Copilot CLI | Connected | Start Copilot CLI and run /mcp.",
                 "Goose | Failed | Goose was not connected: its file is locked.",
                 // The step that failed, with no second copy of the reason.
                 "  Skills | Failed",

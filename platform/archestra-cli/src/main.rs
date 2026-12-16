@@ -200,6 +200,28 @@ fn main() -> ExitCode {
             }
             code
         }
+        Command::Logout(args) => {
+            for_the_apps_with(Shown::Terminal, |host| commands::logout(&args, host))
+        }
+        Command::Parts(args) => {
+            for_the_apps_with(Shown::Terminal, |host| commands::parts(&args, host))
+        }
+        Command::Token(args) => {
+            let Some(home) = std::env::home_dir() else {
+                eprintln!("archestra: cannot find the home folder");
+                return ExitCode::FAILURE;
+            };
+            let exit =
+                commands::token(&args, &home, &mut std::io::stdout(), &mut std::io::stderr());
+            ExitCode::from(exit.code())
+        }
+        Command::RunApp(args) => match commands::run_without_llm_proxy(&args) {
+            Ok(code) => ExitCode::from(code),
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Disconnect(args) => for_the_apps(
             Shown::events(args.events),
             cancel_of_the_tray(args.cancel_on_stdin),

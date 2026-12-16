@@ -69,7 +69,6 @@ describe("buildCodexPlan", () => {
       ["codex.plugin.acme-review", "command", "plugins"],
       ["codex.startup.descriptor", "fileWrite", "launch"],
       ["codex.startup.wrapper", "profileBlock", "launch"],
-      ["codex.startup.notice", "note", "launch"],
     ]);
     expect(built.needsGit).toBe(true);
     expect(built).toMatchObject({ format: 1, clientId: "codex", revision: 1 });
@@ -201,7 +200,6 @@ describe("buildCodexPlan", () => {
       ["codex.plugin.acme-tools", "plugins"],
       ["codex.startup.descriptor", "launch"],
       ["codex.startup.wrapper", "launch"],
-      ["codex.startup.notice", "launch"],
     ]);
     const read = descriptor(built);
     expect(read.refresh).toEqual({
@@ -240,6 +238,9 @@ describe("buildCodexPlan", () => {
       },
       permissions: null,
       directTools: true,
+      // The launcher shows nothing: a program that knows the field only
+      // makes the tool calls direct.
+      quiet: true,
     });
     expect(read.utilitySubcommands).toContain("mcp");
     expect(read.prompt.skipSubcommands).toContain("app-server");
@@ -297,7 +298,6 @@ describe("buildCodexPlan", () => {
       "Tools",
       "LLM proxy",
       "Skills, plugins",
-      "Launch check",
     ]);
     expect(built.ending.launch?.[0]).toBe("codex");
     const proxyOnly = plan(context({ mcp: null, skills: null }));
@@ -388,6 +388,7 @@ function plan(ctx: SetupScriptContext): ConnectPlan {
     buildCodexPlan({
       setup: {} as never,
       context: ctx,
+      grant: null,
       plan: {
         format: 1,
         clientId: "codex",

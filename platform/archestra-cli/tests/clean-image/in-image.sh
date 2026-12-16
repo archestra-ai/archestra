@@ -37,6 +37,12 @@ LANDED='. as $step | ($doc[0] | getpath($step.at)) as $got
   | if $step.type == "jsonSet" then $got == $step.value
     elif $step.type == "jsonListAdd" then ($step.values - ($got // [])) == []
     elif $step.type == "jsonStringLines" then ($step.lines - (($got // "") | split("\n"))) == []
+    elif $step.type == "jsonSetProgramCommand" then
+      (if $step.within then $got else {line: $got} end) as $entry
+      | ($step.within.key // "line") as $key
+      | ($step.within.value // {} | to_entries | all(. as $e | $entry[$e.key] == $e.value))
+        and (($entry[$key] | type) == "string")
+        and ($entry[$key] | endswith(" " + ($step.args | join(" "))))
     else false end'
 
 die() {
@@ -124,7 +130,7 @@ check_steps() {
     id=$(jq -r .id "$step")
     type=$(jq -r .type "$step")
     case $type in
-      jsonSet | jsonListAdd | jsonStringLines)
+      jsonSet | jsonSetProgramCommand | jsonListAdd | jsonStringLines)
         file=$(file_of "$(jq -r .file.base "$step")" "$(jq -r .file.rel "$step")")
         jq -e --slurpfile doc "$file" "$LANDED" "$step" >/dev/null ||
           die "$name: step $id is not in $file" "$dir/apply.out"

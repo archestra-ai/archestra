@@ -692,6 +692,14 @@ const layerTable = [
     // Business operations that do not invoke MCP execution or route handlers.
     name: "services-support",
     files: [
+      // The CLI grant and the connection setups it builds, which the client
+      // connection service and the refresh shield use.
+      "src/services/archestra-cli-grant.ts",
+      "src/services/connection-base-urls.ts",
+      "src/services/connection-setup-access.ts",
+      "src/services/connection-setup-create.ts",
+      "src/services/connection-setup-defaults.ts",
+      "src/services/connection-setup-revocation.ts",
       "src/hooks/hook-run-parts.ts",
       "src/openappa/runtime-tool-proof.ts",
       "src/plugins/delivery-budget.ts",

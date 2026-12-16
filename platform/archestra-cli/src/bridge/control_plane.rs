@@ -520,6 +520,27 @@ pub(crate) async fn start_sign_in(
     .await
 }
 
+/// The device that the CLI grant registered, with no approval.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GrantDevice {
+    pub device_key: String,
+    pub tunnel_id: String,
+}
+
+/// Registers this device with a `connect` token of the CLI grant: the
+/// sign-in of `archestra login` is the approval.
+pub(crate) async fn register_with_grant(
+    http: &reqwest::Client,
+    base_url: &str,
+    token: &str,
+    device_name: &str,
+    platform: &str,
+) -> Result<GrantDevice, ControlPlaneError> {
+    let body = json!({ "token": token, "deviceName": device_name, "platform": platform });
+    post_json(http, format!("{base_url}/api/desktop-devices/grant"), &body).await
+}
+
 pub(crate) async fn poll_sign_in(
     http: &reqwest::Client,
     base_url: &str,

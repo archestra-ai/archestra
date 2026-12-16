@@ -10,13 +10,10 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import {
-  claudeCodeStartupWrapper,
-  codexStartupWrapper,
-} from "./startup-wrapper";
+import { codexStartupWrapper } from "./startup-wrapper";
 
 // The shell functions run in real shells. Only the two programs are stand-ins:
-// `claude` records its arguments and exits 23, and `archestra` answers what a
+// `codex` records its arguments and exits 23, and `archestra` answers what a
 // test chose and records how it was called.
 
 const USER_ARGS = ["two words", "literal $value", ""];
@@ -30,9 +27,9 @@ beforeEach(async () => {
   home = await mkdtemp(path.join(tmpdir(), "archestra-wrapper-"));
   await mkdir(path.join(home, "path"));
   await executable(
-    path.join(home, "path", "claude"),
+    path.join(home, "path", "codex"),
     `#!/bin/sh
-for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/claude-args"
+for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/codex-args"
 exit 23
 `,
   );
@@ -46,7 +43,7 @@ describe.each(["bash", "zsh"] as const)("the %s function", (shell) => {
   test("starts the app plainly without the program", async () => {
     const result = await runSh(shell, USER_ARGS);
     expect(result.status).toBe(23);
-    expect(await claudeArgs()).toEqual(USER_ARGS);
+    expect(await codexArgs()).toEqual(USER_ARGS);
     expect(result.stdout + result.stderr).toBe("");
   });
 
@@ -59,7 +56,7 @@ describe.each(["bash", "zsh"] as const)("the %s function", (shell) => {
     await program(body);
     const result = await runSh(shell, USER_ARGS);
     expect(result.status).toBe(23);
-    expect(await claudeArgs()).toEqual(USER_ARGS);
+    expect(await codexArgs()).toEqual(USER_ARGS);
     expect(result.stdout + result.stderr).toBe("");
   });
 
@@ -69,7 +66,7 @@ describe.each(["bash", "zsh"] as const)("the %s function", (shell) => {
     );
     const result = await runSh(shell, USER_ARGS);
     expect(result.status).toBe(23);
-    expect(await claudeArgs()).toEqual([
+    expect(await codexArgs()).toEqual([
       "--append-system-prompt-file",
       "/h/p.md",
       ...USER_ARGS,
@@ -81,7 +78,7 @@ describe.each(["bash", "zsh"] as const)("the %s function", (shell) => {
       [
         "startup-check",
         "run",
-        "claude-code",
+        "codex",
         "--shell",
         "sh",
         "--protocol",
@@ -92,7 +89,7 @@ describe.each(["bash", "zsh"] as const)("the %s function", (shell) => {
       [
         "startup-check",
         "after-exit",
-        "claude-code",
+        "codex",
         "--shell",
         "sh",
         "--protocol",
@@ -105,10 +102,10 @@ describe.each(["bash", "zsh"] as const)("the %s function", (shell) => {
 
   test("starts a utility of the app without the program", async () => {
     await program("printf 'Pextra\\0R\\0'");
-    for (const first of ["mcp", "--version", "plugin"]) {
+    for (const first of ["mcp", "--version", "login"]) {
       const result = await runSh(shell, [first, "list"]);
       expect(result.status).toBe(23);
-      expect(await claudeArgs()).toEqual([first, "list"]);
+      expect(await codexArgs()).toEqual([first, "list"]);
     }
     expect(await calls()).toEqual([]);
   });
@@ -133,7 +130,7 @@ test("the bash function works under set -u with nothing to add", async () => {
   const result = await runSh("bash", [], { before: "set -u" });
   expect(result.status).toBe(23);
   expect(result.stderr).toBe("");
-  expect(await claudeArgs()).toEqual([]);
+  expect(await codexArgs()).toEqual([]);
 });
 
 test.each(["bash", "zsh"] as const)(
@@ -142,30 +139,30 @@ test.each(["bash", "zsh"] as const)(
     const profile = path.join(home, ".profile");
     await writeFile(
       profile,
-      `before=1\n${claudeCodeStartupWrapper(shell)}after=1\necho "$before$after"\n`,
+      `before=1\n${codexStartupWrapper(shell)}after=1\necho "$before$after"\n`,
     );
     const result = await run("sh", ["-c", '. "$HOME/.profile"']);
     expect(result).toMatchObject({ status: 0, stdout: "11\n", stderr: "" });
     // sh did not define the function.
     const defined = await run("sh", [
       "-c",
-      '. "$HOME/.profile" >/dev/null; command -v claude',
+      '. "$HOME/.profile" >/dev/null; command -v codex',
     ]);
-    expect(defined.stdout).toBe(`${path.join(home, "path", "claude")}\n`);
+    expect(defined.stdout).toBe(`${path.join(home, "path", "codex")}\n`);
   },
 );
 
-test("the zsh function comes back after a terminal replaces claude", async () => {
+test("the zsh function comes back after a terminal replaces codex", async () => {
   await program(`printf 'Pchecked\\0R\\0'`);
   // The terminal installs its own function at the first prompt, after .zshrc.
   await writeFile(
     path.join(home, ".zshrc"),
-    `${claudeCodeStartupWrapper("zsh")}
+    `${codexStartupWrapper("zsh")}
 autoload -Uz add-zsh-hook
 terminal_startup() {
-  claude() {
+  codex() {
     printf 'terminal\\n' >> "$HOME/terminal"
-    command claude "$@"
+    command codex "$@"
   }
   add-zsh-hook -d precmd terminal_startup
 }
@@ -173,7 +170,7 @@ add-zsh-hook precmd terminal_startup
 `,
   );
   const result = await run("zsh", ["-i"], {
-    input: `claude 'two words'
+    input: `codex 'two words'
 print -r -- "STATUS:$?"
 print -r -- "HOOKS:$preexec_functions"
 exit
@@ -183,7 +180,7 @@ exit
   expect(result.stdout).toContain("STATUS:23");
   expect(result.stdout).toContain("HOOKS:\n");
   // The startup check ran, and the terminal's function did not.
-  expect(await claudeArgs()).toEqual(["checked", "two words"]);
+  expect(await codexArgs()).toEqual(["checked", "two words"]);
   await expect(readFile(path.join(home, "terminal"), "utf8")).rejects.toThrow();
 });
 
@@ -211,10 +208,7 @@ finally:
 sys.stdout.write("Pkey=" + key + "\\0R\\0")
 `,
     );
-    await writeFile(
-      path.join(home, "block.sh"),
-      claudeCodeStartupWrapper(shell),
-    );
+    await writeFile(path.join(home, "block.sh"), codexStartupWrapper(shell));
     await writeFile(path.join(home, "drive.py"), PTY_DRIVER);
     const shellArgs =
       shell === "bash"
@@ -226,7 +220,7 @@ sys.stdout.write("Pkey=" + key + "\\0R\\0")
     ]);
     expect(result.stdout).toContain("PRESS-A-KEY");
     expect(result.stdout).not.toMatch(/Stopped|suspended/);
-    expect(await claudeArgs()).toEqual(["key=x"]);
+    expect(await codexArgs()).toEqual(["key=x"]);
   },
 );
 
@@ -272,7 +266,7 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
   test("starts the app plainly without the program", async () => {
     const result = await runPwsh(USER_ARGS);
     expect(result.status).toBe(23);
-    expect(await claudeArgs()).toEqual(USER_ARGS);
+    expect(await codexArgs()).toEqual(USER_ARGS);
     expect(result.stderr).toBe("");
   });
 
@@ -287,7 +281,7 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
     await program(body, "powershell");
     const result = await runPwsh(USER_ARGS);
     expect(result.status).toBe(23);
-    expect(await claudeArgs()).toEqual(USER_ARGS);
+    expect(await codexArgs()).toEqual(USER_ARGS);
     expect(result.stderr).toBe("");
   });
 
@@ -298,7 +292,7 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
     );
     const result = await runPwsh(USER_ARGS);
     expect(result.status).toBe(23);
-    expect(await claudeArgs()).toEqual([
+    expect(await codexArgs()).toEqual([
       "--append-system-prompt-file",
       "C:\\Users\\Zoë\\p.md",
       ...USER_ARGS,
@@ -309,7 +303,7 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
       [
         "startup-check",
         "run",
-        "claude-code",
+        "codex",
         "--shell",
         "powershell",
         "--protocol",
@@ -320,7 +314,7 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
       [
         "startup-check",
         "after-exit",
-        "claude-code",
+        "codex",
         "--shell",
         "powershell",
         "--protocol",
@@ -338,7 +332,7 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
     );
     const result = await runPwsh(["mcp", "list"]);
     expect(result.status).toBe(23);
-    expect(await claudeArgs()).toEqual(["mcp", "list"]);
+    expect(await codexArgs()).toEqual(["mcp", "list"]);
     expect(await calls()).toEqual([]);
   });
 
@@ -368,7 +362,7 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
 
 // ===
 
-/** Runs a shell in a pseudo-terminal, starts claude there, and types a key. */
+/** Runs a shell in a pseudo-terminal, starts codex there, and types a key. */
 const PTY_DRIVER = `import os, pty, select, sys, time
 pid, fd = pty.fork()
 if pid == 0:
@@ -387,7 +381,7 @@ def pump(seconds, until=None):
             except OSError:
                 return
 pump(0.5)
-os.write(fd, b'. "$HOME/block.sh"; claude; echo "DONE:$?"\\n')
+os.write(fd, b'. "$HOME/block.sh"; codex; echo "DONE:$?"\\n')
 pump(10, b"PRESS-A-KEY")
 os.write(fd, b"x")
 pump(10, b"DONE:23")
@@ -419,11 +413,6 @@ ${body}
   );
 }
 
-async function claudeArgs(): Promise<string[]> {
-  const text = await readFile(path.join(home, "claude-args"), "utf8");
-  return text === "" ? [] : text.slice(0, -1).split("\0");
-}
-
 async function calls(): Promise<string[][]> {
   const text = await readFile(path.join(home, "archestra-calls"), "utf8").catch(
     () => "",
@@ -440,10 +429,10 @@ async function runSh(
   extra: { before?: string; after?: string } = {},
 ) {
   const block = path.join(home, "block.sh");
-  await writeFile(block, claudeCodeStartupWrapper(shell));
+  await writeFile(block, codexStartupWrapper(shell));
   const script = `${extra.before ?? ""}
 . "$HOME/block.sh"
-claude "$@"
+codex "$@"
 rc=$?
 ${extra.after ?? ""}
 exit $rc`;
@@ -500,7 +489,7 @@ exit $LASTEXITCODE
 async function runPwsh(args: string[]) {
   await writeFile(
     path.join(home, "block.ps1"),
-    claudeCodeStartupWrapper("powershell"),
+    codexStartupWrapper("powershell"),
   );
   await writeFile(path.join(home, "args.json"), JSON.stringify(args));
   await writeFile(
@@ -508,7 +497,7 @@ async function runPwsh(args: string[]) {
     `$ErrorActionPreference = 'Stop'
 . (Join-Path $env:HOME 'block.ps1')
 $testArgs = @(Get-Content -Raw (Join-Path $env:HOME 'args.json') | ConvertFrom-Json)
-claude @testArgs
+codex @testArgs
 exit $LASTEXITCODE
 `,
   );

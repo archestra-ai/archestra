@@ -54,6 +54,8 @@ export const DESKTOP_TUNNEL_PREFIX = "/v1/tunnels";
 export const ARCHESTRA_CLI_DOWNLOAD_PREFIX = "/api/archestra-cli";
 export const DESKTOP_DEVICES_PATH = "/api/desktop-devices";
 export const DESKTOP_DEVICE_SIGN_IN_PATH = `${DESKTOP_DEVICES_PATH}/sign-in`;
+/** The `archestra` program registers its device with its CLI grant. */
+export const DESKTOP_DEVICE_GRANT_PATH = `${DESKTOP_DEVICES_PATH}/grant`;
 export const DESKTOP_DEVICE_SETUP_CODES_PATH = `${DESKTOP_DEVICES_PATH}/setup-codes`;
 export const MODEL_ROUTER_PREFIX = `${PROXY_API_PREFIX}/model-router`;
 export const UNIFIED_MODEL_PREFIX = `${PROXY_API_PREFIX}/unified-model`;

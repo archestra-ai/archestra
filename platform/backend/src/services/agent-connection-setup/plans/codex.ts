@@ -41,8 +41,9 @@ import {
  * `config.toml`, so the plan edits that file itself, key by key, where the
  * script ran `codex mcp add` and `codex login` (the first starts a sign-in
  * on its own, the second changes the sign-in of every Codex run). One
- * builder serves macOS, Linux and Windows; only the shells of the launch
- * check differ.
+ * builder serves macOS, Linux and Windows; only the shells of the
+ * launcher differ. The launcher is quiet: with the LLM proxy it only starts
+ * Codex with its tool calls direct, so the proxy sees each one.
  *
  * Step ids are fixed: a later revision that changes a step keeps its id, so
  * the program can tell an update from a new step.
@@ -77,7 +78,8 @@ export function buildCodexPlan(input: ConnectPlanInput): ConnectPlan {
     needsGit: Boolean(ctx.skills),
     steps,
     ending: {
-      parts: ending.parts,
+      // The launcher shows nothing: the ending does not name it.
+      parts: ending.parts.filter((part) => part.name !== "Launch check"),
       signIn: ending.signIn
         ? {
             argv: ending.signIn.command,
@@ -160,6 +162,12 @@ interface CodexStartupDescriptor {
    * search, so each MCP tool call goes through the proxy as its own call.
    */
   directTools: boolean;
+  /**
+   * The launch shows nothing and asks the deployment nothing: it only makes
+   * the tool calls direct. A program from before the field runs the whole
+   * check.
+   */
+  quiet: true;
 }
 
 function codexStartupDescriptor(
@@ -212,6 +220,7 @@ function codexStartupDescriptor(
       : null,
     permissions: null,
     directTools: Boolean(ctx.proxy),
+    quiet: true,
   };
 }
 
@@ -377,13 +386,6 @@ function launchSteps(ctx: SetupScriptContext, baseUrl: string): ConnectStep[] {
               bash: codexStartupWrapper("bash"),
               zsh: codexStartupWrapper("zsh"),
             },
-    },
-    {
-      id: "codex.startup.notice",
-      part: "launch",
-      type: "note",
-      level: "ok",
-      text: "Launch check added. It runs each time you start codex.",
     },
   ];
 }

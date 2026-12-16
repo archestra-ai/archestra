@@ -5,10 +5,11 @@ import {
   EXTERNAL_AGENT_ID_HEADER,
   VIRTUAL_KEY_HEADER,
 } from "@archestra/shared";
-import type {
-  ConnectPathRef,
-  ConnectPlan,
-  ConnectStep,
+import {
+  type ConnectPathRef,
+  type ConnectPlan,
+  type ConnectStep,
+  programVersionAtLeast,
 } from "@archestra/shared/connect";
 import {
   CLAUDE_APPA_PERMISSIONS_NOTICE,
@@ -18,8 +19,6 @@ import {
   claudeCodeSetup,
   claudeCustomHeaderLines,
 } from "../agents/claude-code";
-import { CLAUDE_CODE_GUARD_CLIENT } from "../guard/clients";
-import { CLAUDE_APPA_PERMISSION_TOOL_NAMES } from "../guard/clients/claude-code";
 import { buildEnding } from "../steps/ending";
 import { describeMarketplaceContents } from "../steps/marketplace-copy";
 import { legacyServerNames } from "../steps/mcp";
@@ -29,19 +28,7 @@ import type {
   SetupScriptSkillsSection,
 } from "../types";
 import type { ConnectPlanInput } from "./index";
-import {
-  pluginStepId,
-  type StartupResource,
-  skillsPart,
-  startupResources,
-} from "./startup-descriptor";
-import {
-  CLAUDE_CODE_STARTUP_BLOCK,
-  CLAUDE_CODE_UTILITY_SUBCOMMANDS,
-  claudeCodeStartupWrapper,
-  STARTUP_PROMPT_SKIP_FLAGS,
-  STARTUP_PROMPT_SKIP_SUBCOMMANDS,
-} from "./startup-wrapper";
+import { pluginStepId, skillsPart } from "./startup-descriptor";
 
 /**
  * Claude Code's plan for `archestra connect`: the same setup today's script
@@ -52,15 +39,35 @@ import {
  * the program can tell an update from a new step.
  */
 export function buildClaudeCodePlan(input: ConnectPlanInput): ConnectPlan {
-  const ctx = input.context;
+  const grant = input.grant;
+  const baseUrl = input.plan.baseUrl;
+  // With a CLI grant, the proxy gets a short-lived identity token from
+  // Claude Code's `customHeadersHelper`, which older versions do not have:
+  // they get the tools and no proxy.
+  const proxyTooOld = Boolean(
+    grant &&
+    input.context.proxy &&
+    usesProxyHelper(input.context.proxy) &&
+    !(
+      grant.appVersion &&
+      programVersionAtLeast(
+        grant.appVersion,
+        CLAUDE_CODE_HEADERS_HELPER_MIN_VERSION,
+      )
+    ),
+  );
+  const ctx = proxyTooOld ? { ...input.context, proxy: null } : input.context;
   const steps: ConnectStep[] = [
-    ...(ctx.mcp ? toolsSteps(ctx) : []),
-    ...(ctx.proxy ? proxySteps(ctx.proxy) : []),
-    ...(ctx.skills ? skillsSteps(ctx.skills) : []),
-    ...(ctx.mcp || ctx.proxy || ctx.skills
-      ? launchSteps(ctx, input.plan.baseUrl)
+    ...(proxyTooOld ? [proxyTooOldNote(grant?.appVersion ?? null)] : []),
+    ...(ctx.mcp ? toolsSteps(ctx, grant ? baseUrl : null) : []),
+    ...(ctx.proxy
+      ? grant && usesProxyHelper(ctx.proxy)
+        ? grantProxySteps(ctx.proxy, baseUrl)
+        : proxySteps(ctx.proxy)
       : []),
+    ...(ctx.skills ? skillsSteps(ctx.skills) : []),
   ];
+  // A grant signs Claude Code in to the gateway itself: no sign-in to run.
   const ending = buildEnding(
     ctx,
     claudeCodeSetup.label,
@@ -71,33 +78,83 @@ export function buildClaudeCodePlan(input: ConnectPlanInput): ConnectPlan {
     needsGit: Boolean(ctx.skills),
     steps,
     ending: {
-      parts: ending.parts,
-      signIn: ending.signIn
-        ? {
-            argv: ending.signIn.command,
-            howTo: ending.signIn.howTo,
-            // `claude mcp login` runs only in a terminal: with no person at
-            // one, the program gives it a pseudo-terminal that no one sees.
-            // Every connect signs Claude Code out first, and every
-            // disconnect does too: `claude mcp logout` clears the sign-in it
-            // keeps for the gateway, with no terminal.
-            ...(ending.signIn.command
-              ? {
-                  check: signInCheck(ending.signIn.gatewayName),
-                  terminal: true,
-                  signOut: signOutCommand(ending.signIn.gatewayName),
-                }
-              : {}),
-          }
-        : null,
+      // The installer scripts add a launch check; the program's plan does not.
+      parts: ending.parts.filter((part) => part.name !== LAUNCH_CHECK_PART),
+      signIn:
+        ending.signIn && !grant
+          ? {
+              argv: ending.signIn.command,
+              howTo: ending.signIn.howTo,
+              // `claude mcp login` runs only in a terminal: with no person at
+              // one, the program gives it a pseudo-terminal that no one sees.
+              // Every connect signs Claude Code out first, and every
+              // disconnect does too: `claude mcp logout` clears the sign-in it
+              // keeps for the gateway, with no terminal.
+              ...(ending.signIn.command
+                ? {
+                    check: signInCheck(ending.signIn.gatewayName),
+                    terminal: true,
+                    signOut: signOutCommand(ending.signIn.gatewayName),
+                  }
+                : {}),
+            }
+          : null,
       launch: ending.launch?.command ?? null,
       notes: ending.notes,
     },
   };
 }
 
+/**
+ * The first Claude Code version with `customHeadersHelper`, which a CLI
+ * grant needs for the LLM proxy.
+ */
+const CLAUDE_CODE_HEADERS_HELPER_MIN_VERSION = "2.1.341";
+
 // ===================================================================
 // Internal helpers
+
+/**
+ * The arguments of `archestra token` that print the gateway's headers for
+ * one Claude Code connection, and those that print the proxy's identity
+ * header. `--url` names the deployment whose grant the program holds.
+ */
+function mcpHelperArgs(baseUrl: string, mcpUrl: string): string[] {
+  return [
+    "token",
+    "--url",
+    baseUrl,
+    "--for",
+    "mcp",
+    "--resource",
+    mcpUrl,
+    "--format",
+    "headers",
+  ];
+}
+
+function llmHelperArgs(baseUrl: string): string[] {
+  return ["token", "--url", baseUrl, "--for", "llm", "--format", "headers"];
+}
+
+/**
+ * A grant replaces only the identity a passthrough setup sends: the person's
+ * own Claude sign-in stays the provider credential. A setup that injects a
+ * key of Archestra, or routes through Bedrock, keeps its steps.
+ */
+function usesProxyHelper(proxy: SetupScriptProxySection): boolean {
+  return proxy.authMode === "provider-key" && proxy.provider !== "bedrock";
+}
+
+function proxyTooOldNote(appVersion: string | null): ConnectStep {
+  const found = appVersion ? `This is Claude Code ${appVersion}. ` : "";
+  return {
+    id: "claude-code.proxy.too-old",
+    type: "note",
+    level: "warn",
+    text: `${found}The LLM proxy needs Claude Code ${CLAUDE_CODE_HEADERS_HELPER_MIN_VERSION} or later, so only the tools are set up. Update Claude Code, then run archestra connect claude-code again.`,
+  };
+}
 
 /**
  * How the program asks Claude Code whether the gateway is signed in.
@@ -126,87 +183,6 @@ function signOutCommand(gatewayName: string) {
 }
 // ===================================================================
 
-/**
- * What the launch check reads at each start: the startup check's descriptor
- * (`archestra-cli/src/startup_check/descriptor.rs`).
- */
-interface ClaudeCodeStartupDescriptor {
-  format: 1;
-  clientId: "claude-code";
-  label: string;
-  command: string;
-  promptName: string;
-  appName: string;
-  origin: string;
-  toolPrefix: string | null;
-  utilitySubcommands: string[];
-  nonInteractiveArgs: string[];
-  resources: StartupResource[];
-  prompt: { skipSubcommands: string[]; skipFlags: string[] } | null;
-  instructions: { url: string; token: string } | null;
-  refresh: { marketplace: string; plugins: string[] } | null;
-  permissions: {
-    serverName: string;
-    toolNames: string[];
-    stepId: string;
-  } | null;
-}
-
-function claudeCodeStartupDescriptor(
-  ctx: SetupScriptContext,
-  baseUrl: string,
-): ClaudeCodeStartupDescriptor {
-  const { origin, resources } = startupResources(ctx, baseUrl);
-  const literal = ctx.mcp
-    ? claudeCodeAppaPermissionsAreLiteral(ctx.mcp)
-    : false;
-  return {
-    format: 1,
-    clientId: "claude-code",
-    label: CLAUDE_CODE_GUARD_CLIENT.label,
-    command: CLAUDE_CODE_GUARD_CLIENT.binary,
-    promptName: CLAUDE_CODE_GUARD_CLIENT.promptName,
-    appName: ctx.appName,
-    origin,
-    toolPrefix: ctx.mcp?.toolPrefix ?? null,
-    utilitySubcommands: [...CLAUDE_CODE_UTILITY_SUBCOMMANDS],
-    nonInteractiveArgs: [...CLAUDE_CODE_GUARD_CLIENT.nonInteractiveArgPatterns],
-    resources,
-    prompt: ctx.mcp
-      ? {
-          skipSubcommands: [...STARTUP_PROMPT_SKIP_SUBCOMMANDS],
-          skipFlags: [...STARTUP_PROMPT_SKIP_FLAGS],
-        }
-      : null,
-    instructions:
-      ctx.mcp && ctx.managedInstructionsSource
-        ? {
-            url: ctx.managedInstructionsSource.url,
-            token: ctx.managedInstructionsSource.token,
-          }
-        : null,
-    refresh: ctx.skills
-      ? {
-          marketplace: ctx.skills.marketplaceName,
-          plugins: [
-            ...(describeMarketplaceContents(ctx.skills).hasSkills
-              ? [ctx.skills.marketplaceName]
-              : []),
-            ...(ctx.skills.pluginNames ?? []),
-          ],
-        }
-      : null,
-    permissions:
-      ctx.mcp && literal
-        ? {
-            serverName: ctx.mcp.serverName,
-            toolNames: [...CLAUDE_APPA_PERMISSION_TOOL_NAMES],
-            stepId: PERMISSIONS_STEP_ID,
-          }
-        : null,
-  };
-}
-
 /** `.claude.json`: user-scope MCP servers and the per-folder ones. */
 const CLAUDE_JSON: ConnectPathRef = {
   base: "claudeConfigHome",
@@ -219,10 +195,8 @@ const SETTINGS: ConnectPathRef = {
   rel: "settings.json",
 };
 
-const DESCRIPTOR_FILE: ConnectPathRef = {
-  base: "archestraDir",
-  rel: "connect/startup/claude-code.json",
-};
+/** The ending line of the installer scripts' launch check. */
+const LAUNCH_CHECK_PART = "Launch check";
 
 const PERMISSIONS_STEP_ID = "claude-code.permissions";
 
@@ -244,7 +218,15 @@ const OWN_HEADER_NAMES = [
   VIRTUAL_KEY_HEADER.toLowerCase(),
 ];
 
-function toolsSteps(ctx: SetupScriptContext): ConnectStep[] {
+/**
+ * `grantBaseUrl`: the setup belongs to a CLI grant on that deployment, and
+ * Claude Code gets the gateway's token from `archestra token` at each
+ * connection.
+ */
+function toolsSteps(
+  ctx: SetupScriptContext,
+  grantBaseUrl: string | null,
+): ConnectStep[] {
   const mcp = ctx.mcp;
   if (!mcp) return [];
   const legacy = legacyServerNames(mcp);
@@ -267,15 +249,31 @@ function toolsSteps(ctx: SetupScriptContext): ConnectStep[] {
       at: ["mcpServers", name],
       owned: true,
     })),
-    {
-      id: "claude-code.mcp",
-      part: "tools",
-      say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
-      type: "jsonSet",
-      file: CLAUDE_JSON,
-      at: ["mcpServers", mcp.serverName],
-      value: { type: "http", url: mcp.url },
-    },
+    // With a grant, Claude Code gets the gateway token from the program at
+    // each connection: one step writes the entry with its helper.
+    grantBaseUrl
+      ? {
+          id: "claude-code.mcp",
+          part: "tools",
+          say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
+          type: "jsonSetProgramCommand",
+          file: CLAUDE_JSON,
+          at: ["mcpServers", mcp.serverName],
+          args: mcpHelperArgs(grantBaseUrl, mcp.url),
+          within: {
+            value: { type: "http", url: mcp.url },
+            key: "headersHelper",
+          },
+        }
+      : {
+          id: "claude-code.mcp",
+          part: "tools",
+          say: `Adding ${ctx.appName} tools as "${mcp.serverName}"`,
+          type: "jsonSet",
+          file: CLAUDE_JSON,
+          at: ["mcpServers", mcp.serverName],
+          value: { type: "http", url: mcp.url },
+        },
   ];
   if (!claudeCodeAppaPermissionsAreLiteral(mcp)) {
     steps.push({
@@ -420,6 +418,68 @@ function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {
   return steps;
 }
 
+/**
+ * The proxy of a passthrough setup under a CLI grant: the base URL, and a
+ * `customHeadersHelper` that prints the identity header with a short-lived
+ * token. No key is written: a stored key of an earlier setup is removed.
+ */
+function grantProxySteps(
+  proxy: SetupScriptProxySection,
+  baseUrl: string,
+): ConnectStep[] {
+  const setEnv = (id: string, key: string, value: string): ConnectStep => ({
+    id,
+    part: "proxy",
+    type: "jsonSet",
+    file: SETTINGS,
+    at: ["env", key],
+    value,
+  });
+  const removeStale = (id: string, key: string): ConnectStep => ({
+    id,
+    part: "proxy",
+    type: "jsonRemove",
+    file: SETTINGS,
+    at: ["env", key],
+    when: { stringStartsWith: TOKEN_PREFIXES },
+    owned: true,
+  });
+  return [
+    {
+      ...removeStale("claude-code.proxy.stale-api-key", "ANTHROPIC_API_KEY"),
+      say: `Routing Claude Code through the ${proxy.providerLabel} proxy`,
+    },
+    removeStale("claude-code.proxy.stale-auth-token", ANTHROPIC_AUTH_TOKEN_KEY),
+    setEnv("claude-code.proxy.base-url", ANTHROPIC_BASE_URL_KEY, proxy.url),
+    setEnv("claude-code.proxy.hint", GATEWAY_HINT_KEY, "1"),
+    {
+      // Only the agent's name: the identity comes from the helper.
+      id: "claude-code.proxy.headers",
+      part: "proxy",
+      type: "jsonStringLines",
+      file: SETTINGS,
+      at: ["env", CLAUDE_CODE_CUSTOM_HEADERS_ENV_KEY],
+      dropNames: OWN_HEADER_NAMES,
+      lines: claudeCustomHeaderLines({ ...proxy, passthroughVirtualKey: null }),
+    },
+    {
+      id: "claude-code.proxy.headers-helper",
+      part: "proxy",
+      type: "jsonSetProgramCommand",
+      file: SETTINGS,
+      at: ["customHeadersHelper"],
+      args: llmHelperArgs(baseUrl),
+    },
+    {
+      id: "claude-code.proxy.note",
+      part: "proxy",
+      type: "note",
+      level: "info",
+      text: `Your existing ${proxy.providerLabel} credentials keep working — only the base URL changed.`,
+    },
+  ];
+}
+
 function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
   const marketplace = skills.marketplaceName;
   const { hasSkills } = describeMarketplaceContents(skills);
@@ -481,38 +541,4 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
     );
   }
   return steps;
-}
-
-function launchSteps(ctx: SetupScriptContext, baseUrl: string): ConnectStep[] {
-  const descriptor = claudeCodeStartupDescriptor(ctx, baseUrl);
-  return [
-    {
-      id: "claude-code.startup.descriptor",
-      part: "launch",
-      type: "fileWrite",
-      path: DESCRIPTOR_FILE,
-      content: `${JSON.stringify(descriptor, null, 2)}\n`,
-      mode: "private",
-    },
-    {
-      id: "claude-code.startup.wrapper",
-      part: "launch",
-      type: "profileBlock",
-      block: CLAUDE_CODE_STARTUP_BLOCK,
-      shells:
-        ctx.platform === "windows"
-          ? { powershell: claudeCodeStartupWrapper("powershell") }
-          : {
-              bash: claudeCodeStartupWrapper("bash"),
-              zsh: claudeCodeStartupWrapper("zsh"),
-            },
-    },
-    {
-      id: "claude-code.startup.notice",
-      part: "launch",
-      type: "note",
-      level: "ok",
-      text: "Launch check added. It runs each time you start claude.",
-    },
-  ];
 }

@@ -7,6 +7,8 @@
 
 import { createHmac, createSecretKey, randomBytes } from "node:crypto";
 import {
+  ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+  CONNECT_OAUTH_SCOPE,
   credentialRequiresPerUserScope,
   hasArchestraTokenPrefix,
   isSupportedProvider,
@@ -667,6 +669,9 @@ export async function validateLlmOAuthAccessToken(params: {
   if (isAppConnectorAudienceRef(accessToken.referenceId)) {
     throw new ApiError(403, "Access token is bound to an app connector.");
   }
+  if (accessToken.scopes?.includes(CONNECT_OAUTH_SCOPE)) {
+    throw new ApiError(403, "Connect tokens cannot access the LLM proxy.");
+  }
   if (!hasLlmProxyScope(accessToken.scopes)) {
     throw new ApiError(403, "Access token is missing LLM proxy scope.");
   }
@@ -697,6 +702,38 @@ export async function validateLlmOAuthAccessToken(params: {
     requestedModel: params.requestedModel,
     providerKeySelection: params.providerKeySelection,
     allowModelPool: params.allowModelPool,
+  });
+}
+
+export async function validateLlmProxyIdentityToken(params: {
+  tokenValue: string;
+  expectedProvider: string;
+  agent: GatewayAgent;
+}): Promise<LlmOAuthAccessTokenValidationResult | null> {
+  const accessToken = await OAuthAccessTokenModel.getByTokenHash(
+    OAuthAccessTokenModel.hashTokenForLookup(params.tokenValue),
+  );
+  if (!accessToken) return null;
+  if (
+    accessToken.clientId !== ARCHESTRA_CLI_OAUTH_CLIENT_ID ||
+    !accessToken.grantId ||
+    accessToken.refreshId !== null ||
+    accessToken.scopes?.length !== 1 ||
+    accessToken.scopes[0] !== LLM_PROXY_OAUTH_SCOPE ||
+    accessToken.expiresAt <= new Date() ||
+    accessToken.refreshTokenRevoked
+  ) {
+    throw new ApiError(401, "Invalid LLM identity token.");
+  }
+  if (!accessToken.userId) {
+    throw new ApiError(401, "Invalid LLM identity token.");
+  }
+  return validateUserLlmOAuthAccessToken({
+    userId: accessToken.userId,
+    clientId: accessToken.clientId,
+    expectedProvider: params.expectedProvider,
+    agent: params.agent,
+    identityOnly: true,
   });
 }
 
@@ -828,6 +865,8 @@ export async function assertPlatformAuthenticated(params: {
   hasPlatformCredential: boolean;
   /** A passthrough virtual key from `X-Archestra-Virtual-Key` was validated. */
   wasPassthroughKeyValidated: boolean;
+  /** A derived llm:proxy token from the same identity header was validated. */
+  wasIdentityTokenValidated?: boolean;
   wasJwksAuthenticated: boolean;
   /** The request carried a valid in-process proof (see `internalCallProvenance`). */
   isInternalCall: boolean;
@@ -847,6 +886,7 @@ export async function assertPlatformAuthenticated(params: {
     apiKey,
     hasPlatformCredential,
     wasPassthroughKeyValidated,
+    wasIdentityTokenValidated = false,
     wasJwksAuthenticated,
     isInternalCall,
     providerSuppliesServerCredential = false,
@@ -856,7 +896,11 @@ export async function assertPlatformAuthenticated(params: {
 
   const callerSuppliesProviderKey =
     Boolean(apiKey) && !providerSuppliesServerCredential;
-  if (wasPassthroughKeyValidated && callerSuppliesProviderKey) return;
+  if (
+    (wasPassthroughKeyValidated || wasIdentityTokenValidated) &&
+    callerSuppliesProviderKey
+  )
+    return;
 
   const allowUnauthenticated =
     callerSuppliesProviderKey && (await params.allowsUnauthenticated());
@@ -1333,6 +1377,7 @@ async function validateUserLlmOAuthAccessToken(params: {
   agent: GatewayAgent;
   requestedModel?: string | null;
   providerKeySelection?: ProviderKeySelection;
+  identityOnly?: boolean;
 }): Promise<LlmOAuthAccessTokenValidationResult> {
   const member = await MemberModel.getByUserId(
     params.userId,
@@ -1350,19 +1395,21 @@ async function validateUserLlmOAuthAccessToken(params: {
     );
   }
 
-  const resolved = await resolveProviderApiKey({
-    organizationId: member.organizationId,
-    userId: params.userId,
-    provider: params.expectedProvider,
-    modelName: params.requestedModel,
-    selection: params.providerKeySelection,
-  });
+  const resolved = params.identityOnly
+    ? null
+    : await resolveProviderApiKey({
+        organizationId: member.organizationId,
+        userId: params.userId,
+        provider: params.expectedProvider,
+        modelName: params.requestedModel,
+        selection: params.providerKeySelection,
+      });
   const oauthClient = await OAuthClientModel.findByClientId(params.clientId);
 
   return {
-    apiKey: resolved.apiKey,
-    baseUrl: resolved.baseUrl ?? undefined,
-    chatApiKeyId: resolved.chatApiKeyId,
+    apiKey: resolved?.apiKey,
+    baseUrl: resolved?.baseUrl ?? undefined,
+    chatApiKeyId: resolved?.chatApiKeyId,
     authMethod: "oauth_user",
     authenticatedApp: oauthClient
       ? {
@@ -1543,6 +1590,18 @@ async function authenticatePassthroughProxyRequest(params: {
   const authenticate = async (): Promise<PassthroughIdentity> => {
     if (passthroughToken) {
       const agent = await resolveAgent(agentId);
+      const identity = await validateLlmProxyIdentityToken({
+        tokenValue: passthroughToken,
+        expectedProvider: provider,
+        agent,
+      });
+      if (identity?.userId) {
+        return {
+          agent,
+          authMethod: "oauth_user",
+          userId: identity.userId,
+        };
+      }
       const resolved = await validatePassthroughVirtualKey({
         tokenValue: passthroughToken,
         agent,

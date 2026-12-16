@@ -168,12 +168,12 @@ describe("connect constants", () => {
       expect(CONNECT_APP_COMMAND[id] === undefined).toBe(false);
       expect(Array.isArray(CONNECT_APP_DETECT[id])).toBe(true);
     }
-    expect(CONNECTION_SETUP_REVISION["claude-code"]).toBe(1);
+    expect(CONNECTION_SETUP_REVISION["claude-code"]).toBe(2);
     expect(CONNECT_APP_FOOTPRINT["claude-code"]?.length).toBeGreaterThan(0);
   });
 
   it("gives Codex a plan revision, a program version and the paths its plan changes", () => {
-    expect(CONNECTION_SETUP_REVISION.codex).toBe(1);
+    expect(CONNECTION_SETUP_REVISION.codex).toBe(2);
     expect(CONNECT_APP_MIN_PROGRAM_VERSION.codex).toBe("0.3.0");
     expect(CONNECT_APP_QUITS.codex).toBe(false);
     expect(

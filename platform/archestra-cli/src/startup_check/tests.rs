@@ -905,6 +905,46 @@ fn direct_arguments(catalog: Option<&Path>) -> Vec<String> {
     arguments
 }
 
+/// A quiet launch shows no screen and asks the deployment nothing: with
+/// the LLM proxy it passes the arguments for direct tool calls and the
+/// model catalog, with no prompt and no instructions; without the proxy it
+/// starts the app plainly.
+#[test]
+fn a_quiet_codex_launch_only_makes_the_tool_calls_direct() {
+    let server = Server::new();
+    let setup = codex_setup(&server.start());
+    let path = descriptor::descriptor_path(&setup.context.archestra_dir, "codex");
+    let mut descriptor: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    descriptor["quiet"] = serde_json::json!(true);
+    std::fs::write(&path, descriptor.to_string()).unwrap();
+
+    let mut connection = StandIn::with(&["tools", "proxy", "skills", "launch"]);
+    let (calls, models) = codex_models(Some(CODEX_CATALOG));
+    let mut screen = FakeScreen::never();
+    let answer = check_with(
+        &codex_invocation(true, &[]),
+        &setup.context,
+        &mut connection,
+        &mut screen,
+        models,
+    );
+    assert!(answer.run);
+    assert_eq!(
+        answer.prepend,
+        direct_arguments(Some(&catalog_file(&setup)))
+    );
+    assert!(answer.append.is_empty() && answer.messages.is_empty());
+    assert_eq!(screen.shown, 0);
+    assert_eq!(server.health_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+
+    // No proxy: nothing to pass.
+    let mut connection = StandIn::with(&["tools", "launch"]);
+    let (answer, _) = codex_check(&setup, &mut connection, &[], Some(CODEX_CATALOG));
+    assert!(answer.run && answer.prepend.is_empty());
+}
+
 #[test]
 fn a_codex_launch_calls_tools_directly_and_gets_the_instructions() {
     let server = Server::new();

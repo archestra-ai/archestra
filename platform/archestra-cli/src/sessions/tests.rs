@@ -816,8 +816,7 @@ async fn the_prompt_names_what_the_scan_found_and_the_files_that_go_along() {
     // It ends with where the agent saves the list, and in which form.
     assert!(
         prompt.contains(&format!(
-            "Save the skip list to {} in this format:",
-            skip::path(home.path()).display()
+            "Save the skip list to ~{sep}.archestra{sep}config.yaml in this format:"
         )),
         "{prompt}"
     );

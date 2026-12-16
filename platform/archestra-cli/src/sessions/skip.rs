@@ -164,7 +164,11 @@ pub fn write_text(home: &Path, text: &str) -> Result<(), String> {
 }
 
 fn write_list(home: &Path, list: &SkipList) -> Result<(), String> {
-    write_private(&path(home), list.to_yaml().as_bytes())
+    // A link, as dotfile managers make, stays a link: the file it names
+    // gets the list.
+    let path = path(home);
+    let path = fs::canonicalize(&path).unwrap_or(path);
+    write_private(&path, list.to_yaml().as_bytes())
         .map_err(|error| format!("archestra could not write {SHOWN_PATH}: {error}"))
 }
 
@@ -263,14 +267,14 @@ fn is_path(text: &str) -> bool {
 /// skip list, and in which form, so that the dialog shows it at once.
 pub fn save_instruction(home: &Path) -> String {
     format!(
-        "Save the skip list to {} in this format: keep the lines that are there, add yours, and create the file if it is missing. Then show the same lines in one code block.
+        "Save the skip list to {} in this format: keep the lines that are there, add yours, and create the file if it is missing. Keep each reason to a few words. End your reply with the whole file in one yaml code block, with nothing after it.
 
 skip:
   - project: <repo name>          # why
   - folder: <folder>              # why; <folder>/** for its subfolders too
   - session: <session id>         # why
   - file: <rule file or skill>    # why",
-        path(home).display()
+        crate::agent_files::tilde(home, &path(home))
     )
 }
 
@@ -514,6 +518,31 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_skip_list_that_is_a_link_stays_one() {
+        let home = tempfile::tempdir().unwrap();
+        let dotfiles = home.path().join("dotfiles");
+        fs::create_dir_all(&dotfiles).unwrap();
+        fs::create_dir_all(path(home.path()).parent().unwrap()).unwrap();
+        let target = dotfiles.join("archestra.yaml");
+        fs::write(&target, "skip:\n").unwrap();
+        std::os::unix::fs::symlink(&target, path(home.path())).unwrap();
+
+        write_text(home.path(), "- project: sales").unwrap();
+
+        assert!(
+            fs::symlink_metadata(path(home.path()))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "skip:\n  - project: sales\n"
+        );
     }
 
     #[test]

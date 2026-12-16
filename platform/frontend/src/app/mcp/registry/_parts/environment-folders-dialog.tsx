@@ -272,7 +272,7 @@ export function EnvironmentFoldersProgress() {
           <FolderGit2 aria-hidden />
           <InlineNoticeBody>
             <span className="font-medium">
-              The environments' folders are being brought in line
+              Environments' guardrails are updating
             </span>
             <InlineNoticeText>
               {folders.mergeHeld

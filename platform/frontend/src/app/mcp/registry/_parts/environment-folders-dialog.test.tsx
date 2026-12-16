@@ -82,7 +82,7 @@ describe("EnvironmentFoldersProgress", () => {
     const user = userEvent.setup();
     render(<EnvironmentFoldersProgress />);
     expect(
-      screen.getByText("The environments' folders are being brought in line"),
+      screen.getByText("Environments' guardrails are updating"),
     ).toBeVisible();
     expect(
       screen.getByText(

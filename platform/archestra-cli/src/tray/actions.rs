@@ -1135,19 +1135,18 @@ fn setups(home: &Path) -> Vec<(&'static str, String)> {
 }
 
 /// The clients that are connected to the deployment of `context`, as their
-/// receipts say.
+/// receipts say: at its address, or at another address of the same
+/// deployment, as `connect --all` counts them.
 fn connected_to(home: &Path, context: &Context) -> Vec<&'static App> {
     let Ok(contexts) = contexts::load(home).ready() else {
         return Vec::new();
     };
-    APPS.iter()
-        .filter(|app| {
-            receipt::load(home, app.id)
-                .ok()
-                .flatten()
-                .and_then(|receipt| contexts.by_address(&receipt.base_url))
-                .is_some_and(|of| of.id == context.id)
+    contexts::connected_apps(home)
+        .into_iter()
+        .filter(|(_, receipt)| {
+            contexts::context_of(&contexts, receipt).is_some_and(|of| of.id == context.id)
         })
+        .map(|(app, _)| app)
         .collect()
 }
 
@@ -2611,6 +2610,49 @@ mod tests {
         }
         .save(home)
         .expect("a receipt");
+    }
+
+    /// "Connect all" with nothing to do names the client that is connected,
+    /// also when its receipt has another address of the same deployment:
+    /// `connect --all` counts it as connected, and so does the title.
+    #[test]
+    fn connect_all_with_nothing_to_do_names_a_client_at_another_address_of_the_deployment() {
+        let home = home();
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").id.clone();
+        contexts.by_id_mut(&acme).expect("acme").deployment_id = Some("d-1".to_owned());
+        contexts::save(home.path(), &contexts).expect("save");
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://old.acme.example.com",
+            "setup",
+        );
+        let mut receipt = receipt::load(home.path(), "claude-code")
+            .expect("a receipt")
+            .expect("a receipt");
+        receipt.deployment_id = Some("d-1".to_owned());
+        receipt.save(home.path()).expect("a receipt");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                0,
+                &[
+                    "",
+                    "Claude Code is already connected to Acme AI.",
+                    "Connect Cursor on the Connect page.",
+                ],
+            )
+        });
+        let person = Person::answering(&[true]);
+        perform(&Action::ConnectAll, &test.seams(&program, &person));
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.clone()),
+            Some(
+                "Claude Code is already connected to Acme AI. Connect Cursor on the Connect page."
+                    .to_owned()
+            )
+        );
     }
 
     /// A home folder with the contexts `acme` (current, named "Acme AI")

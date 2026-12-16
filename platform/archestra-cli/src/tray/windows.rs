@@ -957,14 +957,18 @@ fn build_menu(
                 enabled,
             } => {
                 // The sign stands in the check-mark column of Windows: the
-                // state says on or off at the right edge. While a run works
-                // on the app, the line is greyed and has no id.
-                let (id, greyed) = if *enabled {
-                    actions.push(action.clone());
-                    (actions.len(), 0)
-                } else {
-                    (0, MF_GRAYED)
+                // state says on or off at the right edge. With no action, or
+                // while a run works on the app, a line with no id: a click
+                // closes the menu and does nothing. A line that waits is
+                // greyed.
+                let id = match action {
+                    Some(action) if *enabled => {
+                        actions.push(action.clone());
+                        actions.len()
+                    }
+                    _ => 0,
                 };
+                let greyed = if *enabled { 0 } else { MF_GRAYED };
                 let state = if *on { "On" } else { "Off" };
                 let text = format!("{}\t{state}", menu_text(label));
                 append(MF_STRING | greyed, id, Some(&text));

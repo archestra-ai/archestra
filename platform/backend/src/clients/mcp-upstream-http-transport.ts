@@ -1,9 +1,8 @@
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { propagation } from "@opentelemetry/api";
 import type { UpstreamHttpTarget } from "@/clients/mcp-files/stateless-upstream";
 import { callerTraceHeaders } from "@/observability/tracing/caller-trace";
-import { infrastructureSpansEnabled } from "@/observability/tracing/infrastructure-spans";
+import { instrumentationWritesTraceparent } from "@/observability/tracing/infrastructure-spans";
 
 /**
  * The SDK's Streamable HTTP transport, keeping the address, headers and fetch
@@ -63,10 +62,4 @@ function withCallerTrace(baseFetch: FetchLike): FetchLike {
     }
     return baseFetch(url, { ...init, headers });
   };
-}
-
-function instrumentationWritesTraceparent(): boolean {
-  return (
-    infrastructureSpansEnabled() && propagation.fields().includes("traceparent")
-  );
 }

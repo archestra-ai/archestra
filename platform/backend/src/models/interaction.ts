@@ -180,6 +180,28 @@ type ThreadChunkRow = {
  */
 const SESSION_ACCESS_DENIED = Symbol("session-access-denied");
 
+/** Filters the session list applies to the interactions it reads. */
+type SessionListFilters = {
+  organizationId?: string;
+  profileId?: string;
+  userId?: string;
+  serviceAccountId?: string;
+  source?: InteractionSource;
+  client?: ClientFilter;
+  externalAgentId?: string;
+  sessionId?: string;
+  /** Only this run's rows, so a session sums just the run. */
+  runId?: string;
+  startDate?: Date;
+  endDate?: Date;
+};
+
+/**
+ * Sessions a run ID may resolve to. A run is one task or message, which
+ * stays in one conversation; the cap only bounds a malformed client.
+ */
+const RUN_SESSION_LOOKUP_LIMIT = 20;
+
 /**
  * The logs user filter's default list (most active users first) is cached per
  * organization in the distributed cache. A ready activity summary avoids the
@@ -1877,16 +1899,12 @@ class InteractionModel {
     cursorQuery: CursorQuery,
     requestingUserId?: string,
     isAgentAdmin?: boolean,
-    filters?: {
-      organizationId?: string;
-      profileId?: string;
-      userId?: string;
-      source?: InteractionSource;
-      client?: ClientFilter;
-      externalAgentId?: string;
-      sessionId?: string;
-      startDate?: Date;
-      endDate?: Date;
+    filters?: SessionListFilters & {
+      /**
+       * A session ID or a run ID: lists the session it names, or the sessions
+       * holding that run's rows, summarized whole.
+       */
+      sessionOrRunId?: string;
     },
   ): Promise<CursorPaginatedResult<SessionSummary>> {
     const emptyPage = (): CursorPaginatedResult<SessionSummary> => ({
@@ -1898,10 +1916,36 @@ class InteractionModel {
       },
     });
 
+    const { sessionOrRunId, ...listFilters } = filters ?? {};
+    let sessionKeys: string[] | undefined;
+    if (sessionOrRunId) {
+      // Resolved under the caller's own scope, so a run ID never leads to a
+      // session the caller could not list by its session ID.
+      const scope = await InteractionModel.buildSessionConditions(
+        requestingUserId,
+        isAgentAdmin,
+        {
+          organizationId: listFilters.organizationId,
+          userId: listFilters.userId,
+          serviceAccountId: listFilters.serviceAccountId,
+          runId: sessionOrRunId,
+        },
+      );
+      if (scope === SESSION_ACCESS_DENIED) {
+        return emptyPage();
+      }
+      sessionKeys = [
+        sessionOrRunId,
+        ...(await InteractionModel.findRunSessionIds(scope)),
+      ];
+    }
+
     const access = await InteractionModel.buildSessionConditions(
       requestingUserId,
       isAgentAdmin,
-      filters ? { ...filters, organizationId: undefined } : undefined,
+      filters
+        ? { ...listFilters, organizationId: undefined, sessionKeys }
+        : undefined,
     );
     if (access === SESSION_ACCESS_DENIED) {
       return emptyPage();
@@ -1918,17 +1962,24 @@ class InteractionModel {
     // One row past the page is fetched so its presence can answer "is there
     // another page" — the job the total count used to do. The stored heads
     // serve the page once they cover all history; until the startup backfill
-    // finishes, the interactions scan gives the same answer more slowly.
-    const heads = (await InteractionSessionHeadModel.isComplete())
-      ? await InteractionModel.findStoredSessionHeadsForCursor(
+    // finishes, the interactions scan gives the same answer more slowly. A
+    // run filter reads the run's own rows instead: a session's newest row
+    // may belong to a later run.
+    const heads = listFilters.runId
+      ? await InteractionModel.findRunSessionHeadsForCursor(
           headWhereClause,
           cursorQuery,
-          filters,
         )
-      : await InteractionModel.findSessionHeadsForCursor(
-          headWhereClause,
-          cursorQuery,
-        );
+      : (await InteractionSessionHeadModel.isComplete())
+        ? await InteractionModel.findStoredSessionHeadsForCursor(
+            headWhereClause,
+            cursorQuery,
+            { ...listFilters, sessionKeys },
+          )
+        : await InteractionModel.findSessionHeadsForCursor(
+            headWhereClause,
+            cursorQuery,
+          );
     const hasNext = heads.length > cursorQuery.limit;
     const pageRows = hasNext ? heads.slice(0, cursorQuery.limit) : heads;
     if (pageRows.length === 0) {
@@ -2402,16 +2453,9 @@ class InteractionModel {
   private static async buildSessionConditions(
     requestingUserId?: string,
     isAgentAdmin?: boolean,
-    filters?: {
-      organizationId?: string;
-      profileId?: string;
-      userId?: string;
-      source?: InteractionSource;
-      client?: ClientFilter;
-      externalAgentId?: string;
-      sessionId?: string;
-      startDate?: Date;
-      endDate?: Date;
+    filters?: SessionListFilters & {
+      /** Any of these session keys (a resolved session-or-run lookup). */
+      sessionKeys?: string[];
     },
   ): Promise<SQL | undefined | typeof SESSION_ACCESS_DENIED> {
     // Build where clauses for access control
@@ -2448,6 +2492,19 @@ class InteractionModel {
       conditions.push(eq(schema.interactionsTable.userId, filters.userId));
     }
 
+    // Service account filter: a service account's own rows carry its id
+    // here, not in user_id.
+    if (filters?.serviceAccountId) {
+      conditions.push(
+        eq(schema.interactionsTable.serviceAccountId, filters.serviceAccountId),
+      );
+    }
+
+    // Run filter
+    if (filters?.runId) {
+      conditions.push(eq(schema.interactionsTable.runId, filters.runId));
+    }
+
     // Source filter
     if (filters?.source) {
       conditions.push(eq(schema.interactionsTable.source, filters.source));
@@ -2477,6 +2534,11 @@ class InteractionModel {
     // Session ID filter
     if (filters?.sessionId) {
       conditions.push(matchesSessionKey(filters.sessionId));
+    }
+    if (filters?.sessionKeys) {
+      conditions.push(
+        or(...filters.sessionKeys.map((key) => matchesSessionKey(key))) as SQL,
+      );
     }
 
     // Date range filter
@@ -2526,7 +2588,9 @@ class InteractionModel {
   private static async findStoredSessionHeadsForCursor(
     whereClause: SQL | undefined,
     cursorQuery: CursorQuery,
-    filters: { userId?: string; sessionId?: string } | undefined,
+    filters:
+      | { userId?: string; sessionId?: string; sessionKeys?: string[] }
+      | undefined,
   ): Promise<
     Array<{
       sessionId: string | null;
@@ -2544,6 +2608,7 @@ class InteractionModel {
       interactionFilter: whereClause,
       userId: filters?.userId,
       sessionKey: filters?.sessionId,
+      sessionKeys: filters?.sessionKeys,
       before,
       limit: cursorQuery.limit,
     });
@@ -2553,6 +2618,99 @@ class InteractionModel {
       headCreatedAt: row.headCreatedAt,
       headId: row.headId,
     }));
+  }
+
+  /**
+   * {@link findSessionHeadsForCursor} for a run filter: each session's newest
+   * row among the run's own rows, so a session is listed with this run's
+   * last activity. `whereClause` carries `run_id`, whose index bounds the
+   * read to the run. Cursors keep the `(created_at, id)` shape.
+   */
+  private static async findRunSessionHeadsForCursor(
+    whereClause: SQL | undefined,
+    cursorQuery: CursorQuery,
+  ): Promise<
+    Array<{
+      sessionId: string | null;
+      interactionId: string | null;
+      headCreatedAt: Date;
+      headId: string;
+    }>
+  > {
+    const t = schema.interactionsTable;
+    const position = decodeCursor(cursorQuery.cursor);
+    const after =
+      position && !Number.isNaN(new Date(position.value).getTime())
+        ? sql`WHERE (h.created_at, h.id) < (${position.value}::timestamp, ${position.id}::uuid)`
+        : sql``;
+    const { rows } = await db.execute<{
+      id: string;
+      session_id: string | null;
+      created_at: string;
+    }>(sql`
+      SELECT h.id, h.session_id, h.created_at::text AS created_at
+      FROM (
+        SELECT DISTINCT ON (COALESCE(${t.sessionId}, ${t.id}::text))
+          ${t.id} AS id, ${t.sessionId} AS session_id, ${t.createdAt} AS created_at
+        FROM ${t}
+        ${whereClause ? sql`WHERE ${whereClause}` : sql``}
+        ORDER BY COALESCE(${t.sessionId}, ${t.id}::text), ${t.createdAt} DESC, ${t.id} DESC
+      ) h
+      ${after}
+      ORDER BY h.created_at DESC, h.id DESC
+      LIMIT ${cursorQuery.limit + 1}
+    `);
+    return rows.map((row) => ({
+      sessionId: row.session_id,
+      interactionId: row.session_id ? null : row.id,
+      headCreatedAt: new Date(row.created_at),
+      headId: row.id,
+    }));
+  }
+
+  /** The session IDs of the rows `whereClause` (which names a run) matches. */
+  private static async findRunSessionIds(
+    whereClause: SQL | undefined,
+  ): Promise<string[]> {
+    const rows = await db
+      .selectDistinct({ sessionId: schema.interactionsTable.sessionId })
+      .from(schema.interactionsTable)
+      .where(and(whereClause, isNotNull(schema.interactionsTable.sessionId)))
+      .limit(RUN_SESSION_LOOKUP_LIMIT);
+    return rows.flatMap((row) => (row.sessionId ? [row.sessionId] : []));
+  }
+
+  /**
+   * Tool calls guardrails blocked in a session (or in one run of it), from
+   * `tool_call_block`, which is kept outside the content columns. Counted
+   * under the caller's own scope, like the session list.
+   */
+  static async countBlockedToolCalls(params: {
+    organizationId: string;
+    sessionKey: string;
+    runId?: string;
+    ownUserId?: string;
+    ownServiceAccountId?: string;
+  }): Promise<number> {
+    const t = schema.interactionsTable;
+    const [row] = await db
+      .select({
+        blocked: sql<number>`COALESCE(SUM((${t.toolCallBlock}->>'blockedToolCallCount')::integer), 0)`,
+      })
+      .from(t)
+      .where(
+        and(
+          interactionBelongsToOrganization(params.organizationId),
+          matchesSessionKey(params.sessionKey),
+          isNotNull(t.toolCallBlock),
+          params.runId ? eq(t.runId, params.runId) : undefined,
+          params.ownUserId ? eq(t.userId, params.ownUserId) : undefined,
+          params.ownServiceAccountId
+            ? eq(t.serviceAccountId, params.ownServiceAccountId)
+            : undefined,
+        ),
+      );
+    return Number(row?.blocked ?? 0);
   }
 
   /**

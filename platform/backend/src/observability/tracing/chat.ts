@@ -11,8 +11,11 @@ import {
 } from "@/observability/request-context";
 import type { AgentType } from "@/types";
 import {
+  ATTR_ARCHESTRA_A2A_CONTEXT_ID,
+  ATTR_ARCHESTRA_A2A_TASK_ID,
   ATTR_ARCHESTRA_AGENT_LABEL_PREFIX,
   ATTR_ARCHESTRA_AGENT_TYPE,
+  ATTR_ARCHESTRA_RUN_ID,
   ATTR_ARCHESTRA_SUBAGENT_FAILOVER_COUNT,
   ATTR_ARCHESTRA_SUBAGENT_INITIAL_AGENT_ID,
   ATTR_ARCHESTRA_SUBAGENT_INITIAL_AGENT_NAME,
@@ -30,6 +33,7 @@ import {
   setUserAttributes,
   teamLabelKeyPrefix,
 } from "./attributes";
+import { takeCallerLink } from "./caller-trace";
 import { sessionContext } from "./session";
 
 const activeChatSpanState = new WeakMap<
@@ -152,6 +156,7 @@ export function updateActiveChatSpanAgent(params: {
  * @param params.userTeams - The requesting user's teams with labels (optional)
  * @param params.routeCategory - The route category (defaults to RouteCategory.CHAT)
  * @param params.triggerSource - The invocation trigger (e.g. "ms-teams", "slack", "email", "mcp-tool")
+ * @param params.a2a - The A2A context and task the run belongs to (optional)
  * @param params.callback - The callback function to execute within the span context
  * @returns The result of the callback function
  */
@@ -165,6 +170,7 @@ export async function startActiveChatSpan<T>(params: {
   userTeams?: SpanTeamInfo[];
   routeCategory?: RouteCategory;
   triggerSource?: string;
+  a2a?: { contextId?: string; taskId?: string };
   user?: SpanUserInfo | null;
   callback: (span: Span) => Promise<T>;
 }): Promise<T> {
@@ -172,8 +178,9 @@ export async function startActiveChatSpan<T>(params: {
   const routeCategory = params.routeCategory ?? RouteCategory.CHAT;
   const spanName = `chat ${params.agentName}`;
 
+  const caller = takeCallerLink(context.active());
   // Inject session ID into context so it's available to the pino mixin for log correlation
-  let ctx = sessionContext(context.active(), params.sessionId).setValue(
+  let ctx = sessionContext(caller.ctx, params.sessionId).setValue(
     CHAT_ROUTE_CATEGORY_KEY,
     routeCategory,
   );
@@ -186,6 +193,7 @@ export async function startActiveChatSpan<T>(params: {
       spanName,
       {
         kind: SpanKind.SERVER,
+        links: caller.links,
         attributes: {
           [ATTR_ROUTE_CATEGORY]: routeCategory,
           [ATTR_GENAI_OPERATION_NAME]: "chat",
@@ -214,6 +222,18 @@ export async function startActiveChatSpan<T>(params: {
             ATTR_ARCHESTRA_TRIGGER_SOURCE,
             params.triggerSource,
           );
+        }
+
+        if (params.a2a?.contextId) {
+          span.setAttribute(
+            ATTR_ARCHESTRA_A2A_CONTEXT_ID,
+            params.a2a.contextId,
+          );
+        }
+        if (params.a2a?.taskId) {
+          span.setAttribute(ATTR_ARCHESTRA_A2A_TASK_ID, params.a2a.taskId);
+          // The task is the run, under the name Agent Runtime spans use.
+          span.setAttribute(ATTR_ARCHESTRA_RUN_ID, params.a2a.taskId);
         }
 
         setUserAttributes(span, params.user);

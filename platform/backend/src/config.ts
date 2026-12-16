@@ -3502,7 +3502,9 @@ const config = {
    * the built files in `distDir`. In development, `devServerUrl` names the
    * frontend's dev server instead: the browser still talks to this server,
    * which fetches the app's files from the dev server, and the page list
-   * comes from the source folder.
+   * comes from the source folder. `devServerStartCommand` is a shell
+   * command that starts that dev server: with it, the dev server is started
+   * by the first request for a page instead of beside this server.
    */
   frontend: {
     /**
@@ -3518,6 +3520,9 @@ const config = {
         /\/+$/,
         "",
       ) || undefined,
+    devServerStartCommand:
+      process.env.ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND?.trim() ||
+      undefined,
     sourceDir: path.resolve(process.cwd(), "../frontend"),
   },
   enterpriseFeatures: {
@@ -4411,6 +4416,14 @@ const config = {
    */
   dreamer: {
     enabled: process.env.ARCHESTRA_DREAMER_ENABLED === "true",
+    /**
+     * The emails of the people who see every insight and proposal, with all
+     * their entries, as if each were shared. Comma separated.
+     */
+    admins: (process.env.ARCHESTRA_DREAMER_ADMIN ?? "")
+      .split(",")
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

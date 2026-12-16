@@ -2,6 +2,12 @@
 export function buildTerminalRecorderScript(): string {
   const dollar = "$";
   return String.raw`set -eu
+# Read bytes, not characters. tmux splits long output across %output lines
+# anywhere, including inside a UTF-8 character. A multibyte-aware read (bash
+# in a UTF-8 locale) takes the newline after a partial character as part of
+# it and returns two events as one, recording the second's "%output %N "
+# prefix as terminal text.
+export LC_ALL=C
 turn="$1"
 pane=""
 window=""

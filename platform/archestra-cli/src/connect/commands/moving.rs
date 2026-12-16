@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use tokio::runtime::Runtime;
 
+use super::ConnectArgs;
 use super::connecting::{Connected, Reporter, failure_text, stop_of};
 use super::disconnecting::{Gone, How, remove_client};
 use super::signing_in::{self, SignedIn};
@@ -32,9 +33,10 @@ use super::{
 };
 use crate::connect::approval::{self, Fresh, PlanFetchError};
 use crate::connect::apps::App;
+use crate::connect::choice;
 use crate::connect::events::{AppState, Event, SignInState};
 use crate::connect::manifest::{self, Manifest};
-use crate::connect::plan::{AppSpec, PROGRAM_VERSION};
+use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part};
 use crate::connect::receipt::{self, Receipt};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote};
@@ -56,6 +58,9 @@ pub(super) struct Client<'c> {
     pub id: &'c str,
     pub label: &'c str,
     pub spec: AppSpec,
+    /// Parts this run turns on (`archestra connect <app> --part`): they
+    /// leave the parts that the kept setup keeps off on this computer.
+    pub turn_on: Vec<Part>,
 }
 
 impl Client<'static> {
@@ -64,13 +69,29 @@ impl Client<'static> {
             id: app.id,
             label: app.label,
             spec: app.spec(),
+            turn_on: Vec::new(),
         }
     }
+}
+
+/// What the approval of a client that turns on a part its setup does not
+/// have starts from, and what stays off on this computer after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted {
+    /// The parts the approval starts without: the ones that are not on
+    /// here, and not turned on by this run.
+    pub exclude: Vec<Part>,
+    /// The parts kept off on this computer that this run does not turn on:
+    /// they stay off in the new setup.
+    pub off: Vec<Part>,
 }
 
 /// How a connect with a kept setup ended.
 pub(super) enum Reconnected {
     Connected(Box<Connected>),
+    /// A part to turn on is not in the setup: the client needs the
+    /// approval, which adds it. The setup stays as it was.
+    NeedsParts(Wanted),
     /// The deployment no longer gives the setup, or nothing is kept: the
     /// client is first time, and needs the approval. The id of the setup
     /// that the deployment refused.
@@ -149,13 +170,13 @@ pub(super) fn reconnect(
     // A setup of the CLI grant: its plan follows the app's version.
     let app_version = crate::grant::marked_setup(&token)
         .and_then(|_| crate::connect::apps::version_of(id, engine.env, engine.runner));
-    let plan = match runtime.block_on(approval::refresh(
+    let (plan, from_page) = match runtime.block_on(approval::refresh(
         remote,
         &token,
         page_run,
         app_version.as_deref(),
     )) {
-        Ok(Fresh::Plan(plan)) => *plan,
+        Ok(Fresh::Plan { plan, from_page }) => (*plan, from_page),
         Ok(Fresh::FirstTime) => return Reconnected::FirstTime(Some(setup_id)),
         Err(PlanFetchError::Remote(error)) => return Reconnected::Failed(error.to_string()),
         Err(PlanFetchError::Refused {
@@ -170,10 +191,66 @@ pub(super) fn reconnect(
         }
     };
     keep_token(&plan.revoke_token);
+    // The parts the person keeps off on this computer stay off, unless this
+    // run turns them on again. A Connect page click chose the parts: the
+    // plan gives what it asked for, the parts turned off here included.
+    // The parts chosen off for every app stay off too.
+    let kept_off: Vec<Part> = match (&kept, &record) {
+        _ if from_page => Vec::new(),
+        (Kept::Receipt(receipt), _) => choice::with_chosen(engine.env.home(), &receipt.off),
+        (Kept::Record, Some(record)) => choice::with_chosen(engine.env.home(), &record.off),
+        (Kept::Record, None) => choice::off(engine.env.home()),
+    };
+    let off: Vec<Part> = kept_off
+        .iter()
+        .copied()
+        .filter(|part| !client.turn_on.contains(part))
+        .collect();
+    // A part to turn on that the setup does not give needs the approval:
+    // the setup changes in Archestra. It starts from the parts that are on
+    // here, and the ones this run turns on.
+    // The approval chooses only the parts that connect the app to
+    // Archestra: a part that comes with them (the launch check) cannot be
+    // asked for. An approval for the other parts may bring it; with none
+    // to ask for, there is no approval to start.
+    let given = plan.shown_parts();
+    let missing = |part: &&Part| !given.contains(part);
+    let asks = client
+        .turn_on
+        .iter()
+        .filter(missing)
+        .any(|part| part.is_resource());
+    if let Some(part) = client
+        .turn_on
+        .iter()
+        .filter(missing)
+        .find(|part| !asks && !part.is_resource())
+    {
+        stays_off(&plan.revoke_token);
+        return Reconnected::Failed(format!(
+            "its setup has no {}, so archestra cannot turn it on",
+            part.label()
+        ));
+    }
+    if client.turn_on.iter().any(|part| !given.contains(part)) {
+        stays_off(&plan.revoke_token);
+        let on = |part: &Part| {
+            client.turn_on.contains(part) || (given.contains(part) && !kept_off.contains(part))
+        };
+        return Reconnected::NeedsParts(Wanted {
+            exclude: Part::ALL
+                .into_iter()
+                .filter(|part| part.is_resource() && !on(part))
+                .collect(),
+            off,
+        });
+    }
+    let plan = plan.without_parts(&off);
     engine
         .progress
         .event(&Event::started(id, client.label, plan.shown_parts(), false));
     let request = ConnectRequest {
+        off,
         base_url: remote.base_url().to_owned(),
         adopted: match &on_disk {
             Some(_) => Vec::new(),
@@ -249,6 +326,29 @@ enum Kept {
 
 /// The receipt is of the deployment at `remote`, whose context is
 /// `context`.
+/// The parts the person turned off on this computer for the app `id` of
+/// this deployment: in its receipt, or in what the deployment remembers,
+/// and the parts chosen off for every app.
+pub(super) fn kept_off(
+    home: &std::path::Path,
+    remote: &Remote,
+    context: Option<&Context>,
+    id: &str,
+) -> Vec<Part> {
+    if let Some(receipt) = receipt::load(home, id)
+        .ok()
+        .flatten()
+        .filter(|receipt| is_of(receipt, remote, context))
+    {
+        return choice::with_chosen(home, &receipt.off);
+    }
+    let kept = context
+        .and_then(|context| remembered::load(home, context, id))
+        .map(|record| record.off)
+        .unwrap_or_default();
+    choice::with_chosen(home, &kept)
+}
+
 fn is_of(receipt: &Receipt, remote: &Remote, context: Option<&Context>) -> bool {
     same_address(&receipt.base_url, remote.base_url())
         || matches!(
@@ -512,7 +612,9 @@ fn put_on_again(
     };
     match reconnect(engine, &reporter, &Client::of(app), context, None) {
         Reconnected::Connected(_) => Ok(()),
-        Reconnected::FirstTime(_) => Err("its deployment no longer gives its setup".to_owned()),
+        Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
+            Err("its deployment no longer gives its setup".to_owned())
+        }
         Reconnected::Failed(reason) => Err(reason),
     }
 }
@@ -544,6 +646,22 @@ pub(super) fn admit(home: &Path, remote: &Remote, manifest: Option<&Manifest>) -
                 .and_then(|id| contexts.by_deployment(id))
         })
         .cloned();
+    // A profile added the context while its deployment did not answer: the
+    // first answer must come from the deployment that the profile names.
+    if let (Some(target), Some(manifest)) = (&target, manifest)
+        && target.unanswered
+        && let (Some(named), Some(answered)) = (
+            target.deployment_id.as_deref(),
+            manifest.deployment_id.as_deref(),
+        )
+        && named != answered
+    {
+        return Err(failed(format!(
+            "The Archestra at {} is not the one that the profile of `{}` names. Nothing was changed.",
+            contexts::host_of(remote.base_url()),
+            target.name
+        )));
+    }
     if target.is_some() && target.as_ref().map(|target| &target.id) == contexts.current.as_ref() {
         return Ok(());
     }
@@ -787,7 +905,7 @@ pub(super) fn make_connected(
                     earlier: false,
                 });
             }
-            Reconnected::FirstTime(_) => {}
+            Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {}
             Reconnected::Failed(reason) => {
                 engine.progress.event(&Event::ended(
                     app.id,
@@ -832,7 +950,9 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
                     "connected".to_owned()
                 }
                 Reconnected::Connected(_) => "connected, sign-in needed".to_owned(),
-                Reconnected::FirstTime(_) => needs_approval_line(moved.app.id),
+                Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
+                    needs_approval_line(moved.app.id)
+                }
                 Reconnected::Failed(reason) => format!("failed: {reason}"),
             },
         ));
@@ -853,7 +973,21 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
 /// its next client, or after its last one, and takes back what it did.
 pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     let exit = match connect_deployment(name, host) {
-        Ok(exit) => exit,
+        // A deployment that signs this computer in: every app on it
+        // connects with the sign-in, or the sign-in comes first.
+        Ok((Exit::Done, Some(target))) => {
+            host.terminal.say("");
+            super::connecting::connect_within(
+                &ConnectArgs {
+                    context: Some(target),
+                    all: true,
+                    yes: true,
+                    ..ConnectArgs::default()
+                },
+                host,
+            )
+        }
+        Ok((exit, _)) => exit,
         Err(stop) => {
             host.terminal.warn(&stop.text);
             stop.exit
@@ -863,7 +997,13 @@ pub fn connect_context(name: Option<&str>, host: &mut Host<'_>) -> Exit {
     exit
 }
 
-fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, Stop> {
+/// Connects the deployment and the apps it remembers. With it, the name of
+/// the context when the deployment signs this computer in, so that the
+/// other apps connect with the sign-in too.
+fn connect_deployment(
+    name: Option<&str>,
+    host: &mut Host<'_>,
+) -> Result<(Exit, Option<String>), Stop> {
     let engine = Engine {
         env: host.env,
         runner: host.runner,
@@ -924,7 +1064,10 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
         // The person cancelled, in the middle or after the last client:
         // the run takes back what it did, as `connect --all` does.
         _ if cancel.is_requested() => {
-            return Ok(end_cancelled(&engine, &runtime, bridge, trail, terminal));
+            return Ok((
+                end_cancelled(&engine, &runtime, bridge, trail, terminal),
+                None,
+            ));
         }
         Ok(made) => made,
         Err(reason) => {
@@ -934,13 +1077,17 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
             for line in undone.lines() {
                 terminal.say(&line);
             }
-            return Ok(Exit::Failed);
+            return Ok((Exit::Failed, None));
         }
     };
+    let signs_in = manifest
+        .as_ref()
+        .filter(|manifest| manifest.cli_grant)
+        .map(|_| target.name.clone());
     let (name, address) = (&target.name, &target.base_url);
     if made.already {
         terminal.say(&format!("`{name}` (`{address}`) is connected already."));
-        return Ok(Exit::Done);
+        return Ok((Exit::Done, signs_in));
     }
     for moved in &made.on {
         if matches!(moved.end, Reconnected::FirstTime(_)) {
@@ -963,7 +1110,7 @@ fn connect_deployment(name: Option<&str>, host: &mut Host<'_>) -> Result<Exit, S
             "The MCP bridge is not linked to `{name}`, so it is stopped. `archestra bridge start` links it."
         ));
     }
-    Ok(Exit::Done)
+    Ok((Exit::Done, signs_in))
 }
 
 /// `archestra context disconnect [<name>]`: every client of the connected

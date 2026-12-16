@@ -23,7 +23,10 @@ import {
   ExternalConsultSchema,
   ExternalConsultSourceSchema,
 } from "@/types/openappa-external-consults";
-import { OpenAppaYellSchema } from "@/types/openappa-yell";
+import {
+  GuardrailLogAgentSchema,
+  OpenAppaYellSchema,
+} from "@/types/openappa-yell";
 
 const JSONL_ROW_CAP = 10_000;
 const ExportFormatSchema = z.enum(["json", "jsonl"]);
@@ -69,7 +72,9 @@ const EventsQuerySchema = z
     agentId: z
       .uuid()
       .optional()
-      .describe("Only yells raised by this agent; leaves consults out"),
+      .describe(
+        "Only consults whose request came through this agent, and yells it raised",
+      ),
     userId: z
       .string()
       .min(1)
@@ -113,7 +118,13 @@ const EventsQuerySchema = z
   .merge(CursorQuerySchema);
 
 const GuardrailEventSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("consult"), consult: ExternalConsultSchema }),
+  z.object({
+    type: z.literal("consult"),
+    consult: ExternalConsultSchema,
+    agent: GuardrailLogAgentSchema.nullable().describe(
+      "The agent the consult's request came through, when one was recorded and still exists",
+    ),
+  }),
   z.object({ type: z.literal("yell"), yell: OpenAppaYellSchema }),
 ]);
 
@@ -148,7 +159,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       return reply.send({
         data: page.data.map((event) =>
           event.type === "consult"
-            ? { type: event.type, consult: toExport(event.consult) }
+            ? { ...event, consult: toExport(event.consult) }
             : event,
         ),
         pagination: page.pagination,

@@ -19,9 +19,6 @@ import {
   claudeCodeSetup,
   claudeCustomHeaderLines,
 } from "../agents/claude-code";
-import { CLAUDE_CODE_GUARD_CLIENT } from "../guard/clients";
-import { CLAUDE_APPA_PERMISSION_TOOL_NAMES } from "../guard/clients/claude-code";
-import { buildStartupGuardContext } from "../guard/startup-guard";
 import { buildEnding } from "../steps/ending";
 import { describeMarketplaceContents } from "../steps/marketplace-copy";
 import { legacyServerNames } from "../steps/mcp";
@@ -31,13 +28,7 @@ import type {
   SetupScriptSkillsSection,
 } from "../types";
 import type { ConnectPlanInput } from "./index";
-import {
-  CLAUDE_CODE_STARTUP_BLOCK,
-  CLAUDE_CODE_UTILITY_SUBCOMMANDS,
-  claudeCodeStartupWrapper,
-  STARTUP_PROMPT_SKIP_FLAGS,
-  STARTUP_PROMPT_SKIP_SUBCOMMANDS,
-} from "./startup-wrapper";
+import { pluginStepId, skillsPart } from "./startup-descriptor";
 
 /**
  * Claude Code's plan for `archestra connect`: the same setup today's script
@@ -75,9 +66,6 @@ export function buildClaudeCodePlan(input: ConnectPlanInput): ConnectPlan {
         : proxySteps(ctx.proxy)
       : []),
     ...(ctx.skills ? skillsSteps(ctx.skills) : []),
-    ...(ctx.mcp || ctx.proxy || ctx.skills
-      ? launchSteps(ctx, input.plan.baseUrl)
-      : []),
   ];
   // A grant signs Claude Code in to the gateway itself: no sign-in to run.
   const ending = buildEnding(
@@ -90,7 +78,8 @@ export function buildClaudeCodePlan(input: ConnectPlanInput): ConnectPlan {
     needsGit: Boolean(ctx.skills),
     steps,
     ending: {
-      parts: ending.parts,
+      // The installer scripts add a launch check; the program's plan does not.
+      parts: ending.parts.filter((part) => part.name !== LAUNCH_CHECK_PART),
       signIn:
         ending.signIn && !grant
           ? {
@@ -194,127 +183,6 @@ function signOutCommand(gatewayName: string) {
 }
 // ===================================================================
 
-/**
- * What the launch check reads at each start: the startup check's descriptor
- * (`archestra-cli/src/startup_check/descriptor.rs`).
- */
-interface ClaudeCodeStartupDescriptor {
-  format: 1;
-  clientId: "claude-code";
-  label: string;
-  command: string;
-  promptName: string;
-  appName: string;
-  origin: string;
-  toolPrefix: string | null;
-  utilitySubcommands: string[];
-  nonInteractiveArgs: string[];
-  resources: Array<{
-    part: "tools" | "proxy" | "skills" | "plugins";
-    label: string;
-    failName: string;
-    query: "mcp" | "llm" | null;
-    ref: string | null;
-  }>;
-  prompt: { skipSubcommands: string[]; skipFlags: string[] } | null;
-  instructions: { url: string; token: string } | null;
-  refresh: { marketplace: string; plugins: string[] } | null;
-  permissions: {
-    serverName: string;
-    toolNames: string[];
-    stepId: string;
-  } | null;
-}
-
-function claudeCodeStartupDescriptor(
-  ctx: SetupScriptContext,
-  baseUrl: string,
-): ClaudeCodeStartupDescriptor {
-  const guard = buildStartupGuardContext(ctx);
-  const resources: ClaudeCodeStartupDescriptor["resources"] = [];
-  if (guard.proxy) {
-    resources.push({
-      part: "proxy",
-      label: `LLM proxy (${guard.proxy.providerLabel})`,
-      failName: `LLM proxy (${guard.proxy.ref ?? guard.proxy.providerLabel})`,
-      query: guard.proxy.ref ? "llm" : null,
-      ref: guard.proxy.ref,
-    });
-  }
-  if (guard.mcp) {
-    const label = ctx.skills?.connectionPlugin
-      ? "Connection plugin"
-      : "MCP gateway";
-    resources.push({
-      part: "tools",
-      label: `${label} (${guard.mcp.serverName})`,
-      failName: `${label} (${guard.mcp.ref ?? guard.mcp.serverName})`,
-      query: guard.mcp.ref ? "mcp" : null,
-      ref: guard.mcp.ref,
-    });
-  }
-  if (ctx.skills && !(ctx.mcp && ctx.skills.connectionPlugin)) {
-    const label = `${describeMarketplaceContents(ctx.skills).label} (${ctx.skills.marketplaceName})`;
-    resources.push({
-      part: skillsPart(ctx.skills),
-      label,
-      failName: label,
-      query: null,
-      ref: null,
-    });
-  }
-  const literal = ctx.mcp
-    ? claudeCodeAppaPermissionsAreLiteral(ctx.mcp)
-    : false;
-  return {
-    format: 1,
-    clientId: "claude-code",
-    label: CLAUDE_CODE_GUARD_CLIENT.label,
-    command: CLAUDE_CODE_GUARD_CLIENT.binary,
-    promptName: CLAUDE_CODE_GUARD_CLIENT.promptName,
-    appName: ctx.appName,
-    origin: guard.healthUrl
-      ? new URL(guard.healthUrl).origin
-      : new URL(baseUrl).origin,
-    toolPrefix: ctx.mcp?.toolPrefix ?? null,
-    utilitySubcommands: [...CLAUDE_CODE_UTILITY_SUBCOMMANDS],
-    nonInteractiveArgs: [...CLAUDE_CODE_GUARD_CLIENT.nonInteractiveArgPatterns],
-    resources,
-    prompt: ctx.mcp
-      ? {
-          skipSubcommands: [...STARTUP_PROMPT_SKIP_SUBCOMMANDS],
-          skipFlags: [...STARTUP_PROMPT_SKIP_FLAGS],
-        }
-      : null,
-    instructions:
-      ctx.mcp && ctx.managedInstructionsSource
-        ? {
-            url: ctx.managedInstructionsSource.url,
-            token: ctx.managedInstructionsSource.token,
-          }
-        : null,
-    refresh: ctx.skills
-      ? {
-          marketplace: ctx.skills.marketplaceName,
-          plugins: [
-            ...(describeMarketplaceContents(ctx.skills).hasSkills
-              ? [ctx.skills.marketplaceName]
-              : []),
-            ...(ctx.skills.pluginNames ?? []),
-          ],
-        }
-      : null,
-    permissions:
-      ctx.mcp && literal
-        ? {
-            serverName: ctx.mcp.serverName,
-            toolNames: [...CLAUDE_APPA_PERMISSION_TOOL_NAMES],
-            stepId: PERMISSIONS_STEP_ID,
-          }
-        : null,
-  };
-}
-
 /** `.claude.json`: user-scope MCP servers and the per-folder ones. */
 const CLAUDE_JSON: ConnectPathRef = {
   base: "claudeConfigHome",
@@ -327,10 +195,8 @@ const SETTINGS: ConnectPathRef = {
   rel: "settings.json",
 };
 
-const DESCRIPTOR_FILE: ConnectPathRef = {
-  base: "archestraDir",
-  rel: "connect/startup/claude-code.json",
-};
+/** The ending line of the installer scripts' launch check. */
+const LAUNCH_CHECK_PART = "Launch check";
 
 const PERMISSIONS_STEP_ID = "claude-code.permissions";
 
@@ -667,7 +533,7 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
     const ref = `${pluginName}@${marketplace}`;
     steps.push(
       install({
-        id: pluginStepId(pluginName, used),
+        id: pluginStepId({ appId: "claude-code", pluginName, used }),
         part: "plugins",
         ref,
         warn: `Could not install plugin — run 'claude plugin install ${ref}'.`,
@@ -675,57 +541,4 @@ function skillsSteps(skills: SetupScriptSkillsSection): ConnectStep[] {
     );
   }
   return steps;
-}
-
-function launchSteps(ctx: SetupScriptContext, baseUrl: string): ConnectStep[] {
-  const descriptor = claudeCodeStartupDescriptor(ctx, baseUrl);
-  return [
-    {
-      id: "claude-code.startup.descriptor",
-      part: "launch",
-      type: "fileWrite",
-      path: DESCRIPTOR_FILE,
-      content: `${JSON.stringify(descriptor, null, 2)}\n`,
-      mode: "private",
-    },
-    {
-      id: "claude-code.startup.wrapper",
-      part: "launch",
-      type: "profileBlock",
-      block: CLAUDE_CODE_STARTUP_BLOCK,
-      shells:
-        ctx.platform === "windows"
-          ? { powershell: claudeCodeStartupWrapper("powershell") }
-          : {
-              bash: claudeCodeStartupWrapper("bash"),
-              zsh: claudeCodeStartupWrapper("zsh"),
-            },
-    },
-    {
-      id: "claude-code.startup.notice",
-      part: "launch",
-      type: "note",
-      level: "ok",
-      text: "Launch check added. It runs each time you start claude.",
-    },
-  ];
-}
-
-/** A marketplace with only plugins belongs to the plugins part. */
-function skillsPart(skills: SetupScriptSkillsSection): "skills" | "plugins" {
-  return describeMarketplaceContents(skills).hasSkills ? "skills" : "plugins";
-}
-
-/** `claude-code.plugin.<slug>`, unique in the plan and valid as a step id. */
-function pluginStepId(pluginName: string, used: Set<string>): string {
-  const slug =
-    pluginName
-      .toLowerCase()
-      .replace(/[^a-z0-9._-]+/g, "-")
-      .replace(/^[^a-z0-9]+/, "")
-      .slice(0, 96) || "plugin";
-  let id = `claude-code.plugin.${slug}`;
-  for (let n = 2; used.has(id); n++) id = `claude-code.plugin.${slug}-${n}`;
-  used.add(id);
-  return id;
 }

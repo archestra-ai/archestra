@@ -158,6 +158,12 @@ unsafe fn function<F: Copy>(library: HMODULE, name: Name) -> Option<F> {
 
 /// The look that the person chose.
 pub(super) fn current() -> Look {
+    // The look tests show either theme without a change to the person's
+    // choice: ARCHESTRA_LOOK_THEME=light or dark.
+    #[cfg(test)]
+    if let Ok(theme) = std::env::var("ARCHESTRA_LOOK_THEME") {
+        return Look::choose(Some(u32::from(theme == "light")), false);
+    }
     Look::choose(apps_use_light_theme(), high_contrast())
 }
 
@@ -342,13 +348,52 @@ pub(super) fn accent(look: Look) -> look::Paint {
     look::accent(look, palette).unwrap_or_else(|| look::default_accent(look))
 }
 
-/// The theme of a button or of the box of the details: the dark one of
+/// The theme of a button or of a field: the dark one of
 /// Explorer in the dark look, else the one of the system.
 pub(super) fn control(control: HWND, dark: bool) {
+    themed(control, dark, "DarkMode_Explorer");
+}
+
+/// The theme of a box with a list that drops down: in the dark look the
+/// one of the dialogs that open files.
+pub(super) fn combo_box(control: HWND, dark: bool) {
+    if !control.is_null() {
+        themed(control, dark, "DarkMode_CFD");
+    }
+}
+
+/// A bar of progress in the dark look: no theme, so that it takes the
+/// colours its owner gives it; else the theme of the system.
+pub(super) fn progress_bar(control: HWND, dark: bool) {
     let Some(set) = system().set_window_theme else {
         return;
     };
-    let dark_theme = wide("DarkMode_Explorer");
+    if control.is_null() {
+        return;
+    }
+    let none = wide(" ");
+    let name = if dark {
+        none.as_ptr()
+    } else {
+        std::ptr::null()
+    };
+    // SAFETY: a control of ours; the names are NUL-terminated or null.
+    unsafe { set(control, name, name) };
+}
+
+/// The theme of a list and of its header: in the dark look the one of the
+/// item views of Explorer.
+pub(super) fn items_view(control: HWND, dark: bool) {
+    if !control.is_null() {
+        themed(control, dark, "DarkMode_ItemsView");
+    }
+}
+
+fn themed(control: HWND, dark: bool, dark_name: &str) {
+    let Some(set) = system().set_window_theme else {
+        return;
+    };
+    let dark_theme = wide(dark_name);
     let name = if dark {
         dark_theme.as_ptr()
     } else {

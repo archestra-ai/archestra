@@ -58,6 +58,10 @@ pub struct Manifest {
     /// gets `token` and `outcome` only.
     #[serde(default)]
     pub result_fields: Vec<String>,
+    /// The optional fields that each app of the start of an approval takes
+    /// (`exclude`). A deployment of before has none.
+    #[serde(default)]
+    pub start_fields: Vec<String>,
     /// The deployment gives a setup's fresh plan for the setup's token, and
     /// takes the outcome `disconnected` in a result: a client that was
     /// taken off this computer connects again with no approval. A
@@ -180,6 +184,7 @@ fn resolve(path: &ProbePath, env: &Environment) -> Option<PathBuf> {
         Base::ArchestraDir,
         Base::ClaudeConfigDir,
         Base::ClaudeConfigHome,
+        Base::CodexHome,
     ]
     .into_iter()
     .find(|base| base.name() == path.base)?;
@@ -211,6 +216,11 @@ impl Manifest {
         ["parts", "signIn"]
             .iter()
             .all(|field| self.result_fields.iter().any(|taken| taken == field))
+    }
+
+    /// The start of an approval takes the parts that an app starts without.
+    pub fn takes_start_exclude(&self) -> bool {
+        self.start_fields.iter().any(|field| field == "exclude")
     }
 
     pub fn app(&self, id: &str) -> Option<&ManifestApp> {

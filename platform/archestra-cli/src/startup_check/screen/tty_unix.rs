@@ -44,7 +44,7 @@ impl Tty {
         }
         let saved = tcgetattr(&file).ok()?;
         let mut modes = saved.clone();
-        // Ctrl-C arrives as a key: the screen reads it as Space.
+        // Ctrl-C arrives as a key.
         modes
             .local_modes
             .remove(LocalModes::ICANON | LocalModes::ECHO | LocalModes::ISIG | LocalModes::IEXTEN);
@@ -136,26 +136,42 @@ impl Tty {
         }
     }
 
-    /// The rest of an escape sequence, so its last byte does not read as a
-    /// key: CSI (`ESC [` … final byte), SS3 (`ESC O` and one byte), or Alt
-    /// with a key. Returns whether anything followed the Esc.
-    fn skip_sequence(&mut self) -> io::Result<bool> {
+    /// The key of an escape sequence, read to its end so that its last byte
+    /// does not read as a key: CSI (`ESC [` … final byte), SS3 (`ESC O` and
+    /// one byte), or Alt with a key. Nothing after the Esc: a lone Esc.
+    fn sequence(&mut self) -> io::Result<Key> {
         match self.next_byte()? {
-            None => Ok(false),
+            None => Ok(Key::Esc),
             Some(b'[') => {
+                let mut body = Vec::new();
                 while let Some(byte) = self.next_byte()? {
+                    body.push(byte);
                     if (0x40..=0x7e).contains(&byte) {
                         break;
                     }
                 }
-                Ok(true)
+                Ok(csi_key(&body))
             }
-            Some(b'O') => {
-                self.next_byte()?;
-                Ok(true)
-            }
-            Some(_) => Ok(true),
+            Some(b'O') => Ok(match self.next_byte()? {
+                Some(byte) => csi_key(&[byte]),
+                None => Key::Other,
+            }),
+            Some(_) => Ok(Key::Other),
         }
+    }
+}
+
+/// The key of the body of a CSI or SS3 sequence: the arrows up and down,
+/// Page Up and Down, Home and End.
+fn csi_key(body: &[u8]) -> Key {
+    match body {
+        [b'A'] => Key::Up,
+        [b'B'] => Key::Down,
+        [b'H'] | [b'1', b'~'] | [b'7', b'~'] => Key::Home,
+        [b'F'] | [b'4', b'~'] | [b'8', b'~'] => Key::End,
+        [b'5', b'~'] => Key::PageUp,
+        [b'6', b'~'] => Key::PageDown,
+        _ => Key::Other,
     }
 }
 
@@ -165,26 +181,33 @@ impl Terminal for Tty {
             return Ok(None);
         }
         let key = match self.byte()? {
-            b' ' | 0x03 => Key::Space,
+            b' ' => Key::Space,
+            0x03 => Key::Interrupt,
             b'\r' | b'\n' => Key::Enter,
+            b'a' | b'A' => Key::A,
             b'd' | b'D' => Key::D,
             b'n' | b'N' => Key::N,
+            b'p' | b'P' => Key::P,
+            b'q' | b'Q' => Key::Q,
             b'y' | b'Y' => Key::Y,
-            0x1b => {
-                if self.skip_sequence()? {
-                    Key::Other
-                } else {
-                    Key::Esc
-                }
-            }
+            b'\t' => Key::Tab,
+            0x7f | 0x08 => Key::Backspace,
+            0x1b => self.sequence()?,
             lead @ 0xc0..=0xff => {
                 // The rest of a UTF-8 character.
                 let more = lead.leading_ones().saturating_sub(1);
+                let mut bytes = vec![lead];
                 for _ in 0..more {
-                    self.next_byte()?;
+                    if let Some(byte) = self.next_byte()? {
+                        bytes.push(byte);
+                    }
                 }
-                Key::Other
+                std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| text.chars().next())
+                    .map_or(Key::Other, Key::Char)
             }
+            byte @ 0x21..=0x7e => Key::Char(char::from(byte)),
             _ => Key::Other,
         };
         Ok(Some(key))

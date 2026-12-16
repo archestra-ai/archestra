@@ -12,6 +12,7 @@ import {
 import {
   CONNECT_APP_FOOTPRINT,
   type ConnectFootprintEntry,
+  type ConnectPathRef,
 } from "@archestra/shared/connect";
 import { defaultConnectChoices } from "@archestra/shared/connect-defaults";
 import type { ConnectSetupPart } from "@archestra/shared/connection-setup";
@@ -26,14 +27,16 @@ export type RequestedApp = ClientConnectionRequest["clients"][number];
 
 /**
  * The apps the approval shows, in the request's order. An app that is
- * connected and current is shown only when its setup was revoked: approving
- * connects it again.
+ * connected and current is shown only when its setup was revoked, or when a
+ * click on the Connect page asked for other choices: approving connects it
+ * again.
  */
 export function shownRequestApps(
   clients: readonly RequestedApp[],
 ): RequestedApp[] {
   return clients.filter(
-    (app) => app.mode !== "current" || app.revokedInArchestra,
+    (app) =>
+      app.mode !== "current" || app.revokedInArchestra || app.fromPage !== null,
   );
 }
 
@@ -46,14 +49,57 @@ export interface RowStart {
   gatewayId: string | null;
   /** The earlier setup's provider; null: the page's default provider. */
   provider: SupportedProvider | null;
+  /** Plugins kept on the Connect page, by slug; null: every plugin on offer. */
+  pluginSlugs: string[] | null;
 }
 
 /**
- * The row starts from the app's earlier setup when the request has one, else
- * from the Connect page defaults. How models authenticate and the base URL
- * are not carried over: an admin decides the first, and the page the second.
+ * The row starts from the choices the person made on the Connect page when
+ * its click started the request: they just made them. Else from the app's
+ * earlier setup when the request has one, else from the Connect page
+ * defaults; with the parts the program asked for when the person turned a
+ * part on in the terminal or the tray icon. How models authenticate and the base URL are not carried over:
+ * an admin decides the first, and the page the second.
  */
 export function rowStart(app: RequestedApp): RowStart {
+  const earlier = earlierStart(app);
+  const page = app.fromPage;
+  if (!page) return withProgramParts(earlier, app.fromProgram);
+  return {
+    exclude: OPTIONAL_PARTS.filter((part) => page.exclude.includes(part)),
+    // The page picks no skills one by one, nor a model: those stay the
+    // earlier setup's. Its plugins are its own, by slug.
+    preset: { ...earlier.preset, pluginIds: null },
+    gatewayId: page.gateway ?? earlier.gatewayId,
+    provider: earlier.provider,
+    pluginSlugs: page.plugins,
+  };
+}
+
+/**
+ * The earlier start with the parts the program asked for. A part that the
+ * earlier setup left out starts from the defaults of that part: nothing of
+ * it was picked before.
+ */
+function withProgramParts(
+  earlier: RowStart,
+  program: RequestedApp["fromProgram"],
+): RowStart {
+  if (!program) return earlier;
+  const turnedOn = (part: ConnectSetupPart) =>
+    earlier.exclude.includes(part) && !program.exclude.includes(part);
+  return {
+    ...earlier,
+    exclude: OPTIONAL_PARTS.filter((part) => program.exclude.includes(part)),
+    preset: {
+      model: turnedOn("proxy") ? null : earlier.preset.model,
+      skillIds: turnedOn("skills") ? null : earlier.preset.skillIds,
+      pluginIds: turnedOn("plugins") ? null : earlier.preset.pluginIds,
+    },
+  };
+}
+
+function earlierStart(app: RequestedApp): RowStart {
   const previous = app.previous;
   if (!previous) {
     const defaults = defaultConnectChoices(app.clientId);
@@ -62,6 +108,7 @@ export function rowStart(app: RequestedApp): RowStart {
       preset: { model: null, skillIds: null, pluginIds: null },
       gatewayId: null,
       provider: null,
+      pluginSlugs: null,
     };
   }
   // The server sends no provider for a setup that did not route its models.
@@ -85,13 +132,16 @@ export function rowStart(app: RequestedApp): RowStart {
     },
     gatewayId: previous.mcpGatewayId,
     provider,
+    pluginSlugs: null,
   };
 }
 
 /** The row's status, as `archestra connect` names it in the terminal. */
 export function rowStatus(app: RequestedApp, appName: string): string {
   if (app.revokedInArchestra) return `Disconnected in ${appName}`;
-  return app.mode === "update" ? "Update available" : "Not connected";
+  if (app.mode === "update") return "Update available";
+  // A connected app shows when the Connect page chose other parts for it.
+  return app.mode === "current" ? "Connected" : "Not connected";
 }
 
 /** Under the app's name: where its choices start, when that needs saying. */
@@ -103,10 +153,15 @@ export function rowStartsFrom(params: {
 }): string | null {
   const { app, label, deviceName, appName } = params;
   if (app.revokedInArchestra)
-    return app.previous
+    return app.previous && !app.fromPage
       ? `You revoked its access in ${appName}. Approving connects it again, starting from its earlier choices.`
       : `You revoked its access in ${appName}. Approving connects it again.`;
+  if (app.mode === "current" && app.fromPage)
+    return "Starts from your choices on the Connect page.";
   if (app.mode !== "update") return null;
+  if (app.fromPage) return "Starts from your choices on the Connect page.";
+  if (app.fromProgram)
+    return "Starts from its current setup, with the parts you turned on.";
   if (!app.previous) return "Starts from the default choices.";
   return app.previous.source === "receipt"
     ? "Starts from the choices of its current setup."
@@ -146,6 +201,9 @@ export function programChanges(params: {
       note: null,
     };
   const paths = [...new Set(footprint.map(shownPath))].map(shown);
+  const moved = footprint
+    .map((entry) => BASE_FOLDERS[entry.path.base].env)
+    .find((env) => env !== null);
   return {
     lead: `${PROGRAM_NAME} may change these on ${computer}:`,
     items: [
@@ -159,12 +217,8 @@ export function programChanges(params: {
         path: false,
       },
     ],
-    note: footprint.some(
-      (entry) =>
-        entry.path.base === "claudeConfigDir" ||
-        entry.path.base === "claudeConfigHome",
-    )
-      ? `If CLAUDE_CONFIG_DIR is set on ${computer}, ${label}'s files are in that folder instead.`
+    note: moved
+      ? `If ${moved} is set on ${computer}, ${label}'s files are in that folder instead.`
       : null,
   };
 }
@@ -182,6 +236,22 @@ export function joinNames(names: readonly string[]): string {
 const OPTIONAL_PARTS = ["skills", "proxy", "plugins"] as const;
 
 /**
+ * Where each path base is when no variable moves it, and the variable that
+ * moves it. `claudeConfigHome` is the home folder unless CLAUDE_CONFIG_DIR is
+ * set.
+ */
+const BASE_FOLDERS: Record<
+  ConnectPathRef["base"],
+  { folder: string; env: string | null }
+> = {
+  home: { folder: "~/", env: null },
+  archestraDir: { folder: "~/.archestra/", env: null },
+  claudeConfigDir: { folder: "~/.claude/", env: "CLAUDE_CONFIG_DIR" },
+  claudeConfigHome: { folder: "~/", env: "CLAUDE_CONFIG_DIR" },
+  codexHome: { folder: "~/.codex/", env: "CODEX_HOME" },
+};
+
+/**
  * A footprint path as a person finds it: the program's own folder as a
  * whole, a file at the top of its folder by name, and anything deeper by the
  * first folder it is in.
@@ -189,8 +259,7 @@ const OPTIONAL_PARTS = ["skills", "proxy", "plugins"] as const;
 function shownPath(entry: ConnectFootprintEntry): string {
   const { base, rel } = entry.path;
   if (base === "archestraDir") return "~/.archestra/";
-  // `claudeConfigHome` is the home folder unless CLAUDE_CONFIG_DIR is set.
-  const folder = base === "claudeConfigDir" ? "~/.claude/" : "~/";
+  const { folder } = BASE_FOLDERS[base];
   const [first, ...rest] = rel.split("/");
   if (!first) return folder;
   return rest.length > 0 || entry.folder

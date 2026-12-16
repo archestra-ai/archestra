@@ -14,17 +14,12 @@ import {
   CLAUDE_APPA_PERMISSIONS_SKIPPED_WARNING,
   claudeCodeAppaPermissionRules,
 } from "../agents/claude-code";
-import { CLAUDE_APPA_PERMISSION_TOOL_NAMES } from "../guard/clients/claude-code";
 import type {
   SetupScriptContext,
   SetupScriptProxySection,
   SetupScriptSkillsSection,
 } from "../types";
 import { buildClaudeCodePlan } from "./claude-code";
-import {
-  CLAUDE_CODE_STARTUP_BLOCK,
-  claudeCodeStartupWrapper,
-} from "./startup-wrapper";
 
 const ORIGIN = "https://archestra.example.com";
 
@@ -119,17 +114,11 @@ function step<T extends ConnectPlan["steps"][number]["type"]>(
   return found as Extract<ConnectPlan["steps"][number], { type: T }>;
 }
 
-function descriptor(built: ConnectPlan) {
-  return JSON.parse(
-    step(built, "claude-code.startup.descriptor", "fileWrite").content,
-  );
-}
-
 const CLAUDE_JSON = { base: "claudeConfigHome", rel: ".claude.json" };
 const SETTINGS = { base: "claudeConfigDir", rel: "settings.json" };
 
 describe("buildClaudeCodePlan", () => {
-  test("sets up every part in today's order, each step tagged with its part", () => {
+  test("sets up every part in today's order, each step tagged with its part, and no launch check", () => {
     const built = plan(context());
     expect(built.steps.map((s) => [s.id, s.part])).toEqual([
       ["claude-code.mcp.local.0", "tools"],
@@ -145,9 +134,6 @@ describe("buildClaudeCodePlan", () => {
       ["claude-code.skills", "skills"],
       ["claude-code.plugin.acme-tools", "plugins"],
       ["claude-code.plugin.acme-review", "plugins"],
-      ["claude-code.startup.descriptor", "launch"],
-      ["claude-code.startup.wrapper", "launch"],
-      ["claude-code.startup.notice", "launch"],
     ]);
     expect(built.needsGit).toBe(true);
     expect(built).toMatchObject({
@@ -193,11 +179,6 @@ describe("buildClaudeCodePlan", () => {
         values: claudeCodeAppaPermissionRules(MCP),
       },
     );
-    expect(descriptor(built).permissions).toEqual({
-      serverName: "prod_gateway",
-      toolNames: [...CLAUDE_APPA_PERMISSION_TOOL_NAMES],
-      stepId: "claude-code.permissions",
-    });
   });
 
   test("a gateway name that cannot be a rule gets today's warning instead", () => {
@@ -211,7 +192,6 @@ describe("buildClaudeCodePlan", () => {
     expect(built.steps.map((s) => s.id)).not.toContain(
       "claude-code.permissions.notice",
     );
-    expect(descriptor(built).permissions).toBeNull();
   });
 
   test("a virtual key goes into the env and replaces no provider sign-in", () => {
@@ -340,28 +320,7 @@ describe("buildClaudeCodePlan", () => {
     expect(built.steps.map((s) => [s.id, s.part])).toEqual([
       ["claude-code.marketplace", "plugins"],
       ["claude-code.plugin.acme-tools", "plugins"],
-      ["claude-code.startup.descriptor", "launch"],
-      ["claude-code.startup.wrapper", "launch"],
-      ["claude-code.startup.notice", "launch"],
     ]);
-    const read = descriptor(built);
-    expect(read.resources).toEqual([
-      {
-        part: "plugins",
-        label: "Plugins marketplace (acme-skills)",
-        failName: "Plugins marketplace (acme-skills)",
-        query: null,
-        ref: null,
-      },
-    ]);
-    expect(read.refresh).toEqual({
-      marketplace: "acme-skills",
-      plugins: ["acme-tools"],
-    });
-    // Without a gateway or proxy in the URLs, the origin is the one redeemed on.
-    expect(read.origin).toBe(ORIGIN);
-    expect(read.prompt).toBeNull();
-    expect(read.instructions).toBeNull();
   });
 
   test("two plugin names that make the same id stay apart", () => {
@@ -373,88 +332,12 @@ describe("buildClaudeCodePlan", () => {
     ).toEqual(["claude-code.plugin.a-b", "claude-code.plugin.a-b-2"]);
   });
 
-  test("the launch check's descriptor carries what the check needs", () => {
-    const read = descriptor(plan(context()));
-    expect(read).toMatchObject({
-      format: 1,
-      clientId: "claude-code",
-      label: "Claude Code",
-      command: "claude",
-      promptName: "Claude",
-      appName: "Archestra",
-      origin: ORIGIN,
-      toolPrefix: "archestra__",
-      nonInteractiveArgs: ["-p", "--print"],
-      instructions: {
-        url: `${ORIGIN}/v1/connection-instructions`,
-        token: "cmi1_instructions_token",
-      },
-      refresh: {
-        marketplace: "acme-skills",
-        plugins: ["acme-skills", "acme-tools", "Acme Review"],
-      },
-    });
-    expect(read.utilitySubcommands).toContain("mcp");
-    expect(read.prompt.skipFlags).toContain("--append-system-prompt-file");
-    // Today's labels and fail names, in today's order.
-    expect(read.resources).toEqual([
-      {
-        part: "proxy",
-        label: "LLM proxy (Anthropic)",
-        failName: "LLM proxy (profile-123)",
-        query: "llm",
-        ref: "profile-123",
-      },
-      {
-        part: "tools",
-        label: "MCP gateway (prod_gateway)",
-        failName: "MCP gateway (prod-gateway)",
-        query: "mcp",
-        ref: "prod-gateway",
-      },
-      {
-        part: "skills",
-        label: "Skills + plugins marketplace (acme-skills)",
-        failName: "Skills + plugins marketplace (acme-skills)",
-        query: null,
-        ref: null,
-      },
-    ]);
-    expect(
-      step(plan(context()), "claude-code.startup.descriptor", "fileWrite"),
-    ).toMatchObject({
-      path: { base: "archestraDir", rel: "connect/startup/claude-code.json" },
-      mode: "private",
-    });
-  });
-
-  test("the launch check goes into bash and zsh, or PowerShell on Windows", () => {
-    expect(
-      step(plan(context()), "claude-code.startup.wrapper", "profileBlock"),
-    ).toMatchObject({
-      block: CLAUDE_CODE_STARTUP_BLOCK,
-      shells: {
-        bash: claudeCodeStartupWrapper("bash"),
-        zsh: claudeCodeStartupWrapper("zsh"),
-      },
-    });
-    const windows = step(
-      plan(context({ platform: "windows" })),
-      "claude-code.startup.wrapper",
-      "profileBlock",
-    );
-    expect(windows.shells).toEqual({
-      powershell: claudeCodeStartupWrapper("powershell"),
-    });
-  });
-
-  test("ends with today's summary, sign-in and launch", () => {
+  test("ends with today's summary, sign-in and the start command, with no launch check", () => {
     const built = plan(context());
     expect(built.ending.parts.map((part) => part.name)).toEqual([
       "Tools",
       "LLM proxy",
       "Skills, plugins",
-      "Launch check",
     ]);
     expect(built.ending.signIn).toEqual({
       argv: ["claude", "mcp", "login", "prod_gateway"],

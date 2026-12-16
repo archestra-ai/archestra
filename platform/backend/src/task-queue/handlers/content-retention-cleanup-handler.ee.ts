@@ -30,7 +30,7 @@ export async function handleContentRetentionCleanup(): Promise<void> {
       const deleted = await InteractionModel.deleteExpired({
         retentionDays: llmLogsDays,
       });
-      logger.info(
+      logger[deleted > 0 ? "info" : "debug"](
         { deleted, retentionDays: llmLogsDays },
         "interaction retention sweep: complete",
       );
@@ -48,7 +48,7 @@ export async function handleContentRetentionCleanup(): Promise<void> {
       const deleted = await OpenappaExternalConsultModel.deleteExpired({
         retentionDays: llmLogsDays,
       });
-      logger.info(
+      logger[deleted > 0 ? "info" : "debug"](
         { deleted, retentionDays: llmLogsDays },
         "external consult retention sweep: complete",
       );
@@ -65,7 +65,7 @@ export async function handleContentRetentionCleanup(): Promise<void> {
       const deleted = await McpToolCallModel.deleteExpired({
         retentionDays: mcpLogsDays,
       });
-      logger.info(
+      logger[deleted > 0 ? "info" : "debug"](
         { deleted, retentionDays: mcpLogsDays },
         "mcp tool-call retention sweep: complete",
       );
@@ -80,7 +80,7 @@ export async function handleContentRetentionCleanup(): Promise<void> {
   if (chatConversationsDays > 0) {
     try {
       const deleted = await sweepExpiredConversations(chatConversationsDays);
-      logger.info(
+      logger[deleted > 0 ? "info" : "debug"](
         { deleted, retentionDays: chatConversationsDays },
         "conversation retention sweep: complete",
       );

@@ -36,14 +36,29 @@ pub use crate::connect::removal::BEDROCK_NOTE;
 /// A key, as the screen tells keys apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
-    /// Space, and Ctrl-C (it arrives as a byte with signals off).
     Space,
+    /// Ctrl-C: it arrives as a key with signals off. The startup check
+    /// reads it as Space ([`super::TerminalScreen`]).
+    Interrupt,
     Enter,
-    /// A lone Esc. An arrow or function key is [`Key::Other`].
+    /// A lone Esc. A function key is [`Key::Other`].
     Esc,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    A,
     D,
     N,
+    P,
+    Q,
     Y,
+    Tab,
+    Backspace,
+    /// A character that is no other key, typed in a text field.
+    Char(char),
     Other,
 }
 
@@ -73,14 +88,6 @@ pub trait Probe {
     fn busy(&self) -> bool;
     /// The finished request: `Some(None)` is no answer.
     fn poll(&mut self) -> Option<Option<Health>>;
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Confirm {
-    /// Disconnected, or the terminal went away: the screen ends.
-    Done,
-    /// Esc: back to where the confirmation opened.
-    Back,
 }
 
 /// A line of the screen under the header.
@@ -156,7 +163,6 @@ pub struct Flow<'a> {
     panel_seen: bool,
     dwell: bool,
     app_disconnected: bool,
-    wait_spent: Duration,
     /// The setup's LLM proxy is the Bedrock one: its disconnect leaves a
     /// note.
     bedrock: bool,
@@ -201,7 +207,6 @@ impl<'a> Flow<'a> {
             panel_seen: false,
             dwell: false,
             app_disconnected: false,
-            wait_spent: Duration::ZERO,
             bedrock,
             notes: Vec::new(),
         }
@@ -218,21 +223,11 @@ impl<'a> Flow<'a> {
             .collect();
         self.show_keys();
         self.spin_start(0, self.resources[0].label.clone());
-        let mut resumed = false;
-        loop {
-            self.wait_for_health(resumed);
-            if !self.disconnect_asked {
-                break;
-            }
-            // [D] while the request was out: ask at once, under the rows.
-            self.disconnect_asked = false;
-            if self.confirm() == Confirm::Done {
-                return self.finish();
-            }
-            // Esc: the wait carries on where it stopped.
-            self.show_keys();
-            self.spin_start(0, self.resources[0].label.clone());
-            resumed = true;
+        self.wait_for_health();
+        if std::mem::take(&mut self.disconnect_asked) {
+            // [D] while the request was out: the app goes at once.
+            self.disconnect_now();
+            return self.finish();
         }
         if self.skip_now {
             return self.finish();
@@ -298,17 +293,12 @@ impl<'a> Flow<'a> {
             self.offer_launch_keys();
         } else {
             self.clear_below();
-            let mut result = Confirm::Back;
-            if self.disconnect_asked {
-                self.disconnect_asked = false;
-                result = self.confirm();
-            }
-            if result == Confirm::Back {
-                if self.health.is_some() {
-                    self.prompt_down(&down);
-                } else {
-                    self.prompt_outage();
-                }
+            if std::mem::take(&mut self.disconnect_asked) {
+                self.disconnect_now();
+            } else if self.health.is_some() {
+                self.prompt_down(&down);
+            } else {
+                self.prompt_outage();
             }
         }
         self.finish()
@@ -316,20 +306,15 @@ impl<'a> Flow<'a> {
 
     // ---- The health wait --------------------------------------------------
 
-    fn wait_for_health(&mut self, resumed: bool) {
+    fn wait_for_health(&mut self) {
         let mut next_attempt: Option<Duration> = None;
         let mut next_delay: u64 = 1;
         // The budget starts when the first request finished without an
-        // answer; a resumed wait goes on from the time already spent, and
-        // asks again at once.
-        let mut start = resumed.then(|| self.clock.now().saturating_sub(self.wait_spent));
-        let mut last_elapsed = self.wait_spent;
+        // answer.
+        let mut start: Option<Duration> = None;
+        let mut last_elapsed = Duration::ZERO;
         let mut note = String::new();
-        if resumed {
-            next_attempt = Some(self.clock.now());
-        } else {
-            self.probe.start();
-        }
+        self.probe.start();
         loop {
             match self.canvas.terminal.read_key(Some(TICK)) {
                 Ok(Some(Key::N)) => {
@@ -404,7 +389,6 @@ impl<'a> Flow<'a> {
                 self.spin_start(0, format!("{}{note}", self.resources[0].label));
             }
         }
-        self.wait_spent = last_elapsed;
         if self.panel_shown {
             self.panel_shown = false;
             self.show_keys();
@@ -539,47 +523,10 @@ impl<'a> Flow<'a> {
         self.canvas.draw();
     }
 
-    /// `[D]`: one more key before the removal. Enter disconnects the whole
-    /// app; Esc goes back. Keys typed before it showed do not count.
-    fn confirm(&mut self) -> Confirm {
-        self.canvas.terminal.drop_typed_ahead();
-        let p = self.palette;
-        let room = self.panel_room();
-        let mut lines = Vec::new();
-        if room >= 3 {
-            lines.push(format!(
-                "  {}Disconnect {} from {}?{}",
-                p.logo, self.descriptor.label, self.descriptor.app_name, p.reset
-            ));
-        }
-        if room >= 5 {
-            lines.push(String::new());
-        }
-        lines.extend(self.disconnect_key_lines(room >= 4));
-        if room >= 2 {
-            lines.push(format!("  {}[Esc]{}    Back", p.accent, p.reset));
-        }
-        self.set_panel(lines);
-        let confirmed = loop {
-            match self.canvas.terminal.read_key(None) {
-                Ok(Some(Key::Enter)) => break true,
-                Ok(Some(Key::Esc)) => break false,
-                Ok(_) => {}
-                // The terminal went away: leave, with nothing removed.
-                Err(_) => {
-                    self.clear_below();
-                    return Confirm::Done;
-                }
-            }
-        };
+    /// `[D]`: the whole app is disconnected at once.
+    fn disconnect_now(&mut self) {
         self.clear_below();
-        if confirmed {
-            self.disconnect_app();
-            return Confirm::Done;
-        }
-        // Nothing typed here is for the screen Esc goes back to.
-        self.canvas.terminal.drop_typed_ahead();
-        Confirm::Back
+        self.disconnect_app();
     }
 
     /// Something is down: `(Y/n)` disconnects all of it. A key typed during
@@ -646,20 +593,18 @@ impl<'a> Flow<'a> {
     /// A healthy launch: the keys stay up for a moment for `[D]`. Any other
     /// key ends the moment; it is not an answer here.
     fn offer_launch_keys(&mut self) {
-        loop {
-            let mut asked = std::mem::take(&mut self.disconnect_asked);
-            if !asked && self.pending.is_none() {
-                match self.canvas.terminal.read_key(Some(KEYS_WAIT)) {
-                    Ok(Some(Key::D)) => asked = true,
-                    Ok(Some(other)) => self.pending = Some(other),
-                    _ => {}
-                }
+        let mut asked = std::mem::take(&mut self.disconnect_asked);
+        if !asked && self.pending.is_none() {
+            match self.canvas.terminal.read_key(Some(KEYS_WAIT)) {
+                Ok(Some(Key::D)) => asked = true,
+                Ok(Some(other)) => self.pending = Some(other),
+                _ => {}
             }
+        }
+        if asked {
+            self.disconnect_now();
+        } else {
             self.clear_below();
-            if !asked || self.confirm() == Confirm::Done {
-                return;
-            }
-            self.show_keys();
         }
     }
 

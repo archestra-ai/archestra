@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::runtime::Runtime;
 
-use super::moving::{self, Client, Done, Reconnected, Trail};
+use super::moving::{self, Client, Done, Reconnected, Trail, Wanted};
 use super::signing_in::{self, Seams, SignInRequest, SignedIn};
 use super::{
     ConnectArgs, Exit, Host, Stop, System, columns, failed, host_of, known_app, names,
@@ -65,6 +65,18 @@ pub fn connect(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
         host.progress.event(&Event::End { code: exit.code() });
     }
     exit
+}
+
+/// [`connect`] as a step of another run, which ends the events itself.
+pub(super) fn connect_within(args: &ConnectArgs, host: &mut Host<'_>) -> Exit {
+    let mut handed_over = false;
+    match run(args, host, &mut handed_over) {
+        Ok(exit) => exit,
+        Err(stop) => {
+            host.terminal.warn(&stop.text);
+            stop.exit
+        }
+    }
 }
 
 fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Result<Exit, Stop> {
@@ -308,6 +320,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     // The clients that need the approval, each with the setup that the
     // deployment no longer gives.
     let mut first: Vec<(&Row<'_>, Option<String>)> = Vec::new();
+    // The clients that turn on a part their setup does not have: what
+    // their approval starts from.
+    let mut wanted: Vec<(String, Wanted)> = Vec::new();
     let mut stopped = false;
     // What the deployment connected again on its way in.
     for moved in made.on {
@@ -321,7 +336,11 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             {
                 first.push((row, stale));
             }
-            Reconnected::FirstTime(_) => {
+            Reconnected::NeedsParts(parts) if ids.contains(&row.app.id) => {
+                wanted.push((row.app.id.clone(), parts));
+                first.push((row, None));
+            }
+            Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
                 moving::say_needs_approval(&engine, &row.app.id, &row.app.label);
                 ended.push((row, Ended::NeedsApproval));
             }
@@ -366,6 +385,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             id,
             label: &row.app.label,
             spec,
+            turn_on: args.parts.clone(),
         };
         // The page follows a run that names one client.
         let page_run = run.filter(|_| ids.len() == 1);
@@ -386,6 +406,11 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 ended.push((*row, Ended::NeedsApproval));
             }
             Reconnected::FirstTime(stale) => first.push((*row, stale)),
+            // The approval adds the parts the setup does not have.
+            Reconnected::NeedsParts(parts) => {
+                wanted.push((row.app.id.clone(), parts));
+                first.push((*row, None));
+            }
             Reconnected::Failed(reason) => {
                 progress.event(&Event::ended(id, AppState::Failed, Some(reason.clone())));
                 ended.push((*row, Ended::Failed(reason)));
@@ -408,13 +433,61 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         } else {
             NOTHING_CHANGED
         };
+        // A deployment of before starts the approval from the earlier setup:
+        // the person ticks the part there.
+        if !manifest.takes_start_exclude() && !args.parts.is_empty() {
+            for (id, _) in &wanted {
+                if let Some((row, _)) = first.iter().find(|(row, _)| row.app.id == *id) {
+                    // The launch check comes with the others: none to tick.
+                    let names: Vec<&str> = args
+                        .parts
+                        .iter()
+                        .filter(|part| part.is_resource())
+                        .map(|part| part.label())
+                        .collect();
+                    if names.is_empty() {
+                        continue;
+                    }
+                    terminal.say(&format!(
+                        "{}: the approval starts from the earlier setup. Turn on {} there.",
+                        row.app.label,
+                        names.join(", ")
+                    ));
+                }
+            }
+        }
         let requested: Vec<RequestedApp> = first
             .iter()
-            .map(|(row, stale)| row.requested(stale.as_deref()))
+            .map(|(row, stale)| RequestedApp {
+                exclude: wanted
+                    .iter()
+                    .find(|(id, _)| *id == row.app.id)
+                    .filter(|_| manifest.takes_start_exclude())
+                    .map(|(_, parts)| parts.exclude.clone()),
+                ..row.requested(stale.as_deref())
+            })
             .collect();
         // A run of the page names one client: it is named where the run
         // asks for one client only.
         let page_run = run.filter(|_| ids.len() == 1);
+        // The parts each client keeps off on this computer, but the ones this
+        // run turns on. A fresh approval keeps them off, unless it starts
+        // from the Connect page's choices. Read now, while the old receipt
+        // is still here.
+        let offs: Vec<(String, Vec<Part>)> = first
+            .iter()
+            .map(|(row, _)| {
+                let id = &row.app.id;
+                let off = match wanted.iter().find(|(wanted, _)| wanted == id) {
+                    Some((_, parts)) => parts.off.clone(),
+                    None => moving::kept_off(&home, &remote, context.as_ref(), id)
+                        .into_iter()
+                        .filter(|part| !args.parts.contains(part))
+                        .collect(),
+                };
+                (id.clone(), off)
+            })
+            .collect();
         // Signed in: no approval. A deployment that no longer has the sign-in
         // (or that is older than the route) asks for the approval.
         let prepared = if signed_in {
@@ -459,6 +532,12 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                     },
                     approved,
                 )
+            }
+            None if args.grant_only => {
+                return Err(failed(format!(
+                    "archestra is not signed in to {}, so it connects no app with no approval. Run `archestra login`. {nothing_else}",
+                    crate::contexts::host_of(remote.base_url())
+                )));
             }
             None => {
                 // With no sign-in yet, the approval is this program's
@@ -562,9 +641,32 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             }
             terminal.say("");
             terminal.say(&row.app.label);
-            let mut one = apply(row, &given, &reporter, &engine, context.as_ref());
+            // A run that starts from the Connect page's choices applies its
+            // plan whole.
+            let from_page = match &given {
+                Given::Approval { started, .. } => started.from_page,
+                Given::Prepared { run, .. } => run.is_some(),
+            };
+            let off = offs
+                .iter()
+                .find(|(id, _)| *id == row.app.id)
+                .map(|(_, off)| off.clone())
+                .filter(|_| !from_page)
+                .unwrap_or_default();
+            let mut one = apply(row, &given, &reporter, &engine, context.as_ref(), off);
             match &mut one {
                 Ended::Connected(connected) => {
+                    // The person asked for the part, and the approved
+                    // setup has none: it was left out there, or the
+                    // deployment does not give it.
+                    let given = connected.plan.shown_parts();
+                    for part in args.parts.iter().filter(|part| !given.contains(part)) {
+                        terminal.say(&format!(
+                            "{}: the approved setup has no {}, so it stays off.",
+                            row.app.label,
+                            part.label()
+                        ));
+                    }
                     // A cancel during the setup takes the setup back: a
                     // sign-in would open its page for nothing.
                     if one_sign_in && !cancelled() {
@@ -651,11 +753,16 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         moving::say_undone(terminal, &undone);
         return Ok(Exit::Failed);
     }
-    if args.all
-        && let Some(line) = left_out_line(&rows)
-    {
+    let left_out = if args.all {
+        left_out_lines(&rows)
+    } else {
+        Vec::new()
+    };
+    if !left_out.is_empty() {
         terminal.say("");
-        terminal.say(&line);
+        for line in &left_out {
+            terminal.say(line);
+        }
     }
     for (row, ended) in &ended {
         if let Ended::Connected(connected) = ended {
@@ -710,10 +817,12 @@ fn every_unconnected(
     let ids: Vec<String> = rows
         .iter()
         .filter(|row| {
+            // A setup of an earlier revision gets today's.
             matches!(
                 row.status,
                 Status::NotConnected
                     | Status::Remembered
+                    | Status::UpdateAvailable
                     | Status::Elsewhere { .. }
                     | Status::ElsewhereUnknown
             )
@@ -721,11 +830,30 @@ fn every_unconnected(
         .map(|row| row.app.id.clone())
         .collect();
     if ids.is_empty() {
-        terminal.say(&format!(
-            "Every client that archestra can connect to {deployment} is connected already."
-        ));
-        if let Some(line) = left_out_line(rows) {
-            terminal.say(&line);
+        // A paragraph of its own: the tray icon shows the last one, and the
+        // line of the search before it is no part of it.
+        terminal.say("");
+        let connected: Vec<&str> = rows
+            .iter()
+            .filter(|row| row.status.is_own())
+            .map(|row| row.app.label.as_str())
+            .collect();
+        let left_out = left_out_lines(rows);
+        // The sentences of the clients left out say what there is to do;
+        // with none of them, the run says that there is nothing.
+        match connected.as_slice() {
+            [] if !left_out.is_empty() => {}
+            [] => terminal.say(&format!(
+                "No client on this computer can connect to {deployment}."
+            )),
+            [one] => terminal.say(&format!("{one} is already connected to {deployment}.")),
+            many => terminal.say(&format!(
+                "{} are already connected to {deployment}.",
+                names(many)
+            )),
+        }
+        for line in &left_out {
+            terminal.say(line);
         }
         return None;
     }
@@ -744,7 +872,7 @@ fn every_connectable(rows: &[Row<'_>], deployment: &str) -> Result<Vec<String>, 
         let mut text = format!(
             "archestra found no app on this computer that it can connect to {deployment}. Install Claude Code, then run `archestra login` again."
         );
-        if let Some(line) = left_out_line(rows) {
+        for line in left_out_lines(rows) {
             text = format!("{text} {line}");
         }
         return Err(failed(format!("{text} {NOTHING_CHANGED}")));
@@ -772,38 +900,72 @@ fn every_kept(
         .map(|row| row.app.id.clone())
         .collect();
     if ids.is_empty() {
-        terminal.say(&format!(
-            "No client is connected to {deployment}, and it remembers none. There is nothing to connect again."
-        ));
+        // A paragraph of its own, as in `every_unconnected`.
+        terminal.say("");
+        terminal.say(&format!("There is no client to reconnect to {deployment}."));
         return Ok(None);
     }
     Ok(Some(ids))
 }
 
-/// How the sentence of [`left_out_line`] begins: the tray icon finds it by
-/// this.
-pub const LEFT_OUT: &str = "Left out: ";
+/// Why `archestra connect --all` leaves an installed client out, as the
+/// start and the end of a sentence with the clients between them. One
+/// sentence for each reason, so a long list names its reason once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// The deployment sets the client up on its Connect page only.
+    ConnectPage,
+    /// This program is too old for the client's setup.
+    Update,
+    /// The setup on this computer cannot be read.
+    Unreadable,
+}
 
-/// One sentence for `archestra connect --all`: the installed clients that
-/// it left out, each with why.
-fn left_out_line(rows: &[Row<'_>]) -> Option<String> {
-    let left: Vec<String> = rows
-        .iter()
-        .filter_map(|row| {
-            let why = match &row.status {
-                Status::ConnectPageOnly => "it is set up on the Connect page only",
-                Status::NeedsNewerProgram => "its setup needs a newer archestra",
-                Status::Unreadable { .. } => "its connection file cannot be read",
-                _ => return None,
-            };
-            Some(format!("{} ({why})", row.app.label))
-        })
-        .collect();
-    if left.is_empty() {
-        return None;
+impl LeftOut {
+    const ALL: [Self; 3] = [Self::ConnectPage, Self::Update, Self::Unreadable];
+
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Self::ConnectPage => ("Connect ", " on the Connect page."),
+            Self::Update => ("Update archestra to connect ", "."),
+            Self::Unreadable => ("Can't read the setup of ", "."),
+        }
     }
-    let left: Vec<&str> = left.iter().map(String::as_str).collect();
-    Some(format!("{LEFT_OUT}{}.", names(&left)))
+
+    fn of(status: &Status) -> Option<Self> {
+        match status {
+            Status::ConnectPageOnly => Some(Self::ConnectPage),
+            Status::NeedsNewerProgram => Some(Self::Update),
+            Status::Unreadable { .. } => Some(Self::Unreadable),
+            _ => None,
+        }
+    }
+
+    /// The reason of a sentence of [`left_out_lines`], as the tray icon
+    /// reads it in the lines of a run. `None`: another sentence.
+    pub fn said_in(line: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| {
+            let (start, end) = reason.words();
+            line.len() > start.len() + end.len() && line.starts_with(start) && line.ends_with(end)
+        })
+    }
+}
+
+/// The sentences of `archestra connect --all` for the installed clients
+/// that it left out: one for each reason, in the order of [`LeftOut`].
+fn left_out_lines(rows: &[Row<'_>]) -> Vec<String> {
+    LeftOut::ALL
+        .into_iter()
+        .filter_map(|reason| {
+            let labels: Vec<&str> = rows
+                .iter()
+                .filter(|row| LeftOut::of(&row.status) == Some(reason))
+                .map(|row| row.app.label.as_str())
+                .collect();
+            let (start, end) = reason.words();
+            (!labels.is_empty()).then(|| format!("{start}{}{end}", names(&labels)))
+        })
+        .collect()
 }
 
 /// Connects one app for the context `name`, and asks nothing: what the
@@ -1078,6 +1240,7 @@ impl Row<'_> {
                 client_id: self.app.id.clone(),
                 mode: Mode::Current,
                 previous_setup_id: Some(stale.to_owned()),
+                exclude: None,
             };
         }
         RequestedApp {
@@ -1090,6 +1253,7 @@ impl Row<'_> {
                 .as_ref()
                 .filter(|_| own)
                 .map(|receipt| receipt.setup_id.clone()),
+            exclude: None,
         }
     }
 
@@ -1690,6 +1854,7 @@ fn apply(
     reporter: &Reporter<'_>,
     engine: &Engine<'_>,
     context: Option<&Context>,
+    off: Vec<Part>,
 ) -> Ended {
     let (remote, runtime) = (reporter.remote, reporter.runtime);
     let home = engine.env.home().to_path_buf();
@@ -1720,7 +1885,7 @@ fn apply(
                 *run,
                 app_version.as_deref(),
             )) {
-                Ok(Fresh::Plan(plan)) => Ok(*plan),
+                Ok(Fresh::Plan { plan, .. }) => Ok(*plan),
                 Ok(Fresh::FirstTime) => return Ended::Failed(SETUP_GONE.to_owned()),
                 Err(error) => Err(error),
             }
@@ -1739,6 +1904,9 @@ fn apply(
             return Ended::Failed(source.to_string());
         }
     };
+    // An approved setup gives what the person approved, but for the parts
+    // that the person keeps off on this computer and did not turn on.
+    let plan = plan.without_parts(&off);
     engine.progress.event(&Event::started(
         id,
         &row.app.label,
@@ -1746,6 +1914,7 @@ fn apply(
         plan.ending.sign_in.is_some(),
     ));
     let request = ConnectRequest {
+        off,
         base_url: remote.base_url().to_owned(),
         // The setup an earlier version wrote, as it is now (its startup
         // check may have refreshed while the person approved): what the plan
@@ -2291,6 +2460,7 @@ mod tests {
             user_code: "ABCD-1234".to_owned(),
             verification_path: "/connection/approve?request=r1".to_owned(),
             interval: 1.0,
+            from_page: false,
         };
         let url = "https://archestra.example.com/connection/approve?request=r1";
         let text = approval_text(&started, url, false);

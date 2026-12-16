@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { CONNECTION_SETUP_REVISION } from "@archestra/shared/connect";
 import { INSTALLER_CLIENT_IDS } from "@archestra/shared/connection-setup";
 import { and, eq } from "drizzle-orm";
 import { vi } from "vitest";
@@ -38,6 +39,7 @@ describe("archestra connect: one approval for several apps", () => {
   let app: FastifyInstanceWithZod;
   // The tests stand in their own builder; the real one comes back after each.
   const claudeCodeBuilder = CONNECT_PLAN_BUILDERS["claude-code"];
+  const codexBuilder = CONNECT_PLAN_BUILDERS.codex;
   let user: User;
   let viewer: User;
   let organizationId: string;
@@ -63,7 +65,7 @@ describe("archestra connect: one approval for several apps", () => {
   });
   afterEach(async () => {
     CONNECT_PLAN_BUILDERS["claude-code"] = claudeCodeBuilder;
-    delete CONNECT_PLAN_BUILDERS.codex;
+    CONNECT_PLAN_BUILDERS.codex = codexBuilder;
     await app.close();
   });
 
@@ -237,6 +239,7 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "claude-code",
           mode: "update",
           revokedInArchestra: false,
+          fromPage: null,
           previous: expect.objectContaining({
             setupId: receipt.id,
             source: "receipt",
@@ -250,6 +253,7 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "codex",
           mode: "update",
           revokedInArchestra: false,
+          fromPage: null,
           previous: expect.objectContaining({
             setupId: latest.id,
             source: "latest",
@@ -996,7 +1000,7 @@ describe("archestra connect: one approval for several apps", () => {
         format: 1,
         clientId: "claude-code",
         setupId: ticket.setupId,
-        revision: 1,
+        revision: CONNECTION_SETUP_REVISION["claude-code"],
         needsGit: false,
         steps: [{ id: "note", type: "note", level: "ok", text: "Connected." }],
       });

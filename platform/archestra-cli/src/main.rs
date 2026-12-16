@@ -4,8 +4,9 @@
 //! knows, the actions of the MCP bridge (`archestra bridge start`, `stop`,
 //! `status`), `archestra enable-auto-start`, `archestra disable-auto-start`,
 //! `archestra tray`, `archestra setup`, `archestra update` and `archestra
-//! uninstall`. Where rooms are on, also `archestra rooms`; where the dreamer
-//! is on, also `archestra dreamer`. The OS runs `archestra background`.
+//! uninstall`, and `archestra sessions` for the upload of Claude Code
+//! sessions. Where rooms are on, also `archestra rooms`. The OS runs
+//! `archestra background`.
 
 mod cli;
 
@@ -19,7 +20,7 @@ use archestra_cli::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_cli::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_cli::windowless::{End, WindowlessTerminal};
 use archestra_cli::{
-    background, bridge, contexts, dreamer, install, links, rooms, startup_check, tray, uninstall,
+    background, bridge, contexts, install, links, rooms, sessions, startup_check, tray, uninstall,
     update,
 };
 use cli::{Command, Enabled, Invocation};
@@ -33,11 +34,10 @@ fn main() -> ExitCode {
     if words.next().as_deref() == Some("startup-check") {
         return run_startup_check(words);
     }
-    // Rooms and the dreamer are off by default: where one is off, the
-    // command line does not know its word.
+    // Rooms are off by default: where they are off, the command line does
+    // not know their word.
     let enabled = Enabled {
         rooms: rooms::enabled(),
-        dreamer: dreamer::enabled(),
     };
     // The hook of a device where rooms were turned off again says nothing.
     let mut words = std::env::args().skip(1);
@@ -191,13 +191,20 @@ fn main() -> ExitCode {
             } else if (args.all || args.again) && shown == Shown::Terminal {
                 cancel.listen_for_interrupt();
             }
-            for_the_apps(shown, cancel, |host| commands::connect(&args, host))
+            // A run that asks the person: after it connected an app, it
+            // asks once whether to choose the sessions to upload.
+            let asks = shown == Shown::Terminal && !args.list && !args.yes && !args.cancel_on_stdin;
+            let code = for_the_apps(shown, cancel, |host| commands::connect(&args, host));
+            if asks && code == ExitCode::SUCCESS {
+                sessions::offer_after_connect();
+            }
+            code
         }
         Command::Logout(args) => {
             for_the_apps_with(Shown::Terminal, |host| commands::logout(&args, host))
         }
-        Command::Status(args) => {
-            for_the_apps_with(Shown::Terminal, |host| commands::status(&args, host))
+        Command::Parts(args) => {
+            for_the_apps_with(Shown::Terminal, |host| commands::parts(&args, host))
         }
         Command::Token(args) => {
             let Some(home) = std::env::home_dir() else {
@@ -259,6 +266,7 @@ fn main() -> ExitCode {
             }
         },
         Command::Uninstall => or_report(uninstall::run()),
+        Command::Status { json } => or_report(archestra_cli::status::run(json)),
         Command::Setup { by_double_click } => {
             for_the_apps_with(shown, |host| commands::setup(by_double_click, host))
         }
@@ -272,7 +280,13 @@ fn main() -> ExitCode {
             }
             result => or_report(result),
         },
-        Command::Dreamer(command) => or_report(dreamer::run(command)),
+        Command::Sessions(command) => match sessions::run(&command) {
+            Err(sessions::SessionsError::Context(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(error.exit().code())
+            }
+            result => or_report(result),
+        },
         #[cfg(feature = "dev-commands")]
         Command::DevApplyPlan(plan) => for_the_apps_with(Shown::Terminal, |host| {
             commands::dev::apply_plan(&plan, host)
@@ -337,7 +351,7 @@ fn run_startup_check(words: impl Iterator<Item = String>) -> ExitCode {
     };
     startup_check::main(
         words,
-        &startup_check::Context::from_env(&home),
+        |app| startup_check::Context::from_env(&home, app),
         |app| startup_check::connection::open(&home, app),
         &mut startup_check::screen::TerminalScreen,
     )
@@ -431,7 +445,7 @@ fn for_the_apps(
 /// The end of a run with no terminal that no tray icon took: a dialog.
 fn show_end(home: &std::path::Path, end: &End) {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    tray::tell(home, &end.text, &end.details);
+    tray::tell(home, &end.text);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = (home, end);
 }

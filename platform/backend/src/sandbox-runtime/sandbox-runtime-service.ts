@@ -155,7 +155,7 @@ class SandboxRuntimeService {
     await this.ensureReady();
     const replayEntries = params.replayEntries ?? [];
     validateRun({ ...params, replayEntries });
-    await this.acquire();
+    await metrics.sandbox.timePhase("admission", () => this.acquire());
     try {
       return await podSandboxBackend.run({ ...params, replayEntries });
     } catch (error) {
@@ -169,7 +169,7 @@ class SandboxRuntimeService {
     await this.ensureReady();
     const replayEntries = params.replayEntries ?? [];
     validateArtifactRead({ ...params, replayEntries });
-    await this.acquire();
+    await metrics.sandbox.timePhase("admission", () => this.acquire());
     try {
       return await podSandboxBackend.readArtifact({
         ...params,

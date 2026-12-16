@@ -15,6 +15,7 @@ import { MockLanguageModelV3 } from "ai/test";
 import { http } from "msw";
 import { vi } from "vitest";
 import { z } from "zod";
+import { createSubagentToolStreamBridge } from "@/clients/subagent-tool-stream";
 import {
   REPEAT_CALL_TERMINATION_CEILING,
   REPEAT_CALL_TERMINATION_NOTICE,
@@ -261,6 +262,433 @@ function reasoningSummaryVerificationErrorChunks(): ModelStreamPart[] {
 describe("executeA2AMessage real stream boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  for (const { name, input } of [
+    { name: "malformed JSON", input: '{"value":' },
+    { name: "schema-invalid arguments", input: '{"value":42}' },
+  ]) {
+    test(`recovers from ${name} when repair is unavailable`, async ({
+      makeOrganization,
+      makeUser,
+      makeMember,
+      makeInternalAgent,
+    }) => {
+      const org = await makeOrganization();
+      const user = await makeUser();
+      await makeMember(user.id, org.id);
+      const agent = await makeInternalAgent({ organizationId: org.id });
+      const execute = vi.fn(async (_input: { value: string }) => "recorded");
+      let calls = 0;
+      primeAgent(
+        new MockLanguageModelV3({
+          doGenerate: async () => {
+            throw new Error("Synthetic repair unavailable");
+          },
+          doStream: async ({ prompt }) => {
+            calls++;
+            if (calls <= 2) {
+              if (calls === 2) {
+                expect(execute).not.toHaveBeenCalled();
+                expect(JSON.stringify(prompt)).toContain(
+                  "Invalid input for tool record_value",
+                );
+              }
+              return {
+                stream: simulateReadableStream<ModelStreamPart>({
+                  chunks: [
+                    { type: "stream-start", warnings: [] },
+                    {
+                      type: "tool-call",
+                      toolCallId:
+                        calls === 1 ? "invalid_call" : "corrected_call",
+                      toolName: "record_value",
+                      input: calls === 1 ? input : '{"value":"synthetic"}',
+                    },
+                    {
+                      type: "finish",
+                      finishReason: {
+                        unified: "tool-calls",
+                        raw: "tool_calls",
+                      },
+                      usage,
+                    },
+                  ],
+                }),
+              };
+            }
+            return {
+              stream: simulateReadableStream({
+                chunks: textChunks("Recorded after correction."),
+              }),
+            };
+          },
+        }),
+      );
+      mockGetChatMcpTools.mockResolvedValue({
+        record_value: tool({
+          inputSchema: z.object({ value: z.string() }),
+          execute,
+        }),
+      });
+      const chunks: UIMessageChunk[] = [];
+
+      const result = await executeA2AMessage({
+        agentId: agent.id,
+        message: "Record the synthetic value",
+        organizationId: org.id,
+        userId: user.id,
+        onUiMessageChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+      });
+
+      expect(calls).toBe(3);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(execute.mock.calls[0]?.[0]).toEqual({ value: "synthetic" });
+      expect(result.text).toBe("Recorded after correction.");
+      expect(result.finishReason).toBe("stop");
+      expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+      expect(chunks).toContainEqual(
+        expect.objectContaining({
+          type: "tool-input-error",
+          toolCallId: "invalid_call",
+          errorText: expect.stringContaining(
+            "Invalid input for tool record_value",
+          ),
+        }),
+      );
+      expect(result.responseUiMessage.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            toolCallId: "invalid_call",
+            state: "output-error",
+          }),
+          expect.objectContaining({
+            toolCallId: "corrected_call",
+            state: "output-available",
+            output: "recorded",
+          }),
+          expect.objectContaining({
+            type: "text",
+            text: "Recorded after correction.",
+          }),
+        ]),
+      );
+    });
+  }
+
+  test("keeps a later upstream failure fatal even when its message matches invalid input", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const execute = vi.fn(async (_input: { value: string }) => "recorded");
+    const bridge = createSubagentToolStreamBridge();
+    let calls = 0;
+    let upstreamMessage = "";
+    primeAgent(
+      new MockLanguageModelV3({
+        doGenerate: async () => {
+          throw new Error("Synthetic repair unavailable");
+        },
+        doStream: async ({ prompt }) => {
+          calls++;
+          if (calls === 1) {
+            return {
+              stream: simulateReadableStream<ModelStreamPart>({
+                chunks: [
+                  { type: "stream-start", warnings: [] },
+                  {
+                    type: "tool-call",
+                    toolCallId: "invalid_call",
+                    toolName: "record_value",
+                    input: '{"value":',
+                  },
+                  {
+                    type: "finish",
+                    finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                    usage,
+                  },
+                ],
+              }),
+            };
+          }
+          const toolResult = prompt
+            .flatMap((message) =>
+              message.role === "tool" ? message.content : [],
+            )
+            .find((part) => part.type === "tool-result");
+          expect(toolResult?.output.type).toBe("error-text");
+          if (toolResult?.output.type !== "error-text") {
+            throw new Error("Missing tool error feedback");
+          }
+          upstreamMessage = toolResult.output.value;
+          return {
+            stream: simulateReadableStream<ModelStreamPart>({
+              chunks: [
+                { type: "stream-start", warnings: [] },
+                { type: "error", error: new Error(upstreamMessage) },
+                {
+                  type: "finish",
+                  finishReason: { unified: "error", raw: "error" },
+                  usage,
+                },
+              ],
+            }),
+          };
+        },
+      }),
+    );
+    mockGetChatMcpTools.mockResolvedValue({
+      record_value: tool({
+        inputSchema: z.object({ value: z.string() }),
+        execute,
+      }),
+    });
+    const chunks: UIMessageChunk[] = [];
+
+    await expect(
+      executeA2AMessage({
+        agentId: agent.id,
+        message: "Record the synthetic value",
+        organizationId: org.id,
+        userId: user.id,
+        subagentToolStream: bridge,
+        delegationToolCallId: "parent_call",
+        onUiMessageChunk: async (chunk) => {
+          chunks.push(chunk);
+        },
+      }),
+    ).rejects.toBeInstanceOf(ProviderError);
+
+    expect(calls).toBe(2);
+    expect(execute).not.toHaveBeenCalled();
+    expect(upstreamMessage).toContain("Invalid input for tool record_value");
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: "tool-input-error",
+        errorText: upstreamMessage,
+      }),
+    );
+    expect(bridge.collected()).toContainEqual(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          parentToolCallId: "parent_call",
+          toolCallId: "invalid_call",
+          state: "output-error",
+          errorText: upstreamMessage,
+        }),
+      }),
+    );
+  });
+
+  // A model that calls `search` once, then answers with whatever the tool
+  // result told it; `onSecondCall` sees the prompt of the follow-up step.
+  function modelCallingSearchThenAnswering(params: {
+    answer: string;
+    onSecondCall?: (prompt: unknown) => void;
+  }) {
+    let calls = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        calls++;
+        if (calls === 1) {
+          return {
+            stream: simulateReadableStream<ModelStreamPart>({
+              chunks: [
+                { type: "stream-start", warnings: [] },
+                {
+                  type: "tool-call",
+                  toolCallId: "search_call",
+                  toolName: "search",
+                  input: '{"query":"synthetic"}',
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                  usage,
+                },
+              ],
+            }),
+          };
+        }
+        params.onSecondCall?.(prompt);
+        return {
+          stream: simulateReadableStream({ chunks: textChunks(params.answer) }),
+        };
+      },
+    });
+    return { model, calls: () => calls };
+  }
+
+  test("returns a tool's execution error to the model and keeps the run going", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    let secondPrompt = "";
+    const { model, calls } = modelCallingSearchThenAnswering({
+      answer: "Corrected and finished",
+      onSecondCall: (prompt) => {
+        secondPrompt = JSON.stringify(prompt);
+      },
+    });
+    primeAgent(model);
+    mockGetChatMcpTools.mockResolvedValue({
+      search: tool({
+        inputSchema: z.object({ query: z.string() }),
+        execute: async (_input: { query: string }): Promise<string> => {
+          throw new Error("upstream 503 from search");
+        },
+      }),
+    });
+    const chunks: UIMessageChunk[] = [];
+
+    const result = await executeA2AMessage({
+      agentId: agent.id,
+      message: "Search for the synthetic value",
+      organizationId: org.id,
+      userId: user.id,
+      onUiMessageChunk: async (chunk) => {
+        chunks.push(chunk);
+      },
+    });
+
+    expect(calls()).toBe(2);
+    expect(secondPrompt).toContain("upstream 503 from search");
+    expect(result.text).toBe("Corrected and finished");
+    expect(result.finishReason).toBe("stop");
+    expect(chunks.filter((chunk) => chunk.type === "error")).toEqual([]);
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: "tool-output-error",
+        toolCallId: "search_call",
+        errorText: "upstream 503 from search",
+      }),
+    );
+    expect(result.responseUiMessage.parts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          toolCallId: "search_call",
+          state: "output-error",
+          errorText: "upstream 503 from search",
+        }),
+      ]),
+    );
+  });
+
+  test("keeps a subagent's provider failure thrown by a tool fatal", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const { model, calls } = modelCallingSearchThenAnswering({
+      answer: "should not be reached",
+    });
+    primeAgent(model);
+    const subagentError = new SubagentProviderError({
+      providerError: new ProviderError(
+        {
+          code: ChatErrorCode.ServerError,
+          message: "Subagent model failed",
+          isRetryable: false,
+        },
+        { model: "gemini-2.5-pro" },
+      ),
+      subagentId: "subagent-1",
+      subagentName: "Researcher",
+    });
+    mockGetChatMcpTools.mockResolvedValue({
+      search: tool({
+        inputSchema: z.object({ query: z.string() }),
+        execute: async (_input: { query: string }): Promise<string> => {
+          throw subagentError;
+        },
+      }),
+    });
+
+    await expect(
+      executeA2AMessage({
+        agentId: agent.id,
+        message: "Delegate the search",
+        organizationId: org.id,
+        userId: user.id,
+      }),
+    ).rejects.toBeInstanceOf(SubagentProviderError);
+    expect(calls()).toBe(1);
+  });
+
+  test("stops repeated invalid arguments at the repeat ceiling without executing them", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeInternalAgent,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id);
+    const agent = await makeInternalAgent({ organizationId: org.id });
+    const execute = vi.fn(async (_input: { value: string }) => "recorded");
+    let step = 0;
+    const model = new MockLanguageModelV3({
+      doStream: async () => {
+        if (++step > REPEAT_CALL_TERMINATION_CEILING) {
+          throw new Error("Invalid-input repeat ceiling did not stop the run");
+        }
+        return {
+          stream: simulateReadableStream<ModelStreamPart>({
+            chunks: [
+              { type: "stream-start", warnings: [] },
+              {
+                type: "tool-call",
+                toolCallId: `invalid-${step}`,
+                toolName: "record_value",
+                input: '{"value":42}',
+              },
+              {
+                type: "finish",
+                finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                usage,
+              },
+            ],
+          }),
+        };
+      },
+    });
+    primeAgent(model);
+    mockGetChatMcpTools.mockResolvedValue({
+      record_value: tool({
+        inputSchema: z.object({ value: z.string() }),
+        execute,
+      }),
+    });
+
+    const result = await executeA2AMessage({
+      agentId: agent.id,
+      message: "Record the synthetic value",
+      organizationId: org.id,
+      userId: user.id,
+    });
+
+    expect(model.doStreamCalls).toHaveLength(REPEAT_CALL_TERMINATION_CEILING);
+    expect(execute).not.toHaveBeenCalled();
+    expect(result.text).toBe(REPEAT_CALL_TERMINATION_NOTICE);
   });
 
   test("collects text, finishReason, and the response message from a real stream", async ({

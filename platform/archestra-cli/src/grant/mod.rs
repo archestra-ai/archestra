@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::connect::lock::{DirLock, LockError};
+use crate::connect::lock::{LockError, OwnedLock};
 use crate::connect::remote::{Remote, RemoteError};
 pub use secrets::Store;
 
@@ -614,9 +614,13 @@ fn read<T: serde::de::DeserializeOwned>(remote: &Remote, answer: Value) -> Resul
     })
 }
 
-fn lock(home: &Path, origin: &str) -> Result<DirLock, LockError> {
+/// The lock of a grant. Its holder names itself, so a holder that was ended
+/// (a helper killed while the system's credential store asked the person)
+/// gives it up at once. It is not refreshed: a holder that waits on the
+/// credential store loses it once it is stale, so the apps' helpers go on.
+fn lock(home: &Path, origin: &str) -> Result<OwnedLock, LockError> {
     let path = grants_dir(home).join(format!("{}.lock", key(origin)));
-    DirLock::acquire(&path, LOCK_WAIT, LOCK_STALE, None)
+    OwnedLock::acquire(&path, LOCK_WAIT, LOCK_STALE)
 }
 
 /// Writes a sign-in of `email` to `origin`, as an approval would, for the

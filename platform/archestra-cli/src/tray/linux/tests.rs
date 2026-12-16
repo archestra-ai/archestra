@@ -368,6 +368,7 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         check: Some(&check),
         asked: &[],
         at_login: false,
+        upload: false,
         // The tray icon of the test draws the pictures.
         signs: true,
     });
@@ -431,7 +432,8 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
             let drawn = layout(conn, &name).await;
             drawn
                 .find(&|item| {
-                    item.label() == "acme" && item.properties.get("icon-data") == Some(&no_answer)
+                    item.label() == "Can't reach acme"
+                        && item.properties.get("icon-data") == Some(&no_answer)
                 })
                 .is_some()
                 .then_some(drawn)
@@ -441,12 +443,12 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         drawn.lines("", &mut seen);
         expected.lines("", &mut wanted);
         assert_eq!(seen, wanted);
-        // Each deployment opens its own lines, with the sign of its state
-        // before its name.
+        // Each other host is a line of its own, with the sign of its state
+        // before its name: a click switches to it, so it opens no submenu.
         let staging = drawn
             .find(&|item| item.label() == "staging")
             .expect("staging");
-        assert_eq!(staging.properties["children-display"], "submenu");
+        assert!(!staging.properties.contains_key("children-display"));
         assert_eq!(staging.properties["icon-data"], sign_of(Sign::Off));
         // The line of an app has its logo with the sign of its state, a
         // PNG file in an array of bytes; a line with no state has none.

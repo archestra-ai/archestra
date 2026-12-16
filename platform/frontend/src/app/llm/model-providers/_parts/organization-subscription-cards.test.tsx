@@ -135,11 +135,12 @@ describe("OrganizationSubscriptionCards", () => {
     ).toBeInTheDocument();
     expect(screen.getAllByText("Connected")).toHaveLength(2);
     const another = screen.getByTestId("copilot-plan-connect-another");
-    expect(another).toHaveTextContent(
-      "Connect other GitHub Copilot organization",
+    expect(another).toHaveTextContent("Add another GitHub organization");
+    // An action, not a plan: it states no connection status.
+    expect(another).not.toHaveTextContent("Not connected");
+    await user.click(
+      within(another).getByRole("button", { name: "Add organization" }),
     );
-    expect(another).toHaveTextContent("Not connected");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
     expect(handlers.onConnect).toHaveBeenCalledOnce();
     expect(handlers.onReconnect).not.toHaveBeenCalled();
   });

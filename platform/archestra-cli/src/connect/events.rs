@@ -411,10 +411,6 @@ impl Terminal for EventTerminal {
         false
     }
 
-    fn confirm(&mut self, _question: &str, _default_yes: bool) -> bool {
-        false
-    }
-
     fn ask(&mut self, _question: &str) -> Option<String> {
         None
     }

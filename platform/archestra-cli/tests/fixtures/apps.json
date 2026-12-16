@@ -55,8 +55,22 @@
         "kind": "path",
         "path": {
           "base": "home",
-          "rel": ".codex"
-        }
+          "rel": ".local/bin/codex"
+        },
+        "os": [
+          "macos",
+          "linux"
+        ]
+      },
+      {
+        "kind": "path",
+        "path": {
+          "base": "home",
+          "rel": "AppData/Local/Programs/OpenAI/Codex/bin/codex.exe"
+        },
+        "os": [
+          "windows"
+        ]
       }
     ]
   },

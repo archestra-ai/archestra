@@ -74323,6 +74323,12 @@
                             {
                               "type": "string",
                               "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
                                 "file_upload"
                               ]
                             }
@@ -83738,6 +83744,12 @@
                                 "type": "string",
                                 "enum": [
                                   "mfiles"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "zendesk"
                                 ]
                               },
                               {
@@ -128780,6 +128792,15 @@
                         ]
                       }
                     },
+                    "startFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "exclude"
+                        ]
+                      }
+                    },
                     "setupRefresh": {
                       "type": "boolean"
                     },
@@ -128889,7 +128910,8 @@
                                             "home",
                                             "archestraDir",
                                             "claudeConfigDir",
-                                            "claudeConfigHome"
+                                            "claudeConfigHome",
+                                            "codexHome"
                                           ]
                                         },
                                         "rel": {
@@ -128938,7 +128960,8 @@
                                         "home",
                                         "archestraDir",
                                         "claudeConfigDir",
-                                        "claudeConfigHome"
+                                        "claudeConfigHome",
+                                        "codexHome"
                                       ]
                                     },
                                     "rel": {
@@ -129019,6 +129042,7 @@
                     "minProgramVersion",
                     "mcpToolPrefix",
                     "resultFields",
+                    "startFields",
                     "setupRefresh",
                     "icon",
                     "apps"
@@ -129893,7 +129917,7 @@
         "tags": [
           "Archestra CLI"
         ],
-        "description": "Download the archestra program as a macOS app, Archestra.app in a zip, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.zip. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Download the archestra program as a macOS app, Archestra.app on a disk image, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.dmg. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "parameters": [
           {
             "schema": {
@@ -173800,6 +173824,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -211320,6 +211345,19 @@
                               "type": "string",
                               "format": "uuid",
                               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "exclude": {
+                              "maxItems": 4,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "tools",
+                                  "skills",
+                                  "proxy",
+                                  "plugins"
+                                ]
+                              }
                             }
                           },
                           "required": [
@@ -211390,6 +211428,9 @@
                     },
                     "interval": {
                       "type": "number"
+                    },
+                    "fromPage": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -212741,7 +212782,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212810,7 +212852,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212974,7 +213017,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213075,7 +213119,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213148,7 +213193,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213277,7 +213323,8 @@
                                                     "home",
                                                     "archestraDir",
                                                     "claudeConfigDir",
-                                                    "claudeConfigHome"
+                                                    "claudeConfigHome",
+                                                    "codexHome"
                                                   ]
                                                 },
                                                 "rel": {
@@ -213355,7 +213402,8 @@
                                               "home",
                                               "archestraDir",
                                               "claudeConfigDir",
-                                              "claudeConfigHome"
+                                              "claudeConfigHome",
+                                              "codexHome"
                                             ]
                                           },
                                           "rel": {
@@ -213491,6 +213539,235 @@
                                   "name",
                                   "cloneUrl",
                                   "autoUpdate"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlSet"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "value": {},
+                                  "ifAbsent": {
+                                    "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlRemove"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "anyKey": {
+                                              "type": "boolean",
+                                              "enum": [
+                                                true
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "anyKey"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "when": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stringStartsWith": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "owned": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "codexMarketplace"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "name",
+                                  "cloneUrl"
                                 ],
                                 "additionalProperties": false
                               },
@@ -214065,7 +214342,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214134,7 +214412,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214298,7 +214577,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214399,7 +214679,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214472,7 +214753,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -214601,7 +214883,8 @@
                                                     "home",
                                                     "archestraDir",
                                                     "claudeConfigDir",
-                                                    "claudeConfigHome"
+                                                    "claudeConfigHome",
+                                                    "codexHome"
                                                   ]
                                                 },
                                                 "rel": {
@@ -214679,7 +214962,8 @@
                                               "home",
                                               "archestraDir",
                                               "claudeConfigDir",
-                                              "claudeConfigHome"
+                                              "claudeConfigHome",
+                                              "codexHome"
                                             ]
                                           },
                                           "rel": {
@@ -214815,6 +215099,235 @@
                                   "name",
                                   "cloneUrl",
                                   "autoUpdate"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlSet"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "value": {},
+                                  "ifAbsent": {
+                                    "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlRemove"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "anyKey": {
+                                              "type": "boolean",
+                                              "enum": [
+                                                true
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "anyKey"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "when": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stringStartsWith": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "owned": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "codexMarketplace"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "name",
+                                  "cloneUrl"
                                 ],
                                 "additionalProperties": false
                               },
@@ -215003,10 +215516,14 @@
                         "revokeToken"
                       ],
                       "additionalProperties": false
+                    },
+                    "fromPage": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
-                    "plan"
+                    "plan",
+                    "fromPage"
                   ],
                   "additionalProperties": false
                 }
@@ -216820,6 +217337,62 @@
                             ],
                             "additionalProperties": false
                           },
+                          "fromPage": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "exclude": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tools",
+                                    "skills",
+                                    "proxy",
+                                    "plugins"
+                                  ]
+                                }
+                              },
+                              "gateway": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "plugins": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "exclude",
+                              "gateway",
+                              "plugins"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "fromProgram": {
+                            "type": "object",
+                            "properties": {
+                              "exclude": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tools",
+                                    "skills",
+                                    "proxy",
+                                    "plugins"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "exclude"
+                            ],
+                            "additionalProperties": false
+                          },
                           "revokedInArchestra": {
                             "type": "boolean"
                           }
@@ -216828,6 +217401,7 @@
                           "clientId",
                           "mode",
                           "previous",
+                          "fromPage",
                           "revokedInArchestra"
                         ],
                         "additionalProperties": false
@@ -267530,7 +268104,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -268211,7 +268787,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -269496,7 +270074,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -270297,7 +270877,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -271098,7 +271680,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -271899,7 +272483,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -272700,7 +273286,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -273395,7 +273983,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -274077,7 +274667,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -276978,7 +277570,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -280449,7 +281043,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -281130,7 +281726,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -281811,7 +282409,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -282492,7 +283092,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -283173,7 +283775,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -283854,7 +284458,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -284535,7 +285141,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -285216,7 +285824,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -285897,7 +286507,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -286578,7 +287190,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -287259,7 +287873,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -287940,7 +288556,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -288621,7 +289239,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -293217,7 +293837,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -297813,7 +298435,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -302404,7 +303028,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -307000,7 +307626,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -307681,7 +308309,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -308597,7 +309227,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -313203,7 +313835,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -314088,7 +314722,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -314973,7 +315609,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -315909,7 +316547,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -317012,7 +317652,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -318115,7 +318757,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -319209,7 +319853,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -319883,7 +320529,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -320675,7 +321323,9 @@
                                   "knowledge:ocr",
                                   "app:llm_complete",
                                   "app:recording_enhancement",
-                                  "tool_search_text:generation"
+                                  "tool_search_text:generation",
+                                  "dreamer:miner",
+                                  "dreamer:run"
                                 ]
                               },
                               "reasoningEffort": {
@@ -321953,7 +322603,9 @@
                               "knowledge:ocr",
                               "app:llm_complete",
                               "app:recording_enhancement",
-                              "tool_search_text:generation"
+                              "tool_search_text:generation",
+                              "dreamer:miner",
+                              "dreamer:run"
                             ]
                           },
                           "userMessagePreview": {
@@ -322324,7 +322976,7 @@
         "tags": [
           "LLM Proxy Logs"
         ],
-        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
+        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization. [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read-metadata`](/docs/reference/permissions#log:read-metadata): List your own LLM sessions with usage and tool outcomes, without prompts or responses\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
         "parameters": [
           {
             "schema": {
@@ -322384,7 +323036,9 @@
                 "knowledge:ocr",
                 "app:llm_complete",
                 "app:recording_enhancement",
-                "tool_search_text:generation"
+                "tool_search_text:generation",
+                "dreamer:miner",
+                "dreamer:run"
               ]
             },
             "in": "query",
@@ -322422,6 +323076,28 @@
             "name": "sessionId",
             "required": false,
             "description": "Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "description": "Only the requests of this run (X-Archestra-Run-Id; an A2A task ID, or the messageId of a send without a task). Each session then sums just this run."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "sessionOrRunId",
+            "required": false,
+            "description": "A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole."
           },
           {
             "schema": {
@@ -322532,7 +323208,9 @@
                               "knowledge:ocr",
                               "app:llm_complete",
                               "app:recording_enhancement",
-                              "tool_search_text:generation"
+                              "tool_search_text:generation",
+                              "dreamer:miner",
+                              "dreamer:run"
                             ]
                           },
                           "sources": {
@@ -322574,7 +323252,9 @@
                                 "knowledge:ocr",
                                 "app:llm_complete",
                                 "app:recording_enhancement",
-                                "tool_search_text:generation"
+                                "tool_search_text:generation",
+                                "dreamer:miner",
+                                "dreamer:run"
                               ]
                             }
                           },
@@ -322814,6 +323494,34 @@
                             "nullable": true,
                             "description": "Name of the knowledge-base connector a knowledge:* session ran for, when exactly one connector owns it.",
                             "type": "string"
+                          },
+                          "toolCalls": {
+                            "description": "Tool call outcomes of the session, or of the run when runId is set. Present only when the request filters by sessionId, runId or sessionOrRunId. Recorded with Metadata only log content too.",
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "number",
+                                "description": "Every tool call: the three outcomes below, plus calls logged before outcomes were recorded."
+                              },
+                              "succeeded": {
+                                "type": "number"
+                              },
+                              "failed": {
+                                "type": "number",
+                                "description": "Calls that ran and returned an error."
+                              },
+                              "blocked": {
+                                "type": "number",
+                                "description": "Calls guardrails stopped before they ran."
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "succeeded",
+                              "failed",
+                              "blocked"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -323130,7 +323838,7 @@
           "kind": "static",
           "note": "`log:read` returns the caller's sessions. `log:admin` includes every session in the active organization.",
           "permissions": [
-            "log:read"
+            "log:read-metadata"
           ]
         }
       }
@@ -325638,7 +326346,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -326319,7 +327029,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -327604,7 +328316,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -328405,7 +329119,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -329206,7 +329922,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -330007,7 +330725,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -330808,7 +331528,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -331503,7 +332225,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -332185,7 +332909,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -335086,7 +335812,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -338557,7 +339285,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -339238,7 +339968,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -339919,7 +340651,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -340600,7 +341334,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -341281,7 +342017,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -341962,7 +342700,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -342643,7 +343383,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -343324,7 +344066,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -344005,7 +344749,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -344686,7 +345432,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -345367,7 +346115,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -346048,7 +346798,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -346729,7 +347481,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -351325,7 +352079,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -355921,7 +356677,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -360512,7 +361270,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -365108,7 +365868,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -365789,7 +366551,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -366705,7 +367469,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -371311,7 +372077,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -372196,7 +372964,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -373081,7 +373851,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -374017,7 +374789,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -375120,7 +375894,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -376223,7 +376999,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -377317,7 +378095,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -377991,7 +378771,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -378783,7 +379565,9 @@
                             "knowledge:ocr",
                             "app:llm_complete",
                             "app:recording_enhancement",
-                            "tool_search_text:generation"
+                            "tool_search_text:generation",
+                            "dreamer:miner",
+                            "dreamer:run"
                           ]
                         },
                         "reasoningEffort": {
@@ -406549,6 +407333,12 @@
                                     {
                                       "type": "string",
                                       "enum": [
+                                        "zendesk"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
                                         "file_upload"
                                       ]
                                     }
@@ -410002,6 +410792,12 @@
                 {
                   "type": "string",
                   "enum": [
+                    "zendesk"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
                     "file_upload"
                   ]
                 }
@@ -410243,6 +411039,12 @@
                                 "type": "string",
                                 "enum": [
                                   "mfiles"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "zendesk"
                                 ]
                               },
                               {
@@ -411178,6 +411980,49 @@
                                       "vaultGuid"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": [
+                                          "zendesk"
+                                        ]
+                                      },
+                                      "zendeskUrl": {},
+                                      "clientId": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "ticketStatuses": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "tagsToSkip": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "includeHelpCenterArticles": {
+                                        "type": "boolean"
+                                      },
+                                      "batchSize": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true,
+                                        "maximum": 1000
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "zendeskUrl",
+                                      "clientId"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               },
@@ -411860,6 +412705,12 @@
                         "type": "string",
                         "enum": [
                           "mfiles"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "zendesk"
                         ]
                       }
                     ]
@@ -412791,6 +413642,50 @@
                           "baseUrl",
                           "vaultGuid"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "zendesk"
+                            ]
+                          },
+                          "zendeskUrl": {
+                            "type": "string"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "ticketStatuses": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "tagsToSkip": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "includeHelpCenterArticles": {
+                            "type": "boolean"
+                          },
+                          "batchSize": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 1000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "zendeskUrl",
+                          "clientId"
+                        ]
                       }
                     ]
                   },
@@ -413220,6 +414115,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -414153,6 +415054,49 @@
                             "vaultGuid"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            "zendeskUrl": {},
+                            "clientId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "ticketStatuses": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "tagsToSkip": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "includeHelpCenterArticles": {
+                              "type": "boolean"
+                            },
+                            "batchSize": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "exclusiveMinimum": true,
+                              "maximum": 1000
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "zendeskUrl",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -414782,6 +415726,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -415715,6 +416665,49 @@
                                 "type",
                                 "baseUrl",
                                 "vaultGuid"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "zendesk"
+                                  ]
+                                },
+                                "zendeskUrl": {},
+                                "clientId": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "ticketStatuses": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "tagsToSkip": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "includeHelpCenterArticles": {
+                                  "type": "boolean"
+                                },
+                                "batchSize": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "exclusiveMinimum": true,
+                                  "maximum": 1000
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "zendeskUrl",
+                                "clientId"
                               ],
                               "additionalProperties": false
                             }
@@ -417156,6 +418149,50 @@
                           "baseUrl",
                           "vaultGuid"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "zendesk"
+                            ]
+                          },
+                          "zendeskUrl": {
+                            "type": "string"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "ticketStatuses": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "tagsToSkip": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "includeHelpCenterArticles": {
+                            "type": "boolean"
+                          },
+                          "batchSize": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 1000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "zendeskUrl",
+                          "clientId"
+                        ]
                       }
                     ]
                   },
@@ -417424,6 +418461,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -418355,6 +419398,49 @@
                             "type",
                             "baseUrl",
                             "vaultGuid"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            "zendeskUrl": {},
+                            "clientId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "ticketStatuses": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "tagsToSkip": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "includeHelpCenterArticles": {
+                              "type": "boolean"
+                            },
+                            "batchSize": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "exclusiveMinimum": true,
+                              "maximum": 1000
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "zendeskUrl",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -419342,6 +420428,12 @@
                               {
                                 "type": "string",
                                 "enum": [
+                                  "zendesk"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
                                   "file_upload"
                                 ]
                               }
@@ -419861,6 +420953,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -482253,6 +483351,13 @@
                             ],
                             "additionalProperties": false
                           },
+                          "a2aTraceMode": {
+                            "type": "string",
+                            "enum": [
+                              "session",
+                              "caller"
+                            ]
+                          },
                           "icon": {
                             "nullable": true,
                             "type": "string"
@@ -482300,6 +483405,7 @@
                           "updatedAt",
                           "billingTeam",
                           "spendCap",
+                          "a2aTraceMode",
                           "icon",
                           "scopes",
                           "allowedGatewayIds",
@@ -482733,6 +483839,14 @@
                       "type": "string",
                       "format": "uri"
                     }
+                  },
+                  "a2aTraceMode": {
+                    "description": "Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.",
+                    "type": "string",
+                    "enum": [
+                      "session",
+                      "caller"
+                    ]
                   },
                   "labels": {
                     "description": "Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.",
@@ -483215,6 +484329,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -483265,6 +484386,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -483779,6 +484901,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -483826,6 +484955,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -484212,6 +485342,14 @@
                       "format": "uri"
                     }
                   },
+                  "a2aTraceMode": {
+                    "description": "Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.",
+                    "type": "string",
+                    "enum": [
+                      "session",
+                      "caller"
+                    ]
+                  },
                   "labels": {
                     "description": "Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.",
                     "type": "array",
@@ -484544,6 +485682,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -484591,6 +485736,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -485378,6 +486524,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -485428,6 +486581,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -505480,7 +506634,7 @@
             "in": "query",
             "name": "agentId",
             "required": false,
-            "description": "Only yells raised by this agent; leaves consults out"
+            "description": "Only consults whose request came through this agent, and yells it raised"
           },
           {
             "schema": {
@@ -505649,6 +506803,12 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
+                                  "agentId": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
                                   "createdAt": {
                                     "type": "string",
                                     "format": "date-time"
@@ -505757,6 +506917,7 @@
                                   "organizationId",
                                   "sessionId",
                                   "callerId",
+                                  "agentId",
                                   "createdAt",
                                   "startedAt",
                                   "durationMs",
@@ -505777,11 +506938,42 @@
                                   "callDigest"
                                 ],
                                 "additionalProperties": false
+                              },
+                              "agent": {
+                                "nullable": true,
+                                "description": "The agent the consult's request came through, when one was recorded and still exists",
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "agentType": {
+                                    "type": "string",
+                                    "enum": [
+                                      "profile",
+                                      "mcp_gateway",
+                                      "llm_proxy",
+                                      "agent"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "agentType"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
                               "type",
-                              "consult"
+                              "consult",
+                              "agent"
                             ],
                             "additionalProperties": false
                           },
@@ -506768,6 +507960,12 @@
                             "nullable": true,
                             "type": "string"
                           },
+                          "agentId": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
                           "createdAt": {
                             "type": "string",
                             "format": "date-time"
@@ -506876,6 +508074,7 @@
                           "organizationId",
                           "sessionId",
                           "callerId",
+                          "agentId",
                           "createdAt",
                           "startedAt",
                           "durationMs",
@@ -507218,6 +508417,12 @@
                           "nullable": true,
                           "type": "string"
                         },
+                        "agentId": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
                         "createdAt": {
                           "type": "string",
                           "format": "date-time"
@@ -507326,6 +508531,7 @@
                         "organizationId",
                         "sessionId",
                         "callerId",
+                        "agentId",
                         "createdAt",
                         "startedAt",
                         "durationMs",
@@ -521742,6 +522948,7 @@
                                   "query",
                                   "impersonate",
                                   "full-view",
+                                  "read-metadata",
                                   "admin"
                                 ]
                               }
@@ -522101,6 +523308,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -522154,6 +523362,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -522501,6 +523710,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -522812,6 +524022,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -522887,6 +524098,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -603286,7 +604498,7 @@
               "default": 20,
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 10000
             },
             "in": "query",
             "name": "limit",
@@ -613097,6 +614309,7 @@
                               "query",
                               "impersonate",
                               "full-view",
+                              "read-metadata",
                               "admin"
                             ]
                           }
@@ -613381,6 +614594,7 @@
                         "query",
                         "impersonate",
                         "full-view",
+                        "read-metadata",
                         "admin"
                       ]
                     }

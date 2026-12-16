@@ -9,6 +9,7 @@ import {
   CONNECT_LINKS_MIN_PROGRAM_VERSION,
   connectCommandReady,
   connectContextFileName,
+  INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION,
   programAcceptsDeploymentUrl,
   programVersionAtLeast,
 } from "@archestra/shared/connect";
@@ -91,8 +92,8 @@ export function programFileName(target: ProgramTarget): string {
 export type AppTarget = ConnectManifest["appTargets"][number];
 
 /**
- * What the page downloads for a target: on a Mac, the app (Archestra.app,
- * zipped, which Safari unpacks by itself) when the deployment serves it for
+ * What the page downloads for a target: on a Mac, the app (Archestra.app
+ * on a disk image) when the deployment serves it for
  * that Mac, else the program file. With the page's connect run, as
  * `programDownloadPath`.
  */
@@ -131,8 +132,8 @@ export function isServedApp(
 // white-label-ok: names the `archestra` program, which keeps its name in every deployment
 export const PROGRAM_NAME = "Archestra";
 
-/** The name the browser saves the macOS app under, before it is unpacked. */
-const APP_FILE_NAME = `${PROGRAM_NAME}.zip`;
+/** The name the browser saves the macOS app's disk image under. */
+const APP_FILE_NAME = `${PROGRAM_NAME}.dmg`;
 
 export function programTargetOs(
   target: ProgramTarget,
@@ -256,6 +257,21 @@ export function offersProgramLinks(params: {
     programVersionAtLeast(
       manifest.programVersion,
       CONNECT_LINKS_MIN_PROGRAM_VERSION,
+    )
+  );
+}
+
+/**
+ * Whether the program this deployment serves adds the deployment as a
+ * context at `archestra install --url`: the CLI's install command is then
+ * one line. Without a version (none served, or no manifest) it is not.
+ */
+export function installAddsContext(manifest: ConnectManifest | null): boolean {
+  return (
+    manifest?.programVersion != null &&
+    programVersionAtLeast(
+      manifest.programVersion,
+      INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION,
     )
   );
 }

@@ -73,8 +73,15 @@ fn apply_plan_and_undo_carry_out_each_plan_and_take_it_off_again() {
         let plan_arg = plan_file.to_string_lossy().into_owned();
         let (code, out, err) = run(&home, &path, &["dev", "apply-plan", &plan_arg]);
         assert_eq!(code, Some(0), "{name}\n{out}\n{err}");
-        assert!(out.contains("  Claude Code   connected"), "{name}\n{out}");
-        let receipt = receipt::load(&home, "claude-code")
+        let (label, id) = match plan.client_id.as_str() {
+            "codex" => ("Codex      ", "codex"),
+            _ => ("Claude Code", "claude-code"),
+        };
+        assert!(
+            out.contains(&format!("  {label}   connected")),
+            "{name}\n{out}"
+        );
+        let receipt = receipt::load(&home, id)
             .expect("a readable receipt")
             .unwrap_or_else(|| panic!("{name}: no receipt"));
         assert_eq!(receipt.setup_id, plan.setup_id, "{name}");
@@ -86,13 +93,18 @@ fn apply_plan_and_undo_carry_out_each_plan_and_take_it_off_again() {
             b"program"
         );
 
-        let (code, out, err) = run(&home, &path, &["dev", "undo", "claude-code"]);
+        let (code, out, err) = run(&home, &path, &["dev", "undo", id]);
         assert_eq!(code, Some(0), "{name}\n{out}\n{err}");
         assert!(
-            out.contains("  Claude Code   disconnected"),
+            out.contains(&format!("  {label}   disconnected")),
             "{name}\n{out}"
         );
-        assert_eq!(computer.tree(), before, "{name}");
+        let now = computer.tree();
+        assert!(
+            now == before,
+            "{name}\n{}",
+            crate::connect::differences(&before, &now)
+        );
     }
 }
 

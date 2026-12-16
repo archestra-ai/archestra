@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The archestra program on a Linux computer that has no Node and no Python:
-# it connects Claude Code from each plan of ../fixtures/plans and takes the
+# it connects Claude Code or Codex from each plan of ../fixtures/plans and takes the
 # setup off again, once in an image with git and once in an image without
 # it. Git is needed only for skills and plugins: without it, a plan that has
 # them is refused before anything changes. The checks are in in-image.sh.

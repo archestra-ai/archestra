@@ -52,6 +52,10 @@ mod macos;
 #[cfg(any(target_os = "macos", test))]
 mod menu_bar;
 pub mod model;
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+mod review_wizard;
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+mod sessions_watch;
 pub mod snapshot;
 pub mod status;
 #[cfg(windows)]
@@ -280,36 +284,32 @@ pub fn start_in_background(home: &Path, after_setup: bool) -> bool {
     }
 }
 
-/// The end of a run that has no terminal and no tray icon, in a dialog:
-/// `text`, and the lines of the run under it when there are any. On Linux a
-/// dialog of the desktop's helper, else a notification. On macOS an alert.
+/// The end of a run that has no terminal and no tray icon, in a dialog
+/// with OK. On Linux a dialog of the desktop's helper, else a
+/// notification. On macOS an alert.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-pub fn tell(home: &Path, text: &str, details: &[String]) {
-    // The lines are those of the commands: in the dialog they name the
+pub fn tell(home: &Path, text: &str) {
+    // The text is the one of the commands: in the dialog it names the
     // product of the current deployment, as every text of the tray icon.
     let product = product(home);
     let text = model::branded(text, &product);
-    let details: Vec<String> = details
-        .iter()
-        .map(|line| model::branded(line, &product))
-        .collect();
     #[cfg(windows)]
     {
         // The dialog has the icon of the current deployment.
         brand::follow(home);
-        windows::tell(&product, &text, &details);
+        windows::tell(&product, &text);
     }
     #[cfg(target_os = "linux")]
-    linux::tell(home, &product, &text, &details);
+    linux::tell(home, &product, &text);
     #[cfg(target_os = "macos")]
-    macos::tell(&product, &text, &details);
+    macos::tell(&product, &text);
 }
 
 /// A link that the OS gave a run with no terminal, where no tray icon took
 /// it (a desktop with no tray, such as plain GNOME). On Linux the run
-/// follows it here and asks its questions in the dialogs of the desktop, or
-/// in notifications with buttons, and shows its steps and its end in
-/// notifications. Where nothing can show a question, a terminal window
+/// follows it here, with the checklist of apps in a dialog of the desktop,
+/// and shows its steps and its end in notifications. Where nothing can show
+/// the run, a terminal window
 /// opens with the run, except for a link that changes the deployment.
 /// `false`: neither could be done; the caller follows the link with no
 /// window.
@@ -481,6 +481,21 @@ fn prepare(home: &Path, wait: Duration, at_login: &dyn AtLogin) -> io::Result<Op
         tracing::warn!(%error, "the tray icon is not in the start at login");
     }
     Ok(Some(lock))
+}
+
+/// After a check of the current deployment: the check, when the apps that
+/// wait for a connect with the sign-in are there and the tray icon is quiet
+/// ([`actions::auto_connect`] connects them on a worker).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn auto_connect_due(
+    home: &Path,
+    check: Option<&snapshot::Check>,
+    quiet: bool,
+) -> Option<snapshot::Check> {
+    let check = check.filter(|check| quiet && check.reachable && check.sign_in)?;
+    let env = crate::connect::paths::Environment::of_this_process(home);
+    let waiting = actions::waiting_apps(&env, &crate::connect::SystemRunner, check);
+    (!waiting.is_empty()).then(|| check.clone())
 }
 
 /// The program that the tray icon starts from: the one in

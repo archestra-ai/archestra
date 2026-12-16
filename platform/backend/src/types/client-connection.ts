@@ -36,6 +36,17 @@ export const BatchClientConnectionStartSchema = z.strictObject({
         mode: ConnectClientModeSchema,
         /** The receipt's setup id. Ignored unless it is the signed-in user's own. */
         previousSetupId: z.string().uuid().optional(),
+        /**
+         * The parts the person wants left out: the app's row starts without
+         * them. The program sends it when the person turned a part on that
+         * the setup does not have, with the parts the app has on this
+         * computer and that one. Sent only where the manifest's
+         * `startFields` lists it.
+         */
+        exclude: z
+          .array(z.enum(CONNECT_SETUP_PARTS))
+          .max(CONNECT_SETUP_PARTS.length)
+          .optional(),
       }),
     )
     .min(1)
@@ -94,10 +105,38 @@ export type PreviousConnectionSetup = z.infer<
   typeof PreviousConnectionSetupSchema
 >;
 
+/**
+ * What the Connect page's "Choose what to include" asked for, from the
+ * connect run that started the request. The approval row starts from it.
+ */
+export const ConnectPageChoicesSchema = z.object({
+  /** Parts the page left out. */
+  exclude: z.array(z.enum(CONNECT_SETUP_PARTS)),
+  /** Gateway slug or id picked on the page; null: the default gateway. */
+  gateway: z.string().nullable(),
+  /** Plugin slugs kept on the page; null: every plugin on offer. */
+  plugins: z.array(z.string()).nullable(),
+});
+
+export type ConnectPageChoices = z.infer<typeof ConnectPageChoicesSchema>;
+
 export const ConnectionRequestClientSchema = z.object({
   clientId: ConnectionSetupClientIdSchema,
   mode: ConnectClientModeSchema,
   previous: PreviousConnectionSetupSchema.nullable(),
+  /**
+   * The Connect page's choices, when its click started the request for this
+   * app. They win over `previous`: the person just made them.
+   */
+  fromPage: ConnectPageChoicesSchema.nullable(),
+  /**
+   * The parts the program asked for, when the person turned a part on in
+   * the terminal or the tray icon: the row starts from `previous` with
+   * these parts left out. `fromPage` wins over it.
+   */
+  fromProgram: z
+    .object({ exclude: z.array(z.enum(CONNECT_SETUP_PARTS)) })
+    .optional(),
   /**
    * A `current` app whose setup the user revoked in Manage: the page shows it
    * as disconnected, ticked. A `current` app that is not revoked is not shown.

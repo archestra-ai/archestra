@@ -4,16 +4,20 @@ import type { ConnectSetupPart } from "@archestra/shared/connection-setup";
 import { INSTALLER_CLIENT_LABELS } from "@archestra/shared/connection-setup";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import logger from "@/logging";
+import AgentModel from "@/models/agent";
 import ConnectionSetupModel from "@/models/connection-setup";
+import PluginModel from "@/models/plugin";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
 import { sha256Hex } from "@/services/connect-tickets";
 import { ApiError } from "@/types";
+import type { ConnectPageChoices } from "@/types/client-connection";
 import type {
   ConnectRun,
   ConnectRunState,
   StartConnectRun,
 } from "@/types/client-connection-run";
 import type {
+  ConnectionSetup,
   ConnectionSetupClientId,
   ConnectionSetupPlatform,
 } from "@/types/connection-setup";
@@ -111,9 +115,11 @@ class ClientConnectionRunService {
 
   /**
    * The program names its run as it starts the approval. Returns the key of
-   * the run to keep with the request, or null when the run cannot follow
-   * this approval: unknown, not taken, expired, of another system, or for an
-   * app the request does not list. The approval goes on without it.
+   * the run to keep with the request and the page's choices for the run's
+   * app, which the approval starts that app from; or null when the run
+   * cannot follow this approval: unknown, not taken, expired, of another
+   * system, or for an app the request does not list. The approval goes on
+   * without it.
    */
   async linkApproval(params: {
     run: string;
@@ -121,7 +127,11 @@ class ClientConnectionRunService {
     clientIds: ConnectionSetupClientId[];
     platform: ConnectionSetupPlatform;
     expiresAt: number;
-  }): Promise<string | null> {
+  }): Promise<{
+    runHash: string;
+    clientId: ConnectionSetupClientId;
+    choices: ConnectPageChoices | null;
+  } | null> {
     const runHash = sha256Hex(params.run);
     try {
       return await withRun(runHash, async (record, save) => {
@@ -149,7 +159,11 @@ class ClientConnectionRunService {
             expiresAt: params.expiresAt,
           },
         });
-        return runHash;
+        return {
+          runHash,
+          clientId: record.clientId,
+          choices: pageChoices(record),
+        };
       });
     } catch (error) {
       logger.warn(
@@ -211,18 +225,21 @@ class ClientConnectionRunService {
    * approval. `follows`: the key of the run to pass to
    * {@link recordRefresh}. `anotherAccount`: the run is another account's
    * than the setup's, so this setup must not answer that account's click.
-   * Null: the run cannot follow (unknown, not taken, expired, of another
-   * system or app); the plan goes on without it.
+   * `fromPage`: the page chose the parts, which the setup gives.
+   * `otherChoices`: the page asked for other parts, another gateway or other
+   * plugins than the setup has, so the click needs its own approval, which
+   * starts from the page's choices. Null: the run cannot follow (unknown, not
+   * taken, expired, of another system or app); the plan goes on without it.
    */
   async forRefresh(params: {
     run: string;
-    setup: {
-      userId: string;
-      organizationId: string;
-      clientId: ConnectionSetupClientId;
-      platform: ConnectionSetupPlatform;
-    };
-  }): Promise<{ follows: string } | "anotherAccount" | null> {
+    setup: KeptSetup;
+  }): Promise<
+    | { follows: string; fromPage: boolean }
+    | "anotherAccount"
+    | "otherChoices"
+    | null
+  > {
     const runHash = sha256Hex(params.run);
     try {
       const record = await cacheManager.get<RunRecord>(runKey(runHash), {
@@ -236,10 +253,28 @@ class ClientConnectionRunService {
       ) {
         return null;
       }
-      return record.userId === params.setup.userId &&
-        record.organizationId === params.setup.organizationId
-        ? { follows: runHash }
-        : "anotherAccount";
+      if (
+        record.userId !== params.setup.userId ||
+        record.organizationId !== params.setup.organizationId
+      ) {
+        return "anotherAccount";
+      }
+      const choices = pageChoices(record);
+      // A comparison that fails asks for the approval: the kept setup must
+      // not stand in for choices that nobody checked.
+      if (
+        choices &&
+        (await differsFromPage(params.setup, choices).catch((error) => {
+          logger.warn(
+            { error: errorText(error) },
+            "connect: the page's choices could not be compared with the kept setup",
+          );
+          return true;
+        }))
+      ) {
+        return "otherChoices";
+      }
+      return { follows: runHash, fromPage: choices !== null };
     } catch (error) {
       logger.warn(
         { error: errorText(error) },
@@ -441,7 +476,80 @@ interface RunRecord {
   };
 }
 
+/** The setup a program kept, as a fresh plan's run compares it. */
+type KeptSetup = Pick<
+  ConnectionSetup,
+  | "id"
+  | "userId"
+  | "organizationId"
+  | "clientId"
+  | "platform"
+  | "mcpGatewayId"
+  | "provider"
+  | "includeSkills"
+  | "pluginsDefault"
+>;
+
 type RunCache = Parameters<Parameters<typeof cacheManager.withLock>[1]>[0];
+
+/**
+ * What the page's "Choose what to include" asked for, as the run keeps it.
+ * The page always names the parts it left out, even none: a run without them
+ * asked for nothing, and a setup it reaches stays as it is.
+ */
+function pageChoices(record: RunRecord): ConnectPageChoices | null {
+  if (record.exclude === undefined) return null;
+  return {
+    exclude: record.exclude ?? [],
+    gateway: record.gateway ?? null,
+    plugins: record.plugins ?? null,
+  };
+}
+
+/**
+ * Whether the page asked for something the kept setup does not give: a part
+ * left out that the setup has, or one kept that it lacks, another gateway, or
+ * other plugins. The skills and plugins picked one by one are the setup's.
+ */
+async function differsFromPage(
+  setup: KeptSetup,
+  choices: ConnectPageChoices,
+): Promise<boolean> {
+  const left = new Set(choices.exclude);
+  // A setup routes its models through the proxy when it has a provider, and
+  // gives the tools of the MCP gateway when it names one.
+  if (left.has("proxy") === (setup.provider !== null)) return true;
+  if (left.has("tools") === (setup.mcpGatewayId !== null)) return true;
+  if (left.has("skills") === setup.includeSkills) return true;
+  // The page names the gateway by its id or its slug.
+  if (
+    !left.has("tools") &&
+    choices.gateway !== null &&
+    choices.gateway !== setup.mcpGatewayId &&
+    (await AgentModel.resolveIdFromIdOrSlug(choices.gateway)) !==
+      setup.mcpGatewayId
+  ) {
+    return true;
+  }
+  // null: the setup gives every plugin on offer.
+  const pluginIds = setup.pluginsDefault
+    ? null
+    : ((await ConnectionSetupModel.getPluginIdsBySetup([setup.id])).get(
+        setup.id,
+      ) ?? []);
+  if (left.has("plugins")) return pluginIds === null || pluginIds.length > 0;
+  if (choices.plugins === null) return pluginIds !== null;
+  if (pluginIds === null) return true;
+  const kept = await PluginModel.findApprovedByIds({
+    ids: pluginIds,
+    organizationId: setup.organizationId,
+  });
+  const asked = new Set(choices.plugins);
+  return (
+    kept.length !== asked.size ||
+    kept.some((plugin) => !asked.has(plugin.pluginSlug))
+  );
+}
 
 function runKey(runHash: string): AllowedCacheKey {
   return `${CacheKey.ClientConnection}-run-${runHash}`;

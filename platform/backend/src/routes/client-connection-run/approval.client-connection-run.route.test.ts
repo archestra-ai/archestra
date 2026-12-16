@@ -32,6 +32,7 @@ setupTestCacheManager();
 describe("connect runs: the page follows the approval and the result", () => {
   let app: FastifyInstanceWithZod;
   const claudeCodeBuilder = CONNECT_PLAN_BUILDERS["claude-code"];
+  const codexBuilder = CONNECT_PLAN_BUILDERS.codex;
   let user: User;
   let viewer: User;
   let organizationId: string;
@@ -54,16 +55,20 @@ describe("connect runs: the page follows the approval and the result", () => {
   });
   afterEach(async () => {
     CONNECT_PLAN_BUILDERS["claude-code"] = claudeCodeBuilder;
-    delete CONNECT_PLAN_BUILDERS.codex;
+    CONNECT_PLAN_BUILDERS.codex = codexBuilder;
     vi.useRealTimers();
     await app.close();
   });
 
-  async function takenRun(clientId: ConnectionSetupClientId = "claude-code") {
+  /** `choices`: what the page's "Choose what to include" asked for. */
+  async function takenRun(
+    clientId: ConnectionSetupClientId = "claude-code",
+    choices: Record<string, unknown> = {},
+  ) {
     const made = await app.inject({
       method: "POST",
       url: "/api/client-connections/runs",
-      payload: { clientId, platform: "windows" },
+      payload: { clientId, platform: "windows", ...choices },
     });
     expect(made.statusCode, made.body).toBe(200);
     const { id } = made.json<{ id: string }>();
@@ -213,6 +218,100 @@ describe("connect runs: the page follows the approval and the result", () => {
         signIn: { state: "done", at: "2026-12-12T10:00:00Z" },
       }),
     );
+  });
+
+  test("the approval starts the run's app from the page's choices", async () => {
+    const run = await takenRun("claude-code", {
+      exclude: ["proxy"],
+      gateway: "my-gateway",
+      plugins: ["review"],
+    });
+    const request = await startApproval({
+      run,
+      clients: [
+        { clientId: "claude-code", mode: "update" },
+        { clientId: "codex", mode: "new" },
+      ],
+    });
+    const review = await app.inject({
+      url: `/api/client-connections/${request.id}`,
+    });
+    expect(review.statusCode, review.body).toBe(200);
+    expect(review.json().clients).toEqual([
+      expect.objectContaining({
+        clientId: "claude-code",
+        fromPage: {
+          exclude: ["proxy"],
+          gateway: "my-gateway",
+          plugins: ["review"],
+        },
+      }),
+      expect.objectContaining({ clientId: "codex", fromPage: null }),
+    ]);
+
+    // A run that names no choices leaves the row where it starts.
+    const plain = await takenRun();
+    const plainRequest = await startApproval({ run: plain });
+    const plainReview = await app.inject({
+      url: `/api/client-connections/${plainRequest.id}`,
+    });
+    expect(plainReview.json().clients).toEqual([
+      expect.objectContaining({ clientId: "claude-code", fromPage: null }),
+    ]);
+  });
+
+  test("an app the program names parts for starts from them; the page's choices win", async () => {
+    const request = await startApproval({
+      clients: [
+        { clientId: "claude-code", mode: "update", exclude: ["skills"] },
+        { clientId: "codex", mode: "new" },
+      ],
+    });
+    const review = await app.inject({
+      url: `/api/client-connections/${request.id}`,
+    });
+    expect(review.statusCode, review.body).toBe(200);
+    const [claude, codex] = review.json().clients;
+    expect(claude).toEqual(
+      expect.objectContaining({
+        clientId: "claude-code",
+        fromPage: null,
+        fromProgram: { exclude: ["skills"] },
+      }),
+    );
+    expect(codex.fromProgram).toBeUndefined();
+
+    // The run of the Connect page names the app: its choices win.
+    const run = await takenRun("claude-code", { exclude: ["proxy"] });
+    const fromPage = await startApproval({
+      run,
+      clients: [
+        { clientId: "claude-code", mode: "update", exclude: ["skills"] },
+      ],
+    });
+    const pageReview = await app.inject({
+      url: `/api/client-connections/${fromPage.id}`,
+    });
+    const [onlyPage] = pageReview.json().clients;
+    expect(onlyPage.fromPage).toEqual({
+      exclude: ["proxy"],
+      gateway: null,
+      plugins: null,
+    });
+    expect(onlyPage.fromProgram).toBeUndefined();
+
+    // An unknown part is refused: the body is strict.
+    const unknown = await app.inject({
+      method: "POST",
+      url: "/api/client-connections",
+      payload: {
+        clients: [
+          { clientId: "claude-code", mode: "new", exclude: ["launch"] },
+        ],
+        platform: "windows",
+      },
+    });
+    expect(unknown.statusCode).toBe(400);
   });
 
   test("a failed setup fails the run; a program of before reports no parts", async () => {

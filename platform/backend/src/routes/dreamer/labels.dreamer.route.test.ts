@@ -14,12 +14,15 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
     });
 
   /** A shared insight of Alice's session, which everyone sees. */
+  /** A shared insight: its entries come from two people. */
   async function seedInsight() {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
     return ctx.makeInsight({
       runId: await ctx.makeRun(),
       entries: [
         { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+        { recordId: await ctx.recordId(ctx.bob, "s2"), entryId: "p0" },
       ],
     });
   }
@@ -94,7 +97,7 @@ describe("PUT and DELETE /api/dreamer/labels", () => {
   });
 
   test("only someone who sees the item may label it or clear its label", async () => {
-    // Personal: from Alice's sessions in two repos, so only Alice sees it.
+    // Personal: only from Alice's sessions, so only Alice sees it.
     await ctx.send(ctx.alice, [
       { sessionId: "s1", repo: "archestra" },
       { sessionId: "s2", repo: "docs" },

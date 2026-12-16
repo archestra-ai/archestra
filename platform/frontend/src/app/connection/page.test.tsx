@@ -36,6 +36,7 @@ import {
   useHasPermissions,
   useScopedCapabilities,
 } from "@/lib/auth/auth.query";
+import { copyToClipboard } from "@/lib/clipboard";
 import { useConfig, useFeature } from "@/lib/config/config.query";
 import {
   type ConnectManifest,
@@ -328,6 +329,7 @@ function programManifest(
     minProgramVersion: "0.2.0",
     mcpToolPrefix: "archestra__",
     resultFields: ["parts", "signIn"],
+    startFields: ["exclude"],
     setupRefresh: true,
     platformVersion: "1.6.0",
     icon: null,
@@ -1706,6 +1708,7 @@ describe("ConnectionPage (a request of the archestra program)", () => {
             clientId,
             mode: "new",
             previous: null,
+            fromPage: null,
             revokedInArchestra: false,
           })),
         }),
@@ -2704,7 +2707,7 @@ describe("ConnectPage with the archestra program", () => {
   const findConnectButton = () =>
     screen.findByRole("button", { name: "Connect" });
   /** The setup card's switch, on the heading's line like Claude Desktop's. */
-  const useTheCommand = "Or use the CLI";
+  const useTheCommand = "Or connect with the CLI";
   const useTheButton = "Or use the desktop app";
   const showCommand = async () =>
     userEvent.click(await screen.findByRole("button", { name: useTheCommand }));
@@ -2935,7 +2938,12 @@ describe("ConnectPage with the archestra program", () => {
     // The run carries the setup's choices.
     await waitFor(() =>
       expect(runStarts).toEqual([
-        { clientId: "claude-code", platform: "windows", exclude: [] },
+        {
+          clientId: "claude-code",
+          platform: "windows",
+          // The deployment offers no tools, LLM proxy, skills or plugins.
+          exclude: ["tools", "proxy", "skills", "plugins"],
+        },
       ]),
     );
     // The link opens in a hidden frame; the page stays where it is.
@@ -3024,7 +3032,7 @@ describe("ConnectPage with the archestra program", () => {
         .filter((line) => !line.closest("[inert]"))
         .map((line) => line.textContent),
     ).toEqual([]);
-    expect(tile()).not.toHaveTextContent(/terminal/);
+    expect(tile()).not.toHaveTextContent(/terminal/i);
 
     // The downloaded program starts and takes the run.
     runIs("taken");
@@ -3130,7 +3138,8 @@ describe("ConnectPage with the archestra program", () => {
           clientId: "claude-code",
           platform: "windows",
           gateway: "gw-1",
-          exclude: ["proxy"],
+          // Skills and plugins are not on offer here: left out too.
+          exclude: ["proxy", "skills", "plugins"],
         },
       ]),
     );
@@ -3379,6 +3388,141 @@ describe("ConnectPage with the archestra program", () => {
     );
   });
 
+  describe("the CLI's install command in the download card", () => {
+    const useTheCli = "Or install with the CLI";
+    const useTheApp = "Or download the desktop app";
+    const cliTile = () =>
+      screen.getByRole("region", { name: "Install Archestra CLI" });
+    const windowsInstall =
+      "$ $env:ARCHESTRA_URL = 'http://localhost:3000'; `\n" +
+      "  irm http://localhost:3000/api/archestra-cli/install.ps1 | iex; `\n" +
+      '  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" `\n' +
+      "    context add http://localhost:3000";
+    const shellInstall =
+      "$ curl -fsSL http://localhost:3000/api/archestra-cli/install.sh \\\n" +
+      "  | sh -s -- --url http://localhost:3000 && \\\n" +
+      "  ~/.archestra/bin/archestra context add http://localhost:3000";
+
+    it("installs the CLI in a terminal in place of the download, and turns the setup card to its command", async () => {
+      onSystem(windowsBrowser);
+      mockProgram({ manifest: programManifest() });
+      show();
+      await findConnectButton();
+
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      expect(
+        within(cliTile()).getByRole("heading", {
+          name: "Install Archestra CLI",
+        }),
+      ).toBeVisible();
+      // The command for this browser's system, in place of the download.
+      expect(pres(cliTile())[0]?.textContent).toBe(windowsInstall);
+      expect(download()).toBeNull();
+      expect(cliTile()).not.toHaveTextContent(/Already have the app/);
+      expect(
+        within(cliTile()).getByText(
+          "Run it in a terminal. It installs the CLI and adds this deployment to it. Then run the command below in a new terminal.",
+        ),
+      ).toBeVisible();
+      await userEvent.click(
+        within(cliTile()).getByRole("button", { name: /^(Copy|Copied)$/ }),
+      );
+      expect(vi.mocked(copyToClipboard)).toHaveBeenLastCalledWith(
+        windowsInstall.slice(2),
+      );
+      // The next step is the setup card's command, with no profile to
+      // download: the install added this deployment.
+      expect(
+        screen.getByRole("heading", { name: commandHeading }),
+      ).toBeVisible();
+      expect(command()).toBe(programCommand);
+      expect(connectButton()).toBeNull();
+      expect(screen.queryByText(/First time with this deployment/)).toBeNull();
+
+      // The macOS and Linux command is a click away.
+      await userEvent.click(
+        within(cliTile()).getByRole("button", {
+          name: "Use the macOS / Linux command",
+        }),
+      );
+      expect(pres(cliTile())[0]?.textContent).toBe(shellInstall);
+
+      // And back to the app: the download and the Connect button return.
+      await userEvent.click(screen.getByRole("button", { name: useTheApp }));
+      expect(download()).toBeVisible();
+      expect(tile()).toHaveTextContent(
+        "Already have the app? Add this deployment to it, or download its profile.",
+      );
+      expect(connectButton()).toBeVisible();
+    });
+
+    it("is the install alone where the served program adds the deployment itself", async () => {
+      onSystem(macBrowser);
+      mockProgram({ manifest: programManifest({ programVersion: "0.2.5" }) });
+      show();
+      await screen.findByRole("heading", { name: commandHeading });
+
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      expect(pres(cliTile())[0]?.textContent).toBe(
+        "$ curl -fsSL http://localhost:3000/api/archestra-cli/install.sh \\\n" +
+          "  | sh -s -- --url http://localhost:3000",
+      );
+    });
+
+    it("gives macOS and Linux the shell command, beside a setup card that has only the command", async () => {
+      onSystem(macBrowser);
+      mockProgram({ manifest: programManifest() });
+      show();
+      await screen.findByRole("heading", { name: commandHeading });
+
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      expect(pres(cliTile())[0]?.textContent).toBe(shellInstall);
+      expect(
+        within(cliTile()).getByRole("button", {
+          name: "Use the Windows command",
+        }),
+      ).toBeVisible();
+      expect(command()).toBe(programCommand);
+      expect(screen.queryByText(/First time with this deployment/)).toBeNull();
+    });
+
+    it("gives the command of the system picked for the download", async () => {
+      onSystem(windowsBrowser);
+      mockProgram({ manifest: programManifest() });
+      show();
+      await findConnectButton();
+
+      await userEvent.click(
+        within(tile()).getByRole("combobox", { name: "Download for" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("option", { name: "Linux, x86-64" }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      expect(pres(cliTile())[0]?.textContent).toBe(shellInstall);
+    });
+
+    it("leaves the setup card as the person had it on the way back to the app", async () => {
+      onSystem(windowsBrowser);
+      mockProgram({ manifest: programManifest() });
+      show();
+      await showCommand();
+
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      await userEvent.click(screen.getByRole("button", { name: useTheApp }));
+      // The person picked the command before the CLI: it stays.
+      expect(command()).toBe(programCommand);
+      expect(connectButton()).toBeNull();
+
+      // A pick in the setup card while the CLI's command shows is the one
+      // that stays.
+      await userEvent.click(screen.getByRole("button", { name: useTheCli }));
+      await userEvent.click(screen.getByRole("button", { name: useTheButton }));
+      await userEvent.click(screen.getByRole("button", { name: useTheApp }));
+      expect(connectButton()).toBeVisible();
+    });
+  });
+
   it("switches between the Connect button and the one short command on the heading's line", async () => {
     onSystem(windowsBrowser);
     mockProgram({ manifest: programManifest() });
@@ -3477,14 +3621,12 @@ describe("ConnectPage with the archestra program", () => {
     /** The app's download, for this run. */
     const appFile = (target: string, run?: string) => ({
       href: `/api/archestra-cli/${target}/app${run ? `?run=${run}` : ""}`,
-      download: "Archestra.zip",
+      download: "Archestra.dmg",
     });
     const intelLink = () =>
       screen.queryByRole("link", { name: "Download the Intel version" });
-    const openInSafari =
-      "Double-click Archestra in your Downloads folder. When macOS asks, choose Open.";
-    const openFromZip =
-      "Double-click Archestra.zip in your Downloads folder, then double-click Archestra. When macOS asks, choose Open.";
+    const openTheApp =
+      "Double-click Archestra.dmg in your Downloads folder, drag Archestra to Applications, then open it from there. When macOS asks, choose Open.";
     /** The browser tells its processor, as Chromium's client hints do. */
     function processorIs(architecture: string) {
       Object.defineProperty(window.navigator, "userAgentData", {
@@ -3510,7 +3652,7 @@ describe("ConnectPage with the archestra program", () => {
       expect(pres(document)).toHaveLength(0);
       expect(screen.getByRole("button", { name: useTheCommand })).toBeVisible();
       expect(download()).toHaveAttribute("href", appFile("darwin-arm64").href);
-      expect(download()).toHaveAttribute("download", "Archestra.zip");
+      expect(download()).toHaveAttribute("download", "Archestra.dmg");
       expect(
         within(tile()).getByRole("combobox", { name: "Download for" }),
       ).toHaveTextContent("macOS, Apple silicon");
@@ -3528,13 +3670,18 @@ describe("ConnectPage with the archestra program", () => {
         "href",
         appFile("darwin-x86_64").href,
       );
-      expect(intelLink()).toHaveAttribute("download", "Archestra.zip");
+      expect(intelLink()).toHaveAttribute("download", "Archestra.dmg");
       expect(tile()).not.toHaveTextContent(/Double-click/);
 
       await userEvent.click(await findConnectButton());
       await waitFor(() =>
         expect(runStarts).toEqual([
-          { clientId: "claude-code", platform: "macos", exclude: [] },
+          {
+            clientId: "claude-code",
+            platform: "macos",
+            // The deployment offers no tools, LLM proxy, skills or plugins.
+            exclude: ["tools", "proxy", "skills", "plugins"],
+          },
         ]),
       );
       await waitFor(() => expect(openedLinks()).toEqual([connectLink()]));
@@ -3543,10 +3690,10 @@ describe("ConnectPage with the archestra program", () => {
       await waitFor(() =>
         expect(saved).toEqual([appFile("darwin-arm64", runIds[0])]),
       );
-      expect(within(tile()).getByText(openInSafari)).toBeVisible();
+      expect(within(tile()).getByText(openTheApp)).toBeVisible();
       // No terminal on the way: the app opens with a double-click.
       expect(pres(document)).toHaveLength(0);
-      expect(tile()).not.toHaveTextContent(/terminal/);
+      expect(tile()).not.toHaveTextContent(/terminal/i);
       expect(connectButton()).toBeVisible();
       expect(download()).toHaveAttribute(
         "href",
@@ -3564,7 +3711,7 @@ describe("ConnectPage with the archestra program", () => {
       expect(saved).toHaveLength(1);
     });
 
-    it("says to open the zip first in a browser that leaves it", async () => {
+    it("says the same way to open the disk image in every browser", async () => {
       onSystem(macChromeBrowser);
       mockProgram({ manifest: withApp() });
       show();
@@ -3572,7 +3719,7 @@ describe("ConnectPage with the archestra program", () => {
       await clickDownload(
         await screen.findByRole("link", { name: /^Download for / }),
       );
-      expect(within(tile()).getByText(openFromZip)).toBeVisible();
+      expect(within(tile()).getByText(openTheApp)).toBeVisible();
       expect(pres(document)).toHaveLength(0);
       // The card's own download is one gesture, one file.
       expect(saved).toEqual([]);
@@ -3590,7 +3737,7 @@ describe("ConnectPage with the archestra program", () => {
         within(tile()).getByRole("combobox", { name: "Download for" }),
       ).toHaveTextContent("macOS, Intel");
       expect(intelLink()).toBeNull();
-      expect(within(tile()).getByText(openInSafari)).toBeVisible();
+      expect(within(tile()).getByText(openTheApp)).toBeVisible();
 
       // A click after it downloads no second copy.
       await userEvent.click(await findConnectButton());

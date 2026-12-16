@@ -116,6 +116,7 @@ export { default as runtimeCredentialRoutes } from "./runtime-credential/runtime
 export { default as scheduleTriggerRoutes } from "./schedule-trigger";
 export { default as secretsRoutes } from "./secrets";
 export { default as serviceAccountRoutes } from "./service-account";
+export { default as sessionUploadRoutes } from "./session-upload/session-upload.routes";
 export { default as sessionRoutes } from "./session/session.routes";
 export { default as siteNotificationRoutes } from "./site-notification";
 export { default as externalMcpSkillRoutes } from "./skill/external-mcp-skill.routes";

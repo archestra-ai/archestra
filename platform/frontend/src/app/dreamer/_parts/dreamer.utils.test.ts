@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DreamerProposal } from "./dreamer.query";
-import {
-  dreamerSendPrompt,
-  parseScopeFilter,
-  proposalDiff,
-  scopeFilterSummary,
-  serializeScopeFilter,
-} from "./dreamer.utils";
+import type { DreamerProposal, DreamerRun } from "./dreamer.query";
+import { proposalDiff, runStatusLabel } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
   it("shows a skill edit as its old parts removed and new parts added", () => {
@@ -47,51 +41,23 @@ describe("proposalDiff", () => {
   });
 });
 
-describe("scope filter", () => {
-  it("reads an empty or unknown selection as Personal and Shared", () => {
-    expect(parseScopeFilter(null)).toEqual({ personal: true, team: true });
-    expect(parseScopeFilter("mine")).toEqual({ personal: true, team: true });
-    expect(parseScopeFilter("team,mine")).toEqual({
-      personal: false,
-      team: true,
-    });
-    expect(serializeScopeFilter({ personal: true, team: true })).toBeNull();
-    expect(serializeScopeFilter({ personal: false, team: true })).toBe("team");
-  });
-
-  it("names the team scope Shared", () => {
-    expect(scopeFilterSummary({ personal: true, team: true })).toBe(
-      "Personal · Shared",
-    );
-    expect(scopeFilterSummary({ personal: false, team: true })).toBe("Shared");
-  });
-});
-
-describe("dreamerSendPrompt", () => {
-  it("gives the agent the three commands in order and leaves the key and the sending to me", () => {
-    const prompt = dreamerSendPrompt(
-      "Acme",
-      "curl -fsSL https://archestra.example/api/archestra-cli/install.sh | sh",
-      "archestra dreamer connect --url https://archestra.example",
-    );
-
-    const install = prompt.indexOf("install.sh | sh");
-    const config = prompt.indexOf(
-      "printf 'dreamer:\\n  enabled: true\\n' \\\n  >> ~/.archestra/config.yaml",
-    );
-    const connect = prompt.indexOf(
-      "\narchestra dreamer connect --url https://archestra.example\n",
-    );
-    const mine = prompt.indexOf("\narchestra dreamer mine\n");
-    expect(install).toBeGreaterThan(-1);
-    expect(config).toBeGreaterThan(install);
-    expect(connect).toBeGreaterThan(config);
-    expect(mine).toBeGreaterThan(connect);
-    expect(prompt).toContain("If the file already has a `dreamer:` section");
-    expect(prompt).toContain("do not ask me to paste the key here");
-    expect(prompt).toContain(
-      "Do not run `archestra dreamer mine` yourself: it asks me y/n in a terminal. Ask me to run it.",
-    );
+describe("runStatusLabel", () => {
+  it("counts the sessions the Miner went through, then the calls of the run", () => {
+    expect(
+      runStatusLabel(
+        run({ stage: "miner", sessions: 300, sessionsMined: 120 }),
+      ),
+    ).toBe("Miner 120/300");
+    expect(
+      runStatusLabel(
+        run({
+          stage: "grouper",
+          sessions: 300,
+          sessionsMined: 300,
+          callsDone: 17,
+        }),
+      ),
+    ).toBe("Grouper · 17 calls · 300 sessions");
   });
 });
 
@@ -111,5 +77,25 @@ function proposal(
     lessonIds: [],
     label: null,
     ...fields,
+  };
+}
+
+function run(overrides: Partial<DreamerRun>): DreamerRun {
+  return {
+    id: "run-1",
+    seq: 2,
+    status: "running",
+    pipelineVersion: "abc",
+    error: null,
+    startedByUserId: null,
+    startedByName: null,
+    startedAt: "2026-12-16T00:00:00Z",
+    finishedAt: null,
+    sessionsLimit: 300,
+    sessions: null,
+    sessionsMined: 0,
+    stage: null,
+    callsDone: 0,
+    ...overrides,
   };
 }

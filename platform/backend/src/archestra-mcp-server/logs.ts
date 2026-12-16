@@ -11,6 +11,7 @@ import InteractionModel from "@/models/interaction";
 import {
   canSeeAllLlmProxyLogs,
   getLlmProxyLog,
+  listLlmProxyLogSessions,
 } from "@/services/llm-proxy-log";
 import { ApiError, UuidIdSchema } from "@/types";
 import {
@@ -38,6 +39,22 @@ const InteractionListArgsSchema = FiltersSchema.extend({
 
 const SessionListArgsSchema = FiltersSchema.extend({
   session_id: z.string().optional(),
+  run_id: z
+    .string()
+    .min(1)
+    .max(1024)
+    .optional()
+    .describe(
+      "Only this run's requests (an A2A task ID, or the messageId of a send without a task), so each session sums just the run and reports its tool outcomes.",
+    ),
+  session_or_run_id: z
+    .string()
+    .min(1)
+    .max(1024)
+    .optional()
+    .describe(
+      "A session ID or a run ID: lists the session it names, or the sessions holding that run.",
+    ),
   limit: CursorQuerySchema.shape.limit,
   cursor: CursorQuerySchema.shape.cursor,
 }).strict();
@@ -132,26 +149,26 @@ const registry = defineArchestraTools([
     shortName: TOOL_LIST_LLM_SESSIONS_SHORT_NAME,
     title: "List LLM Sessions",
     description:
-      "List paginated gateway sessions with usage summaries and session IDs.",
+      "List paginated gateway sessions with usage summaries and session IDs. Filter by session or run to also get tool call outcomes. Without log read access, previews and titles come back null.",
     schema: SessionListArgsSchema,
     async handler({ args, context }) {
       try {
-        const scope = await logScope(context);
-        if (!scope)
+        if (!context.organizationId || !context.userId)
           return errorResult("User and organization context required.");
-        const result = await InteractionModel.getSessionsCursor(
-          { limit: args.limit, cursor: args.cursor },
-          undefined,
-          undefined,
-          {
-            organizationId: scope.organizationId,
+        const result = await listLlmProxyLogSessions({
+          userId: context.userId,
+          organizationId: context.organizationId,
+          cursorQuery: { limit: args.limit, cursor: args.cursor },
+          filters: {
             profileId: args.profile_id,
-            userId: scope.ownUserId ?? args.user_id,
+            userId: args.user_id,
             sessionId: args.session_id,
+            runId: args.run_id,
+            sessionOrRunId: args.session_or_run_id,
             startDate: args.start_date ? new Date(args.start_date) : undefined,
             endDate: args.end_date ? new Date(args.end_date) : undefined,
           },
-        );
+        });
         return structuredSuccessResult({ ...result });
       } catch (error) {
         return catchError(error, "listing LLM sessions");

@@ -6,7 +6,11 @@ import {
   isDbStatementTimeoutError,
 } from "@/database/retry";
 import { extractVaultErrorMessage } from "@/secrets-manager/utils";
-import { ApiError, SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE } from "@/types";
+import {
+  ApiError,
+  MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+  SECRETS_MANAGER_UNAVAILABLE_INTERNAL_CODE,
+} from "@/types";
 import { ServerDrainingError } from "@/types/server-draining-error";
 import { incomingRequestAbortTracker } from "@/utils/incoming-request-abort";
 import {
@@ -210,6 +214,15 @@ const MCP_UNREACHABLE_ERROR_NAMES = new Set([
 
 function isNonActionableError(error: unknown): boolean {
   if (error instanceof ServerDrainingError) return true;
+  // The MCP gateway shedding authentication load: a 503 with Retry-After that
+  // clients retry. A burst of it is capacity, not a defect, and shows in the
+  // HTTP metrics and request logs.
+  if (
+    error instanceof ApiError &&
+    error.internalCode === MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE
+  ) {
+    return true;
+  }
   if (error instanceof Error && MCP_UNREACHABLE_ERROR_NAMES.has(error.name)) {
     return true;
   }

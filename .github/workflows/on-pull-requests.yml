@@ -143,6 +143,12 @@ jobs:
         run: |
           python3 -m unittest discover -s .github/scripts -p "test_*.py"
 
+      # The lite dev stack's decisions (platform/scripts/dev-lite.sh), with its
+      # processes stubbed.
+      - name: Test the lite dev stack's script
+        working-directory: platform
+        run: bash scripts/dev-lite.test.sh
+
       # The platform image's process supervisor, shutdown budget and backend
       # pruning (platform/docker/scripts); Node's built-in test runner, no
       # dependencies.
@@ -848,6 +854,43 @@ jobs:
 
       - name: Connect and disconnect with and without git, with no Node or Python
         run: tests/clean-image/run.sh target/x86_64-unknown-linux-musl/release/archestra
+
+  # Stable-named gate over the Archestra CLI jobs, so the merge queue can
+  # require one check ("Archestra CLI Checks") for the three systems and the
+  # clean image. Without a required check over them, a group merges once the
+  # required jobs pass and GitHub cancels the slower ones: the Windows tests
+  # never finished, so their failures stayed hidden.
+  archestra-cli-checks-gate:
+    name: Archestra CLI Checks
+    runs-on: ubuntu-latest
+    # Skip under the required name on PRs. On merge_group, always() makes a
+    # failed, cancelled, or skipped job turn the gate red, except jobs skipped
+    # because the input check found no archestra-cli input.
+    if: always() && github.event_name == 'merge_group'
+    needs: [changed-inputs, archestra-cli-checks, archestra-cli-clean-image]
+    permissions: {}
+    steps:
+      - name: Check the results of the Archestra CLI jobs
+        env:
+          INPUTS_RESULT: ${{ needs.changed-inputs.result }}
+          RUN_CHECKS: ${{ needs.changed-inputs.outputs.archestra_cli }}
+          CHECKS_RESULT: ${{ needs.archestra-cli-checks.result }}
+          CLEAN_IMAGE_RESULT: ${{ needs.archestra-cli-clean-image.result }}
+        run: |
+          # A failed or cancelled input check never licenses a skip.
+          if [ "$INPUTS_RESULT" != "success" ]; then
+            echo "::error::Archestra CLI input detection did not succeed (result: $INPUTS_RESULT)."
+            exit 1
+          fi
+          if [ "$RUN_CHECKS" = "false" ] && [ "$CHECKS_RESULT" = "skipped" ] && [ "$CLEAN_IMAGE_RESULT" = "skipped" ]; then
+            echo "✅ No archestra-cli input changed in this merge group; its checks skipped."
+            exit 0
+          fi
+          if [ "$CHECKS_RESULT" != "success" ] || [ "$CLEAN_IMAGE_RESULT" != "success" ]; then
+            echo "::error::The Archestra CLI checks did not succeed (macOS, Linux and Windows: $CHECKS_RESULT, clean image: $CLEAN_IMAGE_RESULT)."
+            exit 1
+          fi
+          echo "✅ The Archestra CLI checks passed on macOS, Linux and Windows, and in the clean image."
 
   # Decides which queue jobs the merge group can affect, so jobs whose inputs
   # are untouched skip instead of allocating paid runners. merge_group events

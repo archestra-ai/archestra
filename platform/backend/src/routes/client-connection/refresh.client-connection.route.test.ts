@@ -16,7 +16,7 @@ import {
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
 import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
-import { mintRevokeToken } from "@/services/connect-tickets";
+import { mintRevokeToken, sha256Hex } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
@@ -478,6 +478,7 @@ describe("POST /api/client-connections/refresh", () => {
         // Another gateway.
         { exclude: ["proxy", "plugins"], gateway: randomUUID() },
       ];
+      const before = await ConnectionSetupModel.findById(setup.id);
       for (const ask of asks) {
         const run = await takenRun(ask);
         const refused = await refresh(setup.token, { run });
@@ -487,9 +488,10 @@ describe("POST /api/client-connections/refresh", () => {
         );
         // The setup stays as it is, and the run waits for the approval that
         // the program starts next.
-        expect(
-          (await ConnectionSetupModel.findById(setup.id))?.revokeTokenHash,
-        ).toBe(sha256Hex(setup.token));
+        const after = await ConnectionSetupModel.findById(setup.id);
+        expect(after?.revokeTokenHash).toBe(before?.revokeTokenHash);
+        expect(after?.oauthGrantId).toBe(setup.grantId);
+        expect(after?.revokedAt).toBeNull();
         expect(await runState(run)).toMatchObject({ state: "taken" });
       }
     });
@@ -517,6 +519,7 @@ describe("POST /api/client-connections/refresh", () => {
 
     test("a click whose choices cannot be compared with the setup gets its own approval", async () => {
       const setup = await redeemed({ platform: "windows" });
+      const before = await ConnectionSetupModel.findById(setup.id);
       const run = await takenRun({
         exclude: ["tools", "proxy", "skills", "plugins"],
       });
@@ -526,9 +529,10 @@ describe("POST /api/client-connections/refresh", () => {
       const refused = await refresh(setup.token, { run });
       failing.mockRestore();
       expect(refused.statusCode).toBe(410);
-      expect(
-        (await ConnectionSetupModel.findById(setup.id))?.revokeTokenHash,
-      ).toBe(sha256Hex(setup.token));
+      const after = await ConnectionSetupModel.findById(setup.id);
+      expect(after?.revokeTokenHash).toBe(before?.revokeTokenHash);
+      expect(after?.oauthGrantId).toBe(setup.grantId);
+      expect(after?.revokedAt).toBeNull();
       expect(await runState(run)).toMatchObject({ state: "taken" });
     });
 

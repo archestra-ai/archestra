@@ -26,8 +26,8 @@ import {
 } from "@/services/connect-tickets";
 import { createConnectionSetup } from "@/services/connection-setup-create";
 import {
-  type ConnectPageChoices,
   defaultConnectionSetupBody,
+  type ConnectPageChoices as SetupChoices,
 } from "@/services/connection-setup-defaults";
 import { ApiError } from "@/types";
 import type {
@@ -866,7 +866,7 @@ async function buildSetups(params: {
   pageOrigin: string | null;
   choices: {
     clientId: ConnectionSetupClientId;
-    choices: ConnectPageChoices;
+    choices: SetupChoices;
   } | null;
 }): Promise<{
   built: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
@@ -941,7 +941,7 @@ async function pageChoices(params: {
     exclude?: ConnectSetupPart[];
   };
   organizationId: string;
-}): Promise<ConnectPageChoices> {
+}): Promise<SetupChoices> {
   const { run } = params;
   return {
     // The page sends the gateway's id; a slug falls back to the default.

@@ -1,0 +1,322 @@
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import {
+  access,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HttpResponse, http } from "msw";
+import { GithubAppConfigModel } from "@/models";
+import { secretManager } from "@/secrets-manager";
+import type { CanonicalRepo } from "@/services/dreamer-canonical-repo";
+import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { useMswServer } from "@/test/msw";
+import {
+  materializeRepoCheckout,
+  type RepoRemote,
+} from "./dreamer-repo-checkout";
+
+const server = useMswServer();
+const WIDGETS = "github.com/acme/widgets" as CanonicalRepo;
+const NO_ACCESS = { githubAppConfigId: null, repoAllowlist: null };
+
+let scratch: string;
+let cacheDir: string;
+
+beforeEach(async () => {
+  scratch = await mkdtemp(join(tmpdir(), "dreamer-checkout-test-"));
+  cacheDir = join(scratch, "cache");
+});
+
+afterEach(async () => {
+  // The checkouts are read-only; give write back so they can go.
+  execFileSync("chmod", ["-R", "u+w", scratch]);
+  await rm(scratch, { recursive: true, force: true });
+});
+
+describe("materializeRepoCheckout", () => {
+  test("checks out the default branch read-only at its commit, with history to depth", async ({
+    makeOrganization,
+  }) => {
+    const source = await sourceRepo(55);
+    const head = gitOut(source, "rev-parse", "HEAD");
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId: (await makeOrganization()).id,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+
+    if (result.kind !== "checkout") throw new Error(result.reason);
+    expect(result).toMatchObject({
+      commitSha: head,
+      historyDepth: 50,
+      historyComplete: false,
+    });
+    expect(gitOut(result.repoRoot, "rev-parse", "HEAD")).toBe(head);
+    expect(gitOut(result.repoRoot, "rev-list", "--count", "HEAD")).toBe("50");
+    // Blobs of older commits are there: git show needs no network.
+    expect(gitOut(result.repoRoot, "show", "HEAD~40:counter")).toBe("15");
+    await expect(
+      writeFile(join(result.repoRoot, "counter"), "tampered"),
+    ).rejects.toThrow();
+    await expect(access(join(result.repoRoot, "new-file"))).rejects.toThrow();
+  });
+
+  test("marks the history complete when the repository is shorter than the depth", async ({
+    makeOrganization,
+  }) => {
+    const source = await sourceRepo(3);
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId: (await makeOrganization()).id,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+
+    expect(result).toMatchObject({ kind: "checkout", historyComplete: true });
+  });
+
+  test("reuses the checkout of a commit and makes a new one when the branch moves", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const source = await sourceRepo(2);
+    const checkout = () =>
+      materializeRepoCheckout(
+        { organizationId, repo: WIDGETS, settings: NO_ACCESS },
+        { cacheDir, remoteUrlOf: localRemote(source) },
+      );
+
+    const first = await checkout();
+    const again = await checkout();
+    commit(source, "3");
+    const moved = await checkout();
+
+    if (
+      first.kind !== "checkout" ||
+      again.kind !== "checkout" ||
+      moved.kind !== "checkout"
+    )
+      throw new Error("expected checkouts");
+    expect(again.repoRoot).toBe(first.repoRoot);
+    expect((await stat(again.repoRoot)).ino).toBe(
+      (await stat(first.repoRoot)).ino,
+    );
+    expect(moved.commitSha).toBe(gitOut(source, "rev-parse", "HEAD"));
+    expect(moved.repoRoot).not.toBe(first.repoRoot);
+  });
+
+  test("never contacts a host other than github.com without an App for it", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const contacted: RepoRemote[] = [];
+
+    for (const repo of [
+      "gitlab.internal/a/b",
+      "169.254.169.254/latest/meta-data",
+      "ghe.corp.example/acme/widgets",
+    ])
+      expect(
+        await materializeRepoCheckout(
+          { organizationId, repo: repo as CanonicalRepo, settings: NO_ACCESS },
+          {
+            cacheDir,
+            remoteUrlOf: (remote) => {
+              contacted.push(remote);
+              return "file:///nonexistent";
+            },
+          },
+        ),
+      ).toEqual({ kind: "abstain", reason: "unsupported_host" });
+    // MSW fails the test on any HTTP request; no git ran either.
+    expect(contacted).toEqual([]);
+  });
+
+  test("abstains from a repository outside the allowlist", async ({
+    makeOrganization,
+  }) => {
+    const source = await sourceRepo(1);
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId: (await makeOrganization()).id,
+        repo: WIDGETS,
+        settings: {
+          githubAppConfigId: null,
+          repoAllowlist: ["https://github.com/acme/other.git"],
+        },
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+
+    expect(result).toEqual({ kind: "abstain", reason: "not_allowlisted" });
+  });
+
+  test("reads through the App with a token narrowed to the repository and read-only contents", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { app, installationId } = await makeGithubApp(organizationId);
+    const narrowedRequests: unknown[] = [];
+    server.use(
+      http.post(
+        `https://api.github.com/app/installations/${installationId}/access_tokens`,
+        async ({ request }) => {
+          const body = await request.text();
+          if (body) narrowedRequests.push(JSON.parse(body));
+          return HttpResponse.json({
+            token: body ? "ghs_narrowed-secret" : "ghs_installation-wide",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          });
+        },
+      ),
+      http.get("https://api.github.com/repos/acme/widgets", ({ request }) => {
+        expect(request.headers.get("authorization")).toBe(
+          "Bearer ghs_installation-wide",
+        );
+        return HttpResponse.json({ id: 4242, private: true });
+      }),
+    );
+    const source = await sourceRepo(2);
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: WIDGETS,
+        settings: { githubAppConfigId: app, repoAllowlist: null },
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+
+    if (result.kind !== "checkout") throw new Error(result.reason);
+    expect(narrowedRequests).toEqual([
+      {
+        repository_ids: [4242],
+        permissions: { contents: "read", metadata: "read" },
+      },
+    ]);
+    const gitConfig = await readFile(
+      join(result.repoRoot, ".git", "config"),
+      "utf8",
+    );
+    expect(gitConfig).not.toContain("ghs_narrowed-secret");
+    expect(gitConfig).not.toContain(
+      Buffer.from("x-access-token:ghs_narrowed-secret").toString("base64"),
+    );
+  });
+
+  test("abstains from an Enterprise repository the App does not cover", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { app, installationId } = await makeGithubApp(
+      organizationId,
+      "https://ghe.corp.example/api/v3",
+    );
+    server.use(
+      http.post(
+        `https://ghe.corp.example/api/v3/app/installations/${installationId}/access_tokens`,
+        () =>
+          HttpResponse.json({
+            token: "ghs_installation-wide",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
+      ),
+      http.get(
+        "https://ghe.corp.example/api/v3/repos/acme/widgets",
+        () => new HttpResponse(null, { status: 404 }),
+      ),
+    );
+    const repo = "ghe.corp.example/acme/widgets" as CanonicalRepo;
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo,
+        settings: { githubAppConfigId: app, repoAllowlist: [repo] },
+      },
+      { cacheDir, remoteUrlOf: () => "file:///nonexistent" },
+    );
+
+    expect(result).toEqual({ kind: "abstain", reason: "private_no_access" });
+  });
+});
+
+// ===== Helpers =====
+
+function localRemote(source: string) {
+  return () => `file://${source}`;
+}
+
+function git(cwd: string, ...args: string[]) {
+  return execFileSync(
+    "git",
+    ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+    { cwd, env: gitFreeEnv(), encoding: "utf8" },
+  );
+}
+
+function gitOut(cwd: string, ...args: string[]) {
+  return git(cwd, ...args).trim();
+}
+
+function gitFreeEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+}
+
+function commit(source: string, counter: string) {
+  execFileSync("sh", ["-c", `printf %s "$0" > counter`, counter], {
+    cwd: source,
+  });
+  git(source, "add", "counter");
+  git(source, "commit", "--quiet", "-m", `counter ${counter}`);
+}
+
+async function sourceRepo(commits: number): Promise<string> {
+  const source = join(scratch, `source-${randomUUID()}`);
+  execFileSync("git", ["init", "--quiet", "--initial-branch=main", source], {
+    env: gitFreeEnv(),
+  });
+  for (let i = 1; i <= commits; i++) commit(source, String(i));
+  return source;
+}
+
+async function makeGithubApp(
+  organizationId: string,
+  githubUrl = "https://api.github.com",
+): Promise<{ app: string; installationId: string }> {
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    publicKeyEncoding: { type: "spki", format: "pem" },
+  });
+  const secret = await secretManager().createSecret(
+    { apiToken: privateKey },
+    "dreamer-repo-app",
+  );
+  const installationId = randomUUID();
+  const config = await GithubAppConfigModel.create({
+    organizationId,
+    name: "Dreamer App",
+    githubUrl,
+    appId: "123",
+    installationId,
+    secretId: secret.id,
+  });
+  return { app: config.id, installationId };
+}

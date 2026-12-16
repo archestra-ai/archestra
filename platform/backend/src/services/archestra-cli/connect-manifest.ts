@@ -58,6 +58,7 @@ export async function buildConnectManifest(params: {
     resultFields: ["parts", "signIn"],
     startFields: ["exclude"],
     setupRefresh: true,
+    cliGrant: true,
     icon,
     apps: INSTALLER_CLIENT_IDS.map((id) => ({
       id,

@@ -288,8 +288,9 @@ fn only_the_new_setup(world: &World, name: &str) {
             !text.contains("archestra claude guard"),
             "{name}: {profile}"
         );
+        // Today's plan has no launch check of its own.
         assert!(
-            text.contains("# >>> archestra claude-code-startup-check >>>"),
+            !text.contains("# >>> archestra claude-code-startup-check >>>"),
             "{name}: {profile}"
         );
     }
@@ -362,15 +363,11 @@ fn a_connect_takes_an_earlier_setup_of_this_deployment_over() {
     }
 }
 
-/// The index of the plan's step `id`.
-fn step_index(world: &World, id: &str) -> usize {
+/// The index of the plan's last step: a fault there fails the connect
+/// late, after every other change.
+fn last_step_index(world: &World) -> usize {
     let plan = plan_json(EVERYTHING, &world.mock.base_url);
-    plan["steps"]
-        .as_array()
-        .expect("steps")
-        .iter()
-        .position(|step| step["id"] == json!(id))
-        .expect("the step")
+    plan["steps"].as_array().expect("steps").len() - 1
 }
 
 #[test]
@@ -388,7 +385,7 @@ fn a_connect_that_fails_late_leaves_the_earlier_setup_as_it_was() {
         world.mock.set_plan("claude-code", plan);
         let mut options = Options::default();
         options.hooks.fault = Some(Stop {
-            step: step_index(&world, "claude-code.startup.wrapper"),
+            step: last_step_index(&world),
             at: StopAt::AfterChange,
         });
         let mut person = Person::away();
@@ -426,7 +423,7 @@ fn a_connect_with_a_new_marketplace_link_that_fails_late_puts_back_its_values() 
     let (world, start) = World::with_earlier("all-linux", For::This);
     let mut options = Options::default();
     options.hooks.fault = Some(Stop {
-        step: step_index(&world, "claude-code.startup.wrapper"),
+        step: last_step_index(&world),
         at: StopAt::AfterChange,
     });
     let mut person = Person::away();
@@ -608,73 +605,6 @@ fn the_statuses_name_the_deployment_of_an_earlier_setup() {
         assert!(
             !world.read(profile).contains("archestra claude guard"),
             "{profile}"
-        );
-    }
-}
-
-/// What a shell that reads `profile` (with `HOME` at `home`) has as
-/// `claude` at its first command: zsh runs its `preexec` hooks then, in the
-/// order they were added.
-fn claude_function(shell: &str, home: &Path, profile: &str) -> Option<String> {
-    let script = match shell {
-        "bash" => format!("source \"$HOME/{profile}\"; declare -f claude"),
-        _ => format!(
-            "source \"$HOME/{profile}\"; for hook in $preexec_functions; do $hook; done; functions claude"
-        ),
-    };
-    let output = std::process::Command::new(shell)
-        .args(if shell == "zsh" {
-            vec!["-f", "-c"]
-        } else {
-            vec!["-c"]
-        })
-        .arg(script)
-        .env_clear()
-        .env("HOME", home)
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .ok()?;
-    assert!(output.status.success(), "{shell}: {output:?}");
-    Some(String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-#[test]
-fn while_both_launch_checks_are_there_the_new_one_starts_claude() {
-    // Between the commit of a connect and the removal of the earlier setup,
-    // a new terminal reads both blocks: the earlier one, then the new one
-    // after it. The earlier startup check is still there and runs.
-    let (world, _) = World::with_earlier("all-linux", For::This);
-    let home = world.computer.home();
-    let guard = home.join(GUARD);
-    std::fs::set_permissions(&guard, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-        .expect("mode");
-    let plan = plan_json(EVERYTHING, &world.mock.base_url);
-    let wrapper = plan["steps"]
-        .as_array()
-        .expect("steps")
-        .iter()
-        .find(|step| step["id"] == json!("claude-code.startup.wrapper"))
-        .expect("the wrapper")
-        .clone();
-    for (shell, profile) in [("bash", ".bashrc"), ("zsh", ".zshrc")] {
-        let block = format!(
-            "# >>> archestra claude-code-startup-check >>>\n{}# <<< archestra claude-code-startup-check <<<\n",
-            wrapper["shells"][shell].as_str().expect("text")
-        );
-        let earlier = world.read(profile);
-        assert!(earlier.contains("# >>> archestra claude guard >>>"));
-        std::fs::write(home.join(profile), format!("{earlier}{block}")).expect("profile");
-        let Some(function) = claude_function(shell, &home, profile) else {
-            eprintln!("{shell} is not installed: not tested");
-            continue;
-        };
-        assert!(
-            function.contains("startup-check run claude-code"),
-            "{shell}: {function}"
-        );
-        assert!(
-            !function.contains("claude-startup-guard"),
-            "{shell}: {function}"
         );
     }
 }

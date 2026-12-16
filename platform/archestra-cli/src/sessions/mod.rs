@@ -397,12 +397,25 @@ fn status_lines(
     if let Some(progress) = progress::read(store) {
         lines.push(progress.line());
     }
-    let signed_in = api::Api::new(home, context).is_ok_and(|api| api.is_signed_in());
-    if !signed_in {
-        lines.push(format!(
-            "This computer is not signed in to {}. The upload signs it in: you approve it in the browser.",
-            context.name
-        ));
+    let api = api::Api::new(home, context).ok();
+    if !api.as_ref().is_some_and(api::Api::is_signed_in) {
+        // With `archestra login` the upload signs the computer in with no
+        // approval.
+        let logged_in = api.as_ref().is_some_and(|api| {
+            crate::grant::signed_in(home, &crate::connect::remote::origin_of(api.base_url()))
+                .is_some()
+        });
+        lines.push(if logged_in {
+            format!(
+                "This computer is not signed in to {}. The upload signs it in with your archestra login.",
+                context.name
+            )
+        } else {
+            format!(
+                "This computer is not signed in to {}. The upload signs it in: you approve it in the browser.",
+                context.name
+            )
+        });
     }
     if count.to_upload > 0 {
         lines.push("Upload them: `archestra sessions upload`.".to_owned());

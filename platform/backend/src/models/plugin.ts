@@ -655,6 +655,30 @@ class PluginModel {
   }
 
   /**
+   * The ids of the plugins of `clientType` that `slugs` name, in the
+   * organization. The caller still checks that the person may use each.
+   */
+  static async findIdsBySlugs(params: {
+    organizationId: string;
+    clientType: ClientType;
+    slugs: string[];
+  }): Promise<string[]> {
+    if (params.slugs.length === 0) return [];
+    const rows = await db
+      .select({ id: schema.pluginsTable.id })
+      .from(schema.pluginsTable)
+      .where(
+        and(
+          eq(schema.pluginsTable.organizationId, params.organizationId),
+          eq(schema.pluginsTable.clientType, params.clientType),
+          inArray(schema.pluginsTable.pluginSlug, params.slugs),
+          isNull(schema.pluginsTable.deletedAt),
+        ),
+      );
+    return rows.map((row) => row.id);
+  }
+
+  /**
    * The display name of another live plugin of the same owner, for the same
    * client, that equals `displayName` ignoring letter case. Null when there
    * is none.

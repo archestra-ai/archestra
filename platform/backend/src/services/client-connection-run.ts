@@ -285,6 +285,53 @@ class ClientConnectionRunService {
   }
 
   /**
+   * The Connect page's choices of a run that a signed-in program took: the
+   * server builds the app's setup from them, with no approval. Null when the
+   * run cannot answer this program (unknown, not taken, expired, of another
+   * system, or another account's click): the setup then starts from the
+   * defaults, and the run does not follow it.
+   */
+  async choicesOf(params: {
+    run: string;
+    userId: string;
+    organizationId: string;
+    platform: ConnectionSetupPlatform;
+  }): Promise<{
+    clientId: ConnectionSetupClientId;
+    gateway?: string;
+    plugins?: string[];
+    exclude?: ConnectSetupPart[];
+  } | null> {
+    try {
+      const record = await cacheManager.get<RunRecord>(
+        runKey(sha256Hex(params.run)),
+        { throwOnError: true },
+      );
+      if (
+        !record ||
+        currentState(record) !== "taken" ||
+        record.platform !== params.platform ||
+        record.userId !== params.userId ||
+        record.organizationId !== params.organizationId
+      ) {
+        return null;
+      }
+      return {
+        clientId: record.clientId,
+        gateway: record.gateway,
+        plugins: record.plugins,
+        exclude: record.exclude,
+      };
+    } catch (error) {
+      logger.warn(
+        { error: errorText(error) },
+        "connect: the choices of a connect run could not be read",
+      );
+      return null;
+    }
+  }
+
+  /**
    * The fresh plan the program got for a setup, for the run it named: the
    * run goes on to the setup with no approval. Never fails the plan.
    */
@@ -349,13 +396,16 @@ class ClientConnectionRunService {
    */
   async recordResult(params: {
     revokeToken: string;
+    setupId?: string;
     outcome: "applied" | "failed";
     details?: ConnectResultDetails;
   }): Promise<void> {
     try {
-      const setup = await ConnectionSetupModel.findByRevokeTokenHash(
-        sha256Hex(params.revokeToken),
-      );
+      const setup = params.setupId
+        ? await ConnectionSetupModel.findById(params.setupId)
+        : await ConnectionSetupModel.findByRevokeTokenHash(
+            sha256Hex(params.revokeToken),
+          );
       if (!setup) return;
       const runHash = await cacheManager.get<string>(runOfSetupKey(setup.id));
       if (!runHash) return;

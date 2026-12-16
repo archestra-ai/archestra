@@ -257,7 +257,8 @@ const routes: FastifyPluginAsyncZod = async (app) => {
             name: z.string().min(1).max(1000).optional(),
           })
           .refine((query) => query.name !== undefined || query.environmentId, {
-            message: "Name the environment's new name, or the environment deleted.",
+            message:
+              "Pass the environment's name, or the environmentId of the one being deleted.",
           }),
         response: constructResponseSchema(EnvironmentFoldersPreviewSchema),
       },

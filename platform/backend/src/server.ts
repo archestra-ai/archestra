@@ -1351,12 +1351,12 @@ function registerWebServerShutdown(
       // A run or chat aborted by shutdown leaves its loopback connections
       // open, and close() waits on them until the forced exit, which skips the
       // cleanup below. The request drain has finished, so nothing is cut short.
+      // WebSockets are closed first: closeAllConnections() does not reach them.
+      websocketService.stop();
       fastify.server.closeAllConnections();
       await fastify.close();
       fastify.log.info("Main server closed");
       await drainBackgroundWork();
-
-      websocketService.stop();
 
       if (intervalIds.emailRenewalIntervalId) {
         clearInterval(intervalIds.emailRenewalIntervalId);

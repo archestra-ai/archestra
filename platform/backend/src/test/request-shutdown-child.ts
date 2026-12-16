@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { Duplex } from "node:stream";
 import vm from "node:vm";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -159,7 +160,7 @@ const context = {
   agentWarmPoolManager: noopService,
   metricsServerInstance: undefined,
   publicEndpointsServerInstance: undefined,
-  websocketService: noopService,
+  websocketService: noopService as { stop(): void },
   mcpClient: {
     disconnectAll: async () => {
       await mcpClient.disconnectAll();
@@ -193,5 +194,22 @@ const register = vm.runInNewContext(
 );
 register(app);
 const url = await app.listen({ host: "127.0.0.1", port: 0 });
+if (opts.websocket) {
+  // An upgraded socket holds the HTTP server open until something ends it;
+  // like the real service, this one ends its sockets only when stopped.
+  const { WebSocketServer } = await import("ws");
+  const acceptor = new WebSocketServer({ noServer: true });
+  const sockets = new Set<Duplex>();
+  app.server.on("upgrade", (request, socket, head) => {
+    sockets.add(socket);
+    acceptor.handleUpgrade(request, socket, head, () => {});
+  });
+  context.websocketService = {
+    stop: () => {
+      emit("websocket-stopped", { dependencyClosed });
+      for (const socket of sockets) socket.destroy();
+    },
+  };
+}
 process.on("SIGTERM", () => emit("signal"));
 emit("ready", { url });

@@ -262,6 +262,17 @@ function ${binary} {
       }
     } catch { $archRun = $false }
   }
+  # Windows PowerShell (and the Legacy mode, and a batch file in the Windows
+  # mode) puts an argument with spaces in quotes but leaves the quotes in it
+  # as they are, so the app would not get \`-c key="a \\"b\\""\` as one
+  # TOML value. The program's own arguments get their quotes escaped here;
+  # PowerShell adds the outer quotes (and doubles a trailing backslash).
+  $archLegacy = $PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy' -or ($PSNativeCommandArgumentPassing -eq 'Windows' -and $archReal.Source -match '\\.(cmd|bat)$')
+  if ($archRun -and $archLegacy) {
+    $archEscape = { param($a) $a -replace '(\\\\*)"', '$1$1\\"' }
+    $archPre = @($archPre | ForEach-Object { & $archEscape $_ })
+    $archPost = @($archPost | ForEach-Object { & $archEscape $_ })
+  }
   if ($archRun) { & $archReal.Source @archPre @args @archPost } else { & $archReal.Source @args }
   $archStatus = $LASTEXITCODE
   if (Test-Path -LiteralPath $archBin -PathType Leaf) {

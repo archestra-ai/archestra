@@ -341,6 +341,29 @@ describe.skipIf(!hasPwsh)("the PowerShell function", () => {
     expect(await claudeArgs()).toEqual(["mcp", "list"]);
     expect(await calls()).toEqual([]);
   });
+
+  // Codex takes its settings as `-c key=<TOML>`: quotes inside an
+  // argument, often with spaces. Windows PowerShell (the Legacy mode) leaves
+  // those quotes as they are, so the function escapes them itself.
+  test.each(["Legacy", "Standard"])(
+    "passes Codex's quoted settings whole in the %s mode",
+    async (mode) => {
+      const prepend = [
+        "-c",
+        'developer_instructions="Use the tools. Say \\"why\\" first."',
+        "-c",
+        'web_search="disabled"',
+        "C:\\a dir\\",
+      ];
+      await program(
+        `cat <<'JSON'\n${JSON.stringify({ run: true, prepend, append: [], messages: [] })}\nJSON`,
+        "powershell",
+      );
+      const result = await runCodexPwsh(mode, ["exec", "hi"]);
+      expect(result.status).toBe(23);
+      expect(await codexArgs()).toEqual([...prepend, "exec", "hi"]);
+    },
+  );
 });
 
 // ===
@@ -441,6 +464,37 @@ codex "$@"`;
   return shell === "bash"
     ? run("bash", ["--norc", "--noprofile", "-c", script, "bash", ...args])
     : run("zsh", ["-f", "-c", script, "zsh", ...args]);
+}
+
+async function runCodexPwsh(mode: string, args: string[]) {
+  await executable(
+    path.join(home, "path", "codex"),
+    `#!/bin/sh
+for a in "$@"; do printf '%s\\0' "$a"; done > "$HOME/codex-args"
+exit 23
+`,
+  );
+  await writeFile(
+    path.join(home, "block.ps1"),
+    codexStartupWrapper("powershell"),
+  );
+  await writeFile(path.join(home, "args.json"), JSON.stringify(args));
+  await writeFile(
+    path.join(home, "run.ps1"),
+    `$ErrorActionPreference = 'Stop'
+$PSNativeCommandArgumentPassing = '${mode}'
+. (Join-Path $env:HOME 'block.ps1')
+$testArgs = @(Get-Content -Raw (Join-Path $env:HOME 'args.json') | ConvertFrom-Json)
+codex @testArgs
+exit $LASTEXITCODE
+`,
+  );
+  return run("pwsh", [
+    "-NoProfile",
+    "-NonInteractive",
+    "-File",
+    path.join(home, "run.ps1"),
+  ]);
 }
 
 async function runPwsh(args: string[]) {

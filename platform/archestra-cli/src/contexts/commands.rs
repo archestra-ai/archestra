@@ -320,6 +320,12 @@ fn say_added(added: &Added, terminal: &mut dyn Terminal) {
     if added.current && !added.already {
         terminal.say(&format!("Commands now use `{name}` (`{address}`)."));
     }
+    if let Some(reason) = &added.unanswered {
+        terminal.warn(&format!(
+            "It did not answer now ({}). It is checked when you connect it.",
+            reason.trim_end_matches('.')
+        ));
+    }
 }
 
 fn say_removed(removed: &Removed, terminal: &mut dyn Terminal) {
@@ -512,15 +518,26 @@ pub fn bridge_target(home: &Path, url: Option<&str>) -> Result<BridgeTarget, Con
         )));
     }
     let id = contexts.ensure(&origin_of(url));
-    // The first link of a computer has the config file of before contexts,
-    // as on a computer with one Archestra: a program of before contexts
-    // finds it there.
+    let config_path = give_bridge_config(home, &mut contexts, &id);
+    Ok(BridgeTarget {
+        config_path,
+        url: Some(url.to_owned()),
+        after: Some((contexts, id)),
+    })
+}
+
+/// The config file of the MCP bridge of the context `id`, which it gets
+/// when it has none (only in `contexts`: the caller saves them). The first
+/// link of a computer has the config file of before contexts, as on a
+/// computer with one Archestra: a program of before contexts finds it
+/// there.
+pub(crate) fn give_bridge_config(home: &Path, contexts: &mut Contexts, id: &str) -> PathBuf {
     let first_link = !layout::bridge_config_path(home).exists()
         && contexts
             .contexts
             .iter()
             .all(|context| context.bridge_config.is_none());
-    let context = contexts.by_id_mut(&id).expect("the context of the address");
+    let context = contexts.by_id_mut(id).expect("the context of the address");
     if context.bridge_config.is_none() {
         context.bridge_config = Some(if first_link {
             LEGACY_BRIDGE_CONFIG.to_owned()
@@ -528,14 +545,9 @@ pub fn bridge_target(home: &Path, url: Option<&str>) -> Result<BridgeTarget, Con
             context.new_bridge_config()
         });
     }
-    let config_path = context
+    context
         .bridge_config_path(home)
-        .expect("the config file of the context");
-    Ok(BridgeTarget {
-        config_path,
-        url: Some(url.to_owned()),
-        after: Some((contexts, id)),
-    })
+        .expect("the config file of the context")
 }
 
 /// `bridge start --url` (or `--context`) of another Archestra than the

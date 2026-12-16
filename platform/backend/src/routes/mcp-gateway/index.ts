@@ -493,7 +493,11 @@ async function handleMcpPostRequest(
         /^grok-cli\//i.test(String(request.headers["user-agent"] ?? "")) ||
         request.headers["x-archestra-agent-id"] === "grok-build",
       cursorForms: isCursorClient(request.headers["user-agent"]),
-      openappaSession,
+      // The Guardrails log names this gateway beside each consult of the request.
+      openappaSession: openappaSession && {
+        ...openappaSession,
+        agent_id: profileId,
+      },
       currentToolCallId,
       agentId: profileId,
       tokenAuth: tokenAuthContext,

@@ -661,6 +661,8 @@ pub struct RunStatus {
     cancelled: bool,
     /// What an operation does, the title of its window while it runs.
     doing: Option<String>,
+    /// How far an operation is, the body of its window while it runs.
+    progress: Option<String>,
     /// The person pressed Cancel, and the run takes back what it did.
     cancelling: bool,
     /// The last paragraph that the run printed: its lines since the last
@@ -919,6 +921,7 @@ impl RunStatus {
             end: None,
             cancelled: false,
             doing: None,
+            progress: None,
             cancelling: false,
             closing: Vec::new(),
             update: None,
@@ -984,6 +987,12 @@ impl RunStatus {
         self
     }
 
+    /// How far an operation is: its window says it under its title while
+    /// it runs.
+    pub fn set_progress(&mut self, text: &str) {
+        self.progress = Some(branded(text, &self.product));
+    }
+
     pub fn kind(&self) -> Kind {
         self.kind
     }
@@ -1042,6 +1051,11 @@ impl RunStatus {
     /// order.
     pub fn connected(&self) -> Vec<String> {
         self.ended(|end| *end == AppEnd::Connected)
+    }
+
+    /// The run named no client: it moved none.
+    pub fn names_no_client(&self) -> bool {
+        self.apps.is_empty()
     }
 
     /// The names of the clients that an operation disconnected.
@@ -1768,7 +1782,13 @@ impl RunStatus {
                 SIGN_IN_TITLE,
                 format!("Finish the sign-in of {app} in the browser tab that opened."),
             ),
-            (Kind::Operation, ..) => Words::title(self.doing.clone().unwrap_or(name)),
+            (Kind::Operation, ..) => {
+                let title = self.doing.clone().unwrap_or(name);
+                match &self.progress {
+                    Some(progress) => Words::with_body(&title, progress.clone()),
+                    None => Words::title(title),
+                }
+            }
             (Kind::Connect, ..) => Words::title(format!("Connecting {name}")),
             (Kind::SignIn, ..) => Words::title(format!("Signing in {name}")),
             (Kind::Disconnect, ..) => Words::title(format!("Disconnecting {name}")),

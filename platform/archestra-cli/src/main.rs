@@ -4,7 +4,8 @@
 //! knows, the actions of the MCP bridge (`archestra bridge start`, `stop`,
 //! `status`), `archestra enable-auto-start`, `archestra disable-auto-start`,
 //! `archestra tray`, `archestra setup`, `archestra update` and `archestra
-//! uninstall`. Where rooms are on, also `archestra rooms`; where the dreamer
+//! uninstall`, and `archestra sessions` for the upload of Claude Code
+//! sessions. Where rooms are on, also `archestra rooms`; where the dreamer
 //! is on, also `archestra dreamer`. The OS runs `archestra background`.
 
 mod cli;
@@ -19,8 +20,8 @@ use archestra_cli::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_cli::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_cli::windowless::{End, WindowlessTerminal};
 use archestra_cli::{
-    background, bridge, contexts, dreamer, install, links, rooms, startup_check, tray, uninstall,
-    update,
+    background, bridge, contexts, dreamer, install, links, rooms, sessions, startup_check, tray,
+    uninstall, update,
 };
 use cli::{Command, Enabled, Invocation};
 use tracing::error;
@@ -191,7 +192,14 @@ fn main() -> ExitCode {
             } else if (args.all || args.again) && shown == Shown::Terminal {
                 cancel.listen_for_interrupt();
             }
-            for_the_apps(shown, cancel, |host| commands::connect(&args, host))
+            // A run that asks the person: after it connected an app, it
+            // asks once whether to choose the sessions to upload.
+            let asks = shown == Shown::Terminal && !args.list && !args.yes && !args.cancel_on_stdin;
+            let code = for_the_apps(shown, cancel, |host| commands::connect(&args, host));
+            if asks && code == ExitCode::SUCCESS {
+                sessions::offer_after_connect();
+            }
+            code
         }
         Command::Disconnect(args) => for_the_apps(
             Shown::events(args.events),
@@ -251,6 +259,13 @@ fn main() -> ExitCode {
             result => or_report(result),
         },
         Command::Dreamer(command) => or_report(dreamer::run(command)),
+        Command::Sessions(command) => match sessions::run(&command) {
+            Err(sessions::SessionsError::Context(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(error.exit().code())
+            }
+            result => or_report(result),
+        },
         #[cfg(feature = "dev-commands")]
         Command::DevApplyPlan(plan) => for_the_apps_with(Shown::Terminal, |host| {
             commands::dev::apply_plan(&plan, host)

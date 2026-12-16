@@ -25,6 +25,8 @@
 //! may not be. A notice of a run that failed, with lines to read, is an
 //! alert with those lines.
 
+mod hosts_window;
+mod review_window;
 mod status_window;
 
 use std::cell::RefCell;
@@ -52,6 +54,7 @@ use objc2_foundation::{
 };
 use tracing::{debug, info, warn};
 
+use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
@@ -59,6 +62,7 @@ use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
 use super::login::{self, LaunchAgent};
 use super::model::{self, Action, Entry, Icon, Mark};
+use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{Launched, START_WAIT, TrayArgs, app_icons, brand, launcher, menu_bar};
@@ -112,6 +116,9 @@ pub(super) struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// Offers the review of the Claude Code sessions, once for each
+    /// context.
+    sessions: Arc<Watch>,
 }
 
 impl Shared {
@@ -415,6 +422,7 @@ fn show(
         check: Mutex::new(None),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
+        sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
     });
     TRAY.with_borrow_mut(|tray| {
         *tray = Some(Tray {
@@ -560,6 +568,8 @@ fn refresh(mtm: MainThreadMarker) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    // The hosts window, while it is open, follows the hosts.
+    hosts_window::refresh(mtm);
     let check = lock(&shared.check).clone();
     let face = snapshot::face(&shared.home, check.as_ref());
     let base_url = current_base_url(&shared.home);
@@ -690,6 +700,8 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        // "Dreamer upload" opens the review window of the sessions.
+        upload: true,
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });
@@ -726,8 +738,12 @@ fn add_entries(
                 label,
                 action,
                 mark,
+                icon,
             } => {
                 let item = titled(mtm, label);
+                if let Some(picture) = icon.and_then(line_picture) {
+                    item.setImage(Some(&picture));
+                }
                 match action {
                     Some(action) => {
                         if let Some(help) = model::help(action) {
@@ -872,6 +888,11 @@ fn picked(tag: isize) {
     match action {
         // On this thread: the menu is the GUI.
         Action::Quit => quit(),
+        Action::ManageHosts => {
+            if let Some(mtm) = MainThreadMarker::new() {
+                hosts_window::show(mtm, &shared);
+            }
+        }
         action => work(&shared, move |seams| actions::perform(&action, seams)),
     }
 }
@@ -899,8 +920,11 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup: the menu shows it as it is now.
+        // A run may have changed a setup or the context: the menu shows
+        // them as they are now, and a new context may offer the review of
+        // the sessions.
         shared.ask_apps();
+        shared.sessions.wake();
         match after {
             After::Nothing => {}
             After::Quit => DispatchQueue::main().exec_async(quit),
@@ -908,6 +932,17 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             After::AskAgain => shared.ask_again(),
         }
     });
+}
+
+/// Asks once for each context whether to choose the Claude Code sessions
+/// to upload ([`actions::sessions::offer`]), on a worker.
+fn offer_sessions() {
+    if let Some(shared) = with_shared(Arc::clone) {
+        work(&shared, |seams| {
+            actions::sessions::offer(seams);
+            After::Nothing
+        });
+    }
 }
 
 /// Starts the tray icon again from the new program, and ends this one.
@@ -1165,6 +1200,14 @@ impl Desktop for MacDesktop {
                 status_window::changed(mtm, &tracked);
             }
         });
+    }
+
+    /// The review window of the sessions, on the main thread; this worker
+    /// waits for the person to confirm it.
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        let (send, receive) = mpsc::channel();
+        run_on_main(move |mtm| review_window::open(mtm, window, send));
+        receive.recv().ok().flatten()
     }
 }
 

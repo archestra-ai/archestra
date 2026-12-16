@@ -3,6 +3,7 @@ import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 import { Readable } from "node:stream";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import type { DevServerFetch } from "./dev-server-start";
 
 /**
  * Development only. The browser talks to this server in development as it
@@ -20,7 +21,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
  * file", and the caller's not-found response is sent instead.
  */
 export async function proxyToDevServer(
-  devServerUrl: string,
+  devServer: { url: string; fetch: DevServerFetch },
   request: FastifyRequest,
   reply: FastifyReply,
   notFound: () => FastifyReply | Promise<FastifyReply>,
@@ -28,7 +29,7 @@ export async function proxyToDevServer(
   // Only a path on the dev server: `//host/x` or an absolute URL would
   // otherwise name another host.
   if (!/^\/(?!\/)/.test(request.url)) return notFound();
-  const target = new URL(new URL(devServerUrl).origin + request.url);
+  const target = new URL(new URL(devServer.url).origin + request.url);
   const headers = new Headers();
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined || UNFORWARDED_HEADERS.has(name)) continue;
@@ -38,11 +39,11 @@ export async function proxyToDevServer(
   headers.set("host", target.host);
   // The body is passed on as received, so it must not arrive compressed.
   headers.set("accept-encoding", "identity");
-  const response = await fetch(target, {
+  const response = await devServer.fetch(request.url, () => ({
     method: request.method,
     headers,
     redirect: "manual",
-  });
+  }));
   if (response.headers.get("content-type")?.startsWith("text/html")) {
     await response.body?.cancel();
     return notFound();

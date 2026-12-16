@@ -239,11 +239,33 @@ function pausedFile(env: NodeJS.ProcessEnv): string {
   return path.join(devLiteStateDir(env), "paused");
 }
 
+/**
+ * The state dir of this checkout's stack, as dev-lite.sh resolves it: the
+ * environment, else the checkout's `.env` (where the dev VM gives every
+ * worktree a stack of its own), else the one stack of the machine.
+ */
 function devLiteStateDir(env: NodeJS.ProcessEnv): string {
   return (
     env.ARCHESTRA_DEV_LITE_STATE_DIR ||
+    envFileValue("ARCHESTRA_DEV_LITE_STATE_DIR") ||
     path.join(env.HOME || homedir(), ".archestra-dev-lite")
   );
+}
+
+/** A key of this checkout's `platform/.env`: its last assignment, unquoted. */
+function envFileValue(key: string): string | undefined {
+  let text: string;
+  try {
+    text = readFileSync(
+      path.join(path.dirname(OWN_DEV_LITE_SCRIPT), "..", ".env"),
+      "utf8",
+    );
+  } catch {
+    return undefined;
+  }
+  const lines = text.split("\n").filter((line) => line.startsWith(`${key}=`));
+  const value = lines.at(-1)?.slice(key.length + 1).replace(/^"|"$/g, "");
+  return value || undefined;
 }
 
 /** When another heavy command holds the lane, say which one this waits for. */

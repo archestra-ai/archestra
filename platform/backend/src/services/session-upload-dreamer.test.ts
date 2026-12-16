@@ -1,0 +1,235 @@
+import { gzipSync } from "node:zlib";
+import { eq } from "drizzle-orm";
+import { HttpResponse, http } from "msw";
+import config from "@/config";
+import db, { schema } from "@/database";
+import {
+  LlmProviderApiKeyModelLinkModel,
+  ModelModel,
+  OrganizationModel,
+} from "@/models";
+import CodingSessionModel from "@/models/coding-session";
+import {
+  signedInDevice,
+  sha256,
+} from "@/routes/session-upload/session-upload.test-helpers";
+import { afterEach, describe, expect, test } from "@/test";
+import { useMswServer } from "@/test/msw";
+import { handleCodingSessionMine } from "./session-upload-dreamer";
+
+const BASE_URL = "https://llm.test/v1";
+const MODEL = "dreamer-model";
+const server = useMswServer();
+
+describe("handleCodingSessionMine", () => {
+  const dreamerWasOn = config.dreamer.enabled;
+  afterEach(() => {
+    config.dreamer.enabled = dreamerWasOn;
+  });
+
+  test("reviews an uploaded session into a dreamer record, then only the prompts that came after", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    config.dreamer.enabled = true;
+    const { organizationId, userId, deviceId } = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page", "steps": "ran the tests"}]}',
+    );
+    const id = await upload({ organizationId, userId, deviceId, prompts: 3 });
+
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(1);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record).toMatchObject({
+      organizationId,
+      userId,
+      sessionId: "s1",
+      repo: "git@example.com:org/demo.git",
+      project: "demo",
+      day: "2026-12-01",
+      title: "prompt 0",
+      promptsReviewed: 3,
+      tasks: [
+        {
+          id: "t0",
+          did: "built the page",
+          skill: null,
+          steps: "ran the tests",
+        },
+      ],
+    });
+
+    // The session grew to 12 prompts: two parts, from the fourth prompt on.
+    await upload({ organizationId, userId, deviceId, prompts: 12 });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(3);
+    expect(model.prompts[1]).toContain("built the page");
+    const [grown] = await db.select().from(schema.dreamerRecordsTable);
+    expect(grown.promptsReviewed).toBe(12);
+  });
+
+  test("keeps no record of a session the Miner finds private, and never reviews it again", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    config.dreamer.enabled = true;
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel('{"skip": "medical"}');
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+    await upload({ ...owner, prompts: 12 });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(1);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+    const [session] = await db
+      .select({ minerState: schema.codingSessionsTable.minerState })
+      .from(schema.codingSessionsTable)
+      .where(eq(schema.codingSessionsTable.id, id));
+    expect(session.minerState).toMatchObject({ skipped: "medical" });
+  });
+});
+
+// === helpers ===
+
+async function mine(codingSessionId: string) {
+  await handleCodingSessionMine({ codingSessionId }, { taskId: "task" });
+}
+
+/** The model, giving the same answer to every prompt. */
+function serveModel(content: string) {
+  const prompts: string[] = [];
+  server.use(
+    http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+      const body = (await request.json()) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      prompts.push(
+        body.messages.find(({ role }) => role === "user")?.content ?? "",
+      );
+      return HttpResponse.json({
+        id: "chatcmpl-test",
+        object: "chat.completion",
+        created: 0,
+        model: MODEL,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    }),
+  );
+  return { prompts };
+}
+
+/** An organization with a default model, and a person with a connected client. */
+async function setup(fixtures: {
+  makeOrganization: () => Promise<{ id: string }>;
+  makeUser: () => Promise<{ id: string }>;
+  makeSecret: (input: {
+    secret: Record<string, string>;
+  }) => Promise<{ id: string }>;
+  makeLlmProviderApiKey: (
+    organizationId: string,
+    secretId: string,
+    input: { provider: "openai"; baseUrl: string },
+  ) => Promise<{ id: string }>;
+}) {
+  const organizationId = (await fixtures.makeOrganization()).id;
+  const userId = (await fixtures.makeUser()).id;
+  const secret = await fixtures.makeSecret({ secret: { apiKey: "test-key" } });
+  const key = await fixtures.makeLlmProviderApiKey(organizationId, secret.id, {
+    provider: "openai",
+    baseUrl: BASE_URL,
+  });
+  const model = await ModelModel.create({
+    provider: "openai",
+    modelId: MODEL,
+    externalId: `openai/${MODEL}`,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    outputLength: 4096,
+  });
+  await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [model.id]);
+  await OrganizationModel.patch(organizationId, {
+    defaultLlmApiKeyId: key.id,
+    defaultModelId: model.id,
+  });
+  const { deviceId } = await signedInDevice({ organizationId, userId });
+  return { organizationId, userId, deviceId };
+}
+
+/** Uploads session `s1` with `prompts` typed prompts, five minutes apart. */
+async function upload(params: {
+  organizationId: string;
+  userId: string;
+  deviceId: string;
+  prompts: number;
+}): Promise<string> {
+  const lines = Array.from({ length: params.prompts }, (_, n) =>
+    JSON.stringify({
+      type: "user",
+      timestamp: new Date(Date.UTC(2026, 11, 1, 10, 5 * n)).toISOString(),
+      message: { role: "user", content: `prompt ${n}` },
+    }),
+  );
+  const text = `${lines.join("\n")}\n`;
+  const entry = {
+    path: "s1.jsonl",
+    size: Buffer.byteLength(text),
+    sha256: sha256(text),
+  };
+  const owner = {
+    organizationId: params.organizationId,
+    userId: params.userId,
+  };
+  await CodingSessionModel.upsert({
+    owner,
+    desktopDeviceId: params.deviceId,
+    clientId: "claude-code",
+    sessionId: "s1",
+    body: {
+      repo: "git@example.com:org/demo.git",
+      project: "demo",
+      title: "",
+      startedAt: null,
+      endedAt: null,
+      checkout: "",
+      files: [entry],
+    },
+  });
+  const session = await CodingSessionModel.find({
+    owner,
+    clientId: "claude-code",
+    sessionId: "s1",
+  });
+  if (!session) throw new Error("the session was not stored");
+  await CodingSessionModel.putFile({
+    codingSessionId: session.id,
+    ...entry,
+    gzip: gzipSync(text),
+  });
+  return session.id;
+}

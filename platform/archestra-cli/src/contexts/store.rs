@@ -61,6 +61,11 @@ pub struct Context {
     /// it. `None`: it did not say, or the program did not ask yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform_version: Option<String>,
+    /// The deployment did not answer when a profile added the context: its
+    /// deployment id is the one the profile names, and the first manifest
+    /// of a connect must name the same one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unanswered: bool,
     /// The fields of a newer program, kept as they are.
     #[serde(flatten)]
     other: Map<String, Value>,
@@ -339,6 +344,7 @@ impl Contexts {
             bridge_was_running: false,
             setup_refresh: false,
             platform_version: None,
+            unanswered: false,
             other: Map::new(),
         });
         id

@@ -1101,52 +1101,16 @@ fn a_download_of_the_current_archestra_says_nothing() {
 }
 
 #[test]
-fn a_download_of_another_archestra_asks_first() {
+fn a_download_of_another_archestra_is_used_with_no_question() {
     let world = World::new().connected();
     let first = context_name(&world.mock.base_url);
     let other = second_deployment();
     let download = Download::new();
     let machine = download.machine();
-    let question = format!(
-        "This download is from the Archestra at `{}`. Commands now use `{first}` (`{}`). Use `{}` from now on?",
-        host(&other.base_url),
-        host(&world.mock.base_url),
-        host(&other.base_url),
-    );
-
-    // No: the run goes on with the current one, and the file stays.
     let file = download.naming(&other.base_url, "deployment-2");
-    let mut person = Person::default();
-    person.confirms.push_back(false);
-    assert_eq!(
-        world.context(ContextCommand::Show, &mut person, &machine),
-        Exit::Done
-    );
-    assert_eq!(person.questions, std::slice::from_ref(&question));
-    assert!(file.exists());
-    assert_eq!(world.summary().len(), 1);
 
-    // No person: a line says how to switch.
-    let mut person = Person::away();
-    let list = world.listed_deployment(ConnectArgs::default(), &machine);
-    assert_eq!(list, Some(world.mock.base_url.clone()));
-    assert_eq!(
-        world.context(ContextCommand::Show, &mut person, &machine),
-        Exit::Done
-    );
-    let path = file.to_string_lossy();
-    assert_eq!(
-        person.said[0],
-        format!(
-            "`archestra context add {path} --use` switches to the Archestra at `{}`.",
-            host(&other.base_url)
-        )
-    );
-    assert!(file.exists());
-
-    // Yes: it becomes a context and the current one, and the file goes.
+    // It becomes a context and the current one, and the file goes.
     let mut person = Person::default();
-    person.confirms.push_back(true);
     let exit = world.connect(
         ConnectArgs {
             yes: true,
@@ -1156,7 +1120,7 @@ fn a_download_of_another_archestra_asks_first() {
         &machine,
     );
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
-    assert_eq!(person.questions[0], question);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
     assert!(!file.exists());
     let second = context_name(&other.base_url);
     assert_eq!(

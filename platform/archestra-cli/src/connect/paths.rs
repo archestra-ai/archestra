@@ -18,6 +18,9 @@ use super::plan::PathRef;
 /// Claude Code reads its config folder from this variable.
 pub const CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 
+/// Codex reads its config folder from this variable.
+pub const CODEX_HOME: &str = "CODEX_HOME";
+
 /// Where zsh reads `.zshrc` from, when it is not the home folder.
 pub const ZDOTDIR: &str = "ZDOTDIR";
 
@@ -34,6 +37,8 @@ pub enum Base {
     /// The folder of `.claude.json`: `CLAUDE_CONFIG_DIR` when set and not
     /// empty, else `{home}`.
     ClaudeConfigHome,
+    /// `CODEX_HOME` when set and not empty, else `{home}/.codex`.
+    CodexHome,
 }
 
 impl Base {
@@ -44,12 +49,14 @@ impl Base {
             Self::ArchestraDir => "archestraDir",
             Self::ClaudeConfigDir => "claudeConfigDir",
             Self::ClaudeConfigHome => "claudeConfigHome",
+            Self::CodexHome => "codexHome",
         }
     }
 }
 
 /// What the paths and the commands of a run depend on: the home folder, a
-/// few variables (`CLAUDE_CONFIG_DIR`, `ZDOTDIR`, `PATH`, `PATHEXT`), and on
+/// few variables (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `ZDOTDIR`, `PATH`,
+/// `PATHEXT`), and on
 /// Windows the Documents folder (where the PowerShell profiles are).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Environment {
@@ -92,6 +99,7 @@ impl Environment {
         // an earlier version kept the time of its last refresh.
         for name in [
             CLAUDE_CONFIG_DIR,
+            CODEX_HOME,
             ZDOTDIR,
             "PATH",
             "PATHEXT",
@@ -149,6 +157,9 @@ impl Environment {
             Base::ArchestraDir => crate::layout::archestra_dir(&self.home),
             Base::ClaudeConfigDir => config_dir.unwrap_or_else(|| self.home.join(".claude")),
             Base::ClaudeConfigHome => config_dir.unwrap_or_else(|| self.home.clone()),
+            Base::CodexHome => self
+                .var(CODEX_HOME)
+                .map_or_else(|| self.home.join(".codex"), PathBuf::from),
         }
     }
 }
@@ -218,6 +229,18 @@ impl Paths {
             Some(None)
         } else {
             Some(Some(config_dir.to_path_buf()))
+        }
+    }
+
+    /// The value of `CODEX_HOME` for a command of this setup, as
+    /// [`Self::claude_config_dir_variable`] does for Claude Code.
+    pub fn codex_home_variable(&self) -> Option<Option<PathBuf>> {
+        let codex_home = self.get(Base::CodexHome)?;
+        let home = self.home()?;
+        if codex_home == home.join(".codex") {
+            Some(None)
+        } else {
+            Some(Some(codex_home.to_path_buf()))
         }
     }
 

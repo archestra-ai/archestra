@@ -17,8 +17,8 @@ import { getGoogleDriveOAuthClient } from "./connectors/gdrive/gdrive-oauth";
 /**
  * Resolve the runtime credentials a connector authenticates with. GitHub App
  * connectors reference a shared github_app_configs row (App metadata + private
- * key secret); credentialless connectors receive an empty credential object;
- * every other connector uses its own attached secret.
+ * key secret); a web crawler without basic auth receives an empty credential
+ * object; every other connector uses its own attached secret.
  *
  * `uncached` reads past the secrets cache. Callers that hand the credential to
  * a runtime they also rotate — the Perforce permission-sync shim — need it:
@@ -53,7 +53,9 @@ export async function resolveConnectorCredentials(
     return { apiToken: token };
   }
 
-  if (connector.config.type === "web_crawler") {
+  // Web crawler credentials are optional: a connector without a secret
+  // crawls anonymously, one with a secret sends HTTP Basic auth.
+  if (connector.config.type === "web_crawler" && !connector.secretId) {
     return { apiToken: "" };
   }
 

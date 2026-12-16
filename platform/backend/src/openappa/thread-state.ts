@@ -171,7 +171,7 @@ class ThreadStates {
   async deleteExpired(now = new Date()): Promise<void> {
     const before = new Date(now.getTime() - RETENTION_DAYS * TimeInMs.Day);
     const deleted = await OpenAppaThreadStateModel.deleteOlderThan(before);
-    logger.info(
+    logger[deleted > 0 ? "info" : "debug"](
       { deleted, before: before.toISOString() },
       "OpenAPPA deleted expired provider-thread states",
     );

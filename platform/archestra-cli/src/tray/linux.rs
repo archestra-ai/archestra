@@ -325,7 +325,9 @@ impl Shared {
     /// the menu). What changed: the tooltip, the badge.
     fn refresh_face(&self) -> (bool, bool) {
         let check = lock(&self.check).clone();
-        let Face { tooltip, health } = snapshot::face(&self.home, check.as_ref());
+        let leaving = self.runs.leaving();
+        let Face { tooltip, health } =
+            snapshot::face(&self.home, check.as_ref(), leaving.as_deref());
         let base_url = current_base_url(&self.home);
         {
             let mut known = lock(&self.base_url);
@@ -473,8 +475,6 @@ async fn serve(
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
         notify(&shared, actions::set_up_notice(home));
-    } else if args.after_update {
-        notify(&shared, actions::updated_notice());
     }
     // One "Start at login" for everything: a tray icon of before left the
     // MCP bridge with a switch of its own.
@@ -533,9 +533,13 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
             }
             None => debug!(id, "a click on an item that is gone"),
         },
+        // A run started, went on or ended: the menu, and the badge at once
+        // rather than at the next tick (a disconnect is not connected from
+        // its start).
         Event::Changed => {
             shared.changing.store(false, Ordering::SeqCst);
-            update_menu(shared, conn).await;
+            // It builds the menu again too.
+            refresh(shared, conn).await;
         }
         Event::Restart => return !restart(shared),
         Event::OfferSessions => work(shared, |seams| {
@@ -696,6 +700,9 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runs: &shared.runs,
         };
         let after = job(&seams);
+        // The run ended: the menu shows its end now, not at the next tick,
+        // and again once the apps said how their setups are.
+        shared.changed();
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
@@ -739,14 +746,7 @@ fn restart(shared: &Arc<Shared>) -> bool {
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
             let text = actions::restart_to_use(&shared.product());
-            notify(
-                shared,
-                Notice {
-                    text,
-                    details: Vec::new(),
-                    failed: true,
-                },
-            );
+            notify(shared, Notice::warning(text));
             false
         }
     }

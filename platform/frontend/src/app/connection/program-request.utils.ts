@@ -12,6 +12,7 @@ import {
 import {
   CONNECT_APP_FOOTPRINT,
   type ConnectFootprintEntry,
+  type ConnectPathRef,
 } from "@archestra/shared/connect";
 import { defaultConnectChoices } from "@archestra/shared/connect-defaults";
 import type { ConnectSetupPart } from "@archestra/shared/connection-setup";
@@ -200,6 +201,9 @@ export function programChanges(params: {
       note: null,
     };
   const paths = [...new Set(footprint.map(shownPath))].map(shown);
+  const moved = footprint
+    .map((entry) => BASE_FOLDERS[entry.path.base].env)
+    .find((env) => env !== null);
   return {
     lead: `${PROGRAM_NAME} may change these on ${computer}:`,
     items: [
@@ -213,12 +217,8 @@ export function programChanges(params: {
         path: false,
       },
     ],
-    note: footprint.some(
-      (entry) =>
-        entry.path.base === "claudeConfigDir" ||
-        entry.path.base === "claudeConfigHome",
-    )
-      ? `If CLAUDE_CONFIG_DIR is set on ${computer}, ${label}'s files are in that folder instead.`
+    note: moved
+      ? `If ${moved} is set on ${computer}, ${label}'s files are in that folder instead.`
       : null,
   };
 }
@@ -236,6 +236,22 @@ export function joinNames(names: readonly string[]): string {
 const OPTIONAL_PARTS = ["skills", "proxy", "plugins"] as const;
 
 /**
+ * Where each path base is when no variable moves it, and the variable that
+ * moves it. `claudeConfigHome` is the home folder unless CLAUDE_CONFIG_DIR is
+ * set.
+ */
+const BASE_FOLDERS: Record<
+  ConnectPathRef["base"],
+  { folder: string; env: string | null }
+> = {
+  home: { folder: "~/", env: null },
+  archestraDir: { folder: "~/.archestra/", env: null },
+  claudeConfigDir: { folder: "~/.claude/", env: "CLAUDE_CONFIG_DIR" },
+  claudeConfigHome: { folder: "~/", env: "CLAUDE_CONFIG_DIR" },
+  codexHome: { folder: "~/.codex/", env: "CODEX_HOME" },
+};
+
+/**
  * A footprint path as a person finds it: the program's own folder as a
  * whole, a file at the top of its folder by name, and anything deeper by the
  * first folder it is in.
@@ -243,8 +259,7 @@ const OPTIONAL_PARTS = ["skills", "proxy", "plugins"] as const;
 function shownPath(entry: ConnectFootprintEntry): string {
   const { base, rel } = entry.path;
   if (base === "archestraDir") return "~/.archestra/";
-  // `claudeConfigHome` is the home folder unless CLAUDE_CONFIG_DIR is set.
-  const folder = base === "claudeConfigDir" ? "~/.claude/" : "~/";
+  const { folder } = BASE_FOLDERS[base];
   const [first, ...rest] = rel.split("/");
   if (!first) return folder;
   return rest.length > 0 || entry.folder

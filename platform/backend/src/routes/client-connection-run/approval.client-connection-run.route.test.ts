@@ -32,6 +32,7 @@ setupTestCacheManager();
 describe("connect runs: the page follows the approval and the result", () => {
   let app: FastifyInstanceWithZod;
   const claudeCodeBuilder = CONNECT_PLAN_BUILDERS["claude-code"];
+  const codexBuilder = CONNECT_PLAN_BUILDERS.codex;
   let user: User;
   let viewer: User;
   let organizationId: string;
@@ -54,7 +55,7 @@ describe("connect runs: the page follows the approval and the result", () => {
   });
   afterEach(async () => {
     CONNECT_PLAN_BUILDERS["claude-code"] = claudeCodeBuilder;
-    delete CONNECT_PLAN_BUILDERS.codex;
+    CONNECT_PLAN_BUILDERS.codex = codexBuilder;
     vi.useRealTimers();
     await app.close();
   });

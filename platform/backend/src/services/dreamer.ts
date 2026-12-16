@@ -297,13 +297,21 @@ class DreamerService {
         ),
       } satisfies DreamerLesson,
     }));
+    const insightIds = [
+      ...new Set(lessonRows.flatMap((lesson) => lesson.insightIds)),
+    ];
     const insights = await this.insightsWithLabels(
       viewer,
       await DreamerInsightModel.findByIds({
         organizationId: viewer.organizationId,
-        ids: [...new Set(lessonRows.flatMap((lesson) => lesson.insightIds))],
+        ids: insightIds,
       }),
     );
+    const insightEntries = await this.resolveEntries({
+      viewer,
+      refs: await DreamerInsightModel.findEntryRefs(insightIds),
+      team: row.scope === "team",
+    });
     return {
       ...proposal,
       insights: insights.map((insight) => ({
@@ -312,6 +320,7 @@ class DreamerService {
           .filter((item) => item.insightIds.includes(insight.id))
           .map((item) => item.lesson),
       })),
+      ...sourcesOf([...entries.values(), ...insightEntries.values()]),
     };
   }
 
@@ -487,6 +496,23 @@ export const dreamerService = new DreamerService();
  * finishing: a running one saves its state after every model call.
  */
 const RUN_STALE_AFTER_MS = 60 * 60_000;
+
+/** The people and the repos the entries come from, each once, sorted. */
+function sourcesOf(entries: DreamerEntry[]): {
+  people: Array<{ userId: string; name: string }>;
+  repos: string[];
+} {
+  const people = new Map<string, string>();
+  for (const entry of entries) people.set(entry.userId, entry.userName);
+  return {
+    people: [...people]
+      .map(([userId, name]) => ({ userId, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    repos: [
+      ...new Set(entries.map((entry) => entry.repo).filter(Boolean)),
+    ].sort(),
+  };
+}
 
 function entryKey(ref: EntryRef): string {
   return `${ref.recordId}:${ref.entryId}`;

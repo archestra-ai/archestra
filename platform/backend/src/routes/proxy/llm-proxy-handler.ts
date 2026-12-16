@@ -122,6 +122,10 @@ import {
   EVENT_GENAI_CONTENT_COMPLETION,
   type SpanTeamInfo,
 } from "@/observability/tracing";
+import {
+  CALLER_TRACE_HEADER,
+  resumeCallerTrace,
+} from "@/observability/tracing/caller-trace";
 import { stripChildTrajectoryReceipts } from "@/openappa/child-trajectory-receipt";
 import { sanitizeProviderBoundRequest } from "@/openappa/request";
 import { isAppaChatSource } from "@/openappa/service";
@@ -768,10 +772,17 @@ async function handleObservedLLMProxy<
   // When the chat route calls the LLM proxy via localhost, the traced fetch injects these
   // headers so the LLM span becomes a child of the chat parent span.
   // For external API calls (no traceparent header), this returns root context (unchanged behavior).
-  const parentContext = propagation.extract(
+  // A model call of a run that continues its caller's trace says so itself;
+  // that is believed only from this process, never from an outside client.
+  const callerTraceHeader = request.headers[CALLER_TRACE_HEADER];
+  delete request.headers[CALLER_TRACE_HEADER];
+  const extractedContext = propagation.extract(
     otelContext.active(),
     request.headers,
   );
+  const parentContext = internalCall
+    ? resumeCallerTrace(extractedContext, callerTraceHeader)
+    : extractedContext;
   telemetry.setTraceContext(parentContext);
 
   // Removes gateway tool attestation markers from the body in place

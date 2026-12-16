@@ -38,7 +38,7 @@ export async function reconcileToolSearchTexts(): Promise<void> {
       ? await resolveGenerator(organization)
       : null;
     if (!organization || !generator) {
-      logger.info("No system LLM for tool search text; skipping this pass");
+      logger.debug("No system LLM for tool search text; skipping this pass");
       return;
     }
 

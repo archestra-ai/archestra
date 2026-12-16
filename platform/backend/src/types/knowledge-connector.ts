@@ -20,6 +20,7 @@ const SALESFORCE = z.literal("salesforce");
 const WEB_CRAWLER = z.literal("web_crawler");
 const PERFORCE = z.literal("perforce");
 const MFILES = z.literal("mfiles");
+const ZENDESK = z.literal("zendesk");
 /** Internal: backs uploaded knowledge files. Never user-selectable. */
 const FILE_UPLOAD = z.literal("file_upload");
 
@@ -41,6 +42,7 @@ const USER_SELECTABLE_CONNECTOR_TYPES = [
   WEB_CRAWLER,
   PERFORCE,
   MFILES,
+  ZENDESK,
 ] as const;
 
 /**
@@ -860,6 +862,40 @@ export const MFilesCheckpointSchema = z.object({
 });
 export type MFilesCheckpoint = z.infer<typeof MFilesCheckpointSchema>;
 
+// ===== Zendesk Config & Checkpoint =====
+
+export const ZendeskConfigSchema = z.object({
+  type: ZENDESK,
+  zendeskUrl: connectorUrlSchema,
+  /**
+   * Identifier of a confidential Zendesk OAuth client. Its secret is the
+   * connector's `apiToken` credential; together they get access tokens
+   * through the client credentials grant.
+   */
+  clientId: z.string().trim().min(1),
+  /** Ticket statuses to index (new, open, pending, hold, solved, closed). Empty or absent = all. */
+  ticketStatuses: z.array(z.string()).optional(),
+  tagsToSkip: z.array(z.string()).optional(),
+  includeHelpCenterArticles: z.boolean().optional(),
+  /** Tickets per incremental-export page (Zendesk allows up to 1000). */
+  batchSize: z.number().int().positive().max(1000).optional(),
+});
+export type ZendeskConfig = z.infer<typeof ZendeskConfigSchema>;
+
+export const ZendeskCheckpointSchema = z.object({
+  type: ZENDESK,
+  /**
+   * High-water `generated_timestamp` (ISO) of the ticket export. The next
+   * sweep starts a safety buffer before it.
+   */
+  lastSyncedAt: z.string().optional(),
+  /** Incremental-export cursor of an unfinished ticket sweep; resumes it. */
+  ticketCursor: z.string().optional(),
+  /** High-water `updated_at` (ISO) after a completed Help Center article sweep. */
+  articlesLastSyncedAt: z.string().optional(),
+});
+export type ZendeskCheckpoint = z.infer<typeof ZendeskCheckpointSchema>;
+
 export const ConnectorConfigSchema = z.discriminatedUnion("type", [
   JiraConfigSchema,
   ConfluenceConfigSchema,
@@ -878,6 +914,7 @@ export const ConnectorConfigSchema = z.discriminatedUnion("type", [
   WebCrawlerConfigSchema,
   PerforceConfigSchema,
   MFilesConfigSchema,
+  ZendeskConfigSchema,
 ]);
 export type ConnectorConfig = z.infer<typeof ConnectorConfigSchema>;
 
@@ -899,6 +936,7 @@ export const ConnectorCheckpointSchema = z.discriminatedUnion("type", [
   WebCrawlerCheckpointSchema,
   PerforceCheckpointSchema,
   MFilesCheckpointSchema,
+  ZendeskCheckpointSchema,
 ]);
 export type ConnectorCheckpoint = z.infer<typeof ConnectorCheckpointSchema>;
 
@@ -1015,9 +1053,14 @@ export interface ConnectorItemFailure {
  * `unsupported_type` distinguishes file-filter guidance from unrelated
  * uncategorized skips. Transient fetch/export failures must use `failures`, not
  * this definitive category. The no-text subset is counted separately on the
- * run so silent data loss is visible (issue #7157).
+ * run so silent data loss is visible (issue #7157). `removed_upstream` marks
+ * an item an incremental feed reports as deleted, or as no longer matching the
+ * connector's filters; like `no_extractable_text` it retires any indexed copy.
  */
-export type ConnectorSkipCategory = "no_extractable_text" | "unsupported_type";
+export type ConnectorSkipCategory =
+  | "no_extractable_text"
+  | "unsupported_type"
+  | "removed_upstream";
 
 export interface ConnectorItemSkipped {
   itemId: string | number;

@@ -42,6 +42,10 @@ import config from "@/config";
 import { AgentModel, ModelModel } from "@/models";
 import { productAnalytics } from "@/observability/product-analytics";
 import {
+  type CallerTraceContext,
+  readCallerTraceContext,
+} from "@/observability/tracing";
+import {
   extractBearerToken,
   resolveTokenOrganizationId,
   validateMCPGatewayToken,
@@ -410,6 +414,10 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
         );
       }
 
+      // What the caller asks to have continued. Whether it is honored is the
+      // authenticated client's setting, decided where the run starts.
+      const callerTraceContext = readCallerTraceContext(request.headers);
+
       // The streaming methods return an SSE stream (text/event-stream) rather
       // than a single buffered JSON-RPC reply; hand off to the dedicated
       // handler. Pre-flight failures there still surface as a normal JSON-RPC
@@ -422,11 +430,17 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
           body: request.body,
           version,
           reply,
+          callerTraceContext,
         });
       }
 
       try {
-        const result = await router.request(agentId, token, request.body);
+        const result = await router.request(
+          agentId,
+          token,
+          request.body,
+          callerTraceContext,
+        );
         return reply.send({
           jsonrpc: "2.0" as const,
           id,
@@ -480,6 +494,7 @@ async function streamA2AResponse(params: {
   body: { id: A2AJsonRpcId };
   version: A2AProtocolVersion;
   reply: FastifyReply;
+  callerTraceContext: CallerTraceContext | null;
 }): Promise<FastifyReply | undefined> {
   const { router, agentId, token, body, version, reply } = params;
   const { id } = body;
@@ -569,6 +584,7 @@ async function streamA2AResponse(params: {
       actor: prepared.actor,
       agentId: prepared.agentId,
       request: sendRequest,
+      callerTraceContext: params.callerTraceContext,
       onDetachedTaskRun: (info) => {
         detachedRun = info;
       },
@@ -1086,6 +1102,7 @@ type A2ARouteFunc = (params: {
   actor: A2AActor;
   agentId: string;
   request: A2ARouteRequest;
+  callerTraceContext?: CallerTraceContext | null;
 }) => Promise<unknown>;
 
 /** A validated SSE request: a streaming send, or a task subscription. */
@@ -1120,7 +1137,12 @@ class A2AV2Router {
     });
   }
 
-  async request(agentId: string, token: string, request: unknown) {
+  async request(
+    agentId: string,
+    token: string,
+    request: unknown,
+    callerTraceContext?: CallerTraceContext | null,
+  ) {
     const { method, params } = A2AJsonRpcRequestSchema.parse(request);
     const agent = await this.getAgentById(agentId);
     const actor = await this.resolveActor(agentId, token);
@@ -1148,7 +1170,12 @@ class A2AV2Router {
       captureMessageReceived({ actor, streaming: false });
     }
 
-    return await func({ actor, agentId: agent.id, request: parsed });
+    return await func({
+      actor,
+      agentId: agent.id,
+      request: parsed,
+      callerTraceContext,
+    });
   }
 
   /**
@@ -1200,6 +1227,7 @@ class A2AV2Router {
     actor: A2AActor;
     agentId: string;
     request: A2AProtocolSendMessageRequest;
+    callerTraceContext?: CallerTraceContext | null;
     onDetachedTaskRun: (info: {
       taskId: string;
       followFromSeq: number;
@@ -1303,7 +1331,9 @@ class A2AV2Router {
           func: async (params) => {
             const request = params.request as A2AProtocolSendMessageRequest;
             return this.manager.sendMessage({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
+              callerTraceContext: params.callerTraceContext,
               request,
               // `return_immediately` (A2A v1.0): hand back the task the
               // moment it exists and run detached; the default (blocking)
@@ -1325,7 +1355,8 @@ class A2AV2Router {
         GetTask: {
           func: async (params) =>
             this.manager.getTask({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolGetTaskRequest,
             }),
           schema: A2AProtocolGetTaskRequestSchema,
@@ -1333,7 +1364,8 @@ class A2AV2Router {
         CancelTask: {
           func: async (params) =>
             this.manager.cancelTask({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolCancelTaskRequest,
             }),
           schema: A2AProtocolCancelTaskRequestSchema,
@@ -1341,7 +1373,8 @@ class A2AV2Router {
         ListTasks: {
           func: async (params) =>
             this.manager.listTasks({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolListTasksRequest,
             }),
           schema: A2AProtocolListTasksRequestSchema,
@@ -1349,7 +1382,8 @@ class A2AV2Router {
         CreateTaskPushNotificationConfig: {
           func: async (params) =>
             this.manager.createTaskPushNotificationConfig({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request: params.request as A2AProtocolTaskPushNotificationConfig,
             }),
           schema: A2AProtocolTaskPushNotificationConfigSchema,
@@ -1357,7 +1391,8 @@ class A2AV2Router {
         GetTaskPushNotificationConfig: {
           func: async (params) =>
             this.manager.getTaskPushNotificationConfig({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request:
                 params.request as A2AProtocolGetTaskPushNotificationConfigRequest,
             }),
@@ -1366,7 +1401,8 @@ class A2AV2Router {
         ListTaskPushNotificationConfigs: {
           func: async (params) =>
             this.manager.listTaskPushNotificationConfigs({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request:
                 params.request as A2AProtocolListTaskPushNotificationConfigsRequest,
             }),
@@ -1375,7 +1411,8 @@ class A2AV2Router {
         DeleteTaskPushNotificationConfig: {
           func: async (params) =>
             this.manager.deleteTaskPushNotificationConfig({
-              ...params,
+              actor: params.actor,
+              agentId: params.agentId,
               request:
                 params.request as A2AProtocolDeleteTaskPushNotificationConfigRequest,
             }),

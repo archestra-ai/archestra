@@ -19,7 +19,7 @@ export const RETAINED_LOG_BYTES = 1024 * 1024;
 export class AgentRuntimeOutputCapture {
   private fullTranscript: FullTranscriptCapture;
   private liveProtocol: AgentRuntimeOutputProtocolParser;
-  private retainedLogsValue = "";
+  private retainedLogsValue = new LogTail();
   private readableTranscriptValue: string | null = null;
   private recoveredSnapshot = false;
   private streamedPreviewBytes = 0;
@@ -31,7 +31,10 @@ export class AgentRuntimeOutputCapture {
         "streamOutput" | "snapshotOutput"
       >;
       session: AgentRunRecord;
+      /** A bounded startup preview, for A2A artifact deltas. */
       onTextDelta?: (delta: string) => void;
+      /** Every terminal byte, for a live viewer of the run's output. */
+      onTerminalOutput?: (chunk: string) => void;
       maxTranscriptBytes?: number;
       throwOnStreamError?: boolean;
       throwOnSnapshotError?: boolean;
@@ -44,7 +47,7 @@ export class AgentRuntimeOutputCapture {
   }
 
   get transcript(): string {
-    return this.fullTranscript.value ?? this.retainedLogsValue;
+    return this.fullTranscript.value ?? this.retainedLogsValue.value;
   }
 
   get completeTranscript(): string | null {
@@ -56,7 +59,7 @@ export class AgentRuntimeOutputCapture {
   }
 
   get retainedLogs(): string {
-    return this.retainedLogsValue;
+    return this.retainedLogsValue.value;
   }
 
   get readableTranscript(): string | null {
@@ -108,19 +111,19 @@ export class AgentRuntimeOutputCapture {
       this.params.maxTranscriptBytes ?? config.agentRuntime.transcriptMaxBytes,
     );
     const protocol = new AgentRuntimeOutputProtocolParser();
-    let snapshotLogs = "";
+    const snapshotLogs = new LogTail();
     let receivedSnapshot = false;
     const destination = this.createDestination({
       onChunk: (chunk) => {
         receivedSnapshot = true;
         const terminalChunk = protocol.append(chunk);
         snapshot.append(terminalChunk);
-        snapshotLogs = retainLogTail(snapshotLogs, terminalChunk);
+        snapshotLogs.append(terminalChunk);
       },
       onFinal: () => {
         const terminalChunk = protocol.finish();
         snapshot.append(terminalChunk);
-        snapshotLogs = retainLogTail(snapshotLogs, terminalChunk);
+        snapshotLogs.append(terminalChunk);
       },
     });
 
@@ -179,7 +182,8 @@ export class AgentRuntimeOutputCapture {
   private appendLiveTerminalChunk(chunk: string): void {
     if (!chunk) return;
     this.fullTranscript.append(chunk);
-    this.retainedLogsValue = retainLogTail(this.retainedLogsValue, chunk);
+    this.retainedLogsValue.append(chunk);
+    this.params.onTerminalOutput?.(chunk);
     // The terminal has its own live stream and retained transcript. A2A deltas
     // repeatedly rewrite the response artifact; forwarding every TUI repaint
     // builds a database queue that can outlive the completed runtime by minutes.
@@ -320,16 +324,50 @@ function parseJson(value: string): unknown {
 const MAX_READABLE_TRANSCRIPT_BASE64_BYTES =
   Math.ceil(AGENT_RUNTIME_READABLE_TRANSCRIPT_MAX_BYTES / 3) * 4 + 4;
 
-function retainLogTail(current: string, chunk: string): string {
-  if (!chunk) return current;
-  const combined = current + chunk;
-  if (Buffer.byteLength(combined, "utf8") <= RETAINED_LOG_BYTES) {
-    return combined;
+/**
+ * Keeps the last RETAINED_LOG_BYTES of output. Appending costs time proportional
+ * to the chunk: whole chunks are dropped from the front, and the byte-exact tail
+ * is built only when it is read.
+ */
+class LogTail {
+  private chunks: string[] = [];
+  private chunkBytes: number[] = [];
+  private head = 0;
+  private bytes = 0;
+  private cached: string | null = "";
+
+  get value(): string {
+    if (this.cached !== null) return this.cached;
+    const combined = this.chunks.slice(this.head).join("");
+    this.cached =
+      this.bytes <= RETAINED_LOG_BYTES
+        ? combined
+        : Buffer.from(combined, "utf8")
+            .subarray(-RETAINED_LOG_BYTES)
+            .toString("utf8")
+            .replace(/^\uFFFD/, "");
+    return this.cached;
   }
-  return Buffer.from(combined, "utf8")
-    .subarray(-RETAINED_LOG_BYTES)
-    .toString("utf8")
-    .replace(/^\uFFFD/, "");
+
+  append(chunk: string): void {
+    if (!chunk) return;
+    const chunkBytes = Buffer.byteLength(chunk, "utf8");
+    this.chunks.push(chunk);
+    this.chunkBytes.push(chunkBytes);
+    this.bytes += chunkBytes;
+    this.cached = null;
+    // Drop the oldest chunk while the rest still hold the whole tail.
+    while (this.bytes - this.chunkBytes[this.head] >= RETAINED_LOG_BYTES) {
+      this.bytes -= this.chunkBytes[this.head];
+      this.chunks[this.head] = "";
+      this.head += 1;
+    }
+    if (this.head > 1024 && this.head * 2 > this.chunks.length) {
+      this.chunks = this.chunks.slice(this.head);
+      this.chunkBytes = this.chunkBytes.slice(this.head);
+      this.head = 0;
+    }
+  }
 }
 
 class FullTranscriptCapture {

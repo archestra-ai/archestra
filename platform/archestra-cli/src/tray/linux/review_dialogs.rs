@@ -19,8 +19,7 @@
 //!
 //! The upload shows in a progress dialog with Stop; its close box closes it
 //! and the upload goes on, as with the window of the other systems, and
-//! "Dreamer upload" shows it again. The end shows in a dialog, with the
-//! lines of the upload in Details.
+//! "Dreamer upload" shows it again. The end shows in a dialog with OK.
 //!
 //! `kdialog` has no buttons of its own in a list: the list of a step is a
 //! menu whose first entries are the actions, and the upload goes on in the
@@ -58,10 +57,8 @@ const UPLOAD_SIZE: u32 = 560;
 const TICK: Duration = Duration::from_millis(500);
 /// A read that takes longer than this shows a dialog that it runs.
 const QUICK: Duration = Duration::from_millis(300);
-/// The files of the full view and of the lines of the upload, in the tray
-/// folder.
+/// The file of the full view, in the tray folder.
 const FULL_VIEW_FILE: &str = "full-view.txt";
-const LINES_FILE: &str = "upload-lines.txt";
 /// The buttons of the dialogs.
 const CHOOSE: &str = "Choose…";
 const SEARCH: &str = "Search…";
@@ -72,13 +69,9 @@ const SELECT_NONE_LABEL: &str = "Select none";
 const STOP: &str = "Stop";
 const CLOSE: &str = "Close";
 const CANCEL_LABEL: &str = "Cancel";
-const DETAILS: &str = "Details";
 /// The column of the list that says what goes, and its mark.
 const UPLOAD_COLUMN: &str = "Upload";
 const CHECKED: &str = "✓";
-/// The upload lines that its dialog shows: the last ones, such as the
-/// address of the sign-in.
-const SHOWN_LINES: usize = 3;
 
 /// What `kdialog` says as the upload starts: it has no dialog of its own.
 const UPLOAD_ELSEWHERE: &str =
@@ -409,8 +402,7 @@ impl Dialogs {
             let view = wizard.view();
             // An upload from a terminal cannot be stopped here.
             let stop = !view.stopping() && !lock(&wizard.upload).watched;
-            let mut lines = Vec::new();
-            let text = upload_text(&view, &mut lines, wizard);
+            let text = upload_text(&view);
             let arguments = zenity_progress(&self.title, &text, stop);
             let Some(mut dialog) = Running::start(self.helper, &arguments) else {
                 return wizard.closed();
@@ -426,7 +418,7 @@ impl Dialogs {
                     return self.end(wizard);
                 }
                 let view = wizard.view();
-                let text = upload_text(&view, &mut lines, wizard);
+                let text = upload_text(&view);
                 let percent = tick
                     .fraction
                     .map_or(0, |fraction| (fraction * 100.0).clamp(0.0, 99.0) as u32);
@@ -445,9 +437,8 @@ impl Dialogs {
         }
     }
 
-    /// The end of the upload, and its lines in Details. The wizard closes
-    /// after it: while it is open, the tray action shows the end here and
-    /// not in a notification.
+    /// The end of the upload. The wizard closes after it: while it is
+    /// open, the tray action shows the end here and not in a notification.
     fn end(&self, wizard: &mut Wizard) {
         let view = wizard.view();
         let text = [view.heading.as_str(), view.status.as_str()]
@@ -455,17 +446,7 @@ impl Dialogs {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
-        let lines = lock(&wizard.upload).lines.join("\n");
-        if lines.is_empty() {
-            self.message(&text, wizard.ended() == Some(false));
-        } else {
-            let arguments = self.helper.question(&self.title, &text, DETAILS, CLOSE);
-            if let Some((0, _)) = self.dialog(&arguments, None)
-                && let Some(file) = self.write(LINES_FILE, &format!("{text}\n\n{lines}\n"))
-            {
-                self.dialog(&self.helper.text_file(&self.title, &file), None);
-            }
-        }
+        self.message(&text, wizard.ended() == Some(false));
         wizard.closed();
     }
 
@@ -948,30 +929,15 @@ fn zenity_progress(title: &str, text: &str, stop: bool) -> Vec<String> {
     arguments
 }
 
-/// What the dialog of the upload says: the heading, the status, the text
-/// of the step, and the last lines that the upload printed (such as the
-/// address of the sign-in). `lines` keeps them between the calls.
-fn upload_text(view: &StepView, lines: &mut Vec<String>, wizard: &mut Wizard) -> String {
-    if let Some(all) = wizard.new_lines() {
-        *lines = all.lines().map(str::to_owned).collect();
-    }
-    let last: Vec<&str> = lines
-        .iter()
-        .rev()
-        .take(SHOWN_LINES)
-        .rev()
-        .map(String::as_str)
-        .collect();
+/// What the dialog of the upload says: the heading, the status (with what
+/// to approve for a sign-in) and the text of the step.
+fn upload_text(view: &StepView) -> String {
     let mut text = view.heading.clone();
     for part in [view.status.as_str(), view.text.as_str()] {
         if !part.is_empty() {
             text.push('\n');
             text.push_str(part);
         }
-    }
-    if view.log && !last.is_empty() {
-        text.push_str("\n\n");
-        text.push_str(&last.join("\n"));
     }
     text
 }
@@ -1137,7 +1103,6 @@ mod tests {
             totals: "To upload: 2 sessions, 1.0 MB.".to_owned(),
             buttons: buttons.map(|label| label.map(str::to_owned)),
             has_rows: true,
-            log: false,
         }
     }
 

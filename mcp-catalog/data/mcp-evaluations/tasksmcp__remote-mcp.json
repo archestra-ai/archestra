@@ -1,0 +1,94 @@
+{
+  "name": "tasksmcp__remote-mcp",
+  "display_name": "Google Tasks",
+  "description": "Google's official Tasks MCP server: create, update, complete, and organize tasks and task lists.",
+  "author": {
+    "name": "Google",
+    "url": "https://workspace.google.com/"
+  },
+  "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
+  "documentation": "https://developers.google.com/workspace/tasks/guides/configure-mcp-server",
+  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjQgMjQiPjxwYXRoIGZpbGw9IiMyNjg0ZmMiIGQ9Ik0xMS4zODMuNjE3QzUuMDk3LjYxNyAwIDUuNzE0IDAgMTJzNS4wOTcgMTEuMzgzIDExLjM4MyAxMS4zODNTMjIuNzYzIDE4LjI4NiAyMi43NjMgMTJhMTEuMyAxMS4zIDAgMCAwLS44NzgtNC4zODlsLTMuMjAzIDMuMjAzYy4wNjIuMzg3LjEuNzgyLjEgMS4xODZhNy4zOTggNy4zOTggMCAxIDEtNy40LTcuMzk4YzEuNDk5IDAgMi44ODkuNDQ4IDQuMDU0IDEuMjE0bDIuODU3LTIuODU3YTExLjMzIDExLjMzIDAgMCAwLTYuOTEtMi4zNDJtOS42NzQuNzU2Yy0uMjkyIDAtLjU4My4xMTItLjgwNS4zMzRxLTQuNDUzIDQuNDQ5LTguOSA4LjkwMkw5LjU5NiA4Ljg1NGExLjE0IDEuMTQgMCAwIDAtMS42MSAwbC0xLjc3NSAxLjc3M2ExLjE0IDEuMTQgMCAwIDAgMCAxLjYxbDQuMTY2IDQuMTYzYTEuNDIgMS40MiAwIDAgMCAyLjAxMiAwTDIzLjY2NiA1LjEyMWExLjEzNiAxLjEzNiAwIDAgMCAwLTEuNjFsLTEuODA1LTEuODA0YTEuMTQgMS4xNCAwIDAgMC0uODA0LS4zMzQiLz48L3N2Zz4=",
+  "instructions": "Bring your own Google OAuth client (Google has no dynamic client registration). One client works for every Google Workspace server.\n\n1. Enable the APIs: `gcloud services enable tasksmcp.googleapis.com`\n2. In **Google Auth Platform → Clients**, create a **Web application** client, select **Use this client for an AI-powered agent**, and add the redirect URI shown below.\n3. Paste its Client ID and Client Secret below.\n\n[Setup guide](https://developers.google.com/workspace/tasks/guides/configure-mcp-server)",
+  "tools": [
+    {
+      "name": "list_task_lists",
+      "description": "Returns the task lists of the authenticated user.\n\nUse this tool to find the ID of a task list from its title, for example to create or list tasks in a specific task list."
+    },
+    {
+      "name": "list_tasks",
+      "description": "Returns the user's tasks (to-dos and reminders).\n\nUse this tool when the user asks what's on their lists or what's due, or to find a task, for example to get its ID for another tool. Unless `filter.taskListId` is set, tasks from all task lists are returned. Tasks are not returned in the order shown in the Google Tasks apps; to get that order, sort tasks with the same task list and `parentTaskId` by `position`."
+    },
+    {
+      "name": "get_task",
+      "description": "Returns a single task by its ID.\n\nUse this tool to get the current state of a task whose ID is known. Unlike `list_tasks`, completed and deleted tasks are always returned (indicated by `completed` and `deleted`)."
+    },
+    {
+      "name": "create_task",
+      "description": "Creates a new task in a list.\n\nA task is a to-do or a reminder for an action the user needs to complete, usually with flexible timing. Tasks often start with a verb, such as \"review\", \"prepare\", \"submit\", or \"send\". A task with a scheduled date and time also works as a reminder, and the user is notified at that time.\n\nDon't use this tool for events. An event is a block of time with a clear start and end, such as an appointment, meeting, \"Focus time\", \"Deep work\", \"Workout\", birthday, anniversary, or holiday. If the user asks to be reminded about an event, prefer a calendar tool to create an event with a notification instead.\n\nExamples:\n\n- \"Add 'buy milk' to my to-do list.\" -> create a task.\n- \"Remind me to water the plants tomorrow at 9am.\" -> create a task.\n- \"Remind me to schedule a doctor's appointment tomorrow at 10am.\" -> create a task.\n- \"Remind me about my doctor's appointment tomorrow at 10am.\" -> don't create a task; this is an event.\n\nAttachments: To attach an email (for example, \"remind me to reply to this email\"), pass its Gmail URL in `emailAttachment.emailUrl`. To attach a Google Drive file, pass its URL in `driveAttachment.fileUrl`.\n\nDeadlines, scheduled dates, and recurrences:\n\n- Deadlines vs. scheduled dates: Use `deadlineDate` only when explicitly requested with \"by [date]\", \"due\", or \"deadline\". Default to `scheduledDate` for \"for [date]\" or \"on [date]\".\n- Deadlines with time: Deadlines only support dates. Always set `deadlineDate`, unless the task is recurring. If a time is specified for the deadline (for example, \"due Friday at 5pm\"), preserve it by setting `scheduledDate` and `scheduledTime` to that time, unless a separate scheduled date/time was requested. If the deadline has no time, leave the scheduled fields empty.\n- Deadlines on recurring tasks: Google Tasks doesn't support deadlines on recurring tasks. Don't set `deadlineDate` together with `recurrenceRule`.\n- Recurrence start date: `scheduledDate` is the first occurrence. Use the first date matching the schedule (for \"every Friday starting Tue, Nov 3\", use Fri, Nov 6); a non-matching date is kept as an extra first occurrence."
+    },
+    {
+      "name": "update_task",
+      "description": "Updates an existing task.\n\nUse this tool when the user asks to rename, reschedule, or otherwise change a task. To mark a task as completed or uncompleted, use `complete_task` or `uncomplete_task` instead. An existing non-recurring task can't be made recurring; the user can make it repeat in the Google Tasks apps. Don't delete and re-create the task as a recurring task unless the user explicitly asks for that.\n\nAttachments: To attach an email, add it to `addedAttachments` with its Gmail URL in `emailAttachment.emailUrl`. To remove an attachment, pass its `attachmentId` in `removedAttachmentIds`.\n\nDeadlines and updates:\n\n- Deadlines vs. scheduled dates: Use `deadlineDate` only for \"by [date]\", \"due\", or \"deadline\". Default to `scheduledDate` for \"for [date]\" or \"on [date]\".\n- Updating existing dates: If a task only has one date type, update that existing field (if only a scheduled date exists, update `scheduledDate` even if asked as \"deadline\"; if only a deadline exists, update `deadlineDate` even if asked as \"schedule\").\n- Deadlines with time: Deadlines only support dates. Always set `deadlineDate`, unless the task is recurring. If a time is specified for the deadline (for example, \"due Friday at 5pm\"), preserve it by setting `scheduledDate` and `scheduledTime` to that time, unless a separate scheduled date/time was requested. If the deadline has no time, leave the scheduled fields unmodified.\n- Deadlines on recurring tasks: Google Tasks doesn't support deadlines on recurring tasks. Don't set `deadlineDate` when updating a recurring task."
+    },
+    {
+      "name": "delete_task",
+      "description": "Deletes an existing task.\n\nUse this tool when the user asks to remove a task. A deleted task can be restored with `undelete_task`, unless it is shared or the whole recurrence series was deleted. Deleting a task that is already deleted has no effect."
+    },
+    {
+      "name": "undelete_task",
+      "description": "Restores a deleted task.\n\nUse this tool when the user asks to bring back a deleted task. Only tasks that are not shared can be restored, and a single occurrence of a recurring task cannot be restored if the whole recurrence series was deleted. Tasks of a deleted task list cannot be restored either. Restoring a task that is not deleted has no effect."
+    },
+    {
+      "name": "move_task",
+      "description": "Moves a task to another position in its task list, or to another task list.\n\nUse this tool when the user asks to reorder a task, put it first, last, or after another task, or move it to another list. Moving a task also moves its subtasks. A subtask stays under its parent task when it is reordered within its task list, and becomes a top-level task when it is moved to another task list. Moving a recurring task to another task list moves the whole recurrence series. The moved task keeps its `id`. Moving a shared task only changes the user's own task lists and isn't visible to other people. Deleted tasks can't be moved. Completed tasks can't be reordered; they can only be moved to another task list without `precedingTaskId`."
+    },
+    {
+      "name": "complete_task",
+      "description": "Marks a task as completed.\n\nUse this tool when the user says that they finished a task or asks to check it off. To reopen a completed task, use `uncomplete_task` instead."
+    },
+    {
+      "name": "uncomplete_task",
+      "description": "Marks a completed task as uncompleted.\n\nUse this tool when the user asks to reopen a task or says that a task isn't done yet."
+    },
+    {
+      "name": "create_task_list",
+      "description": "Creates a new task list with the given title.\n\nUse this tool only when the user asks for a new task list; to add a task to an existing task list, use `create_task` instead. To add tasks to the new task list, use `create_task` with the returned `id` as `taskListId`."
+    },
+    {
+      "name": "update_task_list",
+      "description": "Renames an existing task list.\n\nUse this tool when the user asks to rename a task list. The user's default task list (`\"~default\"`) can be renamed too."
+    }
+  ],
+  "prompts": [],
+  "keywords": ["google", "google-workspace", "google-tasks", "tasks", "todo", "productivity", "oauth"],
+  "user_config": {},
+  "oauth_config": {
+    "name": "Google Tasks",
+    "server_url": "https://tasksmcp.googleapis.com/mcp/v1",
+    "auth_server_url": "https://accounts.google.com",
+    "client_id": "",
+    "redirect_uris": ["http://localhost:8080/oauth/callback"],
+    "scopes": ["https://www.googleapis.com/auth/tasks.readonly", "https://www.googleapis.com/auth/tasks"],
+    "description": "Google Tasks MCP Server (Google OAuth 2.0)",
+    "default_scopes": ["https://www.googleapis.com/auth/tasks.readonly", "https://www.googleapis.com/auth/tasks"],
+    "supports_resource_metadata": true
+  },
+  "readme": null,
+  "category": "Enterprise",
+  "archestra_config": {
+    "client_config_permutations": null,
+    "oauth": {
+      "provider": "google",
+      "required": true
+    },
+    "works_in_archestra": true
+  },
+  "server": {
+    "type": "remote",
+    "url": "https://tasksmcp.googleapis.com/mcp/v1",
+    "docs_url": "https://developers.google.com/workspace/tasks/guides/configure-mcp-server"
+  },
+  "github_info": null,
+  "programming_language": null
+}

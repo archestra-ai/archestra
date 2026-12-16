@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_cli"
-version = "0.2.6"
+version = "0.3.0"
 edition = "2024"
 publish = false
 
@@ -63,6 +63,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
     "fmt",
     "env-filter",
 ] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 
 # uname: the device name is the hostname. getuid: the launchd domain of the
 # user. kill: `stop bridge` sends SIGTERM to an MCP bridge of the XDG autostart.
@@ -90,11 +91,12 @@ zbus = { version = "6.6", default-features = false, features = [
     "tokio",
 ] }
 
-# macOS: the item in the menu bar and its menu, the dialogs, the window of
-# a run, the file dialog, the links that LaunchServices sends to the app as
-# Apple events, and the work of other threads on the main thread. The
-# AppKit and Foundation bindings, with only the classes that the program
-# uses, and the main queue of Grand Central Dispatch.
+# macOS: the item in the menu bar and its menu, the dialogs, the banners
+# of its notifications, the window of a run, the file dialog, the links
+# that LaunchServices sends to the app as Apple events, and the work of
+# other threads on the main thread. The AppKit and Foundation bindings,
+# with only the classes that the program uses, and the main queue of Grand
+# Central Dispatch.
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2 = "0.6"
@@ -150,6 +152,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSUserInterfaceItemIdentification",
     "NSUserInterfaceLayout",
     "NSView",
+    "NSVisualEffectView",
     "NSWindow",
     "NSWorkspace",
 ] }

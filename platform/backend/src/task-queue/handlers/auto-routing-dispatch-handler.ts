@@ -58,7 +58,13 @@ export class AutoRoutingDispatcher {
       };
       this.nextPurgeAt = completedAt() + DAY_MS;
       this.purgeRetryMs = INITIAL_PURGE_RETRY_MS;
-      logger.info(purged, "[AutoRouting] Purged expired routing history");
+      const purgedAny =
+        purged.decisions + purged.usage > 0 ||
+        Object.values(purged.past).some((count) => count > 0);
+      logger[purgedAny ? "info" : "debug"](
+        purged,
+        "[AutoRouting] Purged expired routing history",
+      );
     } catch (error) {
       this.nextPurgeAt = completedAt() + this.purgeRetryMs;
       this.purgeRetryMs = Math.min(this.purgeRetryMs * 2, MAX_PURGE_RETRY_MS);

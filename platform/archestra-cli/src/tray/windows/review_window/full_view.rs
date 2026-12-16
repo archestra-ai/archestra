@@ -416,14 +416,13 @@ fn child(window: HWND, class: &str, style: u32, id: usize) -> HWND {
     }
 }
 
-/// The colours of the text: the panel of the details, as the preview has
-/// it.
+/// The colours of the text: the read-only panel, as the preview has it.
 fn text_colours() -> Option<rich_text::Colours> {
     DIALOG.with_borrow(|state| {
         let colours = state.colours.as_ref()?;
         Some(rich_text::Colours {
-            background: colours.details.colour,
-            text: colours.details_text,
+            background: colours.panel.colour,
+            text: colours.panel_text,
             secondary: colours.secondary,
         })
     })

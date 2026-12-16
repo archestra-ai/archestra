@@ -5,7 +5,7 @@
 //! is the work of [`crate::sessions`]; the tray icon only shows it.
 
 use super::{
-    Cancel, Job, Notice, Question, Ran, Seams, current, end, no_current, plain, product, product_of,
+    Cancel, Job, Notice, Ran, Seams, current, end, no_current, plain, product, product_of,
 };
 use crate::sessions::{self, Outcome, Progress, Review, SessionState, UPLOAD_ARGS};
 use crate::tray::model::DREAMER_UPLOAD;
@@ -146,13 +146,13 @@ fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
     }
 }
 
-/// The end in the review window, or in a notification when it is closed.
+/// The end in the review window. With the window closed, an end that
+/// failed is a notification; one that went well the menu shows.
 fn show_end(seams: &Seams<'_>, view: &dyn UploadView, end: &End) {
     view.ended(end);
-    if !view.is_open() {
+    if !view.is_open() && end.failed {
         seams.desktop.notify(Notice {
             text: end.text.clone(),
-            details: Vec::new(),
             failed: end.failed,
         });
     }
@@ -258,26 +258,11 @@ fn sessions_word(count: usize) -> String {
 }
 
 /// At the first start of the tray icon with a context, and once for each
-/// context: the question whether to choose
-/// the sessions to upload now ([`sessions::take_offer`] says when).
+/// context: the review of the sessions to upload opens, with no question
+/// first ([`sessions::take_offer`] says when). Nothing goes before the
+/// person chooses.
 pub fn offer(seams: &Seams<'_>) {
-    if seams
-        .desktop
-        .ask(&offer_question(&product(seams.env.home())))
-    {
-        review(seams);
-    }
-}
-
-/// The question of [`offer`].
-pub fn offer_question(product: &str) -> Question {
-    Question {
-        text: format!(
-            "{product} can learn from your Claude Code sessions. Choose the ones to upload?"
-        ),
-        yes: "Choose sessions".to_owned(),
-        no: "Later".to_owned(),
-    }
+    review(seams);
 }
 
 #[cfg(test)]

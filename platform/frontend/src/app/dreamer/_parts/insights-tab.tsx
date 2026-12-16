@@ -2,6 +2,7 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import { Lightbulb } from "lucide-react";
+import { useMemo } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
 import { DataTable } from "@/components/ui/data-table";
 import { useRouter } from "@/lib/navigation";
@@ -11,6 +12,7 @@ import {
   useDreamerInsights,
 } from "./dreamer.query";
 import { entryCountsLabel, formatDay, sessionsLabel } from "./dreamer.utils";
+import { listQuery } from "./item-stepper";
 
 export function InsightsTab({
   runId,
@@ -28,6 +30,8 @@ export function InsightsTab({
   onClearFilters: () => void;
 }) {
   const router = useRouter();
+  const query = listQuery({ runId, owner });
+  const columns = useMemo(() => columnsFor(query), [query]);
   const insights = useDreamerInsights({
     runId,
     owner,
@@ -57,14 +61,17 @@ export function InsightsTab({
       emptyMessage="No insights yet"
       emptyDescription="A run finds them in the sessions people sent."
       filteredEmptyMessage="No insights match your filters"
-      onRowClick={(insight) => router.push(`/dreamer/insights/${insight.id}`)}
+      onRowClick={(insight) =>
+        router.push(`/dreamer/insights/${insight.id}${query}`)
+      }
     />
   );
 }
 
 // === internal ===
 
-const columns: ColumnDef<DreamerInsightSummary>[] = [
+/** The columns; `query` is the list's, for the links to each insight. */
+const columnsFor = (query: string): ColumnDef<DreamerInsightSummary>[] => [
   {
     id: "insight",
     header: "Insight",
@@ -72,6 +79,7 @@ const columns: ColumnDef<DreamerInsightSummary>[] = [
       <TitleCell
         title={row.original.what}
         subtitle={entryCountsLabel(row.original)}
+        href={`/dreamer/insights/${row.original.id}${query}`}
       />
     ),
   },

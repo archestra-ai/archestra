@@ -25,6 +25,7 @@ import {
   loadKubeConfig,
 } from "@/k8s/shared";
 import logger from "@/logging";
+import { reportPoolLookup, timePhase } from "@/observability/metrics/sandbox";
 import type {
   EnvironmentTarget,
   ReplayEntry,
@@ -37,6 +38,14 @@ import {
   SANDBOX_PYTHON,
 } from "./pod-driver";
 import { INLINE_LAYER_BYTES, PodSnapshotStore } from "./pod-snapshots";
+import {
+  createdAt,
+  isAgedOut,
+  isRunning,
+  isUsable,
+  MAX_POD_LIFETIME_SECONDS,
+  spareMiss,
+} from "./pod-state";
 import { SandboxRuntimeError } from "./sandbox-runtime-error";
 
 /**
@@ -150,10 +159,6 @@ const SKILL_SANDBOX_HOME = "/home/sandbox";
 const VENV_DIR = `${SKILL_SANDBOX_HOME}/.venv`;
 const TRUNCATION_MARKER = "\n...[output truncated]";
 /** A claimed pod with no command for this long ends itself. */
-/** Ends every pod, also one whose init process was kept from exiting. */
-const MAX_POD_LIFETIME_SECONDS = 24 * 60 * 60;
-/** A spare this old is replaced: a sandbox on it would be cut short. */
-const MAX_SPARE_AGE_MS = (MAX_POD_LIFETIME_SECONDS / 2) * 1000;
 const POD_READY_TIMEOUT_MS = 120_000;
 /** When a claimed pod was last used, for evicting the idlest. */
 const LAST_USED_ANNOTATION = "archestra.io/sandbox-last-used";
@@ -492,13 +497,15 @@ export class PodSandboxBackend {
 
       let response: DriverResponse;
       try {
-        response = await this.exec({
-          namespace,
-          podName,
-          request,
-          timeoutMs: budgetSeconds * 1000,
-          maxOutputBytes: params.maxOutputBytes,
-        });
+        response = await timePhase("exec", () =>
+          this.exec({
+            namespace,
+            podName,
+            request,
+            timeoutMs: budgetSeconds * 1000,
+            maxOutputBytes: params.maxOutputBytes,
+          }),
+        );
       } catch (error) {
         this.journals.delete(cacheKey);
         if (error instanceof AgentRuntimeExecConnectionError) {
@@ -830,6 +837,13 @@ export class PodSandboxBackend {
     claim: string,
   ): Promise<string | null> {
     if (config.codeRuntime.warmPoolSize <= 0) return null;
+    return timePhase("spare_lookup", () => this.lookUpSpare(target, claim));
+  }
+
+  private async lookUpSpare(
+    target: EnvironmentTarget,
+    claim: string,
+  ): Promise<string | null> {
     const { coreApi } = this.getClients();
     const { namespace } = target;
     let spares: k8s.V1Pod[];
@@ -841,6 +855,7 @@ export class PodSandboxBackend {
         })
       ).items;
     } catch {
+      reportPoolLookup("error");
       return null;
     }
     for (const spare of spares) {
@@ -861,11 +876,13 @@ export class PodSandboxBackend {
         );
         // A spare that waited long is not idle now that a sandbox has it.
         this.markUsed(namespace, name, true);
+        reportPoolLookup("hit");
         return name;
       } catch {
         // Taken by another caller, or gone; try the next one.
       }
     }
+    reportPoolLookup(spareMiss(spares));
     return null;
   }
 
@@ -876,15 +893,19 @@ export class PodSandboxBackend {
   ): Promise<string> {
     const { namespace } = target;
     const podName = `code-sandbox-${randomUUID().slice(0, 13)}`;
-    await this.assertPolicyApplied(target);
-    try {
-      await this.getClients().coreApi.createNamespacedPod({
-        namespace,
-        body: await this.buildPod(target, podName, claim),
-      });
-    } catch (error) {
-      throw unreachable("the sandbox pod could not be created", error);
-    }
+    const create = async () => {
+      await this.assertPolicyApplied(target);
+      try {
+        await this.getClients().coreApi.createNamespacedPod({
+          namespace,
+          body: await this.buildPod(target, podName, claim),
+        });
+      } catch (error) {
+        throw unreachable("the sandbox pod could not be created", error);
+      }
+    };
+    // Only a claimed pod is created on demand; a refill's spare is not timed.
+    await (claim ? timePhase("create", create) : create());
     // A spare becomes usable in the background; a claimed pod is needed now.
     if (claim) {
       try {
@@ -1086,7 +1107,14 @@ export class PodSandboxBackend {
     };
   }
 
-  private async waitUntilRunning(
+  /** Timed for every run that waits, also on a pod another caller started. */
+  private waitUntilRunning(namespace: string, podName: string): Promise<void> {
+    return timePhase("running_wait", () =>
+      this.pollUntilRunning(namespace, podName),
+    );
+  }
+
+  private async pollUntilRunning(
     namespace: string,
     podName: string,
   ): Promise<void> {
@@ -1359,14 +1387,6 @@ function labelPath(label: string): string {
   return `/metadata/labels/${label.replaceAll("~", "~0").replaceAll("/", "~1")}`;
 }
 
-function createdAt(object: { metadata?: k8s.V1ObjectMeta }): number {
-  return new Date(object.metadata?.creationTimestamp ?? 0).getTime();
-}
-
-function isAgedOut(pod: k8s.V1Pod): boolean {
-  return Date.now() - createdAt(pod) > MAX_SPARE_AGE_MS;
-}
-
 function planSteps(entries: ReplayEntry[], defaultCwd: string): PlannedStep[] {
   return entries.map((entry): PlannedStep => {
     if (entry.kind === "command" && entry.command) {
@@ -1469,15 +1489,6 @@ function limitsOf(limits: SandboxLimits): SandboxLimits {
   return { outputBytesLimit, fileSizeLimitBytes, cpuSeconds, memoryBytes };
 }
 
-function isRunning(pod: k8s.V1Pod): boolean {
-  return (
-    pod.status?.phase === "Running" &&
-    !pod.metadata?.deletionTimestamp &&
-    pod.status.containerStatuses?.[0]?.state?.running !== undefined
-  );
-}
-
-/** A pod that is running or still starting, as opposed to one that ended. */
 function isUnschedulable(pod: k8s.V1Pod): boolean {
   return Boolean(
     pod.status?.conditions?.some(
@@ -1505,14 +1516,6 @@ function isAbandoned(pod: k8s.V1Pod, now: number): boolean {
   );
   const idleLimitMs = config.codeRuntime.idleTimeoutMinutes * 60_000;
   return now - lastUsed > idleLimitMs + ABANDONED_GRACE_MS;
-}
-
-function isUsable(pod: k8s.V1Pod): boolean {
-  const phase = pod.status?.phase;
-  return (
-    !pod.metadata?.deletionTimestamp &&
-    (phase === "Running" || phase === "Pending")
-  );
 }
 
 function markTruncated(value: string, truncated: boolean): string {

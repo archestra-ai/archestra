@@ -27,6 +27,8 @@
 
 mod menu_icons;
 mod menu_tip;
+mod review_window;
+mod rich_text;
 mod status_window;
 mod theme;
 
@@ -93,6 +95,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
+use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
@@ -103,6 +106,7 @@ use super::handover::{Listener, Message};
 use super::login::{self, TrayLogin};
 use super::look::{self, Look, Paint};
 use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
+use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{START_WAIT, TrayArgs};
@@ -122,6 +126,8 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
+/// The watch of the sessions asks to offer their review.
+const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
@@ -182,6 +188,9 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// Offers the review of the Claude Code sessions, once for each
+    /// context.
+    sessions: Arc<Watch>,
 }
 
 impl Shared {
@@ -374,6 +383,10 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
         status_windows: Mutex::default(),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
+        sessions: Watch::start(home, {
+            let window = Window::of(window);
+            move || window.post(OFFER_SESSIONS_MESSAGE)
+        }),
     });
     let (inbox_sender, inbox) = mpsc::channel();
     let face = face_now(&shared);
@@ -441,7 +454,9 @@ fn listen(mut listener: Listener, inbox: Sender<Message>, window: Window) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]): the badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// starts again from a program that an update installed meanwhile
+/// ([`super::instance::restart_for_installed`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
@@ -453,6 +468,15 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
             *shared.check.lock().unwrap_or_else(PoisonError::into_inner) = check;
+            // An update installed another program while the tray icon ran:
+            // it starts again from it, when no run or dialog is open.
+            if super::instance::restart_for_installed(
+                &shared.home,
+                super::instance::at_start(&shared.home),
+                shared.runs.quiet(),
+            ) {
+                shared.window.post(RESTART_MESSAGE);
+            }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
@@ -553,6 +577,14 @@ unsafe extern "system" fn window_procedure(
             }
         }
         INBOX_MESSAGE => take_messages(),
+        OFFER_SESSIONS_MESSAGE => {
+            if let Some(shared) = with_shared(Arc::clone) {
+                work(shared, |seams| {
+                    actions::sessions::offer(seams);
+                    After::Nothing
+                });
+            }
+        }
         RESTART_MESSAGE => restart(),
         QUIT_MESSAGE => quit(),
         // The scale of the screen changed: the icon is made again for it.
@@ -700,6 +732,7 @@ fn show_menu(window: HWND) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        upload: true,
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
@@ -717,6 +750,8 @@ fn show_menu(window: HWND) {
 /// Runs `job` on a worker thread, with the seams of this computer.
 fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     std::thread::spawn(move || {
+        // The restart after an update waits for it ([`Runs::quiet`]).
+        let _working = shared.runs.work();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = WinDesktop {
@@ -734,8 +769,11 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup: the menu shows it as it is now.
+        // A run may have changed a setup or the context: the menu shows
+        // them as they are now, and a new context may offer the review of
+        // the sessions.
         shared.ask_apps();
+        shared.sessions.wake();
         match after {
             After::Nothing => {}
             After::Quit => shared.window.post(QUIT_MESSAGE),
@@ -882,10 +920,7 @@ fn restart() {
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
             if let Some(shared) = with_shared(Arc::clone) {
-                let text = format!(
-                    "The update is installed. Quit and start {} again to use it.",
-                    shared.product()
-                );
+                let text = actions::restart_to_use(&shared.product());
                 balloon(
                     &shared,
                     Notice {
@@ -1097,6 +1132,10 @@ impl Desktop for WinDesktop {
 
     fn status_changed(&self, tracked: &Arc<Tracked>) {
         status_window::changed(&self.shared, tracked);
+    }
+
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        review_window::open(window)
     }
 }
 
@@ -1512,12 +1551,20 @@ fn lay_out(window: HWND, dpi: u32) -> (i32, i32) {
     });
     let font = message_font(dpi);
     let text_height = |width| measure(&text, width, font);
+    // The width of each label: a long one makes its button wider.
+    let labels: Vec<i32> = (0..buttons)
+        .map(|index| {
+            // SAFETY: plain call; null for a control that is not there.
+            let control = unsafe { GetDlgItem(window, (FIRST_BUTTON + index) as i32) };
+            text_width(&wide(control_text(control)), font)
+        })
+        .collect();
     let layout = if field {
         // The height of a line of the font: of the text in the field.
         let line = measure_with(&wide("Ag"), 0, font, DT_SINGLELINE).1;
-        look::field_layout(dpi, buttons, note, line, text_height)
+        look::field_layout(dpi, &labels, note, line, text_height)
     } else {
-        look::dialog_layout(dpi, details, buttons, text_height)
+        look::dialog_layout(dpi, details, &labels, text_height)
     };
     // No borrow while a control is moved: Windows sends messages then.
     let before = DIALOG.with_borrow_mut(|state| {
@@ -2286,4 +2333,27 @@ fn class_icons() -> (HICON, HICON) {
         }
     });
     (or_stock_icon(large as HICON), or_stock_icon(small as HICON))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The offer of the review of the sessions, in its dialog: for a look
+    /// (`--ignored`), not for a check.
+    #[test]
+    #[ignore = "opens a dialog on the desktop"]
+    fn offer_dialog_for_a_look() {
+        let question = actions::sessions::offer_question("Archestra");
+        let pressed = dialog(&Dialog {
+            title: "Archestra".to_owned(),
+            text: question.text,
+            details: None,
+            field: None,
+            note: None,
+            buttons: vec![question.yes, question.no],
+            copy: None,
+        });
+        println!("pressed: {pressed:?}");
+    }
 }

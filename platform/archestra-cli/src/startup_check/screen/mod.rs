@@ -15,10 +15,12 @@ use std::time::{Duration, Instant};
 
 use tokio::task::JoinHandle;
 
+pub(crate) use self::flow::{Key, Terminal};
+pub(crate) use self::render::{Palette, Renderer};
 #[cfg(unix)]
-use self::tty_unix::Tty;
+pub(crate) use self::tty_unix::Tty;
 #[cfg(windows)]
-use self::tty_windows::Tty;
+pub(crate) use self::tty_windows::Tty;
 use super::health::{self, Health};
 use super::{Connection, Screen, ScreenEnd, ScreenView};
 
@@ -42,7 +44,7 @@ fn show_on_terminal(
     url: reqwest::Url,
     connection: &mut dyn Connection,
 ) -> Option<ScreenEnd> {
-    let mut terminal = Tty::open()?;
+    let mut terminal = CheckKeys(Tty::open()?);
     let mut clock = SystemClock::new();
     let mut probe = HealthProbe {
         runtime: view.runtime,
@@ -60,8 +62,35 @@ fn show_on_terminal(
         render::Palette::from_env(),
     )
     .run();
-    terminal.close(&flow::closing_lines(view.descriptor, &end));
+    terminal
+        .0
+        .close(&flow::closing_lines(view.descriptor, &end));
     Some(end)
+}
+
+/// The terminal as the startup check reads it: Ctrl-C is Space, the key
+/// that starts the app now.
+struct CheckKeys(Tty);
+
+impl Terminal for CheckKeys {
+    fn read_key(&mut self, timeout: Option<Duration>) -> std::io::Result<Option<Key>> {
+        Ok(self.0.read_key(timeout)?.map(|key| match key {
+            Key::Interrupt => Key::Space,
+            key => key,
+        }))
+    }
+
+    fn drop_typed_ahead(&mut self) {
+        self.0.drop_typed_ahead();
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+
+    fn size(&self) -> (usize, usize) {
+        self.0.size()
+    }
 }
 
 /// Time since the screen opened, from the monotonic clock.

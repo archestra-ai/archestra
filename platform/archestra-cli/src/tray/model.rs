@@ -61,6 +61,9 @@ pub struct State {
     /// The current deployment keeps the setup of a client that is
     /// disconnected, and connects it again with no approval.
     pub keeps_setups: bool,
+    /// This desktop has the window of the upload of the Claude Code
+    /// sessions: the menu has the line that opens it.
+    pub upload: bool,
     /// The menu of this desktop draws a picture before a line: a line says
     /// its state with its [`Sign`], and not with words. The renderer sets
     /// it; the words are for a menu that draws no picture.
@@ -309,6 +312,9 @@ pub enum Action {
     AtLogin {
         on: bool,
     },
+    /// "Dreamer upload": the window of the Claude Code sessions, which
+    /// chooses them, uploads them and shows how the upload goes.
+    UploadSessions,
     Quit,
 }
 
@@ -446,6 +452,14 @@ pub fn menu(state: &State) -> Vec<Entry> {
                 .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
+        // One line for the upload: its window does the rest.
+        if state.upload && current.connected {
+            entries.push(item(
+                DREAMER_UPLOAD.to_owned(),
+                Action::UploadSessions,
+                Mark::None,
+            ));
+        }
         entries.push(Entry::Separator);
     }
     // One line for the update: the update that the check of every minute
@@ -1038,6 +1052,10 @@ fn quit() -> Entry {
     item("Quit".to_owned(), Action::Quit, Mark::None)
 }
 
+/// The line that opens the window of the upload of the sessions, which
+/// the Dreamer of the deployment reads.
+pub const DREAMER_UPLOAD: &str = "Dreamer upload";
+
 fn item(label: String, action: Action, mark: Mark) -> Entry {
     Entry::Item {
         label,
@@ -1091,6 +1109,7 @@ mod tests {
             busy: false,
             at_login: true,
             keeps_setups: true,
+            upload: false,
             signs: false,
         }
     }
@@ -1174,6 +1193,43 @@ mod tests {
             entries.pop();
         }
         (detail, drawn(&entries))
+    }
+
+    #[test]
+    fn the_top_of_the_menu_has_the_dreamer_upload_and_no_client_has_it() {
+        let mut state = state();
+        assert!(
+            !top(&state)
+                .iter()
+                .any(|line| line.contains("UploadSessions"))
+        );
+        state.upload = true;
+        let lines = top(&state);
+        let bridge = lines
+            .iter()
+            .position(|line| line.starts_with("Local MCP bridge"))
+            .expect("the line of the bridge");
+        assert_eq!(lines[bridge + 1], "Dreamer upload -> UploadSessions");
+        // The upload needs no client connected.
+        state.apps[0].status = AppStatus::NotConnected;
+        assert!(top(&state).contains(&"Dreamer upload -> UploadSessions".to_owned()));
+        let (_, clients) = clients(&state);
+        assert!(!clients.iter().any(|line| line.contains("UploadSessions")));
+    }
+
+    #[test]
+    fn a_disconnected_deployment_has_no_upload_line() {
+        let mut state = state();
+        state.upload = true;
+        state.contexts = Contexts::Ready(vec![ContextLine {
+            connected: false,
+            ..context("acme.example.com", true)
+        }]);
+        assert!(
+            !drawn(&menu(&state))
+                .iter()
+                .any(|line| line.contains("UploadSessions"))
+        );
     }
 
     /// The lines of the top of the menu, with none of what they open.
@@ -1699,6 +1755,7 @@ mod tests {
         // A deployment that keeps no setup connects none again.
         let keeps_none = State {
             keeps_setups: false,
+            upload: false,
             ..failed.clone()
         };
         assert_eq!(all(&keeps_none), ["Connect all", disconnect_all]);

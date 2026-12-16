@@ -277,14 +277,14 @@ describe("program downloads", () => {
     const appTargets = ["darwin-arm64"] as const;
     expect(programDownload({ target: "darwin-arm64", appTargets })).toEqual({
       href: "/api/archestra-cli/darwin-arm64/app",
-      fileName: "Archestra.zip",
+      fileName: "Archestra.dmg",
       app: true,
     });
     expect(
       programDownload({ target: "darwin-arm64", appTargets, run }),
     ).toEqual({
       href: `/api/archestra-cli/darwin-arm64/app?run=${run}`,
-      fileName: "Archestra.zip",
+      fileName: "Archestra.dmg",
       app: true,
     });
     // No app for this Mac, or none at all: the program file, as before.

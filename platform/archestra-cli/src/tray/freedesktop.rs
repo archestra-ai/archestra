@@ -828,6 +828,7 @@ mod tests {
             busy: false,
             at_login: true,
             keeps_setups: false,
+            upload: false,
             signs: false,
         }
     }

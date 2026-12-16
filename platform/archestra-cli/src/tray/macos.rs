@@ -25,6 +25,7 @@
 //! may not be. A notice of a run that failed, with lines to read, is an
 //! alert with those lines.
 
+mod review_window;
 mod status_window;
 
 use std::cell::RefCell;
@@ -52,6 +53,7 @@ use objc2_foundation::{
 };
 use tracing::{debug, info, warn};
 
+use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
@@ -59,6 +61,7 @@ use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
 use super::login::{self, LaunchAgent};
 use super::model::{self, Action, Entry, Icon, Mark};
+use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{Launched, START_WAIT, TrayArgs, app_icons, brand, launcher, menu_bar};
@@ -112,6 +115,9 @@ pub(super) struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// Offers the review of the Claude Code sessions, once for each
+    /// context.
+    sessions: Arc<Watch>,
 }
 
 impl Shared {
@@ -415,6 +421,7 @@ fn show(
         check: Mutex::new(None),
         asked: Mutex::default(),
         wake: Mutex::new(wake),
+        sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
     });
     TRAY.with_borrow_mut(|tray| {
         *tray = Some(Tray {
@@ -513,7 +520,9 @@ fn take_message(message: Message) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]): the badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// starts again from a program that an update installed meanwhile
+/// ([`super::instance::restart_for_installed`]). The badge
 /// of the item follows the network. The connected apps are asked whether
 /// they are signed in at the start, after a switch, and every ten minutes:
 /// that runs their commands.
@@ -525,6 +534,15 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
             *lock(&shared.check) = check;
+            // An update installed another program while the tray icon ran:
+            // it starts again from it, when no run or dialog is open.
+            if super::instance::restart_for_installed(
+                &shared.home,
+                super::instance::at_start(&shared.home),
+                shared.runs.quiet(),
+            ) {
+                DispatchQueue::main().exec_async(restart);
+            }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
@@ -679,6 +697,8 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        // "Dreamer upload" opens the review window of the sessions.
+        upload: true,
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });
@@ -869,6 +889,8 @@ fn picked(tag: isize) {
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
     std::thread::spawn(move || {
+        // The restart after an update waits for it ([`Runs::quiet`]).
+        let _working = shared.runs.work();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = MacDesktop {
@@ -886,8 +908,11 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup: the menu shows it as it is now.
+        // A run may have changed a setup or the context: the menu shows
+        // them as they are now, and a new context may offer the review of
+        // the sessions.
         shared.ask_apps();
+        shared.sessions.wake();
         match after {
             After::Nothing => {}
             After::Quit => DispatchQueue::main().exec_async(quit),
@@ -895,6 +920,17 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             After::AskAgain => shared.ask_again(),
         }
     });
+}
+
+/// Asks once for each context whether to choose the Claude Code sessions
+/// to upload ([`actions::sessions::offer`]), on a worker.
+fn offer_sessions() {
+    if let Some(shared) = with_shared(Arc::clone) {
+        work(&shared, |seams| {
+            actions::sessions::offer(seams);
+            After::Nothing
+        });
+    }
 }
 
 /// Starts the tray icon again from the new program, and ends this one.
@@ -908,10 +944,7 @@ fn restart() {
         Ok(_) => quit(),
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
-            let text = format!(
-                "The update is installed. Quit and start {} again to use it.",
-                shared.product()
-            );
+            let text = actions::restart_to_use(&shared.product());
             notify(
                 &shared,
                 Notice {
@@ -1155,6 +1188,14 @@ impl Desktop for MacDesktop {
                 status_window::changed(mtm, &tracked);
             }
         });
+    }
+
+    /// The review window of the sessions, on the main thread; this worker
+    /// waits for the person to confirm it.
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        let (send, receive) = mpsc::channel();
+        run_on_main(move |mtm| review_window::open(mtm, window, send));
+        receive.recv().ok().flatten()
     }
 }
 

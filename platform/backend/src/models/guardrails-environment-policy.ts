@@ -2,7 +2,7 @@ import { and, desc, eq, ne } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import { guardrailsEnvironmentPolicyRevisionsTable as table } from "@/database/schemas/guardrails-policy";
 import type { GuardrailsEnvironmentPolicy } from "@/types/guardrails-policy";
-import { lockGuardrailsPolicy } from "./guardrails-policy";
+import { lockGuardrailsPolicy, revisionsStamp } from "./guardrails-policy";
 
 /**
  * The named environments' own levels of the policy, one text per environment
@@ -60,9 +60,17 @@ class GuardrailsEnvironmentPolicyModel {
     contentHash: string;
     updatedBy: string | null;
     expectedRevision: number;
+    /** Where the policy's documents stood when the level was validated. */
+    revisionsStamp?: string;
   }): Promise<GuardrailsEnvironmentPolicy | null> {
     return db.transaction(async (tx) => {
       await lockGuardrailsPolicy(tx, params.organizationId);
+      if (
+        params.revisionsStamp !== undefined &&
+        (await revisionsStamp(tx, params.organizationId)) !==
+          params.revisionsStamp
+      )
+        return null;
       const [source] = await tx
         .select()
         .from(schema.openappaGithubSyncTable)
@@ -73,7 +81,8 @@ class GuardrailsEnvironmentPolicyModel {
           ),
         );
       if (source?.interval) return null;
-      return insertRevision(tx, params);
+      const { revisionsStamp: _, ...values } = params;
+      return insertRevision(tx, values);
     });
   }
 

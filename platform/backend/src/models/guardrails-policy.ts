@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq, max, sql } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
-import { guardrailsPolicyRevisionsTable as table } from "@/database/schemas/guardrails-policy";
+import {
+  guardrailsEnvironmentPolicyRevisionsTable as levels,
+  guardrailsPolicyRevisionsTable as table,
+} from "@/database/schemas/guardrails-policy";
 import type { GuardrailsPolicy } from "@/types/guardrails-policy";
 import type { PolicyTestFile } from "@/types/openappa-policy-tests";
 
@@ -23,9 +26,17 @@ class GuardrailsPolicyModel {
     updatedBy: string;
     expectedRevision: number;
     validation?: { expectedVersion: string; files?: PolicyTestFile[] };
+    /** Where the policy's documents stood when it was validated. */
+    revisionsStamp?: string;
   }): Promise<(GuardrailsPolicy & { validationVersion?: string }) | null> {
     return db.transaction(async (tx) => {
       await lockGuardrailsPolicy(tx, params.organizationId);
+      if (
+        params.revisionsStamp !== undefined &&
+        (await revisionsStamp(tx, params.organizationId)) !==
+          params.revisionsStamp
+      )
+        return null;
       const [source] = await tx
         .select()
         .from(schema.openappaGithubSyncTable)
@@ -36,7 +47,12 @@ class GuardrailsPolicyModel {
           ),
         );
       if (source?.interval) return null;
-      const { expectedRevision, validation, ...values } = params;
+      const {
+        expectedRevision,
+        validation,
+        revisionsStamp: _,
+        ...values
+      } = params;
       let validationVersion: string | undefined;
       if (validation) {
         const suites = schema.openappaPolicyTestSuitesTable;
@@ -103,6 +119,15 @@ class GuardrailsPolicyModel {
         }
       : null;
   }
+
+  /**
+   * Where every document of the policy stands: the policy's latest revision
+   * and each environment level's. A save validated against the whole
+   * composition passes it back, and is refused when any of them moved.
+   */
+  static async revisionsStamp(organizationId: string): Promise<string> {
+    return revisionsStamp(db, organizationId);
+  }
 }
 export default GuardrailsPolicyModel;
 
@@ -144,4 +169,26 @@ async function insertRevision(
     .values({ ...revision, revision: expectedRevision + 1 })
     .returning();
   return saved;
+}
+
+/** The policy's latest revision and each level's, as one comparable text. */
+export async function revisionsStamp(
+  executor: Pick<Transaction, "select">,
+  organizationId: string,
+): Promise<string> {
+  const [[root], stored] = await Promise.all([
+    executor
+      .select({ revision: max(table.revision) })
+      .from(table)
+      .where(eq(table.organizationId, organizationId)),
+    executor
+      .select({ ref: levels.environmentRef, revision: max(levels.revision) })
+      .from(levels)
+      .where(eq(levels.organizationId, organizationId))
+      .groupBy(levels.environmentRef),
+  ]);
+  return [
+    `policy:${root?.revision ?? 0}`,
+    ...stored.map((level) => `${level.ref}:${level.revision ?? 0}`).sort(),
+  ].join(" ");
 }

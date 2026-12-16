@@ -795,6 +795,9 @@ export const guardrailsPolicyService = {
     const { organizationId, userId, content } = params;
     if ((await OpenAppaGithubSyncModel.find(organizationId))?.interval)
       throw new ApiError(409, "Stop Git sync before editing this policy.");
+    // Taken before anything is read: a write of any document of the policy
+    // since then refuses this save, which was checked against the old one.
+    const stamp = await GuardrailsPolicyModel.revisionsStamp(organizationId);
     const latest = await this.get(organizationId);
     const resolved = await resolveBoth({
       organizationId,
@@ -824,12 +827,11 @@ export const guardrailsPolicyService = {
       contentHash: hash(content),
       expectedRevision: params.expectedRevision,
       validation: params.validation,
+      revisionsStamp: stamp,
     });
     if (!saved)
-      throw new ApiError(
-        409,
-        "This policy changed since you opened it. Reload the latest revision before saving.",
-        GUARDRAILS_REVISION_CONFLICT,
+      throw revisionConflict(
+        (await this.get(organizationId)).revision === params.expectedRevision,
       );
     if (latest.revision === 0 || latest.contentHash !== saved.contentHash) {
       try {
@@ -950,6 +952,9 @@ export const guardrailsPolicyService = {
     const environment = await namedEnvironmentKey(params);
     if ((await OpenAppaGithubSyncModel.find(organizationId))?.interval)
       throw new ApiError(409, "Stop Git sync before editing this policy.");
+    // Taken before anything is read: a write of any document of the policy
+    // since then refuses this save, which was checked against the old one.
+    const stamp = await GuardrailsPolicyModel.revisionsStamp(organizationId);
     const latest = await this.getLevel({ organizationId, environment });
     const validation = await this.validateLevel(content, {
       organizationId,
@@ -966,12 +971,12 @@ export const guardrailsPolicyService = {
       content,
       contentHash: hash(content),
       expectedRevision: params.expectedRevision,
+      revisionsStamp: stamp,
     });
     if (!saved)
-      throw new ApiError(
-        409,
-        "This policy changed since you opened it. Reload the latest revision before saving.",
-        GUARDRAILS_REVISION_CONFLICT,
+      throw revisionConflict(
+        (await this.getLevel({ organizationId, environment })).revision ===
+          params.expectedRevision,
       );
     return { ...saved, warnings: validation.warnings };
   },
@@ -1413,4 +1418,19 @@ timeout_ms = 20000
 [externals.authorities.human-approval]
 builtin = "hitl"
 `;
+}
+
+/**
+ * Why a save lost its race: the policy itself changed since it was opened,
+ * or, with it as it was, another of the policy's documents changed while it
+ * was checked against them.
+ */
+function revisionConflict(stillCurrent: boolean): ApiError {
+  return new ApiError(
+    409,
+    stillCurrent
+      ? "Another part of the Guardrails policy changed while this one was checked. Save it again."
+      : "This policy changed since you opened it. Reload the latest revision before saving.",
+    GUARDRAILS_REVISION_CONFLICT,
+  );
 }

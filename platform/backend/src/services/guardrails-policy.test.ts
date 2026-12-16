@@ -7,13 +7,16 @@ import {
 import { parse, stringify } from "smol-toml";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
+import EnvironmentModel from "@/models/environment";
+import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import { openappaDeclarations } from "@/openappa/declarations";
 import {
   withHostClientCodingAliases,
   withHostClientToolRules,
 } from "@/openappa/host-tool-rules";
-import { afterEach, describe, expect, test } from "@/test";
+import { afterEach, describe, expect, test, vi } from "@/test";
 import {
+  GUARDRAILS_REVISION_CONFLICT,
   guardrailsPolicyService,
   initialPolicy,
   UNDECLARED_TOOL_ANNOTATOR,
@@ -272,3 +275,87 @@ describe("initialPolicy", () => {
     expect(withHostClientToolRules({ root: shipped, batteries })).toBe(shipped);
   });
 });
+
+describe("saving one document of the policy", () => {
+  const openappaEnabled = config.openappa.enabled;
+  afterEach(() => {
+    config.openappa.enabled = openappaEnabled;
+    vi.restoreAllMocks();
+  });
+
+  test("is refused when another document of the policy was written while it was checked, and goes through when saved again", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+  }) => {
+    config.openappa.enabled = true;
+    const organizationId = (await makeOrganization()).id;
+    const admin = await makeUser({ email: "ada@example.com" });
+    await makeMember(admin.id, organizationId, { role: "admin" });
+    const explore = await EnvironmentModel.create({
+      organizationId,
+      name: "Explore",
+    });
+    const root = await guardrailsPolicyService.update({
+      organizationId,
+      userId: admin.id,
+      content: initialPolicy(),
+      expectedRevision: 0,
+    });
+    const level = (content: string) =>
+      guardrailsPolicyService.updateLevel({
+        organizationId,
+        userId: admin.id,
+        environment: explore.id,
+        content,
+        expectedRevision: 0,
+      });
+
+    // Explore's policy is written after the root's save has been checked
+    // against it, before the root is written.
+    const stamp = GuardrailsPolicyModel.revisionsStamp.bind(
+      GuardrailsPolicyModel,
+    );
+    vi.spyOn(GuardrailsPolicyModel, "revisionsStamp").mockImplementationOnce(
+      async (organization) => {
+        const before = await stamp(organization);
+        await level(EXPLORE_ONLY_RULE);
+        return before;
+      },
+    );
+    const edited = initialPolicy().replace(/\s*$/, "\n");
+    await expect(
+      guardrailsPolicyService.update({
+        organizationId,
+        userId: admin.id,
+        content: `${edited}\n# Edited.\n`,
+        expectedRevision: root.revision,
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 409,
+      internalCode: GUARDRAILS_REVISION_CONFLICT,
+      message:
+        "Another part of the Guardrails policy changed while this one was checked. Save it again.",
+    });
+    expect((await guardrailsPolicyService.get(organizationId)).revision).toBe(
+      root.revision,
+    );
+
+    // Checked again against Explore's new policy, it is written.
+    await guardrailsPolicyService.update({
+      organizationId,
+      userId: admin.id,
+      content: `${edited}\n# Edited.\n`,
+      expectedRevision: root.revision,
+    });
+    expect(
+      (await guardrailsPolicyService.get(organizationId)).content,
+    ).toContain("# Edited.");
+  });
+});
+
+/** A named environment's own policy: one tool of its own. */
+const EXPLORE_ONLY_RULE = `[[policy.tool]]
+name = "payments_api__export_ledger"
+delta = {}
+`;

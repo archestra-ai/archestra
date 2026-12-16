@@ -2692,6 +2692,13 @@ const config = {
      * dev stack) has no such folder and offers no download.
      */
     downloadDir: process.env.ARCHESTRA_CLI_DIR?.trim() || "/app/archestra-cli",
+    /**
+     * BETA gate for the Connect page's `archestra` app experience (desktop
+     * app, tray icon, `archestra connect`). On, it shows the organization's
+     * switch for it in Settings > Connection. Off, the Connect page offers
+     * only the per-agent bash and PowerShell installers. Off unless "true".
+     */
+    connectAppEnabled: process.env.ARCHESTRA_CONNECT_APP_ENABLED === "true",
   },
   mcpServer: {
     /**

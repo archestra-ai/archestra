@@ -1,6 +1,34 @@
 import { expect, test } from "./fixtures";
 
 test.describe("MCP Registry", () => {
+  for (const parameter of ["install", "manageUsers", "reauth"]) {
+    test(`ignores a malformed ${parameter} link without a failed request`, async ({
+      page,
+      mcpRegistryPage,
+    }) => {
+      const errors: string[] = [];
+      const lookups: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      page.on("request", (request) => {
+        if (
+          new URL(request.url()).pathname ===
+          "/api/internal_mcp_catalog/invalid-catalog"
+        ) {
+          lookups.push(request.url());
+        }
+      });
+
+      await page.goto(`/mcp/registry?${parameter}=invalid-catalog`);
+      await expect(mcpRegistryPage.heading).toBeVisible();
+      await expect(
+        page.getByText("filesystem", { exact: true }).first(),
+      ).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(errors).toEqual([]);
+      expect(lookups).toEqual([]);
+    });
+  }
+
   test("lists catalog items and opens the routed edit form", async ({
     mcpRegistryPage,
     page,

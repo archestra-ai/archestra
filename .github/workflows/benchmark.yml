@@ -133,6 +133,10 @@ jobs:
           # shell or apk for the runner's RUN steps; the docker run image of
           # the same tag holds the same code.
           PLATFORM_IMAGE="${PLATFORM_IMAGE/platform-slim:/platform:}"
+          # Staging pulls through the cluster's Artifact Registry cache of GHCR
+          # (<region>-docker.pkg.dev/<project>/ghcr/<path on ghcr.io>), which
+          # only its nodes may read. The build pulls the same image from GHCR.
+          PLATFORM_IMAGE=$(sed -E 's#^[a-z0-9-]+-docker\.pkg\.dev/[^/]+/ghcr/#ghcr.io/#' <<<"${PLATFORM_IMAGE}")
           PLATFORM_SA=$(get '{.spec.template.spec.serviceAccountName}')
           # The sandbox image staging runs, so sandboxes match the platform build.
           SANDBOX_IMAGE=$(get '{.spec.template.spec.containers[0].env[?(@.name=="ARCHESTRA_CODE_RUNTIME_IMAGE")].value}')
@@ -284,3 +288,23 @@ jobs:
         run: |
           RUN_NUMBER="${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           kubectl delete "job/archestra-bench-${RUN_NUMBER}" -n archestra --ignore-not-found --wait=false
+
+  # The pod reports its own results, so a run that never starts one (a failed
+  # build, a stuck pod) would otherwise say nothing anywhere.
+  notify:
+    name: Report a benchmark that did not start
+    needs: [benchmark]
+    if: ${{ always() && github.repository == 'archestra-ai/archestra' && github.ref == 'refs/heads/main' && needs.benchmark.result == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: read # List the failed jobs of this run.
+      id-token: write # Read the #alerts webhook from Secret Manager.
+    steps:
+      - name: Post to #alerts
+        uses: $/.github/actions/post-failure-alert
+        with:
+          summary: "The daily benchmark did not start, so it posted no results."
+          service-account: ${{ vars.CI_ALERTS_SECRETS_SERVICE_ACCOUNT }}
+          workload-identity-provider: ${{ vars.DEVELOPMENT_GCP_WORKLOAD_IDENTITY_PROVIDER_IDENTIFIER }}
+          github-token: ${{ github.token }}

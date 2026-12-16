@@ -501,3 +501,28 @@ export const DreamerPeopleSchema = z.object({
   people: z.array(z.object({ userId: z.string(), name: z.string() })),
 });
 export type DreamerPeople = z.infer<typeof DreamerPeopleSchema>;
+
+// === Evidence ===
+
+/**
+ * One piece a proposal rests on, as it stood when the proposal was written:
+ * a piece is a record's `sessionId` of one person. A proposal's citations are
+ * null until snapshotted and `[]` once every piece is retracted.
+ */
+export type DreamerCitation = {
+  pieceKey: string;
+  userId: string;
+  /** The record's repo in canonical form; null when it has none or is unknown. */
+  canonicalRepo: string | null;
+  day: string;
+  /** The hash of the cited entries; null for legacy snapshots. */
+  contentHash: string | null;
+};
+
+/** Why a piece may never be evidence again: its owner deleted it, or the Miner skipped it as private. */
+export type DreamerTombstoneReason = "deleted" | "skipped";
+
+/** The tokens a run spent per stage. */
+export type DreamerStageTokens = Partial<
+  Record<DreamerRunStage, { input: number; output: number }>
+>;

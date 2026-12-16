@@ -1,0 +1,381 @@
+import fs from "node:fs";
+import path from "node:path";
+import { and, eq, sql } from "drizzle-orm";
+import db, { schema } from "@/database";
+import { describe, expect, test } from "@/test";
+import type { DreamerCitation } from "@/types/dreamer";
+import { reconcileDreamerEvidence } from "./dreamer-evidence";
+
+const NOTHING_TO_DO = {
+  tombstonedDeleted: 0,
+  tombstonedSkipped: 0,
+  recordsRetracted: 0,
+  proposalsSnapshotted: 0,
+  labelsBackfilled: 0,
+};
+
+/**
+ * The data statements of the migration that added the tombstones. Its DDL is
+ * already in the test schema (the PGlite snapshot ran every migration), and the
+ * data statements are idempotent, so they replay over a v1 fixture.
+ */
+async function replayMigrationData() {
+  const statements = fs
+    .readFileSync(
+      path.join(__dirname, "../database/migrations/0696_wonderful_selene.sql"),
+      "utf-8",
+    )
+    .split("--> statement-breakpoint")
+    .map((statement) => statement.replace(/^\s*--.*$/gm, "").trim())
+    .filter((statement) => /^(INSERT|DELETE|UPDATE)\b/.test(statement));
+  expect(statements).toHaveLength(5);
+  for (const statement of statements) await db.execute(sql.raw(statement));
+}
+
+/**
+ * A v1 organization: Alice's session has a piece with a record, a piece whose
+ * record she deleted, and a piece the Miner skipped as private that still has
+ * an earlier record; Bob has one record. Proposals cite them through lessons'
+ * insights and lessons' own entries; one insight carries a label.
+ */
+async function seedV1(fixtures: {
+  makeOrganization: () => Promise<{ id: string }>;
+  makeUser: () => Promise<{ id: string }>;
+}) {
+  const org = await fixtures.makeOrganization();
+  const alice = await fixtures.makeUser();
+  const bob = await fixtures.makeUser();
+  const organizationId = org.id;
+
+  await db.insert(schema.dreamerSettingsTable).values({ organizationId });
+  await db.insert(schema.codingSessionsTable).values({
+    organizationId,
+    userId: alice.id,
+    clientId: "claude-code",
+    sessionId: "s1",
+    repo: "git@github.com:Acme/App.git",
+    project: "App",
+    title: "t",
+    files: [],
+    minerState: {
+      minerVersion: "v1",
+      pieces: {
+        s1: { reviewedPrompts: 3, record: { tasks: [] }, skipped: null },
+        "s1-c1": { reviewedPrompts: 2, record: { tasks: [] }, skipped: null },
+        "s1-c2": { reviewedPrompts: 1, record: null, skipped: "private" },
+      },
+    },
+  });
+  const record = async (userId: string, sessionId: string) => {
+    const [row] = await db
+      .insert(schema.dreamerRecordsTable)
+      .values({
+        organizationId,
+        userId,
+        sessionId,
+        repo: "git@github.com:Acme/App.git",
+        project: "App",
+        day: "2026-12-01",
+        title: sessionId,
+        promptsReviewed: 3,
+        minerVersion: "v1",
+      })
+      .returning();
+    return row.id;
+  };
+  const aliceKept = await record(alice.id, "s1");
+  const aliceSkipped = await record(alice.id, "s1-c2");
+  const bobRecord = await record(bob.id, "b1");
+
+  const [run] = await db
+    .insert(schema.dreamerRunsTable)
+    .values({ organizationId, seq: 1, pipelineVersion: "v1" })
+    .returning();
+  const runId = run.id;
+  const insight = async (entries: { recordId: string; entryId: string }[]) => {
+    const [row] = await db
+      .insert(schema.dreamerInsightsTable)
+      .values({ organizationId, what: "w", createdRunId: runId })
+      .returning();
+    await db
+      .insert(schema.dreamerInsightEntriesTable)
+      .values(entries.map((entry) => ({ insightId: row.id, ...entry })));
+    return row.id;
+  };
+  const lesson = async (params: {
+    insightIds?: string[];
+    entries?: { recordId: string; entryId: string }[];
+  }) => {
+    const [row] = await db
+      .insert(schema.dreamerLessonsTable)
+      .values({
+        organizationId,
+        runId,
+        text: "l",
+        changeKind: "rule",
+        scope: "team",
+      })
+      .returning();
+    for (const insightId of params.insightIds ?? []) {
+      await db
+        .insert(schema.dreamerLessonInsightsTable)
+        .values({ lessonId: row.id, insightId });
+    }
+    for (const entry of params.entries ?? []) {
+      await db
+        .insert(schema.dreamerLessonEntriesTable)
+        .values({ lessonId: row.id, ...entry });
+    }
+    return row.id;
+  };
+  const proposal = async (lessonIds: string[]) => {
+    const [row] = await db
+      .insert(schema.dreamerProposalsTable)
+      .values({
+        organizationId,
+        runId,
+        changeKind: "rule",
+        scope: "team",
+        target: "CLAUDE.md",
+        body: {},
+        sessionsN: 1,
+        sessionsM: 1,
+      })
+      .returning();
+    for (const lessonId of lessonIds) {
+      await db
+        .insert(schema.dreamerProposalLessonsTable)
+        .values({ proposalId: row.id, lessonId });
+    }
+    return row.id;
+  };
+
+  const mixedInsight = await insight([
+    { recordId: aliceKept, entryId: "t0" },
+    { recordId: aliceSkipped, entryId: "p0" },
+  ]);
+  const skippedInsight = await insight([
+    { recordId: aliceSkipped, entryId: "t0" },
+  ]);
+  const proposals = {
+    // Through a lesson's insight and a lesson's own entry.
+    mixed: await proposal([
+      await lesson({ insightIds: [mixedInsight] }),
+      await lesson({ entries: [{ recordId: bobRecord, entryId: "p0" }] }),
+    ]),
+    onlySkipped: await proposal([
+      await lesson({ insightIds: [skippedInsight] }),
+    ]),
+  };
+  await db.insert(schema.dreamerLabelsTable).values([
+    {
+      organizationId,
+      targetType: "insight",
+      targetId: mixedInsight,
+      label: "bad",
+      feedback: "vague",
+      userId: alice.id,
+    },
+    {
+      organizationId,
+      targetType: "proposal",
+      targetId: proposals.mixed,
+      label: "good",
+      userId: alice.id,
+    },
+  ]);
+  return { organizationId, alice, bob, proposals, mixedInsight };
+}
+
+type Seeded = Awaited<ReturnType<typeof seedV1>>;
+
+async function tombstones(organizationId: string) {
+  const rows = await db
+    .select({
+      userId: schema.dreamerTombstonesTable.userId,
+      pieceKey: schema.dreamerTombstonesTable.pieceKey,
+      reason: schema.dreamerTombstonesTable.reason,
+    })
+    .from(schema.dreamerTombstonesTable)
+    .where(eq(schema.dreamerTombstonesTable.organizationId, organizationId));
+  return rows.sort((a, b) => a.pieceKey.localeCompare(b.pieceKey));
+}
+
+async function citations(proposalId: string) {
+  const [row] = await db
+    .select({ citations: schema.dreamerProposalsTable.citations })
+    .from(schema.dreamerProposalsTable)
+    .where(eq(schema.dreamerProposalsTable.id, proposalId));
+  return row.citations;
+}
+
+async function expectReconciled(seeded: Seeded) {
+  const { organizationId, alice, bob } = seeded;
+  expect(await tombstones(organizationId)).toEqual([
+    { userId: alice.id, pieceKey: "s1-c1", reason: "deleted" },
+    { userId: alice.id, pieceKey: "s1-c2", reason: "skipped" },
+  ]);
+  const records = await db
+    .select({ sessionId: schema.dreamerRecordsTable.sessionId })
+    .from(schema.dreamerRecordsTable)
+    .where(eq(schema.dreamerRecordsTable.organizationId, organizationId));
+  expect(records.map((r) => r.sessionId).sort()).toEqual(["b1", "s1"]);
+
+  const cite = (userId: string, pieceKey: string): DreamerCitation => ({
+    pieceKey,
+    userId,
+    canonicalRepo: "github.com/acme/app",
+    day: "2026-12-01",
+    contentHash: null,
+  });
+  const byUser = (a: DreamerCitation, b: DreamerCitation) =>
+    a.userId.localeCompare(b.userId);
+  expect((await citations(seeded.proposals.mixed))?.sort(byUser)).toEqual(
+    [cite(alice.id, "s1"), cite(bob.id, "b1")].sort(byUser),
+  );
+  expect(await citations(seeded.proposals.onlySkipped)).toEqual([]);
+
+  const labels = await db
+    .select({
+      targetType: schema.dreamerLabelsTable.targetType,
+      pieceKeys: schema.dreamerLabelsTable.pieceKeys,
+    })
+    .from(schema.dreamerLabelsTable)
+    .where(eq(schema.dreamerLabelsTable.organizationId, organizationId));
+  expect(
+    labels.sort((a, b) => a.targetType.localeCompare(b.targetType)),
+  ).toEqual([
+    { targetType: "insight", pieceKeys: ["s1"] },
+    { targetType: "proposal", pieceKeys: null },
+  ]);
+}
+
+describe("dreamer evidence reconcile", () => {
+  test("the migration's data steps reconcile a v1 organization, and a reconcile after them finds nothing to do", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const seeded = await seedV1({ makeOrganization, makeUser });
+
+    await replayMigrationData();
+
+    await expectReconciled(seeded);
+    expect(await reconcileDreamerEvidence(db, seeded.organizationId)).toEqual(
+      NOTHING_TO_DO,
+    );
+  });
+
+  test("reconcileDreamerEvidence does the same, once", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const seeded = await seedV1({ makeOrganization, makeUser });
+    const other = await seedV1({ makeOrganization, makeUser });
+
+    expect(await reconcileDreamerEvidence(db, seeded.organizationId)).toEqual({
+      tombstonedDeleted: 1,
+      tombstonedSkipped: 1,
+      recordsRetracted: 1,
+      proposalsSnapshotted: 2,
+      labelsBackfilled: 1,
+    });
+    await expectReconciled(seeded);
+    expect(await citations(other.proposals.mixed)).toBeNull();
+
+    expect(await reconcileDreamerEvidence(db, seeded.organizationId)).toEqual(
+      NOTHING_TO_DO,
+    );
+  });
+
+  test("a v1 recreation of a tombstoned record is retracted again", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const seeded = await seedV1({ makeOrganization, makeUser });
+    await reconcileDreamerEvidence(db, seeded.organizationId);
+    await db.insert(schema.dreamerRecordsTable).values({
+      organizationId: seeded.organizationId,
+      userId: seeded.alice.id,
+      sessionId: "s1-c2",
+      repo: "",
+      project: "App",
+      day: "2026-12-02",
+      title: "again",
+      promptsReviewed: 1,
+      minerVersion: "v1",
+    });
+
+    expect(
+      (await reconcileDreamerEvidence(db, seeded.organizationId))
+        .recordsRetracted,
+    ).toBe(1);
+  });
+});
+
+describe("dreamer_records delete trigger", () => {
+  const recordOf = async (organizationId: string, userId: string) => {
+    await db.insert(schema.dreamerRecordsTable).values({
+      organizationId,
+      userId,
+      sessionId: "s9",
+      repo: "",
+      project: "p",
+      day: "2026-12-01",
+      title: "t",
+      promptsReviewed: 1,
+      minerVersion: "v1",
+    });
+    return and(
+      eq(schema.dreamerRecordsTable.organizationId, organizationId),
+      eq(schema.dreamerRecordsTable.sessionId, "s9"),
+    );
+  };
+
+  test("deleting a record tombstones its piece", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await db
+      .delete(schema.dreamerRecordsTable)
+      .where(await recordOf(org.id, user.id));
+
+    expect(await tombstones(org.id)).toEqual([
+      { userId: user.id, pieceKey: "s9", reason: "deleted" },
+    ]);
+  });
+
+  test("a superseding delete leaves no tombstone", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    const where = await recordOf(org.id, user.id);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`set local dreamer.supersede = 'on'`);
+      await tx.delete(schema.dreamerRecordsTable).where(where);
+    });
+
+    expect(await tombstones(org.id)).toEqual([]);
+  });
+
+  test("deleting the person or the organization cascades without tombstones", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await recordOf(org.id, user.id);
+    await db.delete(schema.usersTable).where(eq(schema.usersTable.id, user.id));
+    expect(await tombstones(org.id)).toEqual([]);
+
+    const other = await makeUser();
+    await recordOf(org.id, other.id);
+    await db
+      .delete(schema.organizationsTable)
+      .where(eq(schema.organizationsTable.id, org.id));
+    expect(await tombstones(org.id)).toEqual([]);
+  });
+});

@@ -9,6 +9,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   DreamerChangeKind,
+  DreamerCitation,
   DreamerProposalBody,
   DreamerScope,
 } from "@/types/dreamer";
@@ -36,6 +37,15 @@ const dreamerProposalsTable = pgTable(
     /** The proposal rests on N of the M sessions it looked at. */
     sessionsN: integer("sessions_n").notNull(),
     sessionsM: integer("sessions_m").notNull(),
+    /**
+     * The pieces the proposal rests on, as written; its audience comes from
+     * them. Null until snapshotted, `[]` once all are retracted.
+     */
+    citations: jsonb("citations").$type<DreamerCitation[]>(),
+    /** The proposal's identity across runs, for superseding it. */
+    fingerprint: text("fingerprint"),
+    /** (scope, canonical repo, kind, resolved target): what it means to change. */
+    intentKey: text("intent_key"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

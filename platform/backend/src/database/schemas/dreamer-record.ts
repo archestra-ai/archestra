@@ -38,6 +38,12 @@ const dreamerRecordsTable = pgTable(
     tasks: jsonb("tasks").$type<DreamerTask[]>().notNull().default([]),
     /** Each with an id (`p0`, `p1`, ...) that insights and lessons cite. */
     problems: jsonb("problems").$type<DreamerProblem[]>().notNull().default([]),
+    /**
+     * The piece's friction (`dreamer_core::PieceFriction`'s value); null for
+     * records mined before it was kept.
+     * Each entry's content hash lives in its `tasks`/`problems` element.
+     */
+    friction: integer("friction"),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

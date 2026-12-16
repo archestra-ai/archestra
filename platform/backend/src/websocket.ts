@@ -13,7 +13,7 @@ import {
   type ServerWebSocketMessage,
 } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
-import type { WebSocket, WebSocketServer } from "ws";
+import type { RawData, WebSocket, WebSocketServer } from "ws";
 import { WebSocket as WS, WebSocketServer as WSS } from "ws";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
@@ -440,9 +440,21 @@ export class WebSocketService {
     this.wss.on(
       "connection",
       async (ws: WebSocket, request: IncomingMessage) => {
+        // The client sends as soon as the upgrade completes, before
+        // authentication below has resolved. Hold those messages and handle
+        // them once it has, in order: an emitter drops events nobody listens
+        // for, and a subscription lost here never streams anything.
+        const earlyMessages: RawData[] = [];
+        let handleRawMessage: ((data: RawData) => void) | null = null;
+        ws.on("message", (data: RawData) => {
+          if (handleRawMessage) handleRawMessage(data);
+          else earlyMessages.push(data);
+        });
+
         const clientContext = await this.authenticateConnection(request);
 
         if (!clientContext) {
+          earlyMessages.length = 0;
           logger.debug(
             {
               clientAddress:
@@ -466,7 +478,7 @@ export class WebSocketService {
           "WebSocket client connected",
         );
 
-        ws.on("message", async (data) => {
+        handleRawMessage = async (data) => {
           try {
             const message = JSON.parse(data.toString());
             const validatedMessage =
@@ -482,7 +494,8 @@ export class WebSocketService {
               },
             });
           }
-        });
+        };
+        for (const data of earlyMessages.splice(0)) handleRawMessage(data);
 
         ws.on("close", () => {
           this.unsubscribeMcpLogs(ws);
@@ -1074,7 +1087,10 @@ export class WebSocketService {
         session,
         maxTranscriptBytes: RETAINED_LOG_BYTES,
         throwOnStreamError: true,
-        onTextDelta: (chunk) => stream.write(chunk),
+        // Not onTextDelta: that is a bounded preview, and a viewer that
+        // joins after it is spent would see the run's oldest output, then
+        // nothing more while the run goes on.
+        onTerminalOutput: (chunk) => stream.write(chunk),
       });
       await output.follow(abortController.signal, lines);
       stream.end();

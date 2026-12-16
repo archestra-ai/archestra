@@ -1,7 +1,11 @@
 "use client";
 
 import { AlertTriangle, Clock3, MessageCircleQuestion } from "lucide-react";
-import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
 import { NO_MODEL_ACTIVITY_WARNING_MS } from "@/lib/agent-run-activity";
 import {
   formatRuntimeDuration as formatDuration,
@@ -39,11 +43,16 @@ export function AgentRunLiveness({
       className={cn("shrink-0", className)}
     >
       <Icon aria-hidden />
-      <span className="font-medium">{presentation.title}</span>
-      <InlineNoticeText className="hidden @3xl:inline">
-        {presentation.detail}
-      </InlineNoticeText>
-      <span className="ml-auto tabular-nums">
+      {/* Title over detail as one block, so the icon and the deadline centre
+          on the pair rather than the detail wrapping the deadline onto a row
+          of its own. */}
+      <InlineNoticeBody>
+        <span className="font-medium">{presentation.title}</span>
+        <InlineNoticeText className="hidden @3xl:block">
+          {presentation.detail}
+        </InlineNoticeText>
+      </InlineNoticeBody>
+      <span data-slot="inline-notice-action" className="ml-auto tabular-nums">
         {Number.isNaN(deadline.getTime()) ? (
           <span>{presentation.deadlineLabel}</span>
         ) : (
@@ -147,7 +156,9 @@ function getLivenessPresentation(
         : `Model active ${formatDuration(inactivityMs)} ago`
       : "Waiting for first model request",
     detail: run.lastModelActivityAt
-      ? "The run is making recent model requests."
+      ? inactivityMs < 60_000
+        ? "The run is making model requests."
+        : "It may be running a command or waiting for a tool."
       : "The runtime is still starting.",
     deadlineLabel,
     icon: Clock3,

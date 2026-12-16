@@ -1,4 +1,5 @@
 import { gzipSync } from "node:zlib";
+import { minerVersion } from "@archestra/dreamer-rs";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
@@ -25,7 +26,7 @@ const MODEL = "dreamer-model";
 const server = useMswServer();
 
 describe("mineSession", () => {
-  test("reviews an uploaded session into a dreamer record, then only the prompts that came after", async ({
+  test("reviews an uploaded session into a dreamer record, and an unchanged piece costs no call again", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -43,6 +44,7 @@ describe("mineSession", () => {
     const id = await upload({ organizationId, userId, deviceId, prompts: 3 });
 
     await mine(id);
+    await mine(id);
 
     expect(model.prompts).toHaveLength(1);
     const [record] = await db.select().from(schema.dreamerRecordsTable);
@@ -55,6 +57,8 @@ describe("mineSession", () => {
       day: "2026-12-01",
       title: "prompt 0",
       promptsReviewed: 3,
+      minerVersion: minerVersion(),
+      friction: 0,
       tasks: [
         {
           id: "t0",
@@ -65,27 +69,156 @@ describe("mineSession", () => {
       ],
     });
 
-    // The session grew to 12 prompts: one review, from the fourth prompt on.
-    await upload({ organizationId, userId, deviceId, prompts: 12 });
-    await mine(id);
-
-    expect(model.prompts).toHaveLength(2);
-    expect(model.prompts[1]).toContain("built the page");
-    expect(model.prompts[1]).toContain("the first 3 prompts were reviewed");
-    const [grown] = await db.select().from(schema.dreamerRecordsTable);
-    expect(grown.promptsReviewed).toBe(12);
-
     // Logs show each call of the Miner, with its model but not its text.
     await vi.waitFor(async () => {
       const calls = await db
         .select()
         .from(schema.interactionsTable)
         .where(eq(schema.interactionsTable.source, "dreamer:miner"));
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(1);
       expect(calls[0].model).toBe(MODEL);
       expect(JSON.stringify(calls[0].request)).not.toContain("prompt 0");
       expect(JSON.stringify(calls[0].response)).not.toContain("built the page");
     });
+  });
+
+  test("a piece that grew is reviewed on from its last review, and keeps the ids it gave", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
+    const model = serveModelBy(() => answer);
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+
+    // The answer keeps `t0`: only a review that goes on from the record
+    // knows it, so a fresh one would have given it a new id.
+    answer =
+      '{"tasks": [{"id": "t0", "did": "built the page"}, {"id": "", "did": "fixed the test"}]}';
+    await upload({ ...owner, prompts: 12 });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.promptsReviewed).toBe(12);
+    expect(record.tasks.map(({ id, did }) => ({ id, did }))).toEqual([
+      { id: "t0", did: "built the page" },
+      { id: "t1", did: "fixed the test" },
+    ]);
+    expect(await checkpointOf(id)).toMatchObject({
+      miner_version: minerVersion(),
+      events: 12,
+    });
+  });
+
+  test("a piece whose start changed is reviewed again from scratch, under ids its record never gave", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
+    const model = serveModelBy(() => answer);
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+
+    // A fresh review has no record to go on from: `t0` is a new entry, and
+    // gets the next id the piece never gave.
+    answer = '{"tasks": [{"id": "t0", "did": "wrote the docs"}]}';
+    await upload({ ...owner, prompts: 3, text: (n) => `another ${n}` });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks.map(({ id, did }) => ({ id, did }))).toEqual([
+      { id: "t1", did: "wrote the docs" },
+    ]);
+    // The Miner's own record, which the next review goes on from, agrees.
+    const [session] = await db
+      .select({ minerState: schema.codingSessionsTable.minerState })
+      .from(schema.codingSessionsTable)
+      .where(eq(schema.codingSessionsTable.id, id));
+    expect(session.minerState?.pieces.s1.record).toMatchObject({
+      tasks: [{ id: "t1" }],
+      next_ids: { task: 2 },
+    });
+  });
+
+  test("a piece another Miner reviewed is reviewed again from scratch", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+    const [session] = await db
+      .select({ minerState: schema.codingSessionsTable.minerState })
+      .from(schema.codingSessionsTable)
+      .where(eq(schema.codingSessionsTable.id, id));
+    const state = session.minerState;
+    if (!state?.pieces.s1.checkpoint) throw new Error("no checkpoint");
+    state.pieces.s1.checkpoint.miner_version = "an older miner";
+    await CodingSessionModel.saveMinerState({ id, minerState: state });
+
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    expect(await checkpointOf(id)).toMatchObject({
+      miner_version: minerVersion(),
+    });
+    // The same task in the same words keeps its id.
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks.map(({ id }) => id)).toEqual(["t0"]);
+  });
+
+  test("a piece that fell below the Miner's thresholds loses the Miner's record, with no call and no tombstone", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+
+    await upload({ ...owner, prompts: 1, text: () => "something else" });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(1);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+    expect(await db.select().from(schema.dreamerTombstonesTable)).toEqual([]);
   });
 
   test("keeps no record of a session the Miner finds private, and never reviews it again", async ({
@@ -138,10 +271,6 @@ describe("mineSession", () => {
     await mine(id);
 
     expect(model.prompts).toHaveLength(2);
-    expect(model.prompts[0]).toContain("[User]: prompt 2\n");
-    expect(model.prompts[0]).not.toContain("prompt 3");
-    expect(model.prompts[1]).toContain("[User]: prompt 3\n");
-    expect(model.prompts[1]).not.toContain("continued");
     const records = await db
       .select({
         sessionId: schema.dreamerRecordsTable.sessionId,
@@ -209,6 +338,7 @@ describe("mineSession", () => {
         })
         .from(schema.dreamerTombstonesTable),
     ).toEqual([{ pieceKey: "s1", reason: "skipped" }]);
+    expect(await checkpointOf(id)).toBeNull();
     const proposals = await db
       .select({
         id: schema.dreamerProposalsTable.id,
@@ -335,6 +465,15 @@ describe("mineSession", () => {
 
 // === helpers ===
 
+/** The Miner's checkpoint of piece `s1` of the session. */
+async function checkpointOf(codingSessionId: string) {
+  const [session] = await db
+    .select({ minerState: schema.codingSessionsTable.minerState })
+    .from(schema.codingSessionsTable)
+    .where(eq(schema.codingSessionsTable.id, codingSessionId));
+  return session.minerState?.pieces.s1?.checkpoint ?? null;
+}
+
 async function mine(codingSessionId: string) {
   const [session] = await db
     .select({ organizationId: schema.codingSessionsTable.organizationId })
@@ -459,6 +598,8 @@ async function upload(params: {
   compactAfter?: number;
   /** The timestamp of the message this many minutes in. */
   timestamp?: (minutes: number) => string;
+  /** The text of prompt `n`. */
+  text?: (n: number) => string;
 }): Promise<string> {
   const at =
     params.timestamp ??
@@ -468,7 +609,10 @@ async function upload(params: {
     JSON.stringify({
       type: "user",
       timestamp: at(5 * n),
-      message: { role: "user", content: `prompt ${n}` },
+      message: {
+        role: "user",
+        content: params.text?.(n) ?? `prompt ${n}`,
+      },
     }),
   );
   if (params.compactAfter !== undefined) {

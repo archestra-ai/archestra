@@ -43,7 +43,11 @@ export const dreamerEvidence = {
       isTombstoned(db, piece),
       findRecord(db, piece),
     ]);
-    return { tombstoned, version: evidenceVersionOf(record) };
+    return {
+      tombstoned,
+      version: evidenceVersionOf(record),
+      idFloor: record?.entryIdFloor ?? null,
+    };
   },
 
   /**
@@ -280,6 +284,8 @@ export type DreamerEvidenceVersion = string & {
 export type DreamerPieceRead = {
   tombstoned: boolean;
   version: DreamerEvidenceVersion;
+  /** The record's next free entry numbers; null without a record, or one from before they were kept. */
+  idFloor: DreamerEntryIdFloor | null;
 };
 
 export type DreamerPublishOutcome =

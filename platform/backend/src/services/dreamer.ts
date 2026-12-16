@@ -152,11 +152,7 @@ class DreamerService {
       );
     }
     try {
-      await taskQueueService.enqueue({
-        taskType: "dreamer_run",
-        payload: { runId: run.id },
-        maxAttempts: 3,
-      });
+      await enqueueDreamerRun(run.id);
     } catch (error) {
       await DreamerRunModel.markFailed({
         id: run.id,
@@ -541,6 +537,18 @@ class DreamerService {
 }
 
 export const dreamerService = new DreamerService();
+
+/**
+ * Queue the run's task: `dreamer_run_v2`, which only workers of this version
+ * take (an older worker would run it with the job it has).
+ */
+export async function enqueueDreamerRun(runId: string): Promise<void> {
+  await taskQueueService.enqueue({
+    taskType: "dreamer_run_v2",
+    payload: { runId },
+    maxAttempts: 3,
+  });
+}
 
 // === internal ===
 

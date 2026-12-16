@@ -1,10 +1,10 @@
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import {
-  minerParts,
+  minerPlan,
   minerPrompt,
+  minerVersion,
   parseMinerAnswer,
-  pipelineVersion,
   readClaudeCodeSession,
   sessionPieces,
   systemPrompt,
@@ -12,16 +12,20 @@ import {
 import { createDirectLLMModel } from "@/clients/llm-client";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import CodingSessionModel from "@/models/coding-session";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
-import { dreamerGenerateText } from "@/services/dreamer-llm";
+import { type DreamerPiece, dreamerEvidence } from "@/models/dreamer-evidence";
+import { dreamerChatTurn } from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
-import type { DreamerProblem, DreamerTask } from "@/types/dreamer";
 import type {
+  DreamerEntryIdFloor,
+  DreamerProblem,
+  DreamerTask,
+} from "@/types/dreamer";
+import type {
+  CodingSessionMinerCheckpoint,
   CodingSessionMinerState,
-  CodingSessionPieceState,
 } from "@/types/session-upload";
 import {
   defaultMaxOutputTokens,
@@ -32,21 +36,42 @@ import {
  * The Miner: the dreamer's review of an uploaded coding session, with the
  * Miner's model of the dreamer settings. A dreamer run calls it for each
  * session it takes, before it groups the records. The session is cut at its
- * compactions, and each piece is reviewed as a session of its own. It reviews
- * only the prompts that the last review did not, and publishes each piece's
- * record through the evidence boundary (`dreamerEvidence`), where the dreamer
- * job reads records. A piece the Miner finds private is retracted, with any
- * record it had; a tombstoned piece, or one with no valid day, is never sent
- * to the model. A piece that is no longer in the session (it was cut at other
- * compactions) loses its record. Prompts and answers are never logged.
+ * compactions, and each piece is reviewed as a session of its own, from the
+ * checkpoint of its last review (`minerPlan`): a piece that did not change
+ * costs no call, one that grew is reviewed from where the last review
+ * stopped, and one whose start changed, or that an older Miner reviewed, is
+ * reviewed again from scratch, under ids its old record never gave. Each
+ * piece's record is published through the evidence boundary
+ * (`dreamerEvidence`), where the dreamer job reads records. A piece the
+ * Miner finds private is retracted, with any record it had; a tombstoned
+ * piece, or one with no valid day, is never sent to the model. A piece that
+ * fell below the Miner's thresholds loses the record the Miner gave it, and
+ * one no longer in the session (it was cut at other compactions) any record. Prompts and answers are
+ * never logged.
+ *
+ * `succeeded` when a piece of the session has a record after the review,
+ * else `skipped`.
  */
 export async function mineSession(params: {
   codingSessionId: string;
   ask: MinerAsk;
   signal: AbortSignal;
-}): Promise<void> {
-  await review(params);
+}): Promise<MinerSessionOutcome> {
+  return review(params);
 }
+
+export type MinerSessionOutcome = "succeeded" | "skipped";
+
+/** One call to the Miner's model: `resolveMiner` makes it. */
+export type MinerAsk = (params: {
+  prompt: string;
+  signal: AbortSignal;
+}) => Promise<MinerAnswer>;
+
+export type MinerAnswer = {
+  text: string;
+  usage: { inputTokens: number; outputTokens: number };
+};
 
 // === internal ===
 
@@ -58,13 +83,6 @@ const ATTEMPTS = 2;
 const TITLE_CHARS = 120;
 
 const gunzipAsync = promisify(gunzip);
-
-/** One call to the Miner's model: `resolveMiner` makes it. */
-export type MinerAsk = (params: {
-  prompt: string;
-  signal: AbortSignal;
-}) => Promise<string>;
-type Ask = MinerAsk;
 
 /** The core's `Session`, as far as this module reads it. */
 type CoreSession = {
@@ -85,27 +103,43 @@ type CoreRecord = {
     skill: string;
     needed: string;
   }>;
+  next_ids?: CoreNextIds;
 };
 
-type Part = { done: number; upto: number };
+type CoreNextIds = { task: number; problem: number };
+
+type CorePart = { from: number; to: number };
+
+/** `dreamer_core::MinerPlan`. */
+type CoreMinerPlan =
+  | { plan: "up_to_date" }
+  | { plan: "too_short" }
+  | {
+      plan: "continue" | "fresh";
+      part: CorePart;
+      checkpoint: CodingSessionMinerCheckpoint;
+    };
 
 async function review(params: {
   codingSessionId: string;
-  ask: Ask;
+  ask: MinerAsk;
   signal: AbortSignal;
-}): Promise<void> {
+}): Promise<MinerSessionOutcome> {
   // The session's transcript: `<session id>.jsonl`.
   const row = await CodingSessionModel.findForMining(params.codingSessionId);
-  if (!row) return;
+  if (!row) return "skipped";
 
   const file = await gunzipAsync(row.gzip);
   const pieces = JSON.parse(
     sessionPieces(readClaudeCodeSession(row.sessionId, file)),
   ) as CoreSession[];
+  const version = minerVersion();
   const state: CodingSessionMinerState = {
-    minerVersion: pipelineVersion(),
+    minerVersion: version,
     pieces: { ...row.minerState?.pieces },
   };
+  const save = () =>
+    CodingSessionModel.saveMinerState({ id: row.id, minerState: state });
   const thresholds = JSON.stringify(await coreThresholds(row.organizationId));
   for (const piece of pieces) {
     const before = state.pieces[piece.id];
@@ -114,58 +148,87 @@ async function review(params: {
     // The record's day; checked before the model is paid for the piece.
     const day = dayOf(piece);
     if (day === null) continue;
-    const pieceJson = JSON.stringify(piece);
-    const reviewed = before?.reviewedPrompts ?? 0;
-    const parts = (JSON.parse(minerParts(pieceJson, thresholds)) as Part[])
-      .filter((part) => part.upto > reviewed)
-      .map((part) => ({
-        done: Math.max(part.done, reviewed),
-        upto: part.upto,
-      }));
-    if (parts.length === 0) continue;
-    const ref = {
+    const ref: DreamerPiece = {
       organizationId: row.organizationId,
       userId: row.userId,
       pieceKey: piece.id,
     };
     const read = await dreamerEvidence.read(ref);
     if (read.tombstoned) continue;
+    const pieceJson = JSON.stringify(piece);
+    const plan = JSON.parse(
+      minerPlan(
+        pieceJson,
+        thresholds,
+        before?.checkpoint ? JSON.stringify(before.checkpoint) : undefined,
+      ),
+    ) as CoreMinerPlan;
 
-    const after = await reviewPiece({
-      ask: params.ask,
-      pieceJson,
-      parts,
-      before,
-      signal: params.signal,
-    });
-    if (after.skipped) {
-      await dreamerEvidence.retract({ ...ref, reason: "skipped" });
-    } else if (after.record) {
-      const done = after.record as Partial<CoreRecord>;
-      const outcome = await dreamerEvidence.publish({
-        piece: ref,
-        version: read.version,
-        record: {
-          repo: row.repo,
-          project: row.project,
-          day,
-          title: titleOf(piece),
-          promptsReviewed: piece.prompts,
-          minerVersion: pipelineVersion(),
-          tasks: (done.tasks ?? []).map(toTask),
-          problems: (done.problems ?? []).map(toProblem),
-        },
-      });
-      // Retracted or changed meanwhile: the review is dropped, and a piece
-      // still there is reviewed again next time.
-      if (outcome === "tombstoned" || outcome === "stale") continue;
+    switch (plan.plan) {
+      case "up_to_date":
+        continue;
+      case "too_short": {
+        // Only a record the Miner wrote: one a person's CLI sent stays.
+        if (!before?.record) continue;
+        // The state first: a stop in between leaves a record the next
+        // review supersedes again.
+        delete state.pieces[piece.id];
+        await save();
+        await dreamerEvidence.supersede([ref]);
+        continue;
+      }
+      case "continue":
+      case "fresh": {
+        const prev =
+          plan.plan === "continue" && before?.record
+            ? JSON.stringify(before.record)
+            : undefined;
+        const outcome = await answer({
+          ask: params.ask,
+          prompt: minerPrompt(pieceJson, JSON.stringify(plan.part), prev),
+          prev,
+          idFloor:
+            plan.plan === "fresh"
+              ? idFloorOf(before?.record, read.idFloor)
+              : undefined,
+          signal: params.signal,
+        });
+        if ("skip" in outcome) {
+          await dreamerEvidence.retract({ ...ref, reason: "skipped" });
+          state.pieces[piece.id] = {
+            checkpoint: null,
+            record: null,
+            skipped: String(outcome.skip),
+          };
+        } else {
+          const published = await dreamerEvidence.publish({
+            piece: ref,
+            version: read.version,
+            record: {
+              repo: row.repo,
+              project: row.project,
+              day,
+              title: titleOf(piece),
+              promptsReviewed: piece.prompts,
+              minerVersion: version,
+              tasks: outcome.record.tasks.map(toTask),
+              problems: outcome.record.problems.map(toProblem),
+              friction: frictionOf(piece),
+            },
+          });
+          // Retracted or changed meanwhile: the review is dropped, and a
+          // piece still there is reviewed again next time.
+          if (published === "tombstoned" || published === "stale") continue;
+          state.pieces[piece.id] = {
+            checkpoint: plan.checkpoint,
+            record: outcome.record,
+            skipped: null,
+          };
+        }
+        // Saved after each piece: a retry goes on from the next one.
+        await save();
+      }
     }
-    // Saved after each piece: a retry goes on from the next one.
-    state.pieces[piece.id] = after;
-    await CodingSessionModel.saveMinerState({
-      id: row.id,
-      minerState: state,
-    });
   }
 
   const vanished = await dreamerEvidence.vanishedPieces({
@@ -174,64 +237,41 @@ async function review(params: {
     sessionId: row.sessionId,
     keep: pieces.map((piece) => piece.id),
   });
-  if (vanished.length === 0) return;
-  // The state first: a stop in between leaves a record the next review
-  // finds again, never a state whose record is gone (which reads as deleted
-  // by its person).
-  for (const { pieceKey } of vanished) {
-    if (!state.pieces[pieceKey]?.skipped) delete state.pieces[pieceKey];
-  }
-  await CodingSessionModel.saveMinerState({ id: row.id, minerState: state });
-  await dreamerEvidence.supersede(vanished);
-}
-
-/** The Miner's review of one piece, part by part, from its last record. */
-async function reviewPiece(params: {
-  ask: Ask;
-  pieceJson: string;
-  parts: Part[];
-  before: CodingSessionPieceState | undefined;
-  signal: AbortSignal;
-}): Promise<CodingSessionPieceState> {
-  const reviewedPrompts = params.parts[params.parts.length - 1].upto;
-  let record = params.before?.record
-    ? JSON.stringify(params.before.record)
-    : undefined;
-  for (const part of params.parts) {
-    const prompt = minerPrompt(params.pieceJson, JSON.stringify(part), record);
-    const outcome = await answer({
-      ask: params.ask,
-      prompt,
-      record,
-      signal: params.signal,
-    });
-    if ("skip" in outcome) {
-      return { reviewedPrompts, record: null, skipped: String(outcome.skip) };
+  if (vanished.length > 0) {
+    // The state first: a stop in between leaves a record the next review
+    // finds again, never a state whose record is gone (which reads as
+    // deleted by its person).
+    for (const { pieceKey } of vanished) {
+      if (!state.pieces[pieceKey]?.skipped) delete state.pieces[pieceKey];
     }
-    record = JSON.stringify(outcome.record);
+    await save();
+    await dreamerEvidence.supersede(vanished);
   }
-  return {
-    reviewedPrompts,
-    record: JSON.parse(record ?? "{}"),
-    skipped: null,
-  };
+  const mined = pieces.some((piece) => state.pieces[piece.id]?.record);
+  return mined ? "succeeded" : "skipped";
 }
 
-/** The Miner's answer to one part; an answer with no JSON is asked once more. */
+/**
+ * The Miner's answer to one part; an answer with no JSON is asked once
+ * more. `prev` is the record the part goes on from; `idFloor` the numbers a
+ * fresh review's new ids start from.
+ */
 async function answer(params: {
-  ask: Ask;
+  ask: MinerAsk;
   prompt: string;
-  record: string | undefined;
+  prev: string | undefined;
+  idFloor: CoreNextIds | undefined;
   signal: AbortSignal;
-}): Promise<{ record: unknown } | { skip: unknown }> {
+}): Promise<{ record: CoreRecord } | { skip: unknown }> {
+  const floor = params.idFloor ? JSON.stringify(params.idFloor) : undefined;
   let failure: unknown;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-    const text = await params.ask({
+    const { text } = await params.ask({
       prompt: params.prompt,
       signal: params.signal,
     });
     try {
-      return JSON.parse(parseMinerAnswer(text, params.record));
+      return JSON.parse(parseMinerAnswer(text, params.prev, floor));
     } catch (error) {
       failure = error;
     }
@@ -239,6 +279,31 @@ async function answer(params: {
   throw new Error("The model's answer held no JSON object", {
     cause: failure,
   });
+}
+
+/**
+ * Past every id the piece's last record gave: its own next ids, and the
+ * stored record's floor (which also counts ids links still name).
+ */
+function idFloorOf(
+  record: unknown,
+  stored: DreamerEntryIdFloor | null,
+): CoreNextIds {
+  const next = (record as Partial<CoreRecord> | null)?.next_ids;
+  return {
+    task: Math.max(next?.task ?? 0, stored?.t ?? 0),
+    problem: Math.max(next?.problem ?? 0, stored?.p ?? 0),
+  };
+}
+
+/** `tool_errors + 2 * interruptions` of the piece (`dreamer_core::PieceFriction`). */
+function frictionOf(piece: CoreSession): number {
+  let friction = 0;
+  for (const { role } of piece.events) {
+    if (role === "error") friction += 1;
+    else if (role === "interrupted") friction += 2;
+  }
+  return friction;
 }
 
 /** The day the piece ended, `YYYY-MM-DD`; null when it has none that is a date. */
@@ -305,20 +370,22 @@ export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
     }),
   );
   const system = systemPrompt();
-  return ({ prompt, signal }) =>
-    dreamerGenerateText({
+  return async ({ prompt, signal }) => {
+    const turn = await dreamerChatTurn({
       source: "dreamer:miner",
       provider: resolved.provider,
       model: llm,
       modelName: model.modelId,
       system,
-      prompt,
+      messages: [{ role: "user", content: prompt }],
       maxOutputTokens,
       abortSignal: AbortSignal.any([
         signal,
         AbortSignal.timeout(CALL_TIMEOUT_MS),
       ]),
     });
+    return { text: turn.content, usage: turn.usage };
+  };
 }
 
 /** The Miner has no model to call: its message is for people. */

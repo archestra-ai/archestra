@@ -62,9 +62,9 @@ async function seedV1(fixtures: {
     minerState: {
       minerVersion: "v1",
       pieces: {
-        s1: { reviewedPrompts: 3, record: { tasks: [] }, skipped: null },
-        "s1-c1": { reviewedPrompts: 2, record: { tasks: [] }, skipped: null },
-        "s1-c2": { reviewedPrompts: 1, record: null, skipped: "private" },
+        s1: { checkpoint: null, record: { tasks: [] }, skipped: null },
+        "s1-c1": { checkpoint: null, record: { tasks: [] }, skipped: null },
+        "s1-c2": { checkpoint: null, record: null, skipped: "private" },
       },
     },
   });

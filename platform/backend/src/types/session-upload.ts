@@ -42,13 +42,22 @@ export type CodingSessionMinerState = {
 
 /**
  * One piece of a session. `record` is the Miner's record (its JSON from
- * `dreamer_core`), which the next review goes on from; a piece the Miner
- * skipped as private has `skipped` instead.
+ * `dreamer_core`), which the next review goes on from, and `checkpoint` how
+ * much of the piece it covers (`dreamer_core::MinerCheckpoint`); a piece the
+ * Miner skipped as private has `skipped` instead. A state written before
+ * checkpoints has none, and its piece is reviewed again from scratch.
  */
 export type CodingSessionPieceState = {
-  reviewedPrompts: number;
+  checkpoint?: CodingSessionMinerCheckpoint | null;
   record: unknown | null;
   skipped: string | null;
+};
+
+/** `dreamer_core::MinerCheckpoint`: the first `events` events, hashed, under one Miner. */
+export type CodingSessionMinerCheckpoint = {
+  miner_version: string;
+  events: number;
+  hash: string;
 };
 
 // === Request bodies ===

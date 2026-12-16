@@ -1,5 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type {
   DreamerChangeKind,
@@ -127,6 +136,7 @@ class DreamerRunModel {
         status: table.status,
         state: table.state,
         sessionsLimit: table.sessionsLimit,
+        startedAt: table.startedAt,
       })
       .from(table)
       .where(eq(table.id, id))
@@ -150,26 +160,79 @@ class DreamerRunModel {
 
   /**
    * The Miner's step begins (again, when a stopped run resumes): the run took
-   * `sessions` uploaded sessions, and none is gone through yet.
+   * `sessions` uploaded sessions, and none is gone through yet. Like every
+   * write of the job below, it writes nothing once the worker lost `claim`.
    */
   static async startMining(params: {
     id: string;
+    claim: string;
     sessions: number;
   }): Promise<void> {
     await db
       .update(schema.dreamerRunsTable)
-      .set({ stage: "miner", sessions: params.sessions, sessionsMined: 0 })
-      .where(eq(schema.dreamerRunsTable.id, params.id));
+      .set({
+        stage: "miner",
+        sessions: params.sessions,
+        sessionsMined: 0,
+        sessionsSucceeded: 0,
+        sessionsSkipped: 0,
+        sessionsFailed: 0,
+      })
+      .where(held(params));
   }
 
-  /** Count one more session the Miner went through. */
-  static async addMined(id: string): Promise<void> {
+  /**
+   * Count one more session the Miner went through, by how it ended. False
+   * when the worker no longer holds the run.
+   */
+  static async addMined(params: {
+    id: string;
+    claim: string;
+    outcome: "succeeded" | "skipped" | "failed";
+  }): Promise<boolean> {
+    const table = schema.dreamerRunsTable;
+    const plusOne = (column: SQLWrapper) => sql`coalesce(${column}, 0) + 1`;
+    const increment = (() => {
+      switch (params.outcome) {
+        case "succeeded":
+          return { sessionsSucceeded: plusOne(table.sessionsSucceeded) };
+        case "skipped":
+          return { sessionsSkipped: plusOne(table.sessionsSkipped) };
+        case "failed":
+          return { sessionsFailed: plusOne(table.sessionsFailed) };
+      }
+    })();
+    const counted = await db
+      .update(table)
+      .set({ sessionsMined: sql`${table.sessionsMined} + 1`, ...increment })
+      .where(held(params))
+      .returning({ id: table.id });
+    return counted.length > 0;
+  }
+
+  /** Add the tokens of one model call to its step's. */
+  static async addTokens(params: {
+    id: string;
+    claim: string;
+    stage: DreamerRunStage;
+    usage: { inputTokens: number; outputTokens: number };
+  }): Promise<void> {
+    const table = schema.dreamerRunsTable;
+    const { stage, usage } = params;
+    // One statement, so calls that end at once add up.
     await db
-      .update(schema.dreamerRunsTable)
+      .update(table)
       .set({
-        sessionsMined: sql`${schema.dreamerRunsTable.sessionsMined} + 1`,
+        stageTokens: sql`jsonb_set(
+          coalesce(${table.stageTokens}, '{}'::jsonb),
+          array[${stage}::text],
+          jsonb_build_object(
+            'input', coalesce((${table.stageTokens} -> ${stage} ->> 'input')::bigint, 0) + ${usage.inputTokens},
+            'output', coalesce((${table.stageTokens} -> ${stage} ->> 'output')::bigint, 0) + ${usage.outputTokens}
+          )
+        )`,
       })
-      .where(eq(schema.dreamerRunsTable.id, id));
+      .where(held(params));
   }
 
   /**
@@ -224,17 +287,26 @@ class DreamerRunModel {
   }
 
   /** Count one more model call of the run. */
-  static async addCall(id: string): Promise<void> {
+  static async addCall(params: { id: string; claim: string }): Promise<void> {
     await db
       .update(schema.dreamerRunsTable)
       .set({ callsDone: sql`${schema.dreamerRunsTable.callsDone} + 1` })
-      .where(eq(schema.dreamerRunsTable.id, id));
+      .where(held(params));
   }
 
-  /** The run failed: it never resumes, so its state, which quotes sessions, goes. */
-  static async markFailed(params: { id: string; error: string }) {
+  /**
+   * The run failed: it never resumes, so its state, which quotes sessions,
+   * goes. With a `claim`, only while that worker still holds the run (one
+   * that lost it fails nothing); with null, only while no worker does.
+   */
+  static async markFailed(params: {
+    id: string;
+    error: string;
+    claim?: string | null;
+  }) {
+    const table = schema.dreamerRunsTable;
     await db
-      .update(schema.dreamerRunsTable)
+      .update(table)
       .set({
         status: "failed",
         error: params.error,
@@ -244,8 +316,13 @@ class DreamerRunModel {
       })
       .where(
         and(
-          eq(schema.dreamerRunsTable.id, params.id),
-          inArray(schema.dreamerRunsTable.status, ["queued", "running"]),
+          eq(table.id, params.id),
+          inArray(table.status, ["queued", "running"]),
+          params.claim === undefined
+            ? undefined
+            : params.claim === null
+              ? isNull(table.claimToken)
+              : eq(table.claimToken, params.claim),
         ),
       );
   }
@@ -270,9 +347,15 @@ class DreamerRunModel {
     claim: string;
     organizationId: string;
     evidence: Record<string, DreamerEvidenceVersion> | null;
+    /**
+     * `existing`: an insight of an earlier run, which gets `entries` added;
+     * else a new one, stored under `id` (one that went meanwhile is stored
+     * anew under it too).
+     */
     insights: Array<{
       key: string;
-      id: string | null;
+      id: string;
+      existing: boolean;
       what: string;
       entries: EntryRef[];
     }>;
@@ -332,28 +415,27 @@ class DreamerRunModel {
         entries.filter((entry) => standing.has(entry.recordId));
       const earlier = await existingInsights(
         tx,
-        params.insights.flatMap((insight) => insight.id ?? []),
+        params.insights.flatMap((insight) =>
+          insight.existing ? [insight.id] : [],
+        ),
       );
 
       const insightIds = new Map<string, string>();
       for (const [k, insight] of params.insights.entries()) {
         const entries = stands(insight.entries);
-        let id =
-          insight.id !== null && earlier.has(insight.id) ? insight.id : null;
-        if (id === null) {
+        const { id } = insight;
+        const kept = insight.existing && earlier.has(id);
+        if (!kept) {
           // A new insight with no evidence left is not kept.
           if (entries.length === 0) continue;
-          const [row] = await tx
-            .insert(schema.dreamerInsightsTable)
-            .values({
-              organizationId,
-              what: insight.what,
-              createdRunId: runId,
-              updatedRunId: runId,
-              createdAt: new Date(base + k),
-            })
-            .returning({ id: schema.dreamerInsightsTable.id });
-          id = row.id;
+          await tx.insert(schema.dreamerInsightsTable).values({
+            id,
+            organizationId,
+            what: insight.what,
+            createdRunId: runId,
+            updatedRunId: runId,
+            createdAt: new Date(base + k),
+          });
         }
         insightIds.set(insight.key, id);
         if (entries.length === 0) continue;
@@ -368,7 +450,7 @@ class DreamerRunModel {
           )
           .onConflictDoNothing()
           .returning({ entryId: schema.dreamerInsightEntriesTable.entryId });
-        if (insight.id === id && added.length > 0) {
+        if (kept && added.length > 0) {
           await tx
             .update(schema.dreamerInsightsTable)
             .set({ updatedRunId: runId })
@@ -468,6 +550,16 @@ type NewRun = {
 };
 
 type EntryRef = { recordId: string; entryId: string };
+
+/** The run, while the worker of `claim` holds it. */
+function held(params: { id: string; claim: string }) {
+  const table = schema.dreamerRunsTable;
+  return and(
+    eq(table.id, params.id),
+    eq(table.status, "running"),
+    eq(table.claimToken, params.claim),
+  );
+}
 
 /** Everything but the job's own state, which is the job's alone. */
 const runColumns = {

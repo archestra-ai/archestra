@@ -98,18 +98,6 @@ export async function dreamerChatTurn(
   }
 }
 
-/** {@link dreamerChatTurn} with one prompt and no tools: the answer's text. */
-export async function dreamerGenerateText(
-  params: DreamerModelParams & { prompt: string },
-): Promise<string> {
-  const { prompt, ...rest } = params;
-  const turn = await dreamerChatTurn({
-    ...rest,
-    messages: [{ role: "user", content: prompt }],
-  });
-  return turn.content;
-}
-
 /**
  * Write the redacted row of one attempt, keyed by its id: a write retried
  * after an unacknowledged commit finds its own row and adds none.

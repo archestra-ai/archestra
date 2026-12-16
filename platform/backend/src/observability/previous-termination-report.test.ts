@@ -85,6 +85,7 @@ function podWithLastState(
 describe("reportAbnormalPreviousTermination", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.restoreAllMocks();
     writeFileMock.mockResolvedValue(undefined);
     renameMock.mockResolvedValue(undefined);
   });
@@ -131,6 +132,62 @@ describe("reportAbnormalPreviousTermination", () => {
       JSON.stringify(["archestra-platform:containerd://abc"]),
     );
     expect(renameMock).toHaveBeenCalledWith(`${MARKER_PATH}.tmp`, MARKER_PATH);
+  });
+
+  test("logs, and does not report, a container that went down with its node", async () => {
+    primeFs(null);
+    // The node booted a minute ago; the previous container had run for days.
+    vi.spyOn(os, "uptime").mockReturnValue(60);
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState({
+        reason: "Unknown",
+        exitCode: 255,
+        containerID: "containerd://node-lost",
+        startedAt: new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString(),
+      }),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    expect(captureExceptionSentry).not.toHaveBeenCalled();
+    expect(writeFileMock).toHaveBeenCalledWith(
+      `${MARKER_PATH}.tmp`,
+      JSON.stringify(["archestra-platform:containerd://node-lost"]),
+    );
+  });
+
+  test("still reports exit code 255 when the node has been up since before the container started", async () => {
+    primeFs(null);
+    vi.spyOn(os, "uptime").mockReturnValue(30 * 24 * 3600);
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState({
+        reason: "Unknown",
+        exitCode: 255,
+        containerID: "containerd://crashed",
+        startedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+      }),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    expect(captureExceptionSentry).toHaveBeenCalledTimes(1);
+  });
+
+  test("still reports an OOM kill that happened before the node restarted", async () => {
+    primeFs(null);
+    vi.spyOn(os, "uptime").mockReturnValue(60);
+    readNamespacedPod.mockResolvedValue(
+      podWithLastState({
+        reason: "OOMKilled",
+        exitCode: 137,
+        containerID: "containerd://oom",
+        startedAt: new Date(Date.now() - 3600 * 1000).toISOString(),
+      }),
+    );
+
+    await reportAbnormalPreviousTermination();
+
+    expect(captureExceptionSentry).toHaveBeenCalledTimes(1);
   });
 
   test("does not re-report a termination already recorded in the marker file", async () => {

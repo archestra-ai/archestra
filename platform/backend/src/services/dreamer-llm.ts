@@ -1,84 +1,287 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { SupportedProvider } from "@archestra/shared";
-import { generateText } from "ai";
+import {
+  APICallError,
+  generateText,
+  type ModelMessage,
+  type ToolSet,
+} from "ai";
 import type { LLMModel } from "@/clients/llm-client";
 import {
+  calculateKbCost,
   getProviderChatInteractionType,
-  withKbObservability,
 } from "@/knowledge-base/kb-interaction";
+import logger from "@/logging";
+import { InteractionModel } from "@/models";
+import { metrics } from "@/observability";
+import { startActiveLlmSpan } from "@/observability/tracing/llm";
+import type { InteractionRequest, InteractionResponse } from "@/types";
+import { uuidv7 } from "@/utils/uuid";
 
-/**
- * One call of the dreamer to its model, shown in Logs under its source:
- * `dreamer:miner` for the Miner, `dreamer:run` for the Grouper and the
- * Curator. Logs show the model, the tokens and the cost of the call, not its
- * text: the prompt holds what a person did in a session, and the answer
- * quotes it.
- */
-export async function dreamerGenerateText(params: {
-  source: "dreamer:miner" | "dreamer:run";
+type DreamerSource = "dreamer:miner" | "dreamer:run";
+
+interface DreamerModelParams {
+  source: DreamerSource;
   provider: SupportedProvider;
   model: LLMModel;
   modelName: string;
   system: string;
-  prompt: string;
   maxOutputTokens: number | undefined;
   abortSignal: AbortSignal;
-}): Promise<string> {
-  const result = await withKbObservability({
+}
+
+export interface DreamerToolCall {
+  toolCallId: string;
+  toolName: string;
+  input: unknown;
+}
+
+export interface DreamerTurn {
+  /** The `interactions` row id of the provider attempt that answered. */
+  attemptId: string;
+  content: string;
+  toolCalls: DreamerToolCall[];
+  usage: { inputTokens: number; outputTokens: number };
+  /**
+   * The assistant messages of this turn as the provider SDK returned them,
+   * reasoning signatures included: append them to `messages` of the next turn
+   * untouched, followed by the tool results.
+   */
+  providerMeta: ModelMessage[];
+}
+
+/**
+ * One turn of the dreamer with its model, shown in Logs under its source:
+ * `dreamer:miner` for the Miner, `dreamer:run` for the Grouper and the
+ * Curator. Logs show the model, the tokens and the cost of each provider
+ * attempt, not its text: the prompt holds what a person did in a session, and
+ * the answer quotes it.
+ *
+ * Every provider attempt is one `interactions` row, written before this
+ * returns or throws, failed attempts included. The SDK does not retry; this
+ * does, on 429, 5xx and network errors, each time as a new attempt.
+ */
+export async function dreamerChatTurn(
+  params: DreamerModelParams & { messages: ModelMessage[]; tools?: ToolSet },
+): Promise<DreamerTurn> {
+  for (let attempt = 1; ; attempt++) {
+    const attemptId = uuidv7();
+    const outcome = await callProvider(attemptId, params);
+    await storeAttempt(attemptId, params, outcome);
+    if (outcome.ok) {
+      const { result } = outcome;
+      return {
+        attemptId,
+        content: result.text,
+        toolCalls: result.toolCalls.map(({ toolCallId, toolName, input }) => ({
+          toolCallId,
+          toolName,
+          input,
+        })),
+        usage: usageOf(result),
+        providerMeta: result.response.messages,
+      };
+    }
+    if (attempt >= MAX_PROVIDER_ATTEMPTS || !isTransient(outcome.error)) {
+      throw outcome.error;
+    }
+    await sleep(RETRY_BASE_MS * 2 ** (attempt - 1), undefined, {
+      signal: params.abortSignal,
+    });
+  }
+}
+
+/** {@link dreamerChatTurn} with one prompt and no tools: the answer's text. */
+export async function dreamerGenerateText(
+  params: DreamerModelParams & { prompt: string },
+): Promise<string> {
+  const { prompt, ...rest } = params;
+  const turn = await dreamerChatTurn({
+    ...rest,
+    messages: [{ role: "user", content: prompt }],
+  });
+  return turn.content;
+}
+
+/**
+ * Write the redacted row of one attempt, keyed by its id: a write retried
+ * after an unacknowledged commit finds its own row and adds none.
+ */
+export async function storeAttempt(
+  attemptId: string,
+  params: Pick<DreamerModelParams, "source" | "provider" | "modelName">,
+  outcome: AttemptOutcome,
+): Promise<void> {
+  const row = rowOf(attemptId, params, outcome);
+  for (let write = 1; ; write++) {
+    try {
+      await InteractionModel.record(row);
+      return;
+    } catch (error) {
+      if (write >= MAX_STORE_WRITES) throw error;
+      logger.warn(
+        { attemptId, error: error instanceof Error ? error.message : error },
+        "[dreamer] Retrying the write of a model call's log row",
+      );
+      await sleep(RETRY_BASE_MS * write);
+    }
+  }
+}
+
+// ===== Internal helpers =====
+
+type ProviderResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
+
+export type AttemptOutcome =
+  | { ok: true; result: ProviderResult; cost: number | undefined }
+  | { ok: false; error: unknown };
+
+async function callProvider(
+  attemptId: string,
+  params: DreamerModelParams & { messages: ModelMessage[]; tools?: ToolSet },
+): Promise<AttemptOutcome> {
+  const startTime = Date.now();
+  return startActiveLlmSpan({
     operationName: "chat",
     provider: params.provider,
     model: params.modelName,
+    stream: false,
     source: params.source,
-    type: getProviderChatInteractionType(params.provider),
-    callback: () =>
-      generateText({
-        model: params.model,
-        system: params.system,
-        prompt: params.prompt,
-        maxOutputTokens: params.maxOutputTokens,
-        abortSignal: params.abortSignal,
-      }),
-    buildInteraction: (response) => {
-      const inputTokens = response.usage.inputTokens ?? 0;
-      const outputTokens = response.usage.outputTokens ?? 0;
-      return {
-        request: {
+    // Spans would otherwise carry the session text the rows leave out.
+    suppressContent: true,
+    callback: async (): Promise<AttemptOutcome> => {
+      try {
+        const result = await generateText({
+          model: params.model,
+          system: params.system,
+          messages: params.messages,
+          tools: params.tools,
+          maxOutputTokens: params.maxOutputTokens,
+          abortSignal: params.abortSignal,
+          maxRetries: 0,
+        });
+        const { inputTokens, outputTokens } = usageOf(result);
+        const cost = await calculateKbCost({
+          reportedCost: undefined,
           model: params.modelName,
-          messages: [
-            { role: "system" as const, content: NOT_STORED },
-            { role: "user" as const, content: NOT_STORED },
-          ],
-        },
-        response: {
-          id: `dreamer-${crypto.randomUUID()}`,
-          object: "chat.completion" as const,
-          created: Math.floor(Date.now() / 1000),
+          provider: params.provider,
+          inputTokens,
+          outputTokens,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+        });
+        metrics.llm.reportKbLlmCall({
+          provider: params.provider,
           model: params.modelName,
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: "assistant" as const,
-                content: NOT_STORED,
-                refusal: null,
-              },
-              finish_reason: "stop" as const,
-              logprobs: null,
-            },
-          ],
-          usage: {
-            prompt_tokens: inputTokens,
-            completion_tokens: outputTokens,
-            total_tokens: inputTokens + outputTokens,
-          },
-        },
-        model: params.modelName,
-        inputTokens,
-        outputTokens,
-      };
+          inputTokens,
+          outputTokens,
+          durationSeconds: (Date.now() - startTime) / 1000,
+          cost,
+          source: params.source,
+        });
+        return { ok: true, result, cost };
+      } catch (error) {
+        logger.warn(
+          { attemptId, failure: failureOf(error) },
+          "[dreamer] A model call failed",
+        );
+        return { ok: false, error };
+      }
     },
   });
-  return result.text;
 }
+
+function rowOf(
+  attemptId: string,
+  params: Pick<DreamerModelParams, "source" | "provider" | "modelName">,
+  outcome: AttemptOutcome,
+) {
+  const request = {
+    model: params.modelName,
+    messages: [
+      { role: "system" as const, content: NOT_STORED },
+      { role: "user" as const, content: NOT_STORED },
+    ],
+  };
+  const base = {
+    id: attemptId,
+    profileId: null,
+    source: params.source,
+    type: getProviderChatInteractionType(params.provider),
+    request: request as InteractionRequest,
+    model: params.modelName,
+  };
+  if (!outcome.ok) {
+    return {
+      ...base,
+      // Only the kind of failure: provider error bodies may echo the prompt.
+      response: { error: failureOf(outcome.error) } as InteractionResponse,
+      inputTokens: 0,
+      outputTokens: 0,
+    };
+  }
+  const { inputTokens, outputTokens } = usageOf(outcome.result);
+  const { cost } = outcome;
+  return {
+    ...base,
+    response: {
+      id: `dreamer-${attemptId}`,
+      object: "chat.completion" as const,
+      created: Math.floor(Date.now() / 1000),
+      model: params.modelName,
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant" as const,
+            content: NOT_STORED,
+            refusal: null,
+          },
+          finish_reason:
+            outcome.result.finishReason === "tool-calls"
+              ? ("tool_calls" as const)
+              : ("stop" as const),
+          logprobs: null,
+        },
+      ],
+      usage: {
+        prompt_tokens: inputTokens,
+        completion_tokens: outputTokens,
+        total_tokens: inputTokens + outputTokens,
+      },
+    } as InteractionResponse,
+    inputTokens,
+    outputTokens,
+    cost: cost?.toFixed(10) ?? null,
+  };
+}
+
+function usageOf(result: ProviderResult) {
+  return {
+    inputTokens: result.usage.inputTokens ?? 0,
+    outputTokens: result.usage.outputTokens ?? 0,
+  };
+}
+
+/** Rate limits, provider outages and lost connections pass; the rest stays. */
+function isTransient(error: unknown): boolean {
+  if (!APICallError.isInstance(error)) return false;
+  const status = error.statusCode;
+  return status === undefined || status === 429 || status >= 500;
+}
+
+function failureOf(error: unknown): string {
+  if (APICallError.isInstance(error)) {
+    return error.statusCode === undefined
+      ? "The model provider could not be reached."
+      : `The model provider answered with HTTP ${error.statusCode}.`;
+  }
+  return error instanceof Error ? error.name : "UnknownError";
+}
+
+const MAX_PROVIDER_ATTEMPTS = 3;
+const MAX_STORE_WRITES = 3;
+const RETRY_BASE_MS = 500;
 
 const NOT_STORED =
   "(The dreamer does not keep the text of its calls: it holds what people did in their sessions.)";

@@ -222,7 +222,7 @@ export function buildEmbeddingInteraction(params: {
 
 // ===== Internal helpers =====
 
-async function calculateKbCost(params: {
+export async function calculateKbCost(params: {
   reportedCost: number | undefined;
   model: string;
   provider: SupportedProvider;

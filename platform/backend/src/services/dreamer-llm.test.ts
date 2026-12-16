@@ -1,0 +1,192 @@
+import { jsonSchema, type ModelMessage, tool } from "ai";
+import { asc, eq } from "drizzle-orm";
+import { HttpResponse, http } from "msw";
+import { createDirectLLMModel } from "@/clients/llm-client";
+import db, { schema } from "@/database";
+import { describe, expect, test } from "@/test";
+import { useMswServer } from "@/test/msw";
+import { dreamerChatTurn, storeAttempt } from "./dreamer-llm";
+
+const BASE_URL = "https://llm.test/v1";
+const MODEL = "dreamer-model";
+const SECRET = "what the person did in the session";
+const server = useMswServer();
+
+describe("dreamerChatTurn", () => {
+  test("retries a provider 500 as a new attempt, one redacted row each", async () => {
+    const provider = serveAnswers(
+      () => HttpResponse.json({ error: { message: "down" } }, { status: 500 }),
+      () => completion({ content: "answer" }),
+    );
+
+    const turn = await dreamerChatTurn(turnParams([userMessage()]));
+
+    expect(turn.content).toBe("answer");
+    expect(provider.bodies).toHaveLength(2);
+    const rows = await dreamerRows();
+    expect(rows.map(({ failed }) => failed)).toEqual([true, false]);
+    expect(rows[1].id).toBe(turn.attemptId);
+    expect(rows[1]).toMatchObject({ inputTokens: 10, outputTokens: 5 });
+    for (const row of rows) {
+      expect(JSON.stringify([row.request, row.response])).not.toContain(SECRET);
+    }
+  });
+
+  test("writes one row per provider attempt across a tool-call exchange", async () => {
+    const provider = serveAnswers(
+      () =>
+        completion({
+          tool_calls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: { name: "read_file", arguments: '{"path":"a.md"}' },
+            },
+          ],
+        }),
+      () => completion({ content: "done" }),
+    );
+    const tools = {
+      read_file: tool({
+        inputSchema: jsonSchema<{ path: string }>({
+          type: "object",
+          properties: { path: { type: "string" } },
+          required: ["path"],
+        }),
+      }),
+    };
+
+    const first = await dreamerChatTurn({
+      ...turnParams([userMessage()]),
+      tools,
+    });
+    expect(first.toolCalls).toEqual([
+      { toolCallId: "call-1", toolName: "read_file", input: { path: "a.md" } },
+    ]);
+    const second = await dreamerChatTurn({
+      ...turnParams([
+        userMessage(),
+        ...first.providerMeta,
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "call-1",
+              toolName: "read_file",
+              output: { type: "text", value: "file text" },
+            },
+          ],
+        },
+      ]),
+      tools,
+    });
+
+    expect(second.content).toBe("done");
+    // The assistant's tool call went back to the provider on the next turn.
+    expect(provider.bodies[1].messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "assistant",
+          tool_calls: [expect.objectContaining({ id: "call-1" })],
+        }),
+        expect.objectContaining({ role: "tool", tool_call_id: "call-1" }),
+      ]),
+    );
+    const rows = await dreamerRows();
+    expect(rows.map(({ id }) => id)).toEqual([
+      first.attemptId,
+      second.attemptId,
+    ]);
+    expect(rows.every(({ failed }) => failed === false)).toBe(true);
+  });
+
+  test("a retried write of an attempt's row adds no row and calls no provider", async () => {
+    const provider = serveAnswers(() =>
+      HttpResponse.json({ error: { message: "bad" } }, { status: 400 }),
+    );
+
+    await expect(
+      dreamerChatTurn(turnParams([userMessage()])),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    const [row] = await dreamerRows();
+
+    await storeAttempt(row.id, turnParams([]), {
+      ok: false,
+      error: new Error("bad"),
+    });
+
+    expect(provider.bodies).toHaveLength(1);
+    const rows = await dreamerRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: row.id, failed: true });
+  });
+});
+
+// === helpers ===
+
+type ProviderBody = { messages: Array<Record<string, unknown>> };
+
+/** The provider, giving the answers in order, one per request. */
+function serveAnswers(...answers: Array<() => Response>) {
+  const bodies: ProviderBody[] = [];
+  server.use(
+    http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+      bodies.push((await request.json()) as ProviderBody);
+      const answer = answers[bodies.length - 1];
+      if (!answer) throw new Error("unexpected provider request");
+      return answer();
+    }),
+  );
+  return { bodies };
+}
+
+function completion(message: {
+  content?: string;
+  tool_calls?: Array<Record<string, unknown>>;
+}) {
+  return HttpResponse.json({
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    created: 0,
+    model: MODEL,
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content: null, ...message },
+        finish_reason: message.tool_calls ? "tool_calls" : "stop",
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  });
+}
+
+function userMessage(): ModelMessage {
+  return { role: "user", content: SECRET };
+}
+
+function turnParams(messages: ModelMessage[]) {
+  return {
+    source: "dreamer:run" as const,
+    provider: "openai" as const,
+    model: createDirectLLMModel({
+      provider: "openai",
+      apiKey: "test-key",
+      modelName: MODEL,
+      baseUrl: BASE_URL,
+    }),
+    modelName: MODEL,
+    system: "system",
+    maxOutputTokens: undefined,
+    abortSignal: new AbortController().signal,
+    messages,
+  };
+}
+
+async function dreamerRows() {
+  return db
+    .select()
+    .from(schema.interactionsTable)
+    .where(eq(schema.interactionsTable.source, "dreamer:run"))
+    .orderBy(asc(schema.interactionsTable.id));
+}

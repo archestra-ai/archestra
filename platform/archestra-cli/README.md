@@ -395,14 +395,13 @@ archestra://context?url=<address>
 | Link | What the run does |
 | --- | --- |
 | `connect`, the address of a context | `archestra connect [<app>] --context <that one>`. The approval in the browser is the consent. The current context stays. |
-| `connect`, another address | The first Archestra of the computer is added with no question, as the current context, once its manifest answers; then the run connects with it. With another Archestra known, it asks "A page asks to connect this computer to the Archestra at `<host>`. Add it?" (Enter is no): a page cannot point the computer at an Archestra it does not know without a yes. Yes adds it once its manifest answers (not as the current context), then connects with it. |
-| `disconnect` | Asks "Disconnect `<App>` from `<context>`?": any page can show a link, and a disconnect needs no approval. Then `archestra disconnect <app>`. |
+| `connect`, another address | Adds the Archestra once its manifest answers, with no question, then connects with it. The first Archestra of the computer becomes the current context; another one does not. |
+| `disconnect` | `archestra disconnect <app>`, with no question. |
 | `context`, the address of a context | `archestra context use <that one>`, with no question: its apps come with it (see [A deployment connects and disconnects as a whole](#a-deployment-connects-and-disconnects-as-a-whole)). The tray icon shows the run in its menu, and its notification ends "`<product>` now uses `<name>`.", or says "`<name>` is the deployment in use." for the connected one. |
-| `context`, another address | Asks "Add the `<product>` deployment `<host>`?" (the first deployment of a computer too: a page sent the link). Yes: `archestra context add <address> --use`; the tray icon adds it, then connects it, and its notification ends "Added `<name>`" with "`<product>` now uses it." It takes `url` only. |
+| `context`, another address | `archestra context add <address> --use`, with no question; the tray icon adds it, then connects it, and its notification ends "Added `<name>`" with "`<product>` now uses it." It takes `url` only. |
 
-- With no person at the terminal, a run that would ask refuses with one line that says what to do by hand. For a `context` link of another address that is the profile: "Download its profile on its Connect page ("Download profile"), then run `archestra context add <the file>`."
-- A `context` link never opens a terminal window: where nothing on a Linux desktop can ask, the run goes on with no window, switches to a deployment that the computer knows, and adds none.
-- The questions name the product of the current context (`<product>`: its `appName`, "Archestra" with none): "A page asks to connect this computer to the `<product>` at `<host>`. Add it?".
+- A link asks no yes-or-no question. Only a `connect` link that names no app and no run needs a person, for the checklist of apps: with no person at the terminal it refuses with one line that says what to run by hand.
+- A `context` link never opens a terminal window: where nothing on a Linux desktop can show the run, it goes on with no window.
 - The OS runs `archestra link --from-os <link>`. Only such a run in a terminal window of its own ends with "Press Enter to close this window.", so the window stays until it is read. `link` is not in the help.
 - `links::parse` and `links::intent` return the link and what it would do as data, for callers that ask in a dialog in place of the terminal.
 - On Windows `archestra link --from-os` hands the link to the tray icon and ends with "The tray icon took the link.": the tray icon asks in a dialog where the link must ask, runs the commands with no window, and shows the run in its menu. When no tray icon runs, the run starts it first. Only when the tray icon does not start, or does not take the link within 5 seconds, the run follows the link itself, asks nothing (a link that must ask is refused), and says its end in a dialog.

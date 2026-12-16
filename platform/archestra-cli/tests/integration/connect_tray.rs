@@ -788,7 +788,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
 }
 
 /// The link that a Connect page shows to a person who has the program:
-/// its deployment is added after a yes, and used.
+/// its deployment is added with no question, and used.
 #[test]
 fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
     let world = World::new();
@@ -814,12 +814,9 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
         );
     };
 
-    let screen = Screen::answering(&[true]);
+    let screen = Screen::default();
     follow(&screen);
-    assert_eq!(
-        *screen.asked.borrow(),
-        [format!("Add the Archestra deployment {host}?")]
-    );
+    assert!(screen.asked.borrow().is_empty());
     assert_eq!(
         *program.runs.borrow(),
         [
@@ -1463,10 +1460,9 @@ fn a_link_from_the_os_starts_the_tray_icon_when_none_runs() {
 }
 
 /// A link from the OS with no terminal and no tray (a Linux desktop with
-/// no tray host): the desktop's own dialogs take it, after the tray icon
-/// could not. Where they cannot (and no terminal opens either), the run
-/// follows the link with no window and says why it stopped. A link in a
-/// terminal never goes there.
+/// no tray host): the desktop takes it, after the tray icon could not.
+/// Where it cannot (and no terminal opens either), the run follows the
+/// link with no window. A link in a terminal never goes there.
 #[test]
 fn a_link_with_no_tray_and_no_terminal_goes_to_the_desktop() {
     let world = World::new().connected();
@@ -1483,20 +1479,21 @@ fn a_link_with_no_tray_and_no_terminal_goes_to_the_desktop() {
     assert!(away.said.is_empty() && away.warned.is_empty());
     assert!(away.questions.is_empty());
 
-    // In a terminal: the run asks there.
+    // In a terminal: the run follows it there.
     let mut person = Person::default();
     follow(&world, link, true, &mut person, &desktop);
     assert_eq!(desktop.followed_without_terminal.borrow().len(), 1);
 
-    // Nothing on the desktop can ask: the run with no window says why it
-    // stopped, in its end. The app stays connected.
+    // Nothing on the desktop can show the run: it follows the link with no
+    // window, which needs no question.
+    let world = World::new().connected();
     let bare = Machine::default();
     let mut away = Person::away();
     let exit = follow(&world, link, true, &mut away, &bare);
     assert_eq!(*bare.followed_without_terminal.borrow(), [link]);
-    assert_eq!(exit, Exit::Usage);
-    assert_eq!(away.warned.len(), 1);
-    assert!(world.receipt().is_some());
+    assert_eq!(exit, Exit::Done, "{:?}", away.warned);
+    assert!(away.questions.is_empty());
+    assert!(world.receipt().is_none());
 }
 
 #[test]

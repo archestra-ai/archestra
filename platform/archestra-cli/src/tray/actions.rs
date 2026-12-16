@@ -761,7 +761,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
 }
 
 /// Follows an `archestra://` link that `archestra link` handed over, as
-/// that command does in a terminal: the questions are dialogs.
+/// that command does in a terminal.
 pub fn follow_link(text: &str, seams: &Seams<'_>) {
     let home = seams.env.home();
     let link = match links::parse(text) {
@@ -780,21 +780,6 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .notify(Notice::warning(of_a_command(&error.to_string(), home)));
         }
     };
-    if let Some(question) = intent.question(&product(home)) {
-        let yes = match intent {
-            Intent::Add { .. } | Intent::Use { .. } => "Add",
-            Intent::Disconnect { .. } => "Disconnect",
-            Intent::Connect { .. } => "Connect",
-        };
-        let question = Question {
-            text: plain(&question),
-            yes: yes.to_owned(),
-            no: "Cancel".to_owned(),
-        };
-        if !seams.desktop.ask(&question) {
-            return;
-        }
-    }
     match intent {
         Intent::Connect {
             context, app, run, ..
@@ -839,7 +824,6 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
         Intent::Disconnect { app, .. } => {
             let _ = disconnect(app, false, seams);
         }
-        // The question was the consent to add it.
         Intent::Use {
             base_url,
             known: None,

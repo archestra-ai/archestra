@@ -11165,7 +11165,7 @@ export const getOpenappaServerRulesMovePreview = <ThrowOnError extends boolean =
 export const getOpenappaServerRulesMoveProgress = <ThrowOnError extends boolean = false>(options: Options<GetOpenappaServerRulesMoveProgressData, ThrowOnError>) => (options.client ?? client).get<GetOpenappaServerRulesMoveProgressResponses, GetOpenappaServerRulesMoveProgressErrors, ThrowOnError>({ url: '/api/openappa/server-rules/move/{catalogId}/progress', ...options });
 
 /**
- * What creating an environment, or renaming one, writes in the Git sync policy repository before it is saved: the pull request that brings the environments' folders in line, its changes one line each, and its files before and after for a reader of the Guardrails policy
+ * What creating an environment, renaming one or deleting one writes in the Git sync policy repository before it is saved: the pull request that brings the environments' folders in line, its changes one line each, and its files before and after for a reader of the Guardrails policy
  *
  * Authentication:
  *
@@ -11175,7 +11175,7 @@ export const getOpenappaServerRulesMoveProgress = <ThrowOnError extends boolean 
  *
  * [`environment:read`](/docs/reference/permissions#environment:read): View and list deployment environments
  */
-export const getOpenappaEnvironmentFoldersPreview = <ThrowOnError extends boolean = false>(options: Options<GetOpenappaEnvironmentFoldersPreviewData, ThrowOnError>) => (options.client ?? client).get<GetOpenappaEnvironmentFoldersPreviewResponses, GetOpenappaEnvironmentFoldersPreviewErrors, ThrowOnError>({ url: '/api/openappa/environment-folders/preview', ...options });
+export const getOpenappaEnvironmentFoldersPreview = <ThrowOnError extends boolean = false>(options?: Options<GetOpenappaEnvironmentFoldersPreviewData, ThrowOnError>) => (options?.client ?? client).get<GetOpenappaEnvironmentFoldersPreviewResponses, GetOpenappaEnvironmentFoldersPreviewErrors, ThrowOnError>({ url: '/api/openappa/environment-folders/preview', ...options });
 
 /**
  * The pull requests that delete deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come

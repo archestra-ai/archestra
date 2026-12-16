@@ -247,14 +247,18 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaEnvironmentFoldersPreview,
         description:
-          "What creating an environment, or renaming one, writes in the Git sync policy repository before it is saved: the pull request that brings the environments' folders in line, its changes one line each, and its files before and after for a reader of the Guardrails policy",
+          "What creating an environment, renaming one or deleting one writes in the Git sync policy repository before it is saved: the pull request that brings the environments' folders in line, its changes one line each, and its files before and after for a reader of the Guardrails policy",
         tags: ["OpenAPPA"],
-        querystring: z.object({
-          /** The environment renamed; left out for one about to be created. */
-          environmentId: UuidIdSchema.optional(),
-          /** Its name once saved. */
-          name: z.string().min(1).max(1000),
-        }),
+        querystring: z
+          .object({
+            /** The environment renamed or deleted; left out for one about to be created. */
+            environmentId: UuidIdSchema.optional(),
+            /** Its name once saved; left out for one about to be deleted. */
+            name: z.string().min(1).max(1000).optional(),
+          })
+          .refine((query) => query.name !== undefined || query.environmentId, {
+            message: "Name the environment's new name, or the environment deleted.",
+          }),
         response: constructResponseSchema(EnvironmentFoldersPreviewSchema),
       },
     },
@@ -264,7 +268,9 @@ const routes: FastifyPluginAsyncZod = async (app) => {
           organizationId: request.organizationId,
           userId: request.user.id,
           environmentId: request.query.environmentId ?? null,
-          name: request.query.name,
+          ...(request.query.name !== undefined
+            ? { name: request.query.name }
+            : {}),
         }),
       ),
   );

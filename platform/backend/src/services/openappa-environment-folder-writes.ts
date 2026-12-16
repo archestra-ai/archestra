@@ -45,11 +45,12 @@ import { ApiError } from "@/types";
 /** One change a write makes, for one environment by key or for the root. */
 export type FolderEdit =
   /**
-   * The environment's manifest as Archestra writes it: for a live
-   * environment, its name now; for one gone from Archestra, marked deleted
-   * with `deleted`. A live environment with no folder gets one.
+   * The environment's manifest as Archestra writes it, with its name now. A
+   * live environment with no folder gets one.
    */
-  | { kind: "manifest"; key: string; deleted?: { at: string; by: string } }
+  | { kind: "manifest"; key: string }
+  /** The folder of an environment gone from Archestra, every file of it removed. */
+  | { kind: "removeFolder"; key: string }
   /** The environment's folder under the name its name gives it now, its files the same bytes. */
   | { kind: "renameFolder"; key: string }
   /** The environment's level, its `appa.toml`. */
@@ -205,25 +206,16 @@ export async function planFolderWrite(params: {
       continue;
     }
     const key = environmentKey(edit.key);
-    if (edit.kind === "manifest" && !live.has(key)) {
-      // Gone from Archestra: its folder, if any, is marked deleted once.
+    if (edit.kind === "removeFolder") {
+      // Gone from Archestra: its folder, if any, goes with every file in it.
       const folder = named.get(key);
-      const manifest = folder ? manifests.get(folder) : undefined;
-      if (!folder || !manifest || manifest.deleted) continue;
-      if (!edit.deleted)
-        throw new ApiError(
-          409,
-          `The environment ${key} is no longer in Archestra: its manifest is marked deleted, saying when and by whom.`,
-        );
-      documents.set(
-        `${folder}/${ENVIRONMENT_MANIFEST_FILE}`,
-        environmentManifestText({
-          key,
-          name: manifest.name ?? "",
-          organizationId,
-          deleted: edit.deleted,
-        }),
-      );
+      if (!folder || live.has(key)) continue;
+      const files = await openappaRepositoryIncludes.folderFiles({
+        source,
+        commit,
+        folder,
+      });
+      for (const path of files.keys()) documents.set(path, null);
       folders.set(key, folder);
       continue;
     }

@@ -9,7 +9,6 @@
  */
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import config from "@/config";
-import AuditLogModel from "@/models/audit-log";
 import EnvironmentModel from "@/models/environment";
 import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
@@ -176,7 +175,7 @@ test("the first pull proposes a folder for each environment with its stored leve
   });
 });
 
-test("an environment created, renamed or deleted replaces the open pull request: a renamed folder moves with its files' bytes and its manifest names the new name, a deleted one is marked deleted; the check refuses anything else on that branch, a current repository closes the pull request, and a folder left without a manifest refuses the pull", async ({
+test("an environment created, renamed or deleted replaces the open pull request: a renamed folder moves with its files' bytes and its manifest names the new name, a deleted one's folder goes; the check refuses anything else on that branch, a current repository closes the pull request, and a folder left without a manifest refuses the pull", async ({
   makeOrganization,
   makeAdmin,
   makeMember,
@@ -341,47 +340,57 @@ test("an environment created, renamed or deleted replaces the open pull request:
     "- Renames environments/launch to environments/production: the environment is named Production now.",
   );
 
-  // Deleted: Explore's folder is marked deleted, when and by whom the audit
-  // log says; Sandbox's, with no audit entry, when it was noticed.
-  const deletedAt = new Date("2026-12-08T10:15:30.250Z");
+  // Before it is deleted, the form shows that Explore's folder goes, every
+  // file of it, named by its name.
+  const explorePaths = Object.keys(repo.commits[repo.head] ?? {})
+    .filter((path) => path.startsWith("environments/explore/"))
+    .sort();
+  expect(explorePaths.length).toBeGreaterThan(1);
+  const deleting = await previewEnvironmentFolders({
+    organizationId,
+    userId: admin.id,
+    environmentId: explore.id,
+  });
+  expect(deleting.changes).toContain(
+    `Removes environments/explore: the Explore environment was deleted in ${archestraMcpBranding.appName}.`,
+  );
+  expect(
+    deleting.documents
+      .filter((document) => document.path.startsWith("environments/explore/"))
+      .map(({ path, change, environment }) => ({ path, change, environment })),
+  ).toEqual(
+    explorePaths.map((path) => ({
+      path,
+      change: "removed",
+      environment: "Explore",
+    })),
+  );
+
+  // Deleted: Explore's folder and Sandbox's go, every file in them.
   // An environment is deleted once its servers are gone.
   await InternalMcpCatalogModel.delete(servers.get(explore.id) ?? "");
   await deleteEnvironment({ id: explore.id, organizationId });
-  await AuditLogModel.create({
-    organizationId,
-    occurredAt: deletedAt,
-    actorId: admin.id,
-    actorType: "user",
-    actorName: "Admin",
-    actorEmail: "admin@example.com",
-    action: "environment.deleted",
-    outcome: "success",
-    resourceType: "environment",
-    resourceId: explore.id,
-    resourceName: "Explore",
-  });
   await deleteEnvironment({ id: sandbox.id, organizationId });
-  const noticedFrom = Date.now();
   await environmentFoldersSoon(organizationId);
   expect(folderPulls(pulls)).toHaveLength(2);
+  expect(pull?.body).toContain(
+    "- Removes environments/explore: the Explore environment was deleted",
+  );
+  const removed = pulls
+    .changedPaths(pull as NonNullable<typeof pull>)
+    .filter(
+      (path) =>
+        path.startsWith("environments/explore/") ||
+        path.startsWith("environments/sandbox/"),
+    );
+  expect(removed).toEqual(
+    expect.arrayContaining([
+      ...explorePaths,
+      "environments/sandbox/environment.toml",
+    ]),
+  );
   files = pulls.filesOf(pull);
-  expect(files["environments/explore/environment.toml"]).toBe(
-    environmentManifestText({
-      key: explore.id,
-      name: "Explore",
-      organizationId,
-      deleted: { at: "2026-12-08T10:15:30Z", by: "admin@example.com" },
-    }),
-  );
-  const sandboxManifest = files["environments/sandbox/environment.toml"] ?? "";
-  expect(sandboxManifest).toContain("\n[deleted]\nat = ");
-  expect(sandboxManifest).toContain('by = "unknown"\n');
-  const noticedAt = Date.parse(/at = (\S+)/.exec(sandboxManifest)?.[1] ?? "");
-  expect(noticedAt).toBeGreaterThanOrEqual(noticedFrom - 2_000);
-  // The levels in the deleted folders stay as they were.
-  expect(files["environments/explore/appa.toml"]).toBe(
-    repo.commits[repo.head]?.["environments/explore/appa.toml"],
-  );
+  for (const path of removed) expect(files[path]).toBeUndefined();
 
   // On that branch, the check refuses anything the App did not write, and
   // anything but folders brought in line.

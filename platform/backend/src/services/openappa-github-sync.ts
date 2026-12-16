@@ -4304,9 +4304,10 @@ async function judgeDeletionChange(params: {
  * and nothing more. It holds one commit GitHub signed for the App, changes
  * only files under `environments/`, and each file it changes is one of
  * these at the commit it was made on: a manifest as Archestra writes it for
- * a live environment, or for a gone one marked deleted; a new folder's level
- * as the environment's stored level starts it; a renamed folder's files,
- * the same bytes under the folder's new name, and gone from its old one.
+ * a live environment; a new folder's level as the environment's stored
+ * level starts it; a renamed folder's files, the same bytes under the
+ * folder's new name, and gone from its old one; a file gone from the folder
+ * of an environment gone from Archestra, which leaves no folder for it.
  * No rule changes, so who asked is not judged. Null for a read that failed
  * for now.
  */
@@ -4368,19 +4369,22 @@ async function judgeEnvironmentsMirror(params: {
     );
   let manifests: { before: Map<string, string>; after: Map<string, string> };
   let texts: { before: Map<string, string>; after: Map<string, string> };
+  // The folders the pull request leaves, with or without a manifest.
+  let foldersAfter: Set<string>;
   try {
-    const [before, after] = await Promise.all(
-      [parent, head].map(async (commitSha) =>
-        folderKeys(
-          await openappaRepositoryIncludes.environmentFolders({
-            source,
-            commit: commitSha,
-          }),
-          organizationId,
-        ),
+    const [listingsBefore, listingsAfter] = await Promise.all(
+      [parent, head].map((commitSha) =>
+        openappaRepositoryIncludes.environmentFolders({
+          source,
+          commit: commitSha,
+        }),
       ),
     );
-    manifests = { before, after } as typeof manifests;
+    manifests = {
+      before: folderKeys(listingsBefore, organizationId),
+      after: folderKeys(listingsAfter, organizationId),
+    };
+    foldersAfter = new Set(listingsAfter.map((listing) => listing.folder));
     // A renamed folder's file is read under both names, at both commits.
     const counterparts = paths.flatMap((path) => {
       const at = environmentPathOf(path, servers);
@@ -4452,10 +4456,19 @@ async function judgeEnvironmentsMirror(params: {
         continue;
       return notMirror;
     }
-    // A file that goes: only from a folder renamed away, where the new
-    // folder holds it as it was; the manifest there names the new name.
+    // A file that goes: from the folder of an environment gone from
+    // Archestra, which keeps no folder; or from a folder renamed away, where
+    // the new folder holds it as it was, the manifest there naming the new
+    // name.
     const key = manifests.before.get(at.folder);
     const [to] = folderOfKey(manifests.after, key);
+    if (
+      key !== undefined &&
+      !live.has(key) &&
+      to === undefined &&
+      !foldersAfter.has(at.folder)
+    )
+      continue;
     if (
       key === undefined ||
       to === undefined ||

@@ -507658,7 +507658,7 @@
         "tags": [
           "OpenAPPA"
         ],
-        "description": "What creating an environment, or renaming one, writes in the Git sync policy repository before it is saved: the pull request that brings the environments' folders in line, its changes one line each, and its files before and after for a reader of the Guardrails policy\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:read`](/docs/reference/permissions#environment:read): View and list deployment environments",
+        "description": "What creating an environment, renaming one or deleting one writes in the Git sync policy repository before it is saved: the pull request that brings the environments' folders in line, its changes one line each, and its files before and after for a reader of the Guardrails policy\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`environment:read`](/docs/reference/permissions#environment:read): View and list deployment environments",
         "parameters": [
           {
             "schema": {
@@ -507678,7 +507678,7 @@
             },
             "in": "query",
             "name": "name",
-            "required": true
+            "required": false
           }
         ],
         "responses": {

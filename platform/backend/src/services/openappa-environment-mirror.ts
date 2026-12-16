@@ -5,7 +5,6 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import { enterpriseTier } from "@/enterprise-tier";
 import { gitClient } from "@/git-hosts/git-access";
 import logger from "@/logging";
-import AuditLogModel from "@/models/audit-log";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import {
   ENVIRONMENT_MANIFEST_FILE,
@@ -127,8 +126,6 @@ type Recorded = {
   written?: string;
   /** The commit it was left at: one pushed on top of it is replaced. */
   head?: string;
-  /** When a deletion with no audit entry was noticed, by environment key. */
-  noticed?: Record<string, string>;
 };
 
 /** The looks soon after a change, one waiting per organization. */
@@ -293,13 +290,12 @@ async function compareAndPropose(
         checkedAt,
       },
     };
-  const planned = await plannedEdits(source, previous);
+  const planned = await plannedEdits(source);
   const write = await planFolderWrite({
     organizationId,
     source,
     edits: planned.edits,
   });
-  const noticed = planned.noticed;
   if (write.files.length === 0) {
     if (open)
       await host.closePull(
@@ -308,7 +304,6 @@ async function compareAndPropose(
       );
     return {
       status: { state: "current", changes: [], autoMerge, checkedAt },
-      noticed,
     };
   }
   const written = writeHash(write.files);
@@ -329,7 +324,6 @@ async function compareAndPropose(
       },
       written,
       head: previous.head,
-      noticed,
     };
   // A pull that would refuse the folders as written is not proposed: the
   // policy stays as it is, and the settings say why.
@@ -348,7 +342,6 @@ async function compareAndPropose(
         detail: `Git sync could not read the folders as they would be written: ${checked.errors.join(" ")}`,
         checkedAt,
       },
-      noticed,
     };
   }
   const pull = await openFolderPull({
@@ -382,28 +375,22 @@ async function compareAndPropose(
     },
     written,
     head: pull.head,
-    noticed,
   };
 }
 
 /**
  * The edits that bring the folders in line, each with the line that says
  * it: a folder for each environment that has none, a folder moved for one
- * renamed, a manifest named anew, and a deleted one's marked deleted.
+ * renamed, a manifest named anew, and a deleted one's folder removed.
  */
 async function plannedEdits(
   source: FolderSource,
-  previous: Recorded | undefined,
   /**
    * The environments' names by key, as a change about to be made leaves
    * them; as they are now when not given.
    */
   names?: ReadonlyMap<string, string>,
-): Promise<{
-  edits: FolderEdit[];
-  changes: string[];
-  noticed: Record<string, string>;
-}> {
+): Promise<{ edits: FolderEdit[]; changes: string[] }> {
   const { organizationId } = source;
   const [listings, live] = await Promise.all([
     openappaRepositoryIncludes.environmentFolders({
@@ -446,38 +433,27 @@ async function plannedEdits(
       );
     }
   }
-  // An environment gone from Archestra: its folder is marked deleted once.
-  const noticed: Record<string, string> = {};
-  const marked = new Set<string>();
+  // An environment gone from Archestra: its folder goes, with every file in
+  // it, one an earlier deletion marked deleted too.
+  const removed = new Set<string>();
   for (const [folder, manifest] of [...manifests].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
     const { key } = manifest;
     if (
       live.has(key) ||
-      marked.has(key) ||
-      manifest.deleted ||
+      removed.has(key) ||
       (manifest.organization !== null &&
         manifest.organization !== organizationId)
     )
       continue;
-    marked.add(key);
-    const deleted = await deletionOf({
-      organizationId,
-      key,
-      noticed: previous?.noticed?.[key],
-    });
-    if (deleted.noticed) noticed[key] = deleted.at;
-    edits.push({
-      kind: "manifest",
-      key,
-      deleted: { at: deleted.at, by: deleted.by },
-    });
+    removed.add(key);
+    edits.push({ kind: "removeFolder", key });
     changes.push(
-      `Marks ${folder} deleted: the ${manifest.name ?? key} environment was deleted in ${archestraMcpBranding.appName}.`,
+      `Removes ${folder}: the ${manifest.name ?? key} environment was deleted in ${archestraMcpBranding.appName}.`,
     );
   }
-  return { edits, changes, noticed };
+  return { edits, changes };
 }
 
 /**
@@ -492,9 +468,10 @@ async function plannedEdits(
 export async function previewEnvironmentFolders(params: {
   organizationId: string;
   userId: string;
-  /** The environment renamed; null for one about to be created. */
+  /** The environment renamed or deleted; null for one about to be created. */
   environmentId: string | null;
-  name: string;
+  /** Its name once saved; absent for one about to be deleted. */
+  name?: string;
 }): Promise<EnvironmentFoldersPreview> {
   const { organizationId } = params;
   const row = await OpenAppaGithubSyncModel.find(organizationId);
@@ -508,17 +485,12 @@ export async function previewEnvironmentFolders(params: {
   if (!enterpriseTier.isOpenappaActive() || !source) return nothing;
   const live = new Map(await liveEnvironmentNames(organizationId));
   const names = new Map(live);
-  names.set(
-    params.environmentId
-      ? environmentKey(params.environmentId)
-      : NEW_ENVIRONMENT_KEY,
-    params.name.trim(),
-  );
-  const planned = await plannedEdits(
-    source,
-    await recorded(organizationId),
-    names,
-  );
+  const changed = params.environmentId
+    ? environmentKey(params.environmentId)
+    : NEW_ENVIRONMENT_KEY;
+  if (params.name === undefined) names.delete(changed);
+  else names.set(changed, params.name.trim());
+  const planned = await plannedEdits(source, names);
   const write = await planFolderWrite({
     organizationId,
     source,
@@ -551,7 +523,8 @@ export async function previewEnvironmentFolders(params: {
   }).folders)
     if (folders.get(key) !== listing.folder)
       folders.set(`${key}\u0000before`, listing.folder);
-  const nameOf = new Map(names);
+  // A deleted one's folder is named by the name it had.
+  const nameOf = new Map([...live, ...names]);
   for (const key of folders.keys())
     if (key.endsWith("\u0000before"))
       nameOf.set(key, live.get(key.slice(0, -"\u0000before".length)) ?? key);
@@ -602,38 +575,6 @@ function environmentOfFolder(
   for (const [key, folder] of folders)
     if (path.startsWith(`${folder}/`)) return names.get(key) ?? key;
   return path.split("/").slice(0, 2).join("/");
-}
-
-/**
- * When an environment was deleted and by whom, from its audit entry; with
- * none, when its deletion was first noticed, by "unknown".
- */
-async function deletionOf(params: {
-  organizationId: string;
-  key: string;
-  noticed: string | undefined;
-}): Promise<{ at: string; by: string; noticed: boolean }> {
-  const entry = (
-    await AuditLogModel.findCursorPaginated({
-      organizationId: params.organizationId,
-      limit: 1,
-      action: "environment.deleted",
-      outcome: "success",
-      resourceType: "environment",
-      resourceId: params.key,
-    })
-  ).data[0];
-  if (entry)
-    return {
-      at: entry.occurredAt.toISOString(),
-      by: entry.actorEmail || entry.actorName || "unknown",
-      noticed: false,
-    };
-  return {
-    at: params.noticed ?? new Date().toISOString(),
-    by: "unknown",
-    noticed: true,
-  };
 }
 
 /** Whether Archestra merges the pull request itself: a GitHub App source's only. */

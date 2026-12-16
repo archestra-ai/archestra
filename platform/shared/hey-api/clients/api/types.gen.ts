@@ -130513,9 +130513,9 @@ export type GetOpenappaServerRulesMoveProgressResponse = GetOpenappaServerRulesM
 export type GetOpenappaEnvironmentFoldersPreviewData = {
     body?: never;
     path?: never;
-    query: {
+    query?: {
         environmentId?: string;
-        name: string;
+        name?: string;
     };
     url: '/api/openappa/environment-folders/preview';
 };

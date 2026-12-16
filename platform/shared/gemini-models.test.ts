@@ -42,6 +42,7 @@ describe("isUsableGeminiCatalogModel", () => {
     ["gemini-2.5-flash-image", true],
     ["gemini-3.1-flash-image-preview", true],
     ["gemini-nano-banana-2.1", true],
+    ["gemini-nano-banana-3", true],
     ["gemini-nano-banana-unknown", false],
     ["gemini-2.0-flash-exp-image-generation", false],
     ["gemini-2.5-flash-preview-tts", false],
@@ -84,6 +85,7 @@ describe("supportsGeminiThoughtSummaries", () => {
     // Non-text output and embedding variants.
     ["gemini-2.5-flash-image", false],
     ["gemini-nano-banana-2.1", false],
+    ["gemini-nano-banana-3", false],
     ["gemini-2.5-flash-preview-tts", false],
     ["gemini-embedding-001", false],
     // Unversioned ids.
@@ -115,6 +117,7 @@ describe("supportsGeminiThinkingEffort", () => {
     // Non-text variants and non-Gemini families.
     ["gemini-3.1-flash-image-preview", false],
     ["gemini-nano-banana-2.1", false],
+    ["gemini-nano-banana-3", false],
     ["gemini-3.5-flash-preview-tts", false],
     ["gemini-3.5-transcribe", false],
     ["gemma-4-31b-it", false],
@@ -213,6 +216,7 @@ describe("isLegacyGeminiModel", () => {
     ["gemini-embedding-2-preview", false],
     // Unparsable / unbranded ids are not badged.
     ["gemini-nano-banana-2.1", false],
+    ["gemini-nano-banana-3", false],
     ["gemini-pro", false],
     ["aqa", false],
   ])("%s -> legacy=%s", (modelId, expected) => {
@@ -232,6 +236,7 @@ describe("requiresGlobalVertexEndpoint", () => {
     ["gemini-4-argon", true],
     // Nano Banana's version is independent of the numeric Gemini generation.
     ["gemini-nano-banana-2.1", true],
+    ["gemini-nano-banana-3", true],
     ["gemini-nano-banana-unknown", false],
     // Anything above the threshold is covered without touching the constant.
     ["gemini-4-pro", true],
@@ -265,7 +270,9 @@ describe("requiresGlobalVertexEndpoint", () => {
 describe("isGeminiImageGenerationModel", () => {
   test.each([
     ["gemini-nano-banana-2.1", true],
+    ["gemini-nano-banana-3", true],
     ["Gemini-Nano-Banana-2.1", true],
+    ["Gemini-Nano-Banana-3", true],
     ["gemini-2.5-flash-image", true],
     ["gemini-3.1-flash-image-preview", true],
     ["gemini-3.5-flash", false],

@@ -907,6 +907,7 @@ describe("ModelsPage", () => {
     ["gemini-2.5-flash-image", "Nano Banana", "nanobanana"],
     ["gemini-2.5-flash-image", "Nano Banana", "nano-banana"],
     ["gemini-nano-banana-2.1", "Nano Banana 2.1", "banana 2.1"],
+    ["gemini-nano-banana-3", "Nano Banana 3", "nano banana 3"],
     ["gemini-2.5-flash-image", "Nano Banana", "2.5-flash-image"],
   ])(
     "finds %s by its visible name or API id",

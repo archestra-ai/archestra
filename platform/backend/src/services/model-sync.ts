@@ -1305,6 +1305,33 @@ function inferAzureCapabilities(
   };
 }
 
+/**
+ * Named Nano Banana releases, which the registry may not describe yet. Limits
+ * and modalities follow Google's model pages:
+ * https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
+ * https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
+ */
+const NAMED_GEMINI_IMAGE_MODEL_CAPABILITIES: Record<
+  string,
+  Pick<
+    ProviderModelCapabilities,
+    "description" | "contextLength" | "outputLength" | "inputModalities"
+  >
+> = {
+  "gemini-nano-banana-2.1": {
+    description: "Nano Banana 2.1",
+    contextLength: 131_072,
+    outputLength: 32_768,
+    inputModalities: ["text", "image", "video", "pdf"],
+  },
+  "gemini-nano-banana-3": {
+    description: "Nano Banana 3",
+    contextLength: 131_072,
+    outputLength: 65_536,
+    inputModalities: ["text", "image", "video"],
+  },
+};
+
 function inferGeminiCapabilities(modelId: string): ProviderModelCapabilities {
   const normalizedModelId = modelId.toLowerCase();
 
@@ -1312,13 +1339,12 @@ function inferGeminiCapabilities(modelId: string): ProviderModelCapabilities {
     return emptyCapabilities();
   }
 
-  if (normalizedModelId === "gemini-nano-banana-2.1") {
+  const namedImageModel =
+    NAMED_GEMINI_IMAGE_MODEL_CAPABILITIES[normalizedModelId];
+  if (namedImageModel) {
     return {
       ...emptyCapabilities(),
-      description: "Nano Banana 2.1",
-      contextLength: 131_072,
-      outputLength: 32_768,
-      inputModalities: ["text", "image", "video", "pdf"],
+      ...namedImageModel,
       outputModalities: ["text", "image"],
       supportsToolCalling: false,
       supportsReasoningEffort: false,

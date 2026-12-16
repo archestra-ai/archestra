@@ -277,6 +277,22 @@ describe("ModelSyncService", () => {
     expect(model.outputLength).toBe(32_768);
     expect(model.embeddingDimensions).toBeNull();
   });
+  test("syncs Nano Banana 3 as an image model even without registry metadata", () => {
+    const [model] = buildModelsToUpsert({
+      provider: "gemini",
+      models: [{ id: "gemini-nano-banana-3" }],
+      modelsDevData: {},
+    });
+
+    expect(model.description).toBe("Nano Banana 3");
+    expect(model.inputModalities).toEqual(["text", "image", "video"]);
+    expect(model.outputModalities).toEqual(["text", "image"]);
+    expect(model.supportsToolCalling).toBe(false);
+    expect(model.supportsReasoningEffort).toBe(false);
+    expect(model.contextLength).toBe(131_072);
+    expect(model.outputLength).toBe(65_536);
+    expect(model.embeddingDimensions).toBeNull();
+  });
   const originalOpenAiFetcher = modelFetchers.openai;
   const originalAzureFetcher = modelFetchers.azure;
   const originalGeminiFetcher = modelFetchers.gemini;

@@ -4,9 +4,14 @@ import { generateText, streamText } from "ai";
 import { expect, test } from "vitest";
 import { buildGeminiProviderOptions } from "./gemini-provider-options";
 
-test.each([false, true])(
-  "round-trips Nano Banana 2.1 image output through the real SDK (stream=%s)",
-  async (streaming) => {
+test.each([
+  ["gemini-nano-banana-2.1", false],
+  ["gemini-nano-banana-2.1", true],
+  ["gemini-nano-banana-3", false],
+  ["gemini-nano-banana-3", true],
+])(
+  "round-trips %s image output through the real SDK (stream=%s)",
+  async (modelId, streaming) => {
     const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
     const image = "iVBORw0KGgo=";
     const response = {
@@ -44,7 +49,6 @@ test.each([false, true])(
           : Response.json(response);
       },
     });
-    const modelId = "gemini-nano-banana-2.1";
     const options = {
       model: google(modelId),
       prompt: "Draw a small blue circle.",

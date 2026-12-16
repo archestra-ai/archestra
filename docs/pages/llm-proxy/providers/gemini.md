@@ -50,7 +50,7 @@ Check `usageMetadata.trafficType` in the response or streamed usage chunk: `ON_D
 
 ### Missing Models and Nano Banana
 
-Some Vertex AI models, including Nano Banana 2.1, require the global endpoint.
+Some Vertex AI models, including Nano Banana 2.1 and Nano Banana 3, require the global endpoint.
 
 1. Set [`ARCHESTRA_GEMINI_VERTEX_AI_ALLOW_GLOBAL_ENDPOINT=true`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_ALLOW_GLOBAL_ENDPOINT) and restart Archestra.
 2. Click **Refresh Models**, then search for `Nano Banana`.

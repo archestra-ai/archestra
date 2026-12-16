@@ -448,6 +448,7 @@ const GEMINI_IMAGE: Record<
     imageOutput: 30,
   },
   "gemini-nano-banana-2.1": { input: 1.5, textOutput: 7.5, imageOutput: 30 },
+  "gemini-nano-banana-3": { input: 1.5, textOutput: 7.5, imageOutput: 30 },
 };
 
 /**

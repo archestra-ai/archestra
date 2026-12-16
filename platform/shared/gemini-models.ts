@@ -42,8 +42,14 @@ const RETIRED_GEMINI_EMBEDDING_MODELS = new Set(["gemini-embedding-2-preview"]);
 
 // Named image releases do not encode a Gemini generation. In particular, the
 // "2.1" in Nano Banana's name must not be compared to Gemini's 2.5 minimum.
+// Each one is listed explicitly because Vertex AI serves them only from
+// `locations/global`.
 // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-2-1
-const NAMED_GEMINI_IMAGE_MODELS = new Set(["gemini-nano-banana-2.1"]);
+// https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/nano-banana-3
+const NAMED_GEMINI_IMAGE_MODELS = new Set([
+  "gemini-nano-banana-2.1",
+  "gemini-nano-banana-3",
+]);
 
 /**
  * Lowest chat generation Vertex AI serves only from its `global` endpoint. The

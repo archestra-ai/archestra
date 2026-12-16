@@ -85,6 +85,20 @@ describe("priceGeminiImage", () => {
       }),
     ).toBe(0.038975);
   });
+
+  test("prices Nano Banana 3 at its own rates", () => {
+    // $1.50/M input, $30/M image output: one 1K image (1120 tokens) is $0.0336.
+    expect(
+      priceGeminiImage({
+        model: "gemini-nano-banana-3",
+        usage: {
+          promptTokenCount: 10,
+          candidatesTokenCount: 1120,
+          candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 1120 }],
+        },
+      }),
+    ).toBe(0.033615);
+  });
 });
 
 describe("priceOpenAiAudio", () => {

@@ -1655,7 +1655,11 @@ describe("POST /api/chat toUIMessageStream onError deduplication", () => {
     });
   });
 
-  for (const modelId of ["gemini-2.5-flash-image", "gemini-nano-banana-2.1"]) {
+  for (const modelId of [
+    "gemini-2.5-flash-image",
+    "gemini-nano-banana-2.1",
+    "gemini-nano-banana-3",
+  ]) {
     test(`enables image output without text thinking settings for ${modelId}`, async ({
       makeConversation,
     }) => {

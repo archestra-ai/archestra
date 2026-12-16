@@ -33,7 +33,7 @@ describe("gemini model fetchers", () => {
   });
 
   describe("fetchGeminiModels", () => {
-    test("keeps the named Nano Banana release returned by the Gemini API", async () => {
+    test("keeps the named Nano Banana releases returned by the Gemini API", async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         json: async () => ({
@@ -41,6 +41,11 @@ describe("gemini model fetchers", () => {
             {
               name: "models/gemini-nano-banana-2.1",
               displayName: "Nano Banana 2.1",
+              supportedGenerationMethods: ["generateContent"],
+            },
+            {
+              name: "models/gemini-nano-banana-3",
+              displayName: "Nano Banana 3",
               supportedGenerationMethods: ["generateContent"],
             },
           ],
@@ -51,6 +56,11 @@ describe("gemini model fetchers", () => {
         {
           id: "gemini-nano-banana-2.1",
           displayName: "Nano Banana 2.1",
+          provider: "gemini",
+        },
+        {
+          id: "gemini-nano-banana-3",
+          displayName: "Nano Banana 3",
           provider: "gemini",
         },
       ]);
@@ -724,6 +734,7 @@ describe("gemini model fetchers", () => {
           "gemini-2.5-pro",
           "gemini-3-flash-preview",
           "gemini-nano-banana-2.1",
+          "gemini-nano-banana-3",
           "gemini-3.5-flash",
           "gemini-embedding-001",
           "gemini-embedding-2",
@@ -748,6 +759,11 @@ describe("gemini model fetchers", () => {
             .mocked(client.models.countTokens)
             .mock.calls.map(([params]) => params.model),
         ).not.toContain("gemini-nano-banana-2.1");
+        expect(
+          vi
+            .mocked(client.models.countTokens)
+            .mock.calls.map(([params]) => params.model),
+        ).not.toContain("gemini-nano-banana-3");
       });
 
       test("serves each model from the location that has it when global is allowed", async () => {
@@ -765,6 +781,7 @@ describe("gemini model fetchers", () => {
           "gemini-3.5-flash",
           "gemini-embedding-2",
           "gemini-nano-banana-2.1",
+          "gemini-nano-banana-3",
         ]);
         mockCreateVertexClientForLocation.mockImplementation((location) =>
           location === "global" ? globalClient : regionalClient,
@@ -778,6 +795,7 @@ describe("gemini model fetchers", () => {
           "gemini-embedding-001",
           "gemini-embedding-2",
           "gemini-nano-banana-2.1",
+          "gemini-nano-banana-3",
           "gemma-4-26b-a4b-it-maas",
         ]);
 
@@ -793,6 +811,7 @@ describe("gemini model fetchers", () => {
           "gemini-3.5-flash",
           "gemini-embedding-2",
           "gemini-nano-banana-2.1",
+          "gemini-nano-banana-3",
         ]);
         expect(probedAt(regionalClient)).toEqual([
           "gemini-2.5-pro",

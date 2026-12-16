@@ -662,6 +662,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetClientConnectionAccount]: {},
   [RouteId.GetClientConnectionPlan]: {},
   [RouteId.RefreshClientConnectionPlan]: {},
+  [RouteId.PrepareClientConnectionSetups]: {},
   [RouteId.ReissueClientConnectionTicket]: {},
   [RouteId.ReportClientConnectionResult]: {},
   [RouteId.RevokeClientConnectionSetup]: {},

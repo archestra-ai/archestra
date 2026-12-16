@@ -396,6 +396,13 @@ export async function revokeArchestraCliGrant(grantId: string) {
 // === Internal helpers
 
 /** The organization a grant was approved in, from its setups. */
+/** The organization of a grant: the one of its setups. */
+export async function archestraCliGrantOrganizationId(
+  grantId: string,
+): Promise<string | null> {
+  return grantOrganizationId(grantId);
+}
+
 async function grantOrganizationId(grantId: string): Promise<string | null> {
   const [setup] = await ConnectionSetupModel.findByGrantId(grantId);
   return setup?.organizationId ?? null;

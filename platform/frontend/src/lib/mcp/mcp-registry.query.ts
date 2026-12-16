@@ -7,6 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { z } from "zod";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { throwOnApiError } from "@/lib/utils/api";
 
@@ -250,6 +251,7 @@ export function catalogItemQueryOptions(id: string) {
   return queryOptions({
     queryKey: ["mcp-catalog", "item", id],
     queryFn: async () => {
+      if (!catalogItemIdSchema.safeParse(id).success) return null;
       // Only what a list shows: not a hidden runtime variant behind an id.
       const { data, error } = await getInternalMcpCatalogItem({
         path: { id },
@@ -413,3 +415,4 @@ function normalizeIssueIndex(
 }
 
 const ACTION_ITEM_STALE_TIME_MS = 5_000;
+const catalogItemIdSchema = z.string().uuid();

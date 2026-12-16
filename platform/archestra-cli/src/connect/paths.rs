@@ -71,9 +71,23 @@ impl Environment {
 
     /// The home folder given, the variables of this process that a run
     /// reads, and the user's Documents folder as Windows knows it (a folder
-    /// moved to OneDrive too).
+    /// moved to OneDrive too). In a run that the OS started, `PATH` is the
+    /// one of the user's shell ([`crate::user_path::path`]), which it may
+    /// wait for.
     pub fn of_this_process(home: impl Into<PathBuf>) -> Self {
+        Self::of_this_process_with(home, crate::user_path::path())
+    }
+
+    /// [`Self::of_this_process`] with no wait for the user's shell
+    /// ([`crate::user_path::path_now`]): for the main thread of the tray
+    /// icon, where the menu is built.
+    pub fn of_this_process_now(home: impl Into<PathBuf>) -> Self {
+        Self::of_this_process_with(home, crate::user_path::path_now())
+    }
+
+    fn of_this_process_with(home: impl Into<PathBuf>, user_path: Option<OsString>) -> Self {
         let mut environment = Self::new(home);
+        let mut user_path = user_path;
         // `XDG_STATE_HOME` and `LOCALAPPDATA`: where the startup guard of
         // an earlier version kept the time of its last refresh.
         for name in [
@@ -84,7 +98,11 @@ impl Environment {
             "XDG_STATE_HOME",
             "LOCALAPPDATA",
         ] {
-            if let Some(value) = std::env::var_os(name) {
+            let value = match name {
+                "PATH" => user_path.take().or_else(|| std::env::var_os(name)),
+                _ => std::env::var_os(name),
+            };
+            if let Some(value) = value {
                 environment.variables.insert(name.to_owned(), value);
             }
         }

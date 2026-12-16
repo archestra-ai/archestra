@@ -9,8 +9,6 @@ import { MonoChip, RatingCell, TitleCell } from "./dreamer-ui";
 import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
 import {
   CHANGE_KIND_LABELS,
-  type DreamerScopeFilter,
-  matchesScopeFilter,
   proposalTitle,
   SCOPE_LABELS,
   sessionsLabel,
@@ -18,13 +16,14 @@ import {
 
 export function ProposalsTab({
   runId,
-  scopes,
+  owner,
   ready,
   hasActiveFilters,
   onClearFilters,
 }: {
   runId: string | undefined;
-  scopes: DreamerScopeFilter;
+  /** The owner filter as the server takes it; undefined for all. */
+  owner: string | undefined;
   /** False until the run to show is known. */
   ready: boolean;
   hasActiveFilters: boolean;
@@ -33,6 +32,7 @@ export function ProposalsTab({
   const router = useRouter();
   const proposals = useDreamerProposals({
     runId,
+    owner,
     enabled: ready,
   });
 
@@ -48,9 +48,7 @@ export function ProposalsTab({
   return (
     <DataTable
       columns={columns}
-      data={(proposals.data ?? []).filter((item) =>
-        matchesScopeFilter(item, scopes),
-      )}
+      data={proposals.data ?? []}
       flexibleColumnIds={["proposal"]}
       hideSelectedCount
       urlPagination

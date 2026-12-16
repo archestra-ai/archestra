@@ -113,9 +113,9 @@ pub(crate) fn apply(
     )];
     record(&entries)?;
 
-    let failure = || {
+    let failure = |reason: String| {
         StepError::Failed(format!(
-            "Could not register the \"{name}\" marketplace. Shared skills were not installed."
+            "Could not register the \"{name}\" marketplace: {reason}. Shared skills were not installed."
         ))
     };
     let add = [
@@ -134,6 +134,15 @@ pub(crate) fn apply(
         "user",
         name.as_str(),
     ];
+    // A run that ended well, or why it did not.
+    let succeeded = |output: CommandOutput| {
+        let shown = format!("`{} plugin marketplace add`", cx.app.command);
+        match output.code {
+            _ if output.success => Ok(output),
+            Some(code) => Err(format!("{shown} failed with exit code {code}")),
+            None => Err(format!("{shown} failed")),
+        }
+    };
     let updating = || {
         cx.progress.line(Line::Say(format!(
             "Updating the \"{name}\" marketplace source"
@@ -146,23 +155,25 @@ pub(crate) fn apply(
         State::Replace => {
             (cx.edit.before_change)()?;
             updating();
-            run_app(cx, &remove, &secrets);
-            if !run_app(cx, &add, &secrets).is_some_and(|output| output.success) {
-                return Err(failure());
-            }
+            let _ = run_app(cx, &remove, &secrets);
+            run_app(cx, &add, &secrets)
+                .and_then(succeeded)
+                .map_err(failure)?;
         }
         State::Add => {
             (cx.edit.before_change)()?;
             match run_app(cx, &add, &secrets) {
-                Some(output) if output.success => {}
-                Some(output) if output.output.contains(SOURCE_DIFFERS) => {
+                Ok(output) if output.success => {}
+                Ok(output) if output.output.contains(SOURCE_DIFFERS) => {
                     updating();
-                    run_app(cx, &remove, &secrets);
-                    if !run_app(cx, &add, &secrets).is_some_and(|output| output.success) {
-                        return Err(failure());
-                    }
+                    let _ = run_app(cx, &remove, &secrets);
+                    run_app(cx, &add, &secrets)
+                        .and_then(succeeded)
+                        .map_err(failure)?;
                 }
-                _ => return Err(failure()),
+                added => {
+                    added.and_then(succeeded).map_err(failure)?;
+                }
             }
         }
     }
@@ -203,13 +214,20 @@ pub(crate) fn apply(
 }
 
 /// Runs the app's command with `args`, prints its output with the secrets
-/// replaced, and returns how it ended. `None`: it could not start.
-fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Option<CommandOutput> {
-    let program = cx.runner.find(&cx.app.command, cx.command_env)?;
+/// replaced, and returns how it ended. `Err`: why it did not run.
+fn run_app(cx: &StepCx<'_>, args: &[&str], secrets: &[String]) -> Result<CommandOutput, String> {
+    let command = &cx.app.command;
+    let program = cx
+        .runner
+        .find(command, cx.command_env)
+        .ok_or_else(|| format!("archestra could not find `{command}` on the PATH"))?;
     let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-    let output = cx.runner.run(&program, &args, cx.command_env).ok()?;
+    let output = cx
+        .runner
+        .run(&program, &args, cx.command_env)
+        .map_err(|error| format!("`{command}` could not start: {error}"))?;
     show_output(cx.progress, &output.output, secrets);
-    Some(output)
+    Ok(output)
 }
 
 /// The commit check: the marketplace is declared in `settings.json`.

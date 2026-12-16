@@ -1,0 +1,75 @@
+<!doctype html>
+<!--
+  Source of dmg-background.tiff, the background of the Archestra.dmg window.
+  It uses the web UI's caffeine light theme (platform/frontend/src/app/themes.css),
+  Geist, and the lucide arrow-right shape. Icon centres must match
+  icon_locations in dmg-settings.py.
+
+  Rebuild after changing it (from this directory, on macOS):
+    chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    for s in 1 2; do
+      "$chrome" --headless --hide-scrollbars --force-device-scale-factor=$s \
+        --window-size=640,360 --screenshot="$PWD/bg-$s.png" "file://$PWD/dmg-background.html"
+    done
+    tiffutil -cathidpicheck bg-1.png bg-2.png -out dmg-background.tiff && rm bg-1.png bg-2.png
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: "Geist";
+        src: url("../../../frontend/src/fonts/Geist-Variable.woff2") format("woff2");
+        font-weight: 100 900;
+      }
+      :root {
+        --background: oklch(0.976 0.002 78.3);
+        --foreground: oklch(0.216 0.006 56);
+        --muted-foreground: oklch(0.511 0.011 62.4);
+      }
+      html,
+      body {
+        margin: 0;
+        width: 640px;
+        height: 360px;
+        overflow: hidden;
+        background: var(--background);
+        font-family: "Geist", sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      svg {
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+      p {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 286px;
+        margin: 0;
+        text-align: center;
+        font-size: 13px;
+        font-weight: 450;
+        letter-spacing: -0.005em;
+        color: var(--muted-foreground);
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Icons are centred at (176, 160) and (464, 160); the arrow sits between them. -->
+    <svg width="640" height="360" viewBox="0 0 640 360" fill="none">
+      <g
+        stroke="var(--foreground)"
+        stroke-opacity="0.55"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M268 160h104" />
+        <path d="m362 150 10 10-10 10" />
+      </g>
+    </svg>
+    <p>Drag Archestra to Applications, then open it from there.</p>
+  </body>
+</html>

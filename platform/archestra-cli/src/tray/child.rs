@@ -42,6 +42,10 @@ impl Program for ChildProgram {
         self.run_watched(arguments, cancel, &mut |_| {})
     }
 
+    fn answers(&self, base_url: &str) -> Option<bool> {
+        Some(super::snapshot::answers(base_url))
+    }
+
     fn run_watched(
         &self,
         arguments: &[String],
@@ -59,6 +63,10 @@ impl Program for ChildProgram {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // The run finds the apps' commands where a terminal does.
+        if let Some(path) = crate::user_path::path() {
+            command.env("PATH", path);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

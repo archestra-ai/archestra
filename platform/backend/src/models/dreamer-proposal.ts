@@ -1,6 +1,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import {
+  type DreamerOwnerFilter,
   type DreamerViewer,
   dreamerVisibility,
   proposalPeopleCount,
@@ -16,6 +17,7 @@ class DreamerProposalModel {
     viewer: DreamerViewer;
     runId?: string;
     insightId?: string;
+    owner?: DreamerOwnerFilter;
   }) {
     return db
       .select(proposalColumns())
@@ -23,6 +25,7 @@ class DreamerProposalModel {
       .where(
         and(
           dreamerVisibility.proposal(params.viewer),
+          dreamerVisibility.proposalOwner(params.viewer, params.owner),
           params.runId === undefined
             ? undefined
             : eq(schema.dreamerProposalsTable.runId, params.runId),

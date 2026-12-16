@@ -892,8 +892,8 @@
     "searchText": "change authentication settings, sign-in options, require two-factor 2FA, session lifetime, default role for new members, departing member items heir"
   },
   "update_connection_settings": {
-    "definitionHash": "ecfd59b19d90fc675c9121879da1dcd726fabfd276477dce47537dd18c902286",
-    "searchText": "change Connect page settings, default MCP gateway, shown clients, client provider keys, offer skills and LLM proxy, onboarding connection options"
+    "definitionHash": "1703ffbd21326ecb6a9075a64d38911b1656b365d5bea4dd0d5f4c0f8aa695f4",
+    "searchText": "change Connect page settings, default MCP gateway, shown clients, client provider keys, offer skills, plugins and LLM proxy, beta desktop app and CLI setup, bash PowerShell installer, onboarding connection options"
   },
   "update_default_environment": {
     "definitionHash": "ab807fa5258be4987e1f96ec3cb5c17a21a81a3e2c4c3a575116206a315fc394",

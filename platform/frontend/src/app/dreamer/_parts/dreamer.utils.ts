@@ -37,6 +37,32 @@ export function runLabel(run: DreamerRun): string {
   ].join(" · ");
 }
 
+/**
+ * Where the run is: "Queued", "Grouper · 12 calls · 300 sessions",
+ * "Done · 41 calls · 300 sessions", "Failed: <error>".
+ */
+export function runStatusLabel(run: DreamerRun): string {
+  if (run.status === "failed") return `Failed: ${run.error ?? "unknown error"}`;
+  if (run.status === "queued") return "Queued";
+  if (run.status === "running" && run.stage === "miner") {
+    return `Miner ${run.sessionsMined}/${run.sessions ?? 0}`;
+  }
+  const step =
+    run.status === "done"
+      ? "Done"
+      : run.stage === "curator"
+        ? "Curator"
+        : run.stage === "grouper"
+          ? "Grouper"
+          : "Reading sessions";
+  const calls = `${run.callsDone} ${run.callsDone === 1 ? "call" : "calls"}`;
+  const sessions =
+    run.sessions === null
+      ? null
+      : `${run.sessions} ${run.sessions === 1 ? "session" : "sessions"}`;
+  return [step, calls, sessions].filter(Boolean).join(" · ");
+}
+
 /** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */
 export function formatDay(day: string): string {
   return format(parseISO(day), "d MMM");
@@ -174,46 +200,28 @@ export function dreamerSendPrompt(
   ].join("\n");
 }
 
-// === The scope filter ===
+// === The owner filter ===
 
-/** Which items a Dreamer list shows, by their scope: Personal and Shared. */
-export type DreamerScopeFilter = Record<DreamerScope, boolean>;
+/**
+ * Which items a Dreamer list shows: all, "mine" (with an entry of mine),
+ * "shared", or the user id of one person (a dreamer admin's pick).
+ */
+export const OWNER_ALL = "all";
 
-export const DEFAULT_SCOPE_FILTER: DreamerScopeFilter = {
-  personal: true,
-  team: true,
-};
-
-/** The `scope` URL parameter ("personal,team"); missing or empty is the default. */
-export function parseScopeFilter(raw: string | null): DreamerScopeFilter {
-  const picked = new Set((raw ?? "").split(",").filter(Boolean));
-  const filter = {
-    personal: picked.has("personal"),
-    team: picked.has("team"),
-  };
-  return filter.personal || filter.team ? filter : DEFAULT_SCOPE_FILTER;
+/** The `owner` URL parameter; missing is all. */
+export function parseOwnerFilter(raw: string | null): string {
+  return raw || OWNER_ALL;
 }
 
-/** The URL parameter for the filter, or null for the default. */
-export function serializeScopeFilter(
-  filter: DreamerScopeFilter,
-): string | null {
-  const value = SCOPES.filter((scope) => filter[scope]).join(",");
-  return value === SCOPES.join(",") ? null : value;
-}
-
-/** "Personal · Shared", "Personal" */
-export function scopeFilterSummary(filter: DreamerScopeFilter): string {
-  return SCOPES.filter((scope) => filter[scope])
-    .map((scope) => SCOPE_LABELS[scope])
-    .join(" · ");
-}
-
-export function matchesScopeFilter(
-  item: { scope: DreamerScope },
-  filter: DreamerScopeFilter,
-): boolean {
-  return filter[item.scope];
+/** The owner a list asks the server for; undefined for all. */
+export function ownerQuery(
+  owner: string,
+  tab: "records" | "items",
+): string | undefined {
+  if (owner === OWNER_ALL) return undefined;
+  // A record is never shared: that pick shows all records.
+  if (tab === "records" && owner === "shared") return undefined;
+  return owner;
 }
 
 // === internal ===

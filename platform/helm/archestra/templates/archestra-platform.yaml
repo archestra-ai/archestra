@@ -234,6 +234,16 @@ spec:
             periodSeconds: {{ .Values.archestra.probes.readiness.periodSeconds }}
             timeoutSeconds: {{ .Values.archestra.probes.readiness.timeoutSeconds }}
             failureThreshold: {{ .Values.archestra.probes.readiness.failureThreshold }}
+          {{- $preStopSeconds := include "archestra-platform.shutdownPreStop" . | int }}
+          {{- if gt $preStopSeconds 0 }}
+          # Keep serving while load balancers and proxies stop routing to this
+          # terminating pod: the stop signal, after which the server refuses
+          # new requests, follows this hook. The slim image has no sleep binary.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["node", "-e", "setTimeout(() => {}, {{ mul $preStopSeconds 1000 }})"]
+          {{- end }}
           {{- include "archestra-platform.volumeMounts" . | nindent 10 }}
       {{- include "archestra-platform.scheduling" (dict "global" .Values.archestra "tier" .Values.archestra.web) | nindent 6 }}
       {{- with .Values.archestra.topologySpreadConstraints }}

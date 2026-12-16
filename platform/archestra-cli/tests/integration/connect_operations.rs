@@ -350,7 +350,7 @@ fn several_first_clients_connect_with_one_approval_and_no_sign_in() {
 
     // The summary names the client that the run left out, and why.
     assert!(
-        text.contains("Left out: Pi") || !text.contains("Left out:"),
+        text.contains("Connect Pi on the Connect page.") || !text.contains("on the Connect page."),
         "{text}"
     );
 }
@@ -1137,7 +1137,7 @@ fn connect_all_connects_again_and_asks_one_approval_for_the_first_time_clients()
     assert!(
         person
             .text()
-            .contains("Every client that archestra can connect to"),
+            .contains("Claude Code and Cursor are already connected to"),
         "{}",
         person.text()
     );

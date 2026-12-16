@@ -71,6 +71,26 @@ describe("PATCH /api/organization/connection-settings", () => {
     expect((await read()).json().connectionPageHidden).toBe(false);
   });
 
+  test("the beta Connect app starts on, turns off, and survives unrelated saves", async () => {
+    const read = () => app.inject({ method: "GET", url: "/api/organization" });
+    const save = (payload: Record<string, unknown>) =>
+      app.inject({
+        method: "PATCH",
+        url: "/api/organization/connection-settings",
+        payload,
+      });
+    expect((await read()).json().connectionAppEnabled).toBe(true);
+    const off = await save({ connectionAppEnabled: false });
+    expect(off.statusCode, off.body).toBe(200);
+    expect(off.json().connectionAppEnabled).toBe(false);
+    expect(
+      (await save({ connectionDefaultClientId: "cursor" })).statusCode,
+    ).toBe(200);
+    expect((await read()).json().connectionAppEnabled).toBe(false);
+    expect((await save({ connectionAppEnabled: true })).statusCode).toBe(200);
+    expect((await read()).json().connectionAppEnabled).toBe(true);
+  });
+
   test("a member can read visibility but cannot change it", async ({
     makeUser,
     makeMember,

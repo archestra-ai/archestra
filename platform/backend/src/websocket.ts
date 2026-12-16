@@ -13,7 +13,7 @@ import {
   type ServerWebSocketMessage,
 } from "@archestra/shared";
 import type * as k8s from "@kubernetes/client-node";
-import type { WebSocket, WebSocketServer } from "ws";
+import type { RawData, WebSocket, WebSocketServer } from "ws";
 import { WebSocket as WS, WebSocketServer as WSS } from "ws";
 import { z } from "zod";
 import { userHasPermission } from "@/auth";
@@ -147,10 +147,15 @@ type MessageHandler = (
   clientContext: WebSocketClientContext,
 ) => Promise<void> | void;
 
+/** How long stop() lets an upgraded socket close by itself before destroying it. */
+const UPGRADED_SOCKET_CLOSE_GRACE_MS = 1000;
+
 /** @public — exported for testability (one instance per simulated replica) */
 export class WebSocketService {
   private wss: WebSocketServer | null = null;
   private httpServers: Server[] = [];
+  /** Every socket this service took over from an HTTP server and is still open. */
+  private readonly upgradedSockets = new Set<Duplex>();
   private upgradeListener:
     | ((request: IncomingMessage, socket: Duplex, head: Buffer) => void)
     | null = null;
@@ -375,6 +380,8 @@ export class WebSocketService {
     this.wss = wss;
     this.httpServers = httpServers;
     this.upgradeListener = (request, socket, head) => {
+      this.upgradedSockets.add(socket);
+      socket.once("close", () => this.upgradedSockets.delete(socket));
       const pathname = (request.url ?? "").split("?")[0];
       if (pathname === path) {
         wss.handleUpgrade(request, socket, head, (ws) =>
@@ -433,9 +440,21 @@ export class WebSocketService {
     this.wss.on(
       "connection",
       async (ws: WebSocket, request: IncomingMessage) => {
+        // The client sends as soon as the upgrade completes, before
+        // authentication below has resolved. Hold those messages and handle
+        // them once it has, in order: an emitter drops events nobody listens
+        // for, and a subscription lost here never streams anything.
+        const earlyMessages: RawData[] = [];
+        let handleRawMessage: ((data: RawData) => void) | null = null;
+        ws.on("message", (data: RawData) => {
+          if (handleRawMessage) handleRawMessage(data);
+          else earlyMessages.push(data);
+        });
+
         const clientContext = await this.authenticateConnection(request);
 
         if (!clientContext) {
+          earlyMessages.length = 0;
           logger.debug(
             {
               clientAddress:
@@ -459,7 +478,7 @@ export class WebSocketService {
           "WebSocket client connected",
         );
 
-        ws.on("message", async (data) => {
+        handleRawMessage = async (data) => {
           try {
             const message = JSON.parse(data.toString());
             const validatedMessage =
@@ -475,7 +494,8 @@ export class WebSocketService {
               },
             });
           }
-        });
+        };
+        for (const data of earlyMessages.splice(0)) handleRawMessage(data);
 
         ws.on("close", () => {
           this.unsubscribeMcpLogs(ws);
@@ -1067,7 +1087,10 @@ export class WebSocketService {
         session,
         maxTranscriptBytes: RETAINED_LOG_BYTES,
         throwOnStreamError: true,
-        onTextDelta: (chunk) => stream.write(chunk),
+        // Not onTextDelta: that is a bounded preview, and a viewer that
+        // joins after it is spent would see the run's oldest output, then
+        // nothing more while the run goes on.
+        onTerminalOutput: (chunk) => stream.write(chunk),
       });
       await output.follow(abortController.signal, lines);
       stream.end();
@@ -2175,6 +2198,17 @@ export class WebSocketService {
         logger.info("WebSocket server closed");
       });
       this.wss = null;
+    }
+
+    // An upgraded socket is no longer an HTTP connection: closeAllConnections()
+    // skips it, and the HTTP server's close() waits for it. Clients get a
+    // moment to finish the close handshake; realtime sessions and peers that
+    // do not answer are cut, so shutdown is not held until its deadline.
+    const stillOpen = [...this.upgradedSockets];
+    if (stillOpen.length > 0) {
+      setTimeout(() => {
+        for (const socket of stillOpen) socket.destroy();
+      }, UPGRADED_SOCKET_CLOSE_GRACE_MS).unref();
     }
   }
 

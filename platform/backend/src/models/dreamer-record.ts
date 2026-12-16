@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import type { DreamerRecordInput } from "@/types/dreamer";
 import {
+  type DreamerOwnerFilter,
   type DreamerViewer,
   dreamerVisibility,
   qualified,
@@ -53,8 +54,12 @@ class DreamerRecordModel {
     viewer: DreamerViewer;
     limit: number;
     offset: number;
+    owner?: DreamerOwnerFilter;
   }) {
-    const where = dreamerVisibility.record(params.viewer);
+    const where = and(
+      dreamerVisibility.record(params.viewer),
+      dreamerVisibility.recordOwner(params.viewer, params.owner),
+    );
     const [rows, [{ total }]] = await Promise.all([
       db
         .select(summaryColumns)
@@ -77,6 +82,22 @@ class DreamerRecordModel {
         .where(where),
     ]);
     return { rows, total };
+  }
+
+  /** The people with a record in the organization, by name. */
+  static async findPeople(organizationId: string) {
+    return db
+      .selectDistinct({
+        userId: schema.dreamerRecordsTable.userId,
+        name: schema.usersTable.name,
+      })
+      .from(schema.dreamerRecordsTable)
+      .innerJoin(
+        schema.usersTable,
+        eq(schema.usersTable.id, schema.dreamerRecordsTable.userId),
+      )
+      .where(eq(schema.dreamerRecordsTable.organizationId, organizationId))
+      .orderBy(asc(schema.usersTable.name));
   }
 
   /** The record, with its tasks and problems, when the viewer may read it. */
@@ -239,9 +260,20 @@ class DreamerRecordModel {
       );
   }
 
-  /** Every record of the organization, for the dreamer job, which reads them all. */
-  static async findForJob(organizationId: string) {
+  /** The records a run reads, oldest first: those of the uploaded sessions it took. */
+  static async findForJob(organizationId: string, codingSessionIds: string[]) {
     const table = schema.dreamerRecordsTable;
+    const sessions = schema.codingSessionsTable;
+    // A record is of a session, or of one of its pieces: `<session>-c1`, ...
+    const ofTheSessions = sql`exists (
+      select 1 from ${sessions} cs
+      where cs.id = any(${sql.param(codingSessionIds)}::uuid[])
+        and cs.user_id = ${table.userId}
+        and (
+          ${table.sessionId} = cs.session_id
+          or left(${table.sessionId}, length(cs.session_id) + 2) = cs.session_id || '-c'
+        )
+    )`;
     return db
       .select({
         id: table.id,
@@ -253,7 +285,7 @@ class DreamerRecordModel {
         problems: table.problems,
       })
       .from(table)
-      .where(eq(table.organizationId, organizationId))
+      .where(and(eq(table.organizationId, organizationId), ofTheSessions))
       .orderBy(asc(table.day), asc(table.sessionId), asc(table.id));
   }
 }

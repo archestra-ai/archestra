@@ -9,8 +9,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ARCHESTRA_DEV_LITE_STATE_DIR
 ARCHESTRA_DEV_LITE_STATE_DIR="$(mktemp -d)"
 trap 'rm -rf "$ARCHESTRA_DEV_LITE_STATE_DIR"' EXIT
+# The checkout's own .env gives a stack its ports and database (the dev VM
+# writes them there). Set empty here, they stay at their defaults.
+export ARCHESTRA_DEV_EXTERNAL_DATABASE="" ARCHESTRA_FRONTEND_PORT="" ARCHESTRA_METRICS_PORT="" \
+  ARCHESTRA_DEV_LITE_BACKEND_PORT="" ARCHESTRA_DEV_LITE_WIREMOCK_PORT="" ARCHESTRA_DEV_LITE_A2A_PORT="" \
+  ARCHESTRA_DEV_LITE_KEYCLOAK_PORT="" ARCHESTRA_DEV_LITE_KEYCLOAK_MANAGEMENT_PORT=""
 # shellcheck source=dev-lite.sh
 source "$SCRIPT_DIR/dev-lite.sh"
+# Not the dev VM, wherever the checks run; `shared` below is.
+on_shared_machine() { return 1; }
 mkdir -p "$LOG_DIR"
 # A stack without a cluster: the kubeconfig `up` writes does not exist.
 ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/env"
@@ -196,6 +203,88 @@ out="$(backend_start build)"
 check "in build mode it serves the build" fails grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_URL" <<<"$out"
 check "and records that" grep -qx "serves built" <<<"$out"
 check "the backend listens on the app's port" grep -q "ARCHESTRA_PORT=$FRONTEND_PORT" <<<"$out"
+# --- several stacks on one machine (the dev VM) ---------------------------
+shared() { (on_shared_machine() { return 0; }; "$@"); }
+check "in the dev VM the dev server starts on demand" gives lazy shared outside default_frontend_mode
+check "and the backend runs without source maps" gives "" shared outside backend_node_flags
+check "and without the watcher" fails shared outside backend_watch
+check "an Agent Runtime in the dev VM still gets a build" gives build shared inside default_frontend_mode
+check "ARCHESTRA_DEV_LITE_FRONTEND still chooses there" gives dev shared outside with_frontend dev default_frontend_mode
+out="$(frontend_start lazy)"
+check "lazy mode builds nothing" fails grep -qx built <<<"$out"
+check "and starts no server: a page request does" fails grep -q "^started" <<<"$out"
+check "lazy mode is recorded" grep -q "mode lazy" <<<"$out"
+out="$(backend_start lazy)"
+check "in lazy mode the backend forwards pages to the dev server" grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT" <<<"$out"
+check "and is given the command that starts it" grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=.*dev-lite.sh.*frontend.*start" <<<"$out"
+check "in dev mode it is given no such command" fails grep -q "DEV_SERVER_START_COMMAND" <<<"$(backend_start dev)"
+check "a lazy frontend is served once the backend runs" test "$(ALIVE=backend; echo lazy > "$FRONTEND_MODE_FILE"; echo dev > "$BACKEND_SERVES_FILE"; frontend_alive && echo yes)" = yes
+check "outside the dev VM the orchestrator setting is left to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$out"
+check "in the dev VM the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(shared backend_start lazy)"
+# What the backend's start command runs, and what the idle watcher runs.
+lazy_frontend() {
+  (
+    ALIVE="${LAZY_ALIVE-backend}"
+    require_platform_dir() { :; }
+    stack_lock() { :; }
+    free_ports() { :; }
+    start_session() { echo "started $1"; }
+    stop_session() { echo "stopped $1"; }
+    echo "${LAZY_MODE:-lazy}" > "$FRONTEND_MODE_FILE"
+    cmd_frontend "$@" 2>&1
+  )
+}
+check "frontend start starts the dev server" grep -qx "started frontend" <<<"$(lazy_frontend start)"
+check "a running dev server is not started again" fails grep -q "^started" <<<"$(LAZY_ALIVE="backend frontend" lazy_frontend start)"
+check "frontend start needs a running backend" grep -q "backend is not running" <<<"$(LAZY_ALIVE="" lazy_frontend start || true)"
+check "frontend start is refused outside lazy mode" fails eval 'LAZY_MODE=dev lazy_frontend start >/dev/null'
+check "frontend stop stops the dev server alone" grep -qx "stopped frontend" <<<"$(LAZY_ALIVE="backend frontend" lazy_frontend stop)"
+paused_frontend_start() { (touch "$PAUSED_FILE"; lazy_frontend start); rm -f "$PAUSED_FILE"; }
+check "frontend start is refused while a heavy command has the stack paused" grep -q "paused for a memory-heavy command" <<<"$(paused_frontend_start || true)"
+# idle-stop: the dev VM's watcher, for a stack nobody uses.
+idle_stop() {
+  (
+    ALIVE="${IDLE_ALIVE-backend frontend}"
+    require_platform_dir() { :; }
+    stack_lock() { :; }
+    stop_session() { echo "stopped $1"; }
+    echo lazy > "$FRONTEND_MODE_FILE"; echo dev > "$BACKEND_SERVES_FILE"
+    cmd_idle_stop 2>&1
+  )
+}
+rm -f "$PAUSED_FILE" "$IDLE_FILE" "$KEYCLOAK_REQUESTED_FILE"
+out="$(idle_stop)"
+check "idle-stop stops the frontend and the backend" test "$(grep -c '^stopped' <<<"$out")" = 2
+check "and records what it stopped, for up" grep -qx "frontend=lazy" "$IDLE_FILE"
+rm -f "$IDLE_FILE"
+touch "$PAUSED_FILE"
+check "idle-stop leaves a stack a heavy command paused" fails grep -q "^stopped" <<<"$(idle_stop)"
+check "and writes no marker for it" test ! -e "$IDLE_FILE"
+rm -f "$PAUSED_FILE"
+check "idle-stop leaves a stack started for the e2e suite" fails grep -q "^stopped" <<<"$(IDLE_ALIVE="backend frontend wiremock a2a" idle_stop)"
+check "idle-stop of a stopped stack writes no marker" test -z "$(IDLE_ALIVE="" idle_stop >/dev/null; ls "$IDLE_FILE" 2>/dev/null)"
+# A stack's own tmux server, ports and database.
+other_stack() { (ARCHESTRA_DEV_LITE_STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/other" bash -c 'source "$1"; echo "$TMUX_SOCKET"' _ "$SCRIPT_DIR/dev-lite.sh"); }
+check "a stack with a state dir of its own has a tmux server of its own" test "$(other_stack)" != "$TMUX_SOCKET"
+check "the default state dir keeps the tmux server's name" test "$(ARCHESTRA_DEV_LITE_STATE_DIR="" bash -c 'source "$1"; echo "$TMUX_SOCKET"' _ "$SCRIPT_DIR/dev-lite.sh")" = archestra-dev-lite
+ports_of() { (ARCHESTRA_FRONTEND_PORT=17000 ARCHESTRA_DEV_LITE_BACKEND_PORT=23000 ARCHESTRA_METRICS_PORT=22050 bash -c 'source "$1"; echo "$FRONTEND_PORT $BACKEND_PORT $METRICS_PORT $VITE_PORT"' _ "$SCRIPT_DIR/dev-lite.sh"); }
+check "a stack's ports come from its settings" test "$(ports_of)" = "17000 23000 22050 19173"
+# A listener of another checkout is another stack's server: never killed.
+(cd /tmp && exec sleep 30) & foreign=$!
+(cd "$PLATFORM_DIR" && exec sleep 30) & own=$!
+sleep 0.2
+check "a process of another folder is not this stack's" fails own_process "$foreign"
+check "a process of this checkout is" own_process "$own"
+kill "$foreign" "$own" 2>/dev/null || true
+# The database of a server the stack does not own.
+external() { (external_database() { return 0; }; env_value() { [ "$1" = ARCHESTRA_DATABASE_URL ] && printf 'postgresql://archestra:x@localhost:5432/archestra_stack_7?schema=public'; }; "$@"); }
+check "an external database's URL is the one in .env" gives "postgresql://archestra:x@localhost:5432/archestra_stack_7?schema=public" external database_url
+external_start() { (db_ready() { return 0; }; initdb() { echo initdb; }; pg_ctl() { echo pg_ctl; }; external start_postgres); }
+check "an external database is never initialised or started" test -z "$(external_start)"
+check "an external database that does not answer stops the start" fails eval '(db_ready() { return 1; }; external start_postgres) 2>/dev/null'
+external_env() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/external.env"; printf 'ARCHESTRA_DATABASE_URL=postgresql://kept\n' > "$ENV_FILE"; external_database() { return 0; }; ensure_env 0 0 >/dev/null 2>&1; grep '^ARCHESTRA_DATABASE_URL=' "$ENV_FILE"); }
+check "and its URL in .env is left alone" test "$(external_env)" = "ARCHESTRA_DATABASE_URL=postgresql://kept"
+
 # vite empties its output directory first: a failed frontend build leaves the
 # last one, also under a caller's `if`, which switches errexit off.
 failed_frontend_build() {

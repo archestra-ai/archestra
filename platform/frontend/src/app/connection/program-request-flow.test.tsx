@@ -259,6 +259,33 @@ describe("the approval page for a request of the archestra program", () => {
     });
   });
 
+  test("a row the Connect page's click asked for starts from the page's choices", async () => {
+    showRequest([
+      {
+        // The earlier setup routed models and had no skills.
+        ...app("claude-code", "update", {
+          mcpGatewayId: "gw-earlier",
+          provider: "anthropic",
+          includeSkills: false,
+          skillIds: [],
+        }),
+        // On the page: skills on, the LLM proxy off, one plugin kept.
+        fromPage: { exclude: ["proxy"], gateway: "gw-1", plugins: ["review"] },
+      },
+    ]);
+    const claude = await screen.findByRole("region", { name: "Claude Code" });
+    expect(
+      within(claude).getByText("Starts from your choices on the Connect page."),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(panelProps.get("claude-code")).toMatchObject({
+        exclude: ["proxy"],
+        pluginSlugs: ["review"],
+        mcpGatewayId: "gw-1",
+      }),
+    );
+  });
+
   test("a setup revoked in Archestra shows as its own row and is approved with the others", async () => {
     showRequest([
       app("claude-code", "current", { source: "receipt" }, true),
@@ -414,6 +441,7 @@ function app(
           ...previous,
         } as RequestedApp["previous"])
       : null,
+    fromPage: null,
     revokedInArchestra,
   };
 }

@@ -5,9 +5,9 @@
 //! thread-local of that thread. Each click runs on a thread of its own (a
 //! worker), so the menu never waits: a worker asks its questions in alerts
 //! that the main thread shows for it ([`dispatch2::run_on_main`]), and
-//! waits for the answer. The alerts, the menu and the status windows
-//! ([`status_window`]) are AppKit's own, in the person's appearance, light
-//! or dark.
+//! waits for the answer. The alerts and the menu are AppKit's own, in the
+//! person's appearance, light or dark. A run shows its steps in the submenu
+//! of its app, and the step that waits for the person is a notification.
 //!
 //! The tray icon is the app `~/Applications/Archestra.app`
 //! ([`super::launcher`]): macOS gives it the `archestra://` links as Apple
@@ -25,7 +25,8 @@
 //! may not be. A notice of a run that failed, with lines to read, is an
 //! alert with those lines.
 
-mod status_window;
+mod hosts_window;
+mod review_window;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -52,13 +53,16 @@ use objc2_foundation::{
 };
 use tracing::{debug, info, warn};
 
+use super::actions::sessions::{Confirmed, ReviewWindow};
 use super::actions::{
-    self, After, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
+    TextQuestion,
 };
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
 use super::login::{self, LaunchAgent};
 use super::model::{self, Action, Entry, Icon, Mark};
+use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{Launched, START_WAIT, TrayArgs, app_icons, brand, launcher, menu_bar};
@@ -112,6 +116,11 @@ pub(super) struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
+    /// The steps that waited for the person, notified once each.
+    prompts: Prompts,
+    /// Offers the review of the Claude Code sessions, once for each
+    /// context.
+    sessions: Arc<Watch>,
 }
 
 impl Shared {
@@ -414,7 +423,9 @@ fn show(
         login,
         check: Mutex::new(None),
         asked: Mutex::default(),
+        prompts: Prompts::default(),
         wake: Mutex::new(wake),
+        sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
     });
     TRAY.with_borrow_mut(|tray| {
         *tray = Some(Tray {
@@ -513,7 +524,9 @@ fn take_message(message: Message) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]): the badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// starts again from a program that an update installed meanwhile
+/// ([`super::instance::restart_for_installed`]). The badge
 /// of the item follows the network. The connected apps are asked whether
 /// they are signed in at the start, after a switch, and every ten minutes:
 /// that runs their commands.
@@ -525,6 +538,15 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
             *lock(&shared.check) = check;
+            // An update installed another program while the tray icon ran:
+            // it starts again from it, when no run or dialog is open.
+            if super::instance::restart_for_installed(
+                &shared.home,
+                super::instance::at_start(&shared.home),
+                shared.runs.quiet(),
+            ) {
+                DispatchQueue::main().exec_async(restart);
+            }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
@@ -549,6 +571,8 @@ fn refresh(mtm: MainThreadMarker) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
+    // The hosts window, while it is open, follows the hosts.
+    hosts_window::refresh(mtm);
     let check = lock(&shared.check).clone();
     let face = snapshot::face(&shared.home, check.as_ref());
     let base_url = current_base_url(&shared.home);
@@ -667,7 +691,8 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
     };
-    let env = Environment::of_this_process(&shared.home);
+    // AppKit waits for the menu: no wait for the user's shell here.
+    let env = Environment::of_this_process_now(&shared.home);
     let check = lock(&shared.check).clone();
     let asked = lock(&shared.asked).clone();
     let state = snapshot::read(&Sources {
@@ -678,6 +703,8 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
+        // "Dreamer upload" opens the review window of the sessions.
+        upload: true,
         // A line of a menu of macOS has an image before its title.
         signs: true,
     });
@@ -714,8 +741,12 @@ fn add_entries(
                 label,
                 action,
                 mark,
+                icon,
             } => {
                 let item = titled(mtm, label);
+                if let Some(picture) = icon.and_then(line_picture) {
+                    item.setImage(Some(&picture));
+                }
                 match action {
                     Some(action) => {
                         if let Some(help) = model::help(action) {
@@ -757,6 +788,53 @@ fn add_entries(
                 submenu.setAutoenablesItems(false);
                 add_entries(mtm, &submenu, entries, actions, controller);
                 item.setSubmenu(Some(&submenu));
+                item.setEnabled(true);
+                item
+            }
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+            } => {
+                // A part of a setup: its sign, and a check mark while it is
+                // on. A click turns it the other way.
+                let item = titled(mtm, label);
+                if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                    item.setImage(Some(&picture));
+                }
+                actions.push(action.clone());
+                item.setTag(actions.len() as isize);
+                // SAFETY: as for an item above: the controller lives for the
+                // life of the process.
+                unsafe {
+                    item.setTarget(Some(controller));
+                    item.setAction(Some(sel!(picked:)));
+                }
+                item.setEnabled(true);
+                if *on {
+                    item.setState(objc2_app_kit::NSControlStateValueOn);
+                }
+                item
+            }
+            Entry::Act {
+                label,
+                sign,
+                action,
+            } => {
+                // A step that a click does: its sign, and no check mark.
+                let item = titled(mtm, label);
+                if let Some(picture) = line_picture(Icon::sign(*sign)) {
+                    item.setImage(Some(&picture));
+                }
+                actions.push(action.clone());
+                item.setTag(actions.len() as isize);
+                // SAFETY: as for an item above: the controller lives for the
+                // life of the process.
+                unsafe {
+                    item.setTarget(Some(controller));
+                    item.setAction(Some(sel!(picked:)));
+                }
                 item.setEnabled(true);
                 item
             }
@@ -860,6 +938,11 @@ fn picked(tag: isize) {
     match action {
         // On this thread: the menu is the GUI.
         Action::Quit => quit(),
+        Action::ManageHosts => {
+            if let Some(mtm) = MainThreadMarker::new() {
+                hosts_window::show(mtm, &shared);
+            }
+        }
         action => work(&shared, move |seams| actions::perform(&action, seams)),
     }
 }
@@ -868,6 +951,8 @@ fn picked(tag: isize) {
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
     std::thread::spawn(move || {
+        // The restart after an update waits for it ([`Runs::quiet`]).
+        let _working = shared.runs.work();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let desktop = MacDesktop {
@@ -885,8 +970,11 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup: the menu shows it as it is now.
+        // A run may have changed a setup or the context: the menu shows
+        // them as they are now, and a new context may offer the review of
+        // the sessions.
         shared.ask_apps();
+        shared.sessions.wake();
         match after {
             After::Nothing => {}
             After::Quit => DispatchQueue::main().exec_async(quit),
@@ -894,6 +982,17 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             After::AskAgain => shared.ask_again(),
         }
     });
+}
+
+/// Asks once for each context whether to choose the Claude Code sessions
+/// to upload ([`actions::sessions::offer`]), on a worker.
+fn offer_sessions() {
+    if let Some(shared) = with_shared(Arc::clone) {
+        work(&shared, |seams| {
+            actions::sessions::offer(seams);
+            After::Nothing
+        });
+    }
 }
 
 /// Starts the tray icon again from the new program, and ends this one.
@@ -907,10 +1006,7 @@ fn restart() {
         Ok(_) => quit(),
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
-            let text = format!(
-                "The update is installed. Quit and start {} again to use it.",
-                shared.product()
-            );
+            let text = actions::restart_to_use(&shared.product());
             notify(
                 &shared,
                 Notice {
@@ -1142,18 +1238,20 @@ impl Desktop for MacDesktop {
         crate::bridge::open_url::open_url(url)
     }
 
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        let (shared, tracked) = (Arc::clone(&self.shared), Arc::clone(tracked));
-        run_on_main(move |mtm| status_window::show(mtm, &shared, &tracked));
+    /// The menu shows the steps when it opens; the step that waits for the
+    /// person is a notification.
+    fn status_changed(&self, tracked: &Arc<Tracked>) {
+        if let Some(notice) = self.shared.prompts.notice(tracked) {
+            notify(&self.shared, notice);
+        }
     }
 
-    fn status_changed(&self, tracked: &Arc<Tracked>) {
-        let tracked = Arc::clone(tracked);
-        DispatchQueue::main().exec_async(move || {
-            if let Some(mtm) = MainThreadMarker::new() {
-                status_window::changed(mtm, &tracked);
-            }
-        });
+    /// The review window of the sessions, on the main thread; this worker
+    /// waits for the person to confirm it.
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        let (send, receive) = mpsc::channel();
+        run_on_main(move |mtm| review_window::open(mtm, window, send));
+        receive.recv().ok().flatten()
     }
 }
 

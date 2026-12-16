@@ -50,6 +50,7 @@ import {
   ApiError,
   constructResponseSchema,
   generateErrorResponseSchema,
+  MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
   type McpGatewayCallSource,
   UuidOrSlugSchema,
 } from "@/types";
@@ -493,7 +494,11 @@ async function handleMcpPostRequest(
         /^grok-cli\//i.test(String(request.headers["user-agent"] ?? "")) ||
         request.headers["x-archestra-agent-id"] === "grok-build",
       cursorForms: isCursorClient(request.headers["user-agent"]),
-      openappaSession,
+      // The Guardrails log names this gateway beside each consult of the request.
+      openappaSession: openappaSession && {
+        ...openappaSession,
+        agent_id: profileId,
+      },
       currentToolCallId,
       agentId: profileId,
       tokenAuth: tokenAuthContext,
@@ -740,6 +745,7 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
         throw new ApiError(
           503,
           "Gateway authentication is busy. Retry shortly.",
+          MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
         );
       }
       logger.error({ err: error }, "Gateway rate-limit storage unavailable");
@@ -766,7 +772,11 @@ const mcpGatewayRoutes: FastifyPluginAsyncZod<{
     } catch (error) {
       if (!(error instanceof McpGatewayAuthenticationBusyError)) throw error;
       reply.header("Cache-Control", "no-store").header("Retry-After", 1);
-      throw new ApiError(503, "Gateway authentication is busy. Retry shortly.");
+      throw new ApiError(
+        503,
+        "Gateway authentication is busy. Retry shortly.",
+        MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+      );
     }
   };
   const extractRequestCredentials = async (

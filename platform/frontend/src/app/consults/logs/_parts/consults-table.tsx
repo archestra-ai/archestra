@@ -80,11 +80,10 @@ export function ConsultsTable() {
   const userFilter = searchParams.get("userId") || ALL_VALUE;
   const filters: GuardrailEventFilters = {
     type: type === ALL_VALUE ? undefined : type,
-    // A yell's agent, user and state, and a consult's source and outcome,
-    // apply only once the list holds that one kind. Each filter shows exactly
-    // when it applies.
-    agentId:
-      type === "yell" && agentFilter !== ALL_VALUE ? agentFilter : undefined,
+    // Consults and yells both name an agent. A yell's user and state, and a
+    // consult's source and outcome, apply only once the list holds that one
+    // kind. Each filter shows exactly when it applies.
+    agentId: agentFilter !== ALL_VALUE ? agentFilter : undefined,
     userId:
       type === "yell" && userFilter !== ALL_VALUE ? userFilter : undefined,
     search: searchParams.get("search") || undefined,
@@ -139,14 +138,13 @@ export function ConsultsTable() {
               kind: "consult",
               id: event.consult.id,
               view: toConsultView(event.consult),
+              agent: event.agent,
             }
           : { kind: "yell", id: event.yell.id, yell: event.yell },
       ),
     [response],
   );
   const { mutate: resolveYell, isPending: resolving } = resolve;
-  // Only yells name an agent, so a consults-only list has no agent column.
-  const showAgent = type !== "consult";
   const columns = useMemo(
     () =>
       buildGuardrailLogColumns({
@@ -160,9 +158,8 @@ export function ConsultsTable() {
         resolving,
         onResolve: (yell) =>
           resolveYell({ id: yell.id, resolved: !yell.resolvedAt }),
-        showAgent,
       }),
-    [rows, canResolve, resolving, resolveYell, showAgent],
+    [rows, canResolve, resolving, resolveYell],
   );
   const paginationMeta = response?.pagination;
 
@@ -218,9 +215,7 @@ export function ConsultsTable() {
                 ...(value !== "consult"
                   ? { outcome: null, externalName: null }
                   : {}),
-                ...(value !== "yell"
-                  ? { yellStatus: null, agentId: null, userId: null }
-                  : {}),
+                ...(value !== "yell" ? { yellStatus: null, userId: null } : {}),
               });
             }}
             ariaLabel="Record type"
@@ -257,7 +252,6 @@ export function ConsultsTable() {
                 updateUrlParams({
                   outcome: value === ALL_VALUE ? null : value,
                   yellStatus: null,
-                  agentId: null,
                   userId: null,
                 });
               }}
@@ -266,29 +260,25 @@ export function ConsultsTable() {
               inactiveValue={ALL_VALUE}
             />
           )}
-          {type === "yell" && (
-            <AgentSelector
-              mode="single"
-              flat
-              compactTrigger
-              remote={{ filters: { excludeBuiltIn: false } }}
-              value={agentFilter}
-              onValueChange={(value) =>
-                updateUrlParams({
-                  agentId: value === ALL_VALUE ? null : value,
-                  outcome: null,
-                  externalName: null,
-                })
-              }
-              sentinelOption={{ value: ALL_VALUE, label: "All Agents" }}
-              placeholder="Filter by Agent"
-              searchPlaceholder="Search agents…"
-              emptyMessage="No agents found."
-              className={filterControlClass({
-                active: agentFilter !== ALL_VALUE,
-              })}
-            />
-          )}
+          <AgentSelector
+            mode="single"
+            flat
+            compactTrigger
+            remote={{ filters: { excludeBuiltIn: false } }}
+            value={agentFilter}
+            onValueChange={(value) =>
+              updateUrlParams({
+                agentId: value === ALL_VALUE ? null : value,
+              })
+            }
+            sentinelOption={{ value: ALL_VALUE, label: "All Agents" }}
+            placeholder="Filter by Agent"
+            searchPlaceholder="Search agents…"
+            emptyMessage="No agents found."
+            className={filterControlClass({
+              active: agentFilter !== ALL_VALUE,
+            })}
+          />
           {type === "yell" && canSeeAllLogs && (
             <UserFilterSelect
               value={userFilter}

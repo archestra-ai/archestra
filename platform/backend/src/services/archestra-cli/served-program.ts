@@ -57,8 +57,8 @@ export function parseReportedProgram(
 
 /**
  * The systems with an app: macOS, where the program also comes as
- * Archestra.app, zipped (`Archestra-darwin-<cpu>.zip` in the download
- * folder).
+ * Archestra.app on a disk image (`Archestra-darwin-<cpu>.dmg` in the
+ * download folder).
  */
 const APP_TARGETS = ["darwin-arm64", "darwin-x86_64"] as const;
 
@@ -105,16 +105,16 @@ class ServedProgramService {
   }
 
   /**
-   * The macOS app for a target, Archestra.app zipped, or null when this
-   * deployment has none for it: another system, or a release from before
-   * the app. The browser saves it as `Archestra.zip`; Safari unpacks it.
+   * The macOS app for a target, Archestra.app on a disk image, or null when
+   * this deployment has none for it: another system, or a release from
+   * before the disk image. The browser saves it as `Archestra.dmg`.
    */
   async findAppFile(target: string): Promise<ServedProgramFile | null> {
     const parsed = parseProgramTarget(target);
     if (!parsed || !isAppTarget(parsed)) return null;
     const file = path.join(
       config.archestraCli.downloadDir,
-      `${APP_FILE_PREFIX}${parsed}.zip`,
+      `${APP_FILE_PREFIX}${parsed}.dmg`,
     );
     const stats = await stat(file).catch(() => null);
     if (!stats?.isFile()) return null;
@@ -195,7 +195,7 @@ const MANIFEST_FILE = "manifest.json";
 // white-label-ok: the file names of the `archestra` program's macOS app, which keeps its name in every deployment
 const APP_FILE_PREFIX = "Archestra-";
 // white-label-ok: the file names of the `archestra` program's macOS app, which keeps its name in every deployment
-const APP_DOWNLOAD_NAME = "Archestra.zip";
+const APP_DOWNLOAD_NAME = "Archestra.dmg";
 
 function isAppTarget(target: string): target is AppTarget {
   return (APP_TARGETS as readonly string[]).includes(target);

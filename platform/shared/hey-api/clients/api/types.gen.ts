@@ -105502,7 +105502,7 @@ export type UpdateConnectorData = {
                 clientSecret: string;
                 refreshToken?: string;
             };
-        };
+        } | null;
         schedule?: string;
         ftsLanguage?: TextSearchLanguageInput;
         permissionSyncIntervalSeconds?: number;

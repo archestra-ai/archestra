@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import db, { schema } from "@/database";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ManagedOauthClientModel from "@/models/managed-oauth-client";
+import ModelPoolModel from "@/models/model-pool";
 import { validateMCPGatewayToken } from "@/routes/mcp-gateway/utils";
 import { validateLlmOAuthAccessToken } from "@/routes/proxy/llm-proxy-auth";
 import { issueManagedOauthClientAccessToken } from "@/services/oauth-client-credentials";
@@ -443,4 +444,52 @@ test("creation, capability edits and deletion are audited without exposing secre
   expect(
     audits.find((row) => row.action === "oauthClient.updated")?.after,
   ).toMatchObject({ scopes: ["a2a"] });
+});
+
+test("a client_credentials client may reach the LLM proxy through model pools alone", async ({
+  makeMember,
+  makeSecret,
+  makeLlmProviderApiKey,
+}) => {
+  await makeMember(ctx.user.id, ctx.organizationId, { role: "admin" });
+  const secret = await makeSecret();
+  const key = await makeLlmProviderApiKey(ctx.organizationId, secret.id, {
+    provider: "openai",
+  });
+  const pool = await ModelPoolModel.create({
+    organizationId: ctx.organizationId,
+    input: {
+      name: "pool-only",
+      members: [
+        {
+          providerApiKeyId: key.id,
+          modelId: "gpt-4o",
+          priority: 1,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    },
+  });
+  const create = (payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "POST",
+      url: "/api/oauth-clients",
+      payload: {
+        name: "Pool-only client",
+        scopes: ["llm:proxy"],
+        includeFutureProviders: false,
+        providerApiKeys: [],
+        ...payload,
+      },
+    });
+
+  const poolOnly = await create({ modelPoolIds: [pool.id] });
+  expect(poolOnly.statusCode, poolOnly.body).toBe(200);
+  expect(poolOnly.json()).toMatchObject({
+    providerApiKeys: [],
+    modelPoolIds: [pool.id],
+  });
+  // With no provider key, pool or router the client could reach nothing.
+  expect((await create({ modelPoolIds: [] })).statusCode).toBe(400);
 });

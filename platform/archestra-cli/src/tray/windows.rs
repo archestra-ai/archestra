@@ -123,6 +123,9 @@ const QUIT_MESSAGE: u32 = WM_APP + 4;
 const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
 /// A run changed or ended: the menu that is open shows it.
 const MENU_CHANGED_MESSAGE: u32 = WM_APP + 6;
+/// A run started or ended: the icon is brought up to date now, not at the
+/// next tick of its timer.
+const REFRESH_MESSAGE: u32 = WM_APP + 7;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
@@ -401,8 +404,6 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
         balloon(&shared, actions::set_up_notice(home));
-    } else if args.after_update {
-        balloon(&shared, actions::updated_notice());
     }
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
@@ -579,6 +580,7 @@ unsafe extern "system" fn window_procedure(
         }
         RESTART_MESSAGE => restart(),
         QUIT_MESSAGE => quit(),
+        REFRESH_MESSAGE => refresh(),
         // The scale of the screen changed: the icon is made again for it.
         WM_DPICHANGED => refresh(),
         WM_SETTINGCHANGE => {
@@ -679,7 +681,8 @@ fn face_now(shared: &Shared) -> Face {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    snapshot::face(&shared.home, check.as_ref())
+    let leaving = shared.runs.leaving();
+    snapshot::face(&shared.home, check.as_ref(), leaving.as_deref())
 }
 
 /// The messages that other runs sent.
@@ -792,7 +795,9 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             runs: &shared.runs,
         };
         let after = job(&seams);
-        // The run ended: the menu that is open shows its end.
+        // The icon shows what the run left at once, and the menu that is
+        // open shows its end.
+        shared.window.post(REFRESH_MESSAGE);
         shared.window.post(MENU_CHANGED_MESSAGE);
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
@@ -1151,6 +1156,13 @@ impl Desktop for WinDesktop {
         if let Some(notice) = self.shared.prompts.notice(tracked) {
             balloon(&self.shared, notice);
         }
+    }
+
+    /// The icon shows the run at once: a disconnect is not connected from
+    /// its start.
+    fn run_started(&self, tracked: &Arc<Tracked>) {
+        self.status_changed(tracked);
+        self.shared.window.post(REFRESH_MESSAGE);
     }
 
     /// The dialog of the upload, on a thread of its own; this worker waits

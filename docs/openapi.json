@@ -416894,6 +416894,7 @@
                     ]
                   },
                   "credentials": {
+                    "nullable": true,
                     "type": "object",
                     "properties": {
                       "email": {

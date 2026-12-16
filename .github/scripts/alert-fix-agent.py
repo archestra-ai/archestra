@@ -73,6 +73,30 @@ KINDS = {
             "you ran."
         ),
     },
+    "gemini-catalog-drift": {
+        "title": "Gemini catalog check found Vertex AI models the Gemini rules do not handle",
+        "task": (
+            "The daily Gemini catalog check (`.github/workflows/gemini-catalog-check.yml`, backend script "
+            "`platform/backend/src/standalone-scripts/check-gemini-catalog.ts`) compared Google's live Vertex AI "
+            "catalog with the rules in `platform/shared/gemini-models.ts` and failed. Its log and job summary "
+            "list each model and its drift: `unrecognized` (a `gemini-` id no rule places, so it is dropped "
+            "from the catalog), `routed-to-region` (served only from `locations/global` but routed to the "
+            "configured region, so it 404s), or `unpriced-image-model` (no entry in "
+            "`platform/backend/src/services/media-pricing.ts`). Exit code 2 means the catalogs could not be "
+            "read: fix that cause (or report it) instead.\n\n"
+            "For each model, read Google's model page (docs.cloud.google.com/gemini-enterprise-agent-platform/"
+            "models/gemini/<model>, and the AI Studio model and pricing pages) and make Archestra handle it as "
+            "documented: the right catalog classification, global routing when only `global` serves it, image "
+            "output for image models, and when the page gives them, its limits and modalities in "
+            "`inferGeminiCapabilities` (`platform/backend/src/services/model-sync.ts`) and its prices in "
+            "`media-pricing.ts`. Prefer a rule that covers the model's family (a pattern for a named "
+            "release line) over a single id, so the next release needs no change. A model the platform cannot serve (an unsupported transport) belongs in the "
+            "excluded patterns, with the reason. Add each model to the tests next to its rule, cite the model "
+            "page in the code and the pull request, and run `pnpm --filter @backend check:gemini-catalog` "
+            "when you have Vertex AI access, or the unit tests when you do not. Never guess limits or prices: "
+            "leave out what Google does not document, and say so."
+        ),
+    },
     "release-image-cves": {
         "title": "Nightly release image scan found images a release would be held on",
         "task": (

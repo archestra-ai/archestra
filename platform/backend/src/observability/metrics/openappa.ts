@@ -68,7 +68,7 @@ type HelperOutcomeLabel =
   | "skipped"
   | Exclude<HelperConsultEnd["kind"], "answered">;
 
-export function helperOutcomeLabel(
+function helperOutcomeLabel(
   outcome: HelperConsultEnd,
   skipped: boolean,
 ): HelperOutcomeLabel {

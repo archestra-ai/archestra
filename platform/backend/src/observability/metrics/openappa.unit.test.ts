@@ -2,7 +2,6 @@
 import client from "prom-client";
 import { afterEach, expect, test, vi } from "vitest";
 import {
-  helperOutcomeLabel,
   initializeOpenappaMetrics,
   observeOpenappaHelperConsult,
   observeOpenappaAnnotatorOutcome,
@@ -162,8 +161,17 @@ test.each([
   { outcome: { kind: "error" }, skipped: false, label: "error" },
 ] as const)(
   "a consult settled as $outcome.kind (skipped: $skipped) is $label",
-  ({ outcome, skipped, label }) => {
-    expect(helperOutcomeLabel(outcome, skipped)).toBe(label);
+  async ({ outcome, skipped, label }) => {
+    initializeOpenappaMetrics();
+    observeOpenappaHelperConsult({
+      cohort: "github_context",
+      outcome,
+      skipped,
+      seconds: 0.5,
+    });
+    expect(await client.register.metrics()).toContain(
+      `openappa_helper_consult_duration_seconds_count{cohort="github_context",outcome="${label}"} 1`,
+    );
   },
 );
 

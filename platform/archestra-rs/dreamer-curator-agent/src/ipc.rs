@@ -30,6 +30,10 @@ pub struct PieceKey(pub String);
 pub struct BearerToken(String);
 
 impl BearerToken {
+    pub fn new(token: String) -> Self {
+        Self(token)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -44,7 +48,7 @@ impl fmt::Debug for BearerToken {
 // ---------------------------------------------------------------------------------------------
 // stdin / stdout
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CuratorInput {
     pub socket_path: PathBuf,
@@ -100,7 +104,7 @@ pub struct Skipped {
 // ---------------------------------------------------------------------------------------------
 // Socket: model turns
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatTurnRequest {
     pub token: BearerToken,
@@ -193,7 +197,7 @@ pub enum HostToolName {
     SubmitProposal,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostToolRequest<A> {
     pub token: BearerToken,
@@ -203,7 +207,7 @@ pub struct HostToolRequest<A> {
     pub tool_call_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostToolReply<R> {
     pub result: R,

@@ -285,6 +285,7 @@ COPY archestra-rs/app-runtime-core/Cargo.toml ./archestra-rs/app-runtime-core/
 COPY archestra-rs/app-runtime-rs/Cargo.toml archestra-rs/app-runtime-rs/build.rs ./archestra-rs/app-runtime-rs/
 COPY archestra-rs/dreamer-core/Cargo.toml ./archestra-rs/dreamer-core/
 COPY archestra-rs/dreamer-curator-agent/Cargo.toml ./archestra-rs/dreamer-curator-agent/
+COPY archestra-rs/dreamer-local/Cargo.toml ./archestra-rs/dreamer-local/
 COPY archestra-rs/dreamer-rs/Cargo.toml archestra-rs/dreamer-rs/build.rs ./archestra-rs/dreamer-rs/
 COPY archestra-rs/image-core/Cargo.toml ./archestra-rs/image-core/
 COPY archestra-rs/image-rs/Cargo.toml archestra-rs/image-rs/build.rs ./archestra-rs/image-rs/
@@ -293,11 +294,12 @@ COPY archestra-rs/router-core/Cargo.toml ./archestra-rs/router-core/
 COPY archestra-rs/router-rs/Cargo.toml archestra-rs/router-rs/build.rs ./archestra-rs/router-rs/
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
+    for crate in app-runtime-core app-runtime-rs dreamer-core dreamer-curator-agent dreamer-local dreamer-rs image-core image-rs openappa-rs router-core router-rs; do \
       mkdir -p "archestra-rs/${crate}/src"; \
       printf 'pub fn dependency_cache_placeholder() {}\n' > "archestra-rs/${crate}/src/lib.rs"; \
     done && \
     printf 'fn main() {}\n' > archestra-rs/dreamer-curator-agent/src/main.rs && \
+    printf 'fn main() {}\n' > archestra-rs/dreamer-local/src/main.rs && \
     cd archestra-rs && \
     case "${TARGETARCH}" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-musl ;; \
@@ -327,6 +329,8 @@ COPY archestra-rs/app-runtime-core ./archestra-rs/app-runtime-core
 COPY archestra-rs/app-runtime-rs ./archestra-rs/app-runtime-rs
 COPY archestra-rs/dreamer-core ./archestra-rs/dreamer-core
 COPY archestra-rs/dreamer-curator-agent ./archestra-rs/dreamer-curator-agent
+# A local-only CLI; the image does not build it, but the workspace lists it.
+COPY archestra-rs/dreamer-local ./archestra-rs/dreamer-local
 COPY archestra-rs/dreamer-rs ./archestra-rs/dreamer-rs
 COPY archestra-rs/image-core ./archestra-rs/image-core
 COPY archestra-rs/image-rs ./archestra-rs/image-rs

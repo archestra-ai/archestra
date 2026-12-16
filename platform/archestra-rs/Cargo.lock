@@ -893,6 +893,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "dreamer-local"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "dreamer-curator-agent",
+ "dreamer_core",
+ "getrandom 0.3.4",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "dreamer_core"
 version = "0.1.0"
 dependencies = [

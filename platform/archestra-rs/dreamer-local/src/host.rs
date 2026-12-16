@@ -1,0 +1,419 @@
+//! The host end of the curator agent's Unix socket: model turns go to the meter's model, the host
+//! tools `resolve_target`/`submit_proposal` go through `dreamer_core::sink` against the scope's
+//! `BatchContext`. The same frames the backend serves.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use dreamer_core::fit::Edit;
+use dreamer_core::sink::{
+    self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
+    PieceKey, ProposalDraft, RepoPath, Resolved, Routed, SinkLedger, TargetRef,
+};
+use dreamer_core::{CanonicalRepo, sha256_hex};
+use dreamer_curator_agent::ipc::{
+    self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
+    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, WireUsage,
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+
+use crate::llm::{ChatRequest, Llm, Metered, Stage};
+use crate::local::Snapshot;
+
+/// A frame larger than this is not read: a model turn with the whole history stays far below.
+const MAX_FRAME: u64 = 64 << 20;
+/// Grounding shorter than this matches almost any file, so it verifies nothing.
+const MIN_FACT_CHARS: usize = 3;
+
+/// A draft the sink turned away, or a target it abstained on.
+#[derive(Clone, Debug, Serialize)]
+pub struct Turned {
+    pub target: Value,
+    /// The sink's machine code, such as `invalid_path` or `no_grounding`.
+    pub code: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct ScopeLog {
+    pub routed: Vec<Routed>,
+    pub rejected: Vec<Turned>,
+    pub abstained: Vec<Turned>,
+    /// Frames the host could not serve; each ends the agent's run.
+    pub failures: Vec<String>,
+}
+
+/// One scope's sink state across the agent's tool calls.
+pub struct ScopeHost {
+    ctx: BatchContext,
+    ledger: SinkLedger,
+    /// What `resolve_target` returned per target, which `submit` must match.
+    resolved: BTreeMap<String, Resolved>,
+    repo: Option<CanonicalRepo>,
+    owner: OwnerId,
+    snapshot: Option<Arc<Snapshot>>,
+    /// Grounding values already looked up in the snapshot.
+    looked_up: BTreeSet<String>,
+    pub log: ScopeLog,
+}
+
+impl ScopeHost {
+    pub fn new(ctx: BatchContext, owner: OwnerId, snapshot: Option<Arc<Snapshot>>) -> Self {
+        Self {
+            repo: ctx.checkout.as_ref().map(|c| c.repo.clone()),
+            ctx,
+            ledger: SinkLedger::default(),
+            resolved: BTreeMap::new(),
+            owner,
+            snapshot,
+            looked_up: BTreeSet::new(),
+            log: ScopeLog::default(),
+        }
+    }
+
+    fn sink_target(&self, target: &ipc::TargetRef) -> Result<TargetRef, sink::Abstain> {
+        let repo = || self.repo.clone().ok_or(sink::Abstain::NoCheckout);
+        let owner = self.owner.clone();
+        Ok(match target.clone() {
+            ipc::TargetRef::RepoFile { rel_path } => TargetRef::RepoFile {
+                repo: repo()?,
+                rel_path,
+            },
+            ipc::TargetRef::RepoSkill { skill_path } => TargetRef::RepoSkill {
+                repo: repo()?,
+                skill_path,
+            },
+            ipc::TargetRef::PersonalSettings { path } => {
+                TargetRef::PersonalSettings { owner, path }
+            }
+            ipc::TargetRef::PersonalSkill { name } => TargetRef::PersonalSkill { owner, name },
+            ipc::TargetRef::PersonalRule => TargetRef::PersonalRule { owner },
+        })
+    }
+
+    /// Freezes a repo file the first time a target names it: the snapshot is pinned, so a late
+    /// freeze reads the same text an up-front one would.
+    fn freeze(&mut self, target: &TargetRef) {
+        let (Some(snapshot), Some(checkout)) = (&self.snapshot, &self.ctx.checkout) else {
+            return;
+        };
+        let raw = match target {
+            TargetRef::RepoFile { rel_path, .. } => rel_path.clone(),
+            TargetRef::RepoSkill { skill_path, .. } => match skill_path.ends_with("SKILL.md") {
+                true => skill_path.clone(),
+                false => format!("{}/SKILL.md", skill_path.trim_end_matches('/')),
+            },
+            _ => return,
+        };
+        let Some(mut path) = RepoPath::parse(&raw) else {
+            return;
+        };
+        for _ in 0..8 {
+            match checkout.symlinks.get(&path) {
+                Some(next) => path = next.clone(),
+                None => break,
+            }
+        }
+        let destination = Destination::Repo {
+            repo: checkout.repo.clone(),
+            path: path.clone(),
+        };
+        let known = self.ctx.frozen.iter().any(|f| f.destination == destination);
+        if known || !checkout.files.contains(&path) {
+            return;
+        }
+        if let Some(text) = snapshot.text(&path) {
+            self.ctx.frozen.push(FrozenTarget {
+                destination,
+                hash: ContentHash(sha256_hex(text.as_bytes())),
+                text,
+                protected: Vec::new(),
+            });
+        }
+    }
+
+    /// Indexes the draft's grounding values: a fact when it occurs in a tracked file, documented
+    /// when it occurs in README, docs, skills or rule files (D41).
+    fn index_grounding(&mut self, draft: &ProposalDraft) {
+        let Some(snapshot) = self.snapshot.clone() else {
+            return;
+        };
+        for g in &draft.grounding {
+            let value = normalize_fact(&g.value);
+            let path_like = matches!(g.kind, GroundingKind::Path | GroundingKind::Skill);
+            if path_like
+                || value.chars().count() < MIN_FACT_CHARS
+                || !self.looked_up.insert(value.clone())
+            {
+                continue;
+            }
+            let (in_repo, in_docs) = snapshot.occurrences(&value);
+            if in_repo && let Some(checkout) = &mut self.ctx.checkout {
+                checkout.facts.insert(value.clone());
+            }
+            if in_docs {
+                self.ctx.documented.insert(value);
+            }
+        }
+    }
+
+    pub fn resolve_target(&mut self, args: ResolveTargetArgs) -> ResolveTargetResult {
+        let shown = json!(args.target);
+        let abstain = |host: &mut Self, abstain: sink::Abstain| {
+            let reason = abstain.to_string();
+            host.log.abstained.push(Turned {
+                target: shown.clone(),
+                code: code_of(&abstain),
+                reason: reason.clone(),
+            });
+            ResolveTargetResult::Abstain { reason }
+        };
+        let target = match self.sink_target(&args.target) {
+            Ok(target) => target,
+            Err(a) => return abstain(self, a),
+        };
+        self.freeze(&target);
+        let citations = piece_keys(&args.citations);
+        match sink::resolve(&target, &citations, &self.ledger, &self.ctx) {
+            Ok(resolved) => {
+                let result = ResolveTargetResult::Resolved {
+                    destination: resolved.destination.to_string(),
+                    base_text: resolved.base.text().to_owned(),
+                    base_hash: match &resolved.base {
+                        sink::Base::Existing { hash, .. } => hash.0.clone(),
+                        sink::Base::New | sink::Base::Unread => String::new(),
+                    },
+                    remaining_budget_lines: resolved.remaining_budget.0,
+                };
+                self.resolved.insert(target_key(&target), resolved);
+                result
+            }
+            Err(a) => abstain(self, a),
+        }
+    }
+
+    pub fn submit_proposal(&mut self, args: SubmitProposalArgs) -> SubmitProposalResult {
+        let shown = json!(args.target);
+        let reject = |host: &mut Self, code: String, reason: String| {
+            host.log.rejected.push(Turned {
+                target: shown.clone(),
+                code,
+                reason: reason.clone(),
+            });
+            SubmitProposalResult::Rejected { reason }
+        };
+        let target = match self.sink_target(&args.target) {
+            Ok(target) => target,
+            Err(a) => return reject(self, code_of(&a), a.to_string()),
+        };
+        let draft = draft_of(args, target);
+        let Some(resolved) = self.resolved.get(&target_key(&draft.target)).cloned() else {
+            return reject(
+                self,
+                "not_resolved".into(),
+                "call resolve_target for this target first".into(),
+            );
+        };
+        self.index_grounding(&draft);
+        match sink::submit(&draft, &resolved, &mut self.ledger, &self.ctx, sha256_hex) {
+            Ok(routed) => {
+                let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
+                self.log.routed.push(routed);
+                SubmitProposalResult::Accepted { proposal_ref }
+            }
+            Err(rejected) => reject(self, code_of(&rejected), rejected.to_string()),
+        }
+    }
+}
+
+fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
+    ProposalDraft {
+        change: match args.change {
+            ipc::Change::Rule => ChangeKind::Rule,
+            ipc::Change::SkillEdit => ChangeKind::SkillEdit,
+            ipc::Change::NewSkill => ChangeKind::NewSkill,
+            ipc::Change::Setup => ChangeKind::Setup,
+        },
+        target,
+        edits: args
+            .edits
+            .into_iter()
+            .map(|e| match e.old.is_empty() {
+                true => Edit::Append { text: e.new },
+                false => Edit::Replace {
+                    anchor: e.old,
+                    with: e.new,
+                },
+            })
+            .collect(),
+        // The agent's frame has no reference files yet (task 21).
+        references: Vec::new(),
+        citations: piece_keys(&args.citations),
+        grounding: args
+            .grounding
+            .into_iter()
+            .map(|g| sink::Grounding {
+                kind: match g.kind {
+                    ipc::GroundingKind::Path => GroundingKind::Path,
+                    ipc::GroundingKind::Command => GroundingKind::Command,
+                    ipc::GroundingKind::Script => GroundingKind::Script,
+                    ipc::GroundingKind::Env => GroundingKind::Env,
+                    ipc::GroundingKind::Flag => GroundingKind::Flag,
+                    ipc::GroundingKind::Skill => GroundingKind::Skill,
+                    ipc::GroundingKind::Table => GroundingKind::Table,
+                    ipc::GroundingKind::Route => GroundingKind::Route,
+                },
+                value: g.value,
+            })
+            .collect(),
+        insight_ids: args
+            .insight_ids
+            .into_iter()
+            .map(|i| sink::InsightId(i.0))
+            .collect(),
+        rationale: args.rationale,
+    }
+}
+
+fn piece_keys(keys: &[ipc::PieceKey]) -> Vec<PieceKey> {
+    keys.iter().map(|k| PieceKey(k.0.clone())).collect()
+}
+
+fn target_key(target: &TargetRef) -> String {
+    json!(target).to_string()
+}
+
+/// The `code` tag the sink's errors serialize with.
+fn code_of(error: &impl Serialize) -> String {
+    serde_json::to_value(error)
+        .ok()
+        .and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_owned))
+        .unwrap_or_else(|| "unknown".into())
+}
+
+/// The sink's own normalization of a grounding value, so the index holds what it looks up.
+fn normalize_fact(raw: &str) -> String {
+    raw.trim()
+        .trim_matches(['`', '"', '\''])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// ---------------------------------------------------------------------------------------------
+// The socket
+
+/// Serves the agent's frames until the task is dropped: one request and one reply per
+/// connection, every frame checked against the run's token.
+pub struct Relay<L> {
+    pub llm: Arc<Metered<L>>,
+    pub model: String,
+    pub token: BearerToken,
+    pub host: Arc<Mutex<ScopeHost>>,
+}
+
+fn lock(host: &Mutex<ScopeHost>) -> MutexGuard<'_, ScopeHost> {
+    host.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+fn host_tool(host: &Mutex<ScopeHost>, frame: Value) -> Result<Value, String> {
+    let request: HostToolRequest<Value> =
+        serde_json::from_value(frame).map_err(|_| "invalid host tool frame".to_owned())?;
+    let invalid = || format!("invalid {:?} arguments", request.host_tool);
+    let result = match request.host_tool {
+        HostToolName::ResolveTarget => {
+            let args = serde_json::from_value(request.args.clone()).map_err(|_| invalid())?;
+            json!(lock(host).resolve_target(args))
+        }
+        HostToolName::SubmitProposal => {
+            let args = serde_json::from_value(request.args.clone()).map_err(|_| invalid())?;
+            json!(lock(host).submit_proposal(args))
+        }
+    };
+    Ok(json!({ "result": result }))
+}
+
+impl<L: Llm> Relay<L> {
+    pub async fn serve(self: Arc<Self>, listener: UnixListener) {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let relay = Arc::clone(&self);
+            tokio::spawn(async move { relay.connection(stream).await });
+        }
+    }
+
+    async fn connection(&self, stream: UnixStream) {
+        let (read_half, mut write_half) = stream.into_split();
+        let mut line = String::new();
+        let read = BufReader::new(read_half.take(MAX_FRAME))
+            .read_line(&mut line)
+            .await;
+        let reply = match read {
+            Ok(0) | Err(_) => return,
+            Ok(_) => self.reply(&line).await,
+        };
+        let reply = reply.unwrap_or_else(|error| {
+            lock(&self.host).log.failures.push(error.clone());
+            json!({ "error": error })
+        });
+        let mut frame = reply.to_string();
+        frame.push('\n');
+        let _ = write_half.write_all(frame.as_bytes()).await;
+        let _ = write_half.flush().await;
+    }
+
+    async fn reply(&self, line: &str) -> Result<Value, String> {
+        let frame: Value = serde_json::from_str(line).map_err(|_| "malformed frame".to_owned())?;
+        let token = frame
+            .get("token")
+            .cloned()
+            .and_then(|t| serde_json::from_value::<BearerToken>(t).ok());
+        if token.as_ref() != Some(&self.token) {
+            return Err("unauthorized".into());
+        }
+        match frame.get("hostTool").is_some() {
+            true => {
+                // The sink is pure, but grounding lookups run `git grep`: off the runtime.
+                let host = Arc::clone(&self.host);
+                tokio::task::spawn_blocking(move || host_tool(&host, frame))
+                    .await
+                    .map_err(|e| format!("the host tool panicked: {e}"))?
+            }
+            false => self.model_turn(frame).await,
+        }
+    }
+
+    async fn model_turn(&self, frame: Value) -> Result<Value, String> {
+        let request: ChatTurnRequest =
+            serde_json::from_value(frame).map_err(|_| "invalid model turn frame".to_owned())?;
+        let reply = self
+            .llm
+            .chat(
+                Stage::Curator,
+                ChatRequest {
+                    model: self.model.clone(),
+                    messages: request.messages,
+                    tools: request.tools,
+                    tool_choice: request.tool_choice,
+                },
+            )
+            .await
+            .map_err(|e| format!("the model call failed: {e}"))?;
+        let reply = ChatTurnReply {
+            content: reply.content,
+            tool_calls: reply.tool_calls,
+            usage: WireUsage {
+                input_tokens: reply.usage.input_tokens,
+                output_tokens: reply.usage.output_tokens,
+                cached_input_tokens: reply.usage.cached_input_tokens,
+            },
+            provider_meta: None,
+        };
+        serde_json::to_value(reply).map_err(|e| e.to_string())
+    }
+}

@@ -5,7 +5,9 @@ import {
 } from "@archestra/shared/connection-setup";
 import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import { withDbTransaction } from "@/database";
+import logger from "@/logging";
 import ConnectionSetupModel from "@/models/connection-setup";
+import OrganizationModel from "@/models/organization";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
 import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
 import { reviewConnectClients } from "@/services/client-connection-previous";
@@ -16,6 +18,8 @@ import {
   singleAppTicket,
   ticketRecord,
 } from "@/services/connect-tickets";
+import { createConnectionSetup } from "@/services/connection-setup-create";
+import { defaultConnectionSetupBody } from "@/services/connection-setup-defaults";
 import { ApiError } from "@/types";
 import type {
   BatchClientConnectionStart,
@@ -82,12 +86,48 @@ class ClientConnectionService {
     setupId?: string;
     /** A batch approval: the setup of each app to bind, a subset of the request's apps. */
     setups?: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
+    /** The approval of a sign-in: the server builds each app's setup. */
+    signIn?: {
+      user: { id: string; email: string };
+      /** The origin the approving browser is on. */
+      pageOrigin: string | null;
+    };
     userId: string;
     organizationId: string;
   }) {
     // Consuming the browser request serializes competing approvals and denials across replicas.
     const pending = await takeConnectionState<Pending>(pendingKey(params.id));
     if (!pending || pending.expiresAt <= Date.now()) throw requestGone();
+    if ((pending.kind === "batch" && pending.signIn === true) !== !!params.signIn) {
+      if (params.signIn || params.setups || params.setupId) {
+        await restorePending(pending);
+        throw new ApiError(
+          400,
+          params.signIn
+            ? "This request is for apps. Approve the setup of each app."
+            : "This request is a sign-in. Approve the sign-in.",
+        );
+      }
+    }
+    if (pending.kind === "batch" && params.signIn) {
+      let setups: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
+      try {
+        setups = await buildSignInSetups({
+          pending,
+          user: params.signIn.user,
+          organizationId: params.organizationId,
+          pageOrigin: params.signIn.pageOrigin,
+        });
+      } catch (error) {
+        await restorePending(pending);
+        throw error instanceof ApiError ? error : unavailable(error);
+      }
+      if (setups.length === 0) {
+        await restorePending(pending);
+        throw new ApiError(400, NOTHING_TO_SET_UP);
+      }
+      return this.decideBatch(pending, { ...params, setups });
+    }
     if (pending.kind === "batch") return this.decideBatch(pending, params);
     if (params.setups) {
       await restorePending(pending);
@@ -264,6 +304,7 @@ class ClientConnectionService {
       ...(linked?.choices
         ? { fromPage: { clientId: linked.clientId, choices: linked.choices } }
         : {}),
+      ...(params.signIn ? { signIn: true } : {}),
     };
     await cacheManager.set(pendingKey(id), pending, TTL);
     await cacheManager.set(
@@ -402,6 +443,7 @@ class ClientConnectionService {
         gateway: pending.gateway ?? null,
         plugins: pending.plugins ?? null,
         kind: "single",
+        signIn: false,
         clients: [
           {
             clientId: pending.clientId,
@@ -421,6 +463,7 @@ class ClientConnectionService {
       gateway: null,
       plugins: null,
       kind: "batch",
+      signIn: pending.signIn === true,
       clients: (
         await reviewConnectClients({
           clients: pending.clients,
@@ -498,6 +541,8 @@ interface BatchPending {
     clientId: ConnectionSetupClientId;
     choices: ConnectPageChoices;
   };
+  /** The approval signs the program in: the server builds the setups. */
+  signIn?: boolean;
 }
 
 type Pending = SinglePending | BatchPending;
@@ -686,4 +731,61 @@ async function followRun(
 /** The short code the user compares between the terminal and the browser. */
 function userCode(id: string): string {
   return `${id.slice(0, 4)}-${id.slice(4, 8)}`.toUpperCase();
+}
+
+const NOTHING_TO_SET_UP =
+  "Archestra has nothing to set up for the apps on that computer. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
+
+/**
+ * The setups of a sign-in's apps, built on the server: each app the page
+ * would show starts from its earlier setup on that computer, else from the
+ * Connect page's defaults. An app with nothing offered, or whose setup is
+ * refused, is left out: the program reports it as not connected.
+ */
+async function buildSignInSetups(params: {
+  pending: BatchPending;
+  user: { id: string; email: string };
+  organizationId: string;
+  pageOrigin: string | null;
+}): Promise<Array<{ clientId: ConnectionSetupClientId; setupId: string }>> {
+  const { pending, user, organizationId } = params;
+  const organization = await OrganizationModel.getById(organizationId);
+  if (!organization) throw new ApiError(404, "Organization not found");
+  const reviewed = await reviewConnectClients({
+    clients: pending.clients,
+    deviceName: pending.deviceName ?? null,
+    userId: user.id,
+    organizationId,
+  });
+  const built: Array<{ clientId: ConnectionSetupClientId; setupId: string }> =
+    [];
+  for (const client of reviewed) {
+    // As the page: an app connected as it is now is not set up again.
+    if (client.mode === "current" && !client.revokedInArchestra) continue;
+    const body = await defaultConnectionSetupBody({
+      clientId: client.clientId,
+      platform: pending.platform,
+      previous: client.previous,
+      organization,
+      userId: user.id,
+      pageOrigin: params.pageOrigin,
+    });
+    if (!body) continue;
+    try {
+      const { setup } = await createConnectionSetup({
+        body,
+        organizationId,
+        user,
+        requestOrigin: params.pageOrigin ?? undefined,
+      });
+      built.push({ clientId: client.clientId, setupId: setup.id });
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      logger.info(
+        { clientId: client.clientId, reason: error.message },
+        "connect: a sign-in left out an app whose setup was refused",
+      );
+    }
+  }
+  return built;
 }

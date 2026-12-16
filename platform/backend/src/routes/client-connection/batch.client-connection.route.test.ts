@@ -97,6 +97,7 @@ describe("archestra connect: one approval for several apps", () => {
       skillIds?: string[];
       skillsDefault?: boolean;
       includeSkills?: boolean;
+      mcpGatewayId?: string;
     } = {},
   ) {
     return ConnectionSetupModel.create({
@@ -603,6 +604,160 @@ describe("archestra connect: one approval for several apps", () => {
         payload: { decision: "approve", setupId: claude.setup.id },
       });
       expect(approved.statusCode).toBe(200);
+    });
+  });
+
+  describe("sign-in", () => {
+    function approveSignIn(id: string) {
+      return app.inject({
+        method: "POST",
+        url: `/api/client-connections/${id}/decision`,
+        headers: { origin: "http://localhost:3000" },
+        payload: { decision: "approve", signIn: true },
+      });
+    }
+
+    test("approves the sign-in alone and builds each app's setup from the Connect page defaults", async ({
+      makeSkill,
+    }) => {
+      vi.stubEnv("ARCHESTRA_API_BASE_URL", "");
+      const skill = await makeSkill(organizationId, { authorId: user.id });
+      const pending = await started({ signIn: true });
+      expect((await review(pending.id)).json()).toMatchObject({
+        kind: "batch",
+        signIn: true,
+      });
+
+      const approved = await approveSignIn(pending.id);
+      expect(approved.statusCode, approved.body).toBe(200);
+      expect(approved.json()).toMatchObject({
+        status: "approved",
+        clientIds: ["claude-code", "codex"],
+      });
+      const polled = await poll(pending.deviceCode);
+      expect(polled.status).toBe("approved");
+      expect(polled.clients?.map((client) => client.clientId)).toEqual([
+        "claude-code",
+        "codex",
+      ]);
+
+      await redeemGrant(pending.deviceCode);
+      const ticket = connectTicket({
+        deviceCode: pending.deviceCode,
+        clientId: "claude-code",
+      });
+      const redeemedPlan = await plan(ticket);
+      expect(redeemedPlan.statusCode, redeemedPlan.body).toBe(200);
+      const setupId = redeemedPlan.json<{ plan: { setupId: string } }>().plan
+        .setupId;
+      const row = await ConnectionSetupModel.findById(setupId);
+      expect(row).toMatchObject({
+        userId: user.id,
+        organizationId,
+        clientId: "claude-code",
+        platform: "linux",
+        deviceName: "work-laptop",
+        baseUrl: "http://localhost:3000/v1",
+        provider: "anthropic",
+        proxyAuth: "provider-key",
+        includeSkills: true,
+        skillsDefault: true,
+      });
+      expect(row?.mcpGatewayId).not.toBeNull();
+      expect(row?.llmProxyId).not.toBeNull();
+      expect(
+        await ConnectionSetupModel.getSkillIds({ connectionSetupId: setupId }),
+      ).toEqual([skill.id]);
+      vi.unstubAllEnvs();
+    });
+
+    test("starts an app from its earlier setup on that computer", async ({
+      makeAgent,
+    }) => {
+      const gateway = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+      });
+      const earlier = await redeemed({
+        clientId: "claude-code",
+        includeSkills: false,
+        mcpGatewayId: gateway.id,
+      });
+      const pending = await started({
+        signIn: true,
+        clients: [
+          {
+            clientId: "claude-code",
+            mode: "update",
+            previousSetupId: earlier.id,
+          },
+        ],
+      });
+      const approved = await approveSignIn(pending.id);
+      expect(approved.statusCode, approved.body).toBe(200);
+      await redeemGrant(pending.deviceCode);
+      const redeemedPlan = await plan(
+        connectTicket({
+          deviceCode: pending.deviceCode,
+          clientId: "claude-code",
+        }),
+      );
+      expect(redeemedPlan.statusCode, redeemedPlan.body).toBe(200);
+      const row = await ConnectionSetupModel.findById(
+        redeemedPlan.json<{ plan: { setupId: string } }>().plan.setupId,
+      );
+      expect(row).toMatchObject({
+        baseUrl: earlier.baseUrl,
+        mcpGatewayId: gateway.id,
+        provider: null,
+        includeSkills: false,
+      });
+    });
+
+    test("a sign-in takes only a sign-in approval, an app request only its setups, and a refusal keeps the request", async () => {
+      const signIn = await started({ signIn: true });
+      const withSetups = await approve(signIn.id, [
+        { clientId: "claude-code", setupId: (await setup()).setup.id },
+      ]);
+      expect(withSetups.statusCode).toBe(400);
+      expect(withSetups.json().error.message).toBe(
+        "This request is a sign-in. Approve the sign-in.",
+      );
+      expect((await approveSignIn(signIn.id)).statusCode).toBe(200);
+
+      const apps = await started();
+      const refused = await approveSignIn(apps.id);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.message).toBe(
+        "This request is for apps. Approve the setup of each app.",
+      );
+      expect((await review(apps.id)).json()).toMatchObject({ signIn: false });
+
+      const denied = await started({ signIn: true });
+      const answer = await app.inject({
+        method: "POST",
+        url: `/api/client-connections/${denied.id}/decision`,
+        payload: { decision: "deny" },
+      });
+      expect(answer.json()).toMatchObject({ status: "denied" });
+      expect((await poll(denied.deviceCode)).status).toBe("denied");
+    });
+
+    test("with nothing offered, the sign-in is refused and stays open", async () => {
+      await OrganizationModel.patch(organizationId, {
+        connectionSkillsEnabled: false,
+        connectionLlmProxyEnabled: false,
+        connectionPluginsEnabled: false,
+      });
+      vi.mocked(userHasPermission).mockImplementation(
+        async (_user, _org, resource) => resource !== "mcpGateway",
+      );
+      const pending = await started({ signIn: true });
+      const refused = await approveSignIn(pending.id);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.message).toMatch(/nothing to set up/);
+      expect((await review(pending.id)).statusCode).toBe(200);
+      expect((await poll(pending.deviceCode)).status).toBe("pending");
     });
   });
 

@@ -637,6 +637,11 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               .min(1)
               .max(INSTALLER_CLIENT_IDS.length),
           }),
+          z.object({
+            decision: z.literal("approve"),
+            /** A sign-in: the server builds the setup of each app. */
+            signIn: z.literal(true),
+          }),
           z.object({ decision: z.literal("deny") }),
         ]),
         response: constructResponseSchema(
@@ -657,6 +662,13 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         id: request.params.id,
         setupId: "setupId" in body ? body.setupId : undefined,
         setups: "setups" in body ? body.setups : undefined,
+        signIn:
+          "signIn" in body
+            ? {
+                user: { id: request.user.id, email: request.user.email },
+                pageOrigin: request.headers.origin ?? null,
+              }
+            : undefined,
         userId: request.user.id,
         organizationId: request.organizationId,
       });

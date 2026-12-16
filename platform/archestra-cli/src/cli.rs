@@ -20,7 +20,7 @@ use archestra_cli::connect::apps::APPS;
 use archestra_cli::connect::cancel::CANCEL_OPTION;
 use archestra_cli::connect::choice;
 use archestra_cli::connect::commands::{
-    AccountArgs, ConnectArgs, DisconnectArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor,
+    ConnectArgs, DisconnectArgs, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor,
     TokenFormat,
 };
 use archestra_cli::connect::plan::Part;
@@ -712,7 +712,7 @@ pub enum Command {
     Background(BackgroundArgs),
     Connect(ConnectArgs),
     Disconnect(DisconnectArgs),
-    Logout(AccountArgs),
+    Logout(LogoutArgs),
     /// `archestra parts [on|off <part>]`.
     Parts(PartsArgs),
     /// `archestra token`: what an app runs for a short-lived token.
@@ -961,7 +961,7 @@ pub fn parse(
         "-V" | "--version" => Ok(Invocation::Version),
         INSTALL => parse_install(arguments),
         LOGIN => parse_login(arguments),
-        LOGOUT => parse_account(Help::Logout, arguments),
+        LOGOUT => parse_logout(Help::Logout, arguments),
         PARTS => parse_parts(arguments),
         TOKEN => parse_token(arguments),
         NO_LLM_PROXY => parse_run_app(arguments),
@@ -1357,8 +1357,8 @@ fn parse_login(mut arguments: impl Iterator<Item = String>) -> Result<Invocation
     Ok(Invocation::Run(Command::Connect(args)))
 }
 
-/// `archestra logout` and `archestra status`.
-fn parse_account(
+/// `archestra logout`.
+fn parse_logout(
     command: Help,
     mut arguments: impl Iterator<Item = String>,
 ) -> Result<Invocation, CliError> {
@@ -1366,7 +1366,7 @@ fn parse_account(
         command,
         text: text.to_owned(),
     };
-    let mut args = AccountArgs::default();
+    let mut args = LogoutArgs::default();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--url" => args.url = Some(arguments.next().ok_or(refuse("--url needs a value"))?),
@@ -3102,16 +3102,16 @@ mod tests {
     fn logout_takes_the_deployment() {
         assert_eq!(
             parse_strs(&["logout", "--context", "staging"]),
-            Ok(Invocation::Run(Command::Logout(AccountArgs {
+            Ok(Invocation::Run(Command::Logout(LogoutArgs {
                 context: Some("staging".to_owned()),
-                ..AccountArgs::default()
+                ..LogoutArgs::default()
             })))
         );
         assert_eq!(
             parse_strs(&["logout", "--local"]),
-            Ok(Invocation::Run(Command::Logout(AccountArgs {
+            Ok(Invocation::Run(Command::Logout(LogoutArgs {
                 local: true,
-                ..AccountArgs::default()
+                ..LogoutArgs::default()
             })))
         );
     }

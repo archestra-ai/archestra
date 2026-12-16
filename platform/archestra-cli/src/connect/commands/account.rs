@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::{ConnectArgs, DisconnectArgs, Exit, Host, connect, disconnect};
+use super::{ConnectArgs, DisconnectArgs, Exit, Host, connect, disconnect, disconnect_app};
 use crate::connect::plan::Part;
 use crate::connect::remote::{Remote, origin_of};
 use crate::connect::{choice, receipt, remembered};
@@ -24,7 +24,7 @@ pub const LLM_PROXY_VARIABLE: &str = "ARCHESTRA_LLM_PROXY";
 /// `archestra logout` and `archestra status`: the deployment, as `connect`
 /// names it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AccountArgs {
+pub struct LogoutArgs {
     pub url: Option<String>,
     pub context: Option<String>,
     pub host: Option<String>,
@@ -69,7 +69,7 @@ pub struct RunAppArgs {
 
 /// Signs this computer out of the deployment: the apps of the sign-in come
 /// off, their setups end, and the sign-in ends in the deployment too.
-pub fn logout(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
+pub fn logout(args: &LogoutArgs, host: &mut Host<'_>) -> Exit {
     let home = host.env.home().to_path_buf();
     let Some(origin) = deployment_of(args, &home, host) else {
         return Exit::Usage;
@@ -82,17 +82,13 @@ pub fn logout(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
     }
     // The apps first: each sign-out and revoke needs the sign-in.
     let mut exit = Exit::Done;
+    // Only the setups connected now: what other deployments remember of
+    // the same apps stays theirs.
     for id in apps_of_grant(&home, &origin) {
-        let off = disconnect(
-            &DisconnectArgs {
-                app: Some(id),
-                yes: true,
-                forget: true,
-                ..DisconnectArgs::default()
-            },
-            host,
-        );
-        if off != Exit::Done {
+        let Some(app) = crate::connect::apps::find(&id) else {
+            continue;
+        };
+        if !disconnect_app(app, host) {
             exit = Exit::Failed;
         }
     }
@@ -133,51 +129,6 @@ pub fn logout(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
             Exit::Failed
         }
     }
-}
-
-/// Who this computer is signed in as, and how its apps are connected.
-pub fn status(args: &AccountArgs, host: &mut Host<'_>) -> Exit {
-    let home = host.env.home().to_path_buf();
-    let Some(origin) = deployment_of(args, &home, host) else {
-        return Exit::Usage;
-    };
-    let shown = contexts::host_of(&origin);
-    match grant::signed_in(&home, &origin) {
-        None => host.terminal.say(&format!(
-            "archestra is not signed in to {shown}. Run `archestra login` to sign in and connect your apps."
-        )),
-        Some(held) => {
-            let asked = Remote::new(&origin).map_err(GrantError::from).and_then(|remote| {
-                runtime().block_on(grant::whoami(&home, &remote.with_home(&home)))
-            });
-            match asked {
-                Ok(account) => host.terminal.say(&format!(
-                    "archestra is signed in to {shown} as {}.",
-                    account.describe()
-                )),
-                Err(GrantError::SignedOut(_)) => host.terminal.say(&format!(
-                    "The sign-in to {shown} ended. Run `archestra login` to sign in again."
-                )),
-                Err(error) => host.terminal.say(&format!(
-                    "archestra is signed in to {shown} as {} ({shown} did not answer: {error}).",
-                    held.account.describe()
-                )),
-            }
-            host.terminal.say(&format!(
-                "The sign-in is kept in {}.",
-                held.store.label()
-            ));
-        }
-    }
-    host.terminal.say("");
-    connect(
-        &ConnectArgs {
-            url: Some(origin),
-            list: true,
-            ..ConnectArgs::default()
-        },
-        host,
-    )
 }
 
 /// Prints a short-lived token of the grant for an app. With the LLM proxy
@@ -291,7 +242,7 @@ fn print_headers(out: &mut dyn Write, args: &TokenArgs, token: Option<&str>) -> 
 }
 
 /// The origin of the deployment of `args`, as `connect` picks it.
-fn deployment_of(args: &AccountArgs, home: &Path, host: &mut Host<'_>) -> Option<String> {
+fn deployment_of(args: &LogoutArgs, home: &Path, host: &mut Host<'_>) -> Option<String> {
     let named = contexts::Named::new(args.context.as_deref(), args.host.as_deref());
     match contexts::base_url_of_run(home, args.url.as_deref(), named) {
         Ok(base_url) => Some(origin_of(&base_url)),
@@ -338,7 +289,7 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
         forget_kept_off(&home, part);
     }
     let Some(origin) = deployment_of(
-        &AccountArgs {
+        &LogoutArgs {
             url: args.url.clone(),
             context: args.context.clone(),
             host: args.host.clone(),

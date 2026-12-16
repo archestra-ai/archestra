@@ -77,8 +77,6 @@ export const CODEX_HELP_AND_VERSION: readonly string[] = [
   "-V",
 ];
 
-const HELP_AND_VERSION = ["--help", "-h", "--version", "-v"];
-
 /** Codex's text between the markers, for one shell. */
 export function codexStartupWrapper(shell: StartupWrapperShell): string {
   return startupWrapper(

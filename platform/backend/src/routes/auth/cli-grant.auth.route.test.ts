@@ -7,7 +7,10 @@ import {
   OAUTH_TOKEN_TYPE,
 } from "@archestra/shared";
 import fastifyFormbody from "@fastify/formbody";
+import { eq } from "drizzle-orm";
+import { vi } from "vitest";
 import config from "@/config";
+import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import { createFastifyInstance } from "@/fastify-instance";
 import ConnectionSetupModel from "@/models/connection-setup";
@@ -232,6 +235,46 @@ describe("Archestra CLI OAuth grants", () => {
       refresh_token: refreshed.json().refresh_token,
     });
     expect(afterRevoke.statusCode).toBe(400);
+  });
+
+  test("an exchange that a revocation overtakes issues no token", async ({
+    makeMember,
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organization = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, organization.id, { role: "admin" });
+    const grant = await makeGrant({
+      organizationId: organization.id,
+      userId: user.id,
+    });
+    const subject = await OAuthAccessTokenModel.getByTokenHash(
+      OAuthAccessTokenModel.hashTokenForLookup(grant.access_token),
+    );
+    const grantId = subject?.grantId ?? "";
+    // The revocation commits after the exchange checked its subject token
+    // and before it writes the new one: the exchange finds the grant gone.
+    const lock = OAuthAccessTokenModel.lockByTokenHash;
+    const overtaken = vi
+      .spyOn(OAuthAccessTokenModel, "lockByTokenHash")
+      .mockImplementationOnce(async (params) => {
+        await OAuthAccessTokenModel.deleteByGrantId({ grantId, tx: params.tx });
+        return lock.call(OAuthAccessTokenModel, params);
+      });
+    const exchanged = await exchange({
+      subjectToken: grant.access_token,
+      scope: LLM_PROXY_OAUTH_SCOPE,
+    });
+    overtaken.mockRestore();
+    expect(exchanged.statusCode).toBe(400);
+    expect(exchanged.json().error).toBe("invalid_grant");
+    expect(
+      await db
+        .select({ id: schema.oauthAccessTokensTable.id })
+        .from(schema.oauthAccessTokensTable)
+        .where(eq(schema.oauthAccessTokensTable.authorizationCodeId, grantId)),
+    ).toEqual([]);
   });
 
   test("tells refresh tokens from access tokens by their prefix", async ({

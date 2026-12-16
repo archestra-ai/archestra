@@ -284,6 +284,12 @@ pub async fn prepare(
             if let Some(setup_id) = &app.previous_setup_id {
                 client["previousSetupId"] = json!(setup_id);
             }
+            // The parts asked for: the deployment builds the setup with the
+            // others, adding a part the earlier setup did not have.
+            if let Some(exclude) = &app.exclude {
+                let names: Vec<&str> = exclude.iter().map(|part| part.name()).collect();
+                client["exclude"] = json!(names);
+            }
             client
         })
         .collect();

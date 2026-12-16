@@ -295,16 +295,33 @@ export async function exchangeArchestraCliToken(params: {
   }
 
   const accessToken = newOpaqueToken("cli_at_");
-  await OAuthAccessTokenModel.create({
-    tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
-    clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
-    userId: subject.userId,
-    scopes: [scope],
-    referenceId,
-    refreshId: null,
-    grantId: subject.grantId,
-    expiresAt: new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000),
+  // The subject token must still be there when the new token is written: a
+  // revocation of the grant that started meanwhile deleted it, and one that
+  // starts now waits for this transaction and then deletes the new token too.
+  const issued = await withDbTransaction(async (tx) => {
+    const subjectHeld = await OAuthAccessTokenModel.lockByTokenHash({
+      tokenHash: OAuthAccessTokenModel.hashTokenForLookup(
+        params.subjectToken ?? "",
+      ),
+      tx,
+    });
+    if (!subjectHeld) return false;
+    await OAuthAccessTokenModel.create({
+      tokenHash: OAuthAccessTokenModel.hashTokenForLookup(accessToken),
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: subject.userId,
+      scopes: [scope],
+      referenceId,
+      refreshId: null,
+      grantId: subject.grantId,
+      expiresAt: new Date(Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000),
+      tx,
+    });
+    return true;
   });
+  if (!issued) {
+    return exchangeError(400, "invalid_grant", "Invalid subject token.");
+  }
 
   return {
     ok: true,
@@ -367,6 +384,9 @@ export async function archestraCliAccount(grantId: string): Promise<{
 
 export async function revokeArchestraCliGrant(grantId: string) {
   const result = await withDbTransaction(async (tx) => {
+    // A token exchange in flight finishes first, so the deletes below see
+    // the token it issued ([`exchangeArchestraCliToken`]).
+    await OAuthAccessTokenModel.lockByGrantId({ grantId, tx });
     const setups = await ConnectionSetupModel.findByGrantId(grantId, tx);
     const revokedLinks: string[] = [];
     for (const setup of setups) {

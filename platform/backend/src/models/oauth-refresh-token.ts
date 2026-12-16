@@ -77,6 +77,40 @@ class OAuthRefreshTokenModel {
   }
 
   /** Delete every refresh row in a CLI grant's stable lineage. */
+  /**
+   * Holds the refresh token `id` until the transaction ends, so a revocation
+   * of its grant waits ([`lockByGrantId`]). `false`: it is gone.
+   */
+  static async lockById(params: {
+    id: string;
+    tx: Transaction;
+  }): Promise<boolean> {
+    const rows = await params.tx
+      .select({ id: schema.oauthRefreshTokensTable.id })
+      .from(schema.oauthRefreshTokensTable)
+      .where(eq(schema.oauthRefreshTokensTable.id, params.id))
+      .for("share");
+    return rows.length > 0;
+  }
+
+  /**
+   * Locks every refresh token of a grant until the transaction ends: a replay
+   * that holds one of them ([`lockById`]) finishes first, and the next
+   * statement of the transaction sees the pair it issued.
+   */
+  static async lockByGrantId(params: {
+    grantId: string;
+    tx: Transaction;
+  }): Promise<void> {
+    await params.tx
+      .select({ id: schema.oauthRefreshTokensTable.id })
+      .from(schema.oauthRefreshTokensTable)
+      .where(
+        eq(schema.oauthRefreshTokensTable.authorizationCodeId, params.grantId),
+      )
+      .for("update");
+  }
+
   static async deleteByGrantId(params: {
     grantId: string;
     tx?: Transaction;

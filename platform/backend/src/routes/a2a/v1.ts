@@ -15,7 +15,7 @@ import {
 } from "@/models";
 import { productAnalytics } from "@/observability/product-analytics";
 import {
-  continueCallerTrace,
+  applyCallerTrace,
   RouteCategory,
   readCallerTraceContext,
   startActiveChatSpan,
@@ -352,19 +352,21 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
             : null;
 
         // A client that continues its caller's trace gets the run's spans in
-        // the trace its request names; everyone else keeps session grouping.
+        // the trace its request names; everyone else keeps session grouping,
+        // with a link back to the span the request names.
         const requestedTrace = readCallerTraceContext(request.headers);
-        const callerTrace =
-          requestedTrace &&
-          tokenAuth.oauthClientId &&
-          (await ManagedOauthClientModel.continuesCallerTrace(
-            tokenAuth.oauthClientId,
-          ))
-            ? requestedTrace
-            : null;
-        const runContext = callerTrace
-          ? continueCallerTrace(otelContext.active(), callerTrace)
-          : otelContext.active();
+        const runContext = applyCallerTrace(
+          otelContext.active(),
+          requestedTrace && {
+            context: requestedTrace,
+            continued: Boolean(
+              tokenAuth.oauthClientId &&
+              (await ManagedOauthClientModel.continuesCallerTrace(
+                tokenAuth.oauthClientId,
+              )),
+            ),
+          },
+        );
 
         // Wrap A2A execution with a parent span so all LLM and MCP tool calls
         // within this request appear as children of a single unified trace.

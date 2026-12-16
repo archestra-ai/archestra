@@ -479,6 +479,23 @@ describe("A2A caller trace continuation", () => {
     };
   }
 
+  /** The caller spans a span links back to. */
+  function callerLinks(span: ReadableSpan) {
+    return span.links.map((link) => ({
+      traceId: link.context.traceId,
+      spanId: link.context.spanId,
+      kind: link.attributes?.["archestra.link.kind"],
+    }));
+  }
+
+  /** The spans that carry any link, by span ID. */
+  function linkedSpanIds() {
+    return exporter
+      .getFinishedSpans()
+      .filter((s) => s.links.length > 0)
+      .map((s) => s.spanContext().spanId);
+  }
+
   function inTrace(traceId: string) {
     return exporter
       .getFinishedSpans()
@@ -506,7 +523,7 @@ describe("A2A caller trace continuation", () => {
     return { agent: turn.agent[0], model: turn.model, tool: turn.tool[0] };
   }
 
-  test("concurrent callers of one agent and tool: the opted-in application joins its trace, the default one keeps session grouping, and neither leaks into the other", async () => {
+  test("concurrent callers of one agent and tool: the opted-in application joins its trace, the default one keeps session grouping with a link to its own span, and neither leaks into the other", async () => {
     const { agent, gateway, llmProxy, tool, optedIn, standard } = scenario;
     const fromA = callerSpan();
     const fromB = callerSpan();
@@ -606,10 +623,16 @@ describe("A2A caller trace continuation", () => {
     }
     expect(inTrace(sessionTraceId(contextA))).toEqual([]);
 
-    // B: grouped by session exactly as before; the trace it sent is unused.
+    // B: grouped by session exactly as before, with a link back to the span
+    // it sent. Only B's agent span carries a link, and only to B's span: A's
+    // turn is continued instead, and B's standalone calls are not linked.
     const turnB = expectTurnIn(sessionTraceId(contextB), contextB);
     expect(turnB.agent.parentSpanContext).toBeUndefined();
     expect(inTrace(fromB.traceId)).toEqual([]);
+    expect(callerLinks(turnB.agent)).toEqual([
+      { traceId: fromB.traceId, spanId: fromB.spanId, kind: "caller" },
+    ]);
+    expect(linkedSpanIds()).toEqual([turnB.agent.spanContext().spanId]);
 
     // B's standalone calls: session grouping for the proxy call, a trace of
     // its own for the gateway call.
@@ -656,6 +679,7 @@ describe("A2A caller trace continuation", () => {
   test("a detached task and later turns each join the trace of the request that started them, and the task keeps its caller's context", async () => {
     const { agent, optedIn, standard } = scenario;
     const detached = callerSpan();
+    const detachedB = callerSpan();
 
     const [handleA, handleB] = await Promise.all([
       sendMessage({
@@ -669,7 +693,7 @@ describe("A2A caller trace continuation", () => {
         agentId: agent.id,
         bearer: standard.bearer,
         text: "Call echo for caller B",
-        traceparent: callerSpan().traceparent,
+        traceparent: detachedB.traceparent,
         returnImmediately: true,
       }),
     ]);
@@ -695,11 +719,22 @@ describe("A2A caller trace continuation", () => {
       "archestra.a2a.task.id": taskA.id,
       "archestra.run.id": taskA.id,
     });
-    expectTurnIn(sessionTraceId(taskB.contextId), taskB.contextId);
+    // The default application's detached run keeps its session trace and its
+    // link; both tasks keep the context of the request that started them.
+    const backgroundB = expectTurnIn(
+      sessionTraceId(taskB.contextId),
+      taskB.contextId,
+    );
+    expect(callerLinks(backgroundB.agent)).toEqual([
+      { traceId: detachedB.traceId, spanId: detachedB.spanId, kind: "caller" },
+    ]);
+    expect(callerLinks(background.agent)).toEqual([]);
     expect((await A2ATaskModel.findById(taskA.id))?.traceContext).toEqual({
       traceparent: detached.traceparent,
     });
-    expect((await A2ATaskModel.findById(taskB.id))?.traceContext).toBeNull();
+    expect((await A2ATaskModel.findById(taskB.id))?.traceContext).toEqual({
+      traceparent: detachedB.traceparent,
+    });
 
     // A later turn of the same conversation joins the trace of its own request.
     const later = callerSpan();
@@ -714,22 +749,29 @@ describe("A2A caller trace continuation", () => {
     expectTurnIn(later.traceId, taskA.contextId);
     expect(inTrace(sessionTraceId(taskA.contextId))).toEqual([]);
 
-    // Without a usable parent the same application is grouped by session.
+    // Without a usable parent either application is grouped by session, and
+    // nothing is linked.
     for (const traceparent of [undefined, "00-not-a-trace-context-01"]) {
-      exporter.reset();
-      const fallback = await sendMessage({
-        agentId: agent.id,
-        bearer: optedIn.bearer,
-        text: "Call echo for caller A once more",
-        traceparent,
-        contextId: taskA.contextId,
-      });
-      expect(fallback.json().error, fallback.body).toBeUndefined();
-      expectTurnIn(sessionTraceId(taskA.contextId), taskA.contextId);
+      for (const [bearer, contextId] of [
+        [optedIn.bearer, taskA.contextId],
+        [standard.bearer, taskB.contextId],
+      ]) {
+        exporter.reset();
+        const fallback = await sendMessage({
+          agentId: agent.id,
+          bearer,
+          text: "Call echo for caller A once more",
+          traceparent,
+          contextId,
+        });
+        expect(fallback.json().error, fallback.body).toBeUndefined();
+        expectTurnIn(sessionTraceId(contextId), contextId);
+        expect(linkedSpanIds()).toEqual([]);
+      }
     }
   });
 
-  test("the v1 endpoint continues the caller's trace for the opted-in application only", async () => {
+  test("the v1 endpoint continues the caller's trace for the opted-in application and links it for the other", async () => {
     const { agent, optedIn, standard } = scenario;
     const send = (bearer: string, traceparent: string) =>
       context.with(ROOT_CONTEXT, () =>
@@ -771,5 +813,12 @@ describe("A2A caller trace continuation", () => {
     );
     expect(inTrace(fromA.traceId)).toHaveLength(4);
     expect(inTrace(fromB.traceId)).toEqual([]);
+    const agentB = agentSpans.find(
+      (s) => s.spanContext().traceId !== fromA.traceId,
+    );
+    expect(agentB && callerLinks(agentB)).toEqual([
+      { traceId: fromB.traceId, spanId: fromB.spanId, kind: "caller" },
+    ]);
+    expect(linkedSpanIds()).toEqual([agentB?.spanContext().spanId]);
   });
 });

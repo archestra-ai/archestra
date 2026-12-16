@@ -33,6 +33,7 @@ import {
   setUserAttributes,
   teamLabelKeyPrefix,
 } from "./attributes";
+import { takeCallerLink } from "./caller-trace";
 import { sessionContext } from "./session";
 
 const activeChatSpanState = new WeakMap<
@@ -177,8 +178,9 @@ export async function startActiveChatSpan<T>(params: {
   const routeCategory = params.routeCategory ?? RouteCategory.CHAT;
   const spanName = `chat ${params.agentName}`;
 
+  const caller = takeCallerLink(context.active());
   // Inject session ID into context so it's available to the pino mixin for log correlation
-  let ctx = sessionContext(context.active(), params.sessionId).setValue(
+  let ctx = sessionContext(caller.ctx, params.sessionId).setValue(
     CHAT_ROUTE_CATEGORY_KEY,
     routeCategory,
   );
@@ -191,6 +193,7 @@ export async function startActiveChatSpan<T>(params: {
       spanName,
       {
         kind: SpanKind.SERVER,
+        links: caller.links,
         attributes: {
           [ATTR_ROUTE_CATEGORY]: routeCategory,
           [ATTR_GENAI_OPERATION_NAME]: "chat",

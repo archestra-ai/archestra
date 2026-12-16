@@ -90,9 +90,11 @@ The `chat <agent name>` span becomes a child of the span named in `traceparent`.
 
 What the setting does not change:
 
-- It applies to A2A requests authenticated with that client's tokens, on `/v1/a2a` and `/v2/a2a`. Other clients calling the same agent, and that client's own calls to the LLM Proxy or the MCP Gateway, are traced as before. A personal token, a service account API key or an identity provider JWT cannot select it.
+- It applies to A2A requests authenticated with that client's tokens, on `/v1/a2a` and `/v2/a2a`. Other clients calling the same agent keep session grouping, and that client's own calls to the LLM Proxy or the MCP Gateway are traced as before. A personal token, a service account API key or an identity provider JWT cannot select it.
 - A request with no `traceparent`, or one that is not valid W3C trace context, is grouped by session.
 - Session, exporter, content capture and verbose tracing settings work the same in both modes. Sampling follows the usual parent rule: a `traceparent` flagged as sampled is recorded whatever [`ARCHESTRA_OTEL_TRACES_SAMPLE_RATE`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_TRACES_SAMPLE_RATE) says, and one flagged as not sampled is not recorded.
+
+Without the setting, a valid `traceparent` is not ignored: the agent span stays in the session's trace and carries a span link to the span it names, with `archestra.link.kind` set to `caller`. Background tasks keep the link too.
 
 ### IDs in a Continued Trace
 

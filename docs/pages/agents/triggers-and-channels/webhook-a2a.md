@@ -248,7 +248,7 @@ Push URLs must be public `https` addresses. A delivery can arrive twice, so your
 
 ## Tracing
 
-Each run is traced under its session, with `contextId` as `gen_ai.conversation.id`. An OAuth client can instead have the run's spans join the trace named by the `traceparent` header of its request. See [Continue a Caller's Trace](/docs/admin/observability/tracing#continue-a-callers-trace).
+Each run is traced under its session, with `contextId` as `gen_ai.conversation.id`, and its agent span links to the span named by the request's `traceparent`. An OAuth client can instead have the run's spans join the trace named by the `traceparent` header of its request. See [Continue a Caller's Trace](/docs/admin/observability/tracing#continue-a-callers-trace).
 
 ## SDKs
 

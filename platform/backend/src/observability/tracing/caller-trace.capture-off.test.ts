@@ -20,9 +20,9 @@ import {
 } from "@opentelemetry/sdk-trace-base";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
+  applyCallerTrace,
   CALLER_TRACE_HEADER,
   callerTraceLoopbackHeader,
-  continueCallerTrace,
   resumeCallerTrace,
 } from "./caller-trace";
 import { startActiveChatSpan } from "./chat";
@@ -55,8 +55,9 @@ test("with content capture off, a continued turn still joins the caller's trace 
   const sessionId = "session-capture-off";
 
   await context.with(
-    continueCallerTrace(ROOT_CONTEXT, {
-      traceparent: `00-${traceId}-00f067aa0ba902b7-01`,
+    applyCallerTrace(ROOT_CONTEXT, {
+      context: { traceparent: `00-${traceId}-00f067aa0ba902b7-01` },
+      continued: true,
     }),
     () =>
       startActiveChatSpan({

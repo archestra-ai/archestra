@@ -11,10 +11,10 @@ import {
 } from "@opentelemetry/sdk-trace-base";
 import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
 import {
+  applyCallerTrace,
   CALLER_TRACE_HEADER,
   callerTraceHeaders,
   callerTraceLoopbackHeader,
-  continueCallerTrace,
   readCallerTraceContext,
   resumeCallerTrace,
 } from "./caller-trace";
@@ -133,9 +133,49 @@ test("without the mode, a turn started under a remote parent is grouped by its s
   ).toBeUndefined();
 });
 
+test("a linked turn stays in its session's trace, and only its agent span links to the caller", async () => {
+  await context.with(
+    applyCallerTrace(ROOT_CONTEXT, { context: CALLER, continued: false }),
+    () =>
+      startActiveChatSpan({
+        sessionId: "session-linked",
+        agentId: "agent-a",
+        agentName: "Agent",
+        callback: async () => {
+          await modelCallThroughProxy("session-linked", { inProcess: true });
+          await startActiveChatSpan({
+            sessionId: "session-linked",
+            agentId: "agent-b",
+            agentName: "Delegate",
+            callback: async () => {},
+          });
+        },
+      }),
+  );
+
+  const spans = exporter.getFinishedSpans();
+  expect(spans).toHaveLength(3);
+  expect(new Set(spans.map((s) => s.spanContext().traceId))).toEqual(
+    new Set([sessionTraceId("session-linked")]),
+  );
+  const linked = spans.filter((s) => s.links.length > 0);
+  expect(linked.map((s) => s.name)).toEqual(["chat Agent"]);
+  expect(linked[0].links).toMatchObject([
+    {
+      context: {
+        traceId: CALLER_TRACE_ID,
+        spanId: CALLER_SPAN_ID,
+        isRemote: true,
+      },
+      attributes: { "archestra.link.kind": "caller" },
+    },
+  ]);
+});
+
 test("a continued turn puts the agent, model, tool and delegated spans in the caller's trace and keeps their IDs searchable", async () => {
-  await context.with(continueCallerTrace(ROOT_CONTEXT, CALLER), () =>
-    runTurn("session-continued"),
+  await context.with(
+    applyCallerTrace(ROOT_CONTEXT, { context: CALLER, continued: true }),
+    () => runTurn("session-continued"),
   );
 
   const spans = exporter.getFinishedSpans();
@@ -190,18 +230,20 @@ test("the mode leaves no headers outside a continued turn, and names the active 
   expect(callerTraceLoopbackHeader()).toEqual({});
   expect(callerTraceHeaders()).toEqual({});
 
-  await context.with(continueCallerTrace(ROOT_CONTEXT, CALLER), () =>
-    startActiveChatSpan({
-      sessionId: "session-headers",
-      agentId: "agent-a",
-      agentName: "Agent",
-      callback: async (span) => {
-        expect(callerTraceHeaders()).toEqual({
-          traceparent: `00-${CALLER_TRACE_ID}-${span.spanContext().spanId}-01`,
-          tracestate: "vendor=value",
-        });
-      },
-    }),
+  await context.with(
+    applyCallerTrace(ROOT_CONTEXT, { context: CALLER, continued: true }),
+    () =>
+      startActiveChatSpan({
+        sessionId: "session-headers",
+        agentId: "agent-a",
+        agentName: "Agent",
+        callback: async (span) => {
+          expect(callerTraceHeaders()).toEqual({
+            traceparent: `00-${CALLER_TRACE_ID}-${span.spanContext().spanId}-01`,
+            tracestate: "vendor=value",
+          });
+        },
+      }),
   );
   // A sibling turn that never selected the mode sees none of it.
   await startActiveChatSpan({
@@ -223,11 +265,16 @@ test.each([
   ["the forbidden version", `ff-${CALLER_TRACE_ID}-${CALLER_SPAN_ID}-01`],
   ["uppercase hex", `00-${CALLER_TRACE_ID.toUpperCase()}-${CALLER_SPAN_ID}-01`],
   ["trailing fields on version 00", `${CALLER.traceparent}-extra`],
-])("%s is not a parent to continue", (_name, traceparent) => {
+])("%s is not a parent to continue or link to", (_name, traceparent) => {
   expect(readCallerTraceContext({ traceparent })).toBeNull();
-  expect(
-    continueCallerTrace(ROOT_CONTEXT, { traceparent: String(traceparent) }),
-  ).toBe(ROOT_CONTEXT);
+  for (const continued of [true, false]) {
+    expect(
+      applyCallerTrace(ROOT_CONTEXT, {
+        context: { traceparent: String(traceparent) },
+        continued,
+      }),
+    ).toBe(ROOT_CONTEXT);
+  }
 });
 
 test("a valid parent is read with its tracestate, and a later version may carry more fields", () => {

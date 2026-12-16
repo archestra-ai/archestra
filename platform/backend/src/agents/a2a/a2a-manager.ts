@@ -32,8 +32,9 @@ import {
   UserModel,
 } from "@/models";
 import {
+  applyCallerTrace,
+  type CallerTrace,
   type CallerTraceContext,
-  continueCallerTrace,
   RouteCategory,
   startActiveChatSpan,
 } from "@/observability/tracing";
@@ -589,21 +590,25 @@ export class A2AManager {
         !turnRunsInRuntime
       ) {
         const compactedContextId = context.id;
-        const compactionResult = await withCallerTrace(callerTrace, () =>
-          applyA2AContextCompaction({
-            oauthExecution: actor.oauthExecution,
-            contextId: compactedContextId,
-            messages: contextDbMessages,
-            agent: {
-              id: agent.id,
-              llmApiKeyId: agent.llmApiKeyId,
-              modelId: agent.modelId,
-              organizationId: agent.organizationId,
-            },
-            userId: actor.kind === "user" ? actor.id : null,
-            sessionId: systemParams?.sessionId,
-            abortSignal,
-          }),
+        // Compaction is not the run, so it joins a continued trace but takes
+        // no link.
+        const compactionResult = await withCallerTrace(
+          callerTrace?.continued ? callerTrace : null,
+          () =>
+            applyA2AContextCompaction({
+              oauthExecution: actor.oauthExecution,
+              contextId: compactedContextId,
+              messages: contextDbMessages,
+              agent: {
+                id: agent.id,
+                llmApiKeyId: agent.llmApiKeyId,
+                modelId: agent.modelId,
+                organizationId: agent.organizationId,
+              },
+              userId: actor.kind === "user" ? actor.id : null,
+              sessionId: systemParams?.sessionId,
+              abortSignal,
+            }),
         );
         contextDbMessages = compactionResult.messages;
         if (compactionResult.created) {
@@ -865,7 +870,7 @@ export class A2AManager {
             contextId: context.id,
             agentId,
             userMessageId: persistedContextUserMessage?.id,
-            traceContext: callerTrace,
+            traceContext: callerTrace?.context ?? null,
           });
           runTask = {
             ...created,
@@ -972,7 +977,7 @@ export class A2AManager {
             state: A2AProtocolTaskState.InputRequired,
             approvalRequests,
             agentId,
-            traceContext: callerTrace,
+            traceContext: callerTrace?.context ?? null,
             options: contextAccessOptions,
           });
 
@@ -1072,23 +1077,24 @@ export class A2AManager {
   }
 
   /**
-   * The trace context a send continues, or null to trace it by session. The
+   * The caller's trace context for a send, or null when there is none. The
    * request's own context comes first; a send that feeds a task without one
-   * continues the context stored when the task started. Either is honored
-   * only while the actor's OAuth client still selects the mode.
+   * uses the context stored when the task started. It is continued only while
+   * the actor's OAuth client selects the mode, and linked to otherwise.
    */
   private async resolveCallerTrace(params: {
     actor: A2AActor;
     requested?: CallerTraceContext | null;
     task?: A2ATaskWithData;
-  }): Promise<CallerTraceContext | null> {
+  }): Promise<CallerTrace | null> {
     const candidate = params.requested ?? params.task?.traceContext ?? null;
-    if (!candidate || !params.actor.oauthClientId) return null;
-    return (await ManagedOauthClientModel.continuesCallerTrace(
-      params.actor.oauthClientId,
-    ))
-      ? candidate
-      : null;
+    if (!candidate) return null;
+    const continued = params.actor.oauthClientId
+      ? await ManagedOauthClientModel.continuesCallerTrace(
+          params.actor.oauthClientId,
+        )
+      : false;
+    return { context: candidate, continued };
   }
 
   /**
@@ -2038,16 +2044,13 @@ export class A2AManager {
   }
 }
 
-/** Run `fn` so that its spans join the caller's trace, when one is continued. */
+/** Run `fn` so that its spans join or link to the caller's trace. */
 function withCallerTrace<T>(
-  callerTrace: CallerTraceContext | null,
+  callerTrace: CallerTrace | null,
   fn: () => Promise<T>,
 ): Promise<T> {
   return callerTrace
-    ? otelContext.with(
-        continueCallerTrace(otelContext.active(), callerTrace),
-        fn,
-      )
+    ? otelContext.with(applyCallerTrace(otelContext.active(), callerTrace), fn)
     : fn();
 }
 

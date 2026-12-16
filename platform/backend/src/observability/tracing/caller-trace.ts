@@ -3,9 +3,11 @@ import {
   context,
   createContextKey,
   createTraceState,
+  type Link,
   type SpanContext,
   trace,
 } from "@opentelemetry/api";
+import { ATTR_ARCHESTRA_LINK_KIND } from "./attributes";
 
 /**
  * W3C trace context a caller supplied and its credential is allowed to have
@@ -18,6 +20,16 @@ export type CallerTraceContext = {
 };
 
 /**
+ * How a run treats the trace context its request supplied: `continued` puts
+ * its spans in the caller's trace; otherwise they stay in the session's trace
+ * and the run's span links back to the caller's.
+ */
+export type CallerTrace = {
+  context: CallerTraceContext;
+  continued: boolean;
+};
+
+/**
  * Carries the mode across the hop from a model call to the LLM Proxy in the
  * same process: the caller's trace context and the span that made the call.
  * The proxy reads it only beside the in-process proof, so a request from
@@ -27,6 +39,7 @@ export type CallerTraceContext = {
 export const CALLER_TRACE_HEADER = "x-archestra-caller-trace";
 
 const CALLER_TRACE_KEY = createContextKey("archestra.caller_trace");
+const CALLER_LINK_KEY = createContextKey("archestra.caller_link");
 
 type HeaderValue = string | string[] | undefined;
 
@@ -64,12 +77,52 @@ export function readCallerTraceContext(
  * caller's span becomes the parent unless a span of that trace is already
  * active, which then stays the parent.
  */
-export function continueCallerTrace(
+function continueCallerTrace(
   base: Context,
   caller: CallerTraceContext,
 ): Context {
   const remote = toSpanContext(caller);
   return remote ? withParent(base, caller, remote) : base;
+}
+
+/**
+ * Have the next span started in the returned context link back to the
+ * caller's span, while staying in its own trace. Only that span gets the link
+ * (see `takeCallerLink`).
+ */
+function linkCallerTrace(base: Context, caller: CallerTraceContext): Context {
+  const remote = toSpanContext(caller);
+  return remote ? base.setValue(CALLER_LINK_KEY, remote) : base;
+}
+
+/** Continue or link the caller's trace, as `caller` says; null changes nothing. */
+export function applyCallerTrace(
+  base: Context,
+  caller: CallerTrace | null,
+): Context {
+  if (!caller) return base;
+  return caller.continued
+    ? continueCallerTrace(base, caller.context)
+    : linkCallerTrace(base, caller.context);
+}
+
+/**
+ * The link a run's span takes to its caller's span, and the context to start
+ * it in, which no longer carries the link: the spans under it, delegated
+ * agents' included, are already connected to the caller through it.
+ */
+export function takeCallerLink(ctx: Context): {
+  links: Link[];
+  ctx: Context;
+} {
+  const caller = ctx.getValue(CALLER_LINK_KEY) as SpanContext | undefined;
+  if (!caller) return { links: [], ctx };
+  return {
+    links: [
+      { context: caller, attributes: { [ATTR_ARCHESTRA_LINK_KIND]: "caller" } },
+    ],
+    ctx: ctx.deleteValue(CALLER_LINK_KEY),
+  };
 }
 
 /** The header a model call sends the LLM Proxy; empty outside the mode. */

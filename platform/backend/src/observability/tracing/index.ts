@@ -63,8 +63,9 @@ export {
   setUserAttributes,
 } from "./attributes";
 export {
+  applyCallerTrace,
+  type CallerTrace,
   type CallerTraceContext,
-  continueCallerTrace,
   readCallerTraceContext,
 } from "./caller-trace";
 export { startActiveChatSpan, updateActiveChatSpanAgent } from "./chat";

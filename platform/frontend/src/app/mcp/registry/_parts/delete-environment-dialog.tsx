@@ -44,11 +44,16 @@ import {
 import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import {
   useAppaGithubSync,
+  useEnvironmentFoldersDeletionPreview,
   useServerRulesMovePreviews,
   useServerRulesMoveProgresses,
 } from "@/lib/openappa-github-sync.query";
 import { useDefaultEnvironment } from "@/lib/organization.query";
 import { cn } from "@/lib/utils/tailwind";
+import {
+  EnvironmentFoldersDialog,
+  type EnvironmentFoldersRun,
+} from "./environment-folders-dialog";
 import {
   type GuardrailsMovePreview,
   type GuardrailsMoveProgress,
@@ -88,11 +93,29 @@ export function DeleteEnvironmentDialog({
   const guardrails = useFeature("openappaEnabled") === true;
   const [destinationId, setDestinationId] = useState("");
   const [run, setRun] = useState<Run | null>(null);
+  // An unused environment's deletion, followed in the folders' dialog.
+  const [folderRun, setFolderRun] = useState<EnvironmentFoldersRun>({
+    state: "idle",
+  });
+  const started = run !== null || folderRun.state !== "idle";
   // Read no more once the run starts: the environment is on its way out.
   const { data, isPending, isError, isFetching } = useEnvironmentDependents(
-    run ? undefined : target.id,
+    started ? undefined : target.id,
     destinationId || undefined,
   );
+  const removed = run?.removal.state === "done";
+  // Under Git sync its folder goes too: shown before it is confirmed, and
+  // followed once it is.
+  const sync = useAppaGithubSync(
+    removed || folderRun.state === "saved"
+      ? { refetchInterval: 2500 }
+      : { enabled: guardrails },
+  );
+  const syncing = guardrails && !!sync.data?.enabled && !!sync.data.source;
+  const folderPreview = useEnvironmentFoldersDeletionPreview({
+    environmentId: target.id,
+    enabled: syncing && !started,
+  });
   const { data: environmentList } = useEnvironments();
   const defaultEnvironment = useDefaultEnvironment();
 
@@ -120,9 +143,11 @@ export function DeleteEnvironmentDialog({
     enabled: !run,
   });
   const checked = previews.every((preview) => !!preview.data);
-  const viaPull = run
-    ? run.servers.some((server) => server.found?.delivery === "pull_request")
-    : previews.some((preview) => preview.data?.delivery === "pull_request");
+  const viaPull =
+    syncing ||
+    (run
+      ? run.servers.some((server) => server.found?.delivery === "pull_request")
+      : previews.some((preview) => preview.data?.delivery === "pull_request"));
   const progresses = useServerRulesMoveProgresses({
     servers: run
       ? run.servers.map((server) => ({
@@ -132,10 +157,6 @@ export function DeleteEnvironmentDialog({
       : servers.map((server) => ({ catalogId: server.id, follow: false })),
     enabled: viaPull,
   });
-  const removed = run?.removal.state === "done";
-  const sync = useAppaGithubSync(
-    removed && viaPull ? { refetchInterval: 2500 } : undefined,
-  );
   const busy =
     run !== null &&
     (run.removal.state === "waiting" || run.removal.state === "running");
@@ -246,6 +267,58 @@ export function DeleteEnvironmentDialog({
     policy ?? (defaultEnvironment.networkPolicy as NetworkPolicy);
   const kinds = new Set(dependents.map((item) => item.kind));
 
+  const removes = (
+    <p className="text-sm">
+      {`This removes the ${target.name} environment${
+        usageLimitCount > 0
+          ? ` and its ${usageLimitCount === 1 ? "usage limit" : "usage limits"}`
+          : ""
+      }. This can't be undone.`}
+    </p>
+  );
+
+  // Nothing to move, under Git sync: what its folder loses is shown before
+  // it is deleted, and the pull request that removes it is followed after.
+  if (
+    folderRun.state !== "idle" ||
+    (!inUse && !run && syncing && !isError && !folderPreview.isError)
+  ) {
+    return (
+      <EnvironmentFoldersDialog
+        open
+        name={target.name}
+        preview={
+          isPending || isFetching
+            ? undefined
+            : (folderPreview.data ?? undefined)
+        }
+        deleting={{ details: removes }}
+        run={folderRun}
+        onCancel={onClose}
+        onConfirm={() => {
+          setFolderRun({ state: "saving" });
+          deleteMutation.mutate(
+            { id: target.id, quiet: true },
+            {
+              onSuccess: async () => {
+                // The folders are looked at a moment after the delete: what
+                // the status says now is from before it.
+                const known = await sync.refetch();
+                setFolderRun({
+                  state: "saved",
+                  before: known.data?.environmentFolders?.checkedAt ?? null,
+                });
+              },
+              onError: (error) =>
+                setFolderRun({ state: "failed", reason: reasonOf(error) }),
+            },
+          );
+        }}
+        onDone={onClose}
+      />
+    );
+  }
+
   // Nothing to move: the ordinary confirmation, as everywhere else.
   if (!inUse && !run) {
     return (
@@ -303,15 +376,30 @@ export function DeleteEnvironmentDialog({
           : undefined
       }
       details={
-        servers.length > 0 ? (
-          <GuardrailsChanges
-            from={target.name}
-            servers={servers.map((server, index) => ({
-              name: server.name,
-              found: previews[index]?.data ?? null,
-            }))}
-            failure={previews.find((preview) => preview.isError)?.error}
-          />
+        servers.length > 0 || folderPreview.data?.outcome === "moves" ? (
+          <>
+            {servers.length > 0 ? (
+              <GuardrailsChanges
+                from={target.name}
+                servers={servers.map((server, index) => ({
+                  name: server.name,
+                  found: previews[index]?.data ?? null,
+                }))}
+                failure={previews.find((preview) => preview.isError)?.error}
+              />
+            ) : null}
+            {folderPreview.data?.outcome === "moves" ? (
+              <section className="space-y-2">
+                <p className="text-sm">
+                  {`${target.name}'s folder on the policy repository goes with it, through a pull request.`}
+                </p>
+                <MovedDocuments
+                  server={target.name}
+                  documents={folderPreview.data.documents}
+                />
+              </section>
+            ) : null}
+          </>
         ) : null
       }
       title={`Delete ${target.name}`}
@@ -544,7 +632,7 @@ function GuardrailsChanges({
 /**
  * The delete as it goes: each MCP server's move as a move of one shows it,
  * then the other objects and the environment, and, with Git sync, the pull
- * request that marks its folder deleted. What goes wrong shows on the row
+ * request that removes its folder. What goes wrong shows on the row
  * it stopped at.
  */
 function DeletionProgress({
@@ -645,7 +733,7 @@ function DeletionProgress({
 
 /**
  * What the delete leaves to do on the policy repository: the pull request
- * that marks the environment's folder deleted, its checks and its merge.
+ * that removes the environment's folder, its checks and its merge.
  * `folders` is null until they were looked at after the delete.
  */
 export function FolderRows({

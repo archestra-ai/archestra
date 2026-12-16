@@ -12,6 +12,7 @@ import {
 import { useUpdateInternalMcpCatalogItem } from "@/lib/mcp/internal-mcp-catalog.query";
 import {
   useAppaGithubSync,
+  useEnvironmentFoldersDeletionPreview,
   useServerRulesMovePreviews,
   useServerRulesMoveProgresses,
 } from "@/lib/openappa-github-sync.query";
@@ -30,6 +31,7 @@ vi.mock("@/lib/mcp/internal-mcp-catalog.query", () => ({
 }));
 vi.mock("@/lib/openappa-github-sync.query", () => ({
   useAppaGithubSync: vi.fn(),
+  useEnvironmentFoldersDeletionPreview: vi.fn(),
   useServerRulesMovePreview: vi.fn(),
   useServerRulesMovePreviews: vi.fn(),
   useServerRulesMoveProgress: vi.fn(),
@@ -114,9 +116,12 @@ function setProgress(byId: Record<string, Progress | null>) {
   );
 }
 
-/** The repository's folders as Git sync's status says them. */
-function setFolders(folders?: Folders) {
-  const data = { environmentFolders: folders };
+/** The repository's folders as Git sync's status says them; `syncing`, with Git sync on. */
+function setFolders(folders?: Folders, syncing = false) {
+  const data = {
+    environmentFolders: folders,
+    ...(syncing ? { enabled: true, source: { repo: "acme/policies" } } : {}),
+  };
   vi.mocked(useAppaGithubSync).mockReturnValue({
     data,
     refetch: async () => ({ data }),
@@ -200,6 +205,10 @@ describe("DeleteEnvironmentDialog", () => {
     setPreviews({});
     setProgress({});
     setFolders();
+    vi.mocked(useEnvironmentFoldersDeletionPreview).mockReturnValue({
+      data: undefined,
+      isError: false,
+    } as unknown as ReturnType<typeof useEnvironmentFoldersDeletionPreview>);
     vi.mocked(useDefaultEnvironment).mockReturnValue({
       name: "Default",
       namespace: null,
@@ -363,6 +372,89 @@ describe("DeleteEnvironmentDialog", () => {
     expect(mutate).toHaveBeenCalledWith({ id: "source" }, expect.any(Object));
   });
 
+  test("under Git sync, shows the folder an unused environment's deletion removes before it is confirmed, then follows the pull request that removes it", async () => {
+    vi.mocked(useFeature).mockReturnValue(true);
+    setDependents([]);
+    setFolders(
+      {
+        state: "current",
+        changes: [],
+        autoMerge: true,
+        checkedAt: "2026-01-01T10:00:00.000Z",
+      },
+      true,
+    );
+    vi.mocked(useEnvironmentFoldersDeletionPreview).mockReturnValue({
+      data: {
+        delivery: "pull_request",
+        outcome: "moves",
+        changes: [
+          "Removes environments/retiring: the Retiring environment was deleted in Archestra.",
+        ],
+        documents: [
+          {
+            path: "environments/retiring/appa.toml",
+            change: "removed",
+            before: 'include = ["mcp/*.toml"]\n',
+            after: "",
+            diff: '--- a/environments/retiring/appa.toml\n+++ /dev/null\n@@ -1 +0,0 @@\n-include = ["mcp/*.toml"]\n',
+            kind: "policy",
+            environment: "Retiring",
+          },
+        ],
+      },
+      isError: false,
+    } as unknown as ReturnType<typeof useEnvironmentFoldersDeletionPreview>);
+    const view = render(
+      <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+    );
+    const asked = screen.getByRole("dialog", { name: "Delete Retiring?" });
+    expect(asked).toHaveTextContent("This removes the Retiring environment.");
+    expect(asked).toHaveTextContent(
+      "Retiring's folder on the policy repository goes with it.",
+    );
+    expect(asked).toHaveTextContent("environments/retiring/appa.toml");
+    expect(mutate).not.toHaveBeenCalled();
+
+    mutate.mockImplementationOnce((_variables, options) =>
+      options?.onSuccess?.(undefined),
+    );
+    await userEvent.click(
+      within(asked).getByRole("button", { name: "Delete environment" }),
+    );
+    expect(mutate).toHaveBeenCalledWith(
+      { id: "source", quiet: true },
+      expect.any(Object),
+    );
+    const running = await screen.findByRole("dialog", {
+      name: "Deleting Retiring",
+    });
+    await waitFor(() => expect(running).toHaveTextContent("Retiring deleted"));
+    // The folders are looked at after the delete: its pull request shows.
+    setFolders(
+      {
+        state: "pull_open",
+        changes: [
+          "Removes environments/retiring: the Retiring environment was deleted in Archestra.",
+        ],
+        pull: { number: 9, url: "https://github.com/acme/policies/pull/9" },
+        autoMerge: true,
+        checkedAt: "2026-01-01T10:00:05.000Z",
+      },
+      true,
+    );
+    view.rerender(
+      <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+    );
+    expect(within(running).getByRole("link", { name: "#9" })).toHaveAttribute(
+      "href",
+      "https://github.com/acme/policies/pull/9",
+    );
+    // A stray key does not lose it.
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   test("does not offer reassignment without permission", () => {
     setDependents([
       dependent({
@@ -448,6 +540,40 @@ describe("DeleteEnvironmentDialog", () => {
       await pick("Keep");
       expect(screen.getByRole("dialog")).toHaveTextContent(
         "No Guardrails rules will be moved with the MCP servers. They have no own Guardrails rules in Retiring environment.",
+      );
+    });
+
+    test("under Git sync, shows the environment's folder removed beside each server's move", async () => {
+      setPreviews({ crm: NOTHING, notes: NOTHING });
+      setFolders(undefined, true);
+      vi.mocked(useEnvironmentFoldersDeletionPreview).mockReturnValue({
+        data: {
+          delivery: "pull_request",
+          outcome: "moves",
+          changes: [],
+          documents: [
+            {
+              path: "environments/retiring/environment.toml",
+              change: "removed",
+              before: "schema = 1\n",
+              after: "",
+              diff: "--- a/environments/retiring/environment.toml\n+++ /dev/null\n@@ -1 +0,0 @@\n-schema = 1\n",
+              kind: "manifest",
+              environment: "Retiring",
+            },
+          ],
+        },
+        isError: false,
+      } as unknown as ReturnType<typeof useEnvironmentFoldersDeletionPreview>);
+      render(<DeleteEnvironmentDialog target={target} onClose={onClose} />);
+      await pick("Keep");
+      const dialog = screen.getByRole("dialog");
+      expect(dialog).toHaveTextContent(
+        "Retiring's folder on the policy repository goes with it, through a pull request.",
+      );
+      expect(dialog).toHaveTextContent("Former policy folder of Retiring");
+      expect(dialog).toHaveTextContent(
+        "environments/retiring/environment.toml",
       );
     });
 
@@ -597,7 +723,9 @@ describe("DeleteEnvironmentDialog", () => {
       });
       setFolders({
         state: "pull_open",
-        changes: ["Marks environments/retiring deleted."],
+        changes: [
+          "Removes environments/retiring: the Retiring environment was deleted in Archestra.",
+        ],
         pull: { number: 8, url: "https://github.com/acme/policies/pull/8" },
         autoMerge: true,
         checkedAt: "2026-01-01T10:00:05.000Z",
@@ -613,7 +741,7 @@ describe("DeleteEnvironmentDialog", () => {
         "https://github.com/acme/policies/pull/8",
       );
       expect(dialog).toHaveTextContent(
-        "opened on the policy repository. Marks environments/retiring deleted.",
+        "opened on the policy repository. Removes environments/retiring: the Retiring environment was deleted in Archestra.",
       );
 
       // Merged and applied, the folders match again.

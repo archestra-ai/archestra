@@ -224,7 +224,38 @@ export function useCheckEnvironmentFolders() {
     });
 }
 
-/** What creating or renaming an environment writes in the policy repository. */
+/**
+ * What deleting an environment removes from the Git sync policy repository:
+ * its folder, every file of it. Read while the deletion is asked about.
+ */
+export function useEnvironmentFoldersDeletionPreview(params: {
+  environmentId: string;
+  enabled: boolean;
+}) {
+  return useQuery({
+    queryKey: [
+      "openappa",
+      "environment-folders",
+      "preview",
+      params.environmentId,
+      "deleted",
+    ],
+    queryFn: async () => {
+      const { data, error } =
+        await archestraApiSdk.getOpenappaEnvironmentFoldersPreview({
+          query: { environmentId: params.environmentId },
+        });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+    enabled: params.enabled,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+}
+
+/** What creating, renaming or deleting an environment writes in the policy repository. */
 export type EnvironmentFoldersPreview = NonNullable<
   archestraApiTypes.GetOpenappaEnvironmentFoldersPreviewResponses["200"]
 >;

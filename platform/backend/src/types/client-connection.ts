@@ -60,6 +60,13 @@ export const BatchClientConnectionStartSchema = z.strictObject({
    * after the take succeeded, so a deployment of before never sees it.
    */
   run: ConnectRunIdSchema.optional(),
+  /**
+   * The approval signs the program in (`archestra login`): the page approves
+   * the sign-in alone, and the server builds each app's setup from its
+   * earlier one or the Connect page's defaults. A program of before never
+   * sends it.
+   */
+  signIn: z.boolean().optional(),
 });
 
 export type BatchClientConnectionStart = z.infer<
@@ -116,6 +123,8 @@ export const ClientConnectionReviewSchema = z.object({
   expiresAt: z.string(),
   kind: z.enum(["single", "batch"]),
   clients: z.array(ConnectionRequestClientSchema),
+  /** The approval signs the program in, and shows no app. */
+  signIn: z.boolean(),
 });
 
 export type ClientConnectionReview = z.infer<

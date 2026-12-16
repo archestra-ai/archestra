@@ -3139,15 +3139,13 @@ const config = {
           process.env.ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE || "",
         /**
          * The token a connection that names a workload identity provider
-         * exchanges for Google Cloud credentials: a file the platform keeps
-         * current, such as a Kubernetes projected service account token. Set
-         * by the deployment, never by a connection, so a connection cannot
-         * send any other file to Google. AKS workload identity mounts one and
-         * names it in AZURE_FEDERATED_TOKEN_FILE, which is the fallback.
+         * exchanges for Google Cloud credentials: an OIDC token in a file the
+         * platform keeps current, such as a Kubernetes projected service
+         * account token. Set by the deployment, never by a connection, so a
+         * connection cannot send any other file to Google.
          */
         workloadIdentityTokenFile:
           process.env.ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE?.trim() ||
-          process.env.AZURE_FEDERATED_TOKEN_FILE?.trim() ||
           "",
       },
     },

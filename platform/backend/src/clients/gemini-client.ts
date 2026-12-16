@@ -259,7 +259,7 @@ function getWorkloadIdentityFederationClient(params: {
   const tokenFile = config.llm.gemini.vertexAi.workloadIdentityTokenFile;
   if (!tokenFile) {
     throw new Error(
-      "This connection signs in to Vertex AI through Workload Identity Federation, but the deployment has no workload identity token: set ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE (or AZURE_FEDERATED_TOKEN_FILE through AKS workload identity)",
+      "This connection signs in to Vertex AI through Workload Identity Federation, but the deployment has no workload identity token: set ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE to the path of an OIDC token file, such as a Kubernetes projected service account token",
     );
   }
   const audience = normalizeWorkloadIdentityProvider(

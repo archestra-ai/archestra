@@ -226,7 +226,7 @@ const VERTEX_AI_SETTINGS_FIELDS = [
     name: "workloadIdentityProvider",
     label: "Workload identity provider",
     description:
-      "Signs in through Workload Identity Federation with the deployment's workload identity token, such as an AKS service account token. Leave empty to use the deployment's own Google Cloud credentials.",
+      "Signs in through Workload Identity Federation with the deployment's workload identity token, such as a Kubernetes service account token. Leave empty to use the deployment's own Google Cloud credentials.",
     placeholder:
       "//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/my-pool/providers/my-provider",
     pattern:

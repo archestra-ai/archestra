@@ -17,6 +17,12 @@ import sys
 import time
 
 
+# How long an open /mcp dialog may show the gateway as pending before it is
+# closed and reopened, doubling up to the cap.
+REOPEN_FIRST_S = 1.0
+REOPEN_MAX_S = 4.0
+
+
 def gateway_state(menu: str) -> str:
     gateway = next(
         (line for line in menu.splitlines() if re.search(r"(?:^|\s)archestra(?:\s|$)", line)),
@@ -58,6 +64,10 @@ def main() -> int:
         opened = False
         ready = False
         next_probe = 0.0
+        # Every reopen leaves "/mcp ⎿ MCP dialog dismissed" in the transcript
+        # the person reads. Give each opened dialog longer to show the live
+        # state before closing it, instead of cycling it twice a second.
+        reopen_after = REOPEN_FIRST_S
         while child.poll() is None and time.monotonic() < deadline:
             screen = subprocess.check_output(
                 ["tmux", "capture-pane", "-p", "-t", pane], text=True
@@ -66,7 +76,8 @@ def main() -> int:
                 subprocess.run(["tmux", "send-keys", "-t", pane, "-l", "/mcp"], check=True)
                 subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"], check=True)
                 opened = True
-                next_probe = time.monotonic() + 0.5
+                next_probe = time.monotonic() + reopen_after
+                reopen_after = min(reopen_after * 2, REOPEN_MAX_S)
             if opened and "Manage MCP servers" in screen:
                 menu = screen.split("Manage MCP servers", 1)[1]
                 state = gateway_state(menu)

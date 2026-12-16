@@ -245,7 +245,10 @@ export function TerminalPlayback({
   return (
     <div
       ref={viewportRef}
-      className="min-h-0 min-w-0 flex-1 overflow-auto bg-slate-950 p-4 pb-2"
+      // The terminal is dark in either theme. Its scrollbars follow it, thin
+      // and in its own colours, instead of the page's light ones cutting a
+      // pale band across the terminal under its last line.
+      className="min-h-0 min-w-0 flex-1 overflow-auto bg-slate-950 p-4 pb-2 [color-scheme:dark] [scrollbar-color:rgba(148,163,184,0.35)_transparent] [scrollbar-width:thin]"
       data-testid="terminal-playback-viewport"
     >
       <div

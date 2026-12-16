@@ -6,7 +6,13 @@ import type {
   AgentRunLogsMessage,
 } from "@archestra/shared";
 import { Download, FileX2, TerminalSquare } from "lucide-react";
-import { type Ref, useEffect, useImperativeHandle, useState } from "react";
+import {
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { DeploymentLogPanel } from "@/components/deployment-console";
 import { TerminalRecording } from "@/components/terminal-recording";
@@ -48,11 +54,14 @@ export function AgentRunLogs({
   run,
   title = "Output",
   sessionId,
+  actions,
   ref,
 }: {
   run: AgentRun;
   title?: string;
   sessionId?: string;
+  /** Beside the title, such as a note that the view is read-only. */
+  actions?: ReactNode;
   ref?: Ref<AgentRunLogsHandle>;
 }) {
   const includeSessionHistory = Boolean(sessionId);
@@ -139,11 +148,18 @@ export function AgentRunLogs({
     let readable = "";
     let pending: string[] = [];
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    // A resubscription replays the output from its start: what arrives next
+    // replaces what is shown instead of following it.
+    let replaceOnFlush = false;
+    let settled = false;
+    // Sent while the socket was down: the client delivers it when it opens.
+    let queued = false;
     const flush = () => {
       if (flushTimer) clearTimeout(flushTimer);
       flushTimer = undefined;
       if (pending.length === 0) return;
-      received += pending.join("");
+      received = (replaceOnFlush ? "" : received) + pending.join("");
+      replaceOnFlush = false;
       pending = [];
       setTerminalContent(received);
     };
@@ -157,6 +173,7 @@ export function AgentRunLogs({
       }
     };
     const subscribeToLogs = () => {
+      queued = !websocketService.isConnected();
       websocketService.send({
         type: "subscribe_agent_run_logs",
         payload: {
@@ -192,6 +209,7 @@ export function AgentRunLogs({
         "agent_run_logs_error",
         (message: AgentRunLogsErrorMessage) => {
           if (message.payload.runId === logId) {
+            settled = true;
             flush();
             setError(message.payload.error);
             setIsStreaming(false);
@@ -219,6 +237,7 @@ export function AgentRunLogs({
               );
               return;
             }
+            settled = true;
             flush();
             setReadableContent(readable);
             setIsStreaming(false);
@@ -233,6 +252,20 @@ export function AgentRunLogs({
           }
         },
       ),
+      // The server forgets a subscription along with the socket it was made
+      // on. Without this, a reconnect leaves the panel saying Streaming while
+      // nothing ever arrives again.
+      websocketService.onConnectionChange((connected) => {
+        if (!connected || settled) return;
+        if (queued) {
+          queued = false;
+          return;
+        }
+        replaceOnFlush = true;
+        pending = [];
+        readable = "";
+        subscribeToLogs();
+      }),
     ];
     subscribeToLogs();
     return () => {
@@ -299,6 +332,7 @@ export function AgentRunLogs({
   return (
     <DeploymentLogPanel
       title={title}
+      actions={actions}
       content={terminalContent}
       contentRenderer={(output) => (
         <TerminalRecording

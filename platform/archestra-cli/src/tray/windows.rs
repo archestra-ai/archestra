@@ -28,9 +28,8 @@ mod hosts_window;
 mod menu_icons;
 mod menu_tip;
 mod open_menu;
-mod review_window;
-mod rich_text;
 mod theme;
+mod upload_window;
 
 use std::cell::RefCell;
 use std::io;
@@ -89,7 +88,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_VISIBLE,
 };
 
-use super::actions::sessions::{Confirmed, ReviewWindow};
+use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
@@ -120,10 +119,13 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
-/// The watch of the sessions asks to offer their review.
+/// The watch of the sessions asks to offer their upload.
 const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
 /// A run changed or ended: the menu that is open shows it.
 const MENU_CHANGED_MESSAGE: u32 = WM_APP + 6;
+/// A run started or ended: the icon is brought up to date now, not at the
+/// next tick of its timer.
+const REFRESH_MESSAGE: u32 = WM_APP + 7;
 /// The id of the icon of the window, and of its timer.
 const ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
@@ -182,7 +184,7 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
-    /// Offers the review of the Claude Code sessions, once for each
+    /// Offers the upload of the Claude Code sessions, once for each
     /// context.
     sessions: Arc<Watch>,
 }
@@ -402,8 +404,6 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
         balloon(&shared, actions::set_up_notice(home));
-    } else if args.after_update {
-        balloon(&shared, actions::updated_notice());
     }
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
@@ -580,6 +580,7 @@ unsafe extern "system" fn window_procedure(
         }
         RESTART_MESSAGE => restart(),
         QUIT_MESSAGE => quit(),
+        REFRESH_MESSAGE => refresh(),
         // The scale of the screen changed: the icon is made again for it.
         WM_DPICHANGED => refresh(),
         WM_SETTINGCHANGE => {
@@ -680,7 +681,8 @@ fn face_now(shared: &Shared) -> Face {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    snapshot::face(&shared.home, check.as_ref())
+    let leaving = shared.runs.leaving();
+    snapshot::face(&shared.home, check.as_ref(), leaving.as_deref())
 }
 
 /// The messages that other runs sent.
@@ -793,13 +795,15 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             runs: &shared.runs,
         };
         let after = job(&seams);
-        // The run ended: the menu that is open shows its end.
+        // The icon shows what the run left at once, and the menu that is
+        // open shows its end.
+        shared.window.post(REFRESH_MESSAGE);
         shared.window.post(MENU_CHANGED_MESSAGE);
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
-        // them as they are now, and a new context may offer the review of
+        // them as they are now, and a new context may offer the upload of
         // the sessions.
         shared.ask_apps();
         shared.window.post(MENU_CHANGED_MESSAGE);
@@ -1154,8 +1158,17 @@ impl Desktop for WinDesktop {
         }
     }
 
-    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
-        review_window::open(window)
+    /// The icon shows the run at once: a disconnect is not connected from
+    /// its start.
+    fn run_started(&self, tracked: &Arc<Tracked>) {
+        self.status_changed(tracked);
+        self.shared.window.post(REFRESH_MESSAGE);
+    }
+
+    /// The dialog of the upload, on a thread of its own; this worker waits
+    /// for the person to press Upload.
+    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
+        upload_window::open(dialog)
     }
 }
 
@@ -1227,8 +1240,8 @@ struct Colours {
     /// The second text of a dialog: the notes, and the texts that need
     /// nothing of the person.
     secondary: COLORREF,
-    /// The read-only panel of the review window: the preview of a session,
-    /// and the track of its lists.
+    /// The grey panel of the upload window: the prompt, and the track of
+    /// its bar.
     panel: Fill,
     panel_text: COLORREF,
     footer: Fill,
@@ -1241,6 +1254,8 @@ struct Colours {
     field_border: COLORREF,
     field_line: COLORREF,
     accent: COLORREF,
+    /// A text that says what is wrong.
+    error: COLORREF,
 }
 
 /// A background: its colour, and the brush that paints it.
@@ -1266,6 +1281,7 @@ impl Colours {
             field_border: colour(palette.field_border),
             field_line: colour(palette.field_line),
             accent: colour(theme::accent(look)),
+            error: colour(palette.error),
         }
     }
 

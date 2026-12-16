@@ -340,8 +340,8 @@ pub enum Action {
     AtLogin {
         on: bool,
     },
-    /// "Dreamer upload": the window of the Claude Code sessions, which
-    /// chooses them, uploads them and shows how the upload goes.
+    /// "Upload sessions": the dialog that uploads the new Claude Code
+    /// sessions, with the skip list, and shows how the upload goes.
     UploadSessions,
     Quit,
 }
@@ -487,10 +487,10 @@ pub fn menu(state: &State) -> Vec<Entry> {
                 .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
-        // One line for the upload: its window does the rest.
+        // One line for the upload: its dialog does the rest.
         if state.upload && current.connected {
             entries.push(item(
-                DREAMER_UPLOAD.to_owned(),
+                UPLOAD_SESSIONS.to_owned(),
                 Action::UploadSessions,
                 Mark::None,
             ));
@@ -1475,9 +1475,9 @@ fn quit() -> Entry {
     item("Quit".to_owned(), Action::Quit, Mark::None)
 }
 
-/// The line that opens the window of the upload of the sessions, which
+/// The line that opens the dialog of the upload of the sessions, which
 /// the Dreamer of the deployment reads.
-pub const DREAMER_UPLOAD: &str = "Dreamer upload";
+pub const UPLOAD_SESSIONS: &str = "Upload sessions";
 
 fn item(label: String, action: Action, mark: Mark) -> Entry {
     Entry::Item {
@@ -1646,7 +1646,7 @@ mod tests {
     }
 
     #[test]
-    fn the_top_of_the_menu_has_the_dreamer_upload_and_no_client_has_it() {
+    fn the_top_of_the_menu_has_the_upload_of_sessions_and_no_client_has_it() {
         let mut state = state();
         assert!(
             !top(&state)
@@ -1659,10 +1659,10 @@ mod tests {
             .iter()
             .position(|line| line.starts_with("Local MCP bridge"))
             .expect("the line of the bridge");
-        assert_eq!(lines[bridge + 1], "Dreamer upload -> UploadSessions");
+        assert_eq!(lines[bridge + 1], "Upload sessions -> UploadSessions");
         // The upload needs no client connected.
         state.apps[0].status = AppStatus::NotConnected;
-        assert!(top(&state).contains(&"Dreamer upload -> UploadSessions".to_owned()));
+        assert!(top(&state).contains(&"Upload sessions -> UploadSessions".to_owned()));
         let (_, clients) = clients(&state);
         assert!(!clients.iter().any(|line| line.contains("UploadSessions")));
     }

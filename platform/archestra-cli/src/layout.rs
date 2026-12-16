@@ -6,8 +6,8 @@
 //! ~/.archestra/contexts/<id>/mcp-bridge.yaml the config file of the MCP bridge for one context
 //! ~/.archestra/contexts/<id>/icon.ico     the icon of the deployment of one context, for the tray icon
 //! ~/.archestra/contexts/<id>/icon-dark.ico its icon for dark surfaces
-//! ~/.archestra/contexts/<id>/sessions/state.json  the upload of sessions: whether the first review happened
-//! ~/.archestra/contexts/<id>/sessions/items/<id>.json  one Claude Code session: its files, the person's choice, what Archestra has
+//! ~/.archestra/contexts/<id>/sessions/state.json  the upload of sessions: whether the upload opened once
+//! ~/.archestra/contexts/<id>/sessions/items/<id>.json  one Claude Code session: its files and what Archestra has
 //! ~/.archestra/contexts/<id>/sessions/progress.json  how the upload that runs, or ran last, stands
 //! ~/.archestra/contexts/<id>/sessions/upload.lock  held while an upload runs
 //! ~/.archestra/mcp-bridge/config.yaml      the config file of the MCP bridge from before contexts
@@ -16,7 +16,7 @@
 //! ~/.archestra/mcp-bridge/mcp-bridge.lock  held by the MCP bridge in the background
 //! ~/.archestra/mcp-bridge/mcp-bridge.pid   its process id
 //! ~/.archestra/mcp-bridge/stopped         there while `archestra bridge stop` keeps the MCP bridge off
-//! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`
+//! ~/.archestra/config.yaml              what is turned on for this device: `rooms: {enabled: true}`; the skip list of the session upload
 //! ~/.archestra/url                         the address of the Archestra that the program comes from
 //! ~/.archestra/update-tried                the last program that an update tried, and how many times
 //! ~/.archestra/rooms/state.json            the rooms: the connection, and what each session joined

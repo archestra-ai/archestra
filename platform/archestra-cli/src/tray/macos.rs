@@ -20,13 +20,15 @@
 //! ([`snapshot::check`]) and the connected apps for their sign-in
 //! ([`snapshot::ask`]).
 //!
-//! Notifications go through `osascript`: the user-notification API of
-//! macOS needs an app that is signed and allowed to notify, which this one
-//! may not be. A notice of a run that failed, with lines to read, is an
-//! alert with those lines.
+//! Notifications are banners of the tray icon's own ([`banner`]): the
+//! Notification Center takes none from an app signed on this computer, and
+//! those of `osascript` belong to Script Editor, which a click on one opens.
+//! A notice of a run that failed, with lines to read, is an alert with
+//! those lines.
 
+mod banner;
 mod hosts_window;
-mod review_window;
+mod upload_window;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -53,7 +55,7 @@ use objc2_foundation::{
 };
 use tracing::{debug, info, warn};
 
-use super::actions::sessions::{Confirmed, ReviewWindow};
+use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
@@ -117,7 +119,7 @@ pub(super) struct Shared {
     wake: Mutex<Sender<()>>,
     /// The steps that waited for the person, notified once each.
     prompts: Prompts,
-    /// Offers the review of the Claude Code sessions, once for each
+    /// Opens the upload of the Claude Code sessions, once for each
     /// context.
     sessions: Arc<Watch>,
 }
@@ -458,8 +460,6 @@ fn show(
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
         notify(&shared, actions::set_up_notice(home));
-    } else if args.after_update {
-        notify(&shared, actions::updated_notice());
     }
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
@@ -595,7 +595,8 @@ fn refresh(mtm: MainThreadMarker) {
     hosts_window::refresh(mtm);
     menu_changed();
     let check = lock(&shared.check).clone();
-    let face = snapshot::face(&shared.home, check.as_ref());
+    let leaving = shared.runs.leaving();
+    let face = snapshot::face(&shared.home, check.as_ref(), leaving.as_deref());
     let base_url = current_base_url(&shared.home);
     let revision = brand::follow(&shared.home);
     TRAY.with_borrow_mut(|tray| {
@@ -630,6 +631,16 @@ fn refresh(mtm: MainThreadMarker) {
         tray.shown = Some(wanted);
         if rebranded {
             super::list_among_the_apps(&shared.home);
+        }
+    });
+}
+
+/// Draws the item again on the main thread now, not at the next tick of
+/// its timer: a run started or ended.
+fn refresh_now() {
+    DispatchQueue::main().exec_async(|| {
+        if let Some(mtm) = MainThreadMarker::new() {
+            refresh(mtm);
         }
     });
 }
@@ -725,7 +736,7 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
-        // "Dreamer upload" opens the review window of the sessions.
+        // "Upload sessions" opens the dialog of the upload.
         upload: true,
         // A line of a menu of macOS has an image before its title.
         signs: true,
@@ -1098,13 +1109,15 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runs: &shared.runs,
         };
         let after = job(&seams);
-        // The run ended: the menu that is open shows its end.
+        // The icon shows what the run left at once, and the menu that is
+        // open shows its end.
+        refresh_now();
         menu_changed_soon();
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
-        // them as they are now, and a new context may offer the review of
+        // them as they are now, and a new context may open the upload of
         // the sessions.
         shared.ask_apps();
         menu_changed_soon();
@@ -1118,8 +1131,8 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
     });
 }
 
-/// Asks once for each context whether to choose the Claude Code sessions
-/// to upload ([`actions::sessions::offer`]), on a worker.
+/// Asks once for each context whether to upload the Claude Code sessions
+/// ([`actions::sessions::offer`]), on a worker.
 fn offer_sessions() {
     if let Some(shared) = with_shared(Arc::clone) {
         work(&shared, |seams| {
@@ -1155,29 +1168,24 @@ fn quit() {
     }
 }
 
-/// A notification.
+/// A notification: a banner of the tray icon's own.
 fn notify(shared: &Arc<Shared>, notice: Notice) {
     // In the log too: a notification that was missed can be read there.
     info!(text = %notice.text, failed = notice.failed, "a notification");
     let title = shared.product();
-    std::thread::spawn(move || {
-        let shown = std::process::Command::new("/usr/bin/osascript")
-            .args([
-                "-e",
-                "on run argv",
-                "-e",
-                "display notification (item 1 of argv) with title (item 2 of argv)",
-                "-e",
-                "end run",
-                &notice.text,
-                &title,
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if !shown.is_ok_and(|status| status.success()) {
-            warn!(text = %notice.text, "the notification could not be shown");
+    DispatchQueue::main().exec_async(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            banner::show(mtm, &title, &notice.text, notice.failed);
+        }
+    });
+}
+
+/// Opens the menu of the item, as a click on it does: a click on a banner.
+fn open_menu(mtm: MainThreadMarker) {
+    TRAY.with_borrow(|tray| {
+        if let Some(button) = tray.as_ref().and_then(|tray| tray.item.button(mtm)) {
+            // SAFETY: plain call; the sender may be nil.
+            unsafe { button.performClick(None) };
         }
     });
 }
@@ -1309,11 +1317,18 @@ impl Desktop for MacDesktop {
         }
     }
 
-    /// The review window of the sessions, on the main thread; this worker
-    /// waits for the person to confirm it.
-    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+    /// The icon shows the run at once: a disconnect is not connected from
+    /// its start.
+    fn run_started(&self, tracked: &Arc<Tracked>) {
+        self.status_changed(tracked);
+        refresh_now();
+    }
+
+    /// The dialog of the upload, on the main thread; this worker waits for
+    /// the person to press Upload.
+    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
         let (send, receive) = mpsc::channel();
-        run_on_main(move |mtm| review_window::open(mtm, window, send));
+        run_on_main(move |mtm| upload_window::open(mtm, dialog, send));
         receive.recv().ok().flatten()
     }
 }

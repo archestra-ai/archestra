@@ -275,6 +275,7 @@ async function runToolHandler({
         code: "inexact_tool_name",
         message: inexactShortNameMessage(requestedName, recovery.fullName),
         toolName: requestedName,
+        fullName: recovery.fullName,
       });
   }
 
@@ -845,6 +846,7 @@ function dispatchRefusalResult(params: {
   code: string;
   message: string;
   toolName?: string;
+  fullName?: string;
 }): CallToolResult {
   return structuredToolErrorResult({
     error: {
@@ -852,6 +854,7 @@ function dispatchRefusalResult(params: {
       code: params.code,
       message: params.message,
       toolName: params.toolName,
+      ...(params.fullName ? { fullName: params.fullName } : {}),
     },
   });
 }

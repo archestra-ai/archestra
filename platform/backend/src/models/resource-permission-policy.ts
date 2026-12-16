@@ -1410,6 +1410,49 @@ export default class ResourcePermissionPolicyModel {
     );
   }
 
+  /**
+   * Take every grant naming this person out of the policies that hold one:
+   * in one organization when `organizationId` is given (they left it), in
+   * all of them otherwise (they were deleted). Grants are JSON, so no foreign
+   * key removes them with the user. Returns the policies that changed.
+   */
+  static async removeUserGrants(params: {
+    userId: string;
+    organizationId?: string;
+    tx?: Transaction;
+  }) {
+    const table = schema.resourcePermissionPoliciesTable;
+    const userGrant = JSON.stringify([
+      { subject: { type: "user", id: params.userId } },
+    ]);
+    return (params.tx ?? db)
+      .update(table)
+      .set({
+        grants: sql`coalesce((
+          select jsonb_agg(grant_entry order by position)
+          from jsonb_array_elements(${table.grants})
+            with ordinality as entries(grant_entry, position)
+          where grant_entry->'subject'->>'type' <> 'user'
+            or grant_entry->'subject'->>'id' <> ${params.userId}
+        ), '[]'::jsonb)`,
+        revision: sql`${table.revision} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          params.organizationId
+            ? eq(table.organizationId, params.organizationId)
+            : undefined,
+          sql`${table.grants} @> ${userGrant}::jsonb`,
+        ),
+      )
+      .returning({
+        organizationId: table.organizationId,
+        resource: table.resource,
+        scope: table.scope,
+      });
+  }
+
   private static readonly byApplicableScopes = new PreparedQuery((database) => {
     const table = schema.resourcePermissionPoliciesTable;
     return database

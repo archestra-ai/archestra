@@ -2001,6 +2001,7 @@ describe("APPA feature boundary", () => {
     );
 
     expect(decisions).toHaveLength(1);
+    expect(decisions[0].kind).toBe("deny");
     if (decisions[0].kind === "deny") {
       expect(decisions[0].feedback).toBe(
         rawFeedback +

@@ -51,4 +51,4 @@ curl -H "Authorization: arch_..." \
   "https://archestra.example.com/api/llm-proxy-logs/sessions?runId=<task-id>"
 ```
 
-[`log:read-metadata`](/docs/reference/permissions#log:read-metadata) opens only this list, for the caller's own requests, with `lastUserMessagePreview`, `conversationTitle`, and `claudeCodeTitle` set to `null`. Every log detail endpoint still needs `log:read`.
+[`log:read-metadata`](/docs/reference/permissions#log:read-metadata) opens only this list, for the caller's own requests, with `lastUserMessagePreview`, `conversationTitle`, and `claudeCodeTitle` set to `null`. Every log detail endpoint still needs [`log:read`](/docs/reference/permissions#log:read).

@@ -7,7 +7,6 @@
 //! - the icon as the pixmaps of a StatusNotifierItem ([`pixmaps`]);
 //! - the dialogs of the desktop's own helper, `zenity` or `kdialog`
 //!   ([`Helper`]);
-//! - the start at login, an XDG autostart entry ([`autostart_entry`]);
 //! - the terminals that a link opens where nothing else can ask
 //!   ([`TERMINALS`]).
 //!
@@ -19,7 +18,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::app_icons;
 use super::model::{Action, Entry, Icon, Mark};
-use crate::links::register::exec_word;
 
 /// The id of the root of the menu.
 pub const ROOT: i32 = 0;
@@ -371,7 +369,6 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
 /// switch, which keeps its id when it is turned on or off.
 fn action_key(action: &Action) -> String {
     match action {
-        Action::AtLogin { .. } => "AtLogin".to_owned(),
         Action::TogglePart { app, part, .. } => format!("TogglePart {app} {part}"),
         action => format!("{action:?}"),
     }
@@ -790,32 +787,6 @@ pub fn helper_locale(values: [Option<&str>; 3]) -> Option<&'static str> {
     (!utf8).then_some("C.UTF-8")
 }
 
-/// The XDG autostart entry that starts the tray icon of `program` at login.
-/// `name`: what the current deployment calls the desktop app, for the
-/// desktops that list what starts at login. `None`: the path cannot be
-/// written in an entry.
-pub fn autostart_entry(program: &Path, name: &str) -> Option<String> {
-    let name = super::launcher::entry_name(name);
-    let program = program
-        .to_str()
-        .filter(|text| !text.contains(['\n', '\r', '\0']))?;
-    let exec: Vec<String> = [program, "tray", "--foreground"]
-        .into_iter()
-        .map(exec_word)
-        .collect();
-    Some(format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name={name}\n\
-         Comment=The tray icon of {name}\n\
-         Exec={}\n\
-         Terminal=false\n\
-         NoDisplay=true\n\
-         X-GNOME-Autostart-enabled=true\n",
-        exec.join(" ")
-    ))
-}
-
 /// The terminals a link opens where nothing else can show the run, in
 /// the order they are tried, with the words before the command.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -881,7 +852,6 @@ mod tests {
             checking: false,
             switching: false,
             busy: false,
-            at_login: true,
             upload: false,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
@@ -1044,8 +1014,7 @@ mod tests {
                 "    12 Start []",
                 "  13  [type=separator]",
                 "  14 Check for updates []",
-                "  15 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  16 Quit []",
+                "  15 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
@@ -1399,7 +1368,7 @@ mod tests {
             .action
             .clone()
             .expect("an action");
-        let quit = 16;
+        let quit = 15;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1420,13 +1389,6 @@ mod tests {
         assert!(after.find(8).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
-
-        // A switch keeps its id when it turns off.
-        changed.at_login = false;
-        let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(15).expect("the start at login");
-        assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
-        assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
 
     /// The items that stay get their new properties apart from the layout;
@@ -1437,7 +1399,6 @@ mod tests {
         let before = layout(&model::menu(&state()), &mut ids);
 
         let mut changed = state();
-        changed.at_login = false;
         changed.apps[1].status = model::AppStatus::Connecting;
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes {
@@ -1454,7 +1415,6 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(15, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1692,35 +1652,5 @@ mod tests {
             Some("C.UTF-8")
         );
         assert_eq!(helper_locale([None, Some("POSIX"), None]), Some("C.UTF-8"));
-    }
-
-    #[test]
-    fn the_autostart_entry_runs_the_tray_icon_with_no_terminal() {
-        assert_eq!(
-            autostart_entry(Path::new("/home/a b/.archestra/bin/archestra"), "Archestra")
-                .expect("entry"),
-            "[Desktop Entry]\n\
-             Type=Application\n\
-             Name=Archestra\n\
-             Comment=The tray icon of Archestra\n\
-             Exec=\"/home/a b/.archestra/bin/archestra\" tray --foreground\n\
-             Terminal=false\n\
-             NoDisplay=true\n\
-             X-GNOME-Autostart-enabled=true\n"
-        );
-        assert_eq!(autostart_entry(Path::new("/a\nb"), "Archestra"), None);
-    }
-
-    /// A deployment with a name of its own: the desktops that list what
-    /// starts at login show that name, in one line.
-    #[test]
-    fn the_autostart_entry_has_the_name_of_the_product() {
-        let entry = autostart_entry(Path::new("/bin/archestra"), "Acme\nAI").expect("entry");
-        assert!(entry.contains("\nName=Acme AI\n"), "{entry}");
-        assert!(
-            entry.contains("\nComment=The tray icon of Acme AI\n"),
-            "{entry}"
-        );
-        assert!(!entry.contains("Archestra"), "{entry}");
     }
 }

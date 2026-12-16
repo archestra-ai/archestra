@@ -36,13 +36,13 @@ use zbus::{Connection, MatchRule, MessageStream, OwnedVariant};
 use self::desktop::Screen;
 pub(super) use self::desktop::{follow_here, open_terminal, tell};
 use self::menu::{ITEM_PATH, Item, MENU_PATH, Menu, MenuState, Update};
-use super::actions::{self, After, AtLogin, Desktop, Notice, Runs, Seams};
+use super::actions::{self, After, Desktop, Notice, Runs, Seams};
 use super::badge;
 use super::brand;
 use super::child::ChildProgram;
 use super::freedesktop::{self, Ids, Pixmap};
 use super::handover::{Listener, Message};
-use super::login::{self, AutostartEntry};
+use super::login;
 use super::model::{self, Action, Health};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
@@ -60,7 +60,7 @@ const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 /// How long the question "does this desktop have a tray?" may take.
 const ASK_WAIT: Duration = Duration::from_secs(3);
-/// How long a start at login waits for the panel to come.
+/// How long a start with no terminal waits for the panel to come.
 const LOGIN_WAIT: Duration = Duration::from_secs(30);
 /// How often the tooltip and the menu follow the files.
 const REFRESH_INTERVAL: Duration = Duration::from_secs(3);
@@ -141,13 +141,12 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         println!("{}", super::NO_TRAY);
         return ExitCode::SUCCESS;
     }
-    let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, &login) {
+    let lock = match super::prepare(home, wait, || login::remove(home)) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -160,7 +159,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
-    match show(home, args, login) {
+    match show(home, args) {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS
@@ -172,8 +171,9 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     }
 }
 
-/// The desktop has a tray. A start at login (no terminal sees it) may come
-/// before the panel: it waits for the panel a while.
+/// The desktop has a tray. A start that no terminal sees (such as the
+/// start at login of an older program) may come before the panel: it waits
+/// for the panel a while.
 fn wait_for_tray() -> bool {
     if has_tray() {
         return true;
@@ -212,7 +212,6 @@ struct Shared {
     /// The program that the runs start: this one.
     program: PathBuf,
     runs: Runs,
-    login: AutostartEntry,
     /// The last check of the current Archestra.
     check: Mutex<Option<Check>>,
     /// What the apps said of their setups the last time they were asked.
@@ -281,7 +280,6 @@ impl Shared {
             runs: &self.runs,
             check: check.as_ref(),
             asked: &asked,
-            at_login: self.login.is_on(),
             // "Upload sessions": its dialog is the dialogs of the helper.
             // With none, `archestra sessions upload` in a terminal does it.
             upload: self.screen.has_helper(),
@@ -370,7 +368,7 @@ fn changed(changing: &AtomicBool, events: &UnboundedSender<Event>) {
 }
 
 /// Puts the icon on the bus and runs until Quit.
-fn show(home: &Path, args: TrayArgs, login: AutostartEntry) -> io::Result<()> {
+fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
     let listener = Listener::bind(home)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -381,7 +379,7 @@ fn show(home: &Path, args: TrayArgs, login: AutostartEntry) -> io::Result<()> {
         let conn = Connection::session().await.map_err(io::Error::other)?;
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
         let logos = freedesktop::shows_logos(desktop.as_deref());
-        serve(home, args, login, listener, conn, logos).await
+        serve(home, args, listener, conn, logos).await
     });
     // The runs in work go on as processes of their own.
     runtime.shutdown_timeout(Duration::from_secs(1));
@@ -392,7 +390,6 @@ fn show(home: &Path, args: TrayArgs, login: AutostartEntry) -> io::Result<()> {
 async fn serve(
     home: &Path,
     args: TrayArgs,
-    login: AutostartEntry,
     listener: Listener,
     conn: Connection,
     logos: bool,
@@ -417,7 +414,6 @@ async fn serve(
         home: home.to_owned(),
         program: std::env::current_exe()?,
         runs: Runs::default(),
-        login,
         check: Mutex::new(None),
         asked: Mutex::default(),
         screen,
@@ -479,9 +475,6 @@ async fn serve(
     if args.after_setup {
         notify(&shared, actions::set_up_notice(home));
     }
-    // One "Start at login" for everything: a tray icon of before left the
-    // MCP bridge with a switch of its own.
-    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     info!("the tray icon runs");
 
     let mut timer = tokio::time::interval(REFRESH_INTERVAL);
@@ -709,16 +702,12 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runner: &SystemRunner,
             program: &program,
             desktop: &*shared.screen,
-            at_login: &shared.login,
             runs: &shared.runs,
         };
         let after = job(&seams);
         // The run ended: the menu shows its end now, not at the next tick,
         // and again once the apps said how their setups are.
         shared.changed();
-        // One "Start at login" for everything: the MCP bridge follows the
-        // tray icon, after a run that put it there and after the switch.
-        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup: the menu shows it as it is now,
         // and a new context may offer the upload of the sessions.
         shared.ask_apps();

@@ -464,9 +464,8 @@ tray of a Linux desktop: an icon with a menu that connects the apps,
 switches the context, and starts and stops the MCP bridge. It starts in
 the background, and the command ends.
 
-One tray icon runs for each user. Its menu turns its start at login on and
-off; its first start turns it on. Quit leaves the MCP bridge and the
-connected apps as they are.
+One tray icon runs for each user. It does not start at login. Quit
+leaves the MCP bridge and the connected apps as they are.
 
 Options:
   --foreground      Run in this process, not in the background.
@@ -534,7 +533,7 @@ Usage: archestra uninstall
 Removes Archestra from this device:
 - Disconnects the apps that `archestra connect` set up, for good: their
   setups and the ones kept for a later connect are revoked.
-- Closes the tray icon and takes it out of the start at login.
+- Closes the tray icon.
 - Stops the MCP bridge and turns its auto-start off.
 - Asks each Archestra that this device is linked to to unlink it.
 - Deletes ~/.archestra/mcp-bridge (the config file with the device key, and

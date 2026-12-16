@@ -5,8 +5,8 @@
 //!    could take their setups out. As `archestra disconnect` does, each app
 //!    is signed out of the MCP gateway first. If an app stays connected,
 //!    nothing else is removed.
-//! 2. Closes the tray icon, and removes it from the start at login with its
-//!    folder (`~/.archestra/tray`). Then stops `archestra` in the
+//! 2. Closes the tray icon, and removes its folder (`~/.archestra/tray`)
+//!    and the start at login of an older version. Then stops `archestra` in the
 //!    background, with the MCP bridge, and removes it from the start at
 //!    login. If one of them fails, nothing else is removed.
 //! 3. Asks each Archestra this computer is linked to (each linked context) to

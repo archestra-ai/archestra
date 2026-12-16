@@ -56,8 +56,6 @@ pub struct State {
     /// bridge, an update, a change of the contexts): the contexts are not
     /// renamed or removed meanwhile.
     pub busy: bool,
-    /// The tray icon starts at login.
-    pub at_login: bool,
     /// This desktop has the window of the upload of the Claude Code
     /// sessions: the menu has the line that opens it.
     pub upload: bool,
@@ -359,9 +357,6 @@ pub enum Action {
     /// "Check for updates": asks the Archestra of the current context for
     /// its program now, and offers the update when it serves another one.
     CheckForUpdates,
-    AtLogin {
-        on: bool,
-    },
     /// "Upload sessions": the dialog that uploads the new Claude Code
     /// sessions, with the skip list, and shows how the upload goes.
     UploadSessions,
@@ -485,14 +480,9 @@ pub const CLIENTS: &str = "Clients";
 pub fn menu(state: &State) -> Vec<Entry> {
     let contexts = match &state.contexts {
         Contexts::Ready(contexts) if !contexts.is_empty() => contexts,
-        Contexts::Ready(_) => return not_set_up(state),
+        Contexts::Ready(_) => return not_set_up(),
         Contexts::Unreadable(reason) => {
-            return vec![
-                Entry::Note(reason.clone()),
-                Entry::Separator,
-                at_login(state),
-                quit(),
-            ];
+            return vec![Entry::Note(reason.clone()), Entry::Separator, quit()];
         }
     };
     let current = contexts.iter().find(|context| context.current);
@@ -581,7 +571,6 @@ pub fn menu(state: &State) -> Vec<Entry> {
             Mark::None,
         ));
     }
-    entries.push(at_login(state));
     entries.push(quit());
     entries
 }
@@ -791,11 +780,10 @@ fn current(state: &State) -> Option<&ContextLine> {
 
 /// The menu of a computer with no context: the window of the hosts adds
 /// the first one.
-fn not_set_up(state: &State) -> Vec<Entry> {
+fn not_set_up() -> Vec<Entry> {
     vec![
         item(MANAGE_HOSTS.to_owned(), Action::ManageHosts, Mark::None),
         Entry::Separator,
-        at_login(state),
         quit(),
     ]
 }
@@ -1284,16 +1272,6 @@ fn update_label(version: Option<&str>) -> String {
     }
 }
 
-fn at_login(state: &State) -> Entry {
-    item(
-        "Start at login".to_owned(),
-        Action::AtLogin {
-            on: !state.at_login,
-        },
-        Mark::Check(state.at_login),
-    )
-}
-
 fn quit() -> Entry {
     item("Quit".to_owned(), Action::Quit, Mark::None)
 }
@@ -1354,7 +1332,6 @@ mod tests {
             checking: false,
             switching: false,
             busy: false,
-            at_login: true,
             upload: false,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
@@ -1603,7 +1580,6 @@ mod tests {
                 "    Stop -> StopBridge",
                 "---",
                 "Check for updates -> CheckForUpdates",
-                "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
             ]
         );
@@ -1620,17 +1596,11 @@ mod tests {
             contexts: Contexts::Ready(Vec::new()),
             apps: Vec::new(),
             bridge: Bridge::NotLinked,
-            at_login: false,
             ..state()
         };
         assert_eq!(
             drawn(&menu(&state)),
-            [
-                "Manage hosts -> ManageHosts",
-                "---",
-                "Start at login [ ] -> AtLogin { on: true }",
-                "Quit -> Quit",
-            ]
+            ["Manage hosts -> ManageHosts", "---", "Quit -> Quit",]
         );
         assert_eq!(tooltip(&state), "Archestra\nNot connected");
         assert_eq!(health(&state), Health::NotConnected);
@@ -1661,7 +1631,7 @@ mod tests {
         );
         // No line disconnects every client besides the host.
         assert!(!lines.iter().any(|line| line.starts_with("Disconnect all")));
-        assert!(lines.contains(&"Start at login [x] -> AtLogin { on: false }".to_owned()));
+        assert!(lines.contains(&"Quit -> Quit".to_owned()));
 
         // While a switch, or another run, is in work, a host does
         // nothing: a click on one would move the clients under the run.
@@ -1711,7 +1681,6 @@ mod tests {
                 "staging · Disconnected -> UseContext { name: \"staging\" }",
                 "Manage hosts -> ManageHosts",
                 "---",
-                "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
             ]
         );
@@ -1790,7 +1759,6 @@ mod tests {
             },
             State {
                 busy: true,
-                at_login: false,
                 ..acme()
             },
         ]);
@@ -2274,7 +2242,6 @@ mod tests {
                 "    Stop -> StopBridge",
                 "---",
                 "Check for updates -> CheckForUpdates",
-                "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
             ]
         );
@@ -2560,16 +2527,8 @@ mod tests {
             "acme.example.com · Can't reach -> DisconnectContext { name: \"acme.example.com\" }"
         );
         assert_eq!(health(&state), Health::Failed);
-        let tail = &lines[lines.len() - 4..];
-        assert_eq!(
-            tail,
-            [
-                "---",
-                "Update to 0.3.1 -> Update",
-                "Start at login [x] -> AtLogin { on: false }",
-                "Quit -> Quit",
-            ]
-        );
+        let tail = &lines[lines.len() - 3..];
+        assert_eq!(tail, ["---", "Update to 0.3.1 -> Update", "Quit -> Quit",]);
         assert_eq!(tooltip(&state), "Archestra\nCan't reach acme.example.com");
 
         // No check of this context ended yet: at the start, after a switch.
@@ -2642,7 +2601,7 @@ mod tests {
     }
 
     #[test]
-    fn contexts_that_cannot_be_read_leave_the_login_entry_and_quit() {
+    fn contexts_that_cannot_be_read_leave_quit() {
         let state = State {
             contexts: Contexts::Unreadable("A newer archestra wrote the contexts.".to_owned()),
             ..state()
@@ -2652,7 +2611,6 @@ mod tests {
             [
                 "A newer archestra wrote the contexts.",
                 "---",
-                "Start at login [x] -> AtLogin { on: false }",
                 "Quit -> Quit",
             ]
         );

@@ -262,8 +262,6 @@ pub struct Sources<'a> {
     pub check: Option<&'a Check>,
     /// What the apps said of their setups the last time they were asked.
     pub asked: &'a [Asked],
-    /// The tray icon starts at login.
-    pub at_login: bool,
     /// This desktop has the window of the upload of the Claude Code
     /// sessions ([`State::upload`]).
     pub upload: bool,
@@ -290,7 +288,6 @@ pub fn read(sources: &Sources<'_>) -> State {
                 checking: runs.checking(),
                 switching: runs.switching(),
                 busy: runs.busy(),
-                at_login: sources.at_login,
                 upload: false,
                 account: Account::NotOffered,
                 chosen_off: Vec::new(),
@@ -332,7 +329,6 @@ pub fn read(sources: &Sources<'_>) -> State {
         checking: runs.checking(),
         switching: runs.switching(),
         busy: runs.busy(),
-        at_login: sources.at_login,
         upload: sources.upload,
         account: account(
             home,
@@ -475,7 +471,6 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         checking: false,
         switching: false,
         busy: false,
-        at_login: false,
         upload: false,
         account: Account::NotOffered,
         chosen_off: Vec::new(),
@@ -742,7 +737,6 @@ mod tests {
             runs,
             check,
             asked,
-            at_login: true,
             upload: false,
             signs: false,
         })
@@ -807,7 +801,6 @@ mod tests {
         assert_eq!(state.update, Some(Some("0.3.1".to_owned())));
         // No check ended yet.
         assert_eq!(state.reach, Reach::Unknown);
-        assert!(state.at_login);
     }
 
     /// The steps of a setup come from `connect::status`: what the app said

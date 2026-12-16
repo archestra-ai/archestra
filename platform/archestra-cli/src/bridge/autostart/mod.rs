@@ -44,10 +44,10 @@ use windows as os;
 
 #[cfg(test)]
 pub(crate) use windows::MemoryRunKey;
+#[cfg(any(windows, test))]
+pub(crate) use windows::RunKey;
 #[cfg(windows)]
 pub(crate) use windows::SystemRunKey;
-#[cfg(any(windows, test))]
-pub(crate) use windows::{RunKey, run_value};
 
 use std::ffi::{OsStr, OsString};
 use std::fs;

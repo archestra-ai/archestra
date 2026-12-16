@@ -982,11 +982,7 @@ fn choose_entries(state: &State) -> Vec<Entry> {
 
 /// The words of a part in "Choose what to connect".
 pub fn chosen_label(part: crate::connect::plan::Part) -> &'static str {
-    use crate::connect::plan::Part;
-    match part {
-        Part::Tools => "MCP gateway",
-        other => other.label(),
-    }
+    crate::connect::choice::label(part)
 }
 
 /// The line of a client that is on this computer: its logo with the sign

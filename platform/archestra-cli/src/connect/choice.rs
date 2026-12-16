@@ -16,6 +16,15 @@ pub const CHOOSABLE: [Part; 4] = [Part::Proxy, Part::Tools, Part::Skills, Part::
 
 const FORMAT: u32 = 1;
 
+/// The words of a part where the person chooses it: the tools are the MCP
+/// gateway's.
+pub fn label(part: Part) -> &'static str {
+    match part {
+        Part::Tools => "MCP gateway",
+        other => other.label(),
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Choice {
     format: u32,

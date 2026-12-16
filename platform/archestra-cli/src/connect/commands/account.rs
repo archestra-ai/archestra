@@ -321,7 +321,8 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
         let off = choice::off(&home);
         for part in choice::CHOOSABLE {
             let state = if off.contains(&part) { "off" } else { "on" };
-            host.terminal.say(&format!("{:<14}{state}", part.label()));
+            host.terminal
+                .say(&format!("{:<14}{state}", choice::label(part)));
         }
         return Exit::Done;
     };
@@ -378,7 +379,7 @@ pub fn parts(args: &PartsArgs, host: &mut Host<'_>) -> Exit {
     }
     host.terminal.say(&format!(
         "{} is {} for every app.",
-        part.label(),
+        choice::label(part),
         if on { "on" } else { "off" }
     ));
     exit

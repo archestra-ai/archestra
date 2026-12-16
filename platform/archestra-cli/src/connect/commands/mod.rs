@@ -29,7 +29,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use connecting::{LEFT_OUT, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
+pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
 pub use disconnecting::{disconnect, disconnect_all, disconnect_app};
 pub use moving::{NOT_PUT_BACK, PUT_BACK};
 pub use moving::{connect_context, disconnect_context};

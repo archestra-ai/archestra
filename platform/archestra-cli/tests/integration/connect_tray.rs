@@ -984,9 +984,16 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     );
     assert_eq!(
         screen.texts(),
-        [
-            "Claude Code is connected to Archestra. Left out: Cursor (it is set up on the Connect page only)."
-        ]
+        ["Claude Code is connected to Archestra. Connect Cursor on the Connect page."]
+    );
+
+    // "Connect all" again: nothing is left to connect. The notification
+    // says what is connected, then only what is left: no search before it.
+    let screen = Screen::answering(&[true]);
+    world.click(&Action::ConnectAll, &machine, &screen);
+    assert_eq!(
+        screen.texts(),
+        ["Claude Code is already connected to Archestra. Connect Cursor on the Connect page."]
     );
     let screen = Screen::answering(&[true]);
     let runs = world.click(&Action::ReconnectAll, &machine, &screen);

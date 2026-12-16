@@ -124,7 +124,7 @@ function OpenMenu {
     if (-not (WaitFor { [W]::ByClass('#32768').Count -gt 0 } 15)) { throw 'the menu did not open' }
     Start-Sleep -Milliseconds 800
     $popup = [W]::ByClass('#32768')[0]
-    return @($UIA::FromHandle($popup).FindAll([System.Windows.Automation.TreeScope]::Children, $menu_item))
+    return @($UIA::FromHandle($popup).FindAll([System.Windows.Automation.TreeScope]::Descendants, $menu_item))
 }
 function CloseMenu { [void][W]::PostMessage($window, $WM_CANCELMODE, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep -Seconds 1 }
 function Invoke-Item($item) { $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
@@ -145,7 +145,7 @@ if ($clients) {
     $clients.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     Start-Sleep -Seconds 1
     $popups = [W]::ByClass('#32768')
-    $sub = @($UIA::FromHandle($popups[$popups.Count - 1]).FindAll([System.Windows.Automation.TreeScope]::Children, $menu_item) | ForEach-Object { $_.Current.Name })
+    $sub = @($UIA::FromHandle($popups[$popups.Count - 1]).FindAll([System.Windows.Automation.TreeScope]::Descendants, $menu_item) | ForEach-Object { $_.Current.Name })
     Note ("clients menu: " + ($sub -join ' | '))
     CheckLabels $sub 'the clients menu'
 }
@@ -155,7 +155,7 @@ CloseMenu
 # 2. A click on the connected host disconnects it, with no question.
 $before = NotificationCount
 $items = OpenMenu
-$host_item = $items | Where-Object { $_.Current.Name -like 'frontend.archestra.dev*' } | Select-Object -First 1
+$host_item = $items | Where-Object { $_.Current.Name -like '*frontend.archestra.dev*' } | Select-Object -First 1
 if (-not $host_item) { Fail 'no line of the host'; throw 'no host' }
 Invoke-Item $host_item
 if (WaitFor { (Contexts).disconnected -eq $true } 60) { Note 'the host disconnected' } else { Fail 'the host did not disconnect' }
@@ -167,7 +167,7 @@ Shot 'after-disconnect'
 # 3. A click on it again connects it, with no question.
 $before = NotificationCount
 $items = OpenMenu
-$host_item = $items | Where-Object { $_.Current.Name -like 'frontend.archestra.dev*' } | Select-Object -First 1
+$host_item = $items | Where-Object { $_.Current.Name -like '*frontend.archestra.dev*' } | Select-Object -First 1
 Invoke-Item $host_item
 if (WaitFor { (Contexts).disconnected -ne $true } 90) { Note 'the host connected' } else { Fail 'the host did not connect' }
 [void](WaitFor { (NotificationCount) -gt $before } 60)

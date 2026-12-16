@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+import { McpElicitationDeferred } from "@/clients/mcp-elicitation";
 import config from "@/config";
 
 /**
@@ -116,7 +117,7 @@ export type VerifyResult =
  * result. Unwinding is what lets the handler answer with an
  * `InputRequiredResult` instead.
  */
-export class InputRequiredSignal extends Error {
+export class InputRequiredSignal extends McpElicitationDeferred {
   readonly key: string;
   readonly request: InputRequest;
 

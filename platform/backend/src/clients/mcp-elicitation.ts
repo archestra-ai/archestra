@@ -19,6 +19,14 @@ const MCP_ELICITATION_CLIENT_CAPABILITY = {
   url: {},
 } as const;
 
+/**
+ * Thrown by an elicitation handler that answers a question by leaving the tool
+ * call: its caller asks its own client and runs the call again with the answer
+ * (2026-07-28 multi round-trip requests). A call that ends this way did not
+ * fail, so the MCP client passes it through instead of recording an error.
+ */
+export class McpElicitationDeferred extends Error {}
+
 export type McpElicitationHandler = (
   request: ElicitRequest,
   extra: RequestHandlerExtra<ClientRequest, ClientNotification>,

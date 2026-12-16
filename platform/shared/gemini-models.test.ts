@@ -43,8 +43,14 @@ describe("isUsableGeminiCatalogModel", () => {
     ["gemini-2.5-flash-image", true],
     ["gemini-3.1-flash-image-preview", true],
     ["gemini-nano-banana-2.1", true],
+    ["gemini-nano-banana-3", true],
     ["gemini-nano-banana-unknown", false],
     ["gemini-2.0-flash-exp-image-generation", false],
+    // Named text releases on GenerateContent are kept.
+    ["gemini-robotics-er-2-preview", true],
+    // Named releases the chat cannot serve are dropped.
+    ["gemini-omni-1.2-flash", false],
+    ["gemini-transcribe-1", false],
     ["gemini-2.5-flash-preview-tts", false],
     ["gemini-2.0-flash-live-001", false],
     ["gemini-live-2.5-flash-native-audio", false],
@@ -69,6 +75,8 @@ describe("classifyGeminiCatalogModel", () => {
     ["gemini-3.5-flash", "usable"],
     ["gemini-embedding-2", "usable"],
     ["gemini-nano-banana-2.1", "usable"],
+    ["gemini-nano-banana-3", "usable"],
+    ["gemini-robotics-er-2-preview", "usable"],
     ["gemma-3-27b-it", "usable"],
     // Deliberately left out.
     ["gemini-1.5-pro-002", "excluded"],
@@ -76,12 +84,19 @@ describe("classifyGeminiCatalogModel", () => {
     ["gemini-2.5-flash-tts", "excluded"],
     ["gemini-live-2.5-flash-native-audio", "excluded"],
     ["gemini-embedding-2-preview", "excluded"],
+    // Omni: video output on the Interactions API only.
+    ["gemini-omni-flash-preview", "excluded"],
+    ["gemini-omni-1.1-flash-preview", "excluded"],
+    ["gemini-omni-1.2-flash", "excluded"],
+    // Transcribe: audio-only input, served from the us/eu multi-regions.
+    ["gemini-transcribe-1", "excluded"],
+    // Listed, but no model page documents it.
+    ["gemini-robotics-er-2-preview-info", "excluded"],
     // Not Gemini-family.
     ["imagen-4.0-generate-001", "other-family"],
     ["text-embedding-005", "other-family"],
     ["aqa", "other-family"],
     // Gemini ids no rule places: dropped, and reported by the catalog check.
-    ["gemini-omni-1.2-flash", "unrecognized"],
     ["gemini-pro", "unrecognized"],
     ["gemini-nano-banana-unknown", "unrecognized"],
   ])("%s -> %s", (modelId, expected) => {
@@ -93,6 +108,7 @@ describe("classifyGeminiCatalogModel", () => {
       "gemini-3.5-flash",
       "gemini-1.5-pro-002",
       "gemini-omni-1.2-flash",
+      "gemini-robotics-er-2-preview",
       "aqa",
     ]) {
       expect(isUsableGeminiCatalogModel(modelId)).toBe(
@@ -123,10 +139,12 @@ describe("supportsGeminiThoughtSummaries", () => {
     // Non-text output and embedding variants.
     ["gemini-2.5-flash-image", false],
     ["gemini-nano-banana-2.1", false],
+    ["gemini-nano-banana-3", false],
     ["gemini-2.5-flash-preview-tts", false],
     ["gemini-embedding-001", false],
-    // Unversioned ids.
+    // Unversioned ids, including named releases with no documented default.
     ["gemini-pro", false],
+    ["gemini-robotics-er-2-preview", false],
   ])("%s -> thoughts=%s", (modelId, expected) => {
     expect(supportsGeminiThoughtSummaries(modelId)).toBe(expected);
   });
@@ -271,7 +289,10 @@ describe("requiresGlobalVertexEndpoint", () => {
     ["gemini-4-argon", true],
     // Nano Banana's version is independent of the numeric Gemini generation.
     ["gemini-nano-banana-2.1", true],
+    ["gemini-nano-banana-3", true],
     ["gemini-nano-banana-unknown", false],
+    // Robotics ER is served only from global, like the 3.5 Flash it builds on.
+    ["gemini-robotics-er-2-preview", true],
     // Anything above the threshold is covered without touching the constant.
     ["gemini-4-pro", true],
     // The 2.5 family answers regionally as well, so it keeps the configured
@@ -305,6 +326,8 @@ describe("isGeminiImageGenerationModel", () => {
   test.each([
     ["gemini-nano-banana-2.1", true],
     ["Gemini-Nano-Banana-2.1", true],
+    ["gemini-nano-banana-3", true],
+    ["gemini-robotics-er-2-preview", false],
     ["gemini-2.5-flash-image", true],
     ["gemini-3.1-flash-image-preview", true],
     ["gemini-3.5-flash", false],

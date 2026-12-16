@@ -411,6 +411,11 @@ pub struct Runs {
     working: std::sync::atomic::AtomicUsize,
     /// The list of the hosts is open ([`Runs::open_hosts`]).
     hosts_open: AtomicBool,
+    /// The deployments that runs take off this computer, each with the
+    /// number of its guard ([`Runs::leaving`]).
+    leaving: Mutex<Vec<(u64, String)>>,
+    /// The number of the next guard of [`Runs::leaving`].
+    next_leaving: std::sync::atomic::AtomicU64,
 }
 
 /// The list of the hosts, open while it lives.
@@ -511,6 +516,28 @@ impl Runs {
         (!self.hosts_open.swap(true, Ordering::SeqCst)).then_some(HostsOpen { runs: self })
     }
 
+    /// The address of the deployment that a run in work disconnects or
+    /// removes. The icon shows it as not connected from the click on: the
+    /// run marks it disconnected only at its end, once its clients are off.
+    pub fn leaving(&self) -> Option<String> {
+        self.leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .map(|(_, base_url)| base_url.clone())
+    }
+
+    /// The deployment of `base_url` is leaving until the guard is dropped.
+    /// Each guard takes back only its own entry.
+    fn leave(&self, base_url: &str) -> Leaving<'_> {
+        let number = self.next_leaving.fetch_add(1, Ordering::SeqCst);
+        self.leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((number, base_url.to_owned()));
+        Leaving { runs: self, number }
+    }
+
     /// No run, and no work of the menu with a dialog that the person may be
     /// reading: the tray icon can start again by itself.
     pub fn quiet(&self) -> bool {
@@ -563,6 +590,22 @@ impl Runs {
     fn lock(&self) -> MutexGuard<'_, Vec<(Job, Cancel)>> {
         // A worker that panicked left the list whole.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A deployment that a run takes off, in [`Runs`] until it is dropped.
+struct Leaving<'r> {
+    runs: &'r Runs,
+    number: u64,
+}
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        self.runs
+            .leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(number, _)| *number != self.number);
     }
 }
 
@@ -713,14 +756,12 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         Action::RemoveContext { name } => remove(name, seams),
         Action::StartBridge => bridge(
             "start",
-            Some("The MCP bridge is running."),
             "The MCP bridge did not start.",
             Cancel::after(BRIDGE_START_LIMIT),
             seams,
         ),
         Action::StopBridge => bridge(
             "stop",
-            None,
             "The MCP bridge did not stop.",
             Cancel::default(),
             seams,
@@ -1033,12 +1074,10 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
             known: None,
             ..
         } => add_and_use(&base_url, seams),
+        // It is the deployment in use already: nothing to do.
         Intent::Use {
             known: Some(known), ..
-        } if known.current && is_connected(home, &known.name) => seams.desktop.notify(Notice {
-            text: format!("{} is the deployment in use.", known.shown),
-            failed: false,
-        }),
+        } if known.current && is_connected(home, &known.name) => {}
         Intent::Use {
             known: Some(known), ..
         } => {
@@ -1081,14 +1120,6 @@ pub fn running_notice(home: &Path) -> Notice {
     let product = current(home).map_or_else(|| PRODUCT.to_owned(), |context| product_of(&context));
     Notice {
         text: format!("{product} is running. Its icon is in {}.", super::PLACE),
-        failed: false,
-    }
-}
-
-/// The notification of a tray icon that an update started again.
-pub fn updated_notice() -> Notice {
-    Notice {
-        text: format!("Updated to version {PROGRAM_VERSION}."),
         failed: false,
     }
 }
@@ -1246,12 +1277,16 @@ fn watched(seams: &Seams<'_>, arguments: &[&str], cancel: &Cancel, tracked: &Arc
     })
 }
 
-/// The end of a run: a notification.
+/// The end of a run: the menu shows it. Only a run that failed is also a
+/// notification, with the lines of the run: the person started the run,
+/// so one that went well needs no message.
 fn end(seams: &Seams<'_>, tracked: &Arc<Tracked>, outcome: End, cancelled: bool) {
     let (text, failed) = (outcome.text.clone(), outcome.failed);
     tracked.update(|status| status.finish(outcome, cancelled));
     seams.desktop.status_changed(tracked);
-    seams.desktop.notify(Notice { text, failed });
+    if failed {
+        seams.desktop.notify(Notice { text, failed });
+    }
 }
 
 /// Why a run failed, as it said it.
@@ -1528,6 +1563,9 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         busy(seams);
         return false;
     };
+    // A disconnect shows on the icon at once, not at the end of the run.
+    let _leaving =
+        matches!(operation, Operation::Disconnect(_)).then(|| seams.runs.leave(&context.base_url));
     let tracked = seams.runs.statuses().put(
         NO_APP,
         RunStatus::operation(&operation.doing(&name, &product), &product),
@@ -1631,17 +1669,15 @@ fn keeps_setup(home: &Path, context: &Context, app: &App) -> bool {
     connected || remembered::load(home, context, app.id).is_some()
 }
 
-/// `archestra bridge <command>`. `done`: the notification of a success;
-/// `None`: the menu shows it.
-fn bridge(command: &str, done: Option<&str>, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
+/// `archestra bridge <command>`. A failure is a notification; a success
+/// the menu shows.
+fn bridge(command: &str, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::Bridge, cancel.clone()) else {
         return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
     };
     let ran = run(seams, &["bridge", command], &cancel);
     if !ran.succeeded() {
         seams.desktop.notify(Notice::failed(&ran, fallback));
-    } else if let Some(done) = done {
-        seams.desktop.notify(Notice::plain(done.to_owned()));
     }
 }
 
@@ -1913,16 +1949,11 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
     else {
         return;
     };
-    let (name, product) = (shown(&context), product_of(&context));
     // The first deployment of a computer is the connected one at once.
     if is_connected(home, &context.name) {
-        let text = if was_known {
-            format!("{name} is on this computer already. {product} now uses it.")
-        } else {
-            format!("Added {name}. {product} now uses it.")
-        };
-        return seams.desktop.notify(Notice::plain(text));
+        return;
     }
+    let (name, product) = (shown(&context), product_of(&context));
     let said = Said {
         title: if was_known {
             format!("{name} is on this computer already")
@@ -1940,21 +1971,13 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
 /// makes the current one, is disconnected until then. A deployment that
 /// does not answer is added too: the profile names it.
 fn add_host(file: &Path, seams: &Seams<'_>) {
-    let Some(Adding { context, was_known }) = add_context(
+    // The menu and the hosts window list the host that was added.
+    let _ = add_context(
         &file.to_string_lossy(),
         Some(file),
         AfterAdd::Disconnected,
         seams,
-    ) else {
-        return;
-    };
-    let name = shown(&context);
-    let text = if was_known {
-        format!("{name} is on this computer already.")
-    } else {
-        format!("Added {name}. To connect it, choose it in the menu.")
-    };
-    seams.desktop.notify(Notice::plain(text));
+    );
 }
 
 /// What an add leaves of a new context that the run made the connected one
@@ -1967,8 +1990,8 @@ enum AfterAdd {
     Disconnected,
 }
 
-/// What an add left: the context of the target, whether it was one before,
-/// and the run.
+/// What an add left: the context of the target, and whether it was one
+/// before.
 struct Adding {
     context: Context,
     was_known: bool,
@@ -2158,13 +2181,17 @@ fn remove(name: &str, seams: &Seams<'_>) {
         return;
     };
     let shown = names::shown(&target.name, &target.base_url);
+    // The icon shows the deployment as not connected from the start.
+    let leaving = seams.runs.leave(&target.base_url);
     for app in &target.apps {
         match disconnect(app, true, seams) {
             Disconnected::Yes => {}
-            // The notification of the disconnect says what came of the cancel:
-            // the deployment stays.
+            // The menu says what came of the cancel: the deployment stays.
             Disconnected::Cancelled => return,
             Disconnected::No(reason) => {
+                // The deployment stays connected: the icon says so while
+                // the message is open.
+                drop(leaving);
                 let why = reason
                     .map(|reason| format!(" {reason}"))
                     .unwrap_or_default();
@@ -2206,9 +2233,6 @@ fn remove(name: &str, seams: &Seams<'_>) {
             failed: true,
         });
     }
-    seams
-        .desktop
-        .notify(Notice::plain(format!("Removed {shown}.")));
 }
 
 /// Opens `address` in the browser, and says the address when it did not
@@ -2512,6 +2536,17 @@ mod tests {
                 .collect()
         }
 
+        /// The title of each run as it ended, as the menu shows it.
+        fn ends(&self) -> Vec<String> {
+            self.drawn
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|view| !view.running)
+                .map(|view| view.title.clone())
+                .collect()
+        }
+
         fn texts(&self) -> Vec<String> {
             self.notices()
                 .into_iter()
@@ -2664,13 +2699,22 @@ mod tests {
         });
         let person = Person::default();
         perform(&Action::ConnectAll, &test.seams(&program, &person));
+        // The menu says it, with no notification.
+        let last = person
+            .drawn
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("the end");
         assert_eq!(
-            person.notices().last().map(|notice| notice.text.clone()),
-            Some(
-                "Claude Code is already connected to Acme AI. Connect Cursor on the Connect page."
-                    .to_owned()
+            (last.title.as_str(), last.body.as_deref()),
+            (
+                "Claude Code is already connected to Acme AI",
+                Some("Connect Cursor on the Connect page.")
             )
         );
+        assert!(person.notices().is_empty());
     }
 
     /// What the check of the tray icon found at `acme`: a deployment that
@@ -3015,13 +3059,10 @@ mod tests {
             program.runs(),
             ["connect claude-code --yes --context acme --events --cancel-on-stdin"]
         );
-        assert_eq!(
-            person.notices(),
-            [Notice {
-                text: "Claude Code is connected to Acme AI.".to_owned(),
-                failed: false,
-            }]
-        );
+        // The menu shows the end; a connect that went well is no
+        // notification.
+        assert_eq!(person.ends(), ["Claude Code is connected to Acme AI"]);
+        assert!(person.notices().is_empty());
         assert!(test.runs.idle());
 
         // Not approved: the run ends with 0 and the receipt is the same.
@@ -3121,8 +3162,10 @@ mod tests {
             asked.send(()).expect("the run ends");
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
-        // The run put everything back.
-        assert_eq!(person.texts(), ["Cancelled. Nothing was changed."]);
+        // The run put everything back: the menu says so, with no
+        // notification.
+        assert_eq!(person.ends(), ["Claude Code is not connected"]);
+        assert!(person.notices().is_empty());
         assert_eq!(test.runs.app("claude-code"), None);
     }
 
@@ -3241,10 +3284,66 @@ mod tests {
             .collect()
     }
 
+    /// Each guard takes back only its own entry: a removal that ends while
+    /// a disconnect still runs leaves that disconnect on the icon.
+    #[test]
+    fn a_guard_of_leaving_takes_back_only_its_own_entry() {
+        let runs = Runs::default();
+        let removal = runs.leave("https://acme.example.com");
+        let disconnect = runs.leave("https://staging.example.com");
+        drop(removal);
+        assert_eq!(
+            runs.leaving().as_deref(),
+            Some("https://staging.example.com")
+        );
+        drop(disconnect);
+        assert_eq!(runs.leaving(), None);
+    }
+
+    /// The icon shows a deployment as not connected from the start of its
+    /// disconnect: the run marks it disconnected only at its end, once its
+    /// clients are off.
+    #[test]
+    fn a_disconnect_of_the_deployment_is_leaving_while_it_runs() {
+        let home = home();
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        assert_eq!(test.runs.leaving(), None);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::DisconnectContext {
+                        name: "acme".to_owned(),
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(
+                test.runs.leaving().as_deref(),
+                Some("https://acme.example.com")
+            );
+            go_on.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert_eq!(
+            program.runs(),
+            ["context disconnect acme --events --cancel-on-stdin"]
+        );
+        assert_eq!(test.runs.leaving(), None);
+    }
+
     /// Cancel of a disconnect asks the run to put the app back, and waits:
     /// meanwhile the line of the app offers no second Cancel. A removal of
     /// a deployment whose disconnect was cancelled stops there, with no
-    /// message: the window of the disconnect says what came of it.
+    /// message: the menu says what came of it.
     #[test]
     fn a_cancelled_disconnect_puts_the_app_back_and_stops_a_removal() {
         let home = home();
@@ -3297,8 +3396,8 @@ mod tests {
             asked.send(()).expect("the run ends");
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
-        assert_eq!(person.texts(), ["Cancelled. Codex stays connected."]);
-        assert!(!person.notices()[0].failed);
+        assert_eq!(person.ends(), ["Codex is still connected"]);
+        assert!(person.notices().is_empty());
 
         // The removal disconnects for good; this one was cancelled.
         perform(
@@ -3437,10 +3536,10 @@ mod tests {
             .into_iter()
             .map(|notice| (notice.text, notice.failed))
             .collect();
+        // A cancel that put everything back is no notification.
         assert_eq!(
             ends,
             [
-                ("Cancelled. Nothing was changed.".to_owned(), false),
                 (format!("Cancelled. {}", left[1]), true),
                 (format!("Cancelled. {NOT_FINISHED}"), true),
             ]
@@ -3469,7 +3568,8 @@ mod tests {
             program.runs(),
             ["disconnect codex --yes --events --cancel-on-stdin"]
         );
-        assert_eq!(person.texts(), ["Codex is disconnected from Archestra."]);
+        assert_eq!(person.ends(), ["Codex is disconnected from Archestra"]);
+        assert!(person.notices().is_empty());
 
         // A disconnect that leaves the receipt failed.
         write_receipt(home.path(), "codex", "https://acme.example.com", "setup-2");
@@ -3578,10 +3678,8 @@ mod tests {
             program.runs(),
             ["disconnect claude-code --part tools --yes --events --cancel-on-stdin"]
         );
-        assert_eq!(
-            person.texts(),
-            ["Claude Code is disconnected from Acme AI."]
-        );
+        assert_eq!(person.ends(), ["Claude Code is disconnected from Acme AI"]);
+        assert!(person.notices().is_empty());
     }
 
     /// The rows of a window, as text.
@@ -3699,8 +3797,9 @@ mod tests {
             ["context use staging --events --cancel-on-stdin"]
         );
         assert_eq!(*person.windows.lock().unwrap(), [NO_APP]);
-        // The end is a notification.
-        assert_eq!(person.notices().len(), 1);
+        // The window shows the end; a move that went well is no
+        // notification.
+        assert!(person.notices().is_empty());
         let drawn = person.drawn.lock().unwrap().clone();
         assert_eq!(drawn[0].title, "Connecting to staging");
         assert!(drawn[0].can_cancel);
@@ -3740,8 +3839,8 @@ mod tests {
         assert!(test.runs.idle());
 
         // The current one that is disconnected connects with the same
-        // command; the connected one disconnects. With the window closed,
-        // the end is a notification.
+        // command; the connected one disconnects. Each end shows in the
+        // menu, with no notification.
         let program = Scripted::new(home.path());
         let person = Person::default();
         let test = Test::new(home.path());
@@ -3765,9 +3864,11 @@ mod tests {
                 "context disconnect staging --events --cancel-on-stdin"
             ]
         );
+        // The menu shows both ends: no notification.
+        assert!(person.notices().is_empty());
         assert_eq!(
-            person.texts(),
-            ["Connected to staging.", "Disconnected from staging."]
+            person.ends(),
+            ["Connected to staging", "Disconnected from staging"]
         );
     }
 
@@ -3951,12 +4052,7 @@ mod tests {
         // Cursor, left out, gets one sentence: where to connect it.
         let body = "Connect Cursor on the Connect page. Claude Code and Codex need a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use them.";
         assert_eq!(last.body.as_deref(), Some(body));
-        assert_eq!(
-            person.notices().last().map(|notice| notice.text.clone()),
-            Some(format!(
-                "Claude Code and Codex are connected to Acme AI. {body}"
-            ))
-        );
+        assert!(person.notices().is_empty());
         assert_eq!(
             rows_of(last),
             [
@@ -4003,14 +4099,11 @@ mod tests {
             program.runs(),
             ["bridge start", "bridge stop", "bridge start"]
         );
-        // A stop shows in the menu: only a start and a failure are a
+        // A start and a stop show in the menu: only a failure is a
         // notification.
         assert_eq!(
             person.texts(),
-            [
-                "The MCP bridge is running.",
-                "the MCP bridge is not set up on this device"
-            ]
+            ["the MCP bridge is not set up on this device"]
         );
     }
 
@@ -4222,10 +4315,8 @@ mod tests {
         );
         assert_eq!(program.runs(), [run.as_str()]);
         assert!(person.windows.lock().unwrap().is_empty());
-        assert_eq!(
-            person.texts(),
-            ["Added new.example.com. To connect it, choose it in the menu."]
-        );
+        // The menu lists the host: no notification.
+        assert!(person.notices().is_empty());
         assert!(person.told().is_empty());
         assert!(is_connected(home.path(), "acme"));
         assert!(test.runs.idle());
@@ -4244,11 +4335,11 @@ mod tests {
         let person = Person::choosing(Some(&known));
         perform(&Action::AddContext, &test.seams(&program, &person));
         assert_eq!(program.runs().len(), 1);
-        assert_eq!(person.texts(), ["staging is on this computer already."]);
+        assert!(person.notices().is_empty());
         assert!(is_connected(home.path(), "acme"));
 
         // A deployment that is a host at another address: the run names
-        // it by its deployment, and so does the notice.
+        // it by its deployment.
         let mut contexts = contexts::load(home.path()).ready().expect("contexts");
         let staging = contexts.find("staging").expect("staging").id.clone();
         contexts.by_id_mut(&staging).expect("staging").deployment_id = Some("d-2".to_owned());
@@ -4265,8 +4356,7 @@ mod tests {
         });
         let person = Person::choosing(Some(&elsewhere));
         perform(&Action::AddContext, &test.seams(&program, &person));
-        assert_eq!(person.texts(), ["staging is on this computer already."]);
-        assert!(person.told().is_empty());
+        assert!(person.notices().is_empty() && person.told().is_empty());
 
         // Cancel: nothing.
         let program = Scripted::new(home.path());
@@ -4292,10 +4382,7 @@ mod tests {
         let person = Person::choosing(Some(&file));
         perform(&Action::AddContext, &test.seams(&program, &person));
         assert_eq!(program.runs().len(), 1);
-        assert_eq!(
-            person.texts(),
-            ["Added new.example.com. To connect it, choose it in the menu."]
-        );
+        assert!(person.notices().is_empty());
         let contexts = contexts::load(home.path()).ready().expect("contexts");
         assert_eq!(
             contexts.current().map(|context| context.name.as_str()),
@@ -4488,15 +4575,14 @@ mod tests {
         assert_eq!(program.runs(), ["context remove staging"]);
         assert_eq!(current().as_deref(), Some("acme"));
         assert_eq!(names_of(home.path()), ["acme"]);
+        // Only the warning: the menu shows the removal.
         assert_eq!(
             person.texts(),
             [
                 "Acme AI did not unlink this device (it did not answer). Unlink it by hand: https://staging.example.com/account/devices",
-                "Removed staging."
             ]
         );
         assert!(person.notices()[0].failed);
-        assert!(!person.notices()[1].failed);
         assert!(test.runs.idle());
 
         // A removal that fails says why.
@@ -4553,13 +4639,13 @@ mod tests {
         // Each disconnect is a run of its app, with its window and its end.
         assert_eq!(*person.windows.lock().unwrap(), ["claude-code", "codex"]);
         assert_eq!(
-            person.texts(),
+            person.ends(),
             [
-                "Claude Code is disconnected from Acme AI.",
-                "Codex is disconnected from Acme AI.",
-                "Removed acme."
+                "Claude Code is disconnected from Acme AI",
+                "Codex is disconnected from Acme AI",
             ]
         );
+        assert!(person.notices().is_empty());
         assert_eq!(names_of(home.path()), ["staging"]);
         // The deployment that is left is not the current one: nothing is
         // connected until the person connects one.
@@ -4626,7 +4712,7 @@ mod tests {
             &test.seams(&program, &person),
         );
         assert_eq!(program.runs(), ["context remove 127.0.0.1-3611"]);
-        assert_eq!(person.texts(), ["Removed 127.0.0.1:3611."]);
+        assert!(person.notices().is_empty());
         assert!(names_of(home.path()).is_empty());
     }
 
@@ -4665,14 +4751,15 @@ mod tests {
         let home = home();
         let test = Test::new(home.path());
 
-        // The current one: it says so.
+        // The current one: nothing to do.
         let program = Scripted::new(home.path());
         let person = Person::default();
         follow_link(
             "archestra://context?url=https%3A%2F%2Facme.example.com",
             &test.seams(&program, &person),
         );
-        assert_eq!(person.texts(), ["acme is the deployment in use."]);
+        // Nothing runs, and nothing says so.
+        assert!(person.notices().is_empty() && person.told().is_empty());
         assert!(program.runs().is_empty());
 
         // An unknown one: added and connected, with no question.
@@ -4695,10 +4782,8 @@ mod tests {
                 "context use new.example.com --events --cancel-on-stdin"
             ]
         );
-        assert_eq!(
-            person.texts(),
-            ["Added new.example.com. New AI now uses it."]
-        );
+        assert_eq!(person.ends(), ["Added new.example.com"]);
+        assert!(person.notices().is_empty());
 
         // One that is known and not the current one: switched to, with no
         // question.
@@ -4715,7 +4800,8 @@ mod tests {
             program.runs(),
             ["context use staging --events --cancel-on-stdin"]
         );
-        assert_eq!(person.texts(), ["Archestra now uses staging."]);
+        assert_eq!(person.ends(), ["Archestra now uses staging"]);
+        assert!(person.notices().is_empty());
 
         // An address that does not answer: a message, and nothing changes.
         let program = Scripted::new(home.path())
@@ -4832,11 +4918,7 @@ mod tests {
             &seams,
         );
         perform(&Action::AddContext, &seams);
-        for notice in [
-            set_up_notice(home.path()),
-            running_notice(home.path()),
-            updated_notice(),
-        ] {
+        for notice in [set_up_notice(home.path()), running_notice(home.path())] {
             seams.desktop.notify(notice);
         }
 
@@ -4956,13 +5038,8 @@ mod tests {
                 vec!["Check for updates: Up to date".to_owned()],
             )
         );
-        // A notification says it.
-        assert_eq!(
-            person.texts(),
-            [format!(
-                "Acme AI is up to date. This is version {PROGRAM_VERSION}."
-            )]
-        );
+        // The window says it, with no notification.
+        assert!(person.notices().is_empty());
 
         // Another program is installed: each step shows, and the window
         // stays as it is until the tray icon starts again.
@@ -5225,7 +5302,8 @@ mod tests {
             program.runs(),
             ["connect codex --yes --context staging --events --cancel-on-stdin"]
         );
-        assert_eq!(person.texts(), ["Codex is connected to Archestra."]);
+        assert_eq!(person.ends(), ["Codex is connected to Archestra"]);
+        assert!(person.notices().is_empty());
 
         // A new Archestra: added and connected, with no question.
         let program = Scripted::new(home.path())
@@ -5318,10 +5396,6 @@ mod tests {
             set_up_notice(empty.path())
                 .text
                 .starts_with("Archestra is set up.")
-        );
-        assert_eq!(
-            updated_notice().text,
-            format!("Updated to version {PROGRAM_VERSION}.")
         );
         // A start from the apps of the system while it runs.
         assert_eq!(
@@ -5521,10 +5595,7 @@ mod tests {
             (last.title.as_str(), last.body.as_deref()),
             ("Claude Code is connected to Acme AI", None)
         );
-        assert_eq!(
-            person.texts(),
-            ["Claude Code is signed in to the MCP gateway."]
-        );
+        assert!(person.notices().is_empty());
 
         let person = Person::default();
         perform(&action, &test.seams(&program, &person));

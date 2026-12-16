@@ -39,6 +39,7 @@ import {
   LlmOauthClientGrantTypeSchema,
   ModelPoolIdsInputSchema,
 } from "@/types";
+import { A2aTraceModeSchema } from "@/types/managed-oauth-client";
 import { assertValidProviderKeyMappings } from "@/utils/provider-key-mappings";
 
 /**
@@ -115,6 +116,13 @@ const OauthClientFields = z
           "Only valid for client_credentials with LLM Proxy access.",
       ),
     redirectUris: z.array(z.string().url()).optional(),
+    a2aTraceMode: A2aTraceModeSchema.optional().describe(
+      "Which trace the spans of an A2A run started by this client belong to. " +
+        "`caller` continues the trace named by the request's W3C `traceparent` " +
+        "header; `session` groups them by session, as for every other caller. " +
+        "Defaults to `session` on creation; omit on update to keep it. " +
+        "`caller` needs the a2a scope.",
+    ),
     labels: z
       .array(LabelWithDetailsSchema)
       .optional()
@@ -154,6 +162,15 @@ const validateOauthClientBody = (
       path: ["includeFutureProviders"],
       message:
         "Current and future providers require a client_credentials client with LLM Proxy access.",
+    });
+  if (
+    value.a2aTraceMode === "caller" &&
+    !value.scopes.includes(A2A_OAUTH_SCOPE)
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["a2aTraceMode"],
+      message: "Continuing the caller's trace requires the a2a scope.",
     });
   if (value.grantType === "authorization_code") {
     if (value.serviceAccountId)
@@ -491,6 +508,7 @@ export async function updateOauthClient(params: {
     autoRouterIds: body.autoRouterIds,
     redirectUris: body.redirectUris,
     billingTeamId: body.billingTeamId,
+    a2aTraceMode: body.a2aTraceMode,
   });
   if (!updated) {
     throw new ApiError(404, "OAuth client not found");

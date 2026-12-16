@@ -4,10 +4,12 @@ import {
   jsonSchema,
   type LanguageModel,
   NoSuchToolError,
+  type TextStreamPart,
   type ToolCallRepairFunction,
   type ToolSet,
 } from "ai";
 import logger from "@/logging";
+import { errorMessage } from "./error-message";
 
 // Some models (notably OpenAI harmony-format models served via OpenRouter) leak
 // a reasoning-channel token into the tool-name field, e.g.
@@ -216,4 +218,48 @@ function extractFirstJsonValue(text: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Keeps a run going when a tool call's arguments stay invalid after repair
+ * (for example JSON cut off mid-object, which no repair can complete).
+ *
+ * The SDK reports such a call to the model as a tool error and continues the
+ * loop, but the same error also reaches `toUIMessageStream`'s `onError`, once
+ * for the invalid call and once for its tool-error part. A handler that
+ * rethrows unknown errors there fails the whole run. Pass `transform` as
+ * `experimental_transform`, and in `onError` return the error's message when
+ * `isInvalidToolInput(error)` is true.
+ */
+export function createInvalidToolInputTracker() {
+  const errors = new Set<unknown>();
+  const invalidCallIds = new Set<string>();
+  return {
+    transform: () =>
+      new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
+        transform(chunk, controller) {
+          if (
+            chunk.type === "tool-call" &&
+            chunk.invalid &&
+            InvalidToolInputError.isInstance(chunk.error)
+          ) {
+            invalidCallIds.add(chunk.toolCallId);
+            errors.add(chunk.error);
+          } else if (
+            chunk.type === "tool-error" &&
+            invalidCallIds.delete(chunk.toolCallId)
+          ) {
+            // Give the tool-error part an error of its own, so recognizing it
+            // does not depend on the SDK passing the same instance along.
+            const error = new Error(errorMessage(chunk.error));
+            errors.add(error);
+            controller.enqueue({ ...chunk, error });
+            return;
+          }
+          controller.enqueue(chunk);
+        },
+      }),
+    /** True, once, for an error this tracker recorded. */
+    isInvalidToolInput: (error: unknown) => errors.delete(error),
+  };
 }

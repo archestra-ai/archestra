@@ -14,6 +14,7 @@
 
 mod desktop;
 mod menu;
+mod review_dialogs;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -43,6 +44,7 @@ use super::freedesktop::{self, Ids, Pixmap};
 use super::handover::{Listener, Message};
 use super::login::{self, AutostartEntry};
 use super::model::{self, Action, Health};
+use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::{START_WAIT, TrayArgs};
 use crate::connect::SystemRunner;
@@ -199,6 +201,8 @@ enum Event {
     Changed,
     /// A new program is installed: the tray icon starts again from it.
     Restart,
+    /// The review of the Claude Code sessions is offered now.
+    OfferSessions,
     Quit,
 }
 
@@ -231,6 +235,9 @@ struct Shared {
     /// The menu of this desktop shows the logos of the apps
     /// ([`freedesktop::shows_logos`]).
     logos: bool,
+    /// Offers the review of the Claude Code sessions, once for each
+    /// context. `None` with no helper for dialogs: the review needs one.
+    sessions: Option<Arc<Watch>>,
 }
 
 impl Shared {
@@ -273,6 +280,9 @@ impl Shared {
             check: check.as_ref(),
             asked: &asked,
             at_login: self.login.is_on(),
+            // "Dreamer upload": the review is in the dialogs of the helper.
+            // With none, `archestra sessions review` in a terminal does it.
+            upload: self.screen.has_helper(),
             // The signs are pictures as the logos are.
             signs: self.logos,
         });
@@ -390,6 +400,12 @@ async fn serve(
         Box::new(move || changed(&changing, &events))
     };
     let screen = Arc::new(Screen::of_tray(home, &conn, on_change).await);
+    let sessions = screen.has_helper().then(|| {
+        let events = events.clone();
+        Watch::start(home, move || {
+            let _ = events.send(Event::OfferSessions);
+        })
+    });
     let (wake, woken) = mpsc::channel();
     let mut ids = Ids::default();
     let tree = freedesktop::layout(&[], &mut ids);
@@ -415,6 +431,7 @@ async fn serve(
         wake: Mutex::new(wake),
         pixmaps: Mutex::new((brand::follow(home), desktop::icon_pixmaps(home))),
         logos,
+        sessions,
     });
     {
         let shared = Arc::clone(&shared);
@@ -521,6 +538,10 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
             update_menu(shared, conn).await;
         }
         Event::Restart => return !restart(shared),
+        Event::OfferSessions => work(shared, |seams| {
+            actions::sessions::offer(seams);
+            After::Nothing
+        }),
     }
     true
 }
@@ -613,7 +634,9 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 
 /// Asks the current Archestra for its manifest at the start, after a
 /// switch of the context, and then about every minute, or sooner after no
-/// answer, each wait with its jitter ([`snapshot::check_wait`]): the badge
+/// answer, each wait with its jitter ([`snapshot::check_wait`]), and
+/// starts again from a program that an update installed meanwhile
+/// ([`super::instance::restart_for_installed`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
@@ -625,6 +648,15 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
             *lock(&shared.check) = check;
+            // An update installed another program while the tray icon ran:
+            // it starts again from it, when no run or dialog is open.
+            if super::instance::restart_for_installed(
+                &shared.home,
+                super::instance::at_start(&shared.home),
+                shared.runs.quiet(),
+            ) {
+                let _ = shared.events.send(Event::Restart);
+            }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
                 asked_apps = Some(Instant::now());
@@ -651,6 +683,8 @@ fn current_base_url(home: &Path) -> Option<String> {
 fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'static) {
     let shared = Arc::clone(shared);
     std::thread::spawn(move || {
+        // The restart after an update waits for it ([`Runs::quiet`]).
+        let _working = shared.runs.work();
         let env = Environment::of_this_process(&shared.home);
         let program = ChildProgram::new(shared.program.clone());
         let seams = Seams {
@@ -662,12 +696,19 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
             runs: &shared.runs,
         };
         let after = job(&seams);
+        // The run ended: the menu shows its end now, not at the next tick,
+        // and again once the apps said how their setups are.
+        shared.changed();
         // One "Start at login" for everything: the MCP bridge follows the
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
-        // A run may have changed a setup: the menu shows it as it is now.
+        // A run may have changed a setup: the menu shows it as it is now,
+        // and a new context may offer the review of the sessions.
         shared.ask_apps();
         shared.changed();
+        if let Some(sessions) = &shared.sessions {
+            sessions.wake();
+        }
         match after {
             After::Nothing => {}
             After::Quit => {
@@ -700,18 +741,8 @@ fn restart(shared: &Arc<Shared>) -> bool {
         Ok(_) => true,
         Err(error) => {
             warn!(%error, "the tray icon did not start again");
-            let text = format!(
-                "The update is installed. Quit and start {} again to use it.",
-                shared.product()
-            );
-            notify(
-                shared,
-                Notice {
-                    text,
-                    details: Vec::new(),
-                    failed: true,
-                },
-            );
+            let text = actions::restart_to_use(&shared.product());
+            notify(shared, Notice::warning(text));
             false
         }
     }

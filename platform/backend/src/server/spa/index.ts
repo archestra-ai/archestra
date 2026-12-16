@@ -82,12 +82,15 @@ export async function registerSpa(
     );
   }
 
-  const { devServerUrl } = frontend;
+  const { devServerUrl, fetchFromDevServer } = frontend;
   fastify.setNotFoundHandler((request, reply) => {
     if (isUnknownPageRequest(request)) {
-      return devServerUrl
-        ? proxyToDevServer(devServerUrl, request, reply, () =>
-            sendNotFound(fastify, frontend, request, reply),
+      return devServerUrl && fetchFromDevServer
+        ? proxyToDevServer(
+            { url: devServerUrl, fetch: fetchFromDevServer },
+            request,
+            reply,
+            () => sendNotFound(fastify, frontend, request, reply),
           )
         : sendNotFound(fastify, frontend, request, reply);
     }
@@ -107,13 +110,18 @@ const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 const PUBLIC_FILE_CACHE = "public, max-age=3600";
 
 function configuredFrontend(): FrontendSource {
-  const { devServerUrl, sourceDir, distDir } = config.frontend;
+  const { devServerUrl, devServerStartCommand, sourceDir, distDir } =
+    config.frontend;
   if (devServerUrl) {
     logger.info(
-      { devServerUrl },
+      { devServerUrl, startedOnDemand: Boolean(devServerStartCommand) },
       "Serving page documents from the frontend dev server",
     );
-    return devServerFrontend({ devServerUrl, sourceDir });
+    return devServerFrontend({
+      devServerUrl,
+      sourceDir,
+      startCommand: devServerStartCommand,
+    });
   }
   return builtFrontend(distDir);
 }

@@ -57,7 +57,17 @@ pub const APPS: &[App] = &[
         "codex",
         "Codex",
         Some("codex"),
-        &[Probe::Command("codex"), home(".codex")],
+        // The `codex` command, or where Codex's own installer puts it. Not
+        // `~/.codex`: Codex in an editor (its VS Code extension) makes that
+        // folder with a program of its own, and the setup runs `codex`.
+        &[
+            Probe::Command("codex"),
+            Probe::Home {
+                rel: ".local/bin/codex",
+                os: &["macos", "linux"],
+            },
+            windows("AppData/Local/Programs/OpenAI/Codex/bin/codex.exe"),
+        ],
     ),
     app(
         "chatgpt",
@@ -326,5 +336,26 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".local/bin")).expect("bin");
         std::fs::write(home.path().join(".local/bin/claude"), "").expect("file");
         assert!(claude.is_found(&env, &runner));
+    }
+
+    #[test]
+    fn codex_is_found_by_its_program_and_not_by_its_folder() {
+        let home = tempfile::tempdir().expect("temp home");
+        let env = Environment::new(home.path().to_path_buf()).with("PATH", "");
+        let runner = crate::connect::SystemRunner;
+        let codex = find("codex").expect("Codex");
+        // Codex in an editor makes `~/.codex` with a program of its own:
+        // with no `codex` command, Codex is not on this computer.
+        std::fs::create_dir_all(home.path().join(".codex")).expect("folder");
+        assert!(!codex.is_found(&env, &runner));
+        let program = if cfg!(windows) {
+            "AppData/Local/Programs/OpenAI/Codex/bin/codex.exe"
+        } else {
+            ".local/bin/codex"
+        };
+        let program = home.path().join(program);
+        std::fs::create_dir_all(program.parent().expect("folder")).expect("bin");
+        std::fs::write(&program, "").expect("file");
+        assert!(codex.is_found(&env, &runner));
     }
 }

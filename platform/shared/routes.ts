@@ -188,6 +188,9 @@ export const RouteId = {
   PutDreamerLabel: "putDreamerLabel",
   DeleteDreamerLabel: "deleteDreamerLabel",
   DeleteDreamerRecord: "deleteDreamerRecord",
+  GetDreamerSettings: "getDreamerSettings",
+  GetDreamerPeople: "getDreamerPeople",
+  PutDreamerSettings: "putDreamerSettings",
 
   // Config Routes
   GetConfig: "getConfig",
@@ -1247,6 +1250,12 @@ export const RouteId = {
   ReissueClientConnectionTicket: "reissueClientConnectionTicket",
   ReportClientConnectionResult: "reportClientConnectionResult",
   RevokeClientConnectionSetup: "revokeClientConnectionSetup",
+
+  // Session uploads of the `archestra` program
+  GetSessionUploadState: "getSessionUploadState",
+  PutCodingSession: "putCodingSession",
+  PutCodingSessionFile: "putCodingSessionFile",
+  PutAgentSetup: "putAgentSetup",
   StartClientConnectionRun: "startClientConnectionRun",
   TakeClientConnectionRun: "takeClientConnectionRun",
   GetClientConnectionRun: "getClientConnectionRun",

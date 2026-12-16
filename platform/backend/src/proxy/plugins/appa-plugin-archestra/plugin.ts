@@ -469,7 +469,8 @@ export class AppaPluginArchestra implements LlmProxyPlugin {
         : trustedContext,
     });
     const binding: AppaPluginBinding = {
-      session: trajectory.session,
+      // The Guardrails log names this agent beside each consult of the request.
+      session: { ...trajectory.session, agent_id: trustedContext.profileId },
       profileId: trustedContext.profileId,
       identity: trustedContext.toolIdentity,
       adapter: trajectory.adapter,

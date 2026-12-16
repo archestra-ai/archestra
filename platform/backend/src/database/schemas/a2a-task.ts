@@ -8,7 +8,11 @@ import {
   timestamp,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { A2ATaskFailure, A2ATaskState } from "@/types/a2a-task";
+import type {
+  A2ATaskFailure,
+  A2ATaskState,
+  A2ATaskTraceContext,
+} from "@/types/a2a-task";
 import a2aContextTable from "./a2a-context";
 import agentsTable from "./agent";
 
@@ -38,6 +42,13 @@ const a2aTaskTable = pgTable(
      * classification existed.
      */
     failure: jsonb("failure").$type<A2ATaskFailure>(),
+    /**
+     * W3C trace context of the request that started the task, stored only for
+     * a caller whose spans continue its own trace. A later request that feeds
+     * the task without a trace context of its own, on any replica, continues
+     * this one. Null groups the task's spans by session.
+     */
+    traceContext: jsonb("trace_context").$type<A2ATaskTraceContext>(),
     /**
      * When `state` last changed. This — not `updatedAt` — is the protocol's
      * `TaskStatus.timestamp` and the ListTasks ordering/cursor key, so

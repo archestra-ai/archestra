@@ -33,7 +33,7 @@ use crate::connect::commands::shell_word;
 use crate::connect::legacy;
 use crate::connect::paths::Environment;
 use crate::connect::receipt;
-use crate::contexts::{self, ContextError, Shown, host_of};
+use crate::contexts::{self, ContextError};
 
 /// The scheme of the links.
 pub const SCHEME: &str = "archestra";
@@ -201,33 +201,21 @@ pub enum Intent {
         /// The connect run of the link: the connect takes it at once.
         run: Option<String>,
     },
-    /// The address is no context. The first Archestra of a computer is
-    /// added with no question: the person pressed the button on its page a
-    /// moment ago. With another one there, the person says first if it is
-    /// added, and only then is the run taken: a page cannot point this
-    /// computer at an Archestra it does not know without a yes.
+    /// The address is no context: `archestra context add <address>`, then
+    /// the connect with it.
     Add {
         base_url: String,
         app: Option<&'static App>,
-        /// This computer knows no Archestra yet.
-        first: bool,
         run: Option<String>,
     },
-    /// `archestra disconnect <app>`, after a yes: any page can show a link,
-    /// and a disconnect needs no approval in the browser.
+    /// `archestra disconnect <app>`.
     Disconnect {
         app: &'static App,
-        /// The context of its setup, else the host. `None`: the setup names
-        /// no Archestra (an earlier version made it, or its receipt cannot
-        /// be read).
-        from: Option<String>,
-        /// The app has a setup: with none, there is nothing to ask.
+        /// The app has a setup: with none, there is nothing to disconnect.
         set_up: bool,
     },
     /// `archestra context use <name>` for an address that is a context;
-    /// `archestra context add <address> --use`, after a yes, for one that
-    /// is none: a page can send this link, and the host is what the person
-    /// checks.
+    /// `archestra context add <address> --use` for one that is none.
     Use {
         base_url: String,
         /// The context of the address. `None`: this computer does not know
@@ -263,18 +251,16 @@ pub fn intent(env: &Environment, link: &Link) -> Result<Intent, ContextError> {
                 None => Intent::Add {
                     base_url: base_url.clone(),
                     app: *app,
-                    first: contexts.contexts.is_empty(),
                     run: run.clone(),
                 },
             })
         }
         Link::Disconnect { app } => {
-            let (from, set_up) = match receipt::load(home, app.id) {
-                Ok(Some(receipt)) => (Some(Shown::load(home).of(&receipt.base_url)), true),
-                Ok(None) => (None, legacy::find(app.id, env).is_some()),
-                Err(_) => (None, true),
+            let set_up = match receipt::load(home, app.id) {
+                Ok(Some(_)) | Err(_) => true,
+                Ok(None) => legacy::find(app.id, env).is_some(),
             };
-            Ok(Intent::Disconnect { app, from, set_up })
+            Ok(Intent::Disconnect { app, set_up })
         }
         Link::Context { base_url } => {
             let contexts = contexts::load(home).ready()?;
@@ -292,39 +278,9 @@ pub fn intent(env: &Environment, link: &Link) -> Result<Intent, ContextError> {
 }
 
 impl Intent {
-    /// The yes-or-no question before the run. `None`: nothing to ask.
-    /// `product`: the name of the product on this computer, that of the
-    /// current context: the deployment of the link has not said its own
-    /// yet.
-    pub fn question(&self, product: &str) -> Option<String> {
-        match self {
-            Self::Connect { .. } | Self::Add { first: true, .. } => None,
-            Self::Add { base_url, .. } => Some(format!(
-                "A page asks to connect this computer to the {product} at `{}`. Add it?",
-                host_of(base_url)
-            )),
-            Self::Disconnect { set_up: false, .. } => None,
-            Self::Disconnect {
-                app,
-                from: Some(from),
-                ..
-            } => Some(format!("Disconnect `{}` from `{from}`?", app.label)),
-            Self::Disconnect {
-                app, from: None, ..
-            } => Some(format!("Disconnect `{}` from {product}?", app.label)),
-            Self::Use { known: Some(_), .. } => None,
-            Self::Use {
-                base_url,
-                known: None,
-            } => Some(format!(
-                "Add the {product} deployment `{}`?",
-                host_of(base_url)
-            )),
-        }
-    }
-
     /// With no person at the terminal: why the link is not followed, with
-    /// what to do by hand. `None`: it needs no person.
+    /// what to do by hand. `None`: it needs no person. Only a connect that
+    /// names no app needs one: it asks which apps to connect.
     pub fn without_a_person(&self) -> Option<String> {
         match self {
             // The run names the app: no checklist.
@@ -343,29 +299,7 @@ impl Intent {
                     "archestra asks which apps to connect, and no person is at this terminal. Run `{command}` in a terminal."
                 ))
             }
-            Self::Connect { .. }
-            | Self::Add { first: true, .. }
-            | Self::Disconnect { set_up: false, .. }
-            | Self::Use { known: Some(_), .. } => None,
-            // No command here either: it would carry the address.
-            Self::Use {
-                base_url,
-                known: None,
-                ..
-            } => Some(format!(
-                "archestra asks before it adds the deployment `{}`, and no person is at this terminal. Download its profile on its Connect page (\"Download profile\"), then run `archestra context add <the file>`.",
-                host_of(base_url)
-            )),
-            // No command here: one that follows the link would carry the
-            // address, and no shown command does.
-            Self::Add { base_url, .. } => Some(format!(
-                "archestra asks before it adds the Archestra at `{}`, and no person is at this terminal. Press Connect on the Connect page of that Archestra again.",
-                host_of(base_url)
-            )),
-            Self::Disconnect { app, .. } => Some(format!(
-                "archestra asks before it disconnects {}, and no person is at this terminal. Run `archestra disconnect {}` in a terminal.",
-                app.label, app.id
-            )),
+            _ => None,
         }
     }
 }
@@ -566,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn a_context_link_asks_only_before_it_adds_a_deployment() {
+    fn a_context_link_adds_or_switches_with_no_question() {
         let home = tempfile::tempdir().expect("home");
         let env = Environment::new(home.path());
         let of = |address: &str| {
@@ -582,23 +516,14 @@ mod tests {
                 known: None,
             }
         );
-        assert_eq!(
-            unknown.question("Acme AI").as_deref(),
-            Some("Add the Acme AI deployment `new.example.com`?")
-        );
-        assert_eq!(
-            unknown.without_a_person().as_deref(),
-            Some(
-                "archestra asks before it adds the deployment `new.example.com`, and no person is at this terminal. Download its profile on its Connect page (\"Download profile\"), then run `archestra context add <the file>`."
-            )
-        );
+        assert_eq!(unknown.without_a_person(), None);
 
         let mut contexts = contexts::Contexts::empty();
         let current = contexts.add("https://acme.example.com", None);
         contexts.add("http://127.0.0.1:3611", Some("My company"));
         contexts.current = Some(current);
         contexts::save(home.path(), &contexts).expect("save");
-        // Known: no question, with or without a person.
+        // Known: no person needed either.
         let in_use = of("https://acme.example.com");
         assert_eq!(
             in_use,
@@ -624,7 +549,6 @@ mod tests {
             }
         );
         for known in [in_use, other] {
-            assert_eq!(known.question("Acme AI"), None);
             assert_eq!(known.without_a_person(), None);
         }
     }
@@ -637,11 +561,10 @@ mod tests {
             .expect("link");
         let intent_of = |link: &Link| intent(&env, link).expect("intent");
 
-        // The first Archestra of this computer: added with no question,
-        // also with no person there.
+        // An Archestra that this computer does not know: added, also with
+        // no person there.
         let add = intent_of(&link);
-        assert!(matches!(add, Intent::Add { first: true, .. }));
-        assert_eq!(add.question("Archestra"), None);
+        assert!(matches!(add, Intent::Add { .. }));
         assert_eq!(add.without_a_person(), None);
 
         // A context that is not the current one: connect with it.
@@ -660,10 +583,8 @@ mod tests {
                 run: None,
             }
         );
-        assert_eq!(connect.question("Archestra"), None);
         assert_eq!(connect.without_a_person(), None);
-        // Another address while the computer knows one: the one question
-        // of a connect.
+        // Another address while the computer knows one: added too.
         let another = intent_of(
             &parse("archestra://connect?url=https%3A%2F%2Fnew.example.com").expect("link"),
         );
@@ -672,22 +593,10 @@ mod tests {
             Intent::Add {
                 base_url: "https://new.example.com".to_owned(),
                 app: None,
-                first: false,
                 run: None,
             }
         );
-        assert_eq!(
-            another.question("Archestra").as_deref(),
-            Some(
-                "A page asks to connect this computer to the Archestra at `new.example.com`. Add it?"
-            )
-        );
-        assert!(
-            another
-                .without_a_person()
-                .expect("refused")
-                .ends_with("Press Connect on the Connect page of that Archestra again.")
-        );
+        assert_eq!(another.without_a_person(), None);
         let checklist = intent_of(&Link::Connect {
             base_url: "https://acme.example.com".to_owned(),
             app: None,
@@ -716,31 +625,20 @@ mod tests {
         );
         assert_eq!(of_a_run.without_a_person(), None);
 
-        // A disconnect of an app with no setup: nothing to ask.
+        // A disconnect needs no person, with or without a setup.
         let disconnect = intent_of(&Link::Disconnect { app: claude() });
         assert_eq!(
             disconnect,
             Intent::Disconnect {
                 app: claude(),
-                from: None,
                 set_up: false,
             }
         );
-        assert_eq!(disconnect.question("Archestra"), None);
+        assert_eq!(disconnect.without_a_person(), None);
         let set_up = Intent::Disconnect {
             app: claude(),
-            from: Some("acme".to_owned()),
             set_up: true,
         };
-        assert_eq!(
-            set_up.question("Archestra").as_deref(),
-            Some("Disconnect `Claude Code` from `acme`?")
-        );
-        assert_eq!(
-            set_up.without_a_person().as_deref(),
-            Some(
-                "archestra asks before it disconnects Claude Code, and no person is at this terminal. Run `archestra disconnect claude-code` in a terminal."
-            )
-        );
+        assert_eq!(set_up.without_a_person(), None);
     }
 }

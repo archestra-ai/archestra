@@ -4,6 +4,13 @@ import { z } from "zod";
 import { openappaYellsTable } from "@/database/schemas/openappa-yell";
 import { AgentTypeSchema } from "./agent";
 
+/** The agent a Guardrails log row names, as the log shows it. */
+export const GuardrailLogAgentSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  agentType: AgentTypeSchema,
+});
+
 export const OpenAppaYellSchema = createSelectSchema(openappaYellsTable)
   .omit({
     archive: true,
@@ -15,9 +22,7 @@ export const OpenAppaYellSchema = createSelectSchema(openappaYellsTable)
   .extend({
     hasArchive: z.boolean(),
     caller: CreatedByNullableSchema,
-    agent: z
-      .object({ id: z.uuid(), name: z.string(), agentType: AgentTypeSchema })
-      .nullable(),
+    agent: GuardrailLogAgentSchema.nullable(),
     /** The app that sent the yell, when an app did (`callerId` `app:<id>`). */
     callerApp: z.object({ id: z.string(), name: z.string() }).nullable(),
     conversation: z

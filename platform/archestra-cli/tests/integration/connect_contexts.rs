@@ -1101,52 +1101,16 @@ fn a_download_of_the_current_archestra_says_nothing() {
 }
 
 #[test]
-fn a_download_of_another_archestra_asks_first() {
+fn a_download_of_another_archestra_is_used_with_no_question() {
     let world = World::new().connected();
     let first = context_name(&world.mock.base_url);
     let other = second_deployment();
     let download = Download::new();
     let machine = download.machine();
-    let question = format!(
-        "This download is from the Archestra at `{}`. Commands now use `{first}` (`{}`). Use `{}` from now on?",
-        host(&other.base_url),
-        host(&world.mock.base_url),
-        host(&other.base_url),
-    );
-
-    // No: the run goes on with the current one, and the file stays.
     let file = download.naming(&other.base_url, "deployment-2");
-    let mut person = Person::default();
-    person.confirms.push_back(false);
-    assert_eq!(
-        world.context(ContextCommand::Show, &mut person, &machine),
-        Exit::Done
-    );
-    assert_eq!(person.questions, std::slice::from_ref(&question));
-    assert!(file.exists());
-    assert_eq!(world.summary().len(), 1);
 
-    // No person: a line says how to switch.
-    let mut person = Person::away();
-    let list = world.listed_deployment(ConnectArgs::default(), &machine);
-    assert_eq!(list, Some(world.mock.base_url.clone()));
-    assert_eq!(
-        world.context(ContextCommand::Show, &mut person, &machine),
-        Exit::Done
-    );
-    let path = file.to_string_lossy();
-    assert_eq!(
-        person.said[0],
-        format!(
-            "`archestra context add {path} --use` switches to the Archestra at `{}`.",
-            host(&other.base_url)
-        )
-    );
-    assert!(file.exists());
-
-    // Yes: it becomes a context and the current one, and the file goes.
+    // It becomes a context and the current one, and the file goes.
     let mut person = Person::default();
-    person.confirms.push_back(true);
     let exit = world.connect(
         ConnectArgs {
             yes: true,
@@ -1156,7 +1120,7 @@ fn a_download_of_another_archestra_asks_first() {
         &machine,
     );
     assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
-    assert_eq!(person.questions[0], question);
+    assert!(person.questions.is_empty(), "{:?}", person.questions);
     assert!(!file.exists());
     let second = context_name(&other.base_url);
     assert_eq!(
@@ -1303,6 +1267,128 @@ fn context_add_takes_a_context_file_by_hand() {
     assert!(world.summary()[1].2);
 }
 
+#[test]
+fn a_profile_adds_its_deployment_while_it_does_not_answer() {
+    let world = World::new().connected();
+    // Nothing listens on port 1.
+    let address = "http://127.0.0.1:1";
+    let download = Download::new();
+    let file = download.naming(address, "deployment-2");
+    let mut person = Person::away();
+    let add = ContextCommand::Add {
+        target: file.to_string_lossy().into_owned(),
+        name: None,
+        use_it: false,
+    };
+    assert_eq!(
+        world.context(add, &mut person, &Machine::default()),
+        Exit::Done,
+        "{:?}",
+        person.warned
+    );
+    let name = context_name(address);
+    assert_eq!(person.said, [format!("Added the context `{name}`.")]);
+    assert_eq!(person.warned.len(), 1, "{:?}", person.warned);
+    assert!(
+        person.warned[0].starts_with("It did not answer now (")
+            && person.warned[0].ends_with("). It is checked when you connect it."),
+        "{:?}",
+        person.warned
+    );
+    // What the profile says, and the connected one stays the current one.
+    let contexts = world.contexts();
+    let added = contexts.by_address(address).expect("the context");
+    assert_eq!(added.deployment_id.as_deref(), Some("deployment-2"));
+    assert_eq!(added.app_name.as_deref(), Some("Archestra"));
+    assert!(added.unanswered);
+    assert!(!world.summary()[1].2);
+    assert!(!file.exists());
+
+    // On a computer with no context it is not the current one either: its
+    // release line is not known, and a switch to it checks it first.
+    let world = World::new();
+    let download = Download::new();
+    let file = download.naming(address, "deployment-2");
+    let mut person = Person::away();
+    let add = ContextCommand::Add {
+        target: file.to_string_lossy().into_owned(),
+        name: None,
+        use_it: false,
+    };
+    assert_eq!(
+        world.context(add, &mut person, &Machine::default()),
+        Exit::Done
+    );
+    assert_eq!(world.summary(), [(name, address.to_owned(), false)]);
+}
+
+#[test]
+fn a_profile_of_an_archestra_that_answers_and_cannot_be_used_is_refused() {
+    let world = World::new().connected();
+    let other = MockDeployment::start();
+    other.set_no_manifest(false);
+    let download = Download::new();
+    let file = download.naming(&other.base_url, "deployment-2");
+    let mut person = Person::away();
+    let add = ContextCommand::Add {
+        target: file.to_string_lossy().into_owned(),
+        name: None,
+        use_it: false,
+    };
+    assert_ne!(
+        world.context(add, &mut person, &Machine::default()),
+        Exit::Done
+    );
+    assert_eq!(world.summary().len(), 1, "nothing was added");
+}
+
+#[test]
+fn a_host_added_without_an_answer_connects_only_to_the_deployment_of_its_profile() {
+    let world = World::new();
+    let name = context_name(&world.mock.base_url);
+    // What an add of a profile that names `deployment-9` leaves while its
+    // address does not answer. Now `deployment-1` answers there.
+    let mut contexts = Contexts::empty();
+    let id = contexts.add(&world.mock.base_url, None);
+    let context = contexts.by_id_mut(&id).expect("the context");
+    context.deployment_id = Some("deployment-9".to_owned());
+    context.unanswered = true;
+    contexts::save(&world.home(), &contexts).expect("save");
+    let use_it = || ContextCommand::Use { name: name.clone() };
+
+    let mut person = Person::away();
+    assert_ne!(
+        world.context(use_it(), &mut person, &Machine::default()),
+        Exit::Done
+    );
+    assert!(
+        person.warned.iter().any(|line| line.contains(&format!(
+            "is not the one that the profile of `{name}` names. Nothing was changed."
+        ))),
+        "{:?}",
+        person.warned
+    );
+    assert_eq!(
+        world.summary(),
+        [(name.clone(), world.mock.base_url.clone(), false)]
+    );
+
+    // The profile of the deployment that answers: connected, and checked.
+    let mut contexts = world.contexts();
+    contexts.by_id_mut(&id).expect("the context").deployment_id = Some("deployment-1".to_owned());
+    contexts::save(&world.home(), &contexts).expect("save");
+    let mut person = Person::away();
+    assert_eq!(
+        world.context(use_it(), &mut person, &Machine::default()),
+        Exit::Done,
+        "{:?}",
+        person.warned
+    );
+    let contexts = world.contexts();
+    assert_eq!(contexts.current.as_deref(), Some(id.as_str()));
+    assert!(!contexts.by_id(&id).expect("the context").unanswered);
+}
+
 /// The program of a download, with its context file beside it, run as a
 /// person runs it: the first run uses that Archestra with no address.
 #[cfg(unix)]
@@ -1362,4 +1448,89 @@ fn the_real_program_takes_the_context_file_beside_it() {
     );
     let (code, _, err) = run(&["disconnect", "--yes"]);
     assert_eq!(code, Some(0), "{err}");
+}
+
+/// `archestra install --url`: the install adds that Archestra as a context,
+/// so the `archestra connect --host` command of its Connect page finds it.
+/// The first context is the current one; a second does not switch.
+#[test]
+fn install_adds_the_archestra_of_its_url_as_a_context() {
+    use archestra_cli::install::{add_context, added_line};
+
+    let home = tempfile::tempdir().expect("home");
+    let first = MockDeployment::start();
+    first.set_manifest(manifest());
+    let added = add_context(home.path(), &first.base_url).expect("added");
+    assert!(added.current && !added.already, "{added:?}");
+    assert_eq!(added.base_url, first.base_url);
+    assert_eq!(
+        added_line(&added),
+        Some(format!(
+            "Added the context `{}`. Commands now use it.",
+            added.name
+        ))
+    );
+
+    // The same install again changes nothing, and says nothing of it.
+    let again = add_context(home.path(), &format!("{}/connection", first.base_url)).expect("again");
+    assert!(again.already && again.current, "{again:?}");
+    assert_eq!(added_line(&again), None);
+
+    // Another Archestra is added, and the current one stays.
+    let other = second_deployment();
+    let second = add_context(home.path(), &other.base_url).expect("second");
+    assert!(!second.current && !second.already, "{second:?}");
+    assert_eq!(
+        added_line(&second),
+        Some(format!("Added the context `{}`.", second.name))
+    );
+    match contexts::load(home.path()) {
+        Loaded::Ready(contexts) => {
+            assert_eq!(contexts.contexts.len(), 2);
+            assert_eq!(
+                contexts.current().map(|context| context.base_url.as_str()),
+                Some(first.base_url.as_str())
+            );
+        }
+        other => panic!("contexts: {other:?}"),
+    }
+}
+
+/// An address with no Archestra is no context: the install says how to add
+/// it later, and adds nothing.
+#[test]
+fn install_says_how_to_add_a_context_that_it_could_not_add() {
+    use archestra_cli::install::{add_context, not_added_line};
+
+    let home = tempfile::tempdir().expect("home");
+    let gone = MockDeployment::start();
+    gone.set_no_manifest(true);
+    let error = add_context(home.path(), &gone.base_url).expect_err("no manifest");
+    let line = not_added_line(&gone.base_url, &error);
+    assert!(
+        line.starts_with(&format!(
+            "archestra: cannot add the context of {} (",
+            gone.base_url
+        )),
+        "{line}"
+    );
+    assert!(
+        line.ends_with(&format!(
+            "To add it, run in a new terminal: archestra context add {}",
+            gone.base_url
+        )),
+        "{line}"
+    );
+    assert!(!home.path().join(".archestra/contexts.json").exists());
+
+    // A contexts file that stops `context add` too: no command to retry.
+    let line = not_added_line(&gone.base_url, &ContextError::Newer);
+    assert!(!line.contains("context add"), "{line}");
+    assert!(
+        line.starts_with(&format!(
+            "archestra: cannot add the context of {}. ",
+            gone.base_url
+        )),
+        "{line}"
+    );
 }

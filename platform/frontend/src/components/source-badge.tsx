@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Mail,
   Minimize2,
+  MoonStar,
   Route,
   ShieldCheck,
   Sparkles,
@@ -140,6 +141,8 @@ function getSourceIcon({
     "app:llm_complete": <LayoutGrid className="h-3 w-3 shrink-0" />,
     "app:recording_enhancement": <Sparkles className="h-3 w-3 shrink-0" />,
     "tool_search_text:generation": <Sparkles className="h-3 w-3 shrink-0" />,
+    "dreamer:miner": <MoonStar className="h-3 w-3 shrink-0" />,
+    "dreamer:run": <MoonStar className="h-3 w-3 shrink-0" />,
   };
 
   return sourceIcon[source];

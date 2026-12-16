@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { RequestLookups } from "@/auth/request-lookups";
 import config from "@/config";
 import logger from "@/logging";
 import { registerShutdownStream } from "@/server/llm-proxy-drain";
@@ -105,11 +106,60 @@ export async function toolsListFingerprint(
 ): Promise<string> {
   const { tools: agentTools } =
     await agentToolExclusionsService.getFilteredMcpToolsByAgent(agentId);
+  // Each computation is its own request: fresh lookups dedupe the role reads
+  // within it, and nothing memoized outlives it, so grant changes still show.
   const tools = caller
-    ? await filterToolsByCallerCatalogAccess(agentTools, caller)
+    ? await filterToolsByCallerCatalogAccess(agentTools, {
+        ...caller,
+        lookups: caller.lookups ?? new RequestLookups(),
+      })
     : agentTools;
   const names = tools.map((tool) => tool.name).sort();
   return createHash("sha256").update(names.join("\n")).digest("base64url");
+}
+
+/**
+ * How long one fingerprint is shared by the open streams of the same agent and
+ * caller. Half the poll interval: a pair is computed at most twice per
+ * interval however many streams it has open, and a change reaches a stream at
+ * most this much later than an unshared poll would see it.
+ */
+export const SHARED_FINGERPRINT_TTL_MS = SUBSCRIPTION_POLL_INTERVAL_MS / 2;
+
+const sharedFingerprints = new Map<
+  string,
+  { value: Promise<string>; expiresAt: number }
+>();
+
+/**
+ * {@link toolsListFingerprint}, shared by every stream of the same agent and
+ * caller on this replica, so polling costs grow with distinct (agent, caller)
+ * pairs rather than with open streams. A stale baseline can only over-fire a
+ * list_changed, which is safe; it cannot hide a change. Failures are not
+ * shared: the next poll computes again.
+ */
+export function sharedToolsListFingerprint(
+  agentId: string,
+  caller?: CatalogAccessCaller,
+): Promise<string> {
+  const key = [
+    agentId,
+    caller?.userId ?? "",
+    caller?.organizationId ?? "",
+  ].join("\0");
+  const now = Date.now();
+  const cached = sharedFingerprints.get(key);
+  if (cached && cached.expiresAt > now) return cached.value;
+
+  const value = toolsListFingerprint(agentId, caller);
+  const entry = { value, expiresAt: now + SHARED_FINGERPRINT_TTL_MS };
+  sharedFingerprints.set(key, entry);
+  const evict = (): void => {
+    if (sharedFingerprints.get(key) === entry) sharedFingerprints.delete(key);
+  };
+  setTimeout(evict, SHARED_FINGERPRINT_TTL_MS).unref();
+  value.catch(evict);
+  return value;
 }
 
 /**
@@ -157,7 +207,7 @@ export async function runSubscriptionStream(params: {
     subscriptionId,
     requested,
     caller,
-    computeFingerprint = () => toolsListFingerprint(agentId, caller),
+    computeFingerprint = () => sharedToolsListFingerprint(agentId, caller),
     pollIntervalMs = SUBSCRIPTION_POLL_INTERVAL_MS,
     heartbeatMs = SUBSCRIPTION_HEARTBEAT_MS,
     maxDurationMs = config.mcpGateway.subscriptionMaxDurationMs,

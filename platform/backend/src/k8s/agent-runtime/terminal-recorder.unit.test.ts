@@ -66,6 +66,35 @@ describe("terminal recorder", () => {
     }
   });
 
+  it("keeps a character tmux split across two output events whole, in a UTF-8 locale", () => {
+    const directory = mkdtempSync(path.join(os.tmpdir(), "terminal-recorder-"));
+    const turn = path.join(directory, "turn");
+    try {
+      // The agent image runs the recorder with bash in C.UTF-8. tmux cut
+      // "─" (e2 94 80) after its second byte.
+      const result = spawnSync(
+        "bash",
+        ["-c", buildTerminalRecorderScript(), "recorder", turn],
+        {
+          env: { ...process.env, LC_ALL: "C.UTF-8" },
+          input: Buffer.concat([
+            Buffer.from("archestra-recording-size %1 @0 80x23\n%output %1 ab"),
+            Buffer.from([0xe2, 0x94]),
+            Buffer.from("\n%output %1 "),
+            Buffer.from([0x80]),
+            Buffer.from("cd\n%exit\n"),
+          ]),
+        },
+      );
+      expect(result.status, result.stderr.toString()).toBe(0);
+      expect(readFileSync(`${turn}.log`).toString()).toBe(
+        "\u001b]777;archestra-terminal-size=80x23\u0007ab─cd",
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("preserves ordered geometry and binary output for its pane", () => {
     const directory = mkdtempSync(path.join(os.tmpdir(), "terminal-recorder-"));
     const turn = path.join(directory, "turn");

@@ -46,8 +46,6 @@ struct Person {
     checklists: VecDeque<(Vec<&'static str>, bool)>,
     /// Each checklist as it was shown.
     shown: Vec<Vec<Choice>>,
-    /// The answers to the yes-or-no questions. With none left: the default.
-    confirms: VecDeque<bool>,
     questions: Vec<String>,
     answers: VecDeque<String>,
 }
@@ -103,15 +101,6 @@ impl Terminal for Person {
             row.ticked = !row.ticked;
         }
         go_on
-    }
-
-    fn confirm(&mut self, question: &str, default_yes: bool) -> bool {
-        assert!(
-            !self.away,
-            "a question with no person to answer: {question}"
-        );
-        self.questions.push(question.to_owned());
-        self.confirms.pop_front().unwrap_or(default_yes)
     }
 
     fn ask(&mut self, question: &str) -> Option<String> {
@@ -2243,3 +2232,7 @@ mod runs_of_the_page;
 /// A deployment connects and disconnects as a whole, with its clients.
 #[path = "connect_operations.rs"]
 mod operations_of_a_deployment;
+
+/// One part of an app: `--part` turns it off and on, and what keeps it off.
+#[path = "connect_parts.rs"]
+mod parts_of_an_app;

@@ -259,6 +259,33 @@ describe("the approval page for a request of the archestra program", () => {
     });
   });
 
+  test("a row the Connect page's click asked for starts from the page's choices", async () => {
+    showRequest([
+      {
+        // The earlier setup routed models and had no skills.
+        ...app("claude-code", "update", {
+          mcpGatewayId: "gw-earlier",
+          provider: "anthropic",
+          includeSkills: false,
+          skillIds: [],
+        }),
+        // On the page: skills on, the LLM proxy off, one plugin kept.
+        fromPage: { exclude: ["proxy"], gateway: "gw-1", plugins: ["review"] },
+      },
+    ]);
+    const claude = await screen.findByRole("region", { name: "Claude Code" });
+    expect(
+      within(claude).getByText("Starts from your choices on the Connect page."),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(panelProps.get("claude-code")).toMatchObject({
+        exclude: ["proxy"],
+        pluginSlugs: ["review"],
+        mcpGatewayId: "gw-1",
+      }),
+    );
+  });
+
   test("a setup revoked in Archestra shows as its own row and is approved with the others", async () => {
     showRequest([
       app("claude-code", "current", { source: "receipt" }, true),
@@ -329,7 +356,11 @@ describe("the approval page for a request of the archestra program", () => {
   });
 
   test("the details say what the program may change on the computer, app by app", async () => {
-    showRequest([app("claude-code", "new"), app("codex", "new")]);
+    showRequest([
+      app("claude-code", "new"),
+      app("codex", "new"),
+      app("cursor", "new"),
+    ]);
     const claude = await screen.findByRole("region", { name: "Claude Code" });
     fireEvent.click(
       within(claude).getByRole("button", { name: "Show details" }),
@@ -354,17 +385,38 @@ describe("the approval page for a request of the archestra program", () => {
       ),
     ).toBeVisible();
 
-    // Without an exact list for the app, the details say only what is sure.
     const codex = screen.getByRole("region", { name: "Codex CLI" });
     fireEvent.click(
       within(codex).getByRole("button", { name: "Show details" }),
     );
     expect(
+      within(codex)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      "~/.codex/config.toml",
+      "~/.codex/.tmp/",
+      "~/.codex/plugins/",
+      "~/.archestra/",
+      "Your bash and zsh profiles",
+    ]);
+    expect(
       within(codex).getByText(
-        "Archestra changes Codex CLI's settings on work-laptop. It keeps a record of the setup in ~/.archestra/.",
+        "If CODEX_HOME is set on work-laptop, Codex CLI's files are in that folder instead.",
       ),
     ).toBeVisible();
-    expect(within(codex).queryByRole("listitem")).not.toBeInTheDocument();
+
+    // Without an exact list for the app, the details say only what is sure.
+    const cursor = screen.getByRole("region", { name: "Cursor" });
+    fireEvent.click(
+      within(cursor).getByRole("button", { name: "Show details" }),
+    );
+    expect(
+      within(cursor).getByText(
+        "Archestra changes Cursor's settings on work-laptop. It keeps a record of the setup in ~/.archestra/.",
+      ),
+    ).toBeVisible();
+    expect(within(cursor).queryByRole("listitem")).not.toBeInTheDocument();
   });
 });
 
@@ -414,6 +466,7 @@ function app(
           ...previous,
         } as RequestedApp["previous"])
       : null,
+    fromPage: null,
     revokedInArchestra,
   };
 }

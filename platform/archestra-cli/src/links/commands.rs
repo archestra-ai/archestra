@@ -1,12 +1,12 @@
 //! `archestra link <link>`: what the OS runs for an `archestra://` link. The
 //! help does not list it: a person clicks a link on a page of Archestra.
 //! Where the system has a tray icon (Windows, macOS, and a Linux desktop
-//! with a tray), the link goes to it, which asks its questions as dialogs
-//! and shows the run: no terminal window opens. On macOS the link comes to
-//! the app `Archestra.app` as an Apple event: the tray icon that runs
-//! takes it itself, else the app runs this with it. On a Linux desktop with
-//! no tray the run asks in the dialogs and the notifications of the
-//! desktop, and opens a terminal window only where nothing else can ask.
+//! with a tray), the link goes to it, which follows it with no question:
+//! no terminal window opens. On macOS the link comes to the app
+//! `Archestra.app` as an Apple event: the tray icon that runs takes it
+//! itself, else the app runs this with it. On a Linux desktop with no tray
+//! the run shows its end in the notifications of the desktop, and opens a
+//! terminal window only where nothing else can show it.
 
 use super::{Intent, intent, parse};
 use crate::connect::commands::{self, ConnectArgs, DisconnectArgs, Exit, Host};
@@ -15,7 +15,6 @@ use crate::contexts::{self, Added};
 
 pub use crate::connect::terminal::PRESS_ENTER;
 
-const NOTHING_CHANGED: &str = "Nothing was changed.";
 /// The line of a run that gave the link to the tray icon.
 pub const HANDED_TO_TRAY: &str = "The tray icon took the link.";
 
@@ -72,12 +71,6 @@ fn follow(link: &str, host: &mut Host<'_>) -> Exit {
     {
         host.terminal.warn(&refused);
         return Exit::Usage;
-    }
-    if let Some(question) = intent.question(&crate::tray::product(host.env.home()))
-        && !host.terminal.confirm(&question, false)
-    {
-        host.terminal.say(NOTHING_CHANGED);
-        return Exit::Done;
     }
     match intent {
         Intent::Connect {

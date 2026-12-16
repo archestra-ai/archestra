@@ -35,6 +35,7 @@ describe("archestra connect: one approval for several apps", () => {
   let app: FastifyInstanceWithZod;
   // The tests stand in their own builder; the real one comes back after each.
   const claudeCodeBuilder = CONNECT_PLAN_BUILDERS["claude-code"];
+  const codexBuilder = CONNECT_PLAN_BUILDERS.codex;
   let user: User;
   let viewer: User;
   let organizationId: string;
@@ -56,7 +57,7 @@ describe("archestra connect: one approval for several apps", () => {
   });
   afterEach(async () => {
     CONNECT_PLAN_BUILDERS["claude-code"] = claudeCodeBuilder;
-    delete CONNECT_PLAN_BUILDERS.codex;
+    CONNECT_PLAN_BUILDERS.codex = codexBuilder;
     await app.close();
   });
 
@@ -218,6 +219,7 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "claude-code",
           mode: "update",
           revokedInArchestra: false,
+          fromPage: null,
           previous: expect.objectContaining({
             setupId: receipt.id,
             source: "receipt",
@@ -231,6 +233,7 @@ describe("archestra connect: one approval for several apps", () => {
           clientId: "codex",
           mode: "update",
           revokedInArchestra: false,
+          fromPage: null,
           previous: expect.objectContaining({
             setupId: latest.id,
             source: "latest",

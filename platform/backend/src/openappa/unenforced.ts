@@ -180,7 +180,7 @@ export async function deleteExpiredUnenforcedRecords(
 ): Promise<void> {
   const before = new Date(now.getTime() - RETENTION_DAYS * TimeInMs.Day);
   const deleted = await OpenAppaUnenforcedModel.deleteOlderThan(before);
-  logger.info(
+  logger[deleted.sessions + deleted.calls > 0 ? "info" : "debug"](
     { ...deleted, before: before.toISOString() },
     "OpenAPPA deleted expired records of what ran while Guardrails enforcement was off",
   );

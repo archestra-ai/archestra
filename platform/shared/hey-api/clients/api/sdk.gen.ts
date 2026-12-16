@@ -2416,7 +2416,7 @@ export const getArchestraCliContext = <ThrowOnError extends boolean = false>(opt
 export const getArchestraCliIcon = <ThrowOnError extends boolean = false>(options?: Options<GetArchestraCliIconData, ThrowOnError>) => (options?.client ?? client).get<GetArchestraCliIconResponses, unknown, ThrowOnError>({ url: '/api/archestra-cli/icon', ...options });
 
 /**
- * Download the archestra program as a macOS app, Archestra.app in a zip, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.zip. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).
+ * Download the archestra program as a macOS app, Archestra.app on a disk image, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.dmg. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).
  *
  * Authentication:
  *
@@ -7032,7 +7032,7 @@ export const getLlmProxyLogs = <ThrowOnError extends boolean = false>(options?: 
 export const getLlmProxyLogSummaries = <ThrowOnError extends boolean = false>(options?: Options<GetLlmProxyLogSummariesData, ThrowOnError>) => (options?.client ?? client).get<GetLlmProxyLogSummariesResponses, GetLlmProxyLogSummariesErrors, ThrowOnError>({ url: '/api/llm-proxy-logs/summaries', ...options });
 
 /**
- * List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization.
+ * List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization. [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.
  *
  * Authentication:
  *
@@ -7040,7 +7040,7 @@ export const getLlmProxyLogSummaries = <ThrowOnError extends boolean = false>(op
  *
  * Authorization:
  *
- * [`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization
+ * [`log:read-metadata`](/docs/reference/permissions#log:read-metadata): List your own LLM sessions with usage and tool outcomes, without prompts or responses
  *
  * [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.
  */

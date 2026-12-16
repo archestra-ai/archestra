@@ -1529,6 +1529,51 @@ describe("ConversationModel", () => {
     expect(results[0].title).toBe("Conversation 2");
   });
 
+  test("findAll content search only matches the caller's own conversations", async ({
+    makeUser,
+    makeOrganization,
+    makeAgent,
+  }) => {
+    const user = await makeUser();
+    const otherUser = await makeUser();
+    const org = await makeOrganization();
+    const agent = await makeAgent({ name: "Scoped Search Agent" });
+
+    const mine = await ConversationModel.create({
+      userId: user.id,
+      organizationId: org.id,
+      agentId: agent.id,
+      title: "Mine",
+    });
+    const theirs = await ConversationModel.create({
+      userId: otherUser.id,
+      organizationId: org.id,
+      agentId: agent.id,
+      title: "Theirs",
+    });
+
+    const MessageModel = (await import("./message")).default;
+    for (const conversation of [mine, theirs]) {
+      await MessageModel.create({
+        conversationId: conversation.id,
+        role: "user",
+        content: {
+          id: `temp-${conversation.id}`,
+          role: "user",
+          parts: [{ type: "text", text: "Kubernetes rollout" }],
+        },
+      });
+    }
+
+    const results = await ConversationModel.findAll(
+      user.id,
+      org.id,
+      "Kubernetes",
+    );
+
+    expect(results.map((conversation) => conversation.id)).toEqual([mine.id]);
+  });
+
   test("findAll with search query includes messages for preview snippets", async ({
     makeUser,
     makeOrganization,

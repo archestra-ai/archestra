@@ -34,17 +34,14 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// directions.
 ///
 /// The wait is from 75% to 125% of that, by `chance` (from 0 to 1, a new
-/// one for each wait): the tray icons of many computers ask one Archestra,
-/// and they start together, at the start of a work day or when the
-/// Archestra answers again after a restart. With one fixed wait they would
-/// all ask in the same second of every minute. With this one they are
-/// spread over the minute after a few waits, and stay so.
+/// one for each wait), as the checks of the update spread theirs
+/// ([`update::jittered`]).
 pub fn check_wait(last: Option<&Check>, chance: f64) -> Duration {
     let wait = match last {
         Some(check) if !check.reachable => CHECK_AFTER_NO_ANSWER,
         _ => CHECK_EVERY,
     };
-    wait.mul_f64(1.0 - CHECK_JITTER + 2.0 * CHECK_JITTER * chance.clamp(0.0, 1.0))
+    update::jittered(wait, chance)
 }
 
 /// The wait between two asks of an Archestra that answers, before the
@@ -52,8 +49,6 @@ pub fn check_wait(last: Option<&Check>, chance: f64) -> Duration {
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 /// The wait after no answer, before the jitter.
 const CHECK_AFTER_NO_ANSWER: Duration = Duration::from_secs(15);
-/// How far a wait goes from its length, each way, as a part of it.
-const CHECK_JITTER: f64 = 0.25;
 
 /// How often the tray icon asks the connected apps whether they are signed
 /// in: it runs a command of each.
@@ -142,6 +137,25 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     }
 }
 
+/// Whether the Archestra at `base_url` answers, as [`check`] finds it:
+/// with its manifest, or as an Archestra from before the command or of a
+/// newer format.
+pub fn answers(base_url: &str) -> bool {
+    let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
+        return false;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    !matches!(
+        runtime.block_on(manifest::fetch(&remote)),
+        Err(ManifestError::Remote(_))
+    )
+}
+
 /// Takes the brand of the deployment from its manifest: the product name
 /// into its context, and its icon into the folder of the context
 /// ([`super::brand`]). The tray icon reads both again by itself.
@@ -226,6 +240,9 @@ pub struct Sources<'a> {
     pub asked: &'a [Asked],
     /// The tray icon starts at login.
     pub at_login: bool,
+    /// This desktop has the window of the upload of the Claude Code
+    /// sessions ([`State::upload`]).
+    pub upload: bool,
     /// The menu of this desktop draws a picture before a line
     /// ([`State::signs`]).
     pub signs: bool,
@@ -248,9 +265,9 @@ pub fn read(sources: &Sources<'_>) -> State {
                 updating: runs.updating(),
                 checking: runs.checking(),
                 switching: runs.switching(),
-                busy: !runs.idle(),
+                busy: runs.busy(),
                 at_login: sources.at_login,
-                keeps_setups: false,
+                upload: false,
                 signs: sources.signs,
             };
         }
@@ -288,9 +305,9 @@ pub fn read(sources: &Sources<'_>) -> State {
         updating: runs.updating(),
         checking: runs.checking(),
         switching: runs.switching(),
-        busy: !runs.idle(),
+        busy: runs.busy(),
         at_login: sources.at_login,
-        keeps_setups: current.is_some_and(|current| current.keeps_setups),
+        upload: sources.upload,
         signs: sources.signs,
     }
 }
@@ -357,6 +374,42 @@ pub fn face(home: &Path, check: Option<&Check>) -> Face {
     }
 }
 
+/// The hosts window now: each host with its state, as the menu has it
+/// ([`super::model::hosts_view`]). It reads the contexts only, so the window
+/// can follow them every few seconds.
+pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::HostsView {
+    let state = match contexts::list(home) {
+        Ok(listed) => {
+            let current = listed.iter().find(|context| context.current);
+            let check = check
+                .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
+            State {
+                busy: !runs.idle(),
+                switching: runs.switching(),
+                ..blank(
+                    PRODUCT.to_owned(),
+                    reach(check),
+                    listed
+                        .iter()
+                        .map(|context| ContextLine {
+                            name: context.name.clone(),
+                            base_url: context.base_url.clone(),
+                            current: context.current,
+                            connected: context.connected,
+                        })
+                        .collect(),
+                )
+            }
+        }
+        Err(error) => State {
+            contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
+            busy: !runs.idle(),
+            ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
+        },
+    };
+    super::model::hosts_view(&state)
+}
+
 /// A state with the connection only: what [`face`] needs.
 fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
     State {
@@ -371,7 +424,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         switching: false,
         busy: false,
         at_login: false,
-        keeps_setups: false,
+        upload: false,
         signs: false,
     }
 }
@@ -459,12 +512,8 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 label: app.label,
                 status,
                 setup,
-                failed_run: sources
-                    .runs
-                    .statuses()
-                    .get(app.id)
-                    .is_some_and(|tracked| tracked.status().failed()),
                 run: run_steps(sources.runs, app.id),
+                part_run: sources.runs.part(app.id),
             }
         })
         .collect()
@@ -486,6 +535,7 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
             state: row.state,
             sign: row.sign,
             note: row.note,
+            part: row.part,
         })
         .collect()
 }
@@ -591,6 +641,7 @@ mod tests {
             revoke_token: "token".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         }
         .save(home)
         .expect("a receipt");
@@ -638,6 +689,7 @@ mod tests {
             check,
             asked,
             at_login: true,
+            upload: false,
             signs: false,
         })
     }
@@ -738,7 +790,7 @@ mod tests {
         let state = read_with(home.path(), RUNNING, None, &Runs::default());
         let needed = Setup {
             steps: vec![
-                Step::of("Tools", "Connected", Sign::On),
+                Step::of("Tools", "Connected", Sign::On).for_part("tools"),
                 Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
             ],
             sign_in_needed: true,
@@ -827,7 +879,7 @@ mod tests {
     fn the_face_says_the_connection_to_the_current_context() {
         let home = home();
         let connecting = Face {
-            tooltip: "Acme AI\nConnecting to acme…".to_owned(),
+            tooltip: "Acme AI\nConnecting to acme".to_owned(),
             health: Health::Connecting,
         };
         assert_eq!(face(home.path(), None), connecting);
@@ -937,7 +989,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("acme", true, false), ("staging", false, false)]
         );
-        assert!(state.keeps_setups);
         let status = |state: &State, id: &str| {
             state
                 .apps
@@ -971,7 +1022,6 @@ mod tests {
         store.by_id_mut(&acme.id).expect("acme").setup_refresh = false;
         contexts::save(home.path(), &store).expect("save");
         let state = read_with(home.path(), RUNNING, None, &runs);
-        assert!(!state.keeps_setups);
         assert_eq!(status(&state, "claude-code"), AppStatus::NotConnected);
 
         // A run over the clients of the deployment: the client that it

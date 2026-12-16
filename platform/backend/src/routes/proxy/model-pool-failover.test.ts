@@ -1,3 +1,4 @@
+import OpenAI from "openai";
 import { vi } from "vitest";
 import { ModelPoolModel } from "@/models";
 import ModelPoolUsageModel from "@/models/model-pool-usage";
@@ -930,6 +931,57 @@ describe("openThroughModelPool", () => {
     expect(attempt.providerApiKeyId).toBe(keyB);
   });
 
+  test("a conversation tied to another Copilot connection fails over without benching the member", async () => {
+    const copilotPlan: ModelPoolPlan = {
+      ...plan,
+      members: plan.members.map((m) => ({
+        ...m,
+        provider: "github-copilot" as const,
+      })),
+    };
+    const run = (fail: (key: string) => Error | null) => {
+      const attempt: UpstreamAttempt = {};
+      return openThroughModelPool({
+        plan: copilotPlan,
+        attempt,
+        ...openKey(fail),
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      }).then(() => attempt);
+    };
+
+    // The other connection serves the stale conversation...
+    expect(
+      await run((key) => (key === keyA ? copilotItemMismatch() : null)),
+    ).toMatchObject({ providerApiKeyId: keyB, attempt: 2 });
+    // ...and the first member stays first for everyone else.
+    expect(await run(() => null)).toMatchObject({
+      providerApiKeyId: keyA,
+      attempt: 1,
+    });
+  });
+
+  test("a sole Copilot member returns a conversation mismatch and keeps serving", async () => {
+    const solePlan: ModelPoolPlan = {
+      ...plan,
+      members: [{ ...plan.members[0], provider: "github-copilot" }],
+    };
+    const run = (fail: (key: string) => Error | null) =>
+      openThroughModelPool({
+        plan: solePlan,
+        attempt: {},
+        ...openKey(fail),
+        isRetryable: () => false,
+        shouldContinue: () => true,
+        prepareFailedAttempt: async () => async () => {},
+      });
+    const mismatch = copilotItemMismatch();
+
+    await expect(run(() => mismatch)).rejects.toBe(mismatch);
+    expect(await run(() => null)).toBe(`answer from ${keyA}`);
+  });
+
   test("returns a bad request as is, on the first member", async () => {
     const attempt: UpstreamAttempt = {};
     const opened: string[] = [];
@@ -1155,6 +1207,21 @@ function httpError(status: number, headers: Record<string, string> = {}) {
     status,
     headers: new Headers(headers),
   });
+}
+
+/** Copilot's 401 for input items (encrypted reasoning) from another connection. */
+function copilotItemMismatch() {
+  return OpenAI.APIError.generate(
+    401,
+    {
+      error: {
+        message: "input item ID does not belong to this connection",
+        code: "",
+      },
+    },
+    undefined,
+    new Headers(),
+  );
 }
 
 test("an explicitly selected pool excludes disabled members and cannot disappear into direct routing", async ({

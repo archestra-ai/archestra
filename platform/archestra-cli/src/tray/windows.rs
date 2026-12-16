@@ -413,8 +413,6 @@ fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Resu
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
         balloon(&shared, actions::set_up_notice(home));
-    } else if args.after_update {
-        balloon(&shared, actions::updated_notice());
     }
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };

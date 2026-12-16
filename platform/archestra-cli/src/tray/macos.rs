@@ -20,12 +20,12 @@
 //! ([`snapshot::check`]) and the connected apps for their sign-in
 //! ([`snapshot::ask`]).
 //!
-//! Notifications go through `osascript`: the user-notification API of
-//! macOS needs an app that is signed and allowed to notify, which this one
-//! may not be. A notice of a run that failed, with lines to read, is an
+//! Notifications are those of the app ([`notifications`]), under its name
+//! and icon. A notice of a run that failed, with lines to read, is an
 //! alert with those lines.
 
 mod hosts_window;
+mod notifications;
 mod review_window;
 
 use std::cell::RefCell;
@@ -356,6 +356,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     let app = application(mtm);
     controller(mtm);
+    notifications::install();
     let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
@@ -441,8 +442,6 @@ fn show(
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
         notify(&shared, actions::set_up_notice(home));
-    } else if args.after_update {
-        notify(&shared, actions::updated_notice());
     }
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
@@ -1029,37 +1028,40 @@ fn quit() {
 }
 
 /// A notification. A run that failed with lines to read shows them in an
-/// alert, as a click on the notification of Windows does.
+/// alert, as a click on the notification of Windows does. Where the app
+/// has no notifications (the program does not run as the app, or the
+/// person turned them off), a failure is an alert, and anything else is
+/// only in the log.
 fn notify(shared: &Arc<Shared>, notice: Notice) {
     // In the log too: a notification that was missed can be read there.
     info!(text = %notice.text, failed = notice.failed, "a notification");
     let title = shared.product();
-    if notice.failed && !notice.details.is_empty() {
-        DispatchQueue::main().exec_async(move || {
-            if let Some(mtm) = MainThreadMarker::new() {
-                details_alert(mtm, &title, &notice.text, &notice.details);
-            }
-        });
+    if !notice.failed {
+        if !notifications::post(&title, &notice.text, || {}) {
+            warn!(text = %notice.text, "the notification is not shown: the program does not run as an app");
+        }
         return;
     }
-    std::thread::spawn(move || {
-        let shown = std::process::Command::new("/usr/bin/osascript")
-            .args([
-                "-e",
-                "on run argv",
-                "-e",
-                "display notification (item 1 of argv) with title (item 2 of argv)",
-                "-e",
-                "end run",
-                &notice.text,
-                &title,
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if !shown.is_ok_and(|status| status.success()) {
-            warn!(text = %notice.text, "the notification could not be shown");
+    if notice.details.is_empty() {
+        let (alert_title, text) = (title.clone(), notice.text.clone());
+        let refused = move || failure_alert(alert_title.clone(), text.clone(), Vec::new());
+        if notifications::post(&title, &notice.text, refused) {
+            return;
+        }
+    }
+    failure_alert(title, notice.text, notice.details);
+}
+
+/// The alert of a failure, on the main thread: with Copy and the lines of
+/// the run when it has some.
+fn failure_alert(title: String, text: String, details: Vec<String>) {
+    DispatchQueue::main().exec_async(move || {
+        if let Some(mtm) = MainThreadMarker::new() {
+            if details.is_empty() {
+                alert(mtm, &title, &text, &["OK"], None, true);
+            } else {
+                details_alert(mtm, &title, &text, &details);
+            }
         }
     });
 }

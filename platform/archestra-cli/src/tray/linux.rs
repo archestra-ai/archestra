@@ -473,8 +473,6 @@ async fn serve(
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
         notify(&shared, actions::set_up_notice(home));
-    } else if args.after_update {
-        notify(&shared, actions::updated_notice());
     }
     // One "Start at login" for everything: a tray icon of before left the
     // MCP bridge with a switch of its own.

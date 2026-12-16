@@ -22,6 +22,7 @@ import type {
   A2ATaskApprovalRequest,
   A2ATaskFailure,
   A2ATaskState,
+  A2ATaskTraceContext,
   InsertA2AContext,
   InsertA2AMessage,
   InsertA2AMessageWithId,
@@ -83,6 +84,7 @@ class A2ATaskModel {
     contextId: string;
     agentId: string;
     userMessageId?: string;
+    traceContext?: A2ATaskTraceContext | null;
   }): Promise<A2ATask> {
     const now = new Date();
     const task = await db.transaction(async (tx) => {
@@ -94,6 +96,7 @@ class A2ATaskModel {
           state: "TASK_STATE_SUBMITTED",
           stateChangedAt: now,
           lastHeartbeatAt: now,
+          traceContext: params.traceContext ?? null,
         })
         .returning();
 
@@ -128,6 +131,8 @@ class A2ATaskModel {
     context: A2AContext | InsertA2AContext;
     agentId: string;
     userMessage: Omit<InsertA2AMessageWithId, "contextId" | "taskId">;
+    /** The trace context of the request that made the submission. */
+    traceContext?: A2ATaskTraceContext | null;
   }): Promise<{ context: A2AContext; task: A2ATask; message: A2AMessage }> {
     const now = new Date();
     try {
@@ -150,6 +155,7 @@ class A2ATaskModel {
             state: "TASK_STATE_SUBMITTED",
             stateChangedAt: now,
             lastHeartbeatAt: now,
+            traceContext: params.traceContext ?? null,
           })
           .returning();
 

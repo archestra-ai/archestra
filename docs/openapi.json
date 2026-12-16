@@ -481197,6 +481197,13 @@
                             ],
                             "additionalProperties": false
                           },
+                          "a2aTraceMode": {
+                            "type": "string",
+                            "enum": [
+                              "session",
+                              "caller"
+                            ]
+                          },
                           "icon": {
                             "nullable": true,
                             "type": "string"
@@ -481244,6 +481251,7 @@
                           "updatedAt",
                           "billingTeam",
                           "spendCap",
+                          "a2aTraceMode",
                           "icon",
                           "scopes",
                           "allowedGatewayIds",
@@ -481677,6 +481685,14 @@
                       "type": "string",
                       "format": "uri"
                     }
+                  },
+                  "a2aTraceMode": {
+                    "description": "Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.",
+                    "type": "string",
+                    "enum": [
+                      "session",
+                      "caller"
+                    ]
                   },
                   "labels": {
                     "description": "Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.",
@@ -482159,6 +482175,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -482209,6 +482232,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -482723,6 +482747,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -482770,6 +482801,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -483156,6 +483188,14 @@
                       "format": "uri"
                     }
                   },
+                  "a2aTraceMode": {
+                    "description": "Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.",
+                    "type": "string",
+                    "enum": [
+                      "session",
+                      "caller"
+                    ]
+                  },
                   "labels": {
                     "description": "Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.",
                     "type": "array",
@@ -483488,6 +483528,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -483535,6 +483582,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -484322,6 +484370,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -484372,6 +484427,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",

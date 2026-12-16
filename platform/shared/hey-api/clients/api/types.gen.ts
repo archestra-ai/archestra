@@ -123110,6 +123110,7 @@ export type GetOauthClientsResponses = {
                 currentUsage: number;
                 estimatedUsage: boolean;
             } | null;
+            a2aTraceMode: 'session' | 'caller';
             icon: string | null;
             scopes: Array<'mcp' | 'a2a' | 'llm:proxy'>;
             allowedGatewayIds: Array<string>;
@@ -123156,6 +123157,10 @@ export type CreateOauthClientData = {
          */
         includeFutureProviders?: boolean;
         redirectUris?: Array<string>;
+        /**
+         * Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.
+         */
+        a2aTraceMode?: 'session' | 'caller';
         /**
          * Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.
          */
@@ -123322,6 +123327,7 @@ export type CreateOauthClientResponses = {
             currentUsage: number;
             estimatedUsage: boolean;
         } | null;
+        a2aTraceMode: 'session' | 'caller';
         icon: string | null;
         scopes: Array<'mcp' | 'a2a' | 'llm:proxy'>;
         allowedGatewayIds: Array<string>;
@@ -123544,6 +123550,7 @@ export type GetOauthClientResponses = {
             currentUsage: number;
             estimatedUsage: boolean;
         } | null;
+        a2aTraceMode: 'session' | 'caller';
         icon: string | null;
         scopes: Array<'mcp' | 'a2a' | 'llm:proxy'>;
         allowedGatewayIds: Array<string>;
@@ -123581,6 +123588,10 @@ export type UpdateOauthClientData = {
          */
         includeFutureProviders?: boolean;
         redirectUris?: Array<string>;
+        /**
+         * Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.
+         */
+        a2aTraceMode?: 'session' | 'caller';
         /**
          * Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.
          */
@@ -123724,6 +123735,7 @@ export type UpdateOauthClientResponses = {
             currentUsage: number;
             estimatedUsage: boolean;
         } | null;
+        a2aTraceMode: 'session' | 'caller';
         icon: string | null;
         scopes: Array<'mcp' | 'a2a' | 'llm:proxy'>;
         allowedGatewayIds: Array<string>;
@@ -123857,6 +123869,7 @@ export type RotateOauthClientSecretResponses = {
             currentUsage: number;
             estimatedUsage: boolean;
         } | null;
+        a2aTraceMode: 'session' | 'caller';
         icon: string | null;
         scopes: Array<'mcp' | 'a2a' | 'llm:proxy'>;
         allowedGatewayIds: Array<string>;

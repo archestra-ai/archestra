@@ -95,6 +95,13 @@ export const ATTR_ARCHESTRA_VIRTUAL_KEY_ID = "archestra.virtual_key.id";
 export const ATTR_ARCHESTRA_PASSTHROUGH_VIRTUAL_KEY_ID =
   "archestra.passthrough_virtual_key.id";
 export const ATTR_ARCHESTRA_RUN_ID = "archestra.run.id";
+// The OTel registry has no A2A attributes, so the protocol's own identifiers
+// are named here.
+export const ATTR_ARCHESTRA_A2A_CONTEXT_ID = "archestra.a2a.context.id";
+export const ATTR_ARCHESTRA_A2A_TASK_ID = "archestra.a2a.task.id";
+// Nor does it name what a link points at; this marks a link to the span of the
+// request that started a run, among links a span may carry for other reasons.
+export const ATTR_ARCHESTRA_LINK_KIND = "archestra.link.kind";
 export const ATTR_ARCHESTRA_EXTERNAL_AGENT_ID = "archestra.external_agent_id";
 export const ATTR_ARCHESTRA_TRIGGER_SOURCE = "archestra.trigger.source";
 export const ATTR_ARCHESTRA_AUTH_METHOD = "archestra.auth.method";

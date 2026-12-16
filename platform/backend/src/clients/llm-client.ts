@@ -83,6 +83,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
 import UserTokenModel from "@/models/user-token";
+import { callerTraceLoopbackHeader } from "@/observability/tracing/caller-trace";
 import { APPA_SUBAGENT_BINDING_HEADER } from "@/openappa/subagent-binding";
 import {
   type AzureModelCapabilities,
@@ -1342,6 +1343,8 @@ function createTracedFetch(): typeof globalThis.fetch {
     // then copies the injected headers into the actual Headers instance.
     const carrier: Record<string, string> = {};
     propagation.inject(context.active(), carrier);
+    // A run that continues its caller's trace tells the proxy so itself.
+    Object.assign(carrier, callerTraceLoopbackHeader());
     for (const [key, value] of Object.entries(carrier)) {
       headers.set(key, value);
     }

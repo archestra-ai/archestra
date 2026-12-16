@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { A2A_OAUTH_SCOPE, coerceMalformedToolInputs } from "@archestra/shared";
+import { context as otelContext } from "@opentelemetry/api";
 import {
   convertToModelMessages,
   type FilePart,
@@ -28,10 +29,17 @@ import {
   AgentModel,
   AgentRunModel,
   AgentTeamModel,
+  ManagedOauthClientModel,
   TeamModel,
   UserModel,
 } from "@/models";
-import { RouteCategory, startActiveChatSpan } from "@/observability/tracing";
+import {
+  applyCallerTrace,
+  type CallerTrace,
+  type CallerTraceContext,
+  RouteCategory,
+  startActiveChatSpan,
+} from "@/observability/tracing";
 import {
   attachHitlReviews,
   decideCallerHitlReviews,
@@ -291,6 +299,12 @@ export class A2AManager {
     actor: A2AActor;
     agentId: string;
     request: A2AProtocolSendMessageRequest;
+    /**
+     * W3C trace context the request carried. Honored only when the actor's
+     * OAuth client continues its caller's trace; otherwise the run is traced
+     * by session like any other.
+     */
+    callerTraceContext?: CallerTraceContext | null;
     // systemParams are currently used for passing through to executeA2AMessage(...)
     systemParams?: A2ASystemParams;
     /**
@@ -552,6 +566,15 @@ export class A2AManager {
         });
       }
 
+      // Chosen once per send and carried by the run's own context from here,
+      // so a detached run and the agents it delegates to keep it after this
+      // request has returned.
+      const callerTrace = await this.resolveCallerTrace({
+        actor,
+        requested: params.callerTraceContext,
+        task,
+      });
+
       // Fetch history messages from the db
       let contextDbMessages =
         !this.config.stateless && context
@@ -580,20 +603,27 @@ export class A2AManager {
         contextDbMessages.length > 0 &&
         !turnRunsInRuntime
       ) {
-        const compactionResult = await applyA2AContextCompaction({
-          oauthExecution: actor.oauthExecution,
-          contextId: context.id,
-          messages: contextDbMessages,
-          agent: {
-            id: agent.id,
-            llmApiKeyId: agent.llmApiKeyId,
-            modelId: agent.modelId,
-            organizationId: agent.organizationId,
-          },
-          userId: actor.kind === "user" ? actor.id : null,
-          sessionId: systemParams?.sessionId,
-          abortSignal,
-        });
+        const compactedContextId = context.id;
+        // Compaction is not the run, so it joins a continued trace but takes
+        // no link.
+        const compactionResult = await withCallerTrace(
+          callerTrace?.continued ? callerTrace : null,
+          () =>
+            applyA2AContextCompaction({
+              oauthExecution: actor.oauthExecution,
+              contextId: compactedContextId,
+              messages: contextDbMessages,
+              agent: {
+                id: agent.id,
+                llmApiKeyId: agent.llmApiKeyId,
+                modelId: agent.modelId,
+                organizationId: agent.organizationId,
+              },
+              userId: actor.kind === "user" ? actor.id : null,
+              sessionId: systemParams?.sessionId,
+              abortSignal,
+            }),
+        );
         contextDbMessages = compactionResult.messages;
         if (compactionResult.created) {
           await params.onContextCompacted?.(compactionResult.created);
@@ -724,6 +754,9 @@ export class A2AManager {
           agentId,
           message: request.message,
           uiMessage: buildUserUiMessage(),
+          // Written with the task, so a retry that is answered with the
+          // original task leaves the original request's context in place.
+          traceContext: callerTrace?.context ?? null,
         });
         if (!accepted) {
           const replayed = await this.replayAcceptedSubmission(params);
@@ -767,98 +800,103 @@ export class A2AManager {
         /** Present only under the task lifecycle; a plain send has no task. */
         taskId?: string;
       }) =>
-        startActiveChatSpan({
-          agentName: agent.name,
-          agentId,
-          agentType: agent.agentType ?? undefined,
-          sessionId,
-          labels: agent.labels,
-          teams,
-          userTeams,
-          routeCategory: systemParams?.routeCategory ?? RouteCategory.A2A,
-          user: a2aUser
-            ? { id: a2aUser.id, email: a2aUser.email, name: a2aUser.name }
-            : null,
-          callback: async () => {
-            // Only a task run goes to the container. This keeps the runtime
-            // decision independent from the protocol surface: A2A can promote
-            // a direct send, while foreground Chat can remain message-based.
-            if (runtime && runOpts.taskId) {
-              runtimeExecutionEntered = true;
-              return runTaskInAgentRuntime({
-                resumeFromTaskId,
-                runtime,
-                limits: systemParams?.runtimeLimits,
-                // Each task is a turn; continuations share the retained
-                // Sandbox identity and adoption never repeats a started turn.
-                taskId: runOpts.taskId,
+        withCallerTrace(callerTrace, () =>
+          startActiveChatSpan({
+            agentName: agent.name,
+            agentId,
+            agentType: agent.agentType ?? undefined,
+            sessionId,
+            labels: agent.labels,
+            teams,
+            userTeams,
+            routeCategory: systemParams?.routeCategory ?? RouteCategory.A2A,
+            a2a: { contextId: context?.id, taskId: runOpts.taskId ?? task?.id },
+            user: a2aUser
+              ? { id: a2aUser.id, email: a2aUser.email, name: a2aUser.name }
+              : null,
+            callback: async () => {
+              // Only a task run goes to the container. This keeps the runtime
+              // decision independent from the protocol surface: A2A can promote
+              // a direct send, while foreground Chat can remain message-based.
+              if (runtime && runOpts.taskId) {
+                runtimeExecutionEntered = true;
+                return runTaskInAgentRuntime({
+                  resumeFromTaskId,
+                  runtime,
+                  limits: systemParams?.runtimeLimits,
+                  // Each task is a turn; continuations share the retained
+                  // Sandbox identity and adoption never repeats a started turn.
+                  taskId: runOpts.taskId,
+                  agentId,
+                  actor,
+                  organizationId: actor.organizationId,
+                  projectId: systemParams?.projectId,
+                  completionTarget: systemParams?.completionTarget,
+                  onRuntimeSessionCreated:
+                    systemParams?.onRuntimeSessionCreated,
+                  task: executedTurnText,
+                  title: systemParams?.runtimeTitle,
+                  modelId: agent.modelId,
+                  llmApiKeyId: agent.llmApiKeyId,
+                  runMode: systemParams?.runtimeMode ?? "one_shot",
+                  titleUserId: actor.kind === "user" ? actor.id : undefined,
+                  runtimeCrossing: systemParams?.runtimeCrossing,
+                  ephemeralCredentials: systemParams?.ephemeralCredentials,
+                  subagentExecutionPolicy:
+                    systemParams?.subagentExecutionPolicy,
+                  onLaunchFailed: systemParams?.onRuntimeLaunchFailed,
+                  onTextDelta: runOpts.onTextDelta,
+                  abortSignal: runOpts.abortSignal,
+                  trigger: agentRunTrigger(systemParams),
+                });
+              }
+              return executeA2AMessage({
                 agentId,
-                actor,
+                message: executedTurnText,
+                attachments:
+                  currentTurnAttachments.length > 0
+                    ? currentTurnAttachments
+                    : undefined,
+                messages: requestMessages,
                 organizationId: actor.organizationId,
-                projectId: systemParams?.projectId,
-                completionTarget: systemParams?.completionTarget,
-                onRuntimeSessionCreated: systemParams?.onRuntimeSessionCreated,
-                task: executedTurnText,
-                title: systemParams?.runtimeTitle,
-                modelId: agent.modelId,
-                llmApiKeyId: agent.llmApiKeyId,
-                runMode: systemParams?.runtimeMode ?? "one_shot",
-                titleUserId: actor.kind === "user" ? actor.id : undefined,
-                runtimeCrossing: systemParams?.runtimeCrossing,
-                ephemeralCredentials: systemParams?.ephemeralCredentials,
-                subagentExecutionPolicy: systemParams?.subagentExecutionPolicy,
-                onLaunchFailed: systemParams?.onRuntimeLaunchFailed,
+                userId: a2aActorUserId(actor),
+                oauthExecution: actor.oauthExecution,
+                sessionId,
+                runId: runOpts.taskId,
+                source: systemParams?.source,
+                // A chat posts a paused review to the requester (see ChatOps).
+                // Detached tasks a chat starts report back without a form.
+                openappaReviewPause:
+                  this.config.callerAnswersOpenappaReviews === true ||
+                  (!fullTaskMode &&
+                    systemParams?.routeCategory === RouteCategory.CHATOPS),
+                parentDelegationChain: undefined, // This is the root call, chain starts with agentId
+                originalUiMessages: contextUiMessages,
+                chatOpsBindingId:
+                  systemParams?.completionTarget?.type === "chatops"
+                    ? systemParams.completionTarget.bindingId
+                    : undefined,
+                chatOpsThreadId:
+                  systemParams?.completionTarget?.type === "chatops"
+                    ? systemParams.completionTarget.threadId
+                    : undefined,
+                chatOpsPinnedAgentId:
+                  systemParams?.completionTarget?.type === "chatops"
+                    ? systemParams.completionTarget.pinnedAgentId
+                    : undefined,
                 onTextDelta: runOpts.onTextDelta,
+                onUiMessageChunk: runOpts.onUiMessageChunk,
+                // Only the caller's own blocking send has someone answering in
+                // its thread; a task outlives that wait.
+                questionElicitation: runOpts.taskId
+                  ? undefined
+                  : params.questionElicitation,
+                generatedImages: params.generatedImages,
                 abortSignal: runOpts.abortSignal,
-                trigger: agentRunTrigger(systemParams),
               });
-            }
-            return executeA2AMessage({
-              agentId,
-              message: executedTurnText,
-              attachments:
-                currentTurnAttachments.length > 0
-                  ? currentTurnAttachments
-                  : undefined,
-              messages: requestMessages,
-              organizationId: actor.organizationId,
-              userId: a2aActorUserId(actor),
-              oauthExecution: actor.oauthExecution,
-              sessionId,
-              runId: runOpts.taskId,
-              source: systemParams?.source,
-              // A chat posts a paused review to the requester (see ChatOps).
-              // Detached tasks a chat starts report back without a form.
-              openappaReviewPause:
-                this.config.callerAnswersOpenappaReviews === true ||
-                (!fullTaskMode &&
-                  systemParams?.routeCategory === RouteCategory.CHATOPS),
-              parentDelegationChain: undefined, // This is the root call, chain starts with agentId
-              originalUiMessages: contextUiMessages,
-              chatOpsBindingId:
-                systemParams?.completionTarget?.type === "chatops"
-                  ? systemParams.completionTarget.bindingId
-                  : undefined,
-              chatOpsThreadId:
-                systemParams?.completionTarget?.type === "chatops"
-                  ? systemParams.completionTarget.threadId
-                  : undefined,
-              chatOpsPinnedAgentId:
-                systemParams?.completionTarget?.type === "chatops"
-                  ? systemParams.completionTarget.pinnedAgentId
-                  : undefined,
-              onTextDelta: runOpts.onTextDelta,
-              onUiMessageChunk: runOpts.onUiMessageChunk,
-              // Only the caller's own blocking send has someone answering in
-              // its thread; a task outlives that wait.
-              questionElicitation: runOpts.taskId
-                ? undefined
-                : params.questionElicitation,
-              generatedImages: params.generatedImages,
-              abortSignal: runOpts.abortSignal,
-            });
-          },
-        });
+            },
+          }),
+        );
 
       // ---- Full task mode: run under the durable task lifecycle -----------
       // A tasked run is requested explicitly (streaming / returnImmediately)
@@ -890,6 +928,7 @@ export class A2AManager {
           const created = await A2ATaskModel.createForRun({
             contextId: context.id,
             agentId,
+            traceContext: callerTrace?.context ?? null,
           });
           runTask = {
             ...created,
@@ -994,6 +1033,7 @@ export class A2AManager {
             state: A2AProtocolTaskState.InputRequired,
             approvalRequests,
             agentId,
+            traceContext: callerTrace?.context ?? null,
             options: contextAccessOptions,
           });
 
@@ -1090,6 +1130,27 @@ export class A2AManager {
       );
       throw error;
     }
+  }
+
+  /**
+   * The caller's trace context for a send, or null when there is none. The
+   * request's own context comes first; a send that feeds a task without one
+   * uses the context stored when the task started. It is continued only while
+   * the actor's OAuth client selects the mode, and linked to otherwise.
+   */
+  private async resolveCallerTrace(params: {
+    actor: A2AActor;
+    requested?: CallerTraceContext | null;
+    task?: A2ATaskWithData;
+  }): Promise<CallerTrace | null> {
+    const candidate = params.requested ?? params.task?.traceContext ?? null;
+    if (!candidate) return null;
+    const continued = params.actor.oauthClientId
+      ? await ManagedOauthClientModel.continuesCallerTrace(
+          params.actor.oauthClientId,
+        )
+      : false;
+    return { context: candidate, continued };
   }
 
   /**
@@ -2068,6 +2129,7 @@ export class A2AManager {
     }
 
     const organizationId = tokenAuth.organizationId;
+    const oauthClientId = tokenAuth.oauthClientId;
     const oauthExecution = tokenAuth.oauthClientId
       ? {
           tokenId: tokenAuth.tokenId,
@@ -2082,6 +2144,7 @@ export class A2AManager {
         kind: "serviceAccount",
         organizationId,
         oauthExecution,
+        oauthClientId,
       };
     }
 
@@ -2095,6 +2158,7 @@ export class A2AManager {
         id: user.id,
         kind: "user",
         organizationId,
+        oauthClientId,
       };
     }
 
@@ -2106,6 +2170,7 @@ export class A2AManager {
         kind: "oauthClient",
         organizationId,
         oauthExecution,
+        oauthClientId,
       };
     }
 
@@ -2115,6 +2180,16 @@ export class A2AManager {
       organizationId,
     };
   }
+}
+
+/** Run `fn` so that its spans join or link to the caller's trace. */
+function withCallerTrace<T>(
+  callerTrace: CallerTrace | null,
+  fn: () => Promise<T>,
+): Promise<T> {
+  return callerTrace
+    ? otelContext.with(applyCallerTrace(otelContext.active(), callerTrace), fn)
+    : fn();
 }
 
 /**

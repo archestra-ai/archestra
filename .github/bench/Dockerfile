@@ -10,7 +10,7 @@ ARG UV_VERSION=0.13.4@sha256:9f130421e930bfbdc563c00740466603f8723158e90297d0795
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
 # Compile the bench binary against musl so it runs unchanged in the alpine-based platform image.
-FROM rust:1-alpine@sha256:f87aa870663e2b57ec8c69de82c7eedf7383bee987eef7612c0359635eaadb41 AS bench-builder
+FROM rust:1.97.1-alpine3.23@sha256:c4a364ddbf684fe038e6fa6a4f25b30c8dc85247423e0e660676ece0d17be4a2 AS bench-builder
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY ai-labs ./ai-labs

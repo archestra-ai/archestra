@@ -18,8 +18,9 @@ use objc2::runtime::{NSObject, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSBackingStoreType, NSButton, NSColor, NSFont, NSImageView, NSLayoutAttribute,
-    NSLayoutConstraintOrientation, NSScrollView, NSStackView, NSStackViewGravity, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSLayoutConstraintOrientation, NSLayoutPriorityRequired, NSScrollView, NSStackView,
+    NSStackViewGravity, NSTextField, NSUserInterfaceLayoutOrientation, NSView, NSWindow,
+    NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSEdgeInsets, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -216,6 +217,16 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
         bottom: MARGIN,
         right: MARGIN,
     });
+    // With the default (low) hugging, the fitting size of a vertical stack
+    // leaves out the inset on the trailing side: the window ends where its
+    // widest view ends. Required hugging keeps the margin on the right too.
+    // A row wider than `WIDTH` still widens the window instead of being cut,
+    // because the rows and the button row below follow the width of the
+    // stack.
+    stack.setHuggingPriority_forOrientation(
+        NSLayoutPriorityRequired,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
     let title = text(mtm, &view.title, &NSFont::boldSystemFontOfSize(15.0), None);
     stack.addArrangedSubview(&title);
     if let Some(body) = &view.body {
@@ -244,19 +255,23 @@ fn content(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
     if let Some(last) = stack.arrangedSubviews().lastObject() {
         stack.setCustomSpacing_afterView(14.0, &last);
     }
+    // The rows and the buttons end at the right margin, however wide the
+    // window is: the states of the rows line up with the last button.
+    let mut full_width = Vec::new();
     if !view.rows.is_empty() {
-        stack.addArrangedSubview(&rows_view(mtm, &view.rows));
+        let rows = rows_view(mtm, &view.rows);
+        stack.addArrangedSubview(&rows);
+        full_width.push(rows);
     }
     if let Some(last) = stack.arrangedSubviews().lastObject() {
         stack.setCustomSpacing_afterView(18.0, &last);
     }
-    stack.addArrangedSubview(&button_row(mtm, id, view));
-    // Each part has the width of the text: the window is as wide as that
-    // and its margins, whatever its rows say.
-    for part in stack.arrangedSubviews().iter() {
-        part.setTranslatesAutoresizingMaskIntoConstraints(false);
+    let buttons = button_row(mtm, id, view);
+    stack.addArrangedSubview(&buttons);
+    full_width.push(buttons);
+    for part in &full_width {
         part.widthAnchor()
-            .constraintEqualToConstant(WIDTH)
+            .constraintEqualToAnchor_constant(&stack.widthAnchor(), -2.0 * MARGIN)
             .setActive(true);
     }
     Retained::into_super(stack)
@@ -304,8 +319,19 @@ fn rows_view(mtm: MainThreadMarker, rows: &[Row]) -> Retained<NSView> {
             stack.addArrangedSubview(&indented);
         }
     }
+    // Each row is as wide as the rows: its state at the right edge.
+    for line in stack.arrangedSubviews().iter() {
+        line.widthAnchor()
+            .constraintEqualToAnchor(&stack.widthAnchor())
+            .setActive(true);
+    }
     let height = stack.fittingSize().height;
     if height <= MOST_ROWS_HEIGHT {
+        stack.setTranslatesAutoresizingMaskIntoConstraints(false);
+        stack
+            .widthAnchor()
+            .constraintGreaterThanOrEqualToConstant(WIDTH)
+            .setActive(true);
         return Retained::into_super(stack);
     }
     stack.setFrame(NSRect::new(
@@ -351,7 +377,8 @@ fn system_font() -> Retained<NSFont> {
     NSFont::systemFontOfSize(NSFont::systemFontSize())
 }
 
-/// A text that breaks into lines at the width of the window.
+/// A text that breaks into lines at `WIDTH`, the width of the window
+/// without its margins unless a long row widens it.
 fn text(
     mtm: MainThreadMarker,
     text: &str,
@@ -393,10 +420,6 @@ fn row_view(mtm: MainThreadMarker, row: &Row) -> Retained<NSView> {
         stack.addView_inGravity(&state, NSStackViewGravity::Trailing);
     }
     stack.setTranslatesAutoresizingMaskIntoConstraints(false);
-    stack
-        .widthAnchor()
-        .constraintEqualToConstant(WIDTH)
-        .setActive(true);
     if row.indent {
         stack.setEdgeInsets(NSEdgeInsets {
             top: 0.0,
@@ -409,7 +432,8 @@ fn row_view(mtm: MainThreadMarker, row: &Row) -> Retained<NSView> {
 }
 
 /// The buttons at the right edge, the last one the default one (Enter)
-/// once the run ended.
+/// once the run ended. The row is at least as wide as the text; the caller
+/// pins it to the width of the window.
 fn button_row(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView> {
     let target = target(mtm);
     let row = NSStackView::new(mtm);
@@ -434,6 +458,10 @@ fn button_row(mtm: MainThreadMarker, id: isize, view: &View) -> Retained<NSView>
         }
         row.addView_inGravity(&control, NSStackViewGravity::Trailing);
     }
+    row.setTranslatesAutoresizingMaskIntoConstraints(false);
+    row.widthAnchor()
+        .constraintGreaterThanOrEqualToConstant(WIDTH)
+        .setActive(true);
     row.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
     Retained::into_super(row)
 }

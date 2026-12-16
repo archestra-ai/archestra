@@ -31,12 +31,21 @@ export const AgentSetupItemScopeSchema = z.union([
 export type AgentSetupItemScope = z.infer<typeof AgentSetupItemScopeSchema>;
 
 /**
- * Where the dreamer's review of an uploaded session got to. `record` is the
- * Miner's record (its JSON from `dreamer_core`), which the next review goes
- * on from; a session the Miner skipped as private has `skipped` instead.
+ * Where the dreamer's review of an uploaded session got to. The Miner reviews
+ * the session in pieces, cut at its compactions; `pieces` holds each piece by
+ * its id (`<session id>`, then `<session id>-c<n>`).
  */
 export type CodingSessionMinerState = {
   minerVersion: string;
+  pieces: Record<string, CodingSessionPieceState>;
+};
+
+/**
+ * One piece of a session. `record` is the Miner's record (its JSON from
+ * `dreamer_core`), which the next review goes on from; a piece the Miner
+ * skipped as private has `skipped` instead.
+ */
+export type CodingSessionPieceState = {
   reviewedPrompts: number;
   record: unknown | null;
   skipped: string | null;

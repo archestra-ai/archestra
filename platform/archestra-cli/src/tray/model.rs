@@ -449,7 +449,7 @@ pub fn menu(state: &State) -> Vec<Entry> {
         // "Connect all" stands at the top, beside the line of the clients
         // and not behind it: it is there so that nobody opens the clients
         // one by one.
-        entries.push(connect_all(state, current));
+        entries.push(connect_all(state));
         entries.push(Entry::Separator);
         // Every app, behind one line: the list is long. What the line says
         // of them all is in its label, not at the right edge: a menu is as
@@ -825,12 +825,10 @@ fn connected_sign(app: &AppLine) -> Sign {
 /// - The host is connected: it connects every client that is not
 ///   connected.
 /// - The host is disconnected: it connects the host with every client.
-fn connect_all(state: &State, current: &ContextLine) -> Entry {
-    let action = if current.connected {
-        connects(state).then_some(Action::ConnectAll)
-    } else {
-        Some(Action::ConnectAll)
-    };
+///
+/// Either way, only once a check of the host got an answer ([`connects`]).
+fn connect_all(state: &State) -> Entry {
+    let action = connects(state).then_some(Action::ConnectAll);
     match action.filter(|_| !in_work(state)) {
         Some(action) => item("Connect all".to_owned(), action, Mark::None),
         None => Entry::Note("Connect all".to_owned()),
@@ -854,17 +852,20 @@ fn reconnect_all(state: &State) -> Option<Entry> {
     })
 }
 
-/// A client is there to connect.
+/// A client is there to connect. Only once a check of the deployment got an
+/// answer: until then the menu does not know which clients it sets up on
+/// its Connect page only, and "Connect all" would find nothing to do.
 fn connects(state: &State) -> bool {
-    state.apps.iter().any(|app| {
-        matches!(
-            app.status,
-            AppStatus::NotConnected
-                | AppStatus::Remembered
-                | AppStatus::ConnectedElsewhere(_)
-                | AppStatus::EarlierVersion
-        )
-    })
+    state.reach == Reach::Reachable
+        && state.apps.iter().any(|app| {
+            matches!(
+                app.status,
+                AppStatus::NotConnected
+                    | AppStatus::Remembered
+                    | AppStatus::ConnectedElsewhere(_)
+                    | AppStatus::EarlierVersion
+            )
+        })
 }
 
 /// The connected deployment has a client with a reason to connect again,
@@ -1903,6 +1904,16 @@ mod tests {
             ..disconnected.clone()
         };
         assert_eq!(top(&had_none)[4..6], ["Connect all -> ConnectAll", "---"]);
+        // Until a check of the deployment answers, the menu cannot tell the
+        // clients of its Connect page apart: "Connect all" waits, as for a
+        // connected deployment.
+        for reach in [Reach::Unknown, Reach::Unreachable] {
+            let unanswered = State {
+                reach,
+                ..disconnected.clone()
+            };
+            assert_eq!(top(&unanswered)[4], "Connect all");
+        }
         for (bridge, line) in [
             // A connect starts no bridge that was never set up.
             (Bridge::NotLinked, "Not set up on this computer"),
@@ -2000,6 +2011,18 @@ mod tests {
         let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
         assert_eq!(all(&state), ["Connect all -> ConnectAll"]);
         assert!(!repeats(&state));
+        // Until a check of the deployment answers, the menu does not know
+        // which clients it sets up on its Connect page only: such a client
+        // looks unconnected, and "Connect all" would find nothing to do.
+        for reach in [Reach::Unknown, Reach::Unreachable] {
+            assert!(
+                !connect_all(&State {
+                    reach,
+                    ..state.clone()
+                }),
+                "{reach:?}"
+            );
+        }
         // One that the deployment remembers connects with the others, or
         // again alone.
         let state = with(vec![app("codex", "Codex", AppStatus::Remembered)]);

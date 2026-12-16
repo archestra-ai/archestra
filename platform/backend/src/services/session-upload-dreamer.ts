@@ -6,19 +6,26 @@ import {
   parseMinerAnswer,
   pipelineVersion,
   readClaudeCodeSession,
+  sessionPieces,
   systemPrompt,
 } from "@archestra/dreamer-rs";
 import { generateText } from "ai";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import config from "@/config";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
-import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
 import CodingSessionModel from "@/models/coding-session";
 import DreamerRecordModel from "@/models/dreamer-record";
+import {
+  coreThresholds,
+  resolveDreamerModel,
+} from "@/services/dreamer-settings";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import type { TaskHandlerContext } from "@/types";
 import type { DreamerProblem, DreamerTask } from "@/types/dreamer";
-import type { CodingSessionMinerState } from "@/types/session-upload";
+import type {
+  CodingSessionMinerState,
+  CodingSessionPieceState,
+} from "@/types/session-upload";
 import {
   defaultMaxOutputTokens,
   resolveModelOutputBudget,
@@ -27,10 +34,12 @@ import {
 /**
  * The dreamer's review of an uploaded coding session, on the deployment: the
  * same Miner that `archestra dreamer mine` runs on a computer, with the
- * organization's default model in place of `claude -p`. It reviews only the
- * prompts that the last review did not, and stores the record where the
- * dreamer job reads records (`dreamer_records`). A session the Miner finds
- * private gets no record. Prompts and answers are never logged.
+ * organization's default model in place of `claude -p`. The session is cut at
+ * its compactions, and each piece is reviewed as a session of its own, as the
+ * CLI does. It reviews only the prompts that the last review did not, and
+ * stores each piece's record where the dreamer job reads records
+ * (`dreamer_records`). A piece the Miner finds private gets no record. Prompts
+ * and answers are never logged.
  */
 export async function handleCodingSessionMine(
   payload: Record<string, unknown>,
@@ -96,65 +105,98 @@ async function review(params: {
   // The session's transcript: `<session id>.jsonl`.
   const row = await CodingSessionModel.findForMining(params.codingSessionId);
   if (!row) return;
-  const before = row.minerState;
-  // A session the Miner found private is never reviewed again.
-  if (before?.skipped) return;
 
   const file = await gunzipAsync(row.gzip);
-  const sessionJson = readClaudeCodeSession(row.sessionId, file);
-  const session = JSON.parse(sessionJson) as CoreSession;
-  const reviewed = before?.reviewedPrompts ?? 0;
-  const parts = (JSON.parse(minerParts(sessionJson)) as Part[])
-    .filter((part) => part.upto > reviewed)
-    .map((part) => ({ done: Math.max(part.done, reviewed), upto: part.upto }));
-  if (parts.length === 0) return;
+  const pieces = JSON.parse(
+    sessionPieces(readClaudeCodeSession(row.sessionId, file)),
+  ) as CoreSession[];
+  const state: CodingSessionMinerState = {
+    minerVersion: pipelineVersion(),
+    pieces: { ...row.minerState?.pieces },
+  };
+  const thresholds = JSON.stringify(await coreThresholds(row.organizationId));
+  let ask: Ask | undefined;
+  for (const piece of pieces) {
+    const before = state.pieces[piece.id];
+    // A piece the Miner found private is never reviewed again.
+    if (before?.skipped) continue;
+    const pieceJson = JSON.stringify(piece);
+    const reviewed = before?.reviewedPrompts ?? 0;
+    const parts = (JSON.parse(minerParts(pieceJson, thresholds)) as Part[])
+      .filter((part) => part.upto > reviewed)
+      .map((part) => ({
+        done: Math.max(part.done, reviewed),
+        upto: part.upto,
+      }));
+    if (parts.length === 0) continue;
 
-  const ask = await resolveModel(row.organizationId);
-  let record = before?.record ? JSON.stringify(before.record) : undefined;
-  for (const part of parts) {
-    const prompt = minerPrompt(sessionJson, JSON.stringify(part), record);
-    const outcome = await answer({
+    ask ??= await resolveModel(row.organizationId);
+    const after = await reviewPiece({
       ask,
+      pieceJson,
+      parts,
+      before,
+      signal: params.signal,
+    });
+    if (after.record) {
+      const done = after.record as Partial<CoreRecord>;
+      await DreamerRecordModel.upsertMany({
+        organizationId: row.organizationId,
+        userId: row.userId,
+        records: [
+          {
+            sessionId: piece.id,
+            repo: row.repo,
+            project: row.project,
+            day: (piece.end ?? "").slice(0, 10),
+            title: titleOf(piece),
+            promptsReviewed: piece.prompts,
+            minerVersion: pipelineVersion(),
+            tasks: (done.tasks ?? []).map(toTask),
+            problems: (done.problems ?? []).map(toProblem),
+          },
+        ],
+      });
+    }
+    // Saved after each piece: a retry goes on from the next one.
+    state.pieces[piece.id] = after;
+    await CodingSessionModel.saveMinerState({
+      id: row.id,
+      minerState: state,
+    });
+  }
+}
+
+/** The Miner's review of one piece, part by part, from its last record. */
+async function reviewPiece(params: {
+  ask: Ask;
+  pieceJson: string;
+  parts: Part[];
+  before: CodingSessionPieceState | undefined;
+  signal: AbortSignal;
+}): Promise<CodingSessionPieceState> {
+  const reviewedPrompts = params.parts[params.parts.length - 1].upto;
+  let record = params.before?.record
+    ? JSON.stringify(params.before.record)
+    : undefined;
+  for (const part of params.parts) {
+    const prompt = minerPrompt(params.pieceJson, JSON.stringify(part), record);
+    const outcome = await answer({
+      ask: params.ask,
       prompt,
       record,
       signal: params.signal,
     });
     if ("skip" in outcome) {
-      await save(row.id, {
-        minerVersion: pipelineVersion(),
-        reviewedPrompts: session.prompts,
-        record: null,
-        skipped: String(outcome.skip),
-      });
-      return;
+      return { reviewedPrompts, record: null, skipped: String(outcome.skip) };
     }
     record = JSON.stringify(outcome.record);
   }
-
-  const done = JSON.parse(record ?? "{}") as Partial<CoreRecord>;
-  await DreamerRecordModel.upsertMany({
-    organizationId: row.organizationId,
-    userId: row.userId,
-    records: [
-      {
-        sessionId: row.sessionId,
-        repo: row.repo,
-        project: row.project,
-        day: (session.end ?? "").slice(0, 10),
-        title: titleOf(session),
-        promptsReviewed: session.prompts,
-        minerVersion: pipelineVersion(),
-        tasks: (done.tasks ?? []).map(toTask),
-        problems: (done.problems ?? []).map(toProblem),
-      },
-    ],
-  });
-  await save(row.id, {
-    minerVersion: pipelineVersion(),
-    reviewedPrompts: session.prompts,
-    record: done,
+  return {
+    reviewedPrompts,
+    record: JSON.parse(record ?? "{}"),
     skipped: null,
-  });
+  };
 }
 
 /** The Miner's answer to one part; an answer with no JSON is asked once more. */
@@ -179,10 +221,6 @@ async function answer(params: {
   throw new Error("The model's answer held no JSON object", {
     cause: failure,
   });
-}
-
-async function save(id: string, minerState: CodingSessionMinerState) {
-  await CodingSessionModel.saveMinerState({ id, minerState });
 }
 
 function titleOf(session: CoreSession): string {
@@ -211,19 +249,16 @@ function toProblem(problem: CoreRecord["problems"][number]): DreamerProblem {
 }
 
 /**
- * A model call with the organization's default LLM key and model, as the
+ * A model call with the organization's default LLM key and the Miner's model
+ * of the dreamer settings (else the organization's default model), as the
  * dreamer job makes them (`resolveModel` in services/dreamer-job.ts).
  */
 async function resolveModel(organizationId: string): Promise<Ask> {
-  const organization = await OrganizationModel.getById(organizationId);
-  const keyId = organization?.defaultLlmApiKeyId;
-  const modelId = organization?.defaultModelId;
-  if (!keyId || !modelId) throw new Error(NO_MODEL);
+  const chosen = await resolveDreamerModel(organizationId, "miner");
+  if (!chosen) throw new Error(NO_MODEL);
+  const { keyId, model } = chosen;
   const resolved = await resolveApiKeyFromChatApiKey(keyId);
-  const model = (
-    await LlmProviderApiKeyModelLinkModel.getModelsForApiKey(keyId)
-  ).find(({ id }) => id === modelId);
-  if (!resolved || !model) throw new Error(NO_MODEL);
+  if (!resolved) throw new Error(NO_MODEL);
   const llm = createDirectLLMModel({
     provider: resolved.provider,
     apiKey: resolved.apiKey ?? undefined,

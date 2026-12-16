@@ -12,7 +12,7 @@ use crate::prompts::{CURATOR, EDIT_SKILL, MERGE, NEW_SKILL, RULE};
 use crate::text::{
     chars, clip, json_object, objects, raw_str, splitlines, str_list, strip, text_of,
 };
-use crate::{Call, DreamerError};
+use crate::{Call, DreamerError, Thresholds};
 
 // Thresholds of the Curator. Each is counted over the cases of one change, tasks and problems alike:
 // sessions are the different sessions of the cases, days the different days of those sessions
@@ -26,6 +26,7 @@ pub(crate) const LINE_CHARS_MAX: usize = 500; // what code accepts. The writer g
 pub(crate) const SKILL_SESSIONS: usize = 3; // a new skill: cases from this many sessions,
 pub(crate) const SKILL_DAYS: usize = 3; // on this many days. Decided on 2026-12-11; psylocibin and the experiment had 2 and 2
 pub(crate) const SETUP_SESSIONS: usize = 2; // a fix by a coding agent: cases from this many sessions
+pub(crate) const TEAM_PEOPLE: usize = 2; // a change is for the team when its cases come from this many people
 // Not limited: the lessons of one insight, the proposals of one run.
 pub(crate) const BATCH_CHARS: usize = 60000; // characters of insights in one call; chosen for the first run, not compared
 
@@ -44,6 +45,8 @@ pub struct CuratorInput {
     /// The sessions with a record, in all.
     pub total_sessions: usize,
     pub setup: AgentSetup,
+    #[serde(default)]
+    pub thresholds: Thresholds,
 }
 
 /// The setup of the agents as it is now. The host reads the files.
@@ -204,6 +207,8 @@ pub struct CuratorState {
     /// The insights of each find call, the most sessions first.
     batches: Vec<Vec<Insight>>,
     phase: Phase,
+    #[serde(default)]
+    thresholds: Thresholds,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -238,6 +243,7 @@ impl CuratorState {
             .into_iter()
             .map(|e| (e.id.clone(), e))
             .collect();
+        let thresholds = input.thresholds;
         let mut setup = input.setup;
         let mut names = HashSet::new();
         setup.skills.retain(|s| names.insert(s.name.clone()));
@@ -274,6 +280,7 @@ impl CuratorState {
                 found: vec![None; batches.len()],
             },
             batches,
+            thresholds,
         };
         state.advance();
         state
@@ -521,6 +528,14 @@ impl CuratorState {
     /// The thresholds, then the changes to write: one for each rule, new skill and fix, one for
     /// all lessons of a skill. A fix needs no call.
     fn thresholds(&self, lessons: Vec<Lesson>) -> Phase {
+        let Thresholds {
+            rule_sessions,
+            edit_sessions,
+            setup_sessions,
+            skill_sessions,
+            skill_days,
+            ..
+        } = self.thresholds;
         let mut none = Vec::new();
         let mut changes: Vec<Vec<Lesson>> = Vec::new();
         let mut per_skill: Vec<Vec<Lesson>> = Vec::new();
@@ -528,9 +543,9 @@ impl CuratorState {
             let (s, d) = (self.sessions(&l.cases), self.days(&l.cases));
             match l.change {
                 Change::None => none.push(l),
-                Change::Rule if s < RULE_SESSIONS => none.push(no(
+                Change::Rule if s < rule_sessions => none.push(no(
                     l,
-                    format!("a rule with cases from {s} sessions; it needs {RULE_SESSIONS}"),
+                    format!("a rule with cases from {s} sessions; it needs {rule_sessions}"),
                 )),
                 Change::SkillEdit if self.skill(&l.skill).is_none() => {
                     let skill = if l.skill.is_empty() {
@@ -543,20 +558,20 @@ impl CuratorState {
                         format!("a skill edit for {skill}: no such skill on this machine"),
                     ));
                 }
-                Change::SkillEdit if s < EDIT_SESSIONS => none.push(no(
+                Change::SkillEdit if s < edit_sessions => none.push(no(
                     l,
-                    format!("a skill edit with cases from {s} sessions; it needs {EDIT_SESSIONS}"),
+                    format!("a skill edit with cases from {s} sessions; it needs {edit_sessions}"),
                 )),
-                Change::Setup if s < SETUP_SESSIONS || l.fix.is_empty() => none.push(no(
+                Change::Setup if s < setup_sessions || l.fix.is_empty() => none.push(no(
                     l,
                     format!(
-                        "a fix by a coding agent with cases from {s} sessions; it needs {SETUP_SESSIONS}"
+                        "a fix by a coding agent with cases from {s} sessions; it needs {setup_sessions}"
                     ),
                 )),
-                Change::NewSkill if s < SKILL_SESSIONS || d < SKILL_DAYS => none.push(no(
+                Change::NewSkill if s < skill_sessions || d < skill_days => none.push(no(
                     l,
                     format!(
-                        "a new skill with cases from {s} sessions on {d} days; it needs {SKILL_SESSIONS} sessions on {SKILL_DAYS} days"
+                        "a new skill with cases from {s} sessions on {d} days; it needs {skill_sessions} sessions on {skill_days} days"
                     ),
                 )),
                 Change::SkillEdit => {
@@ -774,7 +789,14 @@ impl CuratorState {
                 .collect::<Vec<_>>()
                 .join(" / "),
             lessons: used.to_vec(),
-            to: goes_to(first.change, &es, &self.setup, &first.skill, &first.about),
+            to: goes_to(
+                first.change,
+                &es,
+                &self.setup,
+                &first.skill,
+                &first.about,
+                self.thresholds.team_people,
+            ),
             count: ProposalCount {
                 sessions: set(|e| &e.session).len(),
                 days: set(|e| &e.day).len(),
@@ -795,10 +817,10 @@ impl CuratorState {
         let head = CURATOR
             .replace("%(waiting)d", &waiting.to_string())
             .replace("%(batch)d", &batch.len().to_string())
-            .replace("%(rule)d", &RULE_SESSIONS.to_string())
-            .replace("%(edit)d", &EDIT_SESSIONS.to_string())
-            .replace("%(skill)d", &SKILL_SESSIONS.to_string())
-            .replace("%(days)d", &SKILL_DAYS.to_string());
+            .replace("%(rule)d", &self.thresholds.rule_sessions.to_string())
+            .replace("%(edit)d", &self.thresholds.edit_sessions.to_string())
+            .replace("%(skill)d", &self.thresholds.skill_sessions.to_string())
+            .replace("%(days)d", &self.thresholds.skill_days.to_string());
         let blocks = batch
             .iter()
             .map(|i| block(i, &self.entries))
@@ -1104,6 +1126,7 @@ fn goes_to(
     setup: &AgentSetup,
     skill: &str,
     about: &str,
+    team_people: usize,
 ) -> Destination {
     let people: BTreeSet<&str> = cases.iter().map(|e| e.person.as_str()).collect();
     let repos: BTreeSet<&str> = cases.iter().map(|e| e.project.as_str()).collect();
@@ -1118,7 +1141,7 @@ fn goes_to(
         note: note.to_owned(),
     };
     let join = |root: &str, sub: &str| format!("{}/{sub}", root.trim_end_matches('/'));
-    let several = people.len() > 1;
+    let several = people.len() >= team_people;
     match change {
         Change::Setup => to(
             if several {
@@ -1232,6 +1255,7 @@ mod tests {
                 entry("eeee", "2026-01-04", "pushed to main without asking"),
             ],
             total_sessions: 5,
+            thresholds: Default::default(),
             setup: setup(),
         })
     }
@@ -1314,6 +1338,7 @@ mod tests {
                 entry("bbbb", "2026-01-02", "pushed without asking again"),
             ],
             total_sessions: 2,
+            thresholds: Default::default(),
             setup: setup(),
         });
         let find = state.next_calls();

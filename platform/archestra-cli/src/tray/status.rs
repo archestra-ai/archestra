@@ -478,7 +478,7 @@ impl End {
             let needing: Vec<&str> = needing.iter().map(String::as_str).collect();
             body.push(format!(
                 "{} {} a sign-in: use {SIGN_IN_ITEM} in the menu of the {} icon, or sign in when you first use {}.",
-                sentence(&needing),
+                clients(&needing),
                 needs(&needing),
                 status.product,
                 it(&needing),
@@ -563,6 +563,19 @@ impl End {
         }
     }
 }
+
+/// The clients of a sentence of an operation: their names, up to three;
+/// "4 clients" from four. The submenu of each app has its steps.
+pub fn clients(labels: &[&str]) -> String {
+    if labels.len() > MOST_NAMED {
+        format!("{} clients", labels.len())
+    } else {
+        sentence(labels)
+    }
+}
+
+/// The most clients that a sentence names one by one.
+const MOST_NAMED: usize = 3;
 
 /// "is" or "are", for the apps of a sentence.
 fn is(apps: &[&str]) -> &'static str {

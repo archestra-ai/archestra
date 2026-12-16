@@ -229,6 +229,11 @@ export const AUDIT_DECISIONS = {
     reason:
       "Good/Bad ratings of dreamer output, used to judge the job; not configuration",
   },
+  dreamerSettingsTable: {
+    audited: false,
+    reason:
+      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer",
+  },
   dreamerSetupsTable: {
     audited: false,
     reason:

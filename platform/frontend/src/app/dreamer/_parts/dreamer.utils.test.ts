@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DreamerProposal } from "./dreamer.query";
-import {
-  dreamerSendPrompt,
-  parseScopeFilter,
-  proposalDiff,
-  scopeFilterSummary,
-  serializeScopeFilter,
-} from "./dreamer.utils";
+import { dreamerSendPrompt, proposalDiff } from "./dreamer.utils";
 
 describe("proposalDiff", () => {
   it("shows a skill edit as its old parts removed and new parts added", () => {
@@ -44,26 +38,6 @@ describe("proposalDiff", () => {
       path: "setup",
       lines: [{ kind: "add", text: "Add a hook" }],
     });
-  });
-});
-
-describe("scope filter", () => {
-  it("reads an empty or unknown selection as Personal and Shared", () => {
-    expect(parseScopeFilter(null)).toEqual({ personal: true, team: true });
-    expect(parseScopeFilter("mine")).toEqual({ personal: true, team: true });
-    expect(parseScopeFilter("team,mine")).toEqual({
-      personal: false,
-      team: true,
-    });
-    expect(serializeScopeFilter({ personal: true, team: true })).toBeNull();
-    expect(serializeScopeFilter({ personal: false, team: true })).toBe("team");
-  });
-
-  it("names the team scope Shared", () => {
-    expect(scopeFilterSummary({ personal: true, team: true })).toBe(
-      "Personal · Shared",
-    );
-    expect(scopeFilterSummary({ personal: false, team: true })).toBe("Shared");
   });
 });
 

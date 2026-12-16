@@ -12,6 +12,9 @@ export declare function curatorNextCalls(stateJson: string): string
 /** A `CuratorState` JSON from a `CuratorInput` JSON. */
 export declare function curatorStart(inputJson: string): string
 
+/** The `Thresholds` JSON of the pipeline's own numbers. */
+export declare function defaultThresholds(): string
+
 /** The `GrouperState` JSON after the answer to one call. */
 export declare function grouperApply(stateJson: string, callId: string, answer: string): string
 
@@ -24,8 +27,11 @@ export declare function grouperNextCall(stateJson: string): string
 /** A `GrouperState` JSON from a `GrouperInput` JSON. */
 export declare function grouperStart(inputJson: string): string
 
-/** The `Part[]` JSON to review a `Session` JSON in; `[]` when the session is too short. */
-export declare function minerParts(sessionJson: string): string
+/**
+ * The `Part[]` JSON to review a `Session` JSON in; `[]` when the session is too short.
+ * `thresholds_json` is a `Thresholds` JSON; a field left out keeps its default.
+ */
+export declare function minerParts(sessionJson: string, thresholdsJson?: string | undefined | null): string
 
 /**
  * The Miner's prompt for one `Part` of a `Session`; `prev_record_json` is the `Record` of the
@@ -47,6 +53,12 @@ export declare function readClaudeCodeSession(id: string, file: Buffer): string
 
 /** The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON. */
 export declare function recordEntries(recordJson: string, originJson: string): string
+
+/**
+ * The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
+ * its own, the first with the session's id, piece `n` after it with `<id>-c<n>`.
+ */
+export declare function sessionPieces(sessionJson: string): string
 
 /** The system prompt of every model call. */
 export declare function systemPrompt(): string

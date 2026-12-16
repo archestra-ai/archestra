@@ -261,19 +261,25 @@ export const fixedRoleGroups: FixedRoleGroup[] = [
   ]),
   group("logs", "Logs & Audit", [
     role(
+      "logs:metadata-reader",
+      "Log Metadata Reader",
+      "List your own LLM sessions with usage and tool outcomes, without prompts or responses",
+      { log: ["read-metadata"] },
+    ),
+    role(
       "logs:reader",
       "Log Reader",
       "View your own LLM, MCP, and Guardrails logs",
       // Guardrails records left `log` for their own resource; the bundle
       // keeps them so holders see what they saw before.
-      { log: ["read"], guardrailsLog: ["read"] },
+      { log: ["read", "read-metadata"], guardrailsLog: ["read"] },
     ),
     role(
       "logs:admin",
       "Log Admin",
       "View every LLM, MCP, and Guardrails log in the organization",
       {
-        log: ["read", "admin"],
+        log: ["read", "read-metadata", "admin"],
         guardrailsLog: ["read", "admin"],
       },
     ),

@@ -5,7 +5,10 @@ import {
   OWNER_ROLE_NAME,
   type Permissions,
 } from "@archestra/shared";
-import { allAvailableActions } from "@archestra/shared/access-control";
+import {
+  allAvailableActions,
+  withDerivedPermissions,
+} from "@archestra/shared/access-control";
 import type { HookEndpointContext } from "@better-auth/core";
 import { APIError } from "better-auth";
 import { hashPassword, makeSignature } from "better-auth/crypto";
@@ -147,26 +150,184 @@ function cookieHeaderFrom(response: Response): string {
   return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
 }
 
-/** Calls a better-auth endpoint over HTTP as the holder of `session`. */
-async function postAsSession(params: {
+async function requestAuth(params: {
   path: string;
-  session: { token: string };
-  body: Record<string, unknown>;
+  session?: { token: string };
+  body?: Record<string, unknown>;
 }) {
-  const secret = process.env.ARCHESTRA_AUTH_SECRET as string;
-  const signature = await makeSignature(params.session.token, secret);
+  const origin = "http://localhost:3000";
+  const headers = new Headers({ origin: "https://app.example.com" });
+  if (params.session) {
+    const secret = process.env.ARCHESTRA_AUTH_SECRET as string;
+    const signature = await makeSignature(params.session.token, secret);
+    headers.set(
+      "cookie",
+      `archestra.session_token=${encodeURIComponent(`${params.session.token}.${signature}`)}`,
+    );
+  }
+  if (params.body) headers.set("content-type", "application/json");
   return auth.handler(
-    new Request(`http://localhost:3000/api/auth${params.path}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        origin: "http://localhost:3000",
-        cookie: `archestra.session_token=${encodeURIComponent(`${params.session.token}.${signature}`)}`,
-      },
+    new Request(`${origin}/api/auth${params.path}`, {
+      method: params.body ? "POST" : "GET",
+      headers,
       body: JSON.stringify(params.body),
     }),
   );
 }
+
+describe("organization invitations", () => {
+  test("listing follows the caller's role in the requested organization", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+    makeInvitation,
+  }) => {
+    const org = await makeOrganization();
+    const other = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "admin" });
+    await makeMember(user.id, other.id, { role: "editor" });
+    const session = await makeSession(user.id, {
+      activeOrganizationId: org.id,
+    });
+    const invitation = await makeInvitation(org.id, user.id);
+    const otherInvitation = await makeInvitation(other.id, user.id);
+
+    const path = "/organization/list-invitations";
+    const list = await requestAuth({ path, session });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject([{ id: invitation.id }]);
+    const otherList = await requestAuth({
+      path: `${path}?organizationId=${other.id}`,
+      session,
+    });
+    expect(otherList.status).toBe(403);
+    const cancel = await requestAuth({
+      path: "/organization/cancel-invitation",
+      session,
+      body: { invitationId: otherInvitation.id },
+    });
+    expect(cancel.status).toBe(403);
+    expect((await InvitationModel.getById(otherInvitation.id))?.status).toBe(
+      "pending",
+    );
+
+    const details = "/organization/get-full-organization";
+    const full = await requestAuth({ path: details, session });
+    expect(await full.json()).toMatchObject({
+      id: org.id,
+      invitations: [{ id: invitation.id }],
+    });
+    const otherFull = await requestAuth({
+      path: `${details}?organizationSlug=${other.slug}`,
+      session,
+    });
+    expect(otherFull.status).toBe(200);
+    expect(await otherFull.json()).toMatchObject({
+      id: other.id,
+      members: [{ userId: user.id }],
+      invitations: [],
+    });
+  });
+
+  test("team permissions allow invitation management", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+    makeCustomRole,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "member" });
+    const role = await makeCustomRole(org.id, {
+      permission: withDerivedPermissions({ member: ["read", "create"] }),
+    });
+    const team = await TeamModel.create({
+      name: "User administrators",
+      organizationId: org.id,
+      createdBy: user.id,
+      roles: [role.role],
+    });
+    const session = await makeSession(user.id, {
+      activeOrganizationId: org.id,
+    });
+    const create = await requestAuth({
+      path: "/organization/invite-member",
+      session,
+      body: {
+        organizationId: org.id,
+        email: "new-user@example.com",
+        role: role.role,
+      },
+    });
+    expect(create.status).toBe(200);
+    const invitation = await create.json();
+    const list = await requestAuth({
+      path: `/organization/list-invitations?organizationId=${org.id}`,
+      session,
+    });
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject([{ id: invitation.id }]);
+    const response = await requestAuth({
+      path: "/organization/cancel-invitation",
+      session,
+      body: { invitationId: invitation.id },
+    });
+    expect(response.status).toBe(200);
+    expect(await InvitationModel.getById(invitation.id)).toBeUndefined();
+
+    await TeamModel.update(team.id, { roles: [] });
+    const afterRemoval = await requestAuth({
+      path: "/organization/list-invitations",
+      session,
+    });
+    expect(afterRemoval.status).toBe(403);
+  });
+
+  test("pending invitations stay available after declined requests", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeSession,
+    makeInvitation,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await makeMember(user.id, org.id, { role: "member" });
+    const session = await makeSession(user.id, {
+      activeOrganizationId: org.id,
+    });
+    const invitation = await makeInvitation(org.id, (await makeUser()).id);
+
+    for (const [caller, status] of [
+      [session, 403],
+      [undefined, 401],
+    ] as const) {
+      const cancel = await requestAuth({
+        path: "/organization/cancel-invitation",
+        session: caller,
+        body: { invitationId: invitation.id },
+      });
+      expect(cancel.status).toBe(status);
+      expect(await InvitationModel.getById(invitation.id)).toMatchObject({
+        status: "pending",
+      });
+      const list = await requestAuth({
+        path: "/organization/list-invitations",
+        session: caller,
+      });
+      expect(list.status).toBe(status);
+    }
+    const { data } = await AuditLogModel.findPaginated({
+      organizationId: org.id,
+      limit: 10,
+      offset: 0,
+    });
+    expect(data.some((row) => row.action === "invitation.deleted")).toBe(false);
+  });
+});
 
 describe("handleBeforeHook", () => {
   // Reset mock to default before each test for proper isolation
@@ -331,6 +492,11 @@ describe("handleBeforeHook", () => {
   describe("disabled invitations (ARCHESTRA_AUTH_DISABLE_INVITATIONS=true)", () => {
     beforeEach(() => {
       mockDisableInvitations.value = true;
+    });
+    // Suites outside `handleBeforeHook` never reset the flag, so a shuffled
+    // run would otherwise hand them disabled invitations.
+    afterEach(() => {
+      mockDisableInvitations.value = false;
     });
 
     test("should throw FORBIDDEN for invite-member when invitations are disabled", async () => {
@@ -1449,49 +1615,6 @@ describe("trustedOrigins", () => {
 });
 
 describe("handleAfterHook", () => {
-  describe("cancel invitation", () => {
-    test("should delete invitation when canceled", async ({
-      makeOrganization,
-      makeUser,
-      makeInvitation,
-    }) => {
-      const org = await makeOrganization();
-      const inviter = await makeUser();
-      const invitation = await makeInvitation(org.id, inviter.id, {
-        email: "user@example.com",
-        status: "pending",
-      });
-
-      const ctx = createMockContext({
-        path: "/organization/cancel-invitation",
-        method: "POST",
-        body: { invitationId: invitation.id },
-      });
-
-      // Should not throw
-      await handleAfterHook(ctx);
-
-      // Verify invitation was deleted by trying to create with same email
-      // (would fail if invitation still existed with pending status)
-      const newInvitation = await makeInvitation(org.id, inviter.id, {
-        email: "user@example.com",
-        status: "pending",
-      });
-      expect(newInvitation).toBeDefined();
-    });
-
-    test("should handle missing invitationId gracefully", async () => {
-      const ctx = createMockContext({
-        path: "/organization/cancel-invitation",
-        method: "POST",
-        body: {},
-      });
-
-      // Should not throw
-      await expect(handleAfterHook(ctx)).resolves.toBeUndefined();
-    });
-  });
-
   describe("remove user sessions", () => {
     test("should delete all sessions when user is removed", async ({
       makeUser,
@@ -1564,7 +1687,7 @@ describe("handleAfterHook", () => {
       await openappaBatteriesService.recompile(organizationId);
       expect(await storedHostMembers(organizationId)).toEqual({});
 
-      const removed = await postAsSession({
+      const removed = await requestAuth({
         path: "/organization/remove-member",
         session: await makeSession(admin.id, {
           activeOrganizationId: organizationId,
@@ -1579,7 +1702,7 @@ describe("handleAfterHook", () => {
       const invitation = await makeInvitation(organizationId, admin.id, {
         email: ana.email,
       });
-      const accepted = await postAsSession({
+      const accepted = await requestAuth({
         path: "/organization/accept-invitation",
         session: await makeSession(ana.id),
         body: { invitationId: invitation.id },
@@ -1761,7 +1884,7 @@ describe("handleAfterHook", () => {
       await syncSystemRoleWithOrgPermissions(admin.id, organizationId);
       await openappaBatteriesService.recompile(organizationId);
 
-      const updated = await postAsSession({
+      const updated = await requestAuth({
         path: "/admin/update-user",
         session: await makeSession(admin.id, {
           activeOrganizationId: organizationId,
@@ -1836,7 +1959,7 @@ describe("handleAfterHook", () => {
       await makeMember(bob.id, organizationId);
       await openappaBatteriesService.recompile(organizationId);
 
-      const deleted = await postAsSession({
+      const deleted = await requestAuth({
         path: "/delete-user",
         session: await makeSession(ana.id),
         body: {},
@@ -3611,7 +3734,7 @@ describe("SSO provider registration", () => {
       activeOrganizationId: organization.id,
     });
 
-    const response = await postAsSession({
+    const response = await requestAuth({
       path: "/sso/register",
       session,
       body: {
@@ -4393,6 +4516,8 @@ describe("auth event audit logging", () => {
   test("cancel-invitation produces audit row with action=invitation.deleted", async ({
     makeUser,
     makeOrganization,
+    makeMember,
+    makeSession,
     makeInvitation,
   }) => {
     const admin = await makeUser({ email: "cancel-audit-admin@example.com" });
@@ -4403,30 +4528,18 @@ describe("auth event audit logging", () => {
       role: "editor",
     });
 
-    const getSessionSpy = vi
-      .spyOn(auth.api, "getSession")
-      .mockResolvedValueOnce({
-        user: { id: admin.id, email: admin.email, name: admin.name },
-        session: { id: "sess-cancel-audit", activeOrganizationId: org.id },
-      } as unknown as NonNullable<
-        Awaited<ReturnType<typeof auth.api.getSession>>
-      >);
-
-    const ctx = createMockContext({
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const session = await makeSession(admin.id, {
+      activeOrganizationId: org.id,
+    });
+    const response = await requestAuth({
       path: "/organization/cancel-invitation",
-      method: "POST",
+      session,
       body: { invitationId: invitation.id },
-      request: new Request(
-        "http://localhost/api/auth/organization/cancel-invitation",
-        {
-          method: "POST",
-        },
-      ),
     });
 
-    await handleAfterHook(ctx);
-    await waitForAuditWrite();
-    getSessionSpy.mockRestore();
+    expect(response.status).toBe(200);
+    expect(await InvitationModel.getById(invitation.id)).toBeUndefined();
 
     const { data } = await AuditLogModel.findPaginated({
       organizationId: org.id,
@@ -4446,7 +4559,7 @@ describe("auth event audit logging", () => {
     expect(rows[0].before).toMatchObject({
       email: "cancel-audit-user@example.com",
       role: "editor",
-      status: "pending",
+      status: "canceled",
     });
     expect(rows[0].after).toBeNull();
     expect(rows[0].occurredAt).toBeInstanceOf(Date);

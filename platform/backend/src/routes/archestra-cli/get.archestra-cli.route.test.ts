@@ -36,6 +36,21 @@ describe("GET /api/archestra-cli/:target", () => {
     expect(response.body).toBe("program for Apple silicon");
   });
 
+  test("a download that names a connect run gets the same file, whatever the run", async () => {
+    config.archestraCli.downloadDir = downloadDir;
+
+    for (const run of ["0123456789abcdef0123456789abcdef", "not-a-run", ""]) {
+      const response = await ctx.app.inject({
+        url: `/api/archestra-cli/darwin-arm64?run=${run}`,
+      });
+      expect(response.statusCode, run).toBe(200);
+      expect(response.headers["content-disposition"]).toBe(
+        'attachment; filename="archestra"',
+      );
+      expect(response.body).toBe("program for Apple silicon");
+    }
+  });
+
   test("a system named as uname prints it gets the same file", async () => {
     config.archestraCli.downloadDir = downloadDir;
 

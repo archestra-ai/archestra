@@ -2047,6 +2047,7 @@ describe("APPA feature boundary", () => {
     );
 
     expect(decisions).toHaveLength(1);
+    expect(decisions[0].kind).toBe("deny");
     if (decisions[0].kind === "deny") {
       expect(decisions[0].feedback).toBe(
         rawFeedback +
@@ -4187,7 +4188,7 @@ describe("APPA feature boundary", () => {
     expect(native.dispatchHook).not.toHaveBeenCalled();
     expect(database.getDatabaseConnectionString).not.toHaveBeenCalled();
   });
-  test("hides the remedy tool and rejects direct calls without an agent while disabled", async () => {
+  test("hides the remedy tool and refuses direct calls without an agent while disabled", async () => {
     config.openappa.enabled = false;
     // An explicit plugin entry must not override the feature flag.
     config.llmProxy.plugins = ["appa"];
@@ -4207,7 +4208,10 @@ describe("APPA feature boundary", () => {
           sessionId: "conversation",
         },
       ),
-    ).rejects.toMatchObject({ code: -32601 });
+    ).resolves.toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: "Error: Guardrails v2 is disabled" }],
+    });
     expect(native.dispatchHook).not.toHaveBeenCalled();
   });
   test("exposes the remedy tool only when enabled", () => {

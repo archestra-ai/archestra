@@ -19,6 +19,8 @@ SIX = (
     "archestra-darwin-arm64", "archestra-darwin-x86_64", "archestra-linux-arm64",
     "archestra-linux-x86_64", "archestra-windows-arm64.exe", "archestra-windows-x86_64.exe",
 )
+APPS = ("Archestra-darwin-arm64.dmg", "Archestra-darwin-x86_64.dmg")
+LEGACY_APPS = ("Archestra-darwin-arm64.zip", "Archestra-darwin-x86_64.zip")
 
 
 def content(name):
@@ -155,6 +157,64 @@ class LockTests(unittest.TestCase):
         self.assertEqual(self.run_writer(
             "--version", "0.2.0", "--dir", str(self.files), "--repository", "not a repository",
         ).returncode, 1)
+
+    def test_the_two_app_names(self):
+        self.assertEqual(writer.APP_FILES, APPS)
+
+    def test_the_apps_join_the_lock_when_the_release_has_them(self):
+        for name in APPS:
+            (self.files / name).write_bytes(content(name))
+        listed = self.root / "SHA256SUMS"
+        listed.write_text(self.sums(SIX + APPS))
+        for source in (("--dir", str(self.files)), ("--sums", str(listed))):
+            for flags in ((), ("--with-app",)):
+                with self.subTest(source=source[0], flags=flags):
+                    result = self.run_writer("--version", "0.2.0", *source, *flags)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(
+                        json.loads(self.output.read_text())["files"],
+                        {name: checksum(name) for name in SIX + APPS},
+                    )
+
+    def test_with_app_requires_both_apps(self):
+        result = self.run_writer("--version", "0.2.0", "--dir", str(self.files), "--with-app")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"missing: {', '.join(APPS)}", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_one_app_alone_is_refused(self):
+        (self.files / APPS[0]).write_bytes(content(APPS[0]))
+        result = self.run_writer("--version", "0.2.0", "--dir", str(self.files))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"missing: {APPS[1]}", result.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_an_app_of_another_system_is_refused(self):
+        listed = self.root / "SHA256SUMS"
+        listed.write_text(self.sums(SIX + APPS) + f"{'a' * 64}  Archestra-linux-x86_64.dmg\n")
+        result = self.run_writer("--version", "0.2.0", "--sums", str(listed))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unexpected: Archestra-linux-x86_64.dmg", result.stderr)
+
+    def test_a_release_with_zipped_apps_keeps_them_but_a_new_one_needs_disk_images(self):
+        # Releases up to 0.2.3 have the apps zipped: their lock still writes.
+        listed = self.root / "SHA256SUMS"
+        listed.write_text(self.sums(SIX + LEGACY_APPS))
+        result = self.run_writer("--version", "0.2.3", "--sums", str(listed))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(self.output.read_text())["files"],
+            {name: checksum(name) for name in SIX + LEGACY_APPS},
+        )
+        # A new release (--with-app) has disk images.
+        result = self.run_writer("--version", "0.2.3", "--sums", str(listed), "--with-app")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"missing: {', '.join(APPS)}", result.stderr)
+        # One kind, not both.
+        listed.write_text(self.sums(SIX + APPS + LEGACY_APPS))
+        result = self.run_writer("--version", "0.2.3", "--sums", str(listed))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unexpected:", result.stderr)
 
     def test_committed_lock_is_empty_or_what_the_writer_writes(self):
         text = writer.LOCK.read_text()

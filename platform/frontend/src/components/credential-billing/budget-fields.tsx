@@ -27,8 +27,7 @@ import {
 } from "@/components/ui/select";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useLimits } from "@/lib/limits.query";
-import { useTeamAccess } from "@/lib/teams/team-access";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 import { formatCurrency } from "@/lib/utils/format-currency";
 import { cn } from "@/lib/utils/tailwind";
 
@@ -541,31 +540,30 @@ function useBillableTeams(currentTeamId: string | null) {
     includeRelations: false,
     enabled: !!isCostManager,
   });
-  const { holds: holdsOnTeam } = useTeamAccess();
-  const { data: myTeams = [] } = useMyTeams({
+  // The teams the user can edit, member or not, and the teams below them.
+  const { data: managedTeams = [] } = useManagedTeams({
     enabled: !isCostManager,
     includeDescendants: true,
   });
+  // The team that pays now stays listed for a member who cannot edit it.
+  const { data: myTeams = [] } = useMyTeams({ enabled: !isCostManager });
   return useMemo(() => {
     const candidates = isCostManager
       ? allTeams
-      : myTeams.flatMap((team) =>
-          holdsOnTeam(team.id, "update")
-            ? [
-                team,
-                ...(team.descendantTeams ?? []).map((child) => ({
-                  ...child,
-                  description: null,
-                })),
-              ]
-            : team.id === currentTeamId
-              ? [team]
-              : [],
-        );
+      : [
+          ...managedTeams.flatMap((team) => [
+            team,
+            ...(team.descendantTeams ?? []).map((child) => ({
+              ...child,
+              description: null,
+            })),
+          ]),
+          ...myTeams.filter((team) => team.id === currentTeamId),
+        ];
     return [
       ...new Map(candidates.map((team) => [team.id, team])).values(),
     ].sort((a, b) => a.name.localeCompare(b.name));
-  }, [allTeams, currentTeamId, holdsOnTeam, isCostManager, myTeams]);
+  }, [allTeams, currentTeamId, isCostManager, managedTeams, myTeams]);
 }
 
 const CAP_PERIODS: LimitCleanupInterval[] = [

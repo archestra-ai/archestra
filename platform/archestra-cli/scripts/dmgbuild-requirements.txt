@@ -1,0 +1,18 @@
+# dmgbuild, which lays out the window of Archestra.dmg (scripts/make-macos-dmg.sh),
+# and its dependencies, pinned with hashes for `pip install --require-hashes`.
+# Python 3.11 or newer. To update:
+#   echo dmgbuild | uv pip compile --python 3.12 --generate-hashes --no-header - -o scripts/dmgbuild-requirements.txt
+# then put these lines back.
+dmgbuild==2.0.0 \
+    --hash=sha256:3d4f33f3a0def7ae2a43701a40aa6ae341f90445433694abd4bc67aab779d2f8 \
+    --hash=sha256:8775460fd888aebf56ed1eb9b947ac67e0a100eae2c23718aceb6bfd54ef99d3
+ds-store==1.3.4 \
+    --hash=sha256:6d8ae662921846c96b03c244a92aab19a5b4fb3d9cada118fc83cace9250f049 \
+    --hash=sha256:fc9f8cac2fc9274c7271288c4a1b0802fa418489cded5e28363a35fa5061294a
+    # via dmgbuild
+mac-alias==2.2.4 \
+    --hash=sha256:a505a1d3f5b7c0919db7b9a49bcc0d0bad2575189034206ac2ec722b9acd3999 \
+    --hash=sha256:c20f95f75d7f966dd8ea2f84c317d4ff4abee0db9cc8a13b454891c15aa04226
+    # via
+    #   dmgbuild
+    #   ds-store

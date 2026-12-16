@@ -63,6 +63,75 @@ describe("ConnectedClientModel", () => {
     expect(byId.get("codex")?.deviceNames).toEqual([]);
   });
 
+  test("a client is connected while one of its setups is; else it is disconnected on the machines it was on", async ({
+    makeUser,
+    makeMember,
+  }) => {
+    const user = await makeUser();
+    await makeMember(user.id, organizationId);
+    const list = async () =>
+      new Map(
+        (
+          await ConnectedClientModel.listRedeemedForUser({
+            organizationId,
+            userId: user.id,
+          })
+        ).map((client) => [client.clientId, client]),
+      );
+    const disconnect = (id: string, at: string) =>
+      ConnectionSetupModel.mergeConnectResult({
+        id,
+        report: { disconnectedAt: at },
+      });
+    const older = await redeem(user.id, "claude-code", "macos", "home-mac");
+    await ConnectionSetupModel.mergeConnectResult({
+      id: older.id,
+      report: { parts: [{ part: "tools", label: "Tools", state: "done" }] },
+    });
+    const newer = await redeem(user.id, "claude-code", "linux", "work-laptop");
+    const codex = await redeem(user.id, "codex", "macos", "work-laptop");
+
+    // The newer setup is off its machine: the older one carries the client.
+    await disconnect(newer.id, "2026-12-14T10:00:00.000Z");
+    let clients = await list();
+    expect(clients.get("claude-code")).toMatchObject({
+      platform: "macos",
+      deviceNames: ["home-mac"],
+      lastConnectedAt: older.consumedAt,
+      connectedAt: older.consumedAt,
+      parts: [{ part: "tools", label: "Tools", state: "done" }],
+    });
+    expect(clients.get("claude-code")).not.toHaveProperty("disconnectedAt");
+    expect(clients.get("codex")).not.toHaveProperty("disconnectedAt");
+
+    // Both are off: the client is disconnected, as its newest setup says.
+    await disconnect(older.id, "2026-12-14T11:00:00.000Z");
+    await disconnect(codex.id, "2026-12-14T12:00:00.000Z");
+    clients = await list();
+    expect(clients.get("claude-code")).toMatchObject({
+      platform: "linux",
+      deviceNames: ["work-laptop", "home-mac"],
+      disconnectedAt: "2026-12-14T10:00:00.000Z",
+      lastConnectedAt: newer.consumedAt,
+      connectedAt: older.consumedAt,
+    });
+    expect(clients.get("codex")).toMatchObject({
+      deviceNames: ["work-laptop"],
+      disconnectedAt: "2026-12-14T12:00:00.000Z",
+    });
+
+    // Connected again, as an applied result or a fresh plan leaves it.
+    await ConnectionSetupModel.mergeConnectResult({
+      id: newer.id,
+      report: { disconnectedAt: null },
+    });
+    clients = await list();
+    expect(clients.get("claude-code")).toMatchObject({
+      deviceNames: ["work-laptop"],
+    });
+    expect(clients.get("claude-code")).not.toHaveProperty("disconnectedAt");
+  });
+
   async function setup(userId: string, clientId: ConnectionSetupClientId) {
     const { setup: row, rawToken } = await ConnectionSetupModel.create({
       organizationId,

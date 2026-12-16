@@ -1,21 +1,20 @@
 import { createHash } from "node:crypto";
 import {
-  DEFAULT_APP_NAME,
   DEFAULT_RESOURCE_ACCESS_RELATIONS,
-  isIntegrationHidden,
-  legacyMcpClientServerNames,
   OPENCODE_PRIMARY_PROVIDERS,
   openCodePassthroughProviders,
   PROVIDER_MODEL_TIERS,
   providerDisplayNames,
   RouteId,
-  resolveMcpClientServerName,
-  resolveRuntimeHandoffInstructions,
   STARTUP_GUARD_FORMAT_VERSION,
   type SupportedProvider,
   SupportedProvidersSchema,
   VIRTUAL_KEY_HEADER,
 } from "@archestra/shared";
+import {
+  connectPluginPlatform,
+  takesPlugins,
+} from "@archestra/shared/connect-defaults";
 import {
   CONNECTION_SETUP_TOKEN_TTL_MS,
   connectionModelServesClient,
@@ -23,7 +22,6 @@ import {
   INSTALLER_CLIENT_KEY_PROVIDERS,
   INSTALLER_CLIENT_LABELS,
   isOpenCodeFamilyClient,
-  type OpenCodeFamilyClientId,
 } from "@archestra/shared/connection-setup";
 import { openCodeFamilyRecord } from "@archestra/shared/opencode-family";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
@@ -31,33 +29,22 @@ import { z } from "zod";
 import { isRateLimited } from "@/agents/utils";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
 import { userHasPermission } from "@/auth";
-import { getPluginPermissionChecker } from "@/auth/plugin-permissions";
 import { CacheKey } from "@/cache-manager";
-import config, { getConnectionBaseUrlSources } from "@/config";
-import { withDbTransaction } from "@/database";
 import {
   AgentModel,
   ConnectionSetupModel,
-  MemberModel,
   ModelModel,
   OrganizationModel,
   PluginModel,
-  SkillMarketplaceCredentialModel,
-  SkillMarketplaceRepoModel,
   SkillModel,
-  SkillShareLinkModel,
   TeamModel,
-  UserModel,
   VirtualApiKeyModel,
 } from "@/models";
 import ResourcePermissionSubjectModel from "@/models/resource-permission-subject";
-import { openappaEnabled } from "@/openappa/service";
-import { pluginDeliveryBudgetError } from "@/plugins/delivery-budget";
 import {
   buildSetupCommand,
   proxyBaseUrlToOrigin,
   renderSetupScript,
-  type SetupScriptContext,
 } from "@/services/agent-connection-setup";
 import {
   ensurePrimaryProviderKey,
@@ -72,18 +59,12 @@ import {
 import { CURSOR_DISCONNECT_UNTIL_HEADER } from "@/services/agent-connection-setup/payloads/cursor-guardrails-hook";
 import { CURSOR_WEB_CALL_HEADER } from "@/services/agent-connection-setup/payloads/cursor-web-tools";
 import { managedRuntimeManifest } from "@/services/agent-connection-setup/payloads/managed-runtime";
-import { issueConnectionHooksToken } from "@/services/connection-hooks-token";
-import { issueConnectionInstructionsToken } from "@/services/connection-instructions-token";
+import { isAllowedBaseUrl } from "@/services/connection-base-urls";
 import { getConnectionManagedInstructions } from "@/services/connection-managed-instructions";
-import {
-  connectionSetupReference,
-  issueConnectionProxySetupContext,
-} from "@/services/connection-proxy-setup-context";
 import {
   authenticateConnectionRuntime,
   loadManagedRuntimeCatalog,
 } from "@/services/connection-runtime";
-import { issueConnectionRuntimeToken } from "@/services/connection-runtime-token";
 import {
   type ConnectionCreditWarning,
   ensureConnectionPassthroughKey,
@@ -91,35 +72,27 @@ import {
   readVirtualKeyValue,
 } from "@/services/connection-setup";
 import {
+  assertPluginDeliveryBudget,
+  findAccessibleGateway,
+  findAccessibleLlmProxy,
+  pluginUseChecker,
+} from "@/services/connection-setup-access";
+import {
   CursorHookRequestSchema,
   handleCursorHook,
 } from "@/services/cursor-guardrails-hooks";
 import { assertPersonalSubscriptionAllowed } from "@/services/integration-overrides";
-import { ResourcePermissions } from "@/services/resource-permissions";
-import { resolveVirtualKeyProviderMappings } from "@/services/virtual-key-providers";
-import {
-  isReservedMarketplaceName,
-  resolvePluginName,
-} from "@/skills/marketplace/manifest";
-import { deriveMarketplaceName } from "@/skills/marketplace/marketplace-name";
 import {
   ApiError,
   CONNECTION_SETUP_MAX_SKILLS,
-  type ConnectionSetup,
   type ConnectionSetupClientId,
   ConnectionSetupClientIdSchema,
   ConnectionSetupPlatformSchema,
   ConnectionSetupProxyAuthSchema,
   constructResponseSchema,
-  GATEWAY_CAPABLE_AGENT_TYPES,
   type Organization,
   PLUGIN_DELIVERY_MAX_COUNT,
-  type PluginPlatform,
 } from "@/types";
-import {
-  buildRoutableModelId,
-  listRoutableModels,
-} from "../proxy/model-router-resolver";
 import {
   CONNECTION_HEALTH_PATH,
   CONNECTION_HOOKS_CURSOR_PATH,
@@ -127,9 +100,8 @@ import {
   CONNECTION_RUNTIME_PATH,
   CONNECTION_SETUP_SCRIPT_PREFIX,
   CONNECTION_STARTUP_GUARD_PATH,
-  SKILL_MARKETPLACE_PREFIX,
-  SKILL_MARKETPLACE_STATIC_PATH,
 } from "../route-paths";
+import { redeemConnectionSetup } from "./redemption";
 
 /** Providers each scriptable client can be wired to (mirrors the wizard UI). */
 const CLIENT_SUPPORTED_PROVIDERS: Record<
@@ -226,6 +198,13 @@ const CreateConnectionSetupBodySchema = z.object({
     .array(z.string().uuid())
     .max(PLUGIN_DELIVERY_MAX_COUNT)
     .optional(),
+  /**
+   * The skill list was left on everything offered: a later update rebuilds
+   * it from what is offered then, instead of repeating these ids.
+   */
+  skillsDefault: z.boolean().default(false),
+  /** The same for the plugin list. */
+  pluginsDefault: z.boolean().default(false),
 });
 
 /**
@@ -569,6 +548,8 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
         model: requestedModel,
         skills,
         pluginIds: requestedPluginIds,
+        skillsDefault,
+        pluginsDefault,
       } = body;
       let provider = requestedProvider;
       let model = requestedModel;
@@ -961,7 +942,7 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
               "Plugins must target the selected connection client",
             );
           }
-          const requiredPlatform = resolvePluginPlatform(platform);
+          const requiredPlatform = connectPluginPlatform(platform);
           if (
             plugins.some(
               (plugin) => !plugin.supportedPlatforms.includes(requiredPlatform),
@@ -974,11 +955,7 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
           }
         }
       } else if (
-        !isOpenCodeFamilyClient(clientId) &&
-        clientId !== "pi" &&
-        clientId !== "kimi-code" &&
-        clientId !== "chatgpt" &&
-        clientId !== "grok-build" &&
+        takesPlugins(clientId) &&
         organization.connectionPluginsEnabled
       ) {
         // Every deliverable plugin the user may use among those the Plugins
@@ -994,7 +971,7 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
         const deliverable = await PluginModel.findDeliverableMetadataForClient({
           organizationId,
           clientType: clientId,
-          platform: resolvePluginPlatform(platform),
+          platform: connectPluginPlatform(platform),
           access: await ResourcePermissionSubjectModel.resolveAccessFilter({
             userId: user.id,
             organizationId,
@@ -1036,6 +1013,8 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
         skillLinkTtlDays: skills?.ttlDays ?? null,
         skillIds: skills?.skillIds ?? [],
         pluginIds,
+        skillsDefault,
+        pluginsDefault,
         expiresAt: new Date(Date.now() + CONNECTION_SETUP_TOKEN_TTL_MS),
       });
 
@@ -1247,159 +1226,26 @@ const connectionSetupRoutes: FastifyPluginAsyncZod = async (fastify) => {
           .send(bundle);
       }
 
-      // Claim FIRST (atomic, exactly one fetch wins), so the re-validation
-      // reads below observe any revocation committed before the claim — the
-      // narrowest stale-read window READ COMMITTED allows without locking
-      // the membership/permission rows. A post-claim failure is compensated
-      // by un-claiming in the catch, so a server-side error or revocation
-      // doesn't burn the one-time token. (Only a process crash between the
-      // two statements burns it; the UI regenerates commands cheaply.)
-      const setup = await ConnectionSetupModel.claimByToken({
-        rawToken: token,
-      });
-      if (!setup) {
-        const exists = await ConnectionSetupModel.findByToken(token);
-        if (exists) {
-          throw new ApiError(
-            410,
-            "This setup link has expired or was already used. Generate a new command from the connection page.",
-          );
-        }
-        throw new ApiError(404, "Unknown setup token");
-      }
-
-      let script: string;
-      try {
-        // Fetch-time re-validation + context building (live reads on the
-        // default pool — see claim note above; threading a tx through the
-        // auth layer and secrets manager is not possible).
-        if (
-          request.headers.accept ===
-            "application/vnd.archestra.desktop-setup+json" &&
-          setup.clientId !== "claude-desktop"
-        )
-          throw new ApiError(
-            400,
-            "Desktop configuration requires a Claude Desktop setup.",
-          );
-        const { context, marketplaceRender } = await buildScriptContext(setup);
-        // Skills-only setups register the deployment's shared marketplace
-        // URL, authenticated with a credential minted for this user. That is
-        // what lets a member install with the same one command an admin
-        // gets, and it stays current instead of freezing a snapshot.
-        //
-        // A setup that also delivers plugins still mints a share link: the
-        // shared URL serves skills only, and splitting the two would make the
-        // script register two marketplaces.
-        // Desktop rejects URL userinfo and requires a pinned revision for
-        // automatic installation, so it uses the snapshot branch below.
-        // Pi uses the scoped link too: the static credential exposes every
-        // readable skill and would ignore its approved skill selection.
-        //
-        // Clients register the shared marketplace under the name the user's
-        // repo row serves, frozen when the row is created. Create it now, so
-        // the name the script removes and guards is the one the clone serves,
-        // even after an app or org rename.
-        const sharedMarketplaceRepo =
-          marketplaceRender &&
-          marketplaceRender.pluginIds.length === 0 &&
-          setup.clientId !== "claude-desktop" &&
-          setup.clientId !== "chatgpt" &&
-          setup.clientId !== "pi" &&
-          setup.clientId !== "kimi-code"
-            ? await SkillMarketplaceRepoModel.ensureForViewer({
-                organizationId: setup.organizationId,
-                userId: setup.userId,
-                marketplaceName: marketplaceRender.marketplaceName,
-              })
-            : null;
-
-        // Skill-link creation + attach + render commit together: a rendered
-        // clone URL exists iff its link row committed.
-        script = await withDbTransaction(async (tx) => {
-          let skills: SetupScriptContext["skills"] = null;
-          if (sharedMarketplaceRepo) {
-            const { rawToken: marketplaceToken } =
-              await SkillMarketplaceCredentialModel.create({
-                organizationId: setup.organizationId,
-                userId: setup.userId,
-                connectionSetupId: setup.id,
-                tx,
-              });
-            const origin = proxyBaseUrlToOrigin(setup.baseUrl);
-            const staticUrl = new URL(
-              `${origin}${SKILL_MARKETPLACE_STATIC_PATH}`,
+      const desktopJson =
+        request.headers.accept ===
+        "application/vnd.archestra.desktop-setup+json";
+      const script = await redeemConnectionSetup({
+        token,
+        check: (setup) => {
+          if (desktopJson && setup.clientId !== "claude-desktop")
+            throw new ApiError(
+              400,
+              "Desktop configuration requires a Claude Desktop setup.",
             );
-            // The URL carries the credential, so `plugin marketplace add`
-            // needs no credential helper and no prompt. The token is the
-            // password, not the username: after the auth retry, some git and
-            // curl versions (git 2.43 with libcurl 8.5, for one) drop a
-            // username that has no password, and the clone fails asking for
-            // a username.
-            staticUrl.username = "token";
-            staticUrl.password = encodeURIComponent(marketplaceToken);
-            skills = {
-              cloneUrl: staticUrl.toString(),
-              organizationId: setup.organizationId,
-              marketplaceName: sharedMarketplaceRepo.marketplaceName,
-              hasSkills: true,
-              pluginNames: [],
-            };
-          } else if (marketplaceRender) {
-            const { link, rawToken: linkToken } =
-              await SkillShareLinkModel.create({
-                organizationId: setup.organizationId,
-                createdByUserId: setup.userId,
-                ...(setup.clientId === "chatgpt"
-                  ? { connectionSetupId: setup.id }
-                  : {}),
-                skillIds: marketplaceRender.skillIds,
-                pluginIds: marketplaceRender.pluginIds,
-                pluginClientType: marketplaceRender.pluginClientType,
-                pluginPlatform: marketplaceRender.pluginPlatform,
-                marketplaceName: marketplaceRender.marketplaceName,
-                name: `Connection setup (${setup.clientId})`,
-                expiresAt: setup.skillLinkTtlDays
-                  ? new Date(
-                      Date.now() + setup.skillLinkTtlDays * 24 * 60 * 60 * 1000,
-                    )
-                  : marketplaceRender.pluginIds.length > 0
-                    ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
-                    : null,
-                tx,
-              });
-            await ConnectionSetupModel.attachSkillShareLink({
-              connectionSetupId: setup.id,
-              skillShareLinkId: link.id,
-              tx,
-            });
-            skills = {
-              cloneUrl: `${proxyBaseUrlToOrigin(setup.baseUrl)}${SKILL_MARKETPLACE_PREFIX}/${linkToken}/repo.git`,
-              organizationId: setup.organizationId,
-              marketplaceName: marketplaceRender.marketplaceName,
-              hasSkills: marketplaceRender.skillIds.length > 0,
-              pluginNames: marketplaceRender.pluginNames,
-              ...(setup.clientId === "chatgpt"
-                ? { connectionPlugin: true }
-                : {}),
-            };
-          }
-
-          return request.headers.accept ===
-            "application/vnd.archestra.desktop-setup+json"
-            ? JSON.stringify({ ...context, skills })
-            : renderSetupScript({ ...context, skills });
-        });
-      } catch (error) {
-        await ConnectionSetupModel.unclaim(setup.id);
-        throw error;
-      }
+        },
+        render: ({ context }) =>
+          desktopJson ? JSON.stringify(context) : renderSetupScript(context),
+      });
 
       return reply
         .header(
           "Content-Type",
-          request.headers.accept ===
-            "application/vnd.archestra.desktop-setup+json"
+          desktopJson
             ? "application/json; charset=utf-8"
             : "text/plain; charset=utf-8",
         )
@@ -1416,444 +1262,6 @@ export default connectionSetupRoutes;
 // Internal helpers
 // ===================================================================
 
-const GATEWAY_AGENT_TYPES = new Set<string>(GATEWAY_CAPABLE_AGENT_TYPES);
-
-/**
- * 410 (not 403/404) for every fetch-time re-validation failure: the claim is
- * compensated (un-claimed), the token is still alive until its 15-minute expiry, and
- * the unauthenticated caller learns nothing beyond "this link is dead".
- */
-const GONE = () =>
-  new ApiError(
-    410,
-    "This setup link is no longer valid. Generate a new command from the connection page.",
-  );
-
-interface MarketplaceRenderContext {
-  skillIds: string[];
-  pluginIds: string[];
-  pluginNames: string[];
-  pluginClientType: Exclude<
-    ConnectionSetupClientId,
-    OpenCodeFamilyClientId | "pi" | "kimi-code" | "chatgpt" | "grok-build"
-  > | null;
-  pluginPlatform: PluginPlatform | null;
-  marketplaceName: string;
-}
-
-/**
- * Builds the render context for a freshly claimed setup, re-validating that
- * the creator still exists, still belongs to the org, and still has access to
- * every referenced resource. The skill share link itself is created later,
- * in the render transaction — this only resolves what it will need.
- */
-async function buildScriptContext(setup: ConnectionSetup): Promise<{
-  context: Omit<SetupScriptContext, "skills">;
-  marketplaceRender: MarketplaceRenderContext | null;
-}> {
-  const organization = await OrganizationModel.getById(setup.organizationId);
-  if (!organization) throw GONE();
-  if (setup.llmProxyId) assertConnectLlmProxyEnabledOrGone(organization);
-  if (setup.includeSkills) assertConnectSkillsEnabledOrGone(organization);
-  const membership = await MemberModel.getByUserId(
-    setup.userId,
-    setup.organizationId,
-  );
-  if (!membership) throw GONE();
-
-  const appName = organization.appName ?? DEFAULT_APP_NAME;
-
-  let mcp: SetupScriptContext["mcp"] = null;
-  if (setup.mcpGatewayId) {
-    const gateway = await findAccessibleGateway({
-      agentId: setup.mcpGatewayId,
-      organizationId: setup.organizationId,
-      userId: setup.userId,
-    });
-    if (!gateway) throw GONE();
-    const gatewayNaming = {
-      gatewayName: gateway.name,
-      appName,
-      isPersonalGateway: gateway.isPersonalGateway,
-    };
-    mcp = {
-      oauthIssuer: config.frontendBaseUrl,
-      serverName: resolveMcpClientServerName(gatewayNaming),
-      toolPrefix: archestraMcpBranding.toolPrefix,
-      // Clients connected by an earlier run still hold the gateway's own name
-      // (e.g. `my_gateway`); the script moves those entries onto the name
-      // above instead of leaving one gateway registered twice.
-      legacyServerNames: legacyMcpClientServerNames(gatewayNaming),
-      url: `${setup.baseUrl}/mcp/${gateway.slug ?? gateway.id}`,
-    };
-  }
-
-  let proxy: SetupScriptContext["proxy"] = null;
-  if (setup.llmProxyId && setup.provider) {
-    // Re-validate that the creator can still route through the org's single
-    // LLM Proxy (permission-only — there is no per-agent proxy access).
-    const proxyAgent = await findAccessibleLlmProxy({
-      organizationId: setup.organizationId,
-      userId: setup.userId,
-    });
-    if (!proxyAgent) throw GONE();
-
-    let virtualKeyValue: string | null = null;
-    let virtualKeyName: string | null = null;
-    let passthroughVirtualKey: string | null = null;
-    if (
-      setup.proxyAuth === "virtual-key" ||
-      setup.proxyAuth === "primary-providers"
-    ) {
-      if (!setup.virtualApiKeyId) throw GONE();
-      const virtualKey = await VirtualApiKeyModel.findById(
-        setup.virtualApiKeyId,
-      );
-      virtualKeyValue = await readVirtualKeyValue(setup.virtualApiKeyId);
-      if (
-        !virtualKey ||
-        virtualKey.organizationId !== setup.organizationId ||
-        !virtualKeyValue
-      ) {
-        throw GONE();
-      }
-      virtualKeyName = virtualKey.name;
-      if (
-        isOpenCodeFamilyClient(setup.clientId) &&
-        setup.proxyAuth === "primary-providers"
-      ) {
-        passthroughVirtualKey = await openCodeFamilyPassthroughKey(setup);
-      }
-    } else if (
-      (setup.proxyAuth === "provider-key" ||
-        setup.proxyAuth === "native-session") &&
-      setup.virtualApiKeyId
-    ) {
-      // Passthrough attribution key (provider-key mode reuses virtualApiKeyId).
-      // Best-effort: a revoked key just drops the header — never throw GONE(),
-      // since the subscription credential still passes through unattributed.
-      passthroughVirtualKey = await readVirtualKeyValue(setup.virtualApiKeyId);
-    }
-    if (setup.clientId === "pi" && !virtualKeyValue && !passthroughVirtualKey)
-      throw GONE();
-    if (setup.proxyAuth === "native-session" && !passthroughVirtualKey)
-      throw GONE();
-
-    // The approved installer can change settings in a running conversation.
-    // Carry server-authorized setup scope on the URL, independent of client
-    // headers, session IDs, or declared tools. The installer also prints the
-    // setup reference; the proxy honors the scope only in the conversation
-    // that holds it, so sessions started after the setup are governed.
-    const setupProxyContext =
-      setup.virtualApiKeyId && (virtualKeyValue || passthroughVirtualKey)
-        ? issueConnectionProxySetupContext({
-            organizationId: setup.organizationId,
-            virtualApiKeyId: setup.virtualApiKeyId,
-            proxyAgentId: proxyAgent.id,
-            setupId: setup.id,
-            secret: config.auth.secret,
-          })
-        : null;
-    const proxyApiBaseUrl = setup.baseUrl.replace(/\/+$/, "");
-    const proxyApiPrefix = proxyApiBaseUrl.endsWith("/v1")
-      ? proxyApiBaseUrl
-      : `${proxyApiBaseUrl}/v1`;
-    const proxyBaseUrl = setupProxyContext
-      ? `${proxyApiPrefix}/connection-setup/${setupProxyContext}`
-      : proxyApiPrefix;
-    proxy = {
-      cursorModels:
-        setup.clientId === "cursor" && setup.virtualApiKeyId && virtualKeyValue
-          ? await getCursorModels({
-              organizationId: setup.organizationId,
-              virtualApiKeyId: setup.virtualApiKeyId,
-              defaultModelId: organization.defaultModelId ?? null,
-            })
-          : undefined,
-      primaryProviders:
-        (isOpenCodeFamilyClient(setup.clientId) || setup.clientId === "pi") &&
-        setup.proxyAuth !== "provider-key" &&
-        setup.virtualApiKeyId
-          ? await getVirtualKeyProviderCatalog({
-              supportedProviders:
-                INSTALLER_CLIENT_KEY_PROVIDERS[setup.clientId],
-              clientLabel: INSTALLER_CLIENT_LABELS[setup.clientId],
-              provider:
-                setup.proxyAuth === "virtual-key" ? setup.provider : undefined,
-              mappedKeys:
-                organization.connectionClientProviderKeys?.[setup.clientId] ??
-                null,
-              organizationId: setup.organizationId,
-              userId: setup.userId,
-              userTeamIds: await TeamModel.getUserTeamIds(setup.userId),
-              virtualApiKeyId: setup.virtualApiKeyId,
-            })
-          : undefined,
-      passthroughProviders:
-        isOpenCodeFamilyClient(setup.clientId) &&
-        setup.proxyAuth === "primary-providers"
-          ? await openCodeFamilyPassthroughProviders(setup.organizationId)
-          : undefined,
-      authMode: setup.proxyAuth,
-      routingAgentId: proxyAgent.id,
-      provider: setup.provider,
-      providerLabel: providerDisplayNames[setup.provider] ?? setup.provider,
-      baseUrl: proxyBaseUrl,
-      ...(setupProxyContext
-        ? {
-            setupReference: connectionSetupReference({
-              setupId: setup.id,
-              secret: config.auth.secret,
-            }),
-          }
-        : {}),
-      // Cursor's requests come from Cursor's own servers, never a running
-      // conversation, so its Unified Model API URL carries no setup context.
-      url:
-        setup.clientId === "cursor"
-          ? `${proxyApiPrefix}/unified-model`
-          : setup.clientId === "pi" && setup.proxyAuth !== "provider-key"
-            ? `${proxyBaseUrl}/unified-model`
-            : `${proxyBaseUrl}/${setup.provider}`,
-      proxyName: toProxyName(proxyAgent.name),
-      virtualKey: virtualKeyValue,
-      virtualKeyName,
-      passthroughVirtualKey,
-      model: setup.model,
-      // Passthrough Copilot setups run the GitHub device flow inside the
-      // script; virtual-key setups resolve the stored token server-side.
-      githubCopilot:
-        setup.provider === "github-copilot" &&
-        setup.proxyAuth === "provider-key"
-          ? {
-              tokenExchangeUrl: config.llm["github-copilot"].tokenExchangeUrl,
-              deviceAuthBaseUrl: config.llm["github-copilot"].deviceAuthBaseUrl,
-              clientId: config.llm["github-copilot"].clientId,
-            }
-          : null,
-    };
-  }
-
-  let skillIds: string[] = [];
-  if (setup.includeSkills) {
-    // Recheck the selection before issuing either kind of marketplace credential.
-    const canReadSkills = await userHasPermission(
-      setup.userId,
-      setup.organizationId,
-      "skill",
-      "read",
-    );
-    if (!canReadSkills) throw GONE();
-
-    skillIds = await ConnectionSetupModel.getSkillIds({
-      connectionSetupId: setup.id,
-    });
-    if (
-      !(await SkillModel.canReadAll({
-        userId: setup.userId,
-        organizationId: setup.organizationId,
-        skillIds,
-      }))
-    ) {
-      throw GONE();
-    }
-  }
-
-  const pluginIds =
-    setup.clientId === "grok-build"
-      ? []
-      : await ConnectionSetupModel.getPluginIds({
-          connectionSetupId: setup.id,
-        });
-  let pluginNames: string[] = [];
-  if (pluginIds.length > 0) {
-    assertConnectPluginsEnabledOrGone(organization);
-    // A use grant revoked since the setup was made withdraws the setup.
-    const canUse = await pluginUseChecker({
-      userId: setup.userId,
-      organizationId: setup.organizationId,
-    });
-    if (!pluginIds.every(canUse)) throw GONE();
-    await assertPluginDeliveryBudget({
-      ids: pluginIds,
-      organizationId: setup.organizationId,
-    });
-    const plugins = await PluginModel.findApprovedByIds({
-      ids: pluginIds,
-      organizationId: setup.organizationId,
-    });
-    if (
-      plugins.length !== pluginIds.length ||
-      plugins.some(
-        (plugin) =>
-          plugin.clientType !==
-            (setup.clientId === "grok-build"
-              ? "claude-code"
-              : setup.clientId) ||
-          !plugin.supportedPlatforms.includes(
-            resolvePluginPlatform(setup.platform),
-          ),
-      )
-    ) {
-      throw GONE();
-    }
-    pluginNames = plugins.map((plugin) => resolvePluginName(plugin.pluginSlug));
-  }
-
-  let marketplaceRender: MarketplaceRenderContext | null = null;
-  if (
-    skillIds.length > 0 ||
-    pluginIds.length > 0 ||
-    setup.clientId === "chatgpt"
-  ) {
-    const marketplaceName = await deriveMarketplaceName(
-      setup.organizationId,
-      setup.clientId === "chatgpt"
-        ? "extensions"
-        : skillIds.length === 0
-          ? "plugins"
-          : pluginIds.length === 0
-            ? "skills"
-            : "extensions",
-    );
-    if (isReservedMarketplaceName(marketplaceName)) throw GONE();
-    marketplaceRender = {
-      skillIds,
-      pluginIds,
-      pluginNames:
-        setup.clientId === "chatgpt" ? [marketplaceName] : pluginNames,
-      pluginClientType:
-        pluginIds.length > 0 &&
-        !isOpenCodeFamilyClient(setup.clientId) &&
-        setup.clientId !== "pi" &&
-        setup.clientId !== "kimi-code" &&
-        setup.clientId !== "chatgpt" &&
-        setup.clientId !== "grok-build"
-          ? setup.clientId
-          : null,
-      pluginPlatform:
-        pluginIds.length > 0 ? resolvePluginPlatform(setup.platform) : null,
-      marketplaceName,
-    };
-  }
-
-  return {
-    context: {
-      clientId: setup.clientId,
-      platform: setup.platform,
-      appName,
-      toolPrefix: archestraMcpBranding.toolPrefix,
-      mcp,
-      proxy,
-      managedRuntimeSource:
-        isOpenCodeFamilyClient(setup.clientId) && (mcp || proxy)
-          ? {
-              url: `${proxyBaseUrlToOrigin(setup.baseUrl)}${CONNECTION_RUNTIME_PATH}`,
-              token: issueConnectionRuntimeToken({
-                setupId: setup.id,
-                secret: config.auth.secret ?? "",
-              }),
-              installation: setup.id,
-            }
-          : null,
-      managedInstructionsSource:
-        mcp &&
-        ["claude-code", "codex", "copilot-cli", "opencode", "kilo"].includes(
-          setup.clientId,
-        )
-          ? {
-              url: `${proxyBaseUrlToOrigin(setup.baseUrl)}${CONNECTION_INSTRUCTIONS_PATH}`,
-              token: issueConnectionInstructionsToken({
-                setupId: setup.id,
-                secret: config.auth.secret ?? "",
-              }),
-            }
-          : null,
-      deploymentOrigin: proxyBaseUrlToOrigin(setup.baseUrl),
-      // Only where Guardrails can be turned on: the hook stops every tool
-      // call it cannot have checked, so a deployment without Guardrails
-      // would gain nothing but that failure.
-      cursorGuardrailsHook:
-        setup.clientId === "cursor" && mcp && openappaEnabled()
-          ? {
-              url: `${proxyBaseUrlToOrigin(setup.baseUrl)}${CONNECTION_HOOKS_CURSOR_PATH}`,
-              token: issueConnectionHooksToken({
-                setupId: setup.id,
-                secret: config.auth.secret ?? "",
-              }),
-              finishWebSetup: true,
-            }
-          : null,
-      runtimeHandoffInstructions:
-        mcp && organization.connectionRuntimeHandoffEnabled
-          ? resolveRuntimeHandoffInstructions({
-              stored: organization.connectionRuntimeHandoffInstructions,
-              appName,
-            })
-          : null,
-    },
-    marketplaceRender,
-  };
-}
-
-function resolvePluginPlatform(
-  platform: z.infer<typeof ConnectionSetupPlatformSchema>,
-): PluginPlatform {
-  return platform === "windows" ? "windows" : "posix";
-}
-
-async function assertPluginDeliveryBudget(params: {
-  ids: string[];
-  organizationId: string;
-}): Promise<void> {
-  const error = pluginDeliveryBudgetError(
-    await PluginModel.getApprovedDeliveryStats(params),
-  );
-  if (error) throw new ApiError(400, error);
-}
-
-/**
- * Whether the user may install a plugin: a `use` grant on it (or at `*`).
- * Loads the user's plugin grants once for every plugin a request checks.
- */
-async function pluginUseChecker(params: {
-  userId: string;
-  organizationId: string;
-}): Promise<(pluginId: string) => boolean> {
-  const checker = await getPluginPermissionChecker(params);
-  return (pluginId) => checker.allowsScoped(pluginId, "use");
-}
-
-/**
- * Resolve a gateway the user can access (live team membership / scope checks
- * via AgentModel.findById), constrained to the expected org and agent type.
- */
-async function findAccessibleGateway(params: {
-  agentId: string;
-  organizationId: string;
-  userId: string;
-}) {
-  const { agentId, organizationId, userId } = params;
-
-  const [canRead, isAdmin] = await Promise.all([
-    userHasPermission(userId, organizationId, "mcpGateway", "read"),
-    ResourcePermissions.allows({
-      userId: userId,
-      organizationId: organizationId,
-      resource: "mcpGateway",
-      scope: "*",
-      action: "update",
-    }),
-  ]);
-  if (!canRead && !isAdmin) return null;
-
-  const agent = await AgentModel.findById(agentId, userId, isAdmin);
-  if (!agent || agent.organizationId !== organizationId) return null;
-  if (!GATEWAY_AGENT_TYPES.has(agent.agentType)) return null;
-
-  return agent;
-}
-
 /** POST-time variant of findAccessibleGateway: failures are user-facing errors. */
 async function requireGatewayAccess(params: {
   agentId: string;
@@ -1865,25 +1273,6 @@ async function requireGatewayAccess(params: {
     // 404 (not 403) so resource existence is not leaked across teams/orgs
     throw new ApiError(404, "MCP gateway not found");
   }
-}
-
-/**
- * The org's single LLM Proxy, if the user may route through it. Permission-only
- * (llmProxy read or admin) — there is no per-agent proxy access resolution.
- */
-async function findAccessibleLlmProxy(params: {
-  organizationId: string;
-  userId: string;
-}) {
-  const { organizationId, userId } = params;
-  const canRead = await userHasPermission(
-    userId,
-    organizationId,
-    "llmProxy",
-    "read",
-  );
-  if (!canRead) return null;
-  return AgentModel.getOrgLlmProxy(organizationId);
 }
 
 /** POST-time variant of findAccessibleLlmProxy: missing access is user-facing. */
@@ -1914,100 +1303,6 @@ async function requireSkillRead(params: {
   if (!canReadSkills) {
     throw new ApiError(403, "Skill read permission required to install skills");
   }
-}
-
-/**
- * baseUrl ends up verbatim in a script served from a public endpoint AND in
- * the copy-pasted curl one-liner, so it must EXACTLY match (normalized full
- * URL, not just host) a URL the deployment already trusts: the env-configured
- * public/internal URLs, the admin-curated connection URLs (each optionally
- * with the /v1 suffix the connection page appends), or — with no path beyond
- * /v1 — localhost or the origin the browser reached the app on (the request's
- * Origin header). The Origin match is what keeps zero-config deployments
- * working: without ARCHESTRA_API_BASE_URL/ARCHESTRA_FRONTEND_URL the
- * connection page derives its endpoint from window.location.origin, which no
- * env-derived source can know. Restricting origin-level matches to the exact
- * ""/"/v1" paths the page generates prevents a crafted path from smuggling
- * shell syntax into the rendered script, and URL parsing confines the origin
- * itself to the host/port charset.
- */
-function isAllowedBaseUrl(params: {
-  baseUrl: string;
-  organization: Organization;
-  requestOrigin: string | undefined;
-}): boolean {
-  const normalized = normalizeBaseUrl(params.baseUrl);
-  if (!normalized) return false;
-
-  if (normalized.path === "" || normalized.path === "/v1") {
-    const localHostnames = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
-    if (localHostnames.has(normalized.hostname)) return true;
-
-    const requestOrigin = params.requestOrigin
-      ? normalizeBaseUrl(params.requestOrigin)
-      : null;
-    // A browser Origin header is origin-only; a path means it was forged.
-    if (
-      requestOrigin &&
-      requestOrigin.path === "" &&
-      requestOrigin.url === normalized.origin
-    ) {
-      return true;
-    }
-  }
-
-  const allowed = new Set<string>();
-  const addSource = (raw: string) => {
-    const source = normalizeBaseUrl(raw);
-    if (!source) return;
-    allowed.add(source.url);
-    if (!source.url.endsWith("/v1")) allowed.add(`${source.url}/v1`);
-  };
-  for (const raw of getConnectionBaseUrlSources()) addSource(raw);
-  for (const entry of params.organization.connectionBaseUrls ?? []) {
-    addSource(entry.url);
-  }
-
-  return allowed.has(normalized.url);
-}
-
-/**
- * Normalized comparable form of a base URL: lowercased origin + path with
- * trailing slashes stripped. Rejects non-http(s) URLs and anything carrying
- * a query, fragment, or credentials.
- */
-function normalizeBaseUrl(
-  raw: string,
-): { url: string; origin: string; hostname: string; path: string } | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(raw);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-  if (parsed.search || parsed.hash || parsed.username || parsed.password) {
-    return null;
-  }
-
-  const path = parsed.pathname.replace(/\/+$/, "");
-  const hostname = parsed.hostname.toLowerCase();
-  const origin = `${parsed.protocol}//${parsed.host.toLowerCase()}`;
-  return {
-    url: `${origin}${path}`,
-    origin,
-    hostname,
-    path,
-  };
-}
-
-/** Proxy name → TOML-safe provider id, e.g. "Default Proxy" → "default_proxy". */
-function toProxyName(name: string): string {
-  const slug = name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .replace(/^_+|_+$/g, "");
-  return slug || "archestra";
 }
 
 /**
@@ -2056,80 +1351,4 @@ function assertConnectPluginsEnabled(organization: Organization): void {
   if (!organization.connectionPluginsEnabled) {
     throw new ApiError(403, CONNECT_PLUGINS_DISABLED);
   }
-}
-
-function assertConnectLlmProxyEnabledOrGone(organization: Organization): void {
-  if (!organization.connectionLlmProxyEnabled) throw GONE();
-}
-
-function assertConnectSkillsEnabledOrGone(organization: Organization): void {
-  if (!organization.connectionSkillsEnabled) throw GONE();
-}
-
-function assertConnectPluginsEnabledOrGone(organization: Organization): void {
-  if (!organization.connectionPluginsEnabled) throw GONE();
-}
-
-/**
- * The chat models Cursor's picker should list: what the Unified Model API's
- * GET /models returns for this virtual key, plus the organization's default
- * model when the key can route it.
- */
-async function getCursorModels(params: {
-  organizationId: string;
-  virtualApiKeyId: string;
-  defaultModelId: string | null;
-}): Promise<{ ids: string[]; defaultId: string | null }> {
-  const mappings = await resolveVirtualKeyProviderMappings(
-    params.virtualApiKeyId,
-  );
-  const models = await listRoutableModels({
-    organizationId: params.organizationId,
-    providerApiKeyIds: mappings.map((mapping) => mapping.providerApiKeyId),
-    includeEmbeddings: false,
-  });
-  const defaultModel = models.find(
-    (model) => model.id === params.defaultModelId,
-  );
-  return {
-    ids: models.map(buildRoutableModelId),
-    defaultId: defaultModel ? buildRoutableModelId(defaultModel) : null,
-  };
-}
-
-/**
- * In primary-providers mode the user's own sign-ins in an OpenCode-family
- * client route through the proxy next to the Archestra providers; this key
- * attributes those requests to the user. Best effort: without the permission
- * to mint one they still pass, unattributed.
- */
-async function openCodeFamilyPassthroughKey(
-  setup: ConnectionSetup,
-): Promise<string | null> {
-  const canCreateVirtualKey = await userHasPermission(
-    setup.userId,
-    setup.organizationId,
-    "llmVirtualKey",
-    "create",
-  );
-  if (!canCreateVirtualKey) return null;
-  const user = await UserModel.getById(setup.userId);
-  if (!user) return null;
-  const passthroughKeyId = await ensureConnectionPassthroughKey({
-    organizationId: setup.organizationId,
-    userId: setup.userId,
-    userEmail: user.email,
-  });
-  return readVirtualKeyValue(passthroughKeyId);
-}
-
-/** The native providers an admin has not turned off for the organization. */
-async function openCodeFamilyPassthroughProviders(
-  organizationId: string,
-): Promise<SupportedProvider[]> {
-  const { modelProviderOverrides } =
-    await OrganizationModel.getIntegrationOverrides(organizationId);
-  return openCodePassthroughProviders().filter(
-    (provider) => !isIntegrationHidden(modelProviderOverrides, provider),
-  );
 }

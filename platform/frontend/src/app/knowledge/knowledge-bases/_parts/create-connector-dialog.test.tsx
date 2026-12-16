@@ -786,12 +786,69 @@ describe("CreateConnectorDialog", () => {
       return { ...result, user };
     }
 
-    it("shows crawl fields and hides credential fields", async () => {
+    it("shows crawl fields and optional basic auth fields", async () => {
       await renderWebCrawlerConfigureStep();
 
       expect(screen.getByLabelText(/^Start URL$/)).toBeInTheDocument();
+      expect(screen.getByLabelText("Username (optional)")).toBeInTheDocument();
+      expect(screen.getByLabelText("Password (optional)")).toBeInTheDocument();
       expect(screen.queryByLabelText(/^Email$/)).not.toBeInTheDocument();
       expect(screen.queryByLabelText(/Token/)).not.toBeInTheDocument();
+    });
+
+    it("submits basic auth as connector credentials", async () => {
+      mockMutateAsync.mockResolvedValue({ id: "connector-1" });
+      const { user } = await renderWebCrawlerConfigureStep();
+
+      fireEvent.change(screen.getByLabelText(/^Name$/), {
+        target: { value: "Intranet" },
+      });
+      fireEvent.change(screen.getByLabelText(/^Start URL$/), {
+        target: { value: "https://intranet.example.com/" },
+      });
+      fireEvent.change(screen.getByLabelText("Username (optional)"), {
+        target: { value: "crawler" },
+      });
+      fireEvent.change(screen.getByLabelText("Password (optional)"), {
+        target: { value: "site-password" },
+      });
+
+      await user.click(
+        screen.getByRole("button", { name: "Create Connector" }),
+      );
+
+      await waitFor(() => {
+        expect(mockMutateAsync).toHaveBeenCalledTimes(1);
+      });
+      const [call] = mockMutateAsync.mock.calls;
+      expect(call[0].credentials).toEqual({
+        email: "crawler",
+        apiToken: "site-password",
+      });
+      expect(call[0].config).not.toHaveProperty("username");
+    });
+
+    it("requires a username when a password is entered", async () => {
+      const { user } = await renderWebCrawlerConfigureStep();
+
+      fireEvent.change(screen.getByLabelText(/^Name$/), {
+        target: { value: "Intranet" },
+      });
+      fireEvent.change(screen.getByLabelText(/^Start URL$/), {
+        target: { value: "https://intranet.example.com/" },
+      });
+      fireEvent.change(screen.getByLabelText("Password (optional)"), {
+        target: { value: "site-password" },
+      });
+
+      await user.click(
+        screen.getByRole("button", { name: "Create Connector" }),
+      );
+
+      expect(
+        await screen.findByText("Enter the username for this password"),
+      ).toBeInTheDocument();
+      expect(mockMutateAsync).not.toHaveBeenCalled();
     });
 
     it("submits crawl config without credentials", async () => {

@@ -1,24 +1,18 @@
+import {
+  ALL_INCLUDED,
+  type ConnectChoices,
+  defaultConnectChoices,
+  routesModelsByDefault,
+} from "@archestra/shared/connect-defaults";
 import { CONNECTION_SETUP_WINDOW_MS } from "@archestra/shared/connection-setup";
 
 /**
  * What the "Choose what to include" switches say to include. The copied
  * command carries whatever is off (the prompt, for generic agents); this
  * browser keeps the switches as they were left, per client. A stale or missing
- * entry reads as everything included.
+ * entry reads as the defaults every new connection starts from.
  */
-export interface ConnectChoices {
-  tools: boolean;
-  skills: boolean;
-  proxy: boolean;
-  plugins: boolean;
-}
-
-export const ALL_INCLUDED: ConnectChoices = {
-  tools: true,
-  skills: true,
-  proxy: true,
-  plugins: true,
-};
+export { ALL_INCLUDED, type ConnectChoices };
 
 /**
  * Picks that go past the switches. null keeps the default: the org's
@@ -56,8 +50,8 @@ function readSaved(clientId: string): Saved | null {
 
 export function readConnectChoices(clientId: string): ConnectChoices {
   const saved = readSaved(clientId);
-  const routedByDefault = !KEEPS_OWN_MODELS_BY_DEFAULT.has(clientId);
-  if (!saved) return { ...ALL_INCLUDED, proxy: routedByDefault };
+  const routedByDefault = routesModelsByDefault(clientId);
+  if (!saved) return defaultConnectChoices(clientId);
   return {
     tools: saved.tools !== false,
     skills: saved.skills !== false,
@@ -65,13 +59,6 @@ export function readConnectChoices(clientId: string): ConnectChoices {
     plugins: saved.plugins !== false,
   };
 }
-
-/**
- * Agents whose model routing starts switched off. Cursor's API key setting
- * covers every model and its own models refuse a custom key, so routing its
- * models replaces the person's Cursor plan instead of passing it through.
- */
-const KEEPS_OWN_MODELS_BY_DEFAULT: ReadonlySet<string> = new Set(["cursor"]);
 
 export function readConnectPicks(clientId: string): ConnectPicks {
   const saved = readSaved(clientId);

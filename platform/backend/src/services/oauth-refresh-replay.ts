@@ -41,6 +41,9 @@ import {
  *   revoking an already-revoked or unknown token is a 200 no-op, where
  *   better-auth would 400 and family-invalidate. Valid tokens forward to
  *   better-auth (which authenticates the client and revokes the single token).
+ * - {@link dropRevokedRefreshToken}: after that, removes the refresh token
+ *   its client revoked, so the grace window for rotated tokens does not
+ *   bring it back.
  */
 
 /**
@@ -182,6 +185,34 @@ export async function shieldRevocationRequest(params: {
   // Active refresh token — better-auth authenticates the client and revokes
   // just this token (no family invalidation on the happy path).
   return { action: "forward" };
+}
+
+/**
+ * Finish an RFC 7009 revocation that better-auth accepted. better-auth marks
+ * a revoked refresh token the way it marks a rotated one, and
+ * {@link shieldRefreshTokenGrant} gives a rotated token a fresh pair inside
+ * the grace window. A token that its client revoked must get nothing: its row
+ * goes, with the access tokens minted from it (RFC 7009 §2.1), so a later
+ * refresh with it is an unknown token.
+ *
+ * Only this one token goes, not its lineage: a public client shares one
+ * client_id across a person's computers, and signing one of them out must
+ * leave the others signed in.
+ *
+ * A no-op for an access token, an unknown token, and a refresh token that
+ * better-auth did not revoke (a client that failed to authenticate).
+ */
+export async function dropRevokedRefreshToken(params: {
+  token: string | undefined;
+}): Promise<void> {
+  if (!params.token) return;
+  const row = await OAuthRefreshTokenModel.getByTokenHash(
+    OAuthRefreshTokenModel.hashTokenForLookup(params.token),
+  );
+  if (!row?.revoked) return;
+  // Access rows first: their refresh_id FK is ON DELETE SET NULL.
+  await OAuthAccessTokenModel.deleteByRefreshIds([row.id]);
+  await OAuthRefreshTokenModel.deleteByIds([row.id]);
 }
 
 // === Internal helpers ===

@@ -192,6 +192,7 @@ export function EditApiKeyDialog({
     <ResourceAccessSection
       resource="llmProviderApiKey"
       id={apiKey.id}
+      labels={apiKey.labels}
       registerSave={registerPermissionsSave}
       onDirtyChange={setPermissionsDirty}
     />

@@ -2,7 +2,8 @@
 
 // What comes after the connect prompt: cards under the connect band. Copying
 // the prompt starts a status card waiting; a "connected" broadcast from the
-// approval tab (or "Done?") turns it into the welcome prompt. Claude Desktop
+// approval tab (or "Done?") turns it into the welcome prompt. The one
+// button's connect shows its run's status instead, until it is connected. Claude Desktop
 // has no approval tab: its download (or copied command) shows the welcome
 // prompt at once. A second card offers the subscription a person already pays
 // the agent's vendor for, when the agent has one of its own: it opens by
@@ -10,7 +11,7 @@
 // from a "Show …" link that stays right under the band.
 
 import { Check, Loader2, X } from "lucide-react";
-import { useEffect, useId, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils/tailwind";
 import {
@@ -28,10 +29,12 @@ import {
   TextButton,
   useCopy,
 } from "./connect-page-parts";
+import type { RunPart } from "./connect-run.utils";
 
 export type AfterConnectPhase =
   | "idle"
   | "waiting"
+  | "run"
   | "finish"
   | "connected"
   | "starter";
@@ -45,8 +48,16 @@ export interface AfterConnectRun {
   client: ConnectClient;
   /** The installer command was copied, not the prompt. */
   script: boolean;
+  /** The command copied was the `archestra` program's. */
+  program: boolean;
   /** The gateway's server name in that agent, when the setup sets it. */
   serverName: string | null;
+  /** The one button's connect, which its run's status followed. */
+  fromRun?: boolean;
+  /** The parts of the setup, as the program reported them for the run. */
+  parts?: RunPart[];
+  /** The program reported the sign-in to the MCP gateway as done. */
+  signedIn?: boolean;
 }
 
 export function AfterConnect({
@@ -59,10 +70,19 @@ export function AfterConnect({
   onPhase,
   offer,
   onOffer,
+  connectedText,
+  runCard,
+  connectedParts,
 }: {
   phase: AfterConnectPhase;
   client: ConnectClient;
   script: boolean;
+  /** What the connected card says, when the page knows better than below. */
+  connectedText?: string;
+  /** The status of the one button's connect, while it runs. */
+  runCard?: (onClose: () => void) => ReactNode;
+  /** The parts of the setup, on the connected card. */
+  connectedParts?: ReactNode;
   /** The gateway's connector in Claude Desktop; null without tools. */
   connector?: string | null;
   /** The welcome prompt; null until the page knows its origin. */
@@ -204,16 +224,21 @@ export function AfterConnect({
             title={`Connected. Next, ask ${name} what it can do now`}
             onClose={closePrompt}
             text={
-              launches
-                ? `Your terminal ends with a command that starts ${name} and asks it what it can do. You can also paste this into a new ${name} session.`
-                : client.id === "chatgpt" && script
-                  ? "Once the terminal says setup is done, restart ChatGPT and paste this into a new local Work or Codex conversation."
-                  : `Once ${script ? "your terminal" : name} says setup is done, paste this into a new ${name} session.`
+              connectedText !== undefined
+                ? connectedText
+                : launches
+                  ? `Your terminal ends with a command that starts ${name} and asks it what it can do. You can also paste this into a new ${name} session.`
+                  : client.id === "chatgpt" && script
+                    ? "Once the terminal says setup is done, restart ChatGPT and paste this into a new local Work or Codex conversation."
+                    : `Once ${script ? "your terminal" : name} says setup is done, paste this into a new ${name} session.`
             }
           >
+            {connectedParts}
             <WelcomePrompt text={welcome} />
           </AfterCard>
         )}
+
+        {phase === "run" && runCard?.(closePrompt)}
       </div>
 
       {phase === "starter" && (

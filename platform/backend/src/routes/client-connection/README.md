@@ -18,7 +18,9 @@ The frontend root document also links to `/llms.txt` with `rel="describedby"`.
    sign-in flow preserves the URL through login and SSO. The existing Connection
    page resolves permitted defaults and creates the user's setup ticket.
 4. `GET /api/client-connections/:id` requires platform authentication and returns
-   only client, platform, display code, and expiry. The browser requires explicit
+   the request id, `kind: "single"`, client, platform, device name, display code,
+   expiry, the requested options, and `clients` (the one app, as a new
+   connection). The browser requires explicit
    confirmation that the displayed code matches the terminal.
 5. `POST /api/client-connections/:id/decision` requires platform authentication.
    An approval submits `{ decision: "approve", setupId }`; denial submits
@@ -37,6 +39,145 @@ This is an application-specific approval protocol, not an OAuth device-grant
 implementation. The configured MCP client still performs native OAuth separately.
 The installer never receives the browser's login cookie or an OAuth access token.
 Cursor's model settings are written to its settings database (`state.vscdb`) by the setup script, pointing at the Unified Model API with a multi-provider virtual key. Its marketplace setup remains manual.
+
+## `archestra connect`: several apps in one approval
+
+The `archestra` program connects several apps of one computer with one browser
+approval. It uses the same request, review, decision and poll routes, with a
+second body shape, and redeems a plan instead of a script.
+
+1. The program reads `GET /api/archestra-cli/connect-manifest?platform=...`
+   (public): the apps, how to find each one, the paths each setup may change,
+   each app's setup revision, and the served program's version and hash.
+2. `POST /api/client-connections` with `{ clients: [{ clientId, mode,
+   previousSetupId?, exclude? }], platform, deviceName?, programVersion? }`
+   starts a batch request. Every app must have a plan builder
+   (`services/agent-connection-setup/plans`); the shown-apps setting is not
+   checked. `exclude` is the parts an app's row starts without: the program
+   sends it when the person turns on a part that the app's setup does not
+   have (`archestra connect <app> --part <part>`, or a click in the tray
+   menu), with the parts the app has on that computer plus the new one. The
+   review reports it as `fromProgram`; the Connect page's choices
+   (`fromPage`) win over it. The manifest lists `exclude` in `startFields`;
+   a program sends it nowhere else, since the body is strict.
+3. The program opens the verification path in a browser tab, as the installer
+   does. `GET /api/client-connections/:id` returns `kind: "batch"` and, per app, the
+   earlier choices to start from: the receipt's setup when it is the caller's
+   own, else the caller's latest redeemed setup of that app on the same
+   computer. Another user's setup id is ignored.
+4. The decision `{ decision: "approve", setups: [{ clientId, setupId }] }` binds
+   a subset of the requested apps in one transaction. One setup that does not
+   match binds nothing; the request is put back without answering the terminal,
+   so the user can fix the row and approve again.
+5. The poll answers `clients: [{ clientId, expiresAt }]` on approval. If that
+   answer was lost, the poll recovers it from the bound setups.
+6. Each app has its own ticket, derived by the program and the server:
+   `"archestra_con_" + base64url(sha256("archestra-connect-ticket-v1\n" +
+   deviceCode + "\n" + clientId))`. It does not reveal the device code or
+   another app's ticket, and it travels only in POST bodies.
+   `POST /api/client-connections/plan` `{ ticket }` redeems it once, through the
+   same function as the script route (`routes/connection-setup/redemption.ts`).
+   An app without a plan builder answers 409 and leaves the ticket unused.
+   `POST /api/client-connections/reissue` `{ deviceCode, clientId }` extends an
+   unredeemed ticket to ten minutes from now, at most an hour after its setup
+   was prepared.
+7. The plan carries the setup's revoke token, `archestra_cst_` and 32 random
+   bytes; only its hash is stored (`connection_setups.revoke_token_hash`).
+   `POST /api/client-connections/result` `{ token, outcome, parts?, signIn? }`
+   reports one app's outcome; `failed` revokes the setup. An `applied` report
+   that carries parts or a sign-in is kept with the setup
+   (`connection_setups.connect_result`, with `reportedAt`), each field replacing
+   the stored one, so the report after the sign-in changes only the sign-in.
+   Redeeming the plan stores how to sign in by hand (`signInHowTo`). The
+   connected-clients list shows the newest setup's `parts` and `signIn`; a value
+   a later version wrote is read leniently (unknown parts and states are left
+   out). `POST /api/client-connections/revoke`
+   `{ token }` revokes the setup, its skills share link and its marketplace
+   credentials, and answers 204 again for a revoked setup. The virtual key, the
+   passthrough key, OAuth grants and the user's other setups stay.
+8. `POST /api/archestra-cli/known-origins` `{ origins }` answers which of the
+   given URLs this deployment serves, for setups made before receipts.
+9. A setup connects again with no approval. The token of step 7 is the setup's
+   token: besides revoking and reporting, it gets the setup's fresh plan.
+   `POST /api/client-connections/refresh` `{ token, run?, programVersion? }`
+   answers `{ plan }` for the same person, app and setup, through the same
+   re-validation and builder as a redemption. The plan carries a new token
+   (`revokeToken`), and the one sent stops working for every call; of two
+   calls at once with one token, one gets the plan and the other 404. The
+   setup's marketplace credential and skills share link are replaced, and the
+   ones of before end. 404: the token names no setup. 410: the setup is
+   revoked, what it gives can no longer be given to its person, or `run` is a
+   run of another account. 409: the app has no plan builder. The program
+   treats 404 and 410 as a first connect, which needs the approval.
+   The manifest says `setupRefresh: true` where this route exists.
+10. `POST /api/client-connections/result` with `outcome: "disconnected"` says
+    that the program took the setup off its computer and kept it to connect
+    again. Nothing is revoked: the setup, its token, its skills credentials,
+    the virtual key and OAuth grants stay. The setup's stored result gets
+    `disconnectedAt`; an `applied` result or a fresh plan clears it. The
+    connected-clients list shows a client as connected while one of its
+    setups is; a client whose every setup is disconnected carries
+    `disconnectedAt` and the machines it was disconnected on. The Connect
+    page's own disconnect (`DELETE /api/connected-clients/:clientId`) still
+    revokes the setups and the OAuth grant, so the next connect needs the
+    approval.
+
+The public routes of the program have no user, so they write no audit rows, as
+the script route does not. The plan and the refresh each write a log line with
+the app, the setup id and the program's version. The batch decision is audited like a single one, with
+`{ status, clientIds, platform }`. The `ticket` and `revokeToken` logging fields
+are redacted.
+
+### Connect runs: the Connect page follows the connect
+
+The Connect page's "Connect {App}" makes a connect run
+(`routes/client-connection-run`, `services/client-connection-run.ts`), so that it
+can show the connect as it goes:
+
+1. `POST /api/client-connections/runs` `{ clientId, platform, gateway?, plugins?,
+   exclude? }` (signed in) answers `{ id, expiresAt }`: 128 random bits in hex,
+   to take within 15 minutes. The page puts the id in the `archestra://` link
+   (`&run=`) and in the program's download (`?run=`, ignored by the file served).
+2. The program takes it once: `POST /api/client-connections/runs/take` `{ run }`
+   (public) answers `{ clientId }`; 409 when taken, 410 when expired, 404 when
+   unknown.
+3. The program names it in the batch start (`run`). The request keeps the run
+   and the page's choices for the run's app (`gateway`, `plugins`, `exclude`);
+   the review reports them on that app as `fromPage`, and the approval row
+   starts from them rather than from the earlier setup. The start answers
+   `fromPage: true` when the run brought choices: the program applies the
+   approved plan whole, with no part kept off. An app the review would hide
+   (its setup is `current`) shows when the run chose its parts, so that the
+   person approves them. The run then follows
+   the decision and the result of its app, both reports
+   (after the setup, after the sign-in). Another account's decision declines
+   the run; its approval also sets `approvedByAnotherAccount`.
+4. `GET /api/client-connections/runs/:id` (the same user) answers its state:
+   `waiting`, `taken`, `approval`, `working`, `done`, `failed`, `declined` or
+   `expired`, the `plan` once the program redeemed it (the sign-in that ends
+   the connect, `{ signIn: { howTo } | null }`), and the reported `result`
+   (outcome, parts, sign-in).
+
+5. A connect again with no approval names the run in the refresh
+   (`POST /api/client-connections/refresh` `{ token, run }`): a taken run of
+   the setup's own account, app and system goes on to `working` with
+   `reconnect: true`, and then follows the result. The page leaves the
+   approval step out for such a run and waits for no sign-in tab. A run of
+   another account refuses the refresh (410), so that the click gets its own
+   approval. So does a run whose choices differ from the kept setup: a part
+   left out that the setup has or kept that it lacks (the tools of the MCP
+   gateway count as kept when the setup names a gateway), another gateway
+   (named by its id or its slug), or other plugins. That approval starts from the page's choices. A
+   comparison that fails asks for the approval too. The page leaves out the
+   parts the deployment does not offer the app, so that a setup without them
+   matches. A refresh that follows a run with choices answers
+   `fromPage: true`: the program applies the plan whole, with the parts it
+   had turned off on the computer.
+
+A run is no credential: it never stands in for the approval. A run that does
+not fit a request (not taken, expired, of another app or system) is left out,
+and the approval goes on. Runs live in the cache under the SHA-256 of their id
+for an hour; making one is not audited, as the approval is.
 
 ## Claude Desktop
 
@@ -58,7 +199,8 @@ The shared PostgreSQL-backed cache holds pending requests and polling status wit
 an absolute expiry and TTL. It supports different replicas handling each step.
 Only hashes of the polling secret and derived setup token are stored. Display
 prefixes follow the existing setup-ticket convention. Raw setup scripts and raw
-polling secrets are not stored in the cache. No new schema or migration is needed.
+polling secrets are not stored in the cache. A batch request keeps each app's
+ticket hash in the cache; the setup row keeps no batch id.
 
 `cacheManager.getAndDelete` serializes competing approval/denial requests. It uses
 an atomic database operation, so at most one decision succeeds. Transferring a
@@ -78,9 +220,12 @@ platform. The audit contains no polling proof or setup token. The `deviceCode`
 logging field is redacted.
 
 A reverse proxy must allow unauthenticated access to `/connect.md`, `/llms.txt`,
-`GET /api/client-connections/installer`, `POST /api/client-connections`, and
-`POST /api/client-connections/poll`. Script redemption uses the existing public,
-one-time-token endpoint. Review and decision must remain authenticated. Use the
+`GET /api/client-connections/installer`, `POST /api/client-connections`,
+`POST /api/client-connections/poll`, the `archestra` program's routes
+(`POST /api/client-connections/plan`, `/refresh`, `/reissue`, `/result` and
+`/revoke`), and
+`/api/archestra-cli`. Script redemption uses the existing public, one-time-token
+endpoint. Review and decision must remain authenticated. Use the
 frontend origin for `--url`; it serves both browser routes and API rewrites.
 HTTPS is required except on loopback addresses for local development.
 

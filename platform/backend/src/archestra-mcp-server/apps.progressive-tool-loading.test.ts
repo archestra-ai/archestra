@@ -128,6 +128,14 @@ describe("app tool assignment under Load-tools-when-needed", () => {
       agentId: agent.id,
       organizationId,
       userId,
+      tokenAuth: {
+        tokenId: "test-token",
+        userId,
+        organizationId,
+        teamId: null,
+        isUserToken: true,
+        isOrganizationToken: false,
+      },
     };
   }
 

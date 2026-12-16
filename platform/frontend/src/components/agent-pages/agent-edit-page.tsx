@@ -381,7 +381,7 @@ function AgentEditor({ agent }: { agent: Agent }) {
               lockedReason={
                 agent.isPersonalGateway
                   ? "A personal MCP gateway is only for its owner."
-                  : undefined
+                  : lockedReason && `${lockedReason}.`
               }
             />
           </div>

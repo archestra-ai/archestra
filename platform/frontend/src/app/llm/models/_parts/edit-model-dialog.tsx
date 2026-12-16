@@ -520,6 +520,7 @@ export function EditModelDialog({
         <ResourceAccessSection
           resource="llmModel"
           id={model.id}
+          labels={model.labels}
           registerSave={registerPermissionsSave}
           onDirtyChange={setPermissionsDirty}
         />

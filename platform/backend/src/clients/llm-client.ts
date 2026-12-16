@@ -30,6 +30,7 @@ import {
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
   requiresResponsesApi,
+  RUN_ID_HEADER,
   SESSION_ID_HEADER,
   SOURCE_HEADER,
   SUBSCRIPTION_CREDENTIALS,
@@ -83,6 +84,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
 import UserTokenModel from "@/models/user-token";
+import { callerTraceLoopbackHeader } from "@/observability/tracing/caller-trace";
 import { APPA_SUBAGENT_BINDING_HEADER } from "@/openappa/subagent-binding";
 import {
   type AzureModelCapabilities,
@@ -234,6 +236,8 @@ export function createLLMModel(params: {
   userId?: string;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the call is recorded under (`interactions.run_id`); see RUN_ID_HEADER. */
+  runId?: string;
   appaParentId?: string;
   /** Signed binding of an in-process subagent run to its child trajectory. */
   appaSubagentToken?: string;
@@ -299,6 +303,9 @@ export function createLLMModel(params: {
     // but must not become a turn of that chat's OpenAPPA trajectory.
     if (enterpriseTier.isOpenappaActive() && !params.internalCall)
       clientHeaders[APPA_SESSION_HEADER] = sessionId;
+  }
+  if (params.runId) {
+    clientHeaders[RUN_ID_HEADER] = params.runId;
   }
   if (enterpriseTier.isOpenappaActive() && params.appaParentId)
     clientHeaders[APPA_PARENT_HEADER] = params.appaParentId;
@@ -377,6 +384,8 @@ export async function createLLMModelForAgent(params: {
   conversationId?: string | null;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the calls are recorded under; see `createLLMModel`. */
+  runId?: string;
   source?: InteractionSource;
   agentLlmApiKeyId?: string | null;
   /** Explicit current selection, checked against the acting user's usable keys. */
@@ -540,6 +549,7 @@ export async function createLLMModelForAgent(params: {
     userId,
     externalAgentId,
     sessionId,
+    runId: params.runId,
     source,
     baseUrl,
     chatApiKeyId,
@@ -1342,6 +1352,8 @@ function createTracedFetch(): typeof globalThis.fetch {
     // then copies the injected headers into the actual Headers instance.
     const carrier: Record<string, string> = {};
     propagation.inject(context.active(), carrier);
+    // A run that continues its caller's trace tells the proxy so itself.
+    Object.assign(carrier, callerTraceLoopbackHeader());
     for (const [key, value] of Object.entries(carrier)) {
       headers.set(key, value);
     }

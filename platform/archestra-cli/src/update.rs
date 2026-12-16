@@ -17,7 +17,25 @@
 //!    background again. That is the same path as an install by the user, on
 //!    each OS.
 //!
-//! `archestra update` ([`run`]) does the two in a terminal.
+//! `archestra update` ([`run`]) does the two in a terminal. It asks the
+//! Archestra that this program comes from ([`archestra_url`]), or the one
+//! of `--context` or `--url` for this run. `--check` only asks: it says
+//! which program Archestra serves, and changes nothing.
+//!
+//! With `--events`, stdout is one JSON object per line and nothing else,
+//! as with `archestra connect --events`. The tray icon reads them for the
+//! window of the update. The field names and the states are a contract: a
+//! field may be added, none renamed.
+//!
+//! ```text
+//! {"event":"step","step":"check","state":"working"}      check, download, install: working, done, failed (+ "detail")
+//! {"event":"update","state":"available","version":"0.3.1"}   available (+ "version" when Archestra names one), none
+//! {"event":"line","level":"say","text":"…"}
+//! {"event":"end","code":0}
+//! ```
+//!
+//! A run that finds nothing to update has the step `check` and no other.
+//!
 //! [`auto_update_loop`] does them in `archestra` in the background
 //! ([`crate::background`]), with or without the MCP bridge, when Archestra
 //! allows it and no tool call is in work. How it starts the downloaded
@@ -44,15 +62,137 @@ use tracing::{info, warn};
 use crate::bridge::config::{self, Config};
 use crate::bridge::control_plane::{self, ControlPlaneError, ServedProgram};
 use crate::bridge::{Update, files};
+use crate::connect::config as connect_config;
+use crate::connect::remote::origin_of;
+use crate::contexts::{self, ContextError};
 use crate::{layout, program};
 
-/// How often `archestra` in the background asks Archestra for its program.
-pub const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// How often `archestra` in the background asks Archestra for its program,
+/// before the jitter ([`jittered`]).
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60);
+/// How far a wait between two checks goes from its length, each way, as a
+/// part of it.
+const CHECK_JITTER: f64 = 0.25;
 /// How often the loop looks if a tool call is still in work.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// After this long with tool calls in work, the update goes on: one tool
 /// call is never in work for longer than two minutes.
 const IDLE_WAIT_MAX: Duration = Duration::from_secs(10 * 60);
+
+/// The options of `archestra update`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct UpdateArgs {
+    /// The address of Archestra, for this run.
+    pub url: Option<String>,
+    /// The context, when it is not the current one: by its name.
+    pub context: Option<String>,
+    /// The context, by the host of its deployment.
+    pub host: Option<String>,
+    /// Only ask which program Archestra serves: nothing is downloaded.
+    pub check: bool,
+    /// Print the steps as JSON lines, for the tray icon.
+    pub events: bool,
+}
+
+/// A step of the update, as `--events` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Asks Archestra which program it serves.
+    Check,
+    Download,
+    /// The new program installs itself, and starts `archestra` in the
+    /// background again.
+    Install,
+}
+
+impl Step {
+    pub const ALL: [Self; 3] = [Self::Check, Self::Download, Self::Install];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Check => "check",
+            Self::Download => "download",
+            Self::Install => "install",
+        }
+    }
+
+    pub fn of(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|step| step.name() == name)
+    }
+}
+
+/// What the run says: lines for a person, or the events of `--events`.
+struct Report {
+    events: bool,
+    /// The step in work: an error is its failure.
+    step: std::cell::Cell<Option<Step>>,
+}
+
+impl Report {
+    fn new(events: bool) -> Self {
+        Self {
+            events,
+            step: std::cell::Cell::new(None),
+        }
+    }
+
+    fn event(&self, event: &serde_json::Value) {
+        if self.events {
+            println!("{event}");
+        }
+    }
+
+    fn working(&self, step: Step) {
+        self.step.set(Some(step));
+        self.event(&serde_json::json!({"event": "step", "step": step.name(), "state": "working"}));
+    }
+
+    fn done(&self, step: Step) {
+        self.step.set(None);
+        self.event(&serde_json::json!({"event": "step", "step": step.name(), "state": "done"}));
+    }
+
+    /// The step in work failed: why.
+    fn failed(&self, error: &dyn std::fmt::Display) {
+        if let Some(step) = self.step.take() {
+            self.event(&serde_json::json!({
+                "event": "step",
+                "step": step.name(),
+                "state": "failed",
+                "detail": error.to_string(),
+            }));
+        }
+    }
+
+    /// What the check found: the program that Archestra serves and this
+    /// computer does not have, or none.
+    fn found(&self, update: Option<&Update>) {
+        let event = match update {
+            Some(Update {
+                version: Some(version),
+                ..
+            }) => serde_json::json!({"event": "update", "state": "available", "version": version}),
+            Some(_) => serde_json::json!({"event": "update", "state": "available"}),
+            None => serde_json::json!({"event": "update", "state": "none"}),
+        };
+        self.event(&event);
+    }
+
+    fn say(&self, text: &str) {
+        if self.events {
+            println!(
+                "{}",
+                serde_json::json!({"event": "line", "level": "say", "text": text})
+            );
+        } else {
+            println!("{text}");
+        }
+    }
+
+    fn end(&self, code: u8) {
+        self.event(&serde_json::json!({"event": "end", "code": code}));
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -66,20 +206,26 @@ pub enum UpdateError {
     Write { path: PathBuf, source: io::Error },
 }
 
-/// The address of the Archestra that this program comes from: the one that
-/// `archestra install --url` saved, else the one of the MCP bridge. `None`:
-/// neither is on this device.
+/// The address of the Archestra that this program comes from. On a
+/// computer with contexts: the one of the current context. Else the one
+/// that `archestra install --url` saved, else the one of the MCP bridge,
+/// else the one of the last connect. `None`: none is on this device.
 pub fn archestra_url(home: &Path) -> Option<String> {
+    if let Some(current) = contexts::stored_current_address(home) {
+        return Some(current);
+    }
     let saved = std::fs::read_to_string(layout::archestra_url_path(home))
         .ok()
         .map(|text| text.trim().to_owned())
         .filter(|url| !url.is_empty());
-    saved.or_else(|| {
-        Config::load(&layout::bridge_config_path(home))
-            .ok()
-            .flatten()
-            .map(|config| config.control_plane.base_url)
-    })
+    saved
+        .or_else(|| {
+            Config::load(&layout::bridge_config_path(home))
+                .ok()
+                .flatten()
+                .map(|config| config.control_plane.base_url)
+        })
+        .or_else(|| connect_config::base_url(home))
 }
 
 /// Saves the address of the Archestra that this program comes from.
@@ -221,12 +367,22 @@ pub struct AutoUpdate {
     /// `archestra` in the background again. The process that calls it ends
     /// soon after.
     pub install: fn(&Path) -> io::Result<()>,
-    /// The time between two checks: [`CHECK_INTERVAL`]; tests use a short
-    /// one.
+    /// The time between two checks, before the jitter: [`CHECK_INTERVAL`];
+    /// tests use a short one.
     pub interval: Duration,
 }
 
-/// Checks for a new program now and then at each `interval`, and installs it
+/// A wait of about `wait`: from 75% to 125% of it, by `chance` (from 0 to
+/// 1, a new one for each wait). The programs of many computers ask one
+/// Archestra, and they start together, at the start of a work day or when
+/// the Archestra answers again after a restart. With one fixed wait they
+/// would all ask in the same second. With this one they are spread over the
+/// wait after a few of them, and stay so.
+pub fn jittered(wait: Duration, chance: f64) -> Duration {
+    wait.mul_f64(1.0 - CHECK_JITTER + 2.0 * CHECK_JITTER * chance.clamp(0.0, 1.0))
+}
+
+/// Checks for a new program now and then about each `interval`, and installs it
 /// when Archestra allows it. It does not return. With no `auto_update` it
 /// does nothing. `in_flight`: the tool calls of the MCP bridge that are in
 /// work; an update waits for none.
@@ -268,7 +424,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
             Ok(None) => {}
             Err(error) => warn!(%error, "cannot ask Archestra for its program"),
         }
-        tokio::time::sleep(auto_update.interval).await;
+        tokio::time::sleep(jittered(auto_update.interval, fastrand::f64())).await;
     }
 }
 
@@ -336,6 +492,9 @@ fn install(
 pub enum UpdateCommandError {
     #[error("cannot find the home folder")]
     NoHome,
+    /// `--context` names no context of this computer.
+    #[error(transparent)]
+    Context(#[from] ContextError),
     #[error(
         "this device does not know its Archestra; run the install command from Archestra, or `archestra install --url <address of Archestra>`"
     )]
@@ -354,13 +513,38 @@ pub enum UpdateCommandError {
     Install(std::process::ExitStatus),
 }
 
+impl UpdateCommandError {
+    /// The exit code: 2 when the command line names no Archestra this
+    /// program knows.
+    pub fn exit_code(&self) -> ExitCode {
+        match self {
+            Self::Context(error) => ExitCode::from(error.exit().code()),
+            _ => ExitCode::FAILURE,
+        }
+    }
+}
+
 /// Runs `archestra update`: brings the program on this computer to the one
 /// that its Archestra serves, at once. It also installs a program that
 /// `archestra` in the background gave up on. A program that is up to date
 /// is a success.
-pub fn run() -> Result<ExitCode, UpdateCommandError> {
+pub fn run(args: &UpdateArgs) -> Result<ExitCode, UpdateCommandError> {
+    let report = Report::new(args.events);
+    let ran = run_with(args, &report);
+    if let Err(error) = &ran {
+        report.failed(error);
+    }
+    report.end(match &ran {
+        Ok(_) => 0,
+        Err(_) => 1,
+    });
+    ran
+}
+
+fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateCommandError> {
     let home = std::env::home_dir().ok_or(UpdateCommandError::NoHome)?;
-    let base_url = archestra_url(&home).ok_or(UpdateCommandError::NotSetUp)?;
+    report.working(Step::Check);
+    let base_url = asked(&home, args)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -373,16 +557,33 @@ pub fn run() -> Result<ExitCode, UpdateCommandError> {
     // The program in `~/.archestra/bin/` is the one that runs in the
     // background, also when this command runs from another copy.
     let installed = program::file_sha256(&layout::program_path(&home)).ok();
-    let Some(update) = update_of(served, installed.as_deref()) else {
-        println!("{}", up_to_date_message(installed.is_some()));
+    let update = update_of(served, installed.as_deref());
+    report.done(Step::Check);
+    report.found(update.as_ref());
+    let Some(update) = update else {
+        report.say(up_to_date_message(installed.is_some()));
         return Ok(ExitCode::SUCCESS);
     };
+    if args.check {
+        report.say(&available_message(&update));
+        return Ok(ExitCode::SUCCESS);
+    }
 
-    println!("{}", downloading_message(&update));
+    report.working(Step::Download);
+    report.say(&downloading_message(&update));
     let downloaded =
         runtime.block_on(download_verified(&http, &base_url, &update.sha256, &home))?;
-    let status = Command::new(&downloaded)
-        .args(install_arguments())
+    report.done(Step::Download);
+    report.working(Step::Install);
+    let mut command = Command::new(&downloaded);
+    command.args(install_arguments());
+    crate::bridge::process_tree::share_console(&mut command);
+    if args.events {
+        // Stdout is the events: what the program that installs itself
+        // prints goes to the error stream, as lines for a person.
+        command.stdout(io::stderr());
+    }
+    let status = command
         .status()
         .map_err(|source| UpdateCommandError::Start {
             path: downloaded.clone(),
@@ -392,8 +593,23 @@ pub fn run() -> Result<ExitCode, UpdateCommandError> {
     if !status.success() {
         return Err(UpdateCommandError::Install(status));
     }
-    println!("{}", updated_message(&update));
+    report.done(Step::Install);
+    report.say(&updated_message(&update));
     Ok(ExitCode::SUCCESS)
+}
+
+/// The address of the Archestra that the update asks: `--url`, else the
+/// context of `--context` or `--host`, else the Archestra that this program
+/// comes from ([`archestra_url`]).
+fn asked(home: &Path, args: &UpdateArgs) -> Result<String, UpdateCommandError> {
+    if let Some(url) = &args.url {
+        return Ok(origin_of(url));
+    }
+    if args.context.is_some() || args.host.is_some() {
+        let named = contexts::Named::new(args.context.as_deref(), args.host.as_deref());
+        return Ok(contexts::context_of_run(home, named)?.base_url);
+    }
+    archestra_url(home).ok_or(UpdateCommandError::NotSetUp)
 }
 
 fn up_to_date_message(installed: bool) -> &'static str {
@@ -401,6 +617,15 @@ fn up_to_date_message(installed: bool) -> &'static str {
         "The program on this device is the one that Archestra serves: nothing to update."
     } else {
         "Archestra serves no program for this device, or the program is not in ~/.archestra/bin: nothing to update."
+    }
+}
+
+fn available_message(update: &Update) -> String {
+    match &update.version {
+        Some(version) => {
+            format!("Archestra serves version {version}. Run `archestra update` to install it.")
+        }
+        None => "Archestra serves another program than the one on this device. Run `archestra update` to install it.".to_owned(),
     }
 }
 
@@ -451,6 +676,21 @@ mod tests {
             update_of(Some(served("bb", false)), Some("aa")).map(|update| update.auto),
             Some(false)
         );
+    }
+
+    #[test]
+    fn the_checks_are_about_three_minutes_apart_and_spread_over_them() {
+        let secs = Duration::from_secs_f64;
+        assert_eq!(jittered(CHECK_INTERVAL, 0.0), secs(135.0));
+        assert_eq!(jittered(CHECK_INTERVAL, 0.5), secs(180.0));
+        assert_eq!(jittered(CHECK_INTERVAL, 1.0), secs(225.0));
+        // A chance out of its range stays within the spread.
+        assert_eq!(jittered(CHECK_INTERVAL, -1.0), secs(135.0));
+        assert_eq!(jittered(CHECK_INTERVAL, 2.0), secs(225.0));
+        for _ in 0..100 {
+            let wait = jittered(CHECK_INTERVAL, fastrand::f64());
+            assert!((secs(135.0)..=secs(225.0)).contains(&wait), "{wait:?}");
+        }
     }
 
     #[test]
@@ -532,5 +772,17 @@ mod tests {
         );
         assert_eq!(updated_message(&update(None)), "Updated the program.");
         assert!(up_to_date_message(true).contains("nothing to update"));
+        assert_eq!(
+            available_message(&update(Some("0.2.0"))),
+            "Archestra serves version 0.2.0. Run `archestra update` to install it."
+        );
+    }
+
+    #[test]
+    fn each_step_has_the_name_of_its_event() {
+        for step in Step::ALL {
+            assert_eq!(Step::of(step.name()), Some(step));
+        }
+        assert_eq!(Step::of("restart"), None);
     }
 }

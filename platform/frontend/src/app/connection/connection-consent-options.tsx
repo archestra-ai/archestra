@@ -67,6 +67,7 @@ export function ConnectionConsentOptions({
   skills,
   plugins,
   platform,
+  className,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -111,7 +112,9 @@ export function ConnectionConsentOptions({
     selectedIds: ReadonlySet<string>;
     setSelectedIds: (ids: ReadonlySet<string>) => void;
   } | null;
-  platform: ReactNode;
+  /** The shell to set up for; a request row has its computer's and omits it. */
+  platform?: ReactNode;
+  className?: string;
 }) {
   const proxyOn = !!proxy?.include && proxy.mode !== "unavailable";
   const pluginsOn = !!plugins && plugins.selectedIds.size > 0;
@@ -120,7 +123,10 @@ export function ConnectionConsentOptions({
     <Collapsible
       open={open}
       onOpenChange={onOpenChange}
-      className="mb-4 overflow-hidden rounded-lg border bg-card text-sm shadow-xs"
+      className={cn(
+        "mb-4 overflow-hidden rounded-lg border bg-card text-sm shadow-xs",
+        className,
+      )}
     >
       <CollapsibleTrigger asChild>
         <UnstyledButton
@@ -260,12 +266,14 @@ export function ConnectionConsentOptions({
             </Row>
           )}
 
-          <Row
-            label="Platform"
-            summary="Shell for the command"
-            control={platform}
-            wrapControl={proxy?.stackedModelFields}
-          />
+          {platform && (
+            <Row
+              label="Platform"
+              summary="Shell for the command"
+              control={platform}
+              wrapControl={proxy?.stackedModelFields}
+            />
+          )}
         </div>
       </CollapsibleContent>
     </Collapsible>

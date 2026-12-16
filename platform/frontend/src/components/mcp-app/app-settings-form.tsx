@@ -86,7 +86,11 @@ export function AppSettingsForm({
   /** Render inside AppSettingsDialog's existing modal content. */
   contentOnly?: boolean;
 }) {
-  const { canEdit, isPending: isAccessPending } = useAppAccess(app);
+  const {
+    canEdit,
+    lockedReason,
+    isPending: isAccessPending,
+  } = useAppAccess(app);
 
   const updateApp = useUpdateApp();
   const setEnabled = useSetAppEnabled();
@@ -551,6 +555,7 @@ export function AppSettingsForm({
             embedded
             onDirtyChange={setPermissionsDirty}
             registerSave={canEdit ? registerPermissionsSave : undefined}
+            lockedReason={lockedReason && `${lockedReason}.`}
           />
         </div>
         {activeSection === "general" && canEdit && (

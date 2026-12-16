@@ -1,4 +1,5 @@
 import { PGlite } from "@electric-sql/pglite";
+import { eq } from "drizzle-orm";
 import { vi } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
@@ -264,6 +265,145 @@ describe("GET /api/connected-clients", () => {
     ]);
   });
 
+  test("each client shows what the program reported of its newest setup, and leaves out what this version does not know", async () => {
+    // A setup the program reported nothing about shows as before.
+    await redeem(user.id, "codex");
+    const older = await redeem(user.id, "claude-code");
+    await db
+      .update(schema.connectionSetupsTable)
+      .set({ consumedAt: new Date(Date.now() - DAY_MS) })
+      .where(eq(schema.connectionSetupsTable.id, older));
+    await ConnectionSetupModel.mergeConnectResult({
+      id: older,
+      report: {
+        parts: [{ part: "tools", label: "Tools", state: "needs_step" }],
+        reportedAt: new Date(Date.now() - DAY_MS).toISOString(),
+      },
+    });
+    const newest = await redeem(user.id, "claude-code");
+    // As a later version may store it: a part, a state and a field this one
+    // does not know.
+    await db
+      .update(schema.connectionSetupsTable)
+      .set({
+        connectResult: {
+          signInHowTo: 'Start claude, run /mcp, pick "archestra" and sign in.',
+          parts: [
+            { part: "tools", label: "Tools", state: "done" },
+            { part: "voice", label: "Voice", state: "done" },
+            { part: "plugins", label: "Plugins", state: "skipped" },
+            {
+              part: "skills",
+              label: "Skills",
+              state: "needs_step",
+              detail: "Restart Claude Code.",
+              hint: "later field",
+            },
+          ],
+          signIn: { state: "needed" },
+          reportedAt: new Date(Date.now() - 60_000).toISOString(),
+          checkedBy: "a later version",
+        },
+      })
+      .where(eq(schema.connectionSetupsTable.id, newest));
+
+    const clients = await listClients();
+    const codex = clients.find((c) => c.clientId === "codex");
+    expect(codex).not.toHaveProperty("parts");
+    expect(codex).not.toHaveProperty("signIn");
+    expect(clients.find((c) => c.clientId === "claude-code")).toEqual(
+      expect.objectContaining({
+        parts: [
+          { part: "tools", label: "Tools", state: "done" },
+          {
+            part: "skills",
+            label: "Skills",
+            state: "needs_step",
+            detail: "Restart Claude Code.",
+          },
+        ],
+        signIn: {
+          state: "needed",
+          howTo: 'Start claude, run /mcp, pick "archestra" and sign in.',
+        },
+      }),
+    );
+  });
+
+  test("a client the program took off its machine is listed as disconnected, also while it is signed in to the gateway", async ({
+    makeOAuthClient,
+  }) => {
+    const setupId = await redeem(user.id, "claude-code");
+    await db
+      .update(schema.connectionSetupsTable)
+      .set({ deviceName: "work-laptop" })
+      .where(eq(schema.connectionSetupsTable.id, setupId));
+    await ConnectionSetupModel.mergeConnectResult({
+      id: setupId,
+      report: { disconnectedAt: "2026-12-14T10:00:00.000Z" },
+    });
+    // The sign-in stays with the app for the next connect.
+    const clientId = "https://claude.ai/oauth/claude-code-client-metadata";
+    await makeOAuthClient({ clientId });
+    await OAuthRefreshTokenModel.create({
+      tokenHash: crypto.randomUUID(),
+      clientId,
+      userId: user.id,
+      scopes: ["mcp"],
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/connected-clients",
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual([
+      {
+        clientId: "claude-code",
+        name: "Claude Code",
+        lastConnectedAt: expect.any(String),
+        deviceNames: ["work-laptop"],
+        lastSeenAt: null,
+        disconnectedAt: "2026-12-14T10:00:00.000Z",
+      },
+    ]);
+  });
+
+  test("a sign-in the program reported as needed is done once the gateway issued the agent a token since", async ({
+    makeOAuthClient,
+  }) => {
+    const setupId = await redeem(user.id, "claude-code");
+    await ConnectionSetupModel.mergeConnectResult({
+      id: setupId,
+      report: {
+        signInHowTo: "Sign in to the gateway.",
+        signIn: { state: "needed" },
+        reportedAt: new Date(Date.now() - 60_000).toISOString(),
+      },
+    });
+    expect((await listClients())[0]).toEqual(
+      expect.objectContaining({
+        signIn: { state: "needed", howTo: "Sign in to the gateway." },
+      }),
+    );
+
+    const clientId = "https://claude.ai/oauth/claude-code-client-metadata";
+    await makeOAuthClient({ clientId });
+    const token = await OAuthRefreshTokenModel.create({
+      tokenHash: crypto.randomUUID(),
+      clientId,
+      userId: user.id,
+      scopes: ["mcp"],
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect((await listClients())[0]).toEqual(
+      expect.objectContaining({
+        signIn: { state: "done", at: token.createdAt.toISOString() },
+      }),
+    );
+  });
+
   // The page used to build the whole adoption report for one member: seven
   // statements, the heaviest scanning months of interactions.
   test("reads the page in three statements", async ({
@@ -297,11 +437,13 @@ describe("GET /api/connected-clients", () => {
       clientId: string;
       lastConnectedAt: string;
       lastSeenAt: string | null;
+      parts?: unknown[];
+      signIn?: unknown;
     }[];
   }
 
   async function redeem(userId: string, clientId: "claude-code" | "codex") {
-    const { rawToken } = await ConnectionSetupModel.create({
+    const { setup, rawToken } = await ConnectionSetupModel.create({
       organizationId,
       userId,
       clientId,
@@ -310,5 +452,6 @@ describe("GET /api/connected-clients", () => {
       expiresAt: new Date(Date.now() + 60_000),
     });
     await ConnectionSetupModel.claimByToken({ rawToken });
+    return setup.id;
   }
 });

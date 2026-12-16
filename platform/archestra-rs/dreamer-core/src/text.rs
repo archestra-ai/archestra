@@ -20,18 +20,6 @@ pub(crate) fn head(s: &str, n: usize) -> &str {
     }
 }
 
-/// The last `n` characters of `s`.
-pub(crate) fn tail(s: &str, n: usize) -> &str {
-    let len = chars(s);
-    if n >= len {
-        return s;
-    }
-    match s.char_indices().nth(len - n) {
-        None => "",
-        Some((at, _)) => &s[at..],
-    }
-}
-
 pub(crate) fn chars(s: &str) -> usize {
     s.chars().count()
 }

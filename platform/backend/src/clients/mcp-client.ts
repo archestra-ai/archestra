@@ -90,7 +90,11 @@ import {
   UserModel,
 } from "@/models";
 import McpCatalogTeamModel from "@/models/mcp-catalog-team";
-import { discoverOAuthEndpoints, refreshOAuthToken } from "@/routes/oauth";
+import {
+  discoverOAuthEndpoints,
+  refreshOAuthToken,
+  shouldProactivelyRefreshOAuthToken,
+} from "@/routes/oauth";
 import { secretManager } from "@/secrets-manager";
 import { llmProxyTiming } from "@/server/llm-proxy-timing";
 import {
@@ -479,7 +483,7 @@ type TargetInstall = {
 };
 
 /** Why no installation can serve a tool call for this caller. */
-type TargetInstallRefusal =
+export type TargetInstallRefusal =
   | "browser_runtime_unavailable"
   | "reconnect_required"
   | "no_enterprise_install"
@@ -515,7 +519,6 @@ type ToolCallAuthInfo = {
 type TransportKind = "stdio" | "http" | "desktop";
 
 const HTTP_CONCURRENCY_LIMIT = 4;
-const OAUTH_TOKEN_REFRESH_BUFFER_MS = 5 * TimeInMs.Minute;
 const CLIENT_CREDENTIALS_FALLBACK_TTL_MS = 5 * TimeInMs.Minute;
 // Idle TTL for shared MCP active connections. These clients can retain HTTP
 // session affinity, tool-name caches, and browser-backed remote state, so we
@@ -4140,8 +4143,11 @@ class McpClient {
       // read before it queued. When another caller already rotated the token
       // since then, use the stored one: refreshing again would retire the
       // fresh client that sibling calls are using and spend a rotating
-      // refresh token for nothing.
-      const storedSecret = (await secretManager().getSecret(secretId))?.secret;
+      // refresh token for nothing. The read skips the secrets cache, which
+      // does not see a rotation made on another replica.
+      const storedSecret = (
+        await secretManager().getSecret(secretId, { skipCache: true })
+      )?.secret;
       if (
         storedSecret &&
         storedSecret.access_token !== staleAccessToken &&
@@ -4166,6 +4172,7 @@ class McpClient {
       const outcome = await refreshOAuthToken({
         secretId,
         catalogId,
+        staleAccessToken,
         context: {
           installationId: targetMcpServerId,
           organizationId: params.organizationId,
@@ -4175,7 +4182,10 @@ class McpClient {
         return { refreshed: false, updatedSecret: null, outcome };
       }
 
-      const updatedSecret = await secretManager().getSecret(secretId);
+      // Uncached: the refresh may have kept tokens another replica stored.
+      const updatedSecret = await secretManager().getSecret(secretId, {
+        skipCache: true,
+      });
       if (!updatedSecret?.secret) {
         logger.warn(
           { secretId, catalogId },
@@ -5912,12 +5922,18 @@ class McpClient {
    * mode overriding a static pin, the catalog's service-account pin, then the
    * caller's own, team, and org connections) without connecting upstream or
    * recording anything. Listing surfaces use it to describe a tool the way the
-   * installation that will run it describes it. Keyed by tool name; tools
-   * whose call would be refused are absent.
+   * installation that will run it describes it. Keep refusals separate so
+   * search can explain how to recover without disclosing installation IDs.
    */
   async resolveToolInstallsForCaller(params: {
     agentId: string;
     tokenAuth?: TargetInstallCaller;
+    /** Search can list both assigned and dynamically discoverable tools. */
+    search?: {
+      assignedNames: ReadonlySet<string>;
+      exclusionSets: AgentToolExclusionSets;
+      visibleCatalogIds: ReadonlySet<string | null>;
+    };
     tools: Array<{
       name: string;
       catalogId: string | null;
@@ -5925,14 +5941,15 @@ class McpClient {
       parameters?: unknown;
       meta?: Record<string, unknown> | null;
     }>;
-  }): Promise<Map<string, string>> {
+  }) {
     const { agentId, tokenAuth } = params;
-    const resolved = new Map<string, string>();
+    const installByToolName = new Map<string, string>();
+    const refusalByToolName = new Map<string, TargetInstallRefusal>();
     const tools = params.tools.filter(
       (tool) => tool.catalogId && tool.catalogId !== ARCHESTRA_MCP_CATALOG_ID,
     );
     if (tools.length === 0) {
-      return resolved;
+      return { installByToolName, refusalByToolName };
     }
 
     const [assigned, accessAllTools] = await Promise.all([
@@ -5947,6 +5964,22 @@ class McpClient {
     for (const assignment of assigned) {
       if (!assignmentByName.has(assignment.toolName)) {
         assignmentByName.set(assignment.toolName, assignment);
+      }
+    }
+    // Mirror dispatch when two catalogs share a name. Only an excluded
+    // assignment can yield to a dynamically discovered row. Otherwise the
+    // first assignment wins, and its own catalog must be visible.
+    const { search } = params;
+    if (search) {
+      for (const [name, assignment] of assignmentByName) {
+        if (
+          !search.assignedNames.has(name) &&
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name },
+            search.exclusionSets,
+          )
+        )
+          assignmentByName.delete(name);
       }
     }
     const assignments = tools.map((tool): McpToolAssignment => {
@@ -5990,25 +6023,53 @@ class McpClient {
       pinnedServers,
     );
 
+    // Search lists whole catalogs. Resolve each distinct connection policy
+    // once per listing, including refusals, so a managed browser lookup or
+    // connection log does not repeat for every tool on the same server.
+    const installs = new Map<
+      string,
+      TargetInstall | { refusal: TargetInstallRefusal }
+    >();
     for (const assignment of assignments) {
+      if (
+        search &&
+        (!search.visibleCatalogIds.has(assignment.catalogId) ||
+          isToolIdentityExcluded(
+            { catalogId: assignment.catalogId, name: assignment.toolName },
+            search.exclusionSets,
+          ))
+      ) {
+        continue;
+      }
       const catalogItem = assignment.catalogId
         ? catalogItems.get(assignment.catalogId)
         : undefined;
       // Hosted apps serve their tools in-process; there is no install to pick.
       if (!catalogItem || catalogItem.serverType === "app") continue;
-      const target = await this.resolveTargetInstall({
-        tool: assignment,
-        toolName: assignment.toolName,
-        owner: agentOwner(agentId),
-        tokenAuth,
-        catalogItem,
-        serverLookup,
-      });
-      if (!("refusal" in target)) {
-        resolved.set(assignment.toolName, target.targetMcpServerId);
+      const key = JSON.stringify([
+        catalogItem.id,
+        assignment.credentialResolutionMode,
+        assignment.mcpServerId,
+      ]);
+      let target = installs.get(key);
+      if (!target) {
+        target = await this.resolveTargetInstall({
+          tool: assignment,
+          toolName: assignment.toolName,
+          owner: agentOwner(agentId),
+          tokenAuth,
+          catalogItem,
+          serverLookup,
+        });
+        installs.set(key, target);
+      }
+      if ("refusal" in target) {
+        refusalByToolName.set(assignment.toolName, target.refusal);
+      } else {
+        installByToolName.set(assignment.toolName, target.targetMcpServerId);
       }
     }
-    return resolved;
+    return { installByToolName, refusalByToolName };
   }
 
   /**
@@ -6993,17 +7054,6 @@ function isAuthRelatedToolResult(result: {
   return isOAuthTokenFailureText(
     `${contentText}\n${structuredText}\n${metaText}`,
   );
-}
-
-function shouldProactivelyRefreshOAuthToken(
-  secrets: Record<string, unknown>,
-): boolean {
-  const expiresAt = secrets.expires_at;
-  if (typeof expiresAt !== "number") {
-    return false;
-  }
-
-  return expiresAt <= Date.now() + OAUTH_TOKEN_REFRESH_BUFFER_MS;
 }
 
 function isOAuthTokenFailureText(errorText: string): boolean {

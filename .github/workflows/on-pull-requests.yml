@@ -143,6 +143,12 @@ jobs:
         run: |
           python3 -m unittest discover -s .github/scripts -p "test_*.py"
 
+      # The lite dev stack's decisions (platform/scripts/dev-lite.sh), with its
+      # processes stubbed.
+      - name: Test the lite dev stack's script
+        working-directory: platform
+        run: bash scripts/dev-lite.test.sh
+
       # The platform image's process supervisor, shutdown budget and backend
       # pruning (platform/docker/scripts); Node's built-in test runner, no
       # dependencies.
@@ -152,7 +158,7 @@ jobs:
 
       # The rules each release applies when it attests these statements.
       - name: Validate the VEX document
-        uses: archestra-ai/.github/actions/validate-vex@v1.47.2
+        uses: archestra-ai/.github/actions/validate-vex@v1.48.0
 
   migration-kit-checks:
     name: Migration Kit Checks
@@ -465,7 +471,7 @@ jobs:
       # download against its pinned manifest and picks the right platform
       # (Linux runners and the mac mini).
       - name: Install cargo-deny
-        uses: taiki-e/install-action@v2.90.12
+        uses: taiki-e/install-action@v2.90.14
         with:
           tool: cargo-deny@0.20.2
 
@@ -637,7 +643,7 @@ jobs:
       # credentials unpersisted and scope the read-only job token to this
       # pinned action via Git's runtime configuration.
       - name: Check new Cargo dependency release ages
-        uses: archestra-ai/.github/actions/cargo-release-age@v1.47.2
+        uses: archestra-ai/.github/actions/cargo-release-age@v1.48.0
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
@@ -742,7 +748,7 @@ jobs:
 
       - name: Check new Cargo dependency release ages
         if: runner.os == 'Linux' && steps.base-lockfile.outputs.present == 'true'
-        uses: archestra-ai/.github/actions/cargo-release-age@v1.47.2
+        uses: archestra-ai/.github/actions/cargo-release-age@v1.48.0
         env:
           GH_TOKEN: ${{ github.token }}
           GIT_CONFIG_COUNT: "2"
@@ -772,10 +778,119 @@ jobs:
       - name: Rust lint
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # The Cargo feature dev-commands adds `archestra dev`, which the
+      # backend's parity tests and the clean-image check use. Release builds
+      # leave it off, so the runs without it stay: they prove that such a
+      # build does not know `dev`.
+      - name: Rust lint with the dev commands
+        run: cargo clippy --all-targets --locked --features dev-commands -- -D warnings
+
       # The tests run small MCP servers in Python, which each runner has
       # (`python` on Windows, `python3` elsewhere).
       - name: Rust tests
         run: cargo test --locked
+
+      - name: Rust tests with the dev commands
+        run: cargo test --locked --features dev-commands
+
+  # The archestra program on a Linux computer with no Node and no Python,
+  # once with git and once without it: git is needed only for skills and
+  # plugins, and without it a plan that has them is refused before anything
+  # changes. A static release build with the dev commands connects Claude
+  # Code from each plan fixture in a Debian slim container and takes the
+  # setup off again; the checks are in platform/archestra-cli/tests/clean-image.
+  # The macOS and Windows runners have Node and Python, so they cannot stand
+  # in for a clean computer.
+  archestra-cli-clean-image:
+    name: Archestra CLI Clean Image (Linux)
+    needs: [changed-inputs]
+    # Skips only when the classification succeeded and found no archestra-cli input.
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && (needs.changed-inputs.result != 'success' || needs.changed-inputs.outputs.archestra_cli != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ./platform/archestra-cli
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      # musl-gcc compiles the C code of aws-lc-sys for the musl target, as in
+      # build-archestra-cli.yml.
+      - name: Install musl C compiler
+        run: |
+          "$GITHUB_WORKSPACE/.github/scripts/apt-mirror-fallback.sh"
+          sudo apt-get update && sudo apt-get install -y musl-tools
+
+      # No Cargo cache, as in archestra-cli-checks.
+      - name: Install pinned Rust toolchain
+        uses: $/.github/actions/setup-rust-build
+        with:
+          workspaces: platform/archestra-cli
+          targets: x86_64-unknown-linux-musl
+          cache: "false"
+
+      # The release profile and target of the published Linux file, plus the
+      # dev commands, which apply a plan file in place of a deployment.
+      - name: Build the static program with the dev commands
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked --features dev-commands --target x86_64-unknown-linux-musl
+
+      - name: Check the binary is static
+        run: |
+          set -euo pipefail
+          description="$(file target/x86_64-unknown-linux-musl/release/archestra)"
+          echo "$description"
+          if [[ "$description" != *"statically linked"* && "$description" != *"static-pie linked"* ]]; then
+            echo "::error::The program is not a static binary"
+            exit 1
+          fi
+
+      - name: Connect and disconnect with and without git, with no Node or Python
+        run: tests/clean-image/run.sh target/x86_64-unknown-linux-musl/release/archestra
+
+  # Stable-named gate over the Archestra CLI jobs, so the merge queue can
+  # require one check ("Archestra CLI Checks") for the three systems and the
+  # clean image. Without a required check over them, a group merges once the
+  # required jobs pass and GitHub cancels the slower ones: the Windows tests
+  # never finished, so their failures stayed hidden.
+  archestra-cli-checks-gate:
+    name: Archestra CLI Checks
+    runs-on: ubuntu-latest
+    # Skip under the required name on PRs. On merge_group, always() makes a
+    # failed, cancelled, or skipped job turn the gate red, except jobs skipped
+    # because the input check found no archestra-cli input.
+    if: always() && github.event_name == 'merge_group'
+    needs: [changed-inputs, archestra-cli-checks, archestra-cli-clean-image]
+    permissions: {}
+    steps:
+      - name: Check the results of the Archestra CLI jobs
+        env:
+          INPUTS_RESULT: ${{ needs.changed-inputs.result }}
+          RUN_CHECKS: ${{ needs.changed-inputs.outputs.archestra_cli }}
+          CHECKS_RESULT: ${{ needs.archestra-cli-checks.result }}
+          CLEAN_IMAGE_RESULT: ${{ needs.archestra-cli-clean-image.result }}
+        run: |
+          # A failed or cancelled input check never licenses a skip.
+          if [ "$INPUTS_RESULT" != "success" ]; then
+            echo "::error::Archestra CLI input detection did not succeed (result: $INPUTS_RESULT)."
+            exit 1
+          fi
+          if [ "$RUN_CHECKS" = "false" ] && [ "$CHECKS_RESULT" = "skipped" ] && [ "$CLEAN_IMAGE_RESULT" = "skipped" ]; then
+            echo "✅ No archestra-cli input changed in this merge group; its checks skipped."
+            exit 0
+          fi
+          if [ "$CHECKS_RESULT" != "success" ] || [ "$CLEAN_IMAGE_RESULT" != "success" ]; then
+            echo "::error::The Archestra CLI checks did not succeed (macOS, Linux and Windows: $CHECKS_RESULT, clean image: $CLEAN_IMAGE_RESULT)."
+            exit 1
+          fi
+          echo "✅ The Archestra CLI checks passed on macOS, Linux and Windows, and in the clean image."
 
   # Decides which queue jobs the merge group can affect, so jobs whose inputs
   # are untouched skip instead of allocating paid runners. merge_group events
@@ -1079,6 +1194,74 @@ jobs:
           ARCHESTRA_OPENAPPA_TEST_DATABASE_URL: postgresql://archestra:archestra_ci_password@localhost:5432/archestra_openappa_test
         run: pnpm exec vitest run --shard="${SHARD}/4"
 
+  # Claude Code's setup tests on the archestra program (platform/archestra-cli)
+  # as well as on today's installer script, with a parity test of the two:
+  # the program must keep doing what the script does. The shards above run
+  # these files on the script only, because they build no Rust. This job
+  # builds the program with its dev commands and runs just these files, on a
+  # standard runner, beside the shards. It follows the backend inputs, which
+  # include every change to the program and to the setup service: a narrower
+  # list would miss what the plans import from elsewhere (the shared package,
+  # logging, route paths).
+  backend-connect-setup-tests:
+    name: Backend Connect Setup Tests (archestra program)
+    needs: [changed-inputs]
+    if: github.event_name == 'merge_group' && needs.changed-inputs.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ./platform
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Setup environment
+        uses: $/.github/actions/setup-env
+        with:
+          working-directory: ./platform
+
+      # No Cargo cache, as in archestra-cli-checks.
+      - name: Install pinned Rust toolchain
+        uses: $/.github/actions/setup-rust-build
+        with:
+          workspaces: platform/archestra-cli
+          cache: "false"
+
+      - name: Build the archestra program with the dev commands
+        working-directory: ./platform/archestra-cli
+        run: cargo build --locked --features dev-commands
+
+      # Without ARCHESTRA_CLI_TEST_BIN these files skip the program's runs by
+      # design; ARCHESTRA_CLI_TEST_BIN_REQUIRED makes that a failure here.
+      # They load no native addon, so ARCHESTRA_DEV_NAPI_PREBUILT=false keeps
+      # the test config from downloading the published ones. A renamed file
+      # would fall out of the run unnoticed, so each must exist.
+      - name: Run the setup tests on the script and the program
+        working-directory: ./platform/backend
+        env:
+          ARCHESTRA_CLI_TEST_BIN: ${{ github.workspace }}/platform/archestra-cli/target/debug/archestra
+          ARCHESTRA_CLI_TEST_BIN_REQUIRED: "true"
+          ARCHESTRA_DEV_NAPI_PREBUILT: "false"
+        run: |
+          set -euo pipefail
+          files=(
+            src/services/agent-connection-setup/claude-code-parity.unit.test.ts
+            src/services/agent-connection-setup/claude-code-setup.unit.test.ts
+          )
+          for file in "${files[@]}"; do
+            if [ ! -f "$file" ]; then
+              echo "::error::$file is missing: update the files of this job."
+              exit 1
+            fi
+          done
+          pnpm exec vitest run "${files[@]}"
+
   # Stable-named gate over the shard matrix so branch protection / merge queue
   # can require a single check ("Backend Unit Tests") regardless of shard count.
   backend-unit-tests-gate:
@@ -1088,7 +1271,7 @@ jobs:
     # failed, cancelled, or skipped shards turn the gate red — except shards
     # skipped because the input check found no backend changes.
     if: always() && github.event_name == 'merge_group'
-    needs: [changed-inputs, backend-test-dependencies, backend-unit-tests, backend-usage-limits-tests]
+    needs: [changed-inputs, backend-test-dependencies, backend-unit-tests, backend-usage-limits-tests, backend-connect-setup-tests]
     permissions: {}
     steps:
       - name: Check shard results
@@ -1098,21 +1281,22 @@ jobs:
           DEPENDENCIES_RESULT: ${{ needs.backend-test-dependencies.result }}
           SHARDS_RESULT: ${{ needs.backend-unit-tests.result }}
           LIMITS_RESULT: ${{ needs.backend-usage-limits-tests.result }}
+          CONNECT_SETUP_RESULT: ${{ needs.backend-connect-setup-tests.result }}
         run: |
           # A failed or cancelled input check never licenses a skip.
           if [ "$INPUTS_RESULT" != "success" ]; then
             echo "::error::Backend test input detection did not succeed (result: $INPUTS_RESULT)."
             exit 1
           fi
-          if [ "$RUN_SHARDS" = "false" ] && [ "$DEPENDENCIES_RESULT" = "skipped" ] && [ "$SHARDS_RESULT" = "skipped" ] && [ "$LIMITS_RESULT" = "skipped" ]; then
+          if [ "$RUN_SHARDS" = "false" ] && [ "$DEPENDENCIES_RESULT" = "skipped" ] && [ "$SHARDS_RESULT" = "skipped" ] && [ "$LIMITS_RESULT" = "skipped" ] && [ "$CONNECT_SETUP_RESULT" = "skipped" ]; then
             echo "✅ No backend test inputs changed in this merge group; shards skipped."
             exit 0
           fi
-          if [ "$RUN_SHARDS" != "true" ] || [ "$DEPENDENCIES_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ] || [ "$LIMITS_RESULT" != "success" ]; then
-            echo "::error::Backend test preparation, shards or usage-limits tests did not succeed (preparation: $DEPENDENCIES_RESULT, shards: $SHARDS_RESULT, usage limits: $LIMITS_RESULT)."
+          if [ "$RUN_SHARDS" != "true" ] || [ "$DEPENDENCIES_RESULT" != "success" ] || [ "$SHARDS_RESULT" != "success" ] || [ "$LIMITS_RESULT" != "success" ] || [ "$CONNECT_SETUP_RESULT" != "success" ]; then
+            echo "::error::Backend test preparation, shards, usage-limits tests or connect setup tests did not succeed (preparation: $DEPENDENCIES_RESULT, shards: $SHARDS_RESULT, usage limits: $LIMITS_RESULT, connect setup: $CONNECT_SETUP_RESULT)."
             exit 1
           fi
-          echo "✅ All backend unit test shards and the usage-limits tests passed."
+          echo "✅ All backend unit test shards, the usage-limits tests and the connect setup tests passed."
 
   frontend-integration-tests:
     name: Frontend Integration Tests (MSW runner)
@@ -1317,7 +1501,7 @@ jobs:
       # variable (it has actions_variables:write).
       - name: Generate token for the kill switch
         id: generate-token
-        uses: archestra-ai/.github/actions/github-app-token@v1.47.2
+        uses: archestra-ai/.github/actions/github-app-token@v1.48.0
         with:
           app-id: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_ID }}
           private-key: ${{ secrets.ARCHESTRA_RELEASE_FREEZE_CHECKER_GITHUB_APP_PRIVATE_KEY }}

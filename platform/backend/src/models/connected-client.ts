@@ -16,11 +16,13 @@ import {
 } from "drizzle-orm";
 import db, { schema, type Transaction } from "@/database";
 import { connectClientForOAuthClient } from "@/services/connected-client-oauth";
-import type {
-  AdoptionUse,
-  ConnectedClientId,
-  ConnectedClientRecord,
-  ConnectionSetupClientId,
+import {
+  type AdoptionUse,
+  type ConnectedClientId,
+  type ConnectedClientRecord,
+  type ConnectionSetupClientId,
+  type ConnectionSetupResult,
+  readConnectionSetupResult,
 } from "@/types";
 
 const setups = schema.connectionSetupsTable;
@@ -29,12 +31,18 @@ const setups = schema.connectionSetupsTable;
  * Read-only views over data Archestra already keeps about connected clients.
  * A client counts as connected once its setup ticket is redeemed
  * (`consumedAt`) and until it is disconnected (`revokedAt`); tickets are
- * never purged, so they double as the history.
+ * never purged, so they double as the history. A setup that the `archestra`
+ * program took off its computer and kept to connect again is listed, as not
+ * connected, until it is revoked.
  */
 class ConnectedClientModel {
   /**
-   * The user's redeemed, not revoked setups, one entry per client. Gateway
-   * sign-ins are merged in by services/connected-client.ts.
+   * The user's redeemed, not revoked setups, one entry per client. A client
+   * is connected while one of its setups is: its newest connected setup
+   * carries the entry, with the machines it is connected on. A client whose
+   * every setup the program reported as disconnected has `disconnectedAt`
+   * and the machines it was disconnected on. Gateway sign-ins are merged in
+   * by services/connected-client.ts.
    */
   static async listRedeemedForUser(params: {
     organizationId: string;
@@ -48,6 +56,7 @@ class ConnectedClientModel {
         llmProxyId: setups.llmProxyId,
         consumedAt: setups.consumedAt,
         deviceName: setups.deviceName,
+        connectResult: setups.connectResult,
       })
       .from(setups)
       .where(
@@ -62,12 +71,13 @@ class ConnectedClientModel {
 
     // Newest first, so the first row per client carries its current setup.
     const byClient = new Map<ConnectedClientId, ConnectedClientRecord>();
-    for (const { consumedAt, deviceName, ...row } of rows) {
+    for (const { consumedAt, deviceName, connectResult, ...row } of rows) {
       if (!consumedAt) continue;
+      const result = readConnectionSetupResult(connectResult);
+      const disconnected = Boolean(result?.disconnectedAt);
       let client = byClient.get(row.clientId);
-      if (client) {
-        client.connectedAt = consumedAt;
-      } else {
+      // The first connected setup takes over from newer disconnected ones.
+      if (!client || (client.disconnectedAt && !disconnected)) {
         client = {
           ...row,
           name: connectAgentLabel(row.clientId) ?? row.clientId,
@@ -75,10 +85,16 @@ class ConnectedClientModel {
           lastConnectedAt: consumedAt,
           deviceNames: [],
           lastSeenAt: null,
+          ...reportedResult(result),
         };
         byClient.set(row.clientId, client);
       }
-      if (deviceName && !client.deviceNames.includes(deviceName)) {
+      client.connectedAt = consumedAt;
+      if (
+        deviceName &&
+        disconnected === Boolean(client.disconnectedAt) &&
+        !client.deviceNames.includes(deviceName)
+      ) {
         client.deviceNames.push(deviceName);
       }
     }
@@ -221,6 +237,37 @@ class ConnectedClientModel {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * What a client shows of its newest setup's stored result: the parts, the
+ * sign-in with how to do it by hand while it is not done, and when the
+ * program disconnected it. Nothing for a setup the program reported nothing
+ * about.
+ */
+function reportedResult(
+  result: ConnectionSetupResult | null,
+): Pick<
+  ConnectedClientRecord,
+  "parts" | "signIn" | "reportedAt" | "disconnectedAt"
+> {
+  if (!result) return {};
+  const { parts, signIn, signInHowTo, reportedAt, disconnectedAt } = result;
+  return {
+    ...(parts ? { parts } : {}),
+    ...(signIn
+      ? {
+          signIn: {
+            ...signIn,
+            ...(signIn.state !== "done" && signInHowTo
+              ? { howTo: signInHowTo }
+              : {}),
+          },
+        }
+      : {}),
+    ...(reportedAt ? { reportedAt } : {}),
+    ...(disconnectedAt ? { disconnectedAt } : {}),
+  };
+}
 
 /** The span adoption reads traffic over, start and end included. */
 interface AdoptionWindow {

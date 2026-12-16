@@ -172,8 +172,11 @@ import {
 } from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
-import { teamEditGrants } from "@/lib/teams/team-access.test-data";
-import { useMyTeams, useTeams } from "@/lib/teams/team.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams, useTeams } from "@/lib/teams/team.query";
 
 vi.mock("@/components/loading", () => ({
   LoadingState: () => <div>Loading</div>,
@@ -379,6 +382,9 @@ vi.mock("@/lib/entity-labels.query");
 
 describe("LimitsPage", () => {
   beforeEach(() => {
+    vi.mocked(useManagedTeams).mockImplementation(
+      managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+    );
     vi.mocked(useScopedCapabilities).mockReturnValue(
       teamEditGrants("team-parent", "team-a"),
     );

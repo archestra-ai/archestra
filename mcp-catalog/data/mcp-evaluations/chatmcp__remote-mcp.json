@@ -1,26 +1,51 @@
 {
   "name": "chatmcp__remote-mcp",
   "display_name": "Google Chat",
-  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjQgMjQiPjxwYXRoIGZpbGw9IiM0Mjg1RjQiIGQ9Ik0xLjYzNyAwQy43MzMgMCAwIC43MzMgMCAxLjYzN3YxNi41YzAgLjkwNC43MzMgMS42MzYgMS42MzcgMS42MzZoMy45NTV2My4zMjNjMCAuODA0Ljk3IDEuMjA3IDEuNTM5LjYzOGwzLjk2My0zLjk2aDExLjI3Yy45MDMgMCAxLjYzNi0uNzMzIDEuNjM2LTEuNjM3VjUuNTkyTDE4LjQwOCAwWm0zLjk1NSA1LjU5MmgxMi44MTZ2OC41OUg4LjQ1NWwtMi44NjMgMi44NjNaIi8+PC9zdmc+",
-  "description": "Official Google remote MCP server for Google Chat. Search spaces and threads, read messages, and send chat messages. OAuth 2.0.",
+  "description": "Google's official Chat MCP server: search conversations, read and send messages, and manage read state.",
+  "author": {
+    "name": "Google",
+    "url": "https://workspace.google.com/"
+  },
   "homepage": "https://developers.google.com/workspace/guides/configure-mcp-servers",
-  "instructions": "**⚠️ Apply for the [Google Workspace Developer Preview Program](https://developers.google.com/workspace/preview) first.** The Google Chat MCP server (`chatmcp.googleapis.com`) is preview-only. You can enable the API and list its tools without enrollment, but every tool call fails with \"The caller does not have permission\" until your Google Workspace organization is accepted into the program. A Workspace super-admin must enroll and wait for acceptance before this connection will work.\n\n**Requires your own Google Cloud OAuth client** — these servers do not support dynamic client registration.\n\n1. Enable the APIs in your Google Cloud project:\n   ```\n   gcloud services enable chat.googleapis.com chatmcp.googleapis.com\n   ```\n2. Configure the OAuth consent screen, then add these scopes:\n- `https://www.googleapis.com/auth/chat.spaces.readonly`\n- `https://www.googleapis.com/auth/chat.memberships.readonly`\n- `https://www.googleapis.com/auth/chat.messages.readonly`\n- `https://www.googleapis.com/auth/chat.messages.create`\n- `https://www.googleapis.com/auth/chat.users.readstate.readonly`\n3. Create an OAuth client (**Web application**) and register this redirect URI:\n   `http://localhost:3000/oauth-callback`\n4. Paste the **Client ID** and **Client Secret** into this form.\n\nEndpoints (if not auto-discovered from the server URL):\n- Authorization Server URL — `https://accounts.google.com`\n- Authorization Endpoint — `https://accounts.google.com/o/oauth2/v2/auth`\n- Token Endpoint — `https://oauth2.googleapis.com/token`\n\nSetup guide: https://developers.google.com/workspace/guides/configure-mcp-servers",
+  "documentation": "https://developers.google.com/workspace/chat/api/guides/configure-mcp-server",
+  "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxZW0iIGhlaWdodD0iMWVtIiB2aWV3Qm94PSIwIDAgMjQgMjQiPjxwYXRoIGZpbGw9IiM0Mjg1RjQiIGQ9Ik0xLjYzNyAwQy43MzMgMCAwIC43MzMgMCAxLjYzN3YxNi41YzAgLjkwNC43MzMgMS42MzYgMS42MzcgMS42MzZoMy45NTV2My4zMjNjMCAuODA0Ljk3IDEuMjA3IDEuNTM5LjYzOGwzLjk2My0zLjk2aDExLjI3Yy45MDMgMCAxLjYzNi0uNzMzIDEuNjM2LTEuNjM3VjUuNTkyTDE4LjQwOCAwWm0zLjk1NSA1LjU5MmgxMi44MTZ2OC41OUg4LjQ1NWwtMi44NjMgMi44NjNaIi8+PC9zdmc+",
+  "instructions": "Bring your own Google OAuth client (Google has no dynamic client registration). One client works for every Google Workspace server.\n\n1. Enable the APIs: `gcloud services enable chat.googleapis.com chatmcp.googleapis.com`\n2. In **Google Auth Platform → Clients**, create a **Web application** client, select **Use this client for an AI-powered agent**, and add the redirect URI shown below.\n3. Paste its Client ID and Client Secret below.\n\nTo send messages, also configure a Chat app in **Google Chat API → Manage → Configuration**.\n\n[Setup guide](https://developers.google.com/workspace/chat/api/guides/configure-mcp-server)",
   "tools": [
     {
-      "name": "search_conversations",
-      "description": "Find chat spaces and threads"
-    },
-    {
       "name": "list_messages",
-      "description": "Display messages in a conversation"
+      "description": "Retrieves messages from a specified Google Chat conversation (Space, direct message (DM) or group DM) in Markdown format. Allows filtering by thread, time range, and number of messages. Additionally, the next page of messages can be retrieved to allow for more context. Private messages (messages only visible to a single user) are filtered out."
     },
     {
       "name": "search_messages",
-      "description": "Locate specific messages by content"
+      "description": "Searches for Google Chat messages using keywords and filters returning them in Markdown format. Works across all spaces the user has access to, or can be scoped to a specific conversation.\n\nFollow this guidance when deciding to use `search_messages` vs other search or read tools:\n\n- Use `search_messages` when looking for specific message content, keywords, mentions, links, senders or unread messages potentially across multiple spaces or without a known conversation ID.\n- Use `list_messages` when you know the specific space or thread ID and want to read messages sequentially in chronological order.\n- Use `search_conversations` to find space metadata such as conversation IDs by space display name or participants (it searches metadata only, not message contents).\n\nIf `searchParameters` is provided without specific filters, recent messages across conversations accessible to the user are returned."
+    },
+    {
+      "name": "search_conversations",
+      "description": "Searches for Google Chat conversations to find conversation IDs. Named spaces are found by display name (`space_name_query`). Direct messages (DMs) and group chats are found only by participant email addresses (`participants`).\n\nThis tool searches conversation metadata, NOT message contents. To search within message history or find messages by keyword/sender/timestamp, use `search_messages`.\n\nIf only `participants` are provided, this tool finds 1:1 direct messages (if one participant is provided) or group chats (if multiple participants are provided) that include the specified participants and the calling user. Named spaces are not returned.\n\nIf only a `space_name_query` is provided, this tool searches ONLY named spaces where the query is a case-insensitive substring of the space's display name. DMs and group chats are never returned, so do NOT pass a person's name as `space_name_query` to find a DM with them; look up their email address and pass it in `participants` instead.\n\nIf both `participants` and `space_name_query` are provided, this tool finds DMs or group chats by participants and then filters them by display name.\n\nIf neither `participants` nor `space_name_query` are provided, this tool lists named spaces the calling user is a member of (DMs and group chats are not included).\n\nBy default, this tool only lists conversations the calling user is a member of.\n\nDo not set `discoverable_spaces` or `pending_invites` (fields in development) unless explicitly instructed; they are mutually exclusive with each other and with `participants`, and `space_name_query` must be at most 1000 characters (if the server returns `INVALID_ARGUMENT` stating they are not enabled yet, retry without them):\n- `discoverable_spaces = true`: searches named spaces in the caller's organization that are discoverable to the caller and that the caller has neither joined nor been invited to (`page_size` up to 50). Provide `space_name_query` for directory search, or omit it to browse recently active discoverable spaces.\n- Newly created spaces, or spaces that just became discoverable, can take a few minutes to appear in `discoverable_spaces` results. If an expected space is missing, retry later, or use the space's link or ID (`spaces/{space}`) if you have it; joining a space by ID doesn't need search.\n- `pending_invites = true`: lists named spaces and group chats where the caller has a pending invitation, newest invitation first (`page_size` up to 1000; spam invitations and 1:1 direct message requests are excluded). Provide `space_name_query` to filter invitations by case-insensitive display-name substring.\n- When paginating `discoverable_spaces` or `pending_invites` with `page_token`, keep `space_name_query`, `discoverable_spaces`, and `pending_invites` identical to the call that returned `nextPageToken`.\n\nReturns a list of conversation objects containing conversation IDs (format: `spaces/{space}`), display names, conversation types, and last active timestamps.\n\nIMPORTANT: An empty `conversations` list does not mean there are no more results overall. If `nextPageToken` is present, more pages can be fetched. If you get an empty list but a `nextPageToken`, ask the user if you should continue the searching."
     },
     {
       "name": "send_message",
-      "description": "Compose and deliver chat messages"
+      "description": "Sends a Google Chat message to a conversation with Markdown formatting and optional citations.\n\nThis tool uses a conversation ID, an optional thread ID, a message text, optional inline citations, and optional footer cited sources as inputs.\n\nConversation IDs can be found using the `search_conversations` tool.\n\nIt returns the created message."
+    },
+    {
+      "name": "list_memberships",
+      "description": "Lists memberships in a Google Chat conversation.\n\nReturns human and Chat app (`UserType.APP`) memberships in `memberships`, with Chat app display names hydrated when available. Chat app entries appear on the final page(s) after human/group pages complete, so callers looking for apps should follow `nextPageToken` until it is empty.\n\nDo not set `includeGroups` (field in development) unless explicitly instructed; when enabled and set to `true`, Google Group memberships are returned in `groupMemberships` (`groups/{group}`). If the server answers UNIMPLEMENTED, retry without `includeGroups`.\n\nRole mapping to Google Chat UI: `MANAGER` = Space Owner, `ASSISTANT_MANAGER` = Space Manager, `MEMBER` = Member."
+    },
+    {
+      "name": "mark_as_read",
+      "description": "Marks Google Chat conversations and threads as read for the calling user.\n\nThe read state of the calling user for the provided conversation(s) and/or thread(s) is updated to the time of the latest message in the conversation or thread.\n\nPreconditions:\n\n- At least one of `conversationIds` (format: `spaces/{space}`) or `threadIds` (format: `spaces/{space}/threads/{thread}`) must be non-empty.\n- Supports bulk updates of up to 10 conversation IDs and 10 thread IDs per call.\n\nPartial Failure Model:\n\n- The request processes each conversation/thread independently and does not fail atomically.\n- The response contains `failedConversationReadStates` and `failedThreadReadStates` maps, where the map key is the 0-based index of the failed item from the request and the value is the error status.\n- Empty failure maps indicate all requested conversations/threads were marked as read successfully."
+    },
+    {
+      "name": "mark_as_unread",
+      "description": "Marks a Google Chat conversation or thread as unread for the calling user.\n\nPreconditions:\n\n- Exactly one of `conversationId` (format: `spaces/{space}`) or `threadId` (format: `spaces/{space}/threads/{thread}`) must be provided.\n- `lastReadTime` is required: an ISO 8601 timestamp at which to mark the conversation or thread as unread.\n\nBehavior:\n\n- If `lastReadTime` is before the calling user's current read state timestamp, the read state is updated to this timestamp (marking subsequent messages unread).\n- If `lastReadTime` is at or after the current read state, the request is a no-op and returns successfully without modifying the read state.\n- Unlike `mark_as_read` (which supports bulk operations on lists of IDs), `mark_as_unread` operates on a single conversation or thread and returns an empty response upon success."
+    },
+    {
+      "name": "update_notification_settings",
+      "description": "Updates space notification preferences and mute state for a conversation (Google Chat space, group chat, or direct message), or thread follow state (`threadId` + `followState`) for a specific thread, to manage conversational noise and protect focus time.\n\nPreconditions:\n\n- Space mode: `conversationId` (`spaces/{space}`) is required, and at least one of `notificationSetting` or `muteSetting` must be provided (`threadId` and `followState` must be unset).\n- Thread mode: `threadId` (`spaces/{space}/threads/{thread}`) and `followState` (`FOLLOWED` or `NOT_FOLLOWED`) are required; `notificationSetting` and `muteSetting` must be unset. If `conversationId` is also provided, `threadId` must belong to it.\n\nSupported Notification Frequencies (`notificationSetting`):\n\n- `ALL`: Receive notifications for all messages.\n- `MAIN_CONVERSATIONS`: Receive notifications for main conversations only.\n- `FOR_YOU`: Receive notifications for mentions, @all, and followed threads (not supported in 1:1 direct messages).\n- `OFF`: Turn off all notifications.\n\nNote: 1:1 Direct Messages do not support `FOR_YOU`. Setting `FOR_YOU` on a 1:1 DM is invalid and will return an `INVALID_ARGUMENT` error.\n\nSupported Mute States (`muteSetting`):\n\n- `UNMUTED`: Unmute the conversation. Notifications are delivered according to `notificationSetting`.\n- `MUTED`: Mute the conversation. Suppresses all notifications regardless of `notificationSetting`.\n\nSupported Thread Follow States (`followState`):\n\n- `FOLLOWED`: Follow the thread and receive notifications for new replies.\n- `NOT_FOLLOWED`: Unfollow the thread and stop notifications for new replies.\n\nReturns the updated `SpaceNotificationSetting` object containing `notificationSetting` and `muteSetting` (in space mode) or `threadId` and `followState` (in thread mode)."
+    },
+    {
+      "name": "get_notification_settings",
+      "description": "Retrieves space notification preferences and mute state for a conversation (Google Chat space, group chat, or direct message), or thread follow state when `threadId` is provided, for the authenticated user.\n\nPreconditions:\n\n- Space mode: `conversationId` is required (format: `spaces/{space}`) when `threadId` is not provided.\n- Thread mode: `threadId` (`spaces/{space}/threads/{thread}`) retrieves that thread's `followState` (`FOLLOWED` or `NOT_FOLLOWED`). If `conversationId` is also provided, `threadId` must belong to it.\n\nReturned Notification Frequencies (`notificationSetting`, space mode):\n\n- `ALL`: Notifications enabled for all messages.\n- `MAIN_CONVERSATIONS`: Notifications enabled for main conversations only.\n- `FOR_YOU`: Notifications enabled for @mentions, @all, and followed threads.\n- `OFF`: Notifications turned off.\n\nReturned Mute States (`muteSetting`, space mode):\n\n- `UNMUTED`: Space is not muted.\n- `MUTED`: Space is muted.\n\nReturned Thread Follow States (`followState`, thread mode):\n\n- `FOLLOWED`: User follows the thread and receives notifications for new replies.\n- `NOT_FOLLOWED`: User does not follow the thread."
     }
   ],
   "prompts": [],
@@ -29,6 +54,7 @@
   "oauth_config": {
     "name": "Google Chat",
     "server_url": "https://chatmcp.googleapis.com/mcp/v1",
+    "auth_server_url": "https://accounts.google.com",
     "client_id": "",
     "redirect_uris": ["http://localhost:8080/oauth/callback"],
     "scopes": [
@@ -36,7 +62,8 @@
       "https://www.googleapis.com/auth/chat.memberships.readonly",
       "https://www.googleapis.com/auth/chat.messages.readonly",
       "https://www.googleapis.com/auth/chat.messages.create",
-      "https://www.googleapis.com/auth/chat.users.readstate.readonly"
+      "https://www.googleapis.com/auth/chat.users.readstate",
+      "https://www.googleapis.com/auth/chat.users.spacesettings"
     ],
     "description": "Google Chat MCP Server (Google OAuth 2.0)",
     "default_scopes": [
@@ -44,7 +71,8 @@
       "https://www.googleapis.com/auth/chat.memberships.readonly",
       "https://www.googleapis.com/auth/chat.messages.readonly",
       "https://www.googleapis.com/auth/chat.messages.create",
-      "https://www.googleapis.com/auth/chat.users.readstate.readonly"
+      "https://www.googleapis.com/auth/chat.users.readstate",
+      "https://www.googleapis.com/auth/chat.users.spacesettings"
     ],
     "supports_resource_metadata": true
   },
@@ -58,13 +86,10 @@
     },
     "works_in_archestra": true
   },
-  "author": {
-    "name": "Google"
-  },
   "server": {
     "type": "remote",
     "url": "https://chatmcp.googleapis.com/mcp/v1",
-    "docs_url": "https://developers.google.com/workspace/guides/configure-mcp-servers"
+    "docs_url": "https://developers.google.com/workspace/chat/api/guides/configure-mcp-server"
   },
   "github_info": null,
   "programming_language": null

@@ -83,6 +83,49 @@ test("the terminal names the gateway as the client lists it", () => {
   ).toBeVisible();
 });
 
+// Connect all approves several apps at once: one check for all of them, no
+// logo row that marks only the last app, and no parts per app. What the
+// reader still has to do in an app stays.
+test("a Connect all approval shows one check and only the steps left to do", () => {
+  const app = (clientId: string, clientLabel: string) => ({
+    clientId,
+    clientLabel,
+    gateway: { id: "gateway-1", name: "My Gateway" },
+    mcpServerName: "archestra",
+    proxySelected: true,
+    skillsSelected: true,
+    clientSteps: null,
+  });
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <ApprovedHandoff
+        apps={[
+          app("claude-code", "Claude Code"),
+          app("codex", "Codex"),
+          { ...app("cursor", "Cursor"), clientSteps: <p>Reload Cursor.</p> },
+        ]}
+        appName="Archestra"
+        platform="macos"
+        program
+      />
+    </QueryClientProvider>,
+  );
+  expect(
+    screen.getByText(
+      "It connects Claude Code, Codex, and Cursor to Archestra on that computer. You can close this tab.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByLabelText(/ logo$/)).not.toBeInTheDocument();
+  expect(screen.queryByAltText(/ logo$/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/^What .* gets$/)).not.toBeInTheDocument();
+  expect(screen.getByText("Then, in Cursor")).toBeVisible();
+  expect(screen.getByText("Reload Cursor.")).toBeVisible();
+});
+
 function showHandoff(params: {
   clientId: string;
   label: string;
@@ -95,15 +138,19 @@ function showHandoff(params: {
       }
     >
       <ApprovedHandoff
-        clientId={params.clientId}
-        clientLabel={params.label}
+        apps={[
+          {
+            clientId: params.clientId,
+            clientLabel: params.label,
+            gateway: { id: "gateway-1", name: "My Gateway" },
+            mcpServerName: "archestra",
+            proxySelected: false,
+            skillsSelected: false,
+            clientSteps: null,
+          },
+        ]}
         appName="Archestra"
         platform={params.platform}
-        gateway={{ id: "gateway-1", name: "My Gateway" }}
-        mcpServerName="archestra"
-        proxySelected={false}
-        skillsSelected={false}
-        clientSteps={null}
       />
     </QueryClientProvider>,
   );

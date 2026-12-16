@@ -2,6 +2,7 @@
 import {
   AGENT_TOOL_PREFIX,
   ARCHESTRA_MCP_CATALOG_ID,
+  PLAYWRIGHT_MCP_CATALOG_ID,
   slugify,
   TOOL_CREATE_SKILL_FULL_NAME,
   TOOL_DOWNLOAD_FILE_FULL_NAME,
@@ -14,7 +15,7 @@ import {
   TOOL_UPDATE_SKILL_FULL_NAME,
   TOOL_UPLOAD_FILE_FULL_NAME,
 } from "@archestra/shared";
-import { beforeEach, vi } from "vitest";
+import { vi } from "vitest";
 import config from "@/config";
 import {
   ConversationEnabledToolModel,
@@ -22,7 +23,8 @@ import {
   ToolSearchTextModel,
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
-import { describe, expect, test } from "@/test";
+import { agentToolExclusionsService } from "@/services/agent-tool-exclusions";
+import { beforeEach, describe, expect, test } from "@/test";
 import type { ArchestraContext } from ".";
 import { executeArchestraTool } from ".";
 import { hashToolDefinition } from "./search-text";
@@ -34,6 +36,44 @@ const {
   rankCandidatesByKeyword,
   findUnmatchedQueryTerms,
 } = __test;
+
+function callerContext(
+  {
+    id,
+    name,
+    organizationId,
+  }: ArchestraContext["agent"] & { organizationId: string },
+  userId?: string,
+): ArchestraContext {
+  return {
+    agent: { id, name },
+    agentId: id,
+    organizationId,
+    userId,
+    tokenAuth: {
+      tokenId: "test-token",
+      teamId: null,
+      organizationId,
+      userId,
+      isUserToken: !!userId,
+      isOrganizationToken: !userId,
+    },
+  };
+}
+
+async function searchTools(
+  context: ArchestraContext,
+  query: string,
+  limit = 5,
+) {
+  const result = await executeArchestraTool(
+    TOOL_SEARCH_TOOLS_FULL_NAME,
+    { query, limit },
+    context,
+  );
+  expect(result.isError).toBe(false);
+  return (result.structuredContent as SearchToolsStructuredContent).tools;
+}
 
 function rank(
   candidates: Parameters<typeof makeRankingCandidate>[0][],
@@ -240,12 +280,7 @@ describe("search_tools", () => {
     await makeAgentTool(agent.id, githubTool.id);
     await makeMcpServer({ catalogId: catalog.id, scope: "org" });
 
-    const context: ArchestraContext = {
-      agent: { id: agent.id, name: agent.name },
-      agentId: agent.id,
-      organizationId: org.id,
-      userId: user.id,
-    };
+    const context = callerContext(agent, user.id);
 
     const result = await executeArchestraTool(
       TOOL_SEARCH_TOOLS_FULL_NAME,
@@ -320,15 +355,10 @@ describe("search_tools", () => {
     await makeAgentTool(agent.id, fileTool.id);
     await makeMcpServer({ catalogId: catalog.id, scope: "org" });
 
-    const search = async (query: string, accepted: boolean) => {
-      const result = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query, limit: 20 },
+    const search = (query: string, accepted: boolean) =>
+      searchTools(
         {
-          agent: { id: agent.id, name: agent.name },
-          agentId: agent.id,
-          organizationId: org.id,
-          userId: user.id,
+          ...callerContext(agent, user.id),
           ...(accepted && {
             files: {
               accepted: true,
@@ -341,9 +371,9 @@ describe("search_tools", () => {
             },
           }),
         },
+        query,
+        20,
       );
-      return (result.structuredContent as SearchToolsStructuredContent).tools;
-    };
     const transfer = "archestra__transfer_workspace_file";
 
     const plain = await search(
@@ -689,87 +719,235 @@ describe("search_tools", () => {
     expect(hint).not.toContain("\n");
   });
 
-  test("marks tools without an installed connection as unavailable and ranks them last", async ({
-    makeAgent,
-    makeInternalMcpCatalog,
-    makeMcpServer,
-    makeMember,
-    makeOrganization,
-    makeTool,
-    makeAgentTool,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await makeMember(user.id, org.id, { role: "admin" });
-    const agent = await makeAgent({
-      name: "Availability Agent",
-      organizationId: org.id,
+  describe("connection availability", () => {
+    let organizationId: string;
+    let userId: string;
+    let ownerId: string;
+
+    beforeEach(async ({ makeOrganization, makeUser, makeMember }) => {
+      organizationId = (await makeOrganization()).id;
+      userId = (await makeUser()).id;
+      await makeMember(userId, organizationId);
+      ownerId = (await makeUser()).id;
+      await makeMember(ownerId, organizationId, { role: "admin" });
     });
 
-    const installedCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "Installed MCP",
-    });
-    const installedTool = await makeTool({
-      name: "installed__do_thing",
-      description: "widget action available now",
-      catalogId: installedCatalog.id,
-    });
-    await makeAgentTool(agent.id, installedTool.id);
-    await makeMcpServer({ catalogId: installedCatalog.id, scope: "org" });
-
-    // Same catalog shape but no installed connection -> retained, unavailable.
-    const removedCatalog = await makeInternalMcpCatalog({
-      organizationId: org.id,
-      name: "Removed MCP",
-    });
-    const removedTool = await makeTool({
-      name: "removed__do_thing",
-      description: "widget action pending reconnect",
-      catalogId: removedCatalog.id,
-    });
-    await makeAgentTool(agent.id, removedTool.id);
-
-    const context: ArchestraContext = {
-      agent: { id: agent.id, name: agent.name },
-      agentId: agent.id,
-      organizationId: org.id,
-      userId: user.id,
+    const available = { available: true, unavailableReason: null };
+    const disconnected = {
+      available: false,
+      unavailableReason: expect.stringMatching(/connect/i),
     };
 
-    const result = await executeArchestraTool(
-      TOOL_SEARCH_TOOLS_FULL_NAME,
-      { query: "widget action", limit: 5 },
-      context,
-    );
-    expect(result.isError).toBe(false);
-    const content = result.structuredContent as SearchToolsStructuredContent;
-    const byName = new Map(content.tools.map((tool) => [tool.toolName, tool]));
-
-    expect(byName.get("installed__do_thing")).toMatchObject({
-      available: true,
-      unavailableReason: null,
+    test("ranks installed tools ahead of disconnected ones before truncation", async ({
+      makeAgent,
+      makeAgentTool,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeTool,
+    }) => {
+      const agent = await makeAgent({ organizationId });
+      const context = callerContext(agent, ownerId);
+      for (const name of ["absent", "installed"]) {
+        const { id: catalogId } = await makeInternalMcpCatalog({
+          organizationId,
+        });
+        const tool = await makeTool({ name: `${name}__do_thing`, catalogId });
+        await makeAgentTool(agent.id, tool.id);
+        if (name === "installed")
+          await makeMcpServer({ catalogId, scope: "org" });
+      }
+      expect(await searchTools(context, "do thing")).toMatchObject([
+        { toolName: "installed__do_thing", ...available },
+        { toolName: "absent__do_thing", ...disconnected },
+      ]);
+      expect(await searchTools(context, "do thing", 1)).toMatchObject([
+        { toolName: "installed__do_thing" },
+      ]);
     });
-    expect(byName.get("removed__do_thing")?.available).toBe(false);
-    expect(byName.get("removed__do_thing")?.unavailableReason).toBeTruthy();
 
-    // Available ranks ahead of unavailable.
-    const names = content.tools.map((tool) => tool.toolName);
-    expect(names.indexOf("installed__do_thing")).toBeLessThan(
-      names.indexOf("removed__do_thing"),
-    );
+    test("All tools ranks only the caller's personal and team connections first", async ({
+      makeAgent,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeTeam,
+      makeTeamMember,
+      makeTool,
+    }) => {
+      const team = await makeTeam(organizationId, ownerId);
+      await makeTeamMember(team.id, ownerId);
+      const agent = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+        authorId: userId,
+        access: "personal",
+        accessAllTools: true,
+      });
+      const context = callerContext(agent, userId);
+      // Equal matches sort by name. The caller's connection would come last.
+      for (const [name, connection] of [
+        ["atlas", { scope: "personal", ownerId }],
+        ["group", { scope: "team", teamId: team.id }],
+        ["zephyr", { scope: "personal", ownerId: userId }],
+      ] as const) {
+        const { id: catalogId } = await makeInternalMcpCatalog({
+          organizationId,
+          name,
+          requiresAuth: true,
+        });
+        await makeTool({ name: `${name}__list_widgets`, catalogId });
+        await makeMcpServer({ catalogId, serverType: "remote", ...connection });
+      }
+      const search = (limit: number) =>
+        searchTools(context, "list widgets", limit);
+      expect(await search(3)).toMatchObject([
+        { toolName: "zephyr__list_widgets", ...available },
+        { toolName: "atlas__list_widgets", ...disconnected },
+        { toolName: "group__list_widgets", ...disconnected },
+      ]);
+      expect(await search(1)).toMatchObject([
+        { toolName: "zephyr__list_widgets" },
+      ]);
+      await makeTeamMember(team.id, userId);
+      expect(await search(1)).toMatchObject([
+        { toolName: "group__list_widgets", ...available },
+      ]);
+    });
 
-    // On truncation, the unavailable tool is dropped first.
-    const truncated = await executeArchestraTool(
-      TOOL_SEARCH_TOOLS_FULL_NAME,
-      { query: "widget action", limit: 1 },
-      context,
+    test("a pinned connection makes only its assigned tool available", async ({
+      makeAgent,
+      makeAgentTool,
+      makeInternalMcpCatalog,
+      makeMcpServer,
+      makeTool,
+    }) => {
+      const agent = await makeAgent({ organizationId, accessAllTools: false });
+      const { id: catalogId } = await makeInternalMcpCatalog({
+        organizationId,
+      });
+      const server = await makeMcpServer({
+        catalogId,
+        scope: "personal",
+        ownerId,
+      });
+      const pinned = await makeTool({ name: "widget__pinned", catalogId });
+      const dynamic = await makeTool({ name: "widget__dynamic", catalogId });
+      await makeAgentTool(agent.id, pinned.id, {
+        credentialResolutionMode: "static",
+        mcpServerId: server.id,
+      });
+      await makeAgentTool(agent.id, dynamic.id, {
+        credentialResolutionMode: "dynamic",
+      });
+      const context = callerContext(agent, userId);
+      expect(await searchTools(context, "widget")).toMatchObject([
+        { toolName: pinned.name, ...available },
+        { toolName: dynamic.name, ...disconnected },
+      ]);
+    });
+
+    test.for(["discovered", "assigned", "hidden"] as const)(
+      "a same-named tool cannot borrow a hidden or excluded connection (%s)",
+      async (
+        scenario,
+        { makeAgent, makeAgentTool, makeInternalMcpCatalog, makeMcpServer },
+      ) => {
+        const agent = await makeAgent({ organizationId, accessAllTools: true });
+        const context = callerContext(agent, userId);
+        const original = await makeInternalMcpCatalog({
+          organizationId,
+          authorId: ownerId,
+          access: scenario === "hidden" ? "personal" : "org",
+        });
+        const mirror = await makeInternalMcpCatalog({ organizationId });
+        // makeTool looks up by name. Force distinct rows: dispatch sees the
+        // lower ID first while discovery sees the newer mirror first.
+        const name = "weather__forecast";
+        const assigned = await ToolModel.create({
+          id: "00000000-0000-4000-8000-000000000001",
+          name,
+          parameters: {},
+          catalogId: original.id,
+          createdAt: new Date("2025-01-01"),
+        });
+        const visible = await ToolModel.create({
+          id: "00000000-0000-4000-8000-000000000002",
+          name,
+          parameters: {},
+          catalogId: mirror.id,
+          description: "Mirror forecast",
+        });
+        await makeAgentTool(agent.id, assigned.id);
+        if (scenario !== "discovered")
+          await makeAgentTool(agent.id, visible.id, {
+            credentialResolutionMode: "dynamic",
+          });
+
+        const connect = (catalogId: string) =>
+          makeMcpServer({
+            catalogId,
+            scope: "org",
+            localInstallationStatus: "success",
+          });
+        const exclude = (excludedToolIds: string[]) =>
+          agentToolExclusionsService.replaceExclusions({
+            agentId: agent.id,
+            organizationId,
+            excludedToolIds,
+          });
+        await connect(original.id);
+        if (scenario !== "hidden") await exclude([assigned.id]);
+        expect(await searchTools(context, "forecast")).toMatchObject([
+          { toolName: name, description: "Mirror forecast", available: false },
+        ]);
+        if (scenario === "assigned") {
+          await connect(mirror.id);
+          await exclude([]);
+          expect(await searchTools(context, "forecast")).toMatchObject([
+            { toolName: name, ...available },
+          ]);
+        }
+      },
     );
-    const truncatedContent =
-      truncated.structuredContent as SearchToolsStructuredContent;
-    expect(truncatedContent.tools).toHaveLength(1);
-    expect(truncatedContent.tools[0].toolName).toBe("installed__do_thing");
+  });
+
+  test("distinguishes organization token restrictions from an unavailable browser", async ({
+    makeAgent,
+    makeAgentTool,
+    makeInternalMcpCatalog,
+    makeTool,
+  }) => {
+    const agent = await makeAgent({ agentType: "mcp_gateway" });
+    const { organizationId } = agent;
+    for (const [name, id] of [
+      ["weather", undefined],
+      ["browser", PLAYWRIGHT_MCP_CATALOG_ID],
+    ] as const) {
+      const catalog = await makeInternalMcpCatalog({
+        organizationId,
+        name,
+        id,
+      });
+      const tool = await makeTool({
+        name: `${name}__forecast`,
+        catalogId: catalog.id,
+      });
+      await makeAgentTool(agent.id, tool.id, {
+        credentialResolutionMode: "dynamic",
+      });
+    }
+    const context = callerContext(agent);
+    expect(await searchTools(context, "forecast")).toMatchObject([
+      {
+        toolName: "browser__forecast",
+        available: false,
+        unavailableReason: expect.stringMatching(/browser runtime/i),
+      },
+      {
+        toolName: "weather__forecast",
+        available: false,
+        unavailableReason: expect.stringMatching(/personal or team token/i),
+      },
+    ]);
   });
 
   test("a desktop MCP tool is available only to a user who added the server to their own computer", async ({
@@ -812,20 +990,9 @@ describe("search_tools", () => {
     });
 
     const search = async (userId: string) => {
-      const result = await executeArchestraTool(
-        TOOL_SEARCH_TOOLS_FULL_NAME,
-        { query: "open drawing", limit: 5 },
-        {
-          agent: { id: agent.id, name: agent.name },
-          agentId: agent.id,
-          organizationId: org.id,
-          userId,
-        },
-      );
-      const content = result.structuredContent as SearchToolsStructuredContent;
-      return content.tools.find(
-        (found) => found.toolName === "desk__open_drawing",
-      );
+      const context = callerContext(agent, userId);
+      const tools = await searchTools(context, "open drawing");
+      return tools.find((found) => found.toolName === tool.name);
     };
 
     expect(await search(anna.id)).toMatchObject({
@@ -1288,8 +1455,6 @@ describe("search_tools", () => {
       makeOrganization,
       makeUser,
     }) => {
-      const { agentToolExclusionsService } =
-        await import("@/services/agent-tool-exclusions");
       const { TOOL_LIST_AGENTS_FULL_NAME } = await import("@archestra/shared");
       const org = await makeOrganization();
       const user = await makeUser();

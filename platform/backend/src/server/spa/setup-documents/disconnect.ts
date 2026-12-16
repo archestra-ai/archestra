@@ -30,17 +30,23 @@ import { type DeploymentTarget, deploymentTarget } from "./deployment-target";
  * runs a connect installer. This page never reads the reference: it is in the
  * conversation already. It tells the agent what to do when a step is blocked
  * anyway, which means the reference was missing or has expired.
+ *
+ * `programApps`: the apps the deployment sets up with the `archestra` program.
+ * For these, the program takes out a setup that it lists. A computer set up
+ * before the program, or one without the program, keeps the steps for that
+ * setup.
  */
 export function disconnectDocument(
   origin: string,
   params: URLSearchParams,
+  programApps: ReadonlySet<InstallerClientId>,
 ): string {
   const client = params.get("client");
   const target = deploymentTarget(origin, params.get("base"));
   return (
     (client === "generic" ? genericInstructions(target) : null) ??
     (client === "claude-desktop" ? claudeDesktopInstructions(target) : null) ??
-    (client ? focusedInstructions(target, client) : null) ??
+    (client ? focusedInstructions(target, client, programApps) : null) ??
     pickClientInstructions(origin)
   );
 }
@@ -243,6 +249,7 @@ const GUARD_CLIENTS: Partial<Record<InstallerClientId, GuardClient>> = {
 function focusedInstructions(
   target: DeploymentTarget,
   client: string,
+  programApps: ReadonlySet<InstallerClientId>,
 ): string | null {
   if (!isInstallerClientId(client)) return null;
   const details = GUARD_CLIENTS[client === "chatgpt" ? "codex" : client];
@@ -265,10 +272,13 @@ function focusedInstructions(
       .replaceAll("{{HOST}}", target.host);
   const guardSh = `~/.archestra/${guard}-startup-guard.sh`;
   const guardPs = `$HOME\\.archestra\\${guard}-startup-guard.ps1`;
+  const program = programApps.has(client)
+    ? programSteps({ target, client })
+    : null;
   return instructions({
     target,
     label,
-    inventory: `${withOrigin(details.inventory)}
+    inventory: `${program ? `${program.inventory}\n` : ""}${withOrigin(details.inventory)}
 - Startup check: ${guardSh} (Windows: ${guardPs}) and the
   "# >>> archestra ${guard} guard >>>" block in your shell profiles
   (~/.zshrc, ~/.bashrc, ~/.bash_profile, ~/.bash_login, ~/.profile; on Windows,
@@ -278,7 +288,7 @@ function focusedInstructions(
 Read each name you need (server, marketplace, plugins, provider) from these configs.
 The variables at the top of the startup check file name exactly what it covers
 (MCP server, marketplace, plugins and URLs); trust them over a guess.`,
-    remove: `### If the startup check is installed
+    remove: `${program ? `${program.remove}\n\n` : ""}### If the startup check is installed
 
 If the guard file contains ARCHESTRA_GUARD_ACTION, it can undo every step itself:
 the same reverse steps it offers when the deployment is down. Run it directly.
@@ -301,6 +311,41 @@ ${withOrigin(details.manual)}
   .instructions files). Remove ~/.archestra only if it is then empty.`,
     finish: details.finish,
   });
+}
+
+/**
+ * For an app the `archestra` program sets up: how to tell whether the
+ * program can remove the setup on this computer (its list changes nothing),
+ * and the command that removes it. The program takes out only what it lists
+ * and revokes only that setup; a setup it does not list keeps the steps
+ * after these.
+ */
+function programSteps(params: {
+  target: DeploymentTarget;
+  client: InstallerClientId;
+}): { inventory: string; remove: string } {
+  const { client } = params;
+  // The receipt names the address the program connected to: this origin.
+  const { origin } = params.target;
+  return {
+    inventory: `- The archestra program: run archestra disconnect --list --json. It changes nothing.
+  When it lists ${client} with its deployment at ${origin}, the program removes that
+  setup: go to step 2. That holds for a setup of an earlier version too (its status is
+  "earlier_version"). When archestra is not on PATH, run ~/.archestra/bin/archestra
+  (Windows: $HOME\\.archestra\\bin\\archestra.exe) instead. When neither runs, or the list
+  has no ${client} at ${origin}, check the items below.`,
+    remove: `### If the archestra program lists it
+
+Run archestra disconnect ${client} (with the full path from step 1 when archestra is not on
+PATH). It asks nothing, opens no browser and needs no sign-in. It removes the setup and its
+startup check from this computer, and revokes this computer's setup on ${origin}. The
+user's other computers stay connected. A setup of an earlier version left nothing to revoke
+it with: the program removes it from this computer and says that ${origin} still lists it.
+Pass that on in your report. It keeps a value that the user changed after the
+setup, and names it. If it reports a failure, stop and tell the user what it printed: do
+not remove the setup by hand. Then go to step 3. The rest of this step is for a setup that
+the program does not list.`,
+  };
 }
 
 /**

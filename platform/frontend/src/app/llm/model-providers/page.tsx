@@ -591,6 +591,8 @@ export default function ApiKeysPage() {
           <div className="flex items-center gap-2 whitespace-nowrap">
             {row.original.isSystem ||
             row.original.secretId ||
+            row.original.secretStorageType === "vault" ||
+            row.original.secretStorageType === "database" ||
             isProviderApiKeyOptional({
               provider: row.original.provider,
               azureEntraIdEnabled: azureOpenAiEntraIdEnabled === true,

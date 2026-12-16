@@ -922,6 +922,7 @@ function CatalogItemDetails({
                   catalogId={item.id}
                   memberView={isMemberView}
                   onDirtyChange={setPermissionsDirty}
+                  lockedReason={lockedReason && `${lockedReason}.`}
                 />
               )}
               {/* Playwright has no installations or access to manage: the

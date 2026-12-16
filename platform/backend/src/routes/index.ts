@@ -22,6 +22,7 @@ export { default as chatopsRoutes } from "./chatops";
 export { default as chatopsJiraRoutes } from "./chatops-jira/chatops-jira.routes";
 export { default as chatopsJiraWebhookRoutes } from "./chatops-jira-webhook";
 export { default as clientConnectionRoutes } from "./client-connection/client-connection.routes";
+export { default as clientConnectionRunRoutes } from "./client-connection-run/client-connection-run.routes";
 export { default as configRoutes } from "./config";
 export { default as connectedClientRoutes } from "./connected-client/connected-client.routes";
 export { default as connectionSetupRoutes } from "./connection-setup/connection-setup.routes";
@@ -115,6 +116,7 @@ export { default as runtimeCredentialRoutes } from "./runtime-credential/runtime
 export { default as scheduleTriggerRoutes } from "./schedule-trigger";
 export { default as secretsRoutes } from "./secrets";
 export { default as serviceAccountRoutes } from "./service-account";
+export { default as sessionUploadRoutes } from "./session-upload/session-upload.routes";
 export { default as sessionRoutes } from "./session/session.routes";
 export { default as siteNotificationRoutes } from "./site-notification";
 export { default as externalMcpSkillRoutes } from "./skill/external-mcp-skill.routes";

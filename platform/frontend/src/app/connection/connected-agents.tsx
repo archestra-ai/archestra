@@ -2,7 +2,8 @@
 
 // The user's own connected agents: which one they connected last, the
 // Manage dialog to disconnect any of them, and how disconnecting works
-// before anything is connected.
+// before anything is connected. An agent that the `archestra` program took
+// off its computer and kept to connect again is listed too, as disconnected.
 
 import {
   cursorDisconnectCommand,
@@ -11,7 +12,7 @@ import {
   startupGuardDisconnectCommand,
   startupGuardStem,
 } from "@archestra/shared/connection-setup";
-import { ChevronDown, History, Unplug } from "lucide-react";
+import { History, Trash2, Unplug } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { Button } from "@/components/ui/button";
@@ -29,7 +30,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { useConnectManifest } from "@/lib/connect-program.query";
 import {
   type ConnectedClient,
   useConnectedClients,
@@ -46,12 +47,24 @@ import {
 } from "./clients";
 import type { ConnectPageData } from "./connect-page-data";
 import { fmt, nameOf, plural, TextButton } from "./connect-page-parts";
-import { readsPrompts } from "./manual-setup";
+import { ProgramLinkButton } from "./connect-program-setup";
+import {
+  connectsWithProgram,
+  disconnectProgramCommand,
+  offersProgramLinks,
+  programLink,
+} from "./connect-program.utils";
+import { RunParts } from "./connect-run";
+import { DetailsFold } from "./details-fold";
+import { readsPrompts, setupModeFor } from "./manual-setup";
 import { detectPlatform } from "./platform.utils";
 
 /** No traffic for this long and the agent reads as idle in Manage. */
 const IDLE_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** How often, and how long, the connected card asks for the program's report. */
+const NEW_REPORT_POLL_MS = 3000;
+const NEW_REPORT_WAIT_MS = 10 * 60_000;
 
 /** A connected agent the Connect page knows how to show. */
 export interface ConnectedAgent extends ConnectedClient {
@@ -62,7 +75,8 @@ export interface ConnectedAgent extends ConnectedClient {
  * The user's connected agents, newest connect first, and the one marked as
  * last connected: the newest connect we have also seen traffic from. A setup
  * that never made a gateway or LLM proxy call may have failed or been
- * removed, so it is never the one marked. A failed read shows nothing.
+ * removed, so it is never the one marked, and neither is one that is
+ * disconnected on its computer. A failed read shows nothing.
  */
 export function useConnectedAgents(): {
   agents: ConnectedAgent[];
@@ -75,7 +89,8 @@ export function useConnectedAgents(): {
   }));
   return {
     agents,
-    lastConnected: agents.find((a) => a.lastSeenAt !== null) ?? null,
+    lastConnected:
+      agents.find((a) => !a.disconnectedAt && a.lastSeenAt !== null) ?? null,
   };
 }
 
@@ -148,7 +163,11 @@ export function LastConnectedMark({
   );
 }
 
-/** "Manage" next to the picker: the connected agents, one disconnect each. */
+/**
+ * "Manage" next to the picker: the connected agents, one disconnect each.
+ * One that is disconnected on its computer says so, and its button forgets
+ * it: the setup is revoked at once, as nothing of it is left to clean up.
+ */
 export function ManageAgents({
   data,
   agents,
@@ -163,6 +182,7 @@ export function ManageAgents({
   const [disconnecting, setDisconnecting] = useState<ConnectedAgent | null>(
     null,
   );
+  const forget = useDisconnectConnectedClient({ quiet: true });
   // Revoking drops the agent from the list, which closes its dialog.
   const current = disconnecting
     ? (agents.find((a) => a.clientId === disconnecting.clientId) ?? null)
@@ -195,28 +215,53 @@ export function ManageAgents({
                     <div className="truncate text-sm font-medium">
                       {agent.client.label}
                     </div>
-                    <div
-                      className="truncate text-xs text-muted-foreground"
-                      title={agent.deviceNames.join(", ") || undefined}
-                    >
-                      {`Connected ${formatRelativeTimeFromNow(agent.lastConnectedAt)}`}
-                      {agent.deviceNames.length > 0
-                        ? ` on ${agent.deviceNames.join(", ")}`
-                        : ""}
-                    </div>
-                    <ActivityLine agent={agent} />
+                    {agent.disconnectedAt ? (
+                      <div className="text-xs text-muted-foreground">
+                        {disconnectedLine(agent.deviceNames)}
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          className="truncate text-xs text-muted-foreground"
+                          title={agent.deviceNames.join(", ") || undefined}
+                        >
+                          {`Connected ${formatRelativeTimeFromNow(agent.lastConnectedAt)}`}
+                          {agent.deviceNames.length > 0
+                            ? ` on ${agent.deviceNames.join(", ")}`
+                            : ""}
+                        </div>
+                        <ActivityLine agent={agent} />
+                        <ReportedSetup
+                          report={agent}
+                          app={nameOf(agent.client)}
+                          className="mt-1.5"
+                        />
+                      </>
+                    )}
                   </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setOpen(false);
-                      setDisconnecting(agent);
-                    }}
-                  >
-                    <Unplug />
-                    Disconnect
-                  </Button>
+                  {agent.disconnectedAt ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={forget.isPending}
+                      onClick={() => forget.mutate(agent.clientId)}
+                    >
+                      <Trash2 />
+                      <span>Forget</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setOpen(false);
+                        setDisconnecting(agent);
+                      }}
+                    >
+                      <Unplug />
+                      <span>Disconnect</span>
+                    </Button>
+                  )}
                 </li>
               ))}
             </ul>
@@ -243,6 +288,88 @@ export function ManageAgents({
       />
     </>
   );
+}
+
+/** The line of an agent that is disconnected on the computers it was on. */
+function disconnectedLine(computers: string[]): string {
+  const where = computers.length > 0 ? ` on ${computers.join(", ")}` : "";
+  return `Disconnected${where}. It can connect again without approval.`;
+}
+
+/**
+ * What the `archestra` program reported of an agent's newest setup: each
+ * part with its state, and the sign-in to the MCP gateway: done, or what to
+ * do while it is not. Nothing for a setup it reported nothing about.
+ */
+function ReportedSetup({
+  report,
+  app,
+  className,
+}: {
+  report: Pick<ConnectedClient, "parts" | "signIn">;
+  app: string;
+  className?: string;
+}) {
+  const parts = report.parts ?? [];
+  const signInNeeded =
+    report.signIn && report.signIn.state !== "done"
+      ? (report.signIn.howTo ?? `Sign in to it in ${app}.`)
+      : null;
+  const signedIn = report.signIn?.state === "done";
+  if (parts.length === 0 && !signInNeeded && !signedIn) return null;
+  return (
+    <RunParts
+      parts={parts}
+      signInNeeded={signInNeeded}
+      signedIn={signedIn}
+      className={className}
+    />
+  );
+}
+
+/**
+ * On the connected card of a connect the program makes from its command: what
+ * it reports of the new setup, once it does. A report from before the card
+ * opened is of an earlier setup, so it is not shown. The page reads the list
+ * again every few seconds until the report comes, and while the sign-in it
+ * reports is still under way, for ten minutes at most.
+ */
+export function NewSetupReport({
+  clientId,
+  app,
+  className,
+}: {
+  clientId: string;
+  app: string;
+  className?: string;
+}) {
+  const [openedAt] = useState(() => Date.now());
+  // When the program last reported, as the card first read it.
+  const [before, setBefore] = useState<string | null | undefined>(undefined);
+  const reportOf = (data: ConnectedClient[] | undefined) =>
+    data?.find((c) => c.clientId === clientId);
+  const isNew = (report: ConnectedClient | undefined) =>
+    before !== undefined &&
+    !!report?.reportedAt &&
+    report.reportedAt !== before;
+  const { data } = useConnectedClients({
+    refetchInterval: (latest) => {
+      const fresh = reportOf(latest);
+      const settled = isNew(fresh) && fresh?.signIn?.state !== "needed";
+      return settled || Date.now() - openedAt > NEW_REPORT_WAIT_MS
+        ? false
+        : NEW_REPORT_POLL_MS;
+    },
+  });
+  const report = reportOf(data);
+  const loaded = data !== undefined;
+  const reportedAt = report?.reportedAt ?? null;
+  useEffect(() => {
+    if (loaded && before === undefined) setBefore(reportedAt);
+  }, [loaded, before, reportedAt]);
+  return report && isNew(report) ? (
+    <ReportedSetup report={report} app={app} className={className} />
+  ) : null;
 }
 
 /**
@@ -361,6 +488,8 @@ export function DisconnectLine({
   agents: ConnectedAgent[];
 }) {
   const [howTo, setHowTo] = useState(false);
+  // One that is disconnected on its computer is listed in Manage, not counted.
+  const connected = agents.filter((agent) => !agent.disconnectedAt).length;
   return (
     <span className="text-xs text-muted-foreground">
       You can disconnect at any time ·{" "}
@@ -368,7 +497,7 @@ export function DisconnectLine({
         <TextButton onClick={() => setHowTo(true)}>How it works</TextButton>
       ) : (
         <>
-          {fmt(agents.length)} connected ·{" "}
+          {connected > 0 && <span>{fmt(connected)} connected · </span>}
           <ManageAgents
             data={data}
             agents={agents}
@@ -489,7 +618,61 @@ function LocalDisconnectSteps({ data, client, revoke }: DisconnectStepsProps) {
         : [`The ${data.appName} MCP entry in your agent's config`])),
   ];
   const shell = windows ? "Windows PowerShell" : "macOS or Linux";
-  const terminal =
+  // Where the Connect page sets this app up with the `archestra` program (its
+  // terminal command, decided the same way), the program takes the setup out
+  // again. The page read the manifest before it showed anything, so this
+  // reads its cache. The dialog cannot tell a computer that today's installer
+  // set up (the connected list does not say how each setup was made); the
+  // cleanup prompt's instructions can.
+  const { data: manifest } = useConnectManifest({
+    platform: detectPlatform(),
+  });
+  const program =
+    setupModeFor(client) === "script" &&
+    connectsWithProgram({
+      manifest: manifest ?? null,
+      clientId: client.id,
+      origin: window.location.origin,
+    });
+  // Where the program's links work, a button starts its disconnect: the
+  // program asks in its terminal window before it changes anything.
+  const linksHere =
+    program &&
+    offersProgramLinks({
+      manifest: manifest ?? null,
+      platform: detectPlatform(),
+    });
+  const programTerminal = program ? (
+    <div className="space-y-2">
+      {linksHere ? (
+        <>
+          <p className="text-muted-foreground">
+            {`If ${nameOf(client)} won't run it, disconnect it yourself:`}
+          </p>
+          <ProgramLinkButton
+            link={programLink({ action: "disconnect", clientId: client.id })}
+            icon={<Unplug />}
+            label="Disconnect on this computer"
+            note={`Your browser asks to open ${data.appName}. A terminal window asks you to confirm.`}
+            nothingOpened="Nothing opened? Run the command below."
+            variant="outline"
+          />
+          <p className="pt-2 text-muted-foreground">
+            Or run this in a terminal:
+          </p>
+        </>
+      ) : (
+        <p className="text-muted-foreground">
+          {`If ${nameOf(client)} won't run it, run this in a terminal yourself:`}
+        </p>
+      )}
+      <CopyPrompt text={disconnectProgramCommand(client.id)} />
+      <p className="text-muted-foreground">
+        {`The command removes the setup from this computer only. It needs the ${data.appName} CLI, which archestra connect installs.`}
+      </p>
+    </div>
+  ) : null;
+  const installerTerminal =
     guard || client.id === "pi" || client.id === "cursor" ? (
       <div className="space-y-2">
         <p className="text-muted-foreground">
@@ -513,6 +696,7 @@ function LocalDisconnectSteps({ data, client, revoke }: DisconnectStepsProps) {
         />
       </div>
     ) : null;
+  const terminal = programTerminal ?? installerTerminal;
   const cleanup = (
     <div className="space-y-3">
       {client.id === "chatgpt" && terminal}
@@ -551,7 +735,6 @@ function LocalDisconnectSteps({ data, client, revoke }: DisconnectStepsProps) {
   ];
   // First what disconnecting does, then how.
   // The list of what's removed stays folded until asked for.
-  const [details, setDetails] = useState(false);
   const preamble = (
     <div className="mb-5 space-y-2.5">
       <p className="text-muted-foreground">
@@ -559,30 +742,13 @@ function LocalDisconnectSteps({ data, client, revoke }: DisconnectStepsProps) {
         computer
         {revoke ? `, then revokes its access to ${data.appName}` : ""}.
       </p>
-      {/* The toggle and the list it opens are one block. */}
-      <div className="rounded-lg border bg-muted/30 text-xs">
-        <UnstyledButton
-          type="button"
-          aria-expanded={details}
-          onClick={() => setDetails(!details)}
-          className="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        >
-          {details ? "Hide details" : "Show details"}
-          <ChevronDown
-            className={cn(
-              "size-3.5 transition-transform",
-              details && "rotate-180",
-            )}
-          />
-        </UnstyledButton>
-        {details && (
-          <ul className="list-disc space-y-0.5 border-t px-3 py-2 pl-7 text-muted-foreground">
-            {local.map((l) => (
-              <li key={l}>{l}</li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <DetailsFold>
+        <ul className="list-disc space-y-0.5 pl-4">
+          {local.map((l) => (
+            <li key={l}>{l}</li>
+          ))}
+        </ul>
+      </DetailsFold>
     </div>
   );
   // One step needs no numbers.

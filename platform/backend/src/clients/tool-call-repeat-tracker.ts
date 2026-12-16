@@ -8,6 +8,7 @@
 
 import {
   type DynamicToolCall,
+  InvalidToolInputError,
   NoSuchToolError,
   type StopCondition,
   type ToolSet,
@@ -81,6 +82,8 @@ export class ToolCallRepeatTracker {
    */
   private lastUnavailableFingerprint: string | null = null;
   private unavailableConsecutiveCount = 0;
+  private lastInvalidInputFingerprint: string | null = null;
+  private invalidInputConsecutiveCount = 0;
 
   /**
    * Records one tool call. Increments the consecutive count when the call
@@ -150,6 +153,32 @@ export class ToolCallRepeatTracker {
     }
   }
 
+  recordInvalidInputStep(toolCalls: readonly ObservedToolCall[]): void {
+    const fingerprints = toolCalls.flatMap((call) =>
+      call.invalid === true &&
+      typeof call.toolName === "string" &&
+      InvalidToolInputError.isInstance(call.error)
+        ? [
+            stableStringify([
+              call.toolName,
+              call.input !== undefined ? call.input : call.error.toolInput,
+            ]),
+          ]
+        : [],
+    );
+    if (fingerprints.length === 0) {
+      this.lastInvalidInputFingerprint = null;
+      this.invalidInputConsecutiveCount = 0;
+      return;
+    }
+    const fingerprint = JSON.stringify([...new Set(fingerprints)].sort());
+    this.invalidInputConsecutiveCount =
+      fingerprint === this.lastInvalidInputFingerprint
+        ? this.invalidInputConsecutiveCount + 1
+        : 1;
+    this.lastInvalidInputFingerprint = fingerprint;
+  }
+
   /**
    * Whether either streak has reached the termination ceiling. Read by
    * {@link repeatCeilingStopCondition} at each step boundary; the SDK evaluates
@@ -159,7 +188,8 @@ export class ToolCallRepeatTracker {
   hasReachedTerminationCeiling(): boolean {
     return (
       this.consecutiveCount >= REPEAT_CALL_TERMINATION_CEILING ||
-      this.unavailableConsecutiveCount >= REPEAT_CALL_TERMINATION_CEILING
+      this.unavailableConsecutiveCount >= REPEAT_CALL_TERMINATION_CEILING ||
+      this.invalidInputConsecutiveCount >= REPEAT_CALL_TERMINATION_CEILING
     );
   }
 }
@@ -224,6 +254,7 @@ export function recordUnavailableToolCallStep(
  */
 type ObservedToolCall = {
   toolName?: unknown;
+  input?: unknown;
   invalid?: boolean;
   error?: unknown;
 };

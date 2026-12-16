@@ -6,13 +6,22 @@
 //! It runs two parts side by side, until the OS stops it:
 //!
 //! - The update of the program ([`crate::update::auto_update_loop`]): it
-//!   asks Archestra for its program at the start and then every 15 minutes,
-//!   and installs a new one when Archestra allows it. It needs no MCP bridge
-//!   and no sign-in: a device with rooms only gets updates too.
+//!   asks Archestra for its program at the start and then about every
+//!   three minutes ([`crate::update::CHECK_INTERVAL`], with jitter), and
+//!   installs a new one when Archestra allows it. It needs no MCP bridge and
+//!   no sign-in: a device with rooms only gets updates too.
 //! - The MCP bridge, while it is on ([`crate::bridge::is_on`]): the device
 //!   is signed in and `archestra bridge stop` did not turn it off. It looks
 //!   every 2 seconds, so `archestra bridge stop` and `archestra bridge start`
 //!   take effect in that time, and `archestra` keeps running.
+//!
+//! The OS runs it with the config file of before contexts
+//! (`~/.archestra/mcp-bridge/config.yaml`). With that file, or with no
+//! `--config`, it runs the MCP bridge of the connected context
+//! ([`crate::contexts::bridge_config_to_run`]): a switch of context or a
+//! disconnect takes effect in the same 2 seconds, with no new start. On a
+//! computer with one Archestra that is the same file. Another `--config`
+//! names the one config file to run.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -23,7 +32,7 @@ use std::time::Duration;
 use tracing::{error, info};
 
 use crate::bridge::{self, Bridge, BridgeError, RunOptions, StartOptions, Timings};
-use crate::{layout, update};
+use crate::{contexts, layout, update};
 
 /// How often the MCP bridge part looks if the bridge is on.
 const SWITCH_CHECK_INTERVAL: Duration = Duration::from_secs(2);
@@ -73,10 +82,13 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     #[cfg(unix)]
     let shutdown = Shutdown {};
 
-    let config_path = match args.config {
-        Some(path) => std::path::absolute(&path).unwrap_or(path),
-        None => layout::bridge_config_path(&home),
-    };
+    // Another config file than the one of before contexts: the MCP bridge
+    // of that file only. Else the MCP bridge of the connected context.
+    let followed = layout::bridge_config_path(&home);
+    let pinned = args
+        .config
+        .map(|path| std::path::absolute(&path).unwrap_or(path))
+        .filter(|path| *path != followed);
     // A program that an update downloaded installed itself by now.
     update::remove_downloaded_program(&home);
     // What rooms wrote into the coding agents is as this program has it.
@@ -94,7 +106,7 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
     runtime.block_on(async {
         tokio::select! {
             () = update::auto_update_loop(auto_update.as_ref(), &in_flight) => {}
-            () = bridge_loop(&config_path, &in_flight) => {}
+            () = bridge_loop(&home, pinned.as_deref(), &in_flight) => {}
             () = shutdown.wait() => info!("stopping"),
         }
     });
@@ -123,18 +135,38 @@ fn start_downloaded_program(program: &Path) -> std::io::Result<()> {
     bridge::autostart::start_downloaded_program(program, &update::install_arguments())
 }
 
+/// The config file of the MCP bridge to run now. `None`: no MCP bridge is
+/// on. `pinned`: the config file that `--config` named; without it, the one
+/// of the connected context.
+fn config_to_run(home: &Path, pinned: Option<&Path>) -> Option<PathBuf> {
+    let config_path = match pinned {
+        Some(path) => path.to_owned(),
+        None => contexts::bridge_config_to_run(home)?,
+    };
+    bridge::is_on(&config_path).then_some(config_path)
+}
+
 /// Runs the MCP bridge while it is on. It does not return.
-async fn bridge_loop(config_path: &Path, in_flight: &Arc<AtomicUsize>) {
+async fn bridge_loop(home: &Path, pinned: Option<&Path>, in_flight: &Arc<AtomicUsize>) {
     loop {
-        wait_until(|| bridge::is_on(config_path)).await;
+        let config_path = loop {
+            if let Some(config_path) = config_to_run(home, pinned) {
+                break config_path;
+            }
+            tokio::time::sleep(SWITCH_CHECK_INTERVAL).await;
+        };
+        let config_path = config_path.as_path();
         info!("the MCP bridge starts");
         tokio::select! {
             ended = run_bridge(config_path, Arc::clone(in_flight)) => match ended {
                 Ok(()) => {
                     error!("signed out; run `archestra bridge start` again to sign in");
                     // Off until the user signs in again: not a new sign-in
-                    // at each check.
-                    if let Err(error) = bridge::turn_off(config_path) {
+                    // at each check. A config file that is gone (its context
+                    // was removed) is off already.
+                    if config_path.is_file()
+                        && let Err(error) = bridge::turn_off(config_path)
+                    {
                         error!(%error, "cannot turn the MCP bridge off");
                     }
                 }
@@ -143,7 +175,7 @@ async fn bridge_loop(config_path: &Path, in_flight: &Arc<AtomicUsize>) {
                     tokio::time::sleep(RESTART_DELAY).await;
                 }
             },
-            () = wait_until(|| !bridge::is_on(config_path)) => {
+            () = wait_until(|| config_to_run(home, pinned).as_deref() != Some(config_path)) => {
                 info!("the MCP bridge is off; `archestra bridge start` turns it on again");
             }
         }

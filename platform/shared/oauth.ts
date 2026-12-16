@@ -80,6 +80,7 @@ export const OAUTH_SCOPE_DESCRIPTIONS: Record<OAuthScope, string> = {
 export const OAUTH_ENDPOINTS = {
   authorize: "/api/auth/oauth2/authorize",
   token: "/api/auth/oauth2/token",
+  revoke: "/api/auth/oauth2/revoke",
   register: "/api/auth/oauth2/register",
   jwks: "/api/auth/jwks",
   consent: "/api/auth/oauth2/consent",

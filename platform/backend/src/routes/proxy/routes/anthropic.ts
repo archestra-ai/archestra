@@ -23,6 +23,7 @@ import {
   AnthropicModelsListResponseSchema,
   appendClaudeContextVariants,
   extractAnthropicToken,
+  listUsableModelPools,
   resolveProxyModelsApiKey,
   toAnthropicModelsList,
 } from "./proxy-model-listing";
@@ -181,13 +182,21 @@ const anthropicProxyRoutes: FastifyPluginAsyncZod = async (fastify) => {
     request: FastifyRequest,
     agentId: string | undefined,
   ) {
-    const { apiKey, baseUrl, extraHeaders } = await resolveProxyModelsApiKey({
-      request,
-      agentId,
-      provider: "anthropic",
-      token: extractAnthropicToken(request.headers),
-      allowKeyless: isAnthropicKeylessAuthEnabled(),
-    });
+    const { apiKey, baseUrl, extraHeaders, modelPoolCaller } =
+      await resolveProxyModelsApiKey({
+        request,
+        agentId,
+        provider: "anthropic",
+        token: extractAnthropicToken(request.headers),
+        allowKeyless: isAnthropicKeylessAuthEnabled(),
+        allowModelPool: true,
+      });
+    // A caller without an Anthropic key reaches Claude through its pools.
+    if (modelPoolCaller) {
+      return toAnthropicModelsList(
+        await listUsableModelPools({ ...modelPoolCaller, wire: "anthropic" }),
+      );
+    }
     logger.debug({ agentId }, "[UnifiedProxy] Listing Anthropic models");
     return toAnthropicModelsList(
       await appendClaudeContextVariants(

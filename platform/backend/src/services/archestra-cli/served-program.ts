@@ -56,8 +56,18 @@ export function parseReportedProgram(
 }
 
 /**
+ * The systems with an app: macOS, where the program also comes as
+ * Archestra.app on a disk image (`Archestra-darwin-<cpu>.dmg` in the
+ * download folder).
+ */
+const APP_TARGETS = ["darwin-arm64", "darwin-x86_64"] as const;
+
+type AppTarget = (typeof APP_TARGETS)[number];
+
+/**
  * The `archestra` programs this deployment serves: the files of the download
- * folder, one per target, and `manifest.json` with their version.
+ * folder, one per target, the macOS app of each macOS CPU when the release
+ * has it, and `manifest.json` with their version.
  */
 class ServedProgramService {
   /**
@@ -95,6 +105,38 @@ class ServedProgramService {
   }
 
   /**
+   * The macOS app for a target, Archestra.app on a disk image, or null when
+   * this deployment has none for it: another system, or a release from
+   * before the disk image. The browser saves it as `Archestra.dmg`.
+   */
+  async findAppFile(target: string): Promise<ServedProgramFile | null> {
+    const parsed = parseProgramTarget(target);
+    if (!parsed || !isAppTarget(parsed)) return null;
+    const file = path.join(
+      config.archestraCli.downloadDir,
+      `${APP_FILE_PREFIX}${parsed}.dmg`,
+    );
+    const stats = await stat(file).catch(() => null);
+    if (!stats?.isFile()) return null;
+    return {
+      path: file,
+      size: stats.size,
+      changedAtMs: stats.mtimeMs,
+      downloadName: APP_DOWNLOAD_NAME,
+    };
+  }
+
+  /** The targets this deployment serves the app for. */
+  async getAppTargets(): Promise<AppTarget[]> {
+    const found = await Promise.all(
+      APP_TARGETS.map(async (target) =>
+        (await this.findAppFile(target)) ? target : null,
+      ),
+    );
+    return found.filter((target) => target !== null);
+  }
+
+  /**
    * The program this deployment serves for a target: its version, from the
    * manifest (null with no valid manifest, as on a dev stack with a
    * hand-built program), and the SHA-256 of the file itself. Null when the
@@ -106,7 +148,7 @@ class ServedProgramService {
     const file = target ? await this.findFile(target) : null;
     if (!file) return null;
     const [version, sha256] = await Promise.all([
-      this.readVersion(),
+      this.getVersion(),
       // A file that went away or cannot be read is a file that is not there.
       this.checksum(file).catch(() => null),
     ]);
@@ -127,7 +169,7 @@ class ServedProgramService {
   }
 
   /** The version of the served programs, or null with no valid manifest. */
-  private async readVersion(): Promise<string | null> {
+  async getVersion(): Promise<string | null> {
     const text = await readFile(
       path.join(config.archestraCli.downloadDir, MANIFEST_FILE),
       "utf8",
@@ -149,6 +191,15 @@ export const servedProgramService = new ServedProgramService();
 // === Internal helpers
 
 const MANIFEST_FILE = "manifest.json";
+
+// white-label-ok: the file names of the `archestra` program's macOS app, which keeps its name in every deployment
+const APP_FILE_PREFIX = "Archestra-";
+// white-label-ok: the file names of the `archestra` program's macOS app, which keeps its name in every deployment
+const APP_DOWNLOAD_NAME = "Archestra.dmg";
+
+function isAppTarget(target: string): target is AppTarget {
+  return (APP_TARGETS as readonly string[]).includes(target);
+}
 
 /** A version: at most 32 printable ASCII characters. */
 const PROGRAM_VERSION_PATTERN = /^[\x20-\x7e]{1,32}$/;

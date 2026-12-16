@@ -8,10 +8,7 @@ import Link from "@/components/link";
 import { PageLayout } from "@/components/page-layout";
 import { SectionNav } from "@/components/section-nav";
 import { Badge } from "@/components/ui/badge";
-import {
-  useDisableInvitations,
-  useEnterpriseFeature,
-} from "@/lib/config/config.query";
+import { useEnterpriseFeature } from "@/lib/config/config.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePathname } from "@/lib/navigation";
 import { useSecretsType } from "@/lib/secrets.query";
@@ -23,6 +20,7 @@ import { AgentsSubnav } from "./agents/_parts/agents-navigation";
 import { AppearanceSubnav } from "./appearance/_parts/appearance-navigation";
 import { MessagingProvidersSubnav } from "./messaging-channels/_parts/messaging-providers";
 import { resolveSettingsSection, useSettingsTabs } from "./settings-tabs";
+import { useCanManageInvitations } from "./users/use-can-manage-invitations";
 
 const PAGE_CONFIG: Record<
   string,
@@ -131,11 +129,6 @@ const PAGE_CONFIG: Record<
 };
 
 /**
- * The invitations half of this page only exists when the deployment allows
- * invitations at all (`ARCHESTRA_AUTH_DISABLE_INVITATIONS`), so the blurb
- * stops promising it when the tab and the invite button are hidden.
- */
-/**
  * The link opens the built-in roles reference, a dialog the enterprise roles
  * page renders; without that feature there is nothing for it to open.
  */
@@ -161,8 +154,7 @@ function RolesDescription() {
 }
 
 function UsersDescription() {
-  const disableInvitations = useDisableInvitations();
-  return disableInvitations === false
+  return useCanManageInvitations()
     ? "Manage users, their roles, and user invitations."
     : "Manage users and their roles.";
 }
@@ -309,9 +301,16 @@ export default function SettingsLayout({
             settings you were not already looking at were off-screen. Below
             `lg` it is one button, 8px under the header: PageLayout pads the
             content 16px on phones and 24px from `sm`, so the pull-up follows
-            suit. */}
+            suit.
+
+            From `lg` the list sticks where it starts, 24px under the page
+            header, and fits between the header and the version line under
+            the page (6rem: the 24px above and below the list, and the 48px
+            version line). Taller, it would make even a short page scroll, and
+            scrolling over it would carry on into the page once the list hit
+            its end, sliding it under the header and moving the footer. */}
         <div className="-mt-2 grid items-start gap-2 sm:-mt-4 lg:mt-0 lg:gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
-          <div className="min-w-0 lg:sticky lg:top-6 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:rounded-lg scrollbar-sidebar">
+          <div className="min-w-0 lg:sticky lg:top-[calc(var(--page-header-height)_+_1.5rem)] lg:max-h-[calc(var(--page-scroll-height,100dvh)_-_var(--page-header-height)_-_6rem)] lg:overflow-y-auto lg:overscroll-contain lg:rounded-lg scrollbar-sidebar">
             <SectionNav
               label="Settings sections"
               items={tabs.map((tab) =>

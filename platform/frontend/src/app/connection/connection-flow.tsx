@@ -5,16 +5,8 @@ import { type ReactNode, useMemo, useState } from "react";
 import { AgentSelector } from "@/components/agent-selector";
 import { ConnectStep } from "@/components/connect-rail";
 import Link from "@/components/link";
-import {
-  useAgentOptionsByIds,
-  useAgentOptionsPage,
-} from "@/lib/agent-options.query";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import {
-  CONNECTION_GATEWAY_FILTERS,
-  CONNECTION_GATEWAY_PAGE_SIZE,
-  CONNECTION_GATEWAY_REFERENCE_FILTERS,
-} from "@/lib/connection-approval-seed";
+import { CONNECTION_GATEWAY_FILTERS } from "@/lib/connection-approval-seed";
 import { useSearchParams } from "@/lib/navigation";
 import { isInstallerClientId, visibleClients } from "./clients";
 import { ConnectCommandPanel } from "./connect-command-panel";
@@ -30,6 +22,7 @@ import {
   SkillsMarketplaceStep,
   useSkillsMarketplaceVisible,
 } from "./skills-marketplace-step";
+import { useConnectionGateways } from "./use-connection-gateways";
 import { useUpdateUrlParams } from "./use-update-url-params";
 
 interface ConnectionFlowProps {
@@ -73,9 +66,6 @@ export function ConnectionFlow({
 
   const updateUrlParams = useUpdateUrlParams();
 
-  const { data: canReadMcpGateway } = useHasPermissions({
-    mcpGateway: ["read"],
-  });
   const { data: canReadLlmProxy } = useHasPermissions({ llmProxy: ["read"] });
 
   const shownClients = useMemo(
@@ -97,30 +87,18 @@ export function ConnectionFlow({
 
   // The same filters the server seed reads for an approval document.
   const gatewayFilters = CONNECTION_GATEWAY_FILTERS;
-  const gatewayPage = useAgentOptionsPage({
-    filters: gatewayFilters,
-    limit: CONNECTION_GATEWAY_PAGE_SIZE,
-    enabled: canReadMcpGateway === true,
-  });
-  const { data: gatewayReferences } = useAgentOptionsByIds({
-    ids: [
+  const {
+    canRead: canReadMcpGateway,
+    gateways: mcpGateways,
+    loading: mcpGatewaysLoading,
+  } = useConnectionGateways({
+    referenceIds: [
       selectedMcpId,
       urlGatewayId,
       adminDefaultMcpGatewayId,
       defaultMcpGatewayId,
-    ].filter((id): id is string => !!id),
-    // Built-ins stay hidden, matching the gateway list above.
-    filters: CONNECTION_GATEWAY_REFERENCE_FILTERS,
-    enabled: canReadMcpGateway === true,
+    ],
   });
-  const mcpGateways = [
-    ...new Map(
-      [
-        ...(gatewayPage.data?.pages[0]?.data ?? []),
-        ...(gatewayReferences ?? []),
-      ].map((gateway) => [gateway.id, gateway]),
-    ).values(),
-  ];
 
   // Connection base URL — chosen once for the whole page, threaded into each
   // instruction panel below.
@@ -224,10 +202,7 @@ export function ConnectionFlow({
           <ConnectCommandPanel
             client={client}
             mcpGateways={canReadMcpGateway ? (mcpGateways ?? []) : null}
-            mcpGatewaysLoading={
-              canReadMcpGateway === undefined ||
-              (canReadMcpGateway === true && gatewayPage.isPending)
-            }
+            mcpGatewaysLoading={mcpGatewaysLoading}
             mcpGatewayId={effectiveMcpId}
             onMcpGatewaySelect={handleMcpSelect}
             llmProxyId={

@@ -30,9 +30,9 @@ use tracing::{info, warn};
 
 pub mod at_login;
 pub mod autostart;
-mod backoff;
+pub(crate) mod backoff;
 mod channels;
-mod command_line;
+pub(crate) mod command_line;
 pub mod config;
 mod control;
 pub mod control_plane;
@@ -42,8 +42,8 @@ mod http_server;
 #[cfg(any(target_os = "linux", windows, test))]
 pub(crate) mod instance;
 mod jsonrpc;
-mod open_url;
-mod process_tree;
+pub(crate) mod open_url;
+pub(crate) mod process_tree;
 pub mod remove;
 mod report;
 pub mod sign_in;
@@ -55,8 +55,8 @@ mod stdio_server;
 pub mod stop;
 mod sync;
 mod template;
-mod timestamp;
-mod wait;
+pub(crate) mod timestamp;
+pub(crate) mod wait;
 #[cfg(windows)]
 pub(crate) mod win32;
 

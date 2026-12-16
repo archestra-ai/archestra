@@ -137,6 +137,19 @@ const NON_REPORTABLE_API_ERROR_INTERNAL_CODES = new Set([
   "database_storage_full",
 ]);
 
+/**
+ * A response the API did not write. The API answers every failure with a JSON
+ * envelope, which the SDK hands over as an object; a body that would not parse
+ * as JSON arrives as the raw string. That is a proxy, ingress or load balancer
+ * in front of the API answering in its place — its own 502 page while the
+ * backend restarts, a gateway timeout — so it is the deployment's outage to
+ * fix, not a defect here. One such outage otherwise filed a separate report
+ * from every query that was on screen.
+ */
+function isForeignErrorBody(error: ApiSdkError): boolean {
+  return typeof unwrapApiError(error) === "string";
+}
+
 export function handleApiError(
   error: ApiSdkError,
   options?: { toastOnError?: boolean },
@@ -178,6 +191,7 @@ export function handleApiError(
 
   const internalCode = getApiErrorInternalCode(error);
   const isExpected =
+    isForeignErrorBody(error) ||
     (errorType !== undefined &&
       NON_REPORTABLE_API_ERROR_TYPES.has(errorType)) ||
     (internalCode !== undefined &&

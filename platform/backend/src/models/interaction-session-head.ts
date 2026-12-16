@@ -1,4 +1,4 @@
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import db, { schema, withDbTransaction } from "@/database";
 import logger from "@/logging";
 import { registerProcessLocalCache } from "@/process-local-cache-registry";
@@ -45,6 +45,8 @@ class InteractionSessionHeadModel {
     interactionFilter: SQL | undefined;
     userId?: string;
     sessionKey?: string;
+    /** Any of these session keys. */
+    sessionKeys?: string[];
     before: { createdAt: string; id: string } | null;
     limit: number;
   }): Promise<
@@ -56,6 +58,9 @@ class InteractionSessionHeadModel {
     if (params.userId) conditions.push(eq(head.userId, params.userId));
     if (params.sessionKey) {
       conditions.push(eq(head.sessionKey, params.sessionKey));
+    }
+    if (params.sessionKeys) {
+      conditions.push(inArray(head.sessionKey, params.sessionKeys));
     }
     if (params.before) {
       // Same direction on both columns, so the row comparison is an index

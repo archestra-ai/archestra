@@ -1,0 +1,840 @@
+import { z } from "zod";
+import {
+  INSTALLER_CLIENT_IDS,
+  type InstallerClientId,
+} from "./connection-setup";
+
+/**
+ * Shapes and constants of `archestra connect` and `archestra disconnect`: the
+ * plan a redeemed ticket returns, its steps, the manifest that tells the
+ * program which apps this deployment sets up, and the context file that a
+ * download of the program brings with it.
+ *
+ * The `archestra` program mirrors these shapes as serde types in
+ * `archestra-cli/src/connect/`. Every stored or sent shape carries
+ * `format: CONNECT_FORMAT`; a program that meets a higher format changes
+ * nothing and asks for an update.
+ */
+
+export const CONNECT_FORMAT = 1;
+
+// ===================================================================
+// Paths
+// ===================================================================
+
+/**
+ * Folders a plan names a path by; the program resolves each on the computer.
+ * - `home`: the user's home folder.
+ * - `archestraDir`: `{home}/.archestra`.
+ * - `claudeConfigDir`: `CLAUDE_CONFIG_DIR` when set and not empty, else
+ *   `{home}/.claude`.
+ * - `claudeConfigHome`: the folder of `.claude.json`: `CLAUDE_CONFIG_DIR` when
+ *   set and not empty, else `{home}`.
+ * - `codexHome`: Codex's folder: `CODEX_HOME` when set and not empty, else
+ *   `{home}/.codex`.
+ */
+export const CONNECT_PATH_BASES = [
+  "home",
+  "archestraDir",
+  "claudeConfigDir",
+  "claudeConfigHome",
+  "codexHome",
+] as const;
+
+/**
+ * A path below one of {@link CONNECT_PATH_BASES}. `rel` is `/`-separated, not
+ * absolute, and has no empty, `.` or `..` segment. It is empty only when the
+ * base folder itself is the target.
+ */
+export const ConnectPathRefSchema = z.strictObject({
+  base: z.enum(CONNECT_PATH_BASES),
+  rel: z
+    .string()
+    .max(1024)
+    .refine(isPlainRelativePath, "must be a plain relative path"),
+});
+
+export type ConnectPathRef = z.infer<typeof ConnectPathRefSchema>;
+
+// ===================================================================
+// Steps
+// ===================================================================
+
+/** The part of an app's setup a step belongs to; absent: the app as a whole. */
+export const ConnectPartSchema = z.enum([
+  "tools",
+  "proxy",
+  "skills",
+  "plugins",
+  "launch",
+]);
+
+const KeyPathSchema = z.array(z.string()).min(1).max(32);
+
+/** A key, or every key of the object at that depth. */
+const KeySegmentSchema = z.union([
+  z.string(),
+  z.strictObject({ anyKey: z.literal(true) }),
+]);
+
+const JsonRemoveFields = {
+  file: ConnectPathRefSchema,
+  at: z.array(KeySegmentSchema).min(1).max(32),
+  /** Remove only a string value that starts with one of these. */
+  when: z
+    .strictObject({ stringStartsWith: z.array(z.string().min(1)).optional() })
+    .optional(),
+};
+
+const StepBase = {
+  /** Unique in the plan, stable across revisions for the same target. */
+  id: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/),
+  /** One line the terminal prints before the step. */
+  say: z.string().optional(),
+  part: ConnectPartSchema.optional(),
+};
+
+export const ConnectStepSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("fileWrite"),
+    path: ConnectPathRefSchema,
+    content: z.string(),
+    mode: z.enum(["private", "readable", "executable"]).optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("jsonSet"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    /**
+     * Any JSON value. Not `z.json()`: its recursive schema has no form in the
+     * OpenAPI document the API client is generated from.
+     */
+    value: z.unknown().refine((value) => value !== undefined, "is required"),
+    ifAbsent: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("jsonRemove"),
+    ...JsonRemoveFields,
+    /** The removed value was an earlier setup's own: disconnect leaves it out. */
+    owned: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("jsonListAdd"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    values: z.array(z.string()),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("jsonStringLines"),
+    file: ConnectPathRefSchema,
+    at: KeyPathSchema,
+    dropNames: z.array(z.string()),
+    lines: z.array(z.string()),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("command"),
+    /** `argv[0]` is the app's own command, or `git` when the plan needs git. */
+    argv: z.array(z.string().min(1)).min(1),
+    /** Substrings replaced in everything the program prints. */
+    redact: z.array(z.string().min(1)).optional(),
+    /** A non-zero exit prints this and the plan goes on. */
+    onFailure: z.strictObject({ warn: z.string() }).optional(),
+    /** Required: every change a plan makes can be undone. */
+    undo: z.strictObject({
+      argv: z.array(z.string().min(1)).min(1).optional(),
+      cleanup: z
+        .array(
+          z.strictObject({
+            type: z.literal("jsonRemove"),
+            ...JsonRemoveFields,
+          }),
+        )
+        .optional(),
+    }),
+    /**
+     * A key that exists exactly when the command's result is in place: of a
+     * TOML file when the file name ends in `.toml`, of a JSON file otherwise.
+     * The same goes for a `cleanup` entry.
+     */
+    present: z
+      .strictObject({ file: ConnectPathRefSchema, at: KeyPathSchema })
+      .optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("profileBlock"),
+    block: z.string().regex(/^[a-z0-9-]{1,64}$/),
+    shells: z.strictObject({
+      bash: z.string().optional(),
+      zsh: z.string().optional(),
+      powershell: z.string().optional(),
+    }),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("claudeCodeMarketplace"),
+    name: z.string().min(1),
+    /** Carries a credential: redacted in output and never stored. */
+    cloneUrl: z.string().min(1),
+    autoUpdate: z.boolean(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("tomlSet"),
+    file: ConnectPathRefSchema,
+    /** Table names, then the key. */
+    at: KeyPathSchema,
+    /**
+     * Any JSON value but null: an object becomes a table, its nested objects
+     * sub-tables. Not `z.json()`, as for `jsonSet`.
+     */
+    value: z
+      .unknown()
+      .refine(
+        (value) => value !== undefined && value !== null,
+        "is required and not null",
+      ),
+    ifAbsent: z.boolean().optional(),
+    /**
+     * Key paths inside the value that the app writes itself as well, such
+     * as Codex's approval of each tool of an MCP server (`["tools"]`). What
+     * is there is the app's, not the person's: a connect keeps it, and a
+     * disconnect takes it away with the value. Program 0.3.0 and later.
+     */
+    appKeys: z.array(KeyPathSchema).max(8).optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("tomlRemove"),
+    ...JsonRemoveFields,
+    /** The removed value was an earlier setup's own: disconnect leaves it out. */
+    owned: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("codexMarketplace"),
+    name: z.string().min(1),
+    /** Carries a credential: redacted in output and never stored. */
+    cloneUrl: z.string().min(1),
+  }),
+  z.strictObject({
+    ...StepBase,
+    type: z.literal("note"),
+    level: z.enum(["ok", "warn", "info"]),
+    text: z.string(),
+  }),
+]);
+
+export type ConnectStep = z.infer<typeof ConnectStepSchema>;
+
+// ===================================================================
+// Plan
+// ===================================================================
+
+/**
+ * How the program asks the app whether it is signed in to the gateway: it
+ * runs `argv` and reads the first line of the output that starts with
+ * `prefix`. A text of `signedOut` there means not signed in, else one of
+ * `signedIn` means signed in; anything else says nothing. Optional: a
+ * program of before ignores it.
+ */
+export const ConnectSignInCheckSchema = z.strictObject({
+  argv: z.array(z.string().min(1)).min(1),
+  prefix: z.string(),
+  signedIn: z.array(z.string().min(1)).min(1),
+  signedOut: z.array(z.string().min(1)).min(1),
+});
+
+/** What the terminal prints after an app's steps: the data of today's ending. */
+export const ConnectEndingSchema = z.strictObject({
+  parts: z.array(z.strictObject({ name: z.string(), detail: z.string() })),
+  /** The program runs `argv` after the steps; `howTo` is printed. */
+  signIn: z
+    .strictObject({
+      argv: z.array(z.string().min(1)).min(1).nullable(),
+      howTo: z.string(),
+      check: ConnectSignInCheckSchema.optional(),
+      /**
+       * `argv` runs only in a terminal: with no person at one, the program
+       * runs it in a pseudo-terminal that no one sees. A program of before
+       * ignores it.
+       */
+      terminal: z.boolean().optional(),
+      /**
+       * The app's own command that clears its sign-in to the gateway, with
+       * no terminal. The program runs it after a connect's steps and before
+       * the sign-in, and before a disconnect takes the setup off. A program
+       * of before ignores it.
+       */
+      signOut: z.array(z.string().min(1)).min(1).optional(),
+    })
+    .nullable(),
+  /** Printed, never run: the program starts no app. */
+  launch: z.array(z.string().min(1)).min(1).nullable(),
+  notes: z.array(z.string()),
+});
+
+/** One app's setup, as a redeemed ticket returns it. */
+export const ConnectPlanSchema = z
+  .strictObject({
+    format: z.literal(CONNECT_FORMAT),
+    clientId: z.enum(INSTALLER_CLIENT_IDS),
+    /** A uuid from this server; any string, as the program reads it. */
+    setupId: z.string().min(1),
+    revision: z.number().int().nonnegative(),
+    /** The origin the program redeemed on, without `/v1`. */
+    baseUrl: z.string().min(1),
+    deploymentId: z.string().nullable(),
+    /** A step runs git (plugins and skills): the program checks it first. */
+    needsGit: z.boolean(),
+    steps: z.array(ConnectStepSchema),
+    ending: ConnectEndingSchema,
+    /**
+     * The setup's token, the only secret the receipt keeps: it revokes the
+     * setup, reports its result and gets its fresh plan, and nothing else.
+     * A fresh plan carries a new one, and the one before it stops working.
+     */
+    revokeToken: z.string(),
+  })
+  .superRefine((plan, ctx) => {
+    const seen = new Set<string>();
+    plan.steps.forEach((step, index) => {
+      if (seen.has(step.id)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", index, "id"],
+          message: `step id ${step.id} is used twice`,
+        });
+      }
+      seen.add(step.id);
+    });
+  });
+
+export type ConnectPlan = z.infer<typeof ConnectPlanSchema>;
+
+// ===================================================================
+// Manifest
+// ===================================================================
+
+/** How the program finds an app on the computer. */
+export const ConnectProbeSchema = z.discriminatedUnion("kind", [
+  /** A program on PATH (with the PATHEXT lookup on Windows). */
+  z.strictObject({ kind: z.literal("command"), name: z.string().min(1) }),
+  /** A file or folder; only on the listed systems when `os` is given. */
+  z.strictObject({
+    kind: z.literal("path"),
+    path: ConnectPathRefSchema,
+    os: z.array(z.enum(["macos", "linux", "windows"])).optional(),
+  }),
+]);
+
+export type ConnectProbe = z.infer<typeof ConnectProbeSchema>;
+
+/**
+ * A path an app's setup may change, and who else writes it. `keeps` says what
+ * keeps that writer's changes: it takes its own lock (`ownLock`), it is closed
+ * first (`closedFirst`), it only reads (`readsOnly`), or it reads the file
+ * again before each write (`rereads`).
+ */
+export const ConnectFootprintEntrySchema = z.strictObject({
+  path: ConnectPathRefSchema,
+  folder: z.boolean().optional(),
+  writers: z.array(
+    z.strictObject({
+      who: z.string(),
+      keeps: z.enum(["ownLock", "closedFirst", "readsOnly", "rereads"]),
+    }),
+  ),
+});
+
+export type ConnectFootprintEntry = z.infer<typeof ConnectFootprintEntrySchema>;
+
+/** What a deployment tells the program before a run. Nothing in it is secret. */
+export const ConnectManifestSchema = z.object({
+  format: z.literal(CONNECT_FORMAT),
+  /** Stable id of this deployment; every receipt stores it. */
+  deploymentId: z.string().nullable(),
+  /** The organization's app name, for the terminal. */
+  appName: z.string(),
+  /** The program this deployment serves; null without a valid manifest file. */
+  programVersion: z.string().nullable(),
+  /** SHA-256 of the served file for the asked target. */
+  programSha256: z.string().nullable(),
+  /**
+   * The targets this deployment serves the macOS app for
+   * (`GET /api/archestra-cli/:target/app`, Archestra.app zipped). Empty for a
+   * release from before the app: a Mac then gets the bare program and its
+   * terminal command. A program of before ignores it.
+   */
+  appTargets: z.array(z.enum(["darwin-arm64", "darwin-x86_64"])),
+  /**
+   * The release version of this deployment (`1.6.0`, `1.6.0-rc.1`); null
+   * for a build that is no release. A program that this deployment serves
+   * belongs to this release line. The program refuses to switch to a
+   * deployment of a newer line than its own.
+   */
+  platformVersion: z.string().nullable(),
+  minProgramVersion: z.string(),
+  mcpToolPrefix: z.string(),
+  /**
+   * The optional fields that `POST /api/client-connections/result` takes.
+   * A program sends `parts` and `signIn` only when both are listed: a
+   * deployment of before lists none.
+   */
+  resultFields: z.array(z.enum(["parts", "signIn"])),
+  /**
+   * The optional fields that each app of `POST /api/client-connections`
+   * takes. A program sends `exclude` only when it is listed: the body is
+   * strict, and a deployment of before lists none.
+   */
+  startFields: z.array(z.enum(["exclude"])),
+  /**
+   * This deployment gives a redeemed setup's fresh plan for the setup's
+   * token (`POST /api/client-connections/refresh`) and takes the outcome
+   * `disconnected` in a result. A deployment of before has no such field:
+   * the program reads it as false, and every connect there is a first one.
+   */
+  setupRefresh: z.boolean(),
+  /**
+   * The brand icon of this deployment, which the tray icon shows in place
+   * of the program's own: the SHA-256, in hex, of the file that
+   * `GET /api/archestra-cli/icon` serves, and of the file for a dark
+   * surface (`?theme=dark`) when the deployment has one of its own. Null:
+   * no brand icon. A program of before ignores it.
+   */
+  icon: z
+    .object({ sha256: z.string(), darkSha256: z.string().nullable() })
+    .nullable(),
+  apps: z.array(
+    z.object({
+      id: z.enum(INSTALLER_CLIENT_IDS),
+      label: z.string(),
+      /** Shown on the Connect page; `connect` lists only enabled apps. */
+      enabled: z.boolean(),
+      /** This deployment can set the app up from the terminal. */
+      hasPlan: z.boolean(),
+      revision: z.number().int().nonnegative(),
+      minProgramVersion: z.string().nullable(),
+      command: z.string().nullable(),
+      detect: z.array(ConnectProbeSchema),
+      footprint: z.array(ConnectFootprintEntrySchema),
+      quitsApp: z.boolean(),
+    }),
+  ),
+});
+
+export type ConnectManifest = z.infer<typeof ConnectManifestSchema>;
+
+/**
+ * How one app's setup ended on the computer, as the program reports it:
+ * - `applied`: the setup is in place.
+ * - `failed`: it is not, and the deployment revokes the setup.
+ * - `disconnected`: the program took the setup off the computer and kept
+ *   it, with its token, to connect again. The deployment revokes nothing,
+ *   and the Connect page shows the setup as not connected. Only for a
+ *   deployment whose manifest has `setupRefresh`.
+ */
+export const ConnectResultOutcomeSchema = z.enum([
+  "applied",
+  "failed",
+  "disconnected",
+]);
+
+export type ConnectResultOutcome = z.infer<typeof ConnectResultOutcomeSchema>;
+
+/** The states of a part of a setup, as the program reports them. */
+export const ConnectResultPartStateSchema = z.enum(["done", "needs_step"]);
+
+/** The states of the gateway sign-in, as the program reports them. */
+export const ConnectResultSignInStateSchema = z.enum([
+  "done",
+  "needed",
+  "failed",
+]);
+
+/**
+ * The optional fields of a result: the parts of the setup on the computer
+ * and the gateway sign-in. A program of before sends neither.
+ */
+export const ConnectResultDetailsSchema = z.object({
+  parts: z
+    .array(
+      z.object({
+        part: ConnectPartSchema,
+        label: z.string().max(100),
+        state: ConnectResultPartStateSchema,
+        detail: z.string().max(2000).optional(),
+      }),
+    )
+    .max(16)
+    .optional(),
+  signIn: z
+    .object({
+      state: ConnectResultSignInStateSchema,
+      at: z.string().max(64).optional(),
+    })
+    .optional(),
+});
+
+export type ConnectResultDetails = z.infer<typeof ConnectResultDetailsSchema>;
+
+/**
+ * The context file (`archestra-context-<host>.json`,
+ * {@link connectContextFileName}): the file the Connect page saves beside the
+ * downloaded program. It names the deployment the download came from, so no
+ * command the page shows carries an address. On its first run from the
+ * download folder the program reads the file beside it and makes the
+ * deployment a context. Nothing in it is secret.
+ */
+export const ConnectContextFileSchema = z.object({
+  format: z.literal(CONNECT_FORMAT),
+  kind: z.literal("archestra-context"),
+  /** The origin the person's browser reached the deployment at. */
+  baseUrl: z.string().url(),
+  /** The organization's app name, as the manifest gives it. */
+  appName: z.string(),
+  /** Stable id of this deployment, as the manifest gives it. */
+  deploymentId: z.string().nullable(),
+});
+
+export type ConnectContextFile = z.infer<typeof ConnectContextFileSchema>;
+
+/**
+ * The start of the name of every context file. The program reads each
+ * `archestra-context*.json` beside it, so a file with the name of before
+ * (`archestra-context.json`) still counts.
+ */
+const CONNECT_CONTEXT_FILE_NAME_START = "archestra-context";
+
+/**
+ * The name the Connect page and the deployment give the context file. It
+ * carries the host of the deployment at `origin`, with its port when it has
+ * one (`archestra-context-acme.example.com.json`,
+ * `archestra-context-127.0.0.1-3611.json`), so the files of two deployments
+ * in one folder say which is which. The port is joined with `-`: Windows
+ * allows no `:` in a file name.
+ */
+export function connectContextFileName(origin: string): string {
+  let host = "";
+  try {
+    host = new URL(origin).host;
+  } catch {
+    host = "";
+  }
+  const slug = host
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, "-")
+    .replace(/^[-.]+|[-.]+$/g, "");
+  return slug
+    ? `${CONNECT_CONTEXT_FILE_NAME_START}-${slug}.json`
+    : `${CONNECT_CONTEXT_FILE_NAME_START}.json`;
+}
+
+// ===================================================================
+// Constants
+// ===================================================================
+
+/**
+ * The setup revision of each app's plan. Same rules as
+ * `STARTUP_GUARD_FORMAT_VERSION`: it only goes up, by one, when a plan changes
+ * in a way computers already connected should apply. Only a strictly higher
+ * number shows "Update available", so a rollback stays silent. 0: no plan yet.
+ */
+export const CONNECTION_SETUP_REVISION: Record<InstallerClientId, number> = {
+  "claude-code": 1,
+  cursor: 0,
+  codex: 1,
+  chatgpt: 0,
+  "claude-desktop": 0,
+  "copilot-cli": 0,
+  opencode: 0,
+  kilo: 0,
+  pi: 0,
+  "kimi-code": 0,
+  "grok-build": 0,
+};
+
+/** The first program version with `connect`; the Connect page shows its commands from it on. */
+export const CONNECT_MIN_PROGRAM_VERSION = "0.2.0";
+
+/**
+ * The first program version that opens `archestra://` links, which it
+ * registers on its first run. The Connect page and the Disconnect dialog offer
+ * the links from it on.
+ */
+export const CONNECT_LINKS_MIN_PROGRAM_VERSION = "0.2.0";
+
+/**
+ * The first program version whose `archestra install --url` adds that
+ * deployment as a context. The Connect page's CLI install command is one
+ * line from it on; before it, the command also runs `archestra context add`.
+ */
+export const INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION = "0.2.5";
+
+/** The program version each app's plan needs, when it needs more than the minimum. */
+export const CONNECT_APP_MIN_PROGRAM_VERSION: Partial<
+  Record<InstallerClientId, string>
+> = {
+  "claude-code": "0.2.0",
+  codex: "0.3.0",
+};
+
+/**
+ * Whether a program version is at least `minimum`, by their
+ * `major.minor.patch` (a leading "v" is ignored). A prerelease of a version
+ * is older than the version itself. A version that is not one is never new
+ * enough.
+ */
+export function programVersionAtLeast(
+  version: string,
+  minimum: string,
+): boolean {
+  const have = parseProgramVersion(version);
+  const need = parseProgramVersion(minimum);
+  if (!have || !need) return false;
+  for (let i = 0; i < 3; i++) {
+    if (have.core[i] !== need.core[i]) return have.core[i] > need.core[i];
+  }
+  return !have.prerelease || need.prerelease;
+}
+
+/**
+ * Whether this deployment sets an app up with `archestra connect`: it serves
+ * a program at least as new as the app's plan needs, and it has the plan.
+ * The Connect page, the Disconnect dialog and the setup documents show the
+ * program's commands only then, and today's commands otherwise.
+ */
+export function connectCommandReady(params: {
+  programVersion: string | null;
+  minProgramVersion: string;
+  hasPlan: boolean;
+}): boolean {
+  return (
+    params.hasPlan &&
+    params.programVersion !== null &&
+    programVersionAtLeast(params.programVersion, params.minProgramVersion)
+  );
+}
+
+/**
+ * Whether the `archestra` program accepts `url` as the address of a
+ * deployment: an `https://` URL, or an `http://` URL on the same computer
+ * (`localhost`, `127.0.0.0/8`, `[::1]`). The program refuses every other
+ * address (`is_secure_base_url` in `archestra-cli/src/bridge/config.rs`):
+ * over `http://` to another computer, anyone on the network could change the
+ * setups it receives. The Connect page offers `archestra connect` only for an
+ * address the program accepts, and today's command otherwise.
+ */
+export function programAcceptsDeploymentUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "https:") return parsed.hostname !== "";
+  if (parsed.protocol !== "http:") return false;
+  // The URL parser writes the host in lower case, an IPv4 address in its
+  // dotted form ("127.1" becomes "127.0.0.1") and an IPv6 address in its
+  // shortest form inside brackets.
+  const host = parsed.hostname;
+  return (
+    host === "localhost" ||
+    host === "[::1]" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
+}
+
+/** The only program besides `git` a plan step may run for each app. */
+export const CONNECT_APP_COMMAND: Record<InstallerClientId, string | null> = {
+  "claude-code": "claude",
+  cursor: null,
+  codex: "codex",
+  chatgpt: null,
+  "claude-desktop": null,
+  "copilot-cli": "copilot",
+  opencode: "opencode",
+  kilo: "kilo",
+  pi: "pi",
+  "kimi-code": "kimi",
+  "grok-build": "grok",
+};
+
+/**
+ * How the program finds each app. Apps without a plan get best-effort probes:
+ * they are only listed with a pointer to the Connect page.
+ */
+export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
+  "claude-code": [
+    command("claude"),
+    path("home", ".local/bin/claude"),
+    path("home", ".claude/local/claude"),
+  ],
+  cursor: [command("cursor"), path("home", ".cursor")],
+  // The command, or where Codex's own installer puts it. Not `~/.codex`:
+  // Codex in an editor makes that folder with a program of its own, and the
+  // setup runs `codex`.
+  codex: [
+    command("codex"),
+    path("home", ".local/bin/codex", ["macos", "linux"]),
+    path("home", "AppData/Local/Programs/OpenAI/Codex/bin/codex.exe", [
+      "windows",
+    ]),
+  ],
+  chatgpt: [
+    path("home", "Library/Application Support/com.openai.chat", ["macos"]),
+    // Windows has the app from the Store: the name of its program and the
+    // folders of its package, under its name of today and its name of before.
+    path("home", "AppData/Local/Microsoft/WindowsApps/chatgpt-desktop.exe", [
+      "windows",
+    ]),
+    path("home", "AppData/Local/Packages/OpenAI.Codex_2p2nqsd0c76g0", [
+      "windows",
+    ]),
+    path(
+      "home",
+      "AppData/Local/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0",
+      ["windows"],
+    ),
+  ],
+  "claude-desktop": [
+    path("home", "Library/Application Support/Claude", ["macos"]),
+    // Windows: the folder of the installer of before, then the app as a
+    // package: the name of its program and its folder.
+    path("home", "AppData/Roaming/Claude", ["windows"]),
+    path("home", "AppData/Local/AnthropicClaude", ["windows"]),
+    path("home", "AppData/Local/Microsoft/WindowsApps/claude-desktop.exe", [
+      "windows",
+    ]),
+    path("home", "AppData/Local/Packages/Claude_pzs8sxrjxfjjc", ["windows"]),
+  ],
+  "copilot-cli": [command("copilot"), path("home", ".copilot")],
+  opencode: [command("opencode"), path("home", ".config/opencode")],
+  kilo: [command("kilo"), path("home", ".config/kilo")],
+  pi: [command("pi"), path("home", ".pi")],
+  "kimi-code": [command("kimi"), path("home", ".kimi")],
+  "grok-build": [command("grok"), path("home", ".grok")],
+};
+
+/**
+ * Every path an app's plan may change. The program refuses a step whose path
+ * is outside it. Profile files are not listed: a `profileBlock` step is always
+ * allowed.
+ */
+export const CONNECT_APP_FOOTPRINT: Partial<
+  Record<InstallerClientId, ConnectFootprintEntry[]>
+> = {
+  "claude-code": [
+    // Claude Code takes a lock folder next to each of these files.
+    footprint("claudeConfigHome", ".claude.json", claudeCodeLocks()),
+    footprint("claudeConfigDir", "settings.json", claudeCodeLocks()),
+    footprint(
+      "claudeConfigDir",
+      "plugins/known_marketplaces.json",
+      claudeCodeLocks(),
+    ),
+    footprint(
+      "claudeConfigDir",
+      "plugins/installed_plugins.json",
+      claudeCodeLocks(),
+    ),
+    {
+      ...footprint(
+        "claudeConfigDir",
+        "plugins/marketplaces",
+        claudeCodeLocks(),
+      ),
+      folder: true,
+    },
+    // The launch check's own files: nothing else writes them.
+    { ...footprint("archestraDir", "connect/startup", []), folder: true },
+    // Today's startup guard and its files, removed when an older setup is
+    // taken over.
+    { ...footprint("archestraDir", "claude", []), folder: true },
+    footprint("archestraDir", "claude-startup-guard.sh", []),
+    footprint("archestraDir", "claude-startup-guard.ps1", []),
+  ],
+  codex: [
+    // Codex reads config.toml again before each change it makes.
+    footprint("codexHome", "config.toml", codexRereads()),
+    {
+      ...footprint("codexHome", ".tmp/marketplaces", codexRereads()),
+      folder: true,
+    },
+    { ...footprint("codexHome", "plugins", codexRereads()), folder: true },
+    // The launch check's own files: nothing else writes them.
+    { ...footprint("archestraDir", "connect/startup", []), folder: true },
+    // Today's startup guard, removed when an older setup is taken over.
+    footprint("archestraDir", "codex-startup-guard.sh", []),
+    footprint("archestraDir", "codex-startup-guard.ps1", []),
+  ],
+};
+
+/** Whether setting the app up closes it first. */
+export const CONNECT_APP_QUITS: Partial<Record<InstallerClientId, boolean>> = {
+  "claude-code": false,
+  codex: false,
+  cursor: true,
+  "claude-desktop": true,
+};
+
+// ===================================================================
+// Internal helpers
+// ===================================================================
+
+function parseProgramVersion(
+  version: string,
+): { core: [number, number, number]; prerelease: boolean } | null {
+  const match =
+    /^v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.exec(
+      version.trim(),
+    );
+  if (!match) return null;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] !== undefined,
+  };
+}
+
+function isPlainRelativePath(rel: string): boolean {
+  if (rel === "") return true;
+  if (rel.includes("\\") || rel.includes("\0")) return false;
+  if (rel.startsWith("/") || /^[A-Za-z]:/.test(rel)) return false;
+  return rel
+    .split("/")
+    .every((segment) => segment !== "" && segment !== "." && segment !== "..");
+}
+
+function command(name: string): ConnectProbe {
+  return { kind: "command", name };
+}
+
+function path(
+  base: ConnectPathRef["base"],
+  rel: string,
+  os?: Array<"macos" | "linux" | "windows">,
+): ConnectProbe {
+  return { kind: "path", path: { base, rel }, ...(os ? { os } : {}) };
+}
+
+function claudeCodeLocks(): ConnectFootprintEntry["writers"] {
+  return [{ who: "Claude Code", keeps: "ownLock" }];
+}
+
+function codexRereads(): ConnectFootprintEntry["writers"] {
+  return [{ who: "Codex", keeps: "rereads" }];
+}
+
+function footprint(
+  base: ConnectPathRef["base"],
+  rel: string,
+  writers: ConnectFootprintEntry["writers"],
+): ConnectFootprintEntry {
+  return { path: { base, rel }, writers };
+}

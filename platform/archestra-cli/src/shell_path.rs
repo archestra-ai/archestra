@@ -85,6 +85,10 @@ mod unix {
 
     /// The first line: it says who added the lines, and how they go away.
     const MARKER: &str = "# Added by archestra: the `archestra` command. `archestra uninstall` removes these two lines.";
+    /// The first line when [`add`] made the file: [`remove`] then removes
+    /// the file too, when nothing else is in it. A file that was there keeps
+    /// [`MARKER`], and stays, also when it is empty.
+    const MADE_MARKER: &str = "# Added by archestra, which made this file: the `archestra` command. `archestra uninstall` removes these two lines, and the file when nothing else is in it.";
     const SH_LINE: &str = "export PATH=\"$HOME/.archestra/bin:$PATH\"";
     const FISH_LINE: &str = "set -gx PATH \"$HOME/.archestra/bin\" $PATH";
 
@@ -105,7 +109,11 @@ mod unix {
     impl Environment {
         pub(super) fn of_this_process() -> Self {
             Self {
-                shell: std::env::var_os("SHELL"),
+                // An app that the Finder opened may have no `SHELL`:
+                // terminals on macOS start zsh unless the person chose
+                // another shell.
+                shell: std::env::var_os("SHELL")
+                    .or_else(|| cfg!(target_os = "macos").then(|| OsString::from("/bin/zsh"))),
                 zdotdir: std::env::var_os("ZDOTDIR").filter(|value| !value.is_empty()),
                 macos: cfg!(target_os = "macos"),
             }
@@ -114,16 +122,16 @@ mod unix {
 
     pub(super) fn add(home: &Path, environment: &Environment) -> io::Result<Added> {
         let (path, line) = startup_file(home, environment);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        let (text, marker) = match fs::read_to_string(&path) {
+            Ok(text) => (text, MARKER),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (String::new(), MADE_MARKER),
             Err(error) => return Err(error),
         };
         if !text.lines().any(|existing| existing == line) {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
-            fs::write(&path, with_lines(&text, line))?;
+            fs::write(&path, with_lines(&text, marker, line))?;
         }
         Ok(Added::StartupFile(path))
     }
@@ -147,8 +155,14 @@ mod unix {
                 // No such file, or one that is not text: not ours.
                 Err(_) => continue,
             };
-            if let Some(without) = without_lines(&text, SH_LINE) {
-                fs::write(&path, without)?;
+            if let Some(Without { text, made }) = without_lines(&text, SH_LINE) {
+                // A file that archestra made, with nothing of the user in
+                // it, goes; a file of the user stays, also when empty.
+                if made && text.trim().is_empty() {
+                    fs::remove_file(&path)?;
+                } else {
+                    fs::write(&path, text)?;
+                }
                 removed = true;
             }
         }
@@ -191,7 +205,7 @@ mod unix {
 
     /// `text` with the two lines at its end, after an empty line when the
     /// file has other text.
-    fn with_lines(text: &str, line: &str) -> String {
+    fn with_lines(text: &str, marker: &str, line: &str) -> String {
         let mut text = text.to_owned();
         if !text.is_empty() {
             if !text.ends_with('\n') {
@@ -199,23 +213,32 @@ mod unix {
             }
             text.push('\n');
         }
-        text.push_str(MARKER);
+        text.push_str(marker);
         text.push('\n');
         text.push_str(line);
         text.push('\n');
         text
     }
 
+    /// A startup file's text after [`without_lines`].
+    #[derive(Debug, PartialEq, Eq)]
+    struct Without {
+        text: String,
+        /// The lines said that archestra made the file.
+        made: bool,
+    }
+
     /// `text` with no marker line, no `line`, and no empty line that
     /// [`with_lines`] put before them. Each other byte stays. `None`: the
     /// text has no such lines.
-    fn without_lines(text: &str, line: &str) -> Option<String> {
+    fn without_lines(text: &str, line: &str) -> Option<Without> {
         let mut kept: Vec<&str> = Vec::new();
-        let mut removed = false;
+        let (mut removed, mut made) = (false, false);
         for part in text.split_inclusive('\n') {
             let content = part.trim_end_matches(['\n', '\r']);
-            if content == MARKER {
+            if content == MARKER || content == MADE_MARKER {
                 removed = true;
+                made |= content == MADE_MARKER;
                 if kept.last().is_some_and(|last| last.trim().is_empty()) {
                     kept.pop();
                 }
@@ -225,7 +248,10 @@ mod unix {
                 kept.push(part);
             }
         }
-        removed.then(|| kept.concat())
+        removed.then(|| Without {
+            text: kept.concat(),
+            made,
+        })
     }
 
     #[cfg(test)]
@@ -325,7 +351,57 @@ mod unix {
             );
             // A file with Windows line ends keeps them.
             let text = format!("a\r\n\r\n{MARKER}\r\n{SH_LINE}\r\nb\r\n");
-            assert_eq!(without_lines(&text, SH_LINE).as_deref(), Some("a\r\nb\r\n"));
+            assert_eq!(
+                without_lines(&text, SH_LINE),
+                Some(Without {
+                    text: "a\r\nb\r\n".to_owned(),
+                    made: false
+                })
+            );
+        }
+
+        #[test]
+        fn remove_deletes_a_startup_file_that_add_made_when_nothing_else_is_in_it() {
+            let home = tempfile::tempdir().expect("temp home");
+            let profile = home.path().join(".profile");
+
+            add(home.path(), &environment("/bin/sh")).expect("add");
+
+            assert_eq!(
+                fs::read_to_string(&profile).expect("read"),
+                format!("{MADE_MARKER}\n{SH_LINE}\n")
+            );
+            assert!(remove(home.path(), &Environment::default()).expect("remove"));
+            assert!(!profile.exists(), "the file that add made is gone");
+        }
+
+        #[test]
+        fn remove_keeps_a_made_file_that_the_user_wrote_to() {
+            let home = tempfile::tempdir().expect("temp home");
+            let profile = home.path().join(".profile");
+            add(home.path(), &environment("/bin/sh")).expect("add");
+            let with_more = format!("{}umask 022\n", fs::read_to_string(&profile).expect("read"));
+            fs::write(&profile, with_more).expect("write");
+
+            assert!(remove(home.path(), &Environment::default()).expect("remove"));
+
+            assert_eq!(fs::read_to_string(&profile).expect("read"), "umask 022\n");
+        }
+
+        #[test]
+        fn remove_keeps_an_empty_startup_file_that_the_user_had() {
+            let home = tempfile::tempdir().expect("temp home");
+            let profile = home.path().join(".profile");
+            fs::write(&profile, "").expect("write");
+            add(home.path(), &environment("/bin/sh")).expect("add");
+            assert_eq!(
+                fs::read_to_string(&profile).expect("read"),
+                format!("{MARKER}\n{SH_LINE}\n")
+            );
+
+            assert!(remove(home.path(), &Environment::default()).expect("remove"));
+
+            assert_eq!(fs::read_to_string(&profile).expect("read"), "");
         }
 
         #[test]
@@ -436,14 +512,12 @@ mod path_value {
 
 #[cfg(windows)]
 mod windows {
-    use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, REG_EXPAND_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ,
-        RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
+        REG_EXPAND_SZ, REG_VALUE_TYPE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
     };
 
     use super::{Added, Path, io, layout, path_value};
-    use crate::bridge::win32::wide;
+    use crate::bridge::win32::{registry_text, set_registry_value, wide};
 
     const SUBKEY: &str = "Environment";
     const VALUE: &str = "Path";
@@ -488,62 +562,8 @@ mod windows {
     /// parts not replaced, and its type. No value: empty text, and the type
     /// that a new value gets.
     fn read_user_path() -> io::Result<(String, REG_VALUE_TYPE)> {
-        let subkey = wide(SUBKEY);
-        let name = wide(VALUE);
         let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
-        let mut kind: REG_VALUE_TYPE = 0;
-        let mut size: u32 = 0;
-        // SAFETY: the strings are NUL-terminated UTF-16 that live for the
-        // call. With no buffer the call gives the size of the value in bytes.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                subkey.as_ptr(),
-                name.as_ptr(),
-                flags,
-                &mut kind,
-                std::ptr::null_mut(),
-                &mut size,
-            )
-        };
-        match status {
-            ERROR_SUCCESS => {}
-            ERROR_FILE_NOT_FOUND => return Ok((String::new(), REG_EXPAND_SZ)),
-            _ => return Err(io::Error::from_raw_os_error(status as i32)),
-        }
-        // One more unit than the size: the call adds a NUL to text that has
-        // none.
-        let mut buffer = vec![0u16; size as usize / size_of::<u16>() + 1];
-        let mut size = u32::try_from(buffer.len() * size_of::<u16>()).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "the Path value is too long")
-        })?;
-        // SAFETY: as above; the buffer has `size` bytes. A value that grew
-        // between the two calls gives an error, not a short read.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                subkey.as_ptr(),
-                name.as_ptr(),
-                flags,
-                &mut kind,
-                buffer.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(io::Error::from_raw_os_error(status as i32));
-        }
-        let length = buffer
-            .iter()
-            .position(|unit| *unit == 0)
-            .unwrap_or(buffer.len());
-        let value = String::from_utf16(&buffer[..length]).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the Path value is not valid UTF-16",
-            )
-        })?;
-        Ok((value, kind))
+        Ok(registry_text(SUBKEY, VALUE, flags)?.unwrap_or((String::new(), REG_EXPAND_SZ)))
     }
 
     /// Writes the `Path` value with the type that it had, and tells the open
@@ -554,27 +574,7 @@ mod windows {
             HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
         };
 
-        let subkey = wide(SUBKEY);
-        let name = wide(VALUE);
-        let data = wide(value);
-        let size = u32::try_from(data.len() * size_of::<u16>())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the value is too long"))?;
-        // SAFETY: the strings are NUL-terminated UTF-16 that live for the
-        // call; the value is its UTF-16 text with the NUL, and `size` is its
-        // length in bytes.
-        let status = unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                subkey.as_ptr(),
-                name.as_ptr(),
-                kind,
-                data.as_ptr().cast(),
-                size,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return Err(io::Error::from_raw_os_error(status as i32));
-        }
+        set_registry_value(SUBKEY, VALUE, kind, value)?;
         let area = wide(SUBKEY);
         // SAFETY: the string is NUL-terminated UTF-16 that lives for the
         // call, and the call returns in 5 seconds at most. A program that

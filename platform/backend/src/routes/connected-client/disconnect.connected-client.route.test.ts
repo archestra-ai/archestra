@@ -137,6 +137,35 @@ describe("DELETE /api/connected-clients/:clientId", () => {
     });
   });
 
+  test("forgets a client the program took off its machine: its setup is revoked and its sign-in ends", async ({
+    makeOAuthClient,
+  }) => {
+    const setupId = await redeem(user.id, "claude-code");
+    await ConnectionSetupModel.mergeConnectResult({
+      id: setupId,
+      report: { disconnectedAt: new Date().toISOString() },
+    });
+    await makeOAuthClient({ clientId: CLAUDE_CODE_OAUTH_CLIENT_ID });
+    const refresh = await token(user.id, CLAUDE_CODE_OAUTH_CLIENT_ID);
+
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/connected-clients/claude-code",
+    });
+
+    expect(response.statusCode).toBe(200);
+    const row = await ConnectionSetupModel.findById(setupId);
+    expect(row?.revokedAt).toEqual(expect.any(Date));
+    expect(row?.revokedByUserId).toBe(user.id);
+    expect(await OAuthRefreshTokenModel.getById(refresh.id)).toBeNull();
+    expect(await accessTokenCount(user.id, CLAUDE_CODE_OAUTH_CLIENT_ID)).toBe(
+      0,
+    );
+    expect(
+      await listConnectedClients({ organizationId, userId: user.id }),
+    ).toEqual([]);
+  });
+
   test("shows Claude Code from its gateway sign-in alone, and revoking it signs it out", async ({
     makeOAuthClient,
   }) => {

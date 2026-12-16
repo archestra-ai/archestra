@@ -8,6 +8,7 @@ import { MCP_RESOURCE_REFERENCE_PREFIX } from "@/services/identity-providers/ent
 import { withMcpGatewayAuthenticationCapacity } from "@/services/mcp-gateway-rate-limit";
 import { afterEach, beforeEach, describe, expect, test, vi } from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
+import { MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE } from "@/types";
 import mcpGatewayRoutes from "./index";
 
 setupTestCacheManager();
@@ -256,6 +257,9 @@ describe("MCP Gateway authentication rate limiting", () => {
         const busy = await instance.inject(request);
         expect(busy.statusCode).toBe(503);
         expect(busy.headers["retry-after"]).toBe("1");
+        expect(busy.json().error.internal_code).toBe(
+          MCP_GATEWAY_AUTHENTICATION_BUSY_INTERNAL_CODE,
+        );
         expect(busy.headers["www-authenticate"]).toBeUndefined();
         for (const authenticated of established)
           expect((await instance.inject(authenticated)).statusCode).toBe(405);

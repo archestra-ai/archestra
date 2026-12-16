@@ -344,6 +344,147 @@ test("expired requests show recovery guidance and cannot release a setup", async
   expect(requests).toEqual([]);
 });
 
+test("a request of the archestra program approves the setup of the app it shows", async () => {
+  server.use(
+    http.get(`${origin}/api/client-connections/request`, () =>
+      HttpResponse.json(programRequest),
+    ),
+  );
+  const onDecided = vi.fn();
+  showProgramRequest({ onDecided });
+  await screen.findByText("ABCD-1234");
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Approve connection" }));
+  await waitFor(() => expect(onDecided).toHaveBeenCalledWith("approved"));
+  expect(requests).toEqual([
+    {
+      decision: "approve",
+      setups: [{ clientId: "claude-code", setupId: "setup" }],
+    },
+  ]);
+  expect(postConnected).toHaveBeenCalledTimes(1);
+});
+
+test("a refused approval of the archestra program's request lets the page prepare the setup again", async () => {
+  server.use(
+    http.get(`${origin}/api/client-connections/request`, () =>
+      HttpResponse.json(programRequest),
+    ),
+    http.post(`${origin}/api/client-connections/request/decision`, () =>
+      HttpResponse.json(
+        {
+          error: {
+            message: "This setup has expired.",
+            type: "api_validation_error",
+          },
+        },
+        { status: 400 },
+      ),
+    ),
+  );
+  const onDecided = vi.fn();
+  const onApproveRefused = vi.fn();
+  showProgramRequest({ onDecided, onApproveRefused });
+  await screen.findByText("ABCD-1234");
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "Approve connection" }));
+  await waitFor(() => expect(onApproveRefused).toHaveBeenCalledTimes(1));
+  expect(onDecided).not.toHaveBeenCalled();
+  // The request stays open: the card still offers the decision.
+  expect(
+    screen.getByRole("button", { name: "Approve connection" }),
+  ).toBeInTheDocument();
+});
+
+test("a request of the archestra program names no terminal, before or after the approval", async () => {
+  // The program shows its code in its window, or in the terminal it was
+  // started from: the page cannot tell which.
+  server.use(
+    http.get(`${origin}/api/client-connections/request`, () =>
+      HttpResponse.json(programRequest),
+    ),
+  );
+  showProgramRequest({ onDecided: vi.fn() });
+  await screen.findByText("ABCD-1234");
+  expect(screen.queryByText(/terminal/i)).not.toBeInTheDocument();
+  expect(await approveTooltip()).toHaveTextContent(
+    "Check that the code above matches the code Archestra shows, then select the checkbox to confirm it.",
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: "This code matches the code Archestra shows.",
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Approve connection" }));
+  await screen.findByRole("heading", { name: "Archestra finishes the setup" });
+  expect(
+    screen.getByText(
+      "It connects Claude Code to Archestra on that computer. You can close this tab.",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(/terminal/i)).not.toBeInTheDocument();
+  // The program starts no app and is no installer.
+  expect(screen.queryByText(/installer/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Start Claude Code now/)).not.toBeInTheDocument();
+});
+
+/** A request of `archestra connect claude-code`, which names its apps. */
+const programRequest = {
+  id: "request",
+  clientId: "claude-code",
+  platform: "linux",
+  exclude: [],
+  gateway: null,
+  plugins: null,
+  deviceName: "work-laptop",
+  userCode: "ABCD-1234",
+  expiresAt: "2099-01-01T00:00:00Z",
+  kind: "batch",
+  clients: [
+    {
+      clientId: "claude-code",
+      mode: "new",
+      previous: null,
+      fromPage: null,
+      revokedInArchestra: false,
+    },
+  ],
+};
+
+function showProgramRequest(handlers: {
+  onDecided: (status: "approved" | "denied") => void;
+  onApproveRefused?: () => void;
+}) {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({
+          defaultOptions: {
+            queries: { retry: false },
+            mutations: { retry: false },
+          },
+        })
+      }
+    >
+      <ClientConnectionApproval
+        requestId="request"
+        rows={[
+          {
+            clientId: "claude-code",
+            setupId: "setup",
+            problem: null,
+            gateway: null,
+            mcpServerName: "",
+            proxySelected: false,
+            skillsSelected: false,
+          },
+        ]}
+        {...handlers}
+      />
+    </QueryClientProvider>,
+  );
+}
+
 async function approveTooltip() {
   const approve = screen.getByRole("button", { name: "Approve connection" });
   // A disabled button gets no pointer events; its wrapper carries the tooltip.

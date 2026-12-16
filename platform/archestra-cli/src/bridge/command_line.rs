@@ -74,12 +74,12 @@ pub(crate) fn program(name: &str) -> std::path::PathBuf {
 }
 
 /// `PATHEXT` when the variable is not set: the value of a new Windows.
-const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
+pub(crate) const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
 
 /// Looks for `name` with each extension in each folder of `path`, in order:
 /// the first folder that has one wins, as in `cmd.exe`. A name with a folder
 /// or with an extension is not looked up.
-fn find_on_path(
+pub(crate) fn find_on_path(
     name: &str,
     path: &std::ffi::OsStr,
     extensions: &str,

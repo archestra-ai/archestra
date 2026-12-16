@@ -177,6 +177,21 @@ export const AUDIT_DECISIONS = {
     reason:
       "files attached to room messages; high-volume content, read only by the people in the room",
   },
+  codingSessionsTable: {
+    audited: false,
+    reason:
+      "coding sessions each person's signed-in archestra program uploads; their own content, not configuration",
+  },
+  codingSessionFilesTable: {
+    audited: false,
+    reason:
+      "files of uploaded coding sessions; high-volume content, read only by the person who uploaded them",
+  },
+  agentSetupItemsTable: {
+    audited: false,
+    reason:
+      "rule files and skills each person's archestra program uploads with their sessions; a copy of files on their computer, not configuration",
+  },
   dreamerRecordsTable: {
     audited: false,
     reason:
@@ -218,6 +233,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason:
       "Good/Bad ratings of dreamer output, used to judge the job; not configuration",
+  },
+  dreamerSettingsTable: {
+    audited: false,
+    reason:
+      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer",
   },
   dreamerSetupsTable: {
     audited: false,

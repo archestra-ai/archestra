@@ -164,3 +164,66 @@ describe("ZhipuaiResponseAdapter", () => {
     expect(replaced?.choices[0].finish_reason).toBe("stop");
   });
 });
+
+describe("Zhipuai cached prompt tokens", () => {
+  // Z.ai reports cached input as `prompt_tokens_details.cached_tokens`, a part
+  // of `prompt_tokens`. Counting it as plain input billed cached tokens at the
+  // full input price and left cacheReadTokens empty.
+  const usage = {
+    prompt_tokens: 100000,
+    completion_tokens: 200,
+    total_tokens: 100200,
+    prompt_tokens_details: { cached_tokens: 95000 },
+  };
+
+  test("getUsage splits cached tokens out of the input", () => {
+    const adapter = zhipuaiAdapterFactory.createResponseAdapter({
+      id: "chatcmpl-test",
+      object: "chat.completion",
+      created: 1,
+      model: "glm-4.6",
+      choices: [
+        {
+          index: 0,
+          message: { role: "assistant", content: "ok" },
+          finish_reason: "stop",
+        },
+      ],
+      usage,
+    } as unknown as Zhipuai.Types.ChatCompletionsResponse);
+
+    expect(adapter.getUsage()).toMatchObject({
+      inputTokens: 5000,
+      outputTokens: 200,
+      cacheReadTokens: 95000,
+    });
+  });
+
+  test("the stream records cached tokens and keeps them in the final chunk", () => {
+    const adapter = zhipuaiAdapterFactory.createStreamAdapter();
+    adapter.processChunk(textChunk("ok"));
+    adapter.processChunk({
+      id: "chatcmpl-test",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "glm-4.6",
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      usage,
+    } as StreamChunk);
+
+    expect(adapter.state.usage).toMatchObject({
+      inputTokens: 5000,
+      outputTokens: 200,
+      cacheReadTokens: 95000,
+    });
+
+    const end = adapter.formatEndSSE();
+    const endText =
+      typeof end === "string" ? end : new TextDecoder().decode(end);
+    const finalChunk = JSON.parse(
+      endText.split("\n\n")[0].replace(/^data: /, ""),
+    ) as StreamChunk;
+    expect(finalChunk.usage).toEqual(usage);
+    expect(adapter.toProviderResponse().usage).toEqual(usage);
+  });
+});

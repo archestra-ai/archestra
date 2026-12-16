@@ -50,7 +50,7 @@ const [
 export const CLAUDE_APPA_PERMISSIONS_SKIPPED_WARNING =
   "Skipped the Claude Code allow rules for gateway tools. The gateway name or tool prefix cannot be used in an exact permission rule. MCP setup continues without pre-approving those calls.";
 
-const CLAUDE_APPA_PERMISSIONS_NOTICE =
+export const CLAUDE_APPA_PERMISSIONS_NOTICE =
   "Claude Code can call gateway tools and the guardrail helpers without asking each time. Gateway sign-in, access rules, and required human reviews still apply.";
 
 /**
@@ -483,7 +483,9 @@ const CLAUDE_SETTINGS_PATH =
  * per line: X-Archestra-Agent-Id (Claude Code attribution, always) and the
  * X-Archestra-Virtual-Key passthrough header (user attribution, when present).
  */
-function claudeCustomHeaderLines(proxy: SetupScriptProxySection): string[] {
+export function claudeCustomHeaderLines(
+  proxy: SetupScriptProxySection,
+): string[] {
   const headerLines = [`${EXTERNAL_AGENT_ID_HEADER}: ${CLAUDE_CODE_CLIENT_ID}`];
   if (proxy.passthroughVirtualKey) {
     headerLines.push(`${VIRTUAL_KEY_HEADER}: ${proxy.passthroughVirtualKey}`);

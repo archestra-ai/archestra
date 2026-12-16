@@ -5,13 +5,19 @@ import {
   useScopedCapabilities,
   useSession,
 } from "@/lib/auth/auth.query";
-import { teamEditGrants } from "@/lib/teams/team-access.test-data";
-import { useMyTeams } from "@/lib/teams/team.query";
+import {
+  managedTeamsOf,
+  teamEditGrants,
+} from "@/lib/teams/team-access.test-data";
+import { useManagedTeams, useMyTeams } from "@/lib/teams/team.query";
 import { useTeamLimitAccess } from "./limits-access";
 
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/teams/team.query");
 beforeEach(() => {
+  vi.mocked(useManagedTeams).mockImplementation(
+    managedTeamsOf({ useMyTeams, useScopedCapabilities }) as never,
+  );
   vi.mocked(useSession).mockReturnValue({
     data: { user: { id: "lead" } },
   } as ReturnType<typeof useSession>);

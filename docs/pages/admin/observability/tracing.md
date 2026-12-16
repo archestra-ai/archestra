@@ -70,6 +70,28 @@ Calls from your own applications to the [LLM Proxy](/docs/llm-proxy) (`route.cat
 
 To group LLM Proxy calls into one trace, send [`X-Archestra-Session-Id`](/docs/llm-proxy#custom-headers) with your conversation ID. Archestra records it as `gen_ai.conversation.id`. When Guardrails are active, [`X-Appa-Session-ID`](/docs/agents/guardrails/clients#session-headers) takes precedence as the recorded session identity. MCP Gateway spans use the Guardrails session identity when one is present.
 
+## Continue a Caller's Trace
+
+An app that calls an agent over [A2A](/docs/agents/triggers-and-channels/webhook-a2a) usually has its own trace. By default the agent's run goes into the session's trace, and the agent span only links back to the caller's span (`archestra.link.kind` = `caller`).
+
+To put the run inside the caller's trace, set `a2aTraceMode` to `caller` on the [OAuth client](/docs/mcp/authentication/applications), through the API or the [`update_oauth_client`](/docs/reference/archestra-mcp-server#update_oauth_client) tool. The client needs the `a2a` scope. Then send `traceparent` with each A2A request:
+
+```bash
+curl -X POST "https://archestra.example.com/v2/a2a/<agentId>" \
+  -H "Authorization: Bearer <oauth access token>" \
+  -H "traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"Audit every open PR."}]}}}'
+```
+
+The `chat <agent name>` span becomes a child of your span, with the run's model calls, tool calls and subagents under it. HTTP MCP servers get the `traceparent` too.
+
+- Only A2A requests made with that client's tokens are affected. Requests without a valid `traceparent` stay in the session's trace.
+- Your `traceparent` decides sampling, not [`ARCHESTRA_OTEL_TRACES_SAMPLE_RATE`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_TRACES_SAMPLE_RATE).
+- Background tasks stay in your trace after the request returns.
+- With a dedicated [Agent Runtime](/docs/agents/runtime), only the agent span joins your trace.
+- **Session Investigation** doesn't show these runs. Search your tracing backend for `gen_ai.conversation.id` (the A2A `contextId`) or `archestra.a2a.task.id`.
+
 ## Investigate a Session
 
 Open **Session Investigation** in Grafana and click a session row. **Session Trace** shows the session’s calls and policy checks. **Session Logs**, below it, shows inference, tool, Guardrails, and correlated application events. Select a session by its ID; the trace lookup happens automatically.

@@ -6,6 +6,7 @@ import {
 import * as Sentry from "@sentry/node";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { hasPermission } from "@/auth";
+import { recordAuthFailure } from "@/auth/auth-failure-rate-limit";
 import { auth as betterAuth } from "@/auth/better-auth";
 import { requestScope } from "@/auth/request-scope";
 import { serviceAccountEmail } from "@/auth/service-account-user-id";
@@ -87,6 +88,7 @@ export class Authnz {
       // challenge here (it has no Bearer header, so it was not skipped above and
       // never reaches the route); an invalid Bearer token is challenged in-route.
       this.maybeSetConnectorChallenge(request, reply);
+      recordAuthFailure(request);
       throw new ApiError(401, "Unauthenticated");
     }
 
@@ -217,9 +219,24 @@ export class Authnz {
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
       // Public bootstrap endpoints have their own rate limits and polling proof.
       (isGetOrHead && url === "/api/client-connections/installer") ||
+      // The `archestra` program's plan, refresh, reissue, result and revoke
+      // calls carry a ticket, the device code or a setup's token in the body
+      // instead.
       (method === "POST" &&
         (url === "/api/client-connections" ||
-          url === "/api/client-connections/poll")) ||
+          url === "/api/client-connections/poll" ||
+          url === "/api/client-connections/plan" ||
+          url === "/api/client-connections/refresh" ||
+          url === "/api/client-connections/reissue" ||
+          url === "/api/client-connections/result" ||
+          url === "/api/client-connections/revoke" ||
+          // A connect run's id names the page's click; it grants nothing.
+          url === "/api/client-connections/runs/take" ||
+          url === `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/known-origins`)) ||
+      // The `archestra` program's session uploads carry its device key,
+      // which the routes check.
+      ((isGetOrHead || method === "PUT") &&
+        url.startsWith("/api/session-uploads/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
       // device key in-route, and sign-in start and poll carry a polling proof.
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||

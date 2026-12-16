@@ -101,7 +101,7 @@ use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
-use super::{START_WAIT, TrayArgs, login};
+use super::{START_WAIT, TrayArgs};
 use crate::bridge::win32::wide;
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
@@ -327,7 +327,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, || login::remove(home)) {
+    let lock = match super::prepare(home, wait, || super::leave_the_start_at_login(home)) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -340,6 +340,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
+    super::start_the_bridge(home);
     match show(home, args) {
         Ok(()) => {
             drop(lock);

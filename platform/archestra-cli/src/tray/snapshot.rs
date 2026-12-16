@@ -600,10 +600,7 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
     }
     let status = sources.bridge.status(home).unwrap_or_else(|error| {
         tracing::debug!(%error, "the MCP bridge could not be asked how it runs");
-        crate::bridge::autostart::Status {
-            running: false,
-            auto_start: false,
-        }
+        crate::bridge::autostart::Status { running: false }
     });
     if !status.running {
         return Bridge::Stopped;
@@ -663,12 +660,6 @@ mod tests {
     impl BridgeControl for BridgeAnswer {
         fn status(&self, _home: &Path) -> Result<Status, String> {
             Ok(self.0.get())
-        }
-        fn disable(&self, _: &Path) -> Result<bool, String> {
-            unreachable!()
-        }
-        fn enable(&self, _: &Path) -> Result<(), String> {
-            unreachable!()
         }
         fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
             unreachable!()
@@ -742,10 +733,7 @@ mod tests {
         })
     }
 
-    const RUNNING: Status = Status {
-        running: true,
-        auto_start: true,
-    };
+    const RUNNING: Status = Status { running: true };
 
     #[test]
     fn the_state_comes_from_the_contexts_the_receipts_and_the_bridge() {
@@ -878,10 +866,7 @@ mod tests {
             sign_in: false,
             outdated: Vec::new(),
         };
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
         assert_eq!(state.reach, Reach::Unreachable);
         assert_eq!(state.update, Some(None));
@@ -930,10 +915,7 @@ mod tests {
     #[test]
     fn the_sign_in_of_the_current_deployment() {
         let home = home();
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let check = |sign_in: bool| Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,

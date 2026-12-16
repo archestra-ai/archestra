@@ -1,9 +1,8 @@
 //! The command line: `archestra <component> <action> [options]`,
 //! `archestra connect` and `archestra disconnect` for the apps of this
 //! computer, `archestra context` for the Archestras it knows, `archestra
-//! tray` for the tray icon, and `archestra install`, `enable-auto-start`,
-//! `disable-auto-start`, `setup`, `update` and `uninstall` for the program
-//! as a whole.
+//! tray` for the tray icon, and `archestra install`, `setup`, `update` and
+//! `uninstall` for the program as a whole.
 //!
 //! A new component is one more word next to `bridge`, with its own actions,
 //! and a module in the library. A component has no uninstall of its own:
@@ -55,10 +54,6 @@ Commands:
                     add, rename, remove.
   bridge <action>   The MCP bridge. It connects MCP servers on this device
                     to Archestra. Actions: start, stop, status.
-  enable-auto-start
-                    Start archestra at each login.
-  disable-auto-start
-                    Do not start archestra at each login.
   setup             Install this program, so that the Connect page of your
                     Archestra can open it. No app is connected yet.
   update            Get the program that your Archestra serves now.
@@ -322,17 +317,16 @@ terminal ends.
             user session.
 
 Each start puts the `archestra` command on your PATH (for each new
-terminal). The first start on a device also turns auto-start on: archestra
-then starts at each login. A later start does not change auto-start:
-`archestra enable-auto-start` and `archestra disable-auto-start`
-do.";
+terminal). Nothing starts at login: the MCP bridge runs until you log out
+or stop it. After the next login, open Archestra or run `archestra bridge
+start` again.";
 
 const STOP_HELP: &str = "\
 Usage: archestra bridge stop
 
 Stops the MCP bridge that runs in the background. Nothing else changes:
-- It stays stopped, also after the next login, until `archestra bridge
-  start`.
+- It stays stopped until `archestra bridge start`, or until the tray icon
+  starts again.
 - archestra keeps running in the background and keeps itself up to date.
 - The config file and the device key stay: `archestra bridge start` starts
   it again with no sign-in.
@@ -348,37 +342,9 @@ Usage: archestra bridge status
 
 Shows what the MCP bridge on this device does now. It changes nothing.
 - If it runs in the background.
-- If auto-start is on.
 - Which Archestra this device is linked to.
 - The version of this program, and where its log file is.
 - While it runs: if an update of the program waits.
-
-Options:
-  -h, --help        Show this text.";
-
-const ENABLE_AUTO_START_HELP: &str = "\
-Usage: archestra enable-auto-start
-
-Turns auto-start on: archestra starts at each login from now on, with the MCP
-bridge when it is on. It does not start the MCP bridge now: `archestra
-bridge start` does.
-
-It needs no sign-in. The MCP bridge uses the default config file.
-  macOS     a LaunchAgent in ~/Library/LaunchAgents.
-  Windows   a value in the Run key of the user.
-  Linux     the systemd user unit is enabled, or an XDG autostart entry with
-            no systemd user session.
-
-Options:
-  -h, --help        Show this text.";
-
-const DISABLE_AUTO_START_HELP: &str = "\
-Usage: archestra disable-auto-start
-
-Turns auto-start off: archestra and the MCP bridge do not start at the next
-login, and the program does not update itself then. It does not stop the
-MCP bridge now: `archestra bridge stop` does.
-`archestra enable-auto-start` turns auto-start on again.
 
 Options:
   -h, --help        Show this text.";
@@ -461,11 +427,12 @@ Usage: archestra tray [options]
 
 Shows Archestra in the notification area of Windows, or in the system
 tray of a Linux desktop: an icon with a menu that connects the apps,
-switches the context, and starts and stops the MCP bridge. It starts in
-the background, and the command ends.
+switches the context, and shows the MCP bridge. It starts in the
+background, and the command ends.
 
-One tray icon runs for each user. It does not start at login. Quit
-leaves the MCP bridge and the connected apps as they are.
+One tray icon runs for each user. It does not start at login. Its start
+also starts the MCP bridge of the connected Archestra. Quit leaves the
+MCP bridge and the connected apps as they are.
 
 Options:
   --foreground      Run in this process, not in the background.
@@ -500,8 +467,7 @@ Installs archestra on this device. It needs no sign-in:
   on your PATH (for each new terminal).
 - Runs archestra in the background. It asks your Archestra for a new
   program about every three minutes and installs it by itself, when
-  Archestra allows it. The first install also turns auto-start on:
-  archestra then starts at each login.
+  Archestra allows it. Nothing starts at login: it runs until you log out.
 - With --url, adds that Archestra as a context, so commands can use it.
   It does not switch from another current context.
 
@@ -534,7 +500,7 @@ Removes Archestra from this device:
 - Disconnects the apps that `archestra connect` set up, for good: their
   setups and the ones kept for a later connect are revoked.
 - Closes the tray icon.
-- Stops the MCP bridge and turns its auto-start off.
+- Stops the MCP bridge.
 - Asks each Archestra that this device is linked to to unlink it.
 - Deletes ~/.archestra/mcp-bridge (the config file with the device key, and
   the log files), ~/.archestra/tray, the contexts (~/.archestra/contexts.json
@@ -709,8 +675,6 @@ pub enum Command {
     BridgeStart(StartArgs),
     BridgeStop,
     BridgeStatus,
-    EnableAutoStart,
-    DisableAutoStart,
     Context {
         command: ContextCommand,
         /// One JSON object per line on stdout, for the tray icon.
@@ -767,8 +731,6 @@ pub enum Help {
     BridgeStart,
     BridgeStop,
     BridgeStatus,
-    EnableAutoStart,
-    DisableAutoStart,
     Context,
     Tray,
     Status,
@@ -796,8 +758,6 @@ impl Help {
             Self::BridgeStart => START_HELP,
             Self::BridgeStop => STOP_HELP,
             Self::BridgeStatus => STATUS_HELP,
-            Self::EnableAutoStart => ENABLE_AUTO_START_HELP,
-            Self::DisableAutoStart => DISABLE_AUTO_START_HELP,
             Self::Context => CONTEXT_HELP,
             Self::Tray => TRAY_HELP,
             Self::Status => STATUS_OVERVIEW_HELP,
@@ -895,8 +855,6 @@ impl std::fmt::Display for Help {
             Self::BridgeStart => "bridge start",
             Self::BridgeStop => "bridge stop",
             Self::BridgeStatus => "bridge status",
-            Self::EnableAutoStart => ENABLE_AUTO_START,
-            Self::DisableAutoStart => DISABLE_AUTO_START,
             Self::Context => CONTEXT,
             Self::Tray => TRAY,
             Self::Status => STATUS,
@@ -921,8 +879,6 @@ const BACKGROUND: &str = "background";
 const CONNECT: &str = "connect";
 const DISCONNECT: &str = "disconnect";
 const BRIDGE: &str = "bridge";
-const ENABLE_AUTO_START: &str = "enable-auto-start";
-const DISABLE_AUTO_START: &str = "disable-auto-start";
 const CONTEXT: &str = "context";
 const TRAY: &str = "tray";
 const STATUS: &str = "status";
@@ -956,12 +912,6 @@ pub fn parse(
         CONNECT => parse_connect(arguments),
         DISCONNECT => parse_disconnect(arguments),
         BRIDGE => parse_bridge(arguments),
-        ENABLE_AUTO_START => {
-            no_more_arguments(Help::EnableAutoStart, Command::EnableAutoStart, arguments)
-        }
-        DISABLE_AUTO_START => {
-            no_more_arguments(Help::DisableAutoStart, Command::DisableAutoStart, arguments)
-        }
         CONTEXT => parse_context(arguments),
         TRAY => parse_tray(arguments),
         STATUS => parse_status(arguments),
@@ -2191,27 +2141,15 @@ mod tests {
     }
 
     #[test]
-    fn auto_start_is_a_command_of_the_program_not_of_the_bridge() {
-        assert_eq!(
-            parse_strs(&["enable-auto-start"]),
-            Ok(Invocation::Run(Command::EnableAutoStart))
-        );
-        assert_eq!(
-            parse_strs(&["disable-auto-start"]),
-            Ok(Invocation::Run(Command::DisableAutoStart))
-        );
-        for (command, help) in [
-            ("enable-auto-start", Help::EnableAutoStart),
-            ("disable-auto-start", Help::DisableAutoStart),
+    fn there_is_no_auto_start_command() {
+        for command in [
+            &["enable-auto-start"][..],
+            &["disable-auto-start"],
+            &["bridge", "enable-auto-start"],
         ] {
-            assert_eq!(parse_strs(&[command, "--help"]), Ok(Invocation::Help(help)));
+            assert!(parse_strs(command).is_err(), "{command:?}");
         }
-        assert_eq!(
-            parse_strs(&["bridge", "enable-auto-start"]),
-            Err(CliError::UnknownBridgeAction(
-                "enable-auto-start".to_owned()
-            ))
-        );
+        assert!(!MAIN_HELP.contains("auto-start"));
         assert!(!BRIDGE_HELP.contains("auto-start"));
     }
 
@@ -2605,15 +2543,7 @@ mod tests {
 
     #[test]
     fn help_texts_name_the_commands() {
-        for word in [
-            "bridge <action>",
-            "start",
-            "stop",
-            "enable-auto-start",
-            "disable-auto-start",
-            "update",
-            "uninstall",
-        ] {
+        for word in ["bridge <action>", "start", "stop", "update", "uninstall"] {
             assert!(MAIN_HELP.contains(word), "{word}");
         }
         assert!(UPDATE_HELP.starts_with("Usage: archestra update [options]\n"));
@@ -2622,8 +2552,6 @@ mod tests {
         assert!(BRIDGE_HELP.starts_with("Usage: archestra bridge <action>"));
         assert!(START_HELP.starts_with("Usage: archestra bridge start"));
         assert!(STOP_HELP.starts_with("Usage: archestra bridge stop"));
-        assert!(ENABLE_AUTO_START_HELP.starts_with("Usage: archestra enable-auto-start"));
-        assert!(DISABLE_AUTO_START_HELP.starts_with("Usage: archestra disable-auto-start"));
         assert!(UNINSTALL_HELP.starts_with("Usage: archestra uninstall\n"));
     }
 
@@ -2641,8 +2569,6 @@ mod tests {
             Help::BridgeStart,
             Help::BridgeStop,
             Help::BridgeStatus,
-            Help::EnableAutoStart,
-            Help::DisableAutoStart,
             Help::Context,
             Help::Tray,
             Help::Status,

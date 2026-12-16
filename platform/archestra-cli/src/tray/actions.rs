@@ -713,12 +713,6 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             Cancel::after(BRIDGE_START_LIMIT),
             seams,
         ),
-        Action::StopBridge => bridge(
-            "stop",
-            "The MCP bridge did not stop.",
-            Cancel::default(),
-            seams,
-        ),
         Action::Install { app } => {
             if let Some(page) = crate::connect::apps::install_page(app) {
                 open_page(page, seams);
@@ -4001,34 +3995,25 @@ mod tests {
     }
 
     #[test]
-    fn the_bridge_starts_and_stops_with_its_commands() {
+    fn the_bridge_starts_with_its_command() {
         let home = home();
         let test = Test::new(home.path());
         let program = Scripted::new(home.path())
             .then(|_, cancel: &Cancel| {
-                // A start has a time limit; a stop has none.
+                // A start has a time limit.
                 assert!(cancel.deadline.is_some());
                 said(
                     0,
                     &["Your device is connected and the MCP bridge runs in the background."],
                 )
             })
-            .then(|_, cancel: &Cancel| {
-                assert!(cancel.deadline.is_none());
-                said(0, &["Stopped the MCP bridge."])
-            })
             .then(|_, _| said(1, &["!the MCP bridge is not set up on this device"]));
         let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::StartBridge, &seams);
-        perform(&Action::StopBridge, &seams);
         perform(&Action::StartBridge, &seams);
-        assert_eq!(
-            program.runs(),
-            ["bridge start", "bridge stop", "bridge start"]
-        );
-        // A start and a stop show in the menu: only a failure is a
-        // notification.
+        assert_eq!(program.runs(), ["bridge start", "bridge start"]);
+        // A start shows in the menu: only a failure is a notification.
         assert_eq!(
             person.texts(),
             ["the MCP bridge is not set up on this device"]

@@ -42,7 +42,6 @@ use super::brand;
 use super::child::ChildProgram;
 use super::freedesktop::{self, Ids, Pixmap};
 use super::handover::{Listener, Message};
-use super::login;
 use super::model::{self, Action, Health};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
@@ -139,7 +138,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     // Before anything is written: a desktop with no tray keeps no file. The
     // start at login of an older program may be what runs this: it goes.
     if !wait_for_tray() {
-        if let Err(error) = login::remove(home) {
+        if let Err(error) = super::leave_the_start_at_login(home) {
             warn!(%error, "the start at login of an older tray icon stays");
         }
         println!("{}", super::NO_TRAY);
@@ -150,7 +149,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, || login::remove(home)) {
+    let lock = match super::prepare(home, wait, || super::leave_the_start_at_login(home)) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -163,6 +162,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
+    super::start_the_bridge(home);
     match show(home, args) {
         Ok(()) => {
             drop(lock);

@@ -346,7 +346,6 @@ pub enum Action {
         name: String,
     },
     StartBridge,
-    StopBridge,
     /// The page of the app's maker that installs it.
     Install {
         app: &'static str,
@@ -1168,7 +1167,9 @@ pub fn help(action: &Action) -> Option<String> {
 }
 
 /// The lines of the MCP bridge, which is the connected deployment's: it
-/// starts when the deployment connects and stops when it disconnects. A
+/// starts when the deployment connects or the tray icon starts, and stops
+/// when it disconnects. It has no Stop: while the tray icon runs, the MCP
+/// bridge runs. Start is there only to start again one that stopped. A
 /// deployment that is disconnected has nothing to start here.
 fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<Entry> {
     // The MCP bridge runs only with the connected deployment: while this
@@ -1212,7 +1213,6 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
                     Entry::Note(format!("{name}: {}", server_words(state)))
                 });
             }
-            entries.push(item("Stop".to_owned(), Action::StopBridge, Mark::None));
             entries
         }
         Bridge::Busy => vec![Entry::Note("Working".to_owned())],
@@ -1577,7 +1577,6 @@ mod tests {
                 "Local MCP bridge >",
                 "    Running · 1 local MCP server",
                 "    files: running",
-                "    Stop -> StopBridge",
                 "---",
                 "Check for updates -> CheckForUpdates",
                 "Quit -> Quit",
@@ -2239,7 +2238,6 @@ mod tests {
                 "    [codex Off] Codex",
                 "[On] Local MCP bridge >",
                 "    [On] files",
-                "    Stop -> StopBridge",
                 "---",
                 "Check for updates -> CheckForUpdates",
                 "Quit -> Quit",
@@ -2489,7 +2487,6 @@ mod tests {
                 "files: running",
                 "matlab: failed",
                 "notes: no command",
-                "Stop -> StopBridge",
             ]
         );
         assert_eq!(

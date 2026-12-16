@@ -439,6 +439,38 @@ fn tell_the_one_that_runs(home: &Path, args: TrayArgs) {
     }
 }
 
+/// After the tray icon has its lock: the MCP bridge of the connected
+/// deployment runs while the tray icon does, also when `archestra bridge
+/// stop` turned it off. In a thread of its own: the start may copy the
+/// program and ask the OS. A computer that is not linked, or a deployment
+/// that is disconnected, has no MCP bridge to start.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn start_the_bridge(home: &Path) {
+    use crate::contexts::{BridgeControl, OsBridge};
+
+    let home = home.to_owned();
+    std::thread::spawn(move || {
+        let Some(config) =
+            crate::contexts::bridge_config_to_run(&home).filter(|config| config.is_file())
+        else {
+            return;
+        };
+        if let Err(error) = OsBridge.start(&home, &config) {
+            tracing::warn!(%error, "the MCP bridge did not start with the tray icon");
+        }
+    });
+}
+
+/// Takes the tray icon and `archestra` in the background out of the start
+/// at login where an older program put them: nothing starts at login.
+/// `true`: one of them was there.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
+    let tray = login::remove(home);
+    let bridge = crate::bridge::autostart::remove_login(home).map_err(io::Error::other);
+    Ok(tray? | bridge?)
+}
+
 /// After the tray icon has its lock: the entry among the apps of the
 /// system, in a thread of its own, so that the icon does not wait for it.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]

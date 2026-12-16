@@ -1,5 +1,5 @@
 import { TOOL_LOAD_SKILL_FULL_NAME } from "@archestra/shared";
-import { NoSuchToolError, type UIMessage } from "ai";
+import { InvalidToolInputError, NoSuchToolError, type UIMessage } from "ai";
 import { describe, vi } from "vitest";
 import { MIN_IMAGE_ATTACHMENT_SIZE } from "@/agents/incoming-email/constants";
 import { REPEAT_CALL_TERMINATION_CEILING } from "@/clients/tool-call-repeat-tracker";
@@ -1340,6 +1340,122 @@ describe("executeA2AMessage unavailable tool errors", () => {
     expect(fromString).toBe(fromInstance);
 
     // unrelated stream errors keep failing the run
+    expect(() => capturedOnError?.(new Error("boom"))).toThrow("boom");
+  });
+});
+
+describe("executeA2AMessage invalid tool input", () => {
+  test("reports unrepairable tool arguments to the model instead of failing the run", async ({
+    makeOrganization,
+    makeAgent,
+    makeUser,
+    makeMember,
+  }) => {
+    const org = await makeOrganization();
+    const actor = await makeUser();
+    await makeMember(actor.id, org.id);
+    const agent = await makeAgent({
+      organizationId: org.id,
+      agentType: "agent",
+      systemPrompt: "Handle the task.",
+    });
+
+    mockResolveForkParentSelection.mockResolvedValue({
+      chatApiKeyId: "org-key",
+      selectedModel: "claude-sonnet-4-6",
+      selectedProvider: "anthropic",
+    });
+    mockGetChatMcpTools.mockResolvedValue({});
+    mockCreateLLMModelForAgent.mockResolvedValue({
+      model: { provider: "mock" },
+      provider: "anthropic",
+      apiKeySource: "org",
+    });
+
+    let capturedOnError: ((error: unknown) => string) | undefined;
+    mockStreamText.mockReturnValue({
+      toUIMessageStream: vi.fn((options) => {
+        capturedOnError = options?.onError;
+        const responseMessage = {
+          id: "msg-1",
+          role: "assistant",
+          parts: [{ type: "text", text: "Recovered response" }],
+        };
+        options?.onFinish?.({
+          messages: [responseMessage],
+          isContinuation: false,
+          isAborted: false,
+          responseMessage,
+          finishReason: "stop",
+        });
+        return new ReadableStream({
+          start(controller) {
+            controller.close();
+          },
+        });
+      }),
+      fullStream: renderableFullStream(),
+      text: Promise.resolve("Recovered response"),
+      usage: Promise.resolve(undefined),
+      finishReason: Promise.resolve("stop"),
+    });
+
+    await executeA2AMessage({
+      agentId: agent.id,
+      message: "Handle this",
+      organizationId: org.id,
+      userId: actor.id,
+      conversationId: "conv-1",
+    });
+
+    // Arguments cut off mid-object: no repair can complete them.
+    const invalid = new InvalidToolInputError({
+      toolName: "archestra__save_file",
+      toolInput: '{"filename":"report.md".',
+      cause: new Error("Expected ',' or '}' after property value"),
+    });
+    const transform = mockStreamText.mock.calls[0]?.[0]?.experimental_transform;
+    expect(transform).toBeTypeOf("function");
+    const passed: Array<{ type: string; error?: unknown }> = [];
+    const writer = transform({ tools: {}, stopStream: () => {} });
+    const reader = writer.readable.getReader();
+    const writing = (async () => {
+      const w = writer.writable.getWriter();
+      await w.write({
+        type: "tool-call",
+        toolCallId: "call-1",
+        toolName: "archestra__save_file",
+        input: '{"filename":"report.md".',
+        invalid: true,
+        error: invalid,
+      });
+      await w.write({
+        type: "tool-error",
+        toolCallId: "call-1",
+        toolName: "archestra__save_file",
+        input: '{"filename":"report.md".',
+        error: invalid.message,
+      });
+      await w.close();
+    })();
+    for (
+      let next = await reader.read();
+      !next.done;
+      next = await reader.read()
+    ) {
+      passed.push(next.value);
+    }
+    await writing;
+
+    expect(capturedOnError).toBeDefined();
+    // Both the invalid call and its tool-error part come back as tool errors.
+    expect(capturedOnError?.(passed[0]?.error)).toContain(
+      "Invalid input for tool archestra__save_file",
+    );
+    expect(capturedOnError?.(passed[1]?.error)).toContain(
+      "Invalid input for tool archestra__save_file",
+    );
+    // Unrelated stream errors keep failing the run.
     expect(() => capturedOnError?.(new Error("boom"))).toThrow("boom");
   });
 });

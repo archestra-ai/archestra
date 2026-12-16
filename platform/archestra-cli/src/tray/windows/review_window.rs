@@ -73,15 +73,16 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, EC_LEFTMARGIN, EC_RIGHTMARGIN, EN_CHANGE, ES_AUTOHSCROLL,
     ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GWLP_WNDPROC, GetClientRect, GetCursorPos,
     GetDlgItem, GetMessageW, GetWindowTextLengthW, GetWindowTextW, HMENU, HTCLIENT, IDC_ARROW,
-    IDC_SIZENS, IDCANCEL, IDOK, IsDialogMessageW, KillTimer, LoadCursorW, MINMAXINFO, MSG,
-    MoveWindow, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_APP,
-    WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN, WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NOTIFY, WM_SETCURSOR, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE,
-    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WNDPROC, WS_BORDER, WS_CHILD,
-    WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_POPUP, WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
+    IDC_SIZENS, IDCANCEL, IDOK, IsDialogMessageW, KillTimer, LoadCursorW, MB_ICONINFORMATION,
+    MB_ICONWARNING, MB_OK, MINMAXINFO, MSG, MessageBoxW, MoveWindow, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow, TranslateMessage, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CTLCOLORBTN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORLISTBOX, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NOTIFY,
+    WM_SETCURSOR, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+    WM_TIMER, WNDCLASSEXW, WNDPROC, WS_BORDER, WS_CHILD, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_POPUP,
+    WS_TABSTOP, WS_THICKFRAME, WS_VISIBLE, WS_VSCROLL,
 };
 
 use super::{
@@ -94,11 +95,12 @@ use crate::sessions::{LIMITS, Look as PreviewLook, Preview, Progress, Review, Se
 use crate::tray::actions::sessions::{Confirmed, ReviewWindow, watched_end};
 use crate::tray::look::{self, Area, ReviewPiece, ReviewRows, scaled};
 use crate::tray::review_wizard::{
-    self, BACK, BUTTONS, CANCEL, FULL_VIEW, FULL_VIEW_TIP, LEAVE_OUT, LEFT, LIMIT_LABEL, NEXT,
-    NO_SESSIONS, PREVIEW_LABEL, PROJECT_COLUMNS, READING, READING_SESSION, RIGHT, SEARCH_CUE,
-    SELECT_ALL, SELECT_FILE, SELECT_NONE, SELECT_SESSION, SESSION_COLUMNS, SESSION_STATE_COLUMN,
-    SETUP_COLUMNS, SETUP_SEARCH_CUE, Step, StepInputs, StepView, UploadShared, WindowView,
-    keep_last_upload, limit_text, project_cells, running_upload, session_cells, setup_cells,
+    self, AGENT_ADD, AGENT_TIP, AgentButton, BACK, BUTTONS, CANCEL, FULL_VIEW, FULL_VIEW_TIP,
+    LEAVE_OUT, LEFT, LIMIT_LABEL, NEXT, NO_SESSIONS, PREVIEW_LABEL, PROJECT_COLUMNS, READING,
+    READING_SESSION, RIGHT, SEARCH_CUE, SELECT_ALL, SELECT_FILE, SELECT_NONE, SELECT_SESSION,
+    SESSION_COLUMNS, SESSION_STATE_COLUMN, SETUP_COLUMNS, SETUP_SEARCH_CUE, Step, StepInputs,
+    StepView, UploadShared, WindowView, add_agent, check_agent, keep_last_upload, limit_text,
+    project_cells, running_upload, session_cells, setup_cells,
 };
 
 mod full_view;
@@ -112,6 +114,9 @@ const SEARCHED_MESSAGE: u32 = WM_APP + 21;
 const UPLOAD_MESSAGE: u32 = WM_APP + 22;
 /// The preview of the selected session is read: its number is the wparam.
 const PREVIEWED_MESSAGE: u32 = WM_APP + 23;
+/// Claude Code answered whether it has the MCP server of the sessions, or
+/// the add of it ended.
+const AGENT_MESSAGE: u32 = WM_APP + 24;
 /// The search starts when the person stops typing for this long.
 const SEARCH_TIMER: usize = 1;
 const SEARCH_DELAY_MS: u32 = 400;
@@ -143,6 +148,8 @@ const PREVIEW_ID: usize = 42;
 const TOTALS_ID: usize = 43;
 const SETUP_ID: usize = 44;
 const FULL_VIEW_ID: usize = 45;
+/// Add to Claude Code, at the right of the heading.
+const AGENT_ID: usize = 46;
 const SEARCH_ID: usize = FIELD_ID;
 const LOG_ID: usize = DETAILS_ID;
 /// The name of the preview is in the second colour, as the note of a
@@ -419,6 +426,21 @@ fn show(window_of: ReviewWindow, confirm: Sender<Option<Confirmed>>) -> io::Resu
         FULL_VIEW_ID,
     );
     add_tip(window, full, FULL_VIEW_TIP);
+    let agent = child(
+        window,
+        "BUTTON",
+        AGENT_ADD,
+        BS_PUSHBUTTON as u32 | WS_TABSTOP,
+        AGENT_ID,
+    );
+    add_tip(window, agent, AGENT_TIP);
+    with_agent(|agent| *agent = Agent::default());
+    let target = window as usize;
+    check_agent(move |button| {
+        with_agent(|agent| agent.button = button);
+        // SAFETY: plain call; a window that is gone makes it fail.
+        unsafe { PostMessageW(target as HWND, AGENT_MESSAGE, 0, 0) };
+    });
     child(window, "STATIC", "", SS_NOPREFIX, TOTALS_ID);
     for index in 0..BUTTONS {
         let kind = if index == NEXT {
@@ -829,6 +851,63 @@ fn step_view() -> Option<StepView> {
     })
 }
 
+/// Where Claude Code stands with the MCP server of the sessions, and what
+/// an add that ended says to the person: its text, and whether it failed.
+#[derive(Default)]
+struct Agent {
+    button: AgentButton,
+    told: Option<(String, bool)>,
+}
+
+static AGENT: Mutex<Option<Agent>> = Mutex::new(None);
+
+fn with_agent<T>(work: impl FnOnce(&mut Agent) -> T) -> T {
+    let mut agent = AGENT.lock().unwrap_or_else(PoisonError::into_inner);
+    work(agent.get_or_insert_with(Agent::default))
+}
+
+/// Add to Claude Code: adds the MCP server off this thread.
+fn add_to_claude_code(window: HWND) {
+    if !with_agent(|agent| agent.button.works()) {
+        return;
+    }
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    with_agent(|agent| agent.button = AgentButton::Adding);
+    show_step(window);
+    let target = window as usize;
+    add_agent(home, move |button, text, failed| {
+        with_agent(|agent| {
+            agent.button = button;
+            agent.told = Some((text, failed));
+        });
+        // SAFETY: plain call; a window that is gone makes it fail.
+        unsafe { PostMessageW(target as HWND, AGENT_MESSAGE, 0, 0) };
+    });
+}
+
+/// Claude Code answered: the button shows it, and an add says how it went.
+fn agent_changed(window: HWND) {
+    show_step(window);
+    let Some((text, failed)) = with_agent(|agent| agent.told.take()) else {
+        return;
+    };
+    let title = if failed {
+        "Claude Code did not get the MCP server"
+    } else {
+        "Claude Code can help you choose"
+    };
+    let (text, title) = (wide(&text), wide(title));
+    let icon = if failed {
+        MB_ICONWARNING
+    } else {
+        MB_ICONINFORMATION
+    };
+    // SAFETY: a window of ours; the texts live for the call.
+    unsafe { MessageBoxW(window, text.as_ptr(), title.as_ptr(), MB_OK | icon) };
+}
+
 thread_local! {
     /// The item of the list of sessions that is selected, as the list said
     /// last.
@@ -862,6 +941,13 @@ fn show_step(window: HWND) {
     for (index, label) in view.buttons.iter().enumerate() {
         set_shown(window, FIRST_BUTTON + index, label.is_some());
     }
+    let agent = with_agent(|agent| agent.button.clone());
+    let agent_label = agent.label().filter(|_| choosing);
+    if let Some(label) = agent_label {
+        set_text(window, AGENT_ID, label);
+    }
+    set_shown(window, AGENT_ID, agent_label.is_some());
+    set_enabled(window, AGENT_ID, agent.works());
     let next_works = match view.step {
         Step::Projects => view.has_rows,
         Step::Sessions | Step::Setup | Step::Upload => true,
@@ -955,7 +1041,26 @@ fn lay_out(window: HWND) {
             );
         }
     };
-    place(HEADING_ID, layout.heading, heading_font);
+    // Add to Claude Code at the right of the heading, which gives it room.
+    let agent_label =
+        with_agent(|agent| agent.button.label()).filter(|_| view.step != Step::Upload);
+    let mut heading = layout.heading;
+    if let Some(label) = agent_label {
+        let width = (text_width(&wide(label), font) + 2 * scaled(12, dpi)).max(scaled(88, dpi));
+        let height = scaled(24, dpi);
+        place(
+            AGENT_ID,
+            Area {
+                left: heading.right - width,
+                top: heading.top - scaled(2, dpi),
+                right: heading.right,
+                bottom: heading.top - scaled(2, dpi) + height,
+            },
+            font,
+        );
+        heading.right -= width + scaled(12, dpi);
+    }
+    place(HEADING_ID, heading, heading_font);
     place(TEXT_ID, layout.text, font);
     // The text of the search inside the frame that the dialog draws.
     let inset = scaled(look::FIELD_TEXT_INSET, dpi);
@@ -1885,6 +1990,12 @@ fn command(window: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         }
         return Some(0);
     }
+    if id == AGENT_ID {
+        if code == BN_CLICKED {
+            add_to_claude_code(window);
+        }
+        return Some(0);
+    }
     if id == FULL_VIEW_ID {
         if code == BN_CLICKED {
             let list = list_of_step();
@@ -2164,6 +2275,7 @@ unsafe extern "system" fn review_procedure(
         SEARCHED_MESSAGE => searched(window, wparam),
         PREVIEWED_MESSAGE => previewed(window, wparam),
         UPLOAD_MESSAGE => upload_changed(window),
+        AGENT_MESSAGE => agent_changed(window),
         // The background, then the bar of the grip on it.
         WM_ERASEBKGND => {
             // SAFETY: the arguments are those that Windows gave.

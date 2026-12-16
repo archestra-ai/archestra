@@ -43,9 +43,10 @@ use crate::tray::actions::sessions::{Confirmed, ReviewWindow};
 use crate::tray::freedesktop::Helper;
 use crate::tray::instance;
 use crate::tray::review_wizard::{
-    BACK, Column, FULL_VIEW, FullView, LEAVE_OUT, LIMIT_LABEL, ListRow, NEXT, Opened,
-    PROJECT_COLUMNS, Pressed, SEARCH_CUE, SELECT_ALL, SELECT_NONE, SESSION_COLUMNS, SETUP_COLUMNS,
-    SETUP_SEARCH_CUE, SearchStart, Step, StepView, Wake, Wizard, limit_text, lock, marked_line,
+    AGENT_ADD, AGENT_ADDING, BACK, Column, FULL_VIEW, FullView, LEAVE_OUT, LIMIT_LABEL, ListRow,
+    NEXT, Opened, PROJECT_COLUMNS, Pressed, SEARCH_CUE, SELECT_ALL, SELECT_NONE, SESSION_COLUMNS,
+    SETUP_COLUMNS, SETUP_SEARCH_CUE, SearchStart, Step, StepView, Wake, Wizard, add_agent,
+    limit_text, lock, marked_line,
 };
 
 /// The size of the list of a step, and of the full view, in pixels.
@@ -100,6 +101,8 @@ enum Choice {
     LeaveOut,
     Back,
     Next,
+    /// Add to Claude Code: the MCP server of the sessions.
+    Agent,
 }
 
 /// The buttons of the list of a step: the one of OK (and of a double-click
@@ -234,6 +237,7 @@ impl Dialogs {
                 let query = wizard.query();
                 wizard.next(&query);
             }
+            Choice::Agent => self.add_to_claude_code(),
         }
         true
     }
@@ -465,6 +469,32 @@ impl Dialogs {
         wizard.closed();
     }
 
+    /// Add to Claude Code: adds the MCP server while a dialog says so, then
+    /// says how it went.
+    fn add_to_claude_code(&self) {
+        let home = self.home_of_user();
+        let (send, done) = mpsc::channel();
+        add_agent(home, move |_, text, failed| {
+            let _ = send.send((text, failed));
+        });
+        let Some((text, failed)) = self.while_it_runs(AGENT_ADDING, None, move || {
+            done.recv().unwrap_or_else(|_| (String::new(), true))
+        }) else {
+            return;
+        };
+        let title = if failed {
+            "Claude Code did not get the MCP server."
+        } else {
+            "Claude Code can help you choose."
+        };
+        self.message(&format!("{title}\n\n{text}"), failed);
+    }
+
+    /// The home folder of the user, for the program that Claude Code runs.
+    fn home_of_user(&self) -> PathBuf {
+        std::env::home_dir().unwrap_or_else(|| self.home.clone())
+    }
+
     /// A text with OK; an error has its icon.
     fn message(&self, text: &str, failed: bool) {
         let mut arguments = self.helper.message(&self.title, text);
@@ -683,6 +713,10 @@ fn buttons(view: &StepView, helper: Helper) -> Buttons {
     }
     if let Some(next) = label(NEXT).filter(|_| view.next_works()) {
         extras.push((next, Choice::Next));
+    }
+    // On the first step: an agent then helps from the chat.
+    if projects {
+        extras.push((AGENT_ADD.to_owned(), Choice::Agent));
     }
     Buttons { ok, extras }
 }
@@ -1141,7 +1175,14 @@ mod tests {
         let labels: Vec<&str> = projects.extras.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(
             labels,
-            [SEARCH, PROPOSE, SELECT_ALL_LABEL, SELECT_NONE_LABEL, "Next"]
+            [
+                SEARCH,
+                PROPOSE,
+                SELECT_ALL_LABEL,
+                SELECT_NONE_LABEL,
+                "Next",
+                AGENT_ADD
+            ]
         );
     }
 

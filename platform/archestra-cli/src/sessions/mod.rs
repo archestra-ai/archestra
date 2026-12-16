@@ -14,6 +14,7 @@
 //! Not on Linux yet: there the command says so.
 
 mod api;
+pub mod claude_code;
 mod content;
 mod device;
 mod matching;
@@ -160,79 +161,18 @@ pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
     }
 }
 
-/// The name of the MCP server in the agent's app.
-const MCP_NAME: &str = "archestra-sessions";
-
 /// Adds `archestra sessions mcp` to Claude Code for every folder of the
-/// user, with `claude mcp add`. Without `claude`, prints the command.
+/// user ([`claude_code::add`]).
 fn install_mcp(home: &Path) -> ExitCode {
-    let installed = crate::layout::program_path(home);
-    let program = if installed.is_file() {
-        installed
-    } else {
-        std::env::current_exe().unwrap_or(installed)
-    };
-    let program = program.to_string_lossy().into_owned();
-    let arguments = [
-        "mcp",
-        "add",
-        "--scope",
-        "user",
-        MCP_NAME,
-        "--",
-        program.as_str(),
-        "sessions",
-        "mcp",
-    ];
-    let shown = format!(
-        "claude {}",
-        arguments
-            .iter()
-            .map(|word| shell_word(word))
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
-    let env = crate::connect::command::CommandEnv {
-        path: std::env::var_os("PATH"),
-        pathext: std::env::var_os("PATHEXT"),
-        ..Default::default()
-    };
-    let Some(claude) = crate::connect::command::find_program("claude", &env) else {
-        println!("Claude Code is not on the PATH. Add the MCP server to it with:\n  {shown}");
-        return ExitCode::FAILURE;
-    };
-    match std::process::Command::new(claude).args(arguments).status() {
-        Ok(status) if status.success() => {
-            println!(
-                "Added the MCP server {MCP_NAME} to Claude Code. In a new session, ask Claude to help you choose the sessions to upload to the Dreamer."
-            );
+    match claude_code::add(home) {
+        Ok(added) => {
+            println!("{}", added.text());
             ExitCode::SUCCESS
         }
-        Ok(_) => {
-            println!(
-                "Claude Code did not add the MCP server. When it has one of this name already, remove it with `claude mcp remove {MCP_NAME} --scope user`, then run this again. The command was:\n  {shown}"
-            );
-            ExitCode::FAILURE
-        }
         Err(error) => {
-            println!(
-                "archestra could not run Claude Code: {error}. Add the MCP server with:\n  {shown}"
-            );
+            println!("{error}");
             ExitCode::FAILURE
         }
-    }
-}
-
-/// A word of a command as a person types it.
-fn shell_word(word: &str) -> String {
-    if !word.is_empty()
-        && word
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '\\'))
-    {
-        word.to_owned()
-    } else {
-        format!("\"{word}\"")
     }
 }
 

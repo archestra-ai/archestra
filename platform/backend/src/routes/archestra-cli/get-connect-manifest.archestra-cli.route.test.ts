@@ -82,6 +82,8 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     // The program sends the parts and the sign-in with a result only when
     // this lists both.
     expect(manifest.resultFields).toEqual(["parts", "signIn"]);
+    // The program sends the parts an app leaves out only when this lists it.
+    expect(manifest.startFields).toEqual(["exclude"]);
     // A setup of this deployment connects again with its token.
     expect(manifest.setupRefresh).toBe(true);
     // No icon logo and no favicon: the program keeps its own icon.
@@ -137,12 +139,12 @@ describe("GET /api/archestra-cli/connect-manifest", () => {
     const url = "/api/archestra-cli/connect-manifest?platform=macos";
     expect((await ctx.app.inject({ url })).json().appTargets).toEqual([]);
 
-    await writeFile(path.join(downloadDir, "Archestra-darwin-x86_64.zip"), "");
+    await writeFile(path.join(downloadDir, "Archestra-darwin-x86_64.dmg"), "");
     expect((await ctx.app.inject({ url })).json().appTargets).toEqual([
       "darwin-x86_64",
     ]);
 
-    await writeFile(path.join(downloadDir, "Archestra-darwin-arm64.zip"), "");
+    await writeFile(path.join(downloadDir, "Archestra-darwin-arm64.dmg"), "");
     expect((await ctx.app.inject({ url })).json().appTargets).toEqual([
       "darwin-arm64",
       "darwin-x86_64",

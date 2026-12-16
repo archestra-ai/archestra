@@ -120,6 +120,7 @@ function consult(overrides: Partial<ExternalConsult>): ExternalConsult {
     organizationId: "org",
     sessionId: null,
     callerId: null,
+    agentId: null,
     createdAt: "2026-09-25T10:00:00.000Z",
     startedAt: "2026-09-25T10:00:00.000Z",
     durationMs: 800,

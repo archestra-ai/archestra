@@ -7,10 +7,14 @@
 //! It also writes the SHA-256 of its program to `tray.program`: a program
 //! file that a setup replaced while the tray icon ran does not change the
 //! tray icon, and the start of the setup ends the old one ([`is_outdated`]).
+//! An update that replaced it (`archestra` in the background, or `archestra
+//! update` in a terminal) starts no tray icon: the tray icon sees it itself
+//! and starts again from the new program ([`restart_for_installed`]).
 
 use std::fs::{self, File, TryLockError};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use super::handover::{self, Message};
@@ -48,7 +52,7 @@ impl TrayLock {
             fs::write(temporary, std::process::id().to_string())
         })?;
         // The program as it is now, before a setup can replace its file.
-        let recorded = match crate::program::own_sha256() {
+        let recorded = match at_start(home).sha256.as_deref() {
             Some(sha256) => {
                 crate::bridge::files::replace_file(&layout::tray_program_path(home), |temporary| {
                     fs::write(temporary, sha256)
@@ -64,6 +68,140 @@ impl TrayLock {
         }
         Ok(Some(Self { _file: file }))
     }
+}
+
+/// The program that this tray icon runs, as it was at its start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunningProgram {
+    /// Its SHA-256, as the programs of `~/.archestra/bin` have it. On macOS
+    /// the tray icon runs the copy in its app, which is signed again for
+    /// this computer: that changes the bytes of the copy, so the stamp of
+    /// the app names the program ([`super::launcher::program_stamp`]).
+    /// `None`: not known.
+    pub sha256: Option<String>,
+    /// It is the installed program: the one in `~/.archestra/bin`, or the
+    /// copy in the app of this user. Only that one starts again from a new
+    /// program by itself. A build of a developer never does, as
+    /// `archestra` in the background does not ([`crate::background`]).
+    pub installed: bool,
+}
+
+static RUNNING: OnceLock<RunningProgram> = OnceLock::new();
+
+/// The program that this tray icon runs, read at the first call: the start
+/// of the tray icon ([`TrayLock::acquire`]), before an update can replace
+/// its file. `home` counts at the first call only.
+pub fn at_start(home: &Path) -> &'static RunningProgram {
+    RUNNING.get_or_init(|| {
+        let program = std::env::current_exe().ok();
+        running_of(program.as_deref(), home, crate::program::own_sha256())
+    })
+}
+
+/// The program [`at_start`] read, when the tray icon started already.
+/// `None`: it did not.
+pub fn started() -> Option<&'static RunningProgram> {
+    RUNNING.get()
+}
+
+/// What the program at `program` is, for the tray icon of `home`. `own`:
+/// the SHA-256 of its file.
+fn running_of(program: Option<&Path>, home: &Path, own: Option<&str>) -> RunningProgram {
+    let resolved = |path: &Path| fs::canonicalize(path).ok();
+    #[cfg(any(target_os = "macos", test))]
+    if let Some(app) = program.and_then(super::launcher::app_of_program) {
+        let stamp = fs::read_to_string(super::launcher::program_stamp(app))
+            .ok()
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        if stamp.is_some() {
+            let app = resolved(app);
+            return RunningProgram {
+                installed: app.is_some() && app == resolved(&super::launcher::app_path(home)),
+                sha256: stamp,
+            };
+        }
+    }
+    let program = program.and_then(resolved);
+    RunningProgram {
+        installed: program.is_some() && program == resolved(&layout::program_path(home)),
+        sha256: own.map(str::to_owned),
+    }
+}
+
+/// The record of the program that a tray icon started again for by itself:
+/// its SHA-256. It starts again one time for each program, so a start that
+/// did not bring the new program (its app was not written) is not tried
+/// again at each check.
+fn restarted_for_path(home: &Path) -> PathBuf {
+    layout::tray_dir(home).join("restarted-for")
+}
+
+/// The SHA-256 of the program in `~/.archestra/bin`. Each check asks it:
+/// the file is read again only when its size or its time of change is
+/// another one than at the last read. An install puts a new file in place,
+/// with a new time.
+fn installed_sha256(home: &Path) -> Option<String> {
+    type Read = (PathBuf, u64, std::time::SystemTime, String);
+    static LAST: std::sync::Mutex<Option<Read>> = std::sync::Mutex::new(None);
+    let path = layout::program_path(home);
+    let metadata = fs::metadata(&path).ok()?;
+    let (len, modified) = (metadata.len(), metadata.modified().ok()?);
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((read, read_len, read_modified, sha256)) = last.as_ref()
+        && *read == path
+        && *read_len == len
+        && *read_modified == modified
+    {
+        return Some(sha256.clone());
+    }
+    let sha256 = crate::program::file_sha256(&path).ok()?;
+    *last = Some((path, len, modified, sha256.clone()));
+    Some(sha256)
+}
+
+/// After each check of the tray icon: the program in `~/.archestra/bin` is
+/// another one than `running`, as an update that `archestra` in the
+/// background or in a terminal installed leaves it. `true`: the tray icon
+/// starts again from that program now, and the try is recorded first.
+/// Nothing happens while a run is in work (`idle` is `false`): the next
+/// check looks again.
+pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) -> bool {
+    if !running.installed || !idle {
+        return false;
+    }
+    let Some(running) = running.sha256.as_deref() else {
+        return false;
+    };
+    let Some(installed) = installed_sha256(home) else {
+        return false;
+    };
+    if installed.eq_ignore_ascii_case(running) {
+        return false;
+    }
+    let tried = fs::read_to_string(restarted_for_path(home)).ok();
+    if tried
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|tried| tried.eq_ignore_ascii_case(&installed))
+    {
+        return false;
+    }
+    // With no record, a start that keeps the old program would come again
+    // at each check: no start then.
+    let recorded = make_folder(&layout::tray_dir(home)).and_then(|()| {
+        crate::bridge::files::replace_file(&restarted_for_path(home), |temporary| {
+            fs::write(temporary, &installed)
+        })
+    });
+    if let Err(error) = recorded {
+        tracing::warn!(%error, "the tray icon does not start again for the new program");
+        return false;
+    }
+    tracing::info!("another program is installed: the tray icon starts again from it");
+    true
 }
 
 /// The tray icon that runs is of another program than `to_start`, the one
@@ -239,6 +377,95 @@ mod tests {
         assert!(!outdated(Some("a"), None));
         assert!(outdated(None, Some("a")));
         assert!(!outdated(Some("a"), Some("a")));
+    }
+
+    /// On macOS the tray icon runs the copy in its app, which its new
+    /// signature changed: the stamp of the app names the program. A build
+    /// of a developer is not the installed program.
+    #[test]
+    fn the_running_program_is_the_one_the_app_copies_or_the_installed_one() {
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let app = super::super::launcher::app_path(home);
+        let in_app = super::super::launcher::app_program(&app);
+        fs::create_dir_all(in_app.parent().expect("MacOS")).expect("app");
+        fs::write(&in_app, b"the copy, signed again").expect("program");
+        let stamp = super::super::launcher::program_stamp(&app);
+        fs::create_dir_all(stamp.parent().expect("Resources")).expect("app");
+        fs::write(&stamp, "aa\n").expect("stamp");
+        assert_eq!(
+            running_of(Some(&in_app), home, Some("bb")),
+            RunningProgram {
+                sha256: Some("aa".to_owned()),
+                installed: true,
+            }
+        );
+
+        let installed = layout::program_path(home);
+        fs::create_dir_all(installed.parent().expect("bin")).expect("bin");
+        fs::write(&installed, b"the program").expect("program");
+        assert_eq!(
+            running_of(Some(&installed), home, Some("bb")),
+            RunningProgram {
+                sha256: Some("bb".to_owned()),
+                installed: true,
+            }
+        );
+
+        let build = home.join("target").join("archestra");
+        fs::create_dir_all(build.parent().expect("target")).expect("target");
+        fs::write(&build, b"a build").expect("program");
+        assert_eq!(
+            running_of(Some(&build), home, Some("cc")),
+            RunningProgram {
+                sha256: Some("cc".to_owned()),
+                installed: false,
+            }
+        );
+        // An app of another home is not this user's app.
+        let other = tempfile::tempdir().expect("other home");
+        assert!(!running_of(Some(&in_app), other.path(), Some("bb")).installed);
+    }
+
+    /// An update that `archestra` in the background installed while the
+    /// tray icon ran: the tray icon starts again from it, one time for each
+    /// program, and never in a run.
+    #[test]
+    fn the_tray_icon_starts_again_one_time_for_a_program_that_an_update_installed() {
+        let home = tempfile::tempdir().expect("home");
+        let home = home.path();
+        let installed = layout::program_path(home);
+        fs::create_dir_all(installed.parent().expect("bin")).expect("bin");
+        fs::write(&installed, b"0.2.1").expect("program");
+        let running = RunningProgram {
+            sha256: Some(crate::program::sha256_hex(b"0.2.1")),
+            installed: true,
+        };
+        // The program that runs is the installed one.
+        assert!(!restart_for_installed(home, &running, true));
+
+        fs::write(&installed, b"0.2.2 b").expect("program");
+        // A run is in work: the next check looks again.
+        assert!(!restart_for_installed(home, &running, false));
+        // A build of a developer, or a program that is not known, stays.
+        let build = RunningProgram {
+            installed: false,
+            ..running.clone()
+        };
+        assert!(!restart_for_installed(home, &build, true));
+        assert!(!restart_for_installed(
+            home,
+            &RunningProgram::default(),
+            true
+        ));
+
+        assert!(restart_for_installed(home, &running, true));
+        // A start that kept the old program is not tried again.
+        assert!(!restart_for_installed(home, &running, true));
+        // The next program is.
+        fs::write(&installed, b"0.2.3 bc").expect("program");
+        assert!(restart_for_installed(home, &running, true));
+        assert!(!restart_for_installed(home, &running, true));
     }
 
     #[test]

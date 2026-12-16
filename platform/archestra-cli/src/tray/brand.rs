@@ -325,13 +325,15 @@ mod tests {
     /// A brand icon: the icon of the program with every pixel of its
     /// images that are no PNG made red.
     pub(crate) fn brand_icon() -> Vec<u8> {
-        let mut ico = ICON.to_vec();
-        let places: Vec<(usize, usize)> = ico_images(ICON)
+        // One slice for both: each use of a `const` may be its own copy.
+        let icon: &[u8] = ICON;
+        let mut ico = icon.to_vec();
+        let places: Vec<(usize, usize)> = ico_images(icon)
             .expect("the icon of the program")
             .iter()
             .filter(|(_, image)| !is_png(image))
             .map(|(width, image)| {
-                let offset = image.as_ptr() as usize - ICON.as_ptr() as usize;
+                let offset = image.as_ptr() as usize - icon.as_ptr() as usize;
                 (offset + 40, (*width * *width) as usize)
             })
             .collect();

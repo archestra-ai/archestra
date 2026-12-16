@@ -6,6 +6,10 @@
 //! ~/.archestra/contexts/<id>/mcp-bridge.yaml the config file of the MCP bridge for one context
 //! ~/.archestra/contexts/<id>/icon.ico     the icon of the deployment of one context, for the tray icon
 //! ~/.archestra/contexts/<id>/icon-dark.ico its icon for dark surfaces
+//! ~/.archestra/contexts/<id>/sessions/state.json  the upload of sessions: whether the first review happened
+//! ~/.archestra/contexts/<id>/sessions/items/<id>.json  one Claude Code session: its files, the person's choice, what Archestra has
+//! ~/.archestra/contexts/<id>/sessions/progress.json  how the upload that runs, or ran last, stands
+//! ~/.archestra/contexts/<id>/sessions/upload.lock  held while an upload runs
 //! ~/.archestra/mcp-bridge/config.yaml      the config file of the MCP bridge from before contexts
 //! ~/.archestra/mcp-bridge/mcp-bridge.log   the log file of the MCP bridge
 //! ~/.archestra/mcp-bridge/mcp-bridge.log.1 the log file before it, put aside when it grew large
@@ -26,9 +30,6 @@
 //! ~/.archestra/tray/tray.address           where it takes links (Windows: the name of its pipe)
 //! ~/.archestra/tray/tray.sock              where it takes links (other systems)
 //! ~/.archestra/tray/tray.log               the log file of the tray icon
-//! ~/.archestra/dreamer/state.json          the dreamer: the connection
-//! ~/.archestra/dreamer/sessions/<id>.json  what the dreamer has of one Claude Code session
-//! ~/.archestra/dreamer/mine.lock           held while `archestra dreamer mine` runs
 //! ```
 //!
 //! On Windows the home folder is `%USERPROFILE%` and the program is
@@ -153,12 +154,6 @@ pub fn tray_log_path(home: &Path) -> PathBuf {
 /// as it was then: a setup that replaced the program starts it again.
 pub fn tray_program_path(home: &Path) -> PathBuf {
     tray_dir(home).join("tray.program")
-}
-
-/// The folder of the dreamer: the connection to Archestra, and what it has
-/// of each session.
-pub fn dreamer_dir(home: &Path) -> PathBuf {
-    archestra_dir(home).join("dreamer")
 }
 
 /// The folder of all the files above. Other Archestra tools can keep files

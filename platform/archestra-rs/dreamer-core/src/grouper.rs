@@ -10,7 +10,7 @@ use crate::entry::{Entry, EntryKind, Insight, count, line, words};
 use crate::prompts::GROUPER;
 use crate::search::Search;
 use crate::text::{json_object, objects, raw_str, str_list};
-use crate::{Call, DreamerError};
+use crate::{Call, DreamerError, Thresholds};
 
 // Threshold of the Grouper: a new insight needs entries from 2 sessions, and at least one of the entries is new.
 // It is checked in run_grouper, over the entries the model lists for the insight. From the experiment.
@@ -33,6 +33,8 @@ pub struct GrouperInput {
     pub new: Vec<Entry>,
     /// The sessions with a record, in all.
     pub total_sessions: usize,
+    #[serde(default)]
+    pub thresholds: Thresholds,
 }
 
 /// The Grouper between its calls.
@@ -47,6 +49,8 @@ pub struct GrouperState {
     total_sessions: usize,
     /// The highest number of an insight id of the input, dropped insights too: no id is given twice.
     last_id: usize,
+    #[serde(default)]
+    thresholds: Thresholds,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -112,6 +116,7 @@ impl GrouperState {
             done: 0,
             total_sessions: input.total_sessions,
             last_id,
+            thresholds: input.thresholds,
         }
     }
 
@@ -219,7 +224,9 @@ impl GrouperState {
                 .filter(|i| new_ids.contains(i) || short.contains(i))
                 .filter(|i| self.entries[i].kind == EntryKind::Task || !grouped(&of, i))
                 .collect();
-            if self.sessions(&ids) < INSIGHT_SESSIONS || !ids.iter().any(|i| new_ids.contains(i)) {
+            if self.sessions(&ids) < self.thresholds.insight_sessions
+                || !ids.iter().any(|i| new_ids.contains(i))
+            {
                 continue; // a new insight needs entries from 2 sessions, one of them new
             }
             for i in &ids {
@@ -378,6 +385,7 @@ mod tests {
             earlier,
             new,
             total_sessions: 2,
+            thresholds: Default::default(),
         });
 
         run(
@@ -430,6 +438,7 @@ mod tests {
             earlier: vec![],
             new,
             total_sessions: 2,
+            thresholds: Default::default(),
         });
 
         run(
@@ -479,6 +488,7 @@ mod tests {
             earlier,
             new,
             total_sessions: 3,
+            thresholds: Default::default(),
         });
 
         let first = state.next_call().unwrap();
@@ -529,6 +539,7 @@ mod tests {
                 entry("bbbb:t0", EntryKind::Task, "bbbb", "2026-01-02", "released"),
             ],
             total_sessions: 2,
+            thresholds: Default::default(),
         });
         run(&mut state, "{}");
 

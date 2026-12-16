@@ -7,9 +7,9 @@ import { expect, test } from "./fixtures";
 // button: it makes a connect run and opens the program's `archestra://` link
 // with it; when nothing takes the run, the page downloads the program, and
 // once the program takes the run, the page shows its status. macOS has the
-// same button where the deployment serves the macOS app (Archestra.app,
-// zipped), which it downloads in place of the program file; without the app
-// macOS gets the command. "Or use the CLI" shows the command where the button is. The
+// same button where the deployment serves the macOS app (Archestra.app on a
+// disk image), which it downloads in place of the program file; without the app
+// macOS gets the command. "Or connect with the CLI" shows the command where the button is. The
 // command is one line on every system and names this deployment by the host
 // of the page's address. It opens the approval page in a new browser tab,
 // whose approval the Connect page hears. After a download for macOS or
@@ -58,7 +58,7 @@ const CARD_NAME = "Download Archestra desktop app";
 /** The lines that once told a person how to open a file they downloaded. */
 const NOTE_ON_THE_FILE =
   /Open the file you downloaded|Or press|sets itself up|Then press Connect/;
-const USE_THE_COMMAND = "Or use the CLI";
+const USE_THE_COMMAND = "Or connect with the CLI";
 const USE_THE_BUTTON = "Or use the desktop app";
 const connectButton = (band: Locator) =>
   band.getByRole("button", { name: "Connect", exact: true });
@@ -214,6 +214,69 @@ test("one Connect button on Windows under the download card; the command on requ
   await expect(connectButton(band)).toBeVisible();
   await expect(command).toHaveCount(0);
   await expect(download).toBeVisible();
+});
+
+test("the download card installs the CLI with a terminal command on request, and the setup card follows with its command", async ({
+  page,
+}, testInfo) => {
+  await page.goto("/connection?clientId=claude-code");
+  const band = page.getByRole("region", { name: "Connect", exact: true });
+  await expect(connectButton(band)).toBeEnabled();
+
+  await downloadCard(page)
+    .getByRole("button", { name: "Or install with the CLI" })
+    .click();
+  const card = page.getByRole("region", { name: "Install Archestra CLI" });
+  await expect(
+    card.getByRole("heading", { name: "Install Archestra CLI" }),
+  ).toBeVisible();
+  // PowerShell first on Windows: it installs, then adds this deployment.
+  const install = commands(card);
+  await expect(install).toHaveCount(1);
+  await expect(install).toContainText(
+    /irm http:\/\/127\.0\.0\.1:\d+\/api\/archestra-cli\/install\.ps1 \| iex/,
+  );
+  await expect(install).toContainText(
+    /archestra\.exe" `\s+context add http:\/\/127\.0\.0\.1:\d+$/,
+  );
+  await expect(card.getByRole("link", { name: /^Download for / })).toHaveCount(
+    0,
+  );
+  // The setup card's next step is its command, with no profile to download.
+  await expect(
+    band.getByRole("heading", { name: "Run the command in your terminal" }),
+  ).toBeVisible();
+  await expect(commands(band)).toHaveText(COMMAND);
+  await expect(band).not.toContainText("First time with this deployment");
+  await testInfo.attach("cli-install-windows", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+
+  await card
+    .getByRole("button", { name: "Use the macOS / Linux command" })
+    .click();
+  await expect(install).toContainText(
+    /^\$ curl -fsSL http:\/\/127\.0\.0\.1:\d+\/api\/archestra-cli\/install\.sh/,
+  );
+  await expect(install).toContainText(
+    /~\/\.archestra\/bin\/archestra context add http:\/\/127\.0\.0\.1:\d+$/,
+  );
+  await testInfo.attach("cli-install-shell", {
+    body: await card.screenshot(),
+    contentType: "image/png",
+  });
+
+  // Back to the app: the download, and the setup card's button.
+  await card
+    .getByRole("button", { name: "Or download the desktop app" })
+    .click();
+  await expect(downloadLink(page)).toBeVisible();
+  await expect(connectButton(band)).toBeVisible();
+  await testInfo.attach("app-download", {
+    body: await downloadCard(page).screenshot(),
+    contentType: "image/png",
+  });
 });
 
 test("the Connect button opens the link with a connect run, downloads Archestra when nothing takes it, and follows the run the program takes", async ({
@@ -544,7 +607,7 @@ test.describe("on macOS, where the deployment serves the app", () => {
     await expect(downloadLink(page)).toHaveAttribute("href", app);
     await expect(downloadLink(page)).toHaveAttribute(
       "download",
-      "Archestra.zip",
+      "Archestra.dmg",
     );
     // The app takes the program's links.
     await expect(
@@ -560,10 +623,10 @@ test.describe("on macOS, where the deployment serves the app", () => {
       .poll(() => pathsOf(downloads))
       .toEqual([expect.stringMatching(app)]);
     expect(new URL(downloads[0].url()).searchParams.get("run")).toBe(RUN_ID);
-    // Chrome leaves the zip: the card says to open it, then the app. No
-    // terminal on the way.
+    // The card says to open the disk image, then the app. No terminal on
+    // the way.
     await expect(card).toContainText(
-      "Double-click Archestra.zip in your Downloads folder, then double-click Archestra. When macOS asks, choose Open.",
+      "Double-click Archestra.dmg in your Downloads folder, drag Archestra to Applications, then open it from there. When macOS asks, choose Open.",
     );
     await expect(commands(card)).toHaveCount(0);
     await expect(commands(band)).toHaveCount(0);

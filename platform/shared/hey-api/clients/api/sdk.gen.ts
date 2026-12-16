@@ -2426,7 +2426,7 @@ export const getArchestraCliContext = <ThrowOnError extends boolean = false>(opt
 export const getArchestraCliIcon = <ThrowOnError extends boolean = false>(options?: Options<GetArchestraCliIconData, ThrowOnError>) => (options?.client ?? client).get<GetArchestraCliIconResponses, unknown, ThrowOnError>({ url: '/api/archestra-cli/icon', ...options });
 
 /**
- * Download the archestra program as a macOS app, Archestra.app in a zip, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.zip. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).
+ * Download the archestra program as a macOS app, Archestra.app on a disk image, for darwin-arm64 or darwin-x86_64. The browser saves it as Archestra.dmg. 404 for another system, and for a deployment whose release has no app; the connect manifest lists the targets it has (appTargets).
  *
  * Authentication:
  *

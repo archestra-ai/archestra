@@ -63,6 +63,7 @@ pub fn apply_plan(plan_file: &Path, host: &mut Host<'_>) -> Exit {
     let request = ConnectRequest {
         base_url: plan.base_url.clone(),
         adopted,
+        off: Vec::new(),
     };
     host.terminal.say(app.label);
     let connected = engine

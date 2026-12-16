@@ -4,6 +4,7 @@ import type {
   DreamerChangeKind,
   DreamerLessonChangeKind,
   DreamerProposalBody,
+  DreamerRunStage,
   DreamerScope,
 } from "@/types/dreamer";
 
@@ -99,6 +100,7 @@ class DreamerRunModel {
         organizationId: table.organizationId,
         status: table.status,
         state: table.state,
+        sessionsLimit: table.sessionsLimit,
       })
       .from(table)
       .where(eq(table.id, id))
@@ -120,15 +122,47 @@ class DreamerRunModel {
     return run?.state ?? null;
   }
 
-  /** Keep the job's state, so a stopped run resumes from it. */
-  static async saveState(params: {
+  /**
+   * The Miner's step begins (again, when a stopped run resumes): the run took
+   * `sessions` uploaded sessions, and none is gone through yet.
+   */
+  static async startMining(params: {
     id: string;
-    state: Record<string, unknown>;
+    sessions: number;
   }): Promise<void> {
     await db
       .update(schema.dreamerRunsTable)
-      .set({ state: params.state })
+      .set({ stage: "miner", sessions: params.sessions, sessionsMined: 0 })
       .where(eq(schema.dreamerRunsTable.id, params.id));
+  }
+
+  /** Count one more session the Miner went through. */
+  static async addMined(id: string): Promise<void> {
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({
+        sessionsMined: sql`${schema.dreamerRunsTable.sessionsMined} + 1`,
+      })
+      .where(eq(schema.dreamerRunsTable.id, id));
+  }
+
+  /** Keep the job's state, so a stopped run resumes from it, and its step. */
+  static async saveState(params: {
+    id: string;
+    state: Record<string, unknown> & { stage: DreamerRunStage };
+  }): Promise<void> {
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({ state: params.state, stage: params.state.stage })
+      .where(eq(schema.dreamerRunsTable.id, params.id));
+  }
+
+  /** Count one more model call of the run. */
+  static async addCall(id: string): Promise<void> {
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({ callsDone: sql`${schema.dreamerRunsTable.callsDone} + 1` })
+      .where(eq(schema.dreamerRunsTable.id, id));
   }
 
   static async markRunning(id: string): Promise<void> {
@@ -317,6 +351,7 @@ type NewRun = {
   organizationId: string;
   startedByUserId: string | null;
   pipelineVersion: string;
+  sessionsLimit?: number | null;
 };
 
 type EntryRef = { recordId: string; entryId: string };
@@ -332,6 +367,11 @@ const runColumns = {
   startedByName: schema.usersTable.name,
   startedAt: schema.dreamerRunsTable.startedAt,
   finishedAt: schema.dreamerRunsTable.finishedAt,
+  sessionsLimit: schema.dreamerRunsTable.sessionsLimit,
+  sessions: schema.dreamerRunsTable.sessions,
+  sessionsMined: schema.dreamerRunsTable.sessionsMined,
+  stage: schema.dreamerRunsTable.stage,
+  callsDone: schema.dreamerRunsTable.callsDone,
 };
 
 async function lockOrganization(tx: Transaction, organizationId: string) {

@@ -26,15 +26,16 @@ use tracing::{info, warn};
 use zbus::export::futures_core::Stream;
 use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Structure};
 
+use super::super::actions::sessions::{Confirmed, ReviewWindow};
 use super::super::actions::{
-    self, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
+    self, AtLogin, Desktop, FileQuestion, ListQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
 use super::super::brand;
 use super::super::child::ChildProgram;
 use super::super::freedesktop::{self, Helper, Pixmap};
 use super::super::status::Tracked;
 use super::super::{instance, product};
-use super::{PIXMAPS, in_a_desktop};
+use super::{PIXMAPS, in_a_desktop, review_dialogs};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 use crate::layout;
@@ -492,6 +493,12 @@ impl Screen {
         notifier.clone()
     }
 
+    /// The desktop has a helper for dialogs: the review of the sessions
+    /// needs it.
+    pub(super) fn has_helper(&self) -> bool {
+        self.helper.is_some()
+    }
+
     /// Something can ask a question: the helper, or notifications with
     /// buttons.
     fn can_ask(&self) -> bool {
@@ -633,6 +640,24 @@ impl Desktop for Screen {
             .map(PathBuf::from)
     }
 
+    /// A list of the helper. With no helper, a notification names the
+    /// command that does the same.
+    fn choose(&self, question: &ListQuestion) -> Option<usize> {
+        let asked = self.helper.and_then(|helper| {
+            let arguments = helper.list(
+                &question.title,
+                &question.text,
+                &question.rows,
+                &question.yes,
+                &question.no,
+            );
+            read_helper(helper, &arguments)
+        });
+        self.answer_or(asked, &question.otherwise)
+            .and_then(|place| place.trim().parse().ok())
+            .filter(|place| *place < question.rows.len())
+    }
+
     fn notify(&self, notice: Notice) {
         // In the log too: a notification that was missed can be read there.
         info!(text = %notice.text, failed = notice.failed, "a notification");
@@ -658,45 +683,6 @@ impl Desktop for Screen {
         crate::bridge::open_url::open_url(url)
     }
 
-    /// "Show status…": the steps of the run as they are now, in a dialog of
-    /// the helper, with Details at the end of a run; with no helper, in a
-    /// notification. The menu of the app shows them while the run goes on.
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        let status = tracked.status();
-        let view = status.view();
-        let text = freedesktop::status_text(&view);
-        let title = product(&self.home);
-        match self.helper {
-            Some(helper) => {
-                let lines = if !view.running && view.has_details {
-                    status.lines().to_vec()
-                } else {
-                    Vec::new()
-                };
-                let home = self.home.clone();
-                std::thread::spawn(move || tell_with(helper, &home, &title, &text, &lines));
-            }
-            None => {
-                if let Some(notifier) = self.notifier() {
-                    notifier.send(&Note {
-                        app: &title,
-                        // The title is the summary: the text goes on from
-                        // the line after it.
-                        summary: &view.title,
-                        body: text
-                            .split_once('\n')
-                            .map_or("", |(_, rest)| rest.trim_start()),
-                        icon: "",
-                        image: self.logo().as_ref(),
-                        actions: &[],
-                        urgency: NORMAL,
-                        replaces: 0,
-                    });
-                }
-            }
-        }
-    }
-
     fn status_changed(&self, tracked: &Arc<Tracked>) {
         self.prompt(tracked);
         if let Some(on_change) = &self.on_change {
@@ -708,6 +694,13 @@ impl Desktop for Screen {
     /// notification the one that waits for the person.
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
+    }
+
+    /// The review of the sessions in the dialogs of the helper; this worker
+    /// waits for the person to confirm it. With no helper there is none:
+    /// the menu has no "Dreamer upload" then.
+    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+        review_dialogs::open(self.helper?, &self.home, window)
     }
 }
 
@@ -741,16 +734,21 @@ fn show_details(helper: Option<Helper>, home: &Path, text: &str, lines: &[String
     }
 }
 
-/// Runs the helper with `arguments` and waits. `Some(true)`: the first
-/// button (or OK); `Some(false)`: the second, or the dialog was closed.
-/// `None`: it did not run.
-fn run_helper(helper: Helper, arguments: &[String]) -> Option<bool> {
+/// The command of the helper, in a locale that reads UTF-8.
+pub(super) fn helper_command(helper: Helper) -> Command {
     let mut command = Command::new(helper.program());
     let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
     if let Some(locale) = freedesktop::helper_locale(locale.each_ref().map(Option::as_deref)) {
         command.env("LC_ALL", locale);
     }
-    let status = command
+    command
+}
+
+/// Runs the helper with `arguments` and waits. `Some(true)`: the first
+/// button (or OK); `Some(false)`: the second, or the dialog was closed.
+/// `None`: it did not run.
+fn run_helper(helper: Helper, arguments: &[String]) -> Option<bool> {
+    let status = helper_command(helper)
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -773,12 +771,7 @@ fn run_helper(helper: Helper, arguments: &[String]) -> Option<bool> {
 /// the helper printed; `Some(None)`: the second, or the dialog was closed.
 /// `None`: it did not run.
 fn read_helper(helper: Helper, arguments: &[String]) -> Option<Option<String>> {
-    let mut command = Command::new(helper.program());
-    let locale = ["LC_ALL", "LC_CTYPE", "LANG"].map(|name| std::env::var(name).ok());
-    if let Some(locale) = freedesktop::helper_locale(locale.each_ref().map(Option::as_deref)) {
-        command.env("LC_ALL", locale);
-    }
-    let output = command
+    let output = helper_command(helper)
         .args(arguments)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

@@ -23,7 +23,7 @@ const LONG_NAME = "Bartholomew Featherstonehaugh";
 
 const CATALOG = [
   makeCatalogItem({
-    id: "cat-org-crowded",
+    id: "12345678-1234-4234-8234-123456789010",
     name: "org-crowded",
     description: "Org-scoped server reached through many separate connections.",
     scope: "org",
@@ -31,7 +31,7 @@ const CATALOG = [
     toolCount: 136,
   }),
   makeCatalogItem({
-    id: "cat-long-author",
+    id: "12345678-1234-4234-8234-123456789011",
     name: "long-author",
     description: "Personal server whose owner has a long display name.",
     scope: "personal",
@@ -41,7 +41,7 @@ const CATALOG = [
     toolCount: 51,
   }),
   makeCatalogItem({
-    id: "cat-two-teams",
+    id: "12345678-1234-4234-8234-123456789012",
     name: "two-teams",
     description: "Server shared with two teams.",
     scope: "team",
@@ -52,7 +52,7 @@ const CATALOG = [
     toolCount: 14,
   }),
   makeCatalogItem({
-    id: "cat-reauth",
+    id: "12345678-1234-4234-8234-123456789013",
     name: "needs-reauth",
     description: "Remote server whose OAuth connection has gone stale.",
     scope: "org",
@@ -84,7 +84,7 @@ const CROWDED_SERVERS = [
   makeInstalledServer({
     id: "srv-org",
     name: "org-crowded-org",
-    catalogId: "cat-org-crowded",
+    catalogId: "12345678-1234-4234-8234-123456789010",
     scope: "org",
     ownerId: "user-admin",
   }),
@@ -92,7 +92,7 @@ const CROWDED_SERVERS = [
     makeInstalledServer({
       id: `srv-crowded-${i}`,
       name: `org-crowded-${i}`,
-      catalogId: "cat-org-crowded",
+      catalogId: "12345678-1234-4234-8234-123456789010",
       scope: "personal",
       ownerId: `user-${i}`,
       ownerEmail: `person${i}@example.test`,
@@ -105,14 +105,14 @@ const SERVERS = [
   makeInstalledServer({
     id: "srv-long-author",
     name: "long-author",
-    catalogId: "cat-long-author",
+    catalogId: "12345678-1234-4234-8234-123456789011",
     ownerId: "user-other",
     ownerEmail: "someone@example.test",
   }),
   makeInstalledServer({
     id: "srv-two-teams",
     name: "two-teams",
-    catalogId: "cat-two-teams",
+    catalogId: "12345678-1234-4234-8234-123456789012",
     scope: "team",
     teamId: "team-eng",
     teamDetails: {
@@ -124,7 +124,7 @@ const SERVERS = [
   makeInstalledServer({
     id: "srv-reauth",
     name: "needs-reauth",
-    catalogId: "cat-reauth",
+    catalogId: "12345678-1234-4234-8234-123456789013",
     serverType: "remote",
     ownerId: "test-user-admin",
     ownerEmail: "admin@example.test",
@@ -391,7 +391,7 @@ for (const width of [1280, 800]) {
         ...SERVERS,
         makeInstalledServer({
           id: "srv-reauth-other",
-          catalogId: "cat-reauth",
+          catalogId: "12345678-1234-4234-8234-123456789013",
           serverType: "remote",
           ownerId: "test-other-user",
           ownerEmail: "reviewer@example.test",
@@ -399,7 +399,9 @@ for (const width of [1280, 800]) {
         }),
       ],
     });
-    await page.goto("/mcp/registry/cat-reauth?tab=credentials");
+    await page.goto(
+      "/mcp/registry/12345678-1234-4234-8234-123456789013?tab=credentials",
+    );
     // Row actions are icon buttons named for their row ("Re-authenticate
     // owner@example.test").
     const reauthenticate = page.getByRole("button", {

@@ -2243,3 +2243,7 @@ mod runs_of_the_page;
 /// A deployment connects and disconnects as a whole, with its clients.
 #[path = "connect_operations.rs"]
 mod operations_of_a_deployment;
+
+/// One part of an app: `--part` turns it off and on, and what keeps it off.
+#[path = "connect_parts.rs"]
+mod parts_of_an_app;

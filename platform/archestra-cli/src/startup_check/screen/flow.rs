@@ -36,14 +36,29 @@ pub use crate::connect::removal::BEDROCK_NOTE;
 /// A key, as the screen tells keys apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
-    /// Space, and Ctrl-C (it arrives as a byte with signals off).
     Space,
+    /// Ctrl-C: it arrives as a key with signals off. The startup check
+    /// reads it as Space ([`super::TerminalScreen`]).
+    Interrupt,
     Enter,
-    /// A lone Esc. An arrow or function key is [`Key::Other`].
+    /// A lone Esc. A function key is [`Key::Other`].
     Esc,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
+    A,
     D,
     N,
+    P,
+    Q,
     Y,
+    Tab,
+    Backspace,
+    /// A character that is no other key, typed in a text field.
+    Char(char),
     Other,
 }
 

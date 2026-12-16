@@ -576,7 +576,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertEqual(len(rows), 6)
         self.assertEqual(
             {file: app for _, file, app in rows if app},
-            {"archestra-darwin-arm64": "Archestra-darwin-arm64.zip", "archestra-darwin-x86_64": "Archestra-darwin-x86_64.zip"},
+            {"archestra-darwin-arm64": "Archestra-darwin-arm64.dmg", "archestra-darwin-x86_64": "Archestra-darwin-x86_64.dmg"},
         )
         self.assertTrue("      - name: Package the macOS app\n        if: matrix.app\n" in build)
         self.assertTrue("      - name: Upload macOS app\n        if: matrix.app\n" in build)
@@ -628,7 +628,7 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertTrue('          cache: "false"\n' in build)
         self.assertTrue('      AWS_LC_SYS_PREBUILT_NASM: "1"\n' in build)
 
-    def test_package_step_zips_the_app_that_the_script_assembles(self):
+    def test_package_step_puts_the_app_that_the_script_assembles_on_a_disk_image(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             program = root / "platform/archestra-cli"
@@ -637,21 +637,24 @@ class WorkflowPolicyTests(unittest.TestCase):
             (root / ".github").symlink_to(ROOT / ".github")
             (program / "target/served/archestra-darwin-arm64").write_bytes(content("archestra-darwin-arm64"))
             # Stand-ins: the app script copies the binary into a bundle, and
-            # ditto lists what it is asked to zip.
+            # dmgbuild lists what it is asked to put on a disk image.
             (program / "scripts/make-macos-app.sh").write_text(
                 'set -eu\nprintf "%s\\n" "$*" > "$CALLS.app"\n'
                 'mkdir -p "$2/Archestra.app/Contents/MacOS"\ncp "$1" "$2/Archestra.app/Contents/MacOS/archestra"\n'
             )
+            # The real disk image script, which runs dmgbuild with the layout.
+            shutil.copy(ROOT / "platform/archestra-cli/scripts/make-macos-dmg.sh", program / "scripts")
             binaries = root / "bin"
             binaries.mkdir()
-            write_fakes(binaries, {"ditto": 'printf "%s\\n" "$*" > "$CALLS.ditto"\ntouch "$5"\n'})
+            write_fakes(binaries, {"dmgbuild": 'printf "%s\\n" "$*" > "$CALLS.dmgbuild"\ntouch "${*: -1}"\n'})
             calls = root / "calls"
             result = subprocess.run(
                 ["bash", "-c", run_script("build", "Package the macOS app")], cwd=program,
                 capture_output=True, text=True,
                 env=os.environ | {
                     "PATH": f"{binaries}:{os.environ['PATH']}", "CALLS": str(calls),
-                    "FILE": "archestra-darwin-arm64", "APP": "Archestra-darwin-arm64.zip",
+                    "FILE": "archestra-darwin-arm64", "APP": "Archestra-darwin-arm64.dmg",
+                    "DMGBUILD": str(binaries / "dmgbuild"),
                 },
             )
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -660,10 +663,13 @@ class WorkflowPolicyTests(unittest.TestCase):
                 f"target/served/archestra-darwin-arm64 target/app/archestra-darwin-arm64 {MAIN_VERSION}\n",
             )
             self.assertEqual(
-                Path(f"{calls}.ditto").read_text(),
-                "-c -k --keepParent target/app/archestra-darwin-arm64/Archestra.app target/served/Archestra-darwin-arm64.zip\n",
+                Path(f"{calls}.dmgbuild").read_text(),
+                f"-s {program.resolve()}/assets/macos/dmg-settings.py -D app=target/app/archestra-darwin-arm64/Archestra.app"
+                f" -D icon={program.resolve()}/assets/archestra.icns"
+                f" -D background={program.resolve()}/assets/macos/dmg-background.tiff"
+                " Archestra target/served/Archestra-darwin-arm64.dmg\n",
             )
-            self.assertTrue((program / "target/served/Archestra-darwin-arm64.zip").exists())
+            self.assertTrue((program / "target/served/Archestra-darwin-arm64.dmg").exists())
 
     def test_rename_step_gives_each_target_its_served_name(self):
         for target, name in (
@@ -692,7 +698,8 @@ LOGIN_KEYCHAIN = "/Users/runner/Library/Keychains/login.keychain-db"
 class SignMacosScriptTests(unittest.TestCase):
     """archestra-cli-sign-macos.sh with fake security, codesign, xcrun, spctl and plutil.
 
-    `ditto` is a stand-in too, that zips and unzips with Python's zipfile.
+    `ditto` and `hdiutil` are stand-ins too: a disk image here is a zip file,
+    which they write and read with Python's zipfile.
     """
 
     def setUp(self):
@@ -713,22 +720,26 @@ class SignMacosScriptTests(unittest.TestCase):
                 'if [ "$1" = import ] && [ "${2##*.}" = p12 ]; then cp "$2" "$CALLS.p12"; fi\n'
                 'if [ "$1" = find-identity ]; then printf "%s" "$FAKE_IDENTITIES"; fi\n'
             ),
-            # Signing an app marks it, so the zip that replaces the unsigned one shows it.
+            # Signing an app marks it, so the disk image that replaces the
+            # unsigned one shows it; signing a binary changes its bytes, as
+            # the real signature does.
             "codesign": (
                 'printf "codesign %s\\n" "$*" >> "$CALLS"\n'
                 'if [ "$1" = --verify ]; then exit "$FAKE_VERIFY_EXIT"; fi\n'
                 'last="${*: -1}"\n'
-                'if [ -d "$last" ]; then echo signed > "$last/Contents/_CodeSignature"; fi\n'
+                'if [ -d "$last" ]; then echo signed > "$last/Contents/_CodeSignature";\n'
+                'elif [ "${last##*.}" != dmg ]; then echo signed >> "$last"; fi\n'
             ),
             "xcrun": (
                 'printf "xcrun %s\\n" "$*" >> "$CALLS"\n'
                 'if [ "$2" = submit ]; then\n'
-                '  (cd "$(dirname "$3")" && python3 -c "import sys, zipfile; print(\\"\\n\\".join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))" "$3") > "$CALLS.zip"\n'
+                '  (cd "$(dirname "$3")" && python3 -c "import sys, zipfile; print(\\"\\n\\".join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))" "$3") >> "$CALLS.zip"\n'
                 '  printf "%s" "$FAKE_NOTARY"; exit "$FAKE_NOTARY_EXIT"\n'
                 'fi\n'
                 'if [ "$1" = stapler ]; then exit "$FAKE_STAPLE_EXIT"; fi\n'
             ),
             "spctl": 'printf "spctl %s\\n" "$*" >> "$CALLS"\nexit "$FAKE_SPCTL_EXIT"\n',
+            "xattr": 'printf "xattr %s\\n" "$*" >> "$CALLS"\n',
             # `plutil -extract KEY raw -o - FILE`.
             "plutil": (
                 'printf "plutil %s\\n" "$*" >> "$CALLS"\n'
@@ -742,22 +753,34 @@ class SignMacosScriptTests(unittest.TestCase):
                 'printf "ditto %s\\n" "$*" >> "$CALLS"\n'
                 f'exec python3 {Path(__file__).resolve()} ditto "$@"\n'
             ),
+            "hdiutil": (
+                'printf "hdiutil %s\\n" "$*" >> "$CALLS"\n'
+                f'exec python3 {Path(__file__).resolve()} hdiutil "$@"\n'
+            ),
+            "dmgbuild": (
+                'printf "dmgbuild %s\\n" "$*" >> "$CALLS"\n'
+                f'exec python3 {Path(__file__).resolve()} dmgbuild "$@"\n'
+            ),
         })
 
-    def app_zip(self, cpu, executable=None, top="Archestra.app"):
-        """The build job's unsigned app of a CPU: the bare binary in a bundle."""
+    def app_image(self, cpu, executable=None, top="Archestra.app", served=None):
+        """The build job's unsigned disk image of a CPU: the bare binary in a
+        bundle, as its executable and as its served copy."""
         name = f"archestra-darwin-{cpu}"
-        with zipfile.ZipFile(self.dist / f"Archestra-darwin-{cpu}.zip", "w") as archive:
+        with zipfile.ZipFile(self.dist / f"Archestra-darwin-{cpu}.dmg", "w") as archive:
             archive.writestr(f"{top}/Contents/Info.plist", "<plist/>")
             archive.writestr(f"{top}/Contents/MacOS/archestra", content(name) if executable is None else executable)
+            archive.writestr(f"{top}/Contents/Helpers/archestra", content(name) if served is None else served)
+            archive.writestr("Applications", "")
+            archive.writestr(".DS_Store", "layout")
 
-    def sign(self, names=MACOS_FILES + writer.APP_FILES, executables=None, top="Archestra.app", **env):
+    def sign(self, names=MACOS_FILES + writer.APP_FILES, executables=None, top="Archestra.app", served=None, **env):
         for entry in self.dist.iterdir():
             entry.unlink()
         for name in names:
             if name in writer.APP_FILES:
-                cpu = name.removeprefix("Archestra-darwin-").removesuffix(".zip")
-                self.app_zip(cpu, (executables or {}).get(cpu), top)
+                cpu = name.removeprefix("Archestra-darwin-").removesuffix(".dmg")
+                self.app_image(cpu, (executables or {}).get(cpu), top, (served or {}).get(cpu))
             else:
                 (self.dist / name).write_bytes(content(name))
         self.calls.unlink(missing_ok=True)
@@ -765,7 +788,7 @@ class SignMacosScriptTests(unittest.TestCase):
             ["bash", str(SIGN_MACOS), str(self.dist)], capture_output=True, text=True,
             env=os.environ | {
                 "PATH": f"{self.binaries}:{os.environ['PATH']}", "RUNNER_TEMP": str(self.runner),
-                "CALLS": str(self.calls), "FAKE_VERIFY_EXIT": "0", "FAKE_NOTARY_EXIT": "0",
+                "CALLS": str(self.calls), "DMGBUILD": str(self.binaries / "dmgbuild"), "FAKE_VERIFY_EXIT": "0", "FAKE_NOTARY_EXIT": "0",
                 "FAKE_STAPLE_EXIT": "0", "FAKE_SPCTL_EXIT": "0", "FAKE_BUNDLE_ID": IDENTIFIER,
                 "FAKE_NOTARY": '{"id": "sub-1", "status": "Accepted", "message": "Processing complete"}',
                 "SIGNING_CERTIFICATE_BASE64": "cDEyIGZpbGU=", "SIGNING_CERTIFICATE_PASSWORD": "p12-password",
@@ -787,14 +810,18 @@ class SignMacosScriptTests(unittest.TestCase):
         self.assertIn(f"security delete-keychain {keychain}", calls)
         self.assertEqual(list(self.runner.iterdir()), [])
 
-    def test_signs_verifies_and_notarizes_both_files_and_staples_both_apps(self):
+    def test_signs_verifies_and_notarizes_both_files_and_staples_both_disk_images(self):
         result, calls = self.sign()
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertEqual(Path(f"{self.calls}.p12").read_bytes(), b"p12 file")
         keychain = next(call for call in calls if call.startswith("security create-keychain ")).split()[-1]
         self.assertIn(f"security list-keychains -d user -s {keychain} {LOGIN_KEYCHAIN}", calls)
         self.assertTrue(any(call.endswith(f"apple-developer-id-g2-ca.pem -k {keychain}") for call in calls))
-        submit = next(index for index, call in enumerate(calls) if call.startswith("xcrun notarytool submit "))
+        submits = [index for index, call in enumerate(calls) if call.startswith("xcrun notarytool submit ")]
+        # The bare binaries in one zip, then each disk image as itself.
+        self.assertEqual(len(submits), 3)
+        self.assertTrue(calls[submits[0]].startswith(f"xcrun notarytool submit {self.runner}"))
+        self.assertIn("/archestra-macos.zip ", calls[submits[0]])
         for name in MACOS_FILES:
             with self.subTest(name=name):
                 path = f"{self.dist}/{name}"
@@ -805,10 +832,11 @@ class SignMacosScriptTests(unittest.TestCase):
                     self.assertIn(option, calls[signs[0]])
                 verify = next(call for call in calls if call.startswith("codesign --verify ") and call.endswith(path))
                 self.assertIn(f'certificate leaf[subject.OU] = "{TEAM_ID}" and identifier "{IDENTIFIER}"', verify)
-                self.assertLess(signs[0], submit)
+                self.assertLess(signs[0], submits[0])
         for cpu in ("arm64", "x86_64"):
             with self.subTest(cpu=cpu):
                 app = f"/app-{cpu}/Archestra.app"
+                image = f"/Archestra-darwin-{cpu}.dmg"
                 signs = [index for index, call in enumerate(calls) if call.startswith("codesign --force ") and call.endswith(app)]
                 self.assertEqual(len(signs), 1)
                 for option in ("--options runtime", "--timestamp", f"--keychain {keychain}", f"--sign {IDENTITY_HASH}"):
@@ -818,29 +846,54 @@ class SignMacosScriptTests(unittest.TestCase):
                 verify = next(call for call in calls if call.startswith("codesign --verify ") and call.endswith(app))
                 self.assertIn("--deep --strict", verify)
                 self.assertIn(f'certificate leaf[subject.OU] = "{TEAM_ID}" and identifier "{IDENTIFIER}"', verify)
-                self.assertLess(signs[0], submit)
+                # Copied out of the unsigned image without extended attributes,
+                # which codesign refuses on an app, before it is signed.
+                clear = calls.index(next(call for call in calls if call.startswith(f"xattr -cr {self.runner}/") and call.endswith(app)))
+                self.assertLess(clear, signs[0])
+                # Then the disk image of the signed app, laid out by
+                # dmgbuild, signed itself, and submitted as itself.
+                create = calls.index(next(call for call in calls if call.startswith("dmgbuild ") and call.endswith(image)))
+                self.assertIn(f"-D app={self.runner}", calls[create])
+                self.assertIn("/platform/archestra-cli/assets/macos/dmg-settings.py ", calls[create])
+                image_sign = calls.index(next(call for call in calls if call.startswith("codesign --force ") and call.endswith(image)))
+                self.assertIn(f"--timestamp --keychain {keychain} --sign {IDENTITY_HASH}", calls[image_sign])
+                submit = next(index for index in submits if calls[index].split()[3].endswith(image))
+                self.assertLess(signs[0], create)
+                self.assertLess(create, image_sign)
+                # The app on the final image passes a strict check too.
+                final = calls.index(next(call for call in calls if call.startswith("codesign --verify --deep --strict ")
+                                         and call.endswith(f"/check-{cpu}/Archestra.app")))
+                self.assertIn(f'certificate leaf[subject.OU] = "{TEAM_ID}" and identifier "{IDENTIFIER}"', calls[final])
+                self.assertLess(image_sign, final)
+                self.assertLess(final, submit)
+                self.assertLess(image_sign, submit)
                 # After the notarization: the ticket, then Gatekeeper's verdict.
-                staple = calls.index(next(call for call in calls if call.startswith("xcrun stapler staple ") and call.endswith(app)))
-                validate = calls.index(next(call for call in calls if call.startswith("xcrun stapler validate ") and call.endswith(app)))
-                assess = calls.index(next(call for call in calls if call.startswith("spctl --assess --type execute ") and call.endswith(app)))
-                self.assertLess(submit, staple)
+                staple = calls.index(next(call for call in calls if call.startswith("xcrun stapler staple ") and call.endswith(image)))
+                validate = calls.index(next(call for call in calls if call.startswith("xcrun stapler validate ") and call.endswith(image)))
+                assess = calls.index(next(call for call in calls if call.startswith("spctl --assess --type open ") and call.endswith(image)))
+                self.assertLess(max(submits), staple)
                 self.assertLess(staple, validate)
                 self.assertLess(validate, assess)
-                # The signed app replaces the unsigned one, under the same name.
-                with zipfile.ZipFile(self.dist / f"Archestra-darwin-{cpu}.zip") as archive:
+                # The signed disk image replaces the unsigned one, under the
+                # same name. Its app's served copy is the signed bare binary
+                # byte for byte: the program the deployment serves.
+                signed = (self.dist / f"archestra-darwin-{cpu}").read_bytes()
+                self.assertEqual(signed, content(f"archestra-darwin-{cpu}") + b"signed\n")
+                with zipfile.ZipFile(self.dist / f"Archestra-darwin-{cpu}.dmg") as archive:
                     self.assertEqual(sorted(archive.namelist()), [
-                        "Archestra.app/Contents/Info.plist", "Archestra.app/Contents/MacOS/archestra",
-                        "Archestra.app/Contents/_CodeSignature",
+                        ".DS_Store", "Applications",
+                        "Archestra.app/Contents/Helpers/archestra", "Archestra.app/Contents/Info.plist",
+                        "Archestra.app/Contents/MacOS/archestra", "Archestra.app/Contents/_CodeSignature",
                     ])
-                    self.assertEqual(archive.read("Archestra.app/Contents/MacOS/archestra"), content(f"archestra-darwin-{cpu}"))
-        self.assertIn(f"ditto -c -k --keepParent {self.runner}", "\n".join(calls))
-        # The four go in the one submission.
-        self.assertEqual(Path(f"{self.calls}.zip").read_text().split(), sorted([
+                    self.assertEqual(archive.read("Archestra.app/Contents/Helpers/archestra"), signed)
+        # The two bare binaries and the two disk images go to Apple.
+        self.assertEqual(sorted(Path(f"{self.calls}.zip").read_text().split()), sorted([
             *MACOS_FILES,
-            *(f"app-{cpu}/Archestra.app/Contents/{part}" for cpu in ("arm64", "x86_64")
-              for part in ("Info.plist", "MacOS/archestra", "_CodeSignature")),
+            *(name for _ in ("arm64", "x86_64") for name in (".DS_Store", "Applications")),
+            *(f"Archestra.app/Contents/{part}" for _ in ("arm64", "x86_64")
+              for part in ("Helpers/archestra", "Info.plist", "MacOS/archestra", "_CodeSignature")),
         ]))
-        self.assertIn(f"Signed and notarized: {' '.join(MACOS_FILES)} {' '.join(writer.APP_FILES)} (submission sub-1)", result.stdout)
+        self.assertIn(f"Signed and notarized: {' '.join(MACOS_FILES)} {' '.join(writer.APP_FILES)} (submissions sub-1 sub-1 sub-1)", result.stdout)
         self.assertNotIn("::warning::", result.stdout)
         self.assert_cleaned_up(calls)
 
@@ -863,13 +916,16 @@ class SignMacosScriptTests(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_an_app_that_is_not_the_binary_of_its_cpu_signs_nothing(self):
-        for executables, top, expected in (
-            ({"x86_64": content("archestra-darwin-arm64")}, "Archestra.app",
-             "::error::The executable of Archestra-darwin-x86_64.zip is not archestra-darwin-x86_64"),
-            ({}, "Other.app", "::error::Expected Archestra.app in Archestra-darwin-arm64.zip, found: Other.app"),
+        for executables, served, top, expected in (
+            ({"x86_64": content("archestra-darwin-arm64")}, {}, "Archestra.app",
+             "::error::Contents/MacOS/archestra of Archestra-darwin-x86_64.dmg is not archestra-darwin-x86_64"),
+            ({}, {"arm64": b"another build\n"}, "Archestra.app",
+             "::error::Contents/Helpers/archestra of Archestra-darwin-arm64.dmg is not archestra-darwin-arm64"),
+            ({}, {}, "Other.app",
+             "::error::Expected Applications and Archestra.app in Archestra-darwin-arm64.dmg, found: Applications,Other.app"),
         ):
             with self.subTest(expected=expected):
-                result, calls = self.sign(executables=executables, top=top)
+                result, calls = self.sign(executables=executables, served=served, top=top)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(expected, result.stdout)
                 self.assertFalse(any(call.startswith(("codesign ", "xcrun ")) for call in calls))
@@ -909,8 +965,8 @@ class SignMacosScriptTests(unittest.TestCase):
                 result, calls = self.sign(**env)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("Signed and notarized", result.stdout)
-                # The unsigned app stays: the job fails and replaces no artifact.
-                with zipfile.ZipFile(self.dist / "Archestra-darwin-arm64.zip") as archive:
+                # The unsigned disk image stays: the job fails and replaces no artifact.
+                with zipfile.ZipFile(self.dist / "Archestra-darwin-arm64.dmg") as archive:
                     self.assertNotIn("Archestra.app/Contents/_CodeSignature", archive.namelist())
                 self.assert_cleaned_up(calls)
 
@@ -932,6 +988,41 @@ def fake_ditto(args):
         shutil.copytree(args[0], args[1])
 
 
+def fake_hdiutil(args):
+    """`hdiutil attach … -mountpoint DIR IMAGE`, `hdiutil detach … DIR` and
+    `hdiutil create … -srcfolder SRC … IMAGE`, for the tests: a disk image is a
+    zip file of the volume's contents."""
+    options = [arg for arg in args[1:] if arg != "-quiet"]
+    if args[0] == "attach":
+        with zipfile.ZipFile(options[-1]) as archive:
+            archive.extractall(options[options.index("-mountpoint") + 1])
+    elif args[0] == "detach":
+        mounted = Path(options[-1])
+        shutil.rmtree(mounted)
+        mounted.mkdir()
+    elif args[0] == "create":
+        source = Path(options[options.index("-srcfolder") + 1])
+        with zipfile.ZipFile(options[-1], "w") as archive:
+            for path in sorted(source.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(source).as_posix())
+    else:
+        raise SystemExit(f"hdiutil {args[0]}: not faked")
+
+
+def fake_dmgbuild(args):
+    """`dmgbuild -s SETTINGS -D app=APP -D icon=ICON -D background=IMAGE NAME DMG`,
+    for the tests: the disk image (a zip file, as fake_hdiutil reads it) of the
+    app, the Applications link and the layout."""
+    app = Path(next(arg for arg in args if arg.startswith("app=")).removeprefix("app="))
+    with zipfile.ZipFile(args[-1], "w") as archive:
+        for path in sorted(app.rglob("*")):
+            if path.is_file():
+                archive.write(path, path.relative_to(app.parent).as_posix())
+        archive.writestr("Applications", "")
+        archive.writestr(".DS_Store", "layout")
+
+
 def locked_dependencies(workflow):
     """Map each action the lockfile lists for a workflow to its locked commit."""
     text = (ROOT / ".github/workflows/actions.lock").read_text()
@@ -945,5 +1036,9 @@ def locked_dependencies(workflow):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["ditto"]:
         fake_ditto(sys.argv[2:])
+    elif sys.argv[1:2] == ["hdiutil"]:
+        fake_hdiutil(sys.argv[2:])
+    elif sys.argv[1:2] == ["dmgbuild"]:
+        fake_dmgbuild(sys.argv[2:])
     else:
         unittest.main()

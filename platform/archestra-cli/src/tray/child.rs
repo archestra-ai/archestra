@@ -42,6 +42,10 @@ impl Program for ChildProgram {
         self.run_watched(arguments, cancel, &mut |_| {})
     }
 
+    fn answers(&self, base_url: &str) -> Option<bool> {
+        Some(super::snapshot::answers(base_url))
+    }
+
     fn run_watched(
         &self,
         arguments: &[String],

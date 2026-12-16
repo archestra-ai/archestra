@@ -27,8 +27,9 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_CAPITAL, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
-    VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT,
+    VK_CAPITAL, VK_CONTROL, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+    VK_LWIN, VK_MENU, VK_NEXT, VK_NUMLOCK, VK_PRIOR, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
+    VK_SCROLL, VK_SHIFT, VK_UP,
 };
 
 use super::flow::{Key, Terminal};
@@ -260,8 +261,14 @@ fn key_of(record: &INPUT_RECORD) -> Option<Key> {
         return match event.wVirtualKeyCode {
             // Some consoles report Esc without its character.
             VK_ESCAPE => Some(Key::Esc),
+            VK_UP => Some(Key::Up),
+            VK_DOWN => Some(Key::Down),
+            VK_PRIOR => Some(Key::PageUp),
+            VK_NEXT => Some(Key::PageDown),
+            VK_HOME => Some(Key::Home),
+            VK_END => Some(Key::End),
             code if MODIFIERS.contains(&code) => None,
-            // An arrow or a function key.
+            // Another arrow or a function key.
             _ => Some(Key::Other),
         };
     }
@@ -281,12 +288,19 @@ fn key_of(record: &INPUT_RECORD) -> Option<Key> {
     // The first half of a character outside the basic plane is no `char`:
     // it is some other key.
     Some(match char::from_u32(u32::from(unit)) {
-        Some(' ' | '\u{3}') => Key::Space,
+        Some(' ') => Key::Space,
+        Some('\u{3}') => Key::Interrupt,
         Some('\r' | '\n') => Key::Enter,
         Some('\u{1b}') => Key::Esc,
+        Some('a' | 'A') => Key::A,
         Some('d' | 'D') => Key::D,
         Some('n' | 'N') => Key::N,
+        Some('p' | 'P') => Key::P,
+        Some('q' | 'Q') => Key::Q,
         Some('y' | 'Y') => Key::Y,
+        Some('\t') => Key::Tab,
+        Some('\u{8}' | '\u{7f}') => Key::Backspace,
+        Some(character) if !character.is_control() => Key::Char(character),
         _ => Key::Other,
     })
 }
@@ -389,7 +403,7 @@ mod tests {
     use windows_sys::Win32::System::Console::{
         FOCUS_EVENT, INPUT_RECORD_0, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0,
     };
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_F1, VK_UP};
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::VK_F1;
 
     use super::*;
 
@@ -419,7 +433,7 @@ mod tests {
         // Ctrl-C with the signal off.
         assert_eq!(
             key_of(&key(0x43, 0x03, LEFT_CTRL_PRESSED, true)),
-            Some(Key::Space)
+            Some(Key::Interrupt)
         );
         assert_eq!(press(0x0d, u16::from(b'\r')), Some(Key::Enter));
         assert_eq!(press(VK_ESCAPE, 0x1b), Some(Key::Esc));
@@ -428,8 +442,10 @@ mod tests {
         assert_eq!(press(0x44, u16::from(b'D')), Some(Key::D));
         assert_eq!(press(0x4e, u16::from(b'n')), Some(Key::N));
         assert_eq!(press(0x59, u16::from(b'Y')), Some(Key::Y));
-        assert_eq!(press(0x51, u16::from(b'q')), Some(Key::Other));
-        assert_eq!(press(VK_UP, 0), Some(Key::Other));
+        assert_eq!(press(0x51, u16::from(b'q')), Some(Key::Q));
+        assert_eq!(press(0x5a, u16::from(b'z')), Some(Key::Other));
+        assert_eq!(press(VK_UP, 0), Some(Key::Up));
+        assert_eq!(press(VK_NEXT, 0), Some(Key::PageDown));
         assert_eq!(press(VK_F1, 0), Some(Key::Other));
     }
 

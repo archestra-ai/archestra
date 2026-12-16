@@ -58,6 +58,7 @@ import {
 } from "@/models";
 import GuardrailsDeploymentModel from "@/models/guardrails-deployment";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import { metrics } from "@/observability";
 import {
   appConnectorAudienceRef,
   buildConnectorResourceUri,
@@ -2113,10 +2114,12 @@ describe("createAgentServer tools/list", () => {
     }
   });
 
-  test("refuses remedy and inbox tools when the deployment switch is off", async ({
+  test("counts refused remedy and inbox calls as tool errors when the deployment switch is off", async ({
     makeAgent,
     makeOrganization,
   }) => {
+    const reportMcpToolCall = vi.spyOn(metrics.mcp, "reportMcpToolCall");
+    onTestFinished(() => reportMcpToolCall.mockRestore());
     const previousEnabled = config.openappa.enabled;
     config.openappa.enabled = true;
     await GuardrailsDeploymentModel.setEnabled(false);
@@ -2155,6 +2158,13 @@ describe("createAgentServer tools/list", () => {
         isError: true,
         content: [{ type: "text", text: "Error: Guardrails v2 is disabled" }],
       });
+      expect(reportMcpToolCall).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          agentId: agent.id,
+          toolName: name,
+          isError: true,
+        }),
+      );
     }
   });
 

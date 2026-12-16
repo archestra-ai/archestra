@@ -1368,7 +1368,7 @@ export async function createAgentServer(params: {
             mcpServerName,
             toolName: name,
             durationSeconds,
-            isError: false,
+            isError: response.isError ?? false,
             agentLabels: agent.labels,
             requestSizeBytes: args ? JSON.stringify(args).length : undefined,
             responseSizeBytes: response.content

@@ -20,8 +20,8 @@ import {
   TOOL_START_AGENT_RUN_SHORT_NAME,
   truncateCharsWithEllipsis,
 } from "@archestra/shared";
+import { isOrdinaryAskUserQuestion } from "@/archestra-mcp-server/ask-user-schema";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
-import { isOrdinaryAskUserQuestion } from "@/archestra-mcp-server/chat";
 import { readRunToolArgs } from "@/archestra-mcp-server/run-tool-target";
 import {
   type AllowedCacheKey,

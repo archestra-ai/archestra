@@ -317,6 +317,9 @@ const layerTable = [
       "src/knowledge-base/embedding-clients/voyage-models.ts",
       "src/knowledge-base/connectors/pdf-utils.ts",
 
+      // The ask_user argument schema: the proxy checks a question against it
+      // before handing it to a client's own question tool.
+      "src/archestra-mcp-server/ask-user-schema.ts",
       "src/archestra-mcp-server/run-tool-target.ts",
       "src/archestra-mcp-server/search-text.ts",
       "src/archestra-mcp-server/tool-attestation.ts",

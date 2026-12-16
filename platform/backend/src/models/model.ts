@@ -740,7 +740,7 @@ class ModelModel {
       return batchResults;
     });
 
-    logger.info(
+    logger.debug(
       { totalUpserted: results.length },
       "Completed batched model upsert",
     );
@@ -836,7 +836,7 @@ class ModelModel {
       return batchResults;
     });
 
-    logger.info(
+    logger.debug(
       { totalUpserted: results.length },
       "Completed batched full model upsert",
     );

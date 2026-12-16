@@ -23,7 +23,7 @@ export async function handleHeadlessSandboxCleanup(): Promise<void> {
     }
   }
 
-  logger.info(
+  logger[deleted > 0 ? "info" : "debug"](
     { deleted, headlessRetentionDays },
     "headless sandbox retention sweep: complete",
   );

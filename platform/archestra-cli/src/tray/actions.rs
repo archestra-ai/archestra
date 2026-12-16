@@ -31,6 +31,8 @@ use crate::contexts::{self, BridgeControl, Context, ContextError, context_file, 
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
+pub mod sessions;
+
 /// How long a start of the MCP bridge may take: a first start waits for
 /// the sign-in in the browser. A start that falls back to running the MCP
 /// bridge in its own process would never end; this ends it.
@@ -175,6 +177,14 @@ pub trait Desktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.show_status(tracked);
     }
+    /// The wizard that reviews the Claude Code sessions to upload
+    /// ([`sessions::ReviewWindow`]). It gives the review as the person
+    /// confirmed it, with the window, which stays open for the upload.
+    /// `None`: they closed the window, or this desktop has none.
+    fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
+        let _ = window;
+        None
+    }
 }
 
 /// One line that a run printed.
@@ -315,6 +325,8 @@ enum Job {
     Update,
     /// "Check for updates": it asks, and changes nothing.
     Check,
+    /// The upload of the Claude Code sessions.
+    Sessions,
 }
 
 impl Job {
@@ -322,6 +334,18 @@ impl Job {
     /// that move the MCP bridge, and an update, a change of the contexts
     /// or a run over the clients of a deployment with any other.
     fn conflicts(self, other: Self) -> bool {
+        // An upload goes on beside the clients and the MCP bridge: only a
+        // second one, an update of the program and a removal of its
+        // context stop it.
+        if self == Self::Sessions || other == Self::Sessions {
+            return matches!(
+                (self, other),
+                (
+                    Self::Sessions,
+                    Self::Sessions | Self::Update | Self::Contexts
+                ) | (Self::Update | Self::Contexts, Self::Sessions)
+            );
+        }
         let app = |job: Self| match job {
             Self::Connect(app) => Some(app),
             Self::Disconnect(app) | Self::SignIn(app) => Some(Some(app)),
@@ -406,6 +430,12 @@ impl Runs {
         self.lock().is_empty()
     }
 
+    /// A run is in work that holds the menu: anything but an upload of the
+    /// sessions, which goes on beside the rest.
+    pub fn busy(&self) -> bool {
+        self.lock().iter().any(|(job, _)| *job != Job::Sessions)
+    }
+
     /// A piece of work of the menu, on a worker, until the guard is
     /// dropped. Its dialogs (a question, a message) are open in it.
     pub fn work(&self) -> Working<'_> {
@@ -441,6 +471,7 @@ impl Runs {
             // The key of the run's window.
             let key = match *job {
                 Job::Connect(None) | Job::Switch | Job::Clients => NO_APP,
+                Job::Sessions if id == sessions::SESSIONS_KEY => sessions::SESSIONS_KEY,
                 Job::Connect(Some(app)) | Job::SignIn(app) | Job::Disconnect(app) if app == id => {
                     app
                 }
@@ -639,6 +670,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::Update => return update(seams),
         Action::CheckForUpdates => return check_for_updates(seams),
+        Action::UploadSessions => sessions::review(seams),
         Action::AtLogin { on } => {
             if let Err(error) = seams.at_login.set(*on) {
                 let change = if *on { "on" } else { "off" };
@@ -1911,6 +1943,34 @@ mod tests {
     use crate::tray::login::TrayLogin;
     use crate::tray::status::View;
 
+    #[test]
+    fn an_upload_of_the_sessions_goes_on_beside_the_clients_and_the_mcp_bridge() {
+        let sessions = Job::Sessions;
+        for beside in [
+            Job::Connect(None),
+            Job::Connect(Some("codex")),
+            Job::Disconnect("codex"),
+            Job::SignIn("codex"),
+            Job::Bridge,
+            Job::Switch,
+            Job::Clients,
+            Job::Check,
+        ] {
+            assert!(!sessions.conflicts(beside), "{beside:?}");
+            assert!(!beside.conflicts(sessions), "{beside:?}");
+        }
+        for not_beside in [Job::Sessions, Job::Update, Job::Contexts] {
+            assert!(sessions.conflicts(not_beside), "{not_beside:?}");
+            assert!(not_beside.conflicts(sessions), "{not_beside:?}");
+        }
+        let runs = Runs::default();
+        let _upload = runs
+            .begin(Job::Sessions, Cancel::default())
+            .expect("starts");
+        assert!(!runs.busy());
+        assert!(!runs.idle());
+    }
+
     /// Finds no command: no app is asked anything.
     struct NoCommands;
 
@@ -2006,6 +2066,43 @@ mod tests {
         drawn: Mutex<Vec<View>>,
         /// The windows stay open: the person does not close them.
         keeps_windows: bool,
+        /// The review window of the sessions: the person confirms the
+        /// review after this change of it. `None`: they close the window.
+        review: Mutex<Option<ReviewChange>>,
+        /// What the last step of the review window showed of the upload.
+        upload_seen: Arc<Mutex<Vec<String>>>,
+        /// The person closes the review window as the upload starts.
+        closes_review: bool,
+    }
+
+    /// What the person changes in the review window before they confirm.
+    type ReviewChange = Box<dyn FnOnce(&mut crate::sessions::Review) + Send>;
+
+    /// The last step of the review window, which keeps what it shows.
+    struct SeenUpload {
+        seen: Arc<Mutex<Vec<String>>>,
+        open: bool,
+    }
+
+    impl sessions::UploadView for SeenUpload {
+        fn watch(&self, _: &Cancel) {
+            self.seen.lock().unwrap().push("watch".to_owned());
+        }
+
+        fn line(&self, text: &str) {
+            self.seen.lock().unwrap().push(format!("line: {text}"));
+        }
+
+        fn ended(&self, end: &crate::tray::status::End) {
+            self.seen
+                .lock()
+                .unwrap()
+                .push(format!("end: {}", end.title));
+        }
+
+        fn is_open(&self) -> bool {
+            self.open
+        }
     }
 
     impl Person {
@@ -2116,6 +2213,32 @@ mod tests {
         fn status_changed(&self, tracked: &Arc<Tracked>) {
             self.drawn.lock().unwrap().push(tracked.status().view());
         }
+
+        fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
+            let change = self.review.lock().unwrap().take()?;
+            let mut review = (window.load)().expect("the sessions");
+            change(&mut review);
+            Some(sessions::Confirmed {
+                review,
+                view: Box::new(SeenUpload {
+                    seen: Arc::clone(&self.upload_seen),
+                    open: !self.closes_review,
+                }),
+            })
+        }
+    }
+
+    /// A Claude Code session in the home folder, in a folder that is no
+    /// repo.
+    fn write_session(home: &Path, id: &str, prompt: &str) {
+        let folder = home.join(".claude/projects/-work");
+        std::fs::create_dir_all(&folder).expect("the folder of the sessions");
+        let cwd = home.join("work").to_string_lossy().into_owned();
+        let text = serde_json::json!({
+            "type": "user", "cwd": cwd, "timestamp": "2026-12-14T10:00:00Z",
+            "message": {"role": "user", "content": prompt},
+        });
+        std::fs::write(folder.join(format!("{id}.jsonl")), format!("{text}\n")).expect("a session");
     }
 
     /// A run that ended with `code` and printed `lines` (`!` first: on the
@@ -2198,6 +2321,80 @@ mod tests {
                 runs: &self.runs,
             }
         }
+    }
+
+    #[test]
+    fn a_review_keeps_the_choice_and_shows_the_upload_in_its_window() {
+        let home = home();
+        write_session(home.path(), "s1", "Fix the login");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                0,
+                &[
+                    "Sign this computer in to https://acme.example.com to upload the sessions.",
+                    "Uploading 1 of 1: Fix the login",
+                ],
+            )
+        });
+        let person = Person {
+            review: Mutex::new(Some(Box::new(|_| {}))),
+            ..Person::default()
+        };
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
+        assert_eq!(program.runs(), ["sessions upload"]);
+        assert_eq!(
+            *person.upload_seen.lock().unwrap(),
+            [
+                "watch",
+                "line: Sign this computer in to https://acme.example.com to upload the sessions.",
+                "line: Uploading 1 of 1: Fix the login",
+                // The scripted upload wrote no progress.
+                "end: Nothing waited for the upload",
+            ]
+        );
+        // The review window shows the upload: no other window, and no
+        // notification while it is open.
+        assert!(person.windows.lock().unwrap().is_empty());
+        assert!(person.notices().is_empty());
+        assert_eq!(crate::sessions::overview(home.path()).unwrap().waiting, 1);
+        assert!(test.runs.idle());
+
+        // Closed during the upload: a notification tells the end.
+        let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
+        let person = Person {
+            review: Mutex::new(Some(Box::new(|_| {}))),
+            closes_review: true,
+            ..Person::default()
+        };
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
+        assert_eq!(person.texts(), ["no network"]);
+    }
+
+    #[test]
+    fn a_review_that_approves_nothing_keeps_it_and_uploads_nothing() {
+        let home = home();
+        write_session(home.path(), "s1", "Fix the login");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person {
+            review: Mutex::new(Some(Box::new(|review| review.select_projects(false)))),
+            ..Person::default()
+        };
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
+        assert!(program.runs().is_empty());
+        assert_eq!(
+            *person.upload_seen.lock().unwrap(),
+            ["end: Your choice is kept"]
+        );
+        let overview = crate::sessions::overview(home.path()).unwrap();
+        assert_eq!((overview.excluded, overview.reviewed), (1, true));
+
+        // Closed before the second step: nothing changes, nothing runs.
+        let person = Person::default();
+        perform(&Action::UploadSessions, &test.seams(&program, &person));
+        assert!(program.runs().is_empty());
+        assert!(person.notices().is_empty());
     }
 
     #[test]

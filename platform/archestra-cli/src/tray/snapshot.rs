@@ -221,6 +221,9 @@ pub struct Sources<'a> {
     pub asked: &'a [Asked],
     /// The tray icon starts at login.
     pub at_login: bool,
+    /// This desktop has the window of the upload of the Claude Code
+    /// sessions ([`State::upload`]).
+    pub upload: bool,
     /// The menu of this desktop draws a picture before a line
     /// ([`State::signs`]).
     pub signs: bool,
@@ -243,9 +246,10 @@ pub fn read(sources: &Sources<'_>) -> State {
                 updating: runs.updating(),
                 checking: runs.checking(),
                 switching: runs.switching(),
-                busy: !runs.idle(),
+                busy: runs.busy(),
                 at_login: sources.at_login,
                 keeps_setups: false,
+                upload: false,
                 signs: sources.signs,
             };
         }
@@ -283,9 +287,10 @@ pub fn read(sources: &Sources<'_>) -> State {
         updating: runs.updating(),
         checking: runs.checking(),
         switching: runs.switching(),
-        busy: !runs.idle(),
+        busy: runs.busy(),
         at_login: sources.at_login,
         keeps_setups: current.is_some_and(|current| current.keeps_setups),
+        upload: sources.upload,
         signs: sources.signs,
     }
 }
@@ -367,6 +372,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         busy: false,
         at_login: false,
         keeps_setups: false,
+        upload: false,
         signs: false,
     }
 }
@@ -633,6 +639,7 @@ mod tests {
             check,
             asked,
             at_login: true,
+            upload: false,
             signs: false,
         })
     }

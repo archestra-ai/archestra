@@ -23,6 +23,7 @@ use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
 use archestra_cli::install::InstallArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
+use archestra_cli::sessions::SessionsCommand;
 use archestra_cli::tray::TrayArgs;
 use archestra_cli::update::UpdateArgs;
 
@@ -534,6 +535,44 @@ Options:
 Everyone in your organization is in every room that is not private.
 A session is in no room until it joins one.";
 
+/// The line of the main help for `archestra sessions`, shown where it is
+/// available: not on Linux yet.
+const MAIN_HELP_SESSIONS: &str =
+    "  sessions <action> Upload your Claude Code sessions to Archestra, after
+                    you choose them. Run `archestra sessions --help`.";
+
+const SESSIONS_HELP: &str = "\
+Usage: archestra sessions <action> [<id>...]
+
+Uploads your Claude Code sessions to the Archestra of the current context,
+with the rule files (CLAUDE.md, AGENTS.md, CLAUDE.local.md) and the skills
+of their folders. Nothing goes before you choose it in a review. A session
+that changes after its upload waits for a review again. A session that you
+leave out stays out.
+
+Actions:
+  review            Choose the sessions to upload, then upload them. Keys:
+                    Up and Down move, Space checks a session, A checks all,
+                    N checks none, P leaves out the project, Enter
+                    confirms, Esc cancels.
+  upload            Upload the sessions that you chose and that Archestra
+                    does not have. An upload that stops goes on at the
+                    next one.
+  status            Show how many sessions are uploaded, waiting, new,
+                    changed and left out, and how the last upload went.
+  list              Show each session: its id, state, last activity,
+                    project, size and title.
+  exclude <id>...   Leave out these sessions.
+  include <id>...   Choose these sessions for the next upload.
+  upload-again <id>...
+                    Send these sessions again with the next upload.
+
+Options:
+  -h, --help        Show this text.
+
+The upload uses the setup of an app that is connected to this Archestra.
+With no connected app, it waits. Not on Linux yet.";
+
 /// The line of the main help for the dreamer, shown only where it is on.
 const MAIN_HELP_DREAMER: &str =
     "  dreamer <action>  The dreamer: what repeats in your coding sessions.
@@ -616,6 +655,7 @@ pub enum Command {
     },
     Rooms(RoomsArgs),
     Dreamer(DreamerCommand),
+    Sessions(SessionsCommand),
     /// `archestra dev apply-plan <plan.json>`.
     #[cfg(feature = "dev-commands")]
     DevApplyPlan(PathBuf),
@@ -649,6 +689,7 @@ pub enum Help {
     Setup,
     Rooms,
     Dreamer,
+    Sessions,
     #[cfg(feature = "dev-commands")]
     Dev,
 }
@@ -673,6 +714,7 @@ impl Help {
             Self::Setup => SETUP_HELP,
             Self::Rooms => ROOMS_HELP,
             Self::Dreamer => DREAMER_HELP,
+            Self::Sessions => SESSIONS_HELP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV_HELP,
         }
@@ -699,6 +741,7 @@ impl Help {
         if enabled.dreamer {
             lines += &format!("{MAIN_HELP_DREAMER}\n");
         }
+        lines += &format!("{MAIN_HELP_SESSIONS}\n");
         let mut text = MAIN_HELP.to_owned();
         if archestra_cli::tray::offered() {
             text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
@@ -728,6 +771,8 @@ pub enum CliError {
     Apps { command: Help, text: String },
     #[error("{0}")]
     Dreamer(String),
+    #[error("{0}")]
+    Sessions(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -743,6 +788,7 @@ impl CliError {
             Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
             Self::Dreamer(_) => Help::Dreamer,
+            Self::Sessions(_) => Help::Sessions,
             Self::Apps { command, .. } | Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -769,6 +815,7 @@ impl std::fmt::Display for Help {
             Self::Setup => SETUP,
             Self::Rooms => ROOMS,
             Self::Dreamer => DREAMER,
+            Self::Sessions => SESSIONS,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV,
         })
@@ -790,6 +837,7 @@ const SETUP: &str = "setup";
 const LINK: &str = "link";
 const ROOMS: &str = "rooms";
 const DREAMER: &str = "dreamer";
+const SESSIONS: &str = "sessions";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
 
@@ -830,6 +878,7 @@ pub fn parse(
         LINK => parse_link(arguments),
         ROOMS if enabled.rooms => parse_rooms(arguments),
         DREAMER if enabled.dreamer => parse_dreamer(arguments),
+        SESSIONS => parse_sessions(arguments),
         #[cfg(feature = "dev-commands")]
         DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
@@ -876,6 +925,61 @@ fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
         _ => DreamerCommand::Mine { limit, jobs },
     };
     Ok(Invocation::Run(Command::Dreamer(command)))
+}
+
+/// `archestra sessions <action> [<id>...]`.
+fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Sessions(text));
+    let Some(action) = arguments.next() else {
+        return error(
+            "`archestra sessions` needs an action, for example `archestra sessions review`"
+                .to_owned(),
+        );
+    };
+    let rest: Vec<String> = arguments.collect();
+    if matches!(action.as_str(), "-h" | "--help")
+        || rest
+            .iter()
+            .any(|argument| argument == "-h" || argument == "--help")
+    {
+        return Ok(Invocation::Help(Help::Sessions));
+    }
+    let with_ids: Option<fn(Vec<String>) -> SessionsCommand> = match action.as_str() {
+        "exclude" => Some(SessionsCommand::Exclude),
+        "include" => Some(SessionsCommand::Include),
+        "upload-again" => Some(SessionsCommand::UploadAgain),
+        _ => None,
+    };
+    let command = match (action.as_str(), with_ids) {
+        (_, Some(command)) => {
+            if let Some(option) = rest.iter().find(|argument| argument.starts_with('-')) {
+                return error(format!(
+                    "`archestra sessions {action}` does not take {option}"
+                ));
+            }
+            if rest.is_empty() {
+                return error(format!(
+                    "`archestra sessions {action}` needs the id of a session. See the ids: `archestra sessions list`."
+                ));
+            }
+            command(rest)
+        }
+        ("review" | "upload" | "status" | "list", None) => {
+            if let Some(argument) = rest.first() {
+                return error(format!(
+                    "`archestra sessions {action}` does not take {argument}"
+                ));
+            }
+            match action.as_str() {
+                "review" => SessionsCommand::Review,
+                "upload" => SessionsCommand::Upload,
+                "status" => SessionsCommand::Status,
+                _ => SessionsCommand::List,
+            }
+        }
+        _ => return error(format!("unknown action of `archestra sessions`: {action}")),
+    };
+    Ok(Invocation::Run(Command::Sessions(command)))
 }
 
 fn dreamer_value(
@@ -3002,6 +3106,64 @@ mod tests {
             let error = parse_dreamer_strs(wrong).expect_err("not a command");
             assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
             assert_eq!(error.help(), Help::Dreamer);
+        }
+    }
+
+    fn sessions(command: SessionsCommand) -> Result<Invocation, CliError> {
+        Ok(Invocation::Run(Command::Sessions(command)))
+    }
+
+    #[test]
+    fn sessions_actions_parse() {
+        let ids = || vec!["s1".to_owned(), "s2".to_owned()];
+        for (words, command) in [
+            (&["sessions", "review"][..], SessionsCommand::Review),
+            (&["sessions", "upload"], SessionsCommand::Upload),
+            (&["sessions", "status"], SessionsCommand::Status),
+            (&["sessions", "list"], SessionsCommand::List),
+            (
+                &["sessions", "exclude", "s1", "s2"],
+                SessionsCommand::Exclude(ids()),
+            ),
+            (
+                &["sessions", "include", "s1", "s2"],
+                SessionsCommand::Include(ids()),
+            ),
+            (
+                &["sessions", "upload-again", "s1", "s2"],
+                SessionsCommand::UploadAgain(ids()),
+            ),
+        ] {
+            assert_eq!(parse_strs(words), sessions(command), "{words:?}");
+        }
+        for help in [&["sessions", "--help"][..], &["sessions", "exclude", "-h"]] {
+            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Sessions)));
+        }
+        assert!(
+            Help::Sessions
+                .shown(Enabled::default())
+                .contains("upload-again <id>...")
+        );
+        assert!(
+            Help::Main
+                .shown(Enabled::default())
+                .contains("sessions <action>")
+        );
+    }
+
+    #[test]
+    fn sessions_actions_take_only_their_own_arguments() {
+        for wrong in [
+            &["sessions"][..],
+            &["sessions", "send"],
+            &["sessions", "review", "s1"],
+            &["sessions", "status", "--json"],
+            &["sessions", "exclude"],
+            &["sessions", "include", "--all"],
+        ] {
+            let error = parse_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Sessions(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Sessions);
         }
     }
 }

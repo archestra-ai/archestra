@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_cli"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2024"
 publish = false
 
@@ -28,6 +28,12 @@ aws-lc-rs = { version = "1.18", default-features = false }
 # The Miner of the dreamer: reads Claude Code sessions, builds the prompts of
 # the model calls and reads their answers. It needs no crate the program lacks.
 dreamer_core = { path = "../archestra-rs/dreamer-core" }
+# The body of a session file that goes to Archestra: sent again after a
+# refused token without a copy. reqwest has it already.
+bytes = "1"
+# gzip of a session file that goes to Archestra (`archestra sessions`), with
+# the pure-Rust backend: nothing to link.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # jitter for the retry backoff, and the request id of a state report.
 fastrand = "2"
 # rustls with the OS trust store (a company CA works), no native-tls/openssl.
@@ -99,12 +105,14 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSAppearance",
     "NSApplication",
     "NSAttributedString",
+    "NSBezierPath",
     "NSBitmapImageRep",
     "NSButton",
     "NSButtonCell",
     "NSCell",
     "NSColor",
     "NSControl",
+    "NSCursor",
     "NSEvent",
     "NSFont",
     "NSFontDescriptor",
@@ -112,6 +120,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSImage",
     "NSImageRep",
     "NSImageView",
+    "NSLayoutManager",
     "NSLayoutAnchor",
     "NSLayoutConstraint",
     "NSMenu",
@@ -120,17 +129,25 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSPanel",
     "NSParagraphStyle",
     "NSPasteboard",
+    "NSPopUpButton",
+    "NSProgressIndicator",
     "NSResponder",
     "NSRunningApplication",
     "NSSavePanel",
+    "NSScreen",
     "NSScrollView",
+    "NSSearchField",
     "NSStackView",
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
+    "NSTableColumn",
+    "NSTableView",
     "NSText",
     "NSTextField",
+    "NSTextStorage",
     "NSTextView",
+    "NSUserInterfaceItemIdentification",
     "NSUserInterfaceLayout",
     "NSView",
     "NSWindow",
@@ -146,6 +163,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSDictionary",
     "NSEnumerator",
     "NSGeometry",
+    "NSIndexSet",
     "NSNotification",
     "NSObjCRuntime",
     "NSPathUtilities",

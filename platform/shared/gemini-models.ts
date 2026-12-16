@@ -77,31 +77,57 @@ const GEMINI_THINKING_MIN_VERSION: GeminiVersion = [2, 5];
 const GEMINI_THINKING_LEVEL_MIN_VERSION: GeminiVersion = [3, 0];
 
 /**
- * True when the model should appear in the selectable catalog: first-class
- * Gemini embeddings, or a text/image `gemini-`/`gemma-` chat model at or above
- * {@link GEMINI_FAMILY_MIN_VERSION}. Drops TTS/audio/live variants and
- * unbranded families (learnlm, aqa, *-bison, legacy embedding-001/text-embedding-*).
+ * Why a provider catalog id is or is not offered:
+ * - `usable` — first-class Gemini embeddings, known named image releases, and
+ *   text/image `gemini-`/`gemma-` chat models at or above
+ *   {@link GEMINI_FAMILY_MIN_VERSION}.
+ * - `excluded` — deliberately left out: TTS/audio/live transports, older
+ *   generations, retired embeddings.
+ * - `other-family` — not a `gemini-`/`gemma-` model (learnlm, aqa, *-bison,
+ *   imagen, veo, legacy text-embedding-*).
+ * - `unrecognized` — a `gemini-` id none of these rules can place, such as a
+ *   new named release. These are dropped from the catalog; the scheduled
+ *   Gemini catalog check reports them so a rule can be added.
  */
-export function isUsableGeminiCatalogModel(modelId: string): boolean {
+export type GeminiCatalogClassification =
+  | "usable"
+  | "excluded"
+  | "other-family"
+  | "unrecognized";
+
+export function classifyGeminiCatalogModel(
+  modelId: string,
+): GeminiCatalogClassification {
   const id = modelId.toLowerCase();
 
   if (RETIRED_GEMINI_EMBEDDING_MODELS.has(id)) {
-    return false;
+    return "excluded";
   }
   if (id.startsWith(GEMINI_EMBEDDING_PREFIX)) {
-    return true;
+    return "usable";
   }
   if (NAMED_GEMINI_IMAGE_MODELS.has(id)) {
-    return true;
+    return "usable";
+  }
+  if (!id.startsWith("gemini-") && !id.startsWith("gemma-")) {
+    return "other-family";
   }
   if (NON_CHAT_GEMINI_PATTERNS.some((pattern) => id.includes(pattern))) {
-    return false;
+    return "excluded";
   }
 
   const version = parseGeminiFamilyVersion(id);
-  return (
-    version !== null && compareVersion(version, GEMINI_FAMILY_MIN_VERSION) >= 0
-  );
+  if (version === null) {
+    return id.startsWith("gemini-") ? "unrecognized" : "other-family";
+  }
+  return compareVersion(version, GEMINI_FAMILY_MIN_VERSION) >= 0
+    ? "usable"
+    : "excluded";
+}
+
+/** True when the model should appear in the selectable catalog. */
+export function isUsableGeminiCatalogModel(modelId: string): boolean {
+  return classifyGeminiCatalogModel(modelId) === "usable";
 }
 
 /**

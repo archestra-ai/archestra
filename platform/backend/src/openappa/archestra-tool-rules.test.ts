@@ -2,11 +2,12 @@
  * Archestra's side of the Archestra tools' rules: the composed default policy
  * names every tool, the proxy's derived arguments reach the battery's rules,
  * and a preview is ruled as the app tool it runs. Calls are decided by the
- * runtime's replay, with the arguments the proxy evaluates them with. Four
+ * runtime's replay, with the arguments the proxy evaluates them with. Five
  * files probe a call: followed by a probe needing public readers, followed by
- * one needing trusted data, after a suspicious read, and after a read only the
- * requester may see. No audience source answers here, so a call that needs
- * `internal` after that read stops on the unanswered `archestra` source.
+ * one needing trusted data, after a suspicious read, after a read only the
+ * requester may see, and after a read the organization may see. A call
+ * refused after the requester-only read needs readers: `internal` if the
+ * organization-wide read lets it run, `public` if not.
  */
 import {
   ADMIN_ROLE_NAME,
@@ -332,6 +333,10 @@ name = "host/archestra/probe_read_self"
 delta = { audience = ["self"] }
 
 [[policy.tool]]
+name = "host/archestra/probe_read_internal"
+delta = { audience = ["internal"] }
+
+[[policy.tool]]
 name = "host/archestra/probe_publish"
 delta = {}
 requires = { audience = { contains = ["public"] } }
@@ -420,6 +425,7 @@ async function contracts(
       `${call}${step("host/archestra/probe_act")}`,
       `${step("host/archestra/probe_read_web")}${call}`,
       `${step("host/archestra/probe_read_self")}${call}`,
+      `${step("host/archestra/probe_read_internal")}${call}`,
     ];
   });
   const steps: Step[][] = [];
@@ -442,17 +448,17 @@ async function contracts(
       steps[Number.parseInt(file.path, 10)] = file.steps;
   }
   return calls.map((_, index) => {
-    const [alone, publish] = steps[4 * index];
+    const [alone, publish] = steps[PROBE_FILES * index];
     if (alone.actual !== "allow") return decidedBy(alone);
     const allowed = (offset: number) =>
-      steps[4 * index + offset][1]?.actual === "allow";
+      steps[PROBE_FILES * index + offset][1]?.actual === "allow";
     const adds = [
       ...(publish?.actual === "allow" ? [] : ["narrows"]),
       ...(allowed(1) ? [] : ["suspicious"]),
     ];
     const needs = [
       ...(allowed(2) ? [] : ["trusted"]),
-      ...(allowed(3) ? [] : [needsAfterSelf(steps[4 * index + 3][1])]),
+      ...(allowed(3) ? [] : [allowed(4) ? "internal" : "public"]),
     ];
     return `${adds.join("+") || "-"}/${needs.join("+") || "-"}`;
   });
@@ -468,15 +474,8 @@ function decidedBy(alone: Step): string {
   return annotator ? `annotator ${annotator}` : `${alone.actual}`;
 }
 
-/** What a call refused after a requester-only read needs: `internal` asks its source. */
-function needsAfterSelf(after: Step | undefined): string {
-  return after?.status === "cannot_run" &&
-    after.unanswered?.some(
-      ({ role, name }) => role === "audience_source" && name === "archestra",
-    )
-    ? "internal"
-    : "public";
-}
+/** The files `contracts` replays per call. */
+const PROBE_FILES = 5;
 
 /** The replay engine's limit on files per run. */
 const REPLAY_FILES = 32;

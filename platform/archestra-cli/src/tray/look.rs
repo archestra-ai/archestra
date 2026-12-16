@@ -634,6 +634,139 @@ pub fn status_layout(
     }
 }
 
+/// Where the parts of one host go in the hosts window: its name over its
+/// address on the left, its state, then its three buttons on the right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostRowLayout {
+    pub name: Area,
+    pub address: Area,
+    pub state: Area,
+    pub buttons: [Area; 3],
+}
+
+/// Where everything of the hosts window goes: a text over the rows when
+/// there is one, a row for each host, then a strip with "Add from
+/// profile…" on the left and "Close" on the right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostsLayout {
+    pub width: i32,
+    pub height: i32,
+    pub note: Option<Area>,
+    pub rows: Vec<HostRowLayout>,
+    pub footer_top: i32,
+    pub add: Area,
+    pub close: Area,
+}
+
+/// The width of the state of a host, at 100%.
+const HOST_STATE_WIDTH: i32 = 96;
+
+/// The layout of the hosts window at `dpi`. `line`: the height of a line
+/// of the font. `note_height`: the height of the note broken into lines of
+/// the width it gets, when there is a note. `row_buttons`: the width of the widest text of each
+/// of the three buttons of a row; `add` and `close`: of the buttons of the
+/// strip. The buttons of every row have the same widths, so that they
+/// stand in columns.
+pub fn hosts_layout(
+    dpi: u32,
+    rows: usize,
+    line: i32,
+    note_height: Option<&dyn Fn(i32) -> i32>,
+    row_buttons: [i32; 3],
+    (add, close): (i32, i32),
+) -> HostsLayout {
+    let px = |value: i32| scaled(value, dpi);
+    let width = px(640);
+    let padding = px(PADDING);
+    let right = width - padding;
+    let button_height = px(26);
+    let button_width = |text: i32| px(72).max(text + 2 * px(BUTTON_TEXT_INSET));
+    let mut y = padding;
+    let note = note_height.map(|height| {
+        let area = Area {
+            left: padding,
+            top: y,
+            right,
+            bottom: y + height(right - padding).max(line),
+        };
+        y = area.bottom + px(16);
+        area
+    });
+    let widths = row_buttons.map(button_width);
+    let buttons_left = right - widths.iter().sum::<i32>() - 2 * px(8);
+    let state_left = buttons_left - px(12) - px(HOST_STATE_WIDTH);
+    let rows: Vec<HostRowLayout> = (0..rows)
+        .map(|_| {
+            let height = (2 * line + px(2)).max(button_height);
+            let name = Area {
+                left: padding,
+                top: y,
+                right: state_left - px(12),
+                bottom: y + line,
+            };
+            let address = Area {
+                top: name.bottom + px(2),
+                bottom: name.bottom + px(2) + line,
+                ..name
+            };
+            let middle = y + (height - button_height) / 2;
+            let state = Area {
+                left: state_left,
+                top: y + (height - line) / 2,
+                right: buttons_left - px(12),
+                bottom: y + (height - line) / 2 + line,
+            };
+            let mut left = buttons_left;
+            let buttons = widths.map(|width| {
+                let area = Area {
+                    left,
+                    top: middle,
+                    right: left + width,
+                    bottom: middle + button_height,
+                };
+                left = area.right + px(8);
+                area
+            });
+            y += height + px(14);
+            HostRowLayout {
+                name,
+                address,
+                state,
+                buttons,
+            }
+        })
+        .collect();
+    let bottom = if rows.is_empty() && note.is_none() {
+        padding
+    } else {
+        y - px(14)
+    };
+    let footer_top = bottom + padding;
+    let strip = px(12);
+    let top = footer_top + strip;
+    let add = Area {
+        left: padding,
+        top,
+        right: padding + button_width(add).max(px(BUTTON_WIDTH)),
+        bottom: top + button_height,
+    };
+    let close = Area {
+        left: right - button_width(close).max(px(BUTTON_WIDTH)),
+        top,
+        right,
+        bottom: top + button_height,
+    };
+    HostsLayout {
+        width,
+        height: top + button_height + strip,
+        note,
+        rows,
+        footer_top,
+        add,
+        close,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,6 +780,48 @@ mod tests {
         assert_eq!(Look::choose(Some(1), true), Look::HighContrast);
         assert!(Look::Dark.is_dark());
         assert!(!Look::HighContrast.is_dark());
+    }
+
+    /// The hosts window: the rows one under the other, each with its
+    /// buttons in the same columns at the right edge and its state left of
+    /// them; the strip with "Add from profile…" on the left and "Close" on
+    /// the right. At 200% everything is twice as large.
+    #[test]
+    fn the_hosts_window_has_its_buttons_in_columns() {
+        let layout = hosts_layout(96, 2, 16, None, [60, 50, 55], (110, 40));
+        assert_eq!(layout.width, 640);
+        assert_eq!(layout.note, None);
+        let [first, second] = [&layout.rows[0], &layout.rows[1]];
+        assert_eq!(first.name.left, 24);
+        assert_eq!(first.address.top, first.name.bottom + 2);
+        assert!(second.name.top > first.address.bottom);
+        for (one, other) in first.buttons.iter().zip(&second.buttons) {
+            assert_eq!((one.left, one.right), (other.left, other.right));
+        }
+        assert_eq!(first.buttons[2].right, 640 - 24);
+        assert!(first.state.right < first.buttons[0].left);
+        assert!(first.name.right < first.state.left);
+        assert_eq!((layout.add.left, layout.close.right), (24, 616));
+        assert_eq!(layout.add.top, layout.footer_top + 12);
+        assert_eq!(layout.height, layout.add.bottom + 12);
+        // A note over the rows pushes them down.
+        let noted = hosts_layout(
+            96,
+            1,
+            16,
+            Some(&|width| if width == 592 { 40 } else { 0 }),
+            [60, 50, 55],
+            (110, 40),
+        );
+        let note = noted.note.expect("the note");
+        assert_eq!(note.bottom - note.top, 40);
+        assert!(noted.rows[0].name.top > note.bottom);
+        // No host and no note: only the strip.
+        let empty = hosts_layout(96, 0, 16, None, [60, 50, 55], (110, 40));
+        assert_eq!(empty.footer_top, 48);
+        let double = hosts_layout(192, 2, 32, None, [120, 100, 110], (220, 80));
+        assert_eq!(double.width, 2 * layout.width);
+        assert_eq!(double.height, 2 * layout.height);
     }
 
     #[test]

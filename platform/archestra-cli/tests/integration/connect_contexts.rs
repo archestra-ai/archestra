@@ -1303,6 +1303,43 @@ fn context_add_takes_a_context_file_by_hand() {
     assert!(world.summary()[1].2);
 }
 
+#[test]
+fn a_profile_adds_its_deployment_while_it_does_not_answer() {
+    let world = World::new().connected();
+    // Nothing listens on port 1.
+    let address = "http://127.0.0.1:1";
+    let download = Download::new();
+    let file = download.naming(address, "deployment-2");
+    let mut person = Person::away();
+    let add = ContextCommand::Add {
+        target: file.to_string_lossy().into_owned(),
+        name: None,
+        use_it: false,
+    };
+    assert_eq!(
+        world.context(add, &mut person, &Machine::default()),
+        Exit::Done,
+        "{:?}",
+        person.warned
+    );
+    let name = context_name(address);
+    assert_eq!(person.said, [format!("Added the context `{name}`.")]);
+    assert_eq!(person.warned.len(), 1, "{:?}", person.warned);
+    assert!(
+        person.warned[0].starts_with("It did not answer now (")
+            && person.warned[0].ends_with("). It is checked when you connect it."),
+        "{:?}",
+        person.warned
+    );
+    // What the profile says, and the connected one stays the current one.
+    let contexts = world.contexts();
+    let added = contexts.by_address(address).expect("the context");
+    assert_eq!(added.deployment_id.as_deref(), Some("deployment-2"));
+    assert_eq!(added.app_name.as_deref(), Some("Archestra"));
+    assert!(!world.summary()[1].2);
+    assert!(!file.exists());
+}
+
 /// The program of a download, with its context file beside it, run as a
 /// person runs it: the first run uses that Archestra with no address.
 #[cfg(unix)]

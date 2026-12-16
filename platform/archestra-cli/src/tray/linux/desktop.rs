@@ -27,7 +27,7 @@ use zbus::export::futures_core::Stream;
 use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Structure};
 
 use super::super::actions::{
-    self, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
+    self, AtLogin, Desktop, FileQuestion, ListQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
 use super::super::brand;
 use super::super::child::ChildProgram;
@@ -631,6 +631,24 @@ impl Desktop for Screen {
         });
         self.answer_or(asked, &question.otherwise)
             .map(PathBuf::from)
+    }
+
+    /// A list of the helper. With no helper, a notification names the
+    /// command that does the same.
+    fn choose(&self, question: &ListQuestion) -> Option<usize> {
+        let asked = self.helper.and_then(|helper| {
+            let arguments = helper.list(
+                &question.title,
+                &question.text,
+                &question.rows,
+                &question.yes,
+                &question.no,
+            );
+            read_helper(helper, &arguments)
+        });
+        self.answer_or(asked, &question.otherwise)
+            .and_then(|place| place.trim().parse().ok())
+            .filter(|place| *place < question.rows.len())
     }
 
     fn notify(&self, notice: Notice) {

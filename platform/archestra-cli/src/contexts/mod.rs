@@ -632,6 +632,9 @@ pub struct Added {
     pub already: bool,
     /// It is the current one: there was none.
     pub current: bool,
+    /// The deployment did not answer: a profile added it with what the
+    /// file says, and it is checked when it is connected.
+    pub unanswered: Option<String>,
 }
 
 /// `archestra context add <url>`: a context for an Archestra that answers
@@ -682,6 +685,7 @@ async fn add(
         base_url: context.base_url.clone(),
         already: true,
         current: contexts.current.as_deref() == Some(context.id.as_str()),
+        unanswered: None,
     };
     if let Some(context) = contexts.by_address(remote.base_url()) {
         return Ok(already(&contexts, context));
@@ -689,23 +693,43 @@ async fn add(
     if let Some(name) = name {
         check_name(&contexts, name, None)?;
     }
-    let manifest = verified_manifest(&remote, file).await?;
+    // A profile names its deployment, so it is added while that does not
+    // answer: a deployment that is down or out of reach now is still the
+    // one the person chose. An address alone needs the answer.
+    let (manifest, unanswered) = match manifest::fetch(&remote).await {
+        Ok(manifest) => {
+            named_in(&remote, file, &manifest)?;
+            (Some(manifest), None)
+        }
+        Err(error) if file.is_some() => (None, Some(error.to_string())),
+        Err(error) => return Err(ContextError::Address(error.to_string())),
+    };
     // Another address of an Archestra that is a context: that one.
-    if let Some(context) = manifest
-        .deployment_id
-        .as_deref()
-        .and_then(|id| contexts.by_deployment(id))
-    {
+    let deployment = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.deployment_id.as_deref())
+        .or_else(|| file.and_then(|file| file.deployment_id.as_deref()));
+    if let Some(context) = deployment.and_then(|id| contexts.by_deployment(id)) {
         return Ok(already(&contexts, context));
     }
     let id = contexts.add(remote.base_url(), name);
-    fill_from(&mut contexts, &id, &manifest);
+    match &manifest {
+        Some(manifest) => fill_from(&mut contexts, &id, manifest),
+        None => {
+            let file = file.expect("only a profile is added unanswered");
+            if let Some(context) = contexts.by_id_mut(&id) {
+                context.deployment_id.clone_from(&file.deployment_id);
+                context.app_name.clone_from(&file.app_name);
+            }
+        }
+    }
     // With no current context the new one is it, as a switch makes it: a
     // deployment of a newer release line than this program's is added, and
     // is not the current one.
-    if contexts.current().is_none()
-        && line::check(&contexts, manifest.platform_version.as_deref()).is_ok()
-    {
+    let theirs = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.platform_version.as_deref());
+    if contexts.current().is_none() && line::check(&contexts, theirs).is_ok() {
         contexts.current = Some(id.clone());
     }
     save(home, &contexts).map_err(ContextError::Write)?;
@@ -715,6 +739,7 @@ async fn add(
         base_url: context.base_url.clone(),
         already: false,
         current: contexts.current.as_deref() == Some(id.as_str()),
+        unanswered,
     })
 }
 
@@ -727,6 +752,17 @@ pub(crate) async fn verified_manifest(
     let manifest = manifest::fetch(remote)
         .await
         .map_err(|error| ContextError::Address(error.to_string()))?;
+    named_in(remote, file, &manifest)?;
+    Ok(manifest)
+}
+
+/// The deployment that answers at `remote` is the one that the context
+/// file names, when it names one.
+fn named_in(
+    remote: &Remote,
+    file: Option<&ContextFile>,
+    manifest: &Manifest,
+) -> Result<(), ContextError> {
     let named = file.and_then(|file| file.deployment_id.as_deref());
     if let (Some(named), Some(answered)) = (named, manifest.deployment_id.as_deref())
         && named != answered
@@ -736,7 +772,7 @@ pub(crate) async fn verified_manifest(
             host_of(remote.base_url())
         )));
     }
-    Ok(manifest)
+    Ok(())
 }
 
 /// Takes the deployment id, the product name and the release version from

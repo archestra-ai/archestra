@@ -424,9 +424,11 @@ pub struct Runs {
     working: std::sync::atomic::AtomicUsize,
     /// The list of the hosts is open ([`Runs::open_hosts`]).
     hosts_open: AtomicBool,
-    /// The address of the deployment that a run takes off this computer
-    /// ([`Runs::leaving`]).
-    leaving: Mutex<Option<String>>,
+    /// The deployments that runs take off this computer, each with the
+    /// number of its guard ([`Runs::leaving`]).
+    leaving: Mutex<Vec<(u64, String)>>,
+    /// The number of the next guard of [`Runs::leaving`].
+    next_leaving: std::sync::atomic::AtomicU64,
 }
 
 /// The list of the hosts, open while it lives.
@@ -516,13 +518,19 @@ impl Runs {
         self.leaving
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .last()
+            .map(|(_, base_url)| base_url.clone())
     }
 
     /// The deployment of `base_url` is leaving until the guard is dropped.
+    /// Each guard takes back only its own entry.
     fn leave(&self, base_url: &str) -> Leaving<'_> {
-        *self.leaving.lock().unwrap_or_else(PoisonError::into_inner) = Some(base_url.to_owned());
-        Leaving { runs: self }
+        let number = self.next_leaving.fetch_add(1, Ordering::SeqCst);
+        self.leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((number, base_url.to_owned()));
+        Leaving { runs: self, number }
     }
 
     /// No run, and no work of the menu with a dialog that the person may be
@@ -578,15 +586,16 @@ impl Runs {
 /// A deployment that a run takes off, in [`Runs`] until it is dropped.
 struct Leaving<'r> {
     runs: &'r Runs,
+    number: u64,
 }
 
 impl Drop for Leaving<'_> {
     fn drop(&mut self) {
-        *self
-            .runs
+        self.runs
             .leaving
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(number, _)| *number != self.number);
     }
 }
 
@@ -2072,13 +2081,16 @@ fn remove(name: &str, seams: &Seams<'_>) {
         return;
     }
     // The icon shows the deployment as not connected from the yes on.
-    let _leaving = seams.runs.leave(&target.base_url);
+    let leaving = seams.runs.leave(&target.base_url);
     for app in &target.apps {
         match disconnect(app, true, seams) {
             Disconnected::Yes => {}
             // The menu says what came of the cancel: the deployment stays.
             Disconnected::Cancelled => return,
             Disconnected::No(reason) => {
+                // The deployment stays connected: the icon says so while
+                // the message is open.
+                drop(leaving);
                 let why = reason
                     .map(|reason| format!(" {reason}"))
                     .unwrap_or_default();
@@ -2998,10 +3010,22 @@ mod tests {
             .collect()
     }
 
-    /// Cancel of a disconnect asks the run to put the app back, and waits:
-    /// meanwhile the line of the app offers no second Cancel. A removal of
-    /// a deployment whose disconnect was cancelled stops there, with no
-    /// message: the window of the disconnect says what came of it.
+    /// Each guard takes back only its own entry: a removal that ends while
+    /// a disconnect still runs leaves that disconnect on the icon.
+    #[test]
+    fn a_guard_of_leaving_takes_back_only_its_own_entry() {
+        let runs = Runs::default();
+        let removal = runs.leave("https://acme.example.com");
+        let disconnect = runs.leave("https://staging.example.com");
+        drop(removal);
+        assert_eq!(
+            runs.leaving().as_deref(),
+            Some("https://staging.example.com")
+        );
+        drop(disconnect);
+        assert_eq!(runs.leaving(), None);
+    }
+
     /// The icon shows a deployment as not connected from the start of its
     /// disconnect: the run marks it disconnected only at its end, once its
     /// clients are off.
@@ -3042,6 +3066,10 @@ mod tests {
         assert_eq!(test.runs.leaving(), None);
     }
 
+    /// Cancel of a disconnect asks the run to put the app back, and waits:
+    /// meanwhile the line of the app offers no second Cancel. A removal of
+    /// a deployment whose disconnect was cancelled stops there, with no
+    /// message: the menu says what came of it.
     #[test]
     fn a_cancelled_disconnect_puts_the_app_back_and_stops_a_removal() {
         let home = home();

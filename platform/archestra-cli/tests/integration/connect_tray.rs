@@ -1,8 +1,8 @@
 //! The tray icon with the commands: a click runs the command against a
-//! deployment on this computer and the menu shows its end (only a failure
-//! is a notification), the menu
-//! reads what the commands left, `archestra link` hands a link to a tray
-//! icon that runs, and a double-click that set the computer up starts one.
+//! deployment on this computer, and the menu shows its end (only a failure
+//! is a notification). The menu reads what the commands left, `archestra
+//! link` hands a link to a tray icon that runs, and a double-click that set
+//! the computer up starts one.
 
 use std::collections::VecDeque;
 use std::io::Write;

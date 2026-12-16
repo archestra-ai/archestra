@@ -59,9 +59,14 @@ define_class!(
         /// A click on the banner: it closes, and the menu of the item opens.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {
-            close();
-            // After this click: the menu runs its own loop of events.
-            DispatchQueue::main().exec_async(|| {
+            // After this click: the panel must outlive the event that its
+            // view handles now, and the menu runs its own loop of events.
+            // Only this banner closes, not one that took its place since.
+            let Some(number) = shown_number() else {
+                return;
+            };
+            DispatchQueue::main().exec_async(move || {
+                close_if(number);
                 if let Some(mtm) = MainThreadMarker::new() {
                     super::open_menu(mtm);
                 }
@@ -225,6 +230,18 @@ fn fade(number: u64, steps_left: u32) {
     }
     panel.setAlphaValue(f64::from(steps_left - 1) / f64::from(FADE_STEPS));
     let _ = DispatchQueue::main().after(after(FADE_STEP), move || fade(number, steps_left - 1));
+}
+
+/// The number of the banner on the screen.
+fn shown_number() -> Option<u64> {
+    SHOWN.with_borrow(|shown| shown.as_ref().map(|(number, _)| *number))
+}
+
+/// Takes the banner `number` off the screen, when it is the one there.
+fn close_if(number: u64) {
+    if shown_number() == Some(number) {
+        close();
+    }
 }
 
 /// Takes the banner off the screen.

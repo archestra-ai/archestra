@@ -538,7 +538,7 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
         // its start).
         Event::Changed => {
             shared.changing.store(false, Ordering::SeqCst);
-            update_menu(shared, conn).await;
+            // It builds the menu again too.
             refresh(shared, conn).await;
         }
         Event::Restart => return !restart(shared),

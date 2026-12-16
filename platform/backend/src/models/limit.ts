@@ -1656,41 +1656,29 @@ export class LimitValidationService {
         `[LimitValidation] Checking limit ${limit.id} for ${entityType} ${entityId}`,
       );
 
-      // For token_cost limits, convert tokens to actual cost using token prices
+      // Only token_cost limits are prefetched: usage is the priced spend, in
+      // dollars. With no usage recorded yet, spend is $0.
       let comparisonValue = 0;
-      let limitDescription: "tokens" | "cost_dollars" = "tokens";
-      let totalTokensIn = 0;
-      let totalTokensOut = 0;
-
-      if (limit.limitType === "token_cost") {
-        const modelUsages = prefetch.usageByLimitId.get(limit.id) ?? [];
-
-        if (modelUsages.length === 0) {
-          logger.warn(
-            `[LimitValidation] No model usage records found for limit ${limit.id}`,
-          );
-        } else {
-          const usageCosts = computeModelUsageCosts(
-            modelUsages,
-            prefetch.pricingByModelId,
-          );
-
-          totalTokensIn = usageCosts.tokensIn;
-          totalTokensOut = usageCosts.tokensOut;
-          // Only spend blocks: an estimated or partial charge counts at
-          // its recorded cost.
-          comparisonValue = usageCosts.cost;
-          limitDescription = "cost_dollars";
-
-          logger.debug(
-            `[LimitValidation] Total cost for limit ${limit.id}: $${usageCosts.cost.toFixed(2)} across ${modelUsages.length} models`,
-          );
-        }
+      const modelUsages = prefetch.usageByLimitId.get(limit.id) ?? [];
+      if (modelUsages.length === 0) {
+        logger.warn(
+          `[LimitValidation] No model usage records found for limit ${limit.id}`,
+        );
+      } else {
+        // Estimated charges count like any other: an estimate never blocks
+        // a budget on its own.
+        comparisonValue = computeModelUsageCosts(
+          modelUsages,
+          prefetch.pricingByModelId,
+        ).cost;
+        logger.debug(
+          `[LimitValidation] Total cost for limit ${limit.id}: $${comparisonValue.toFixed(2)} across ${modelUsages.length} models`,
+        );
       }
 
       if (comparisonValue >= limit.limitValue) {
         logger.info(
-          `[LimitValidation] LIMIT EXCEEDED for ${entityType} ${entityId}: ${comparisonValue} ${limitDescription} >= ${limit.limitValue}`,
+          `[LimitValidation] LIMIT EXCEEDED for ${entityType} ${entityId}: $${comparisonValue} >= $${limit.limitValue}`,
         );
 
         return buildLimitViolationResponse({
@@ -1700,9 +1688,6 @@ export class LimitValidationService {
           entityName: await resolveLimitEntityName(entityType, entityId),
           limitValue: limit.limitValue,
           comparisonValue,
-          limitDescription,
-          totalTokensIn,
-          totalTokensOut,
           cleanupInterval: limit.cleanupInterval,
           models: limit.model,
         });
@@ -1770,9 +1755,6 @@ export class LimitValidationService {
             ),
             limitValue: envDefault.limitValue,
             comparisonValue: usage.cost,
-            limitDescription: "cost_dollars",
-            totalTokensIn: usage.tokensIn,
-            totalTokensOut: usage.tokensOut,
             cleanupInterval: envDefault.cleanupInterval,
             models: envDefault.model,
           });
@@ -1807,9 +1789,6 @@ export class LimitValidationService {
         entityName: await resolveLimitEntityName("user", params.userId),
         limitValue: globalDefault.limitValue,
         comparisonValue: usage.cost,
-        limitDescription: "cost_dollars",
-        totalTokensIn: usage.tokensIn,
-        totalTokensOut: usage.tokensOut,
         cleanupInterval: globalDefault.cleanupInterval,
         models: globalDefault.model,
       });
@@ -2290,10 +2269,8 @@ function buildLimitViolationResponse(params: {
   entityId: string;
   entityName?: string;
   limitValue: number;
+  /** Spend so far, in dollars. Every limit reported here is a spend limit. */
   comparisonValue: number;
-  limitDescription: "tokens" | "cost_dollars";
-  totalTokensIn: number;
-  totalTokensOut: number;
   cleanupInterval?: LimitCleanupInterval | null;
   models?: string[] | null;
 }): LimitViolationResponse {
@@ -2310,7 +2287,6 @@ function buildLimitViolationResponse(params: {
   const ruleLine = `Rule: ${scopeLabel} cost limit ($${params.limitValue.toFixed(2)}), applied to ${modelScope}${
     resetWindow ? `, resets ${resetWindow}` : ""
   }.`;
-  const totalTokens = params.totalTokensIn + params.totalTokensOut;
   const remaining = Math.max(0, params.limitValue - params.comparisonValue);
   // Human-readable description of the exact rule that fired, so both the LLM
   // (via the metadata block) and the end user (via the content message) can
@@ -2324,7 +2300,8 @@ function buildLimitViolationResponse(params: {
 <archestra-limit-source>${params.source}</archestra-limit-source>
 <archestra-limit-model-scope>${modelScope}</archestra-limit-model-scope>
 <archestra-limit-reset-window>${resetWindow ?? "n/a"}</archestra-limit-reset-window>
-<archestra-limit-current-usage>${totalTokens}</archestra-limit-current-usage>
+<archestra-limit-unit>usd</archestra-limit-unit>
+<archestra-limit-current-usage>${params.comparisonValue}</archestra-limit-current-usage>
 <archestra-limit-value>${params.limitValue}</archestra-limit-value>
 <archestra-limit-remaining>${remaining}</archestra-limit-remaining>`;
 
@@ -2337,14 +2314,9 @@ function buildLimitViolationResponse(params: {
     ? `Contact your administrator to raise the limit, or wait for the usage to reset (${resetWindow}).`
     : "Contact your administrator to raise the limit, or wait for the usage to reset.";
 
-  const usageBlock =
-    params.limitDescription === "cost_dollars"
-      ? `Current usage: $${params.comparisonValue.toFixed(2)}
+  const usageBlock = `Current usage: $${params.comparisonValue.toFixed(2)}
 Limit: $${params.limitValue.toFixed(2)}
-Remaining: $${remaining.toFixed(2)}`
-      : `Current usage: ${totalTokens.toLocaleString()} tokens
-Limit: ${params.limitValue.toLocaleString()} tokens
-Remaining: ${Math.max(0, params.limitValue - totalTokens).toLocaleString()} tokens`;
+Remaining: $${remaining.toFixed(2)}`;
 
   const contentMessage = `
 ${header}

@@ -56,6 +56,10 @@ export type KbDocumentMetadata = z.infer<typeof KbDocumentMetadataSchema>;
  * writes a scalar `spaceKey` and an array `labels`, GitHub writes a scalar
  * `state` and an array `labels`. A caller should not have to know which.
  *
+ * A `filePath` value ending in `/` names a folder and matches every file
+ * beneath it. A file's own path never ends that way, so exact paths are
+ * unaffected.
+ *
  * Narrowing only. This never widens what a user may read: the ACL predicate is
  * applied separately and unconditionally, so a filter can only ever remove
  * documents from a result the user was already entitled to see.

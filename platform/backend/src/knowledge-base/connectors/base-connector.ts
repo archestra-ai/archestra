@@ -12,6 +12,7 @@ import type {
   ConnectorSyncBatch,
   ConnectorType,
 } from "@/types";
+import { MetadataRules } from "./metadata-rules";
 
 export function truncateConnectorContent(params: {
   content: string;
@@ -322,6 +323,42 @@ export abstract class BaseConnector implements Connector {
       });
       return params.fallback;
     }
+  }
+
+  /**
+   * Read the rules that label a repository's files. Null when a rules file
+   * exists but cannot be used: indexing without it would strip every label, so
+   * the caller should leave that repository's files at their last indexed copy.
+   */
+  protected async loadMetadataRules(params: {
+    /** Repository name, used to report a rules file that fails to load. */
+    source: string;
+    /** From `MetadataRules.findRulesFile`. */
+    file: { path: string; size?: number } | undefined;
+    reservedKeys: readonly string[];
+    fetchText: () => Promise<string>;
+  }): Promise<MetadataRules | null> {
+    const { source, file, reservedKeys, fetchText } = params;
+    if (!file) return MetadataRules.NONE;
+
+    await this.rateLimit();
+    return this.safeItemFetch<MetadataRules | null>({
+      fetch: async () => {
+        const tooLarge = `File exceeds the ${MetadataRules.MAX_BYTES} byte size limit`;
+        if ((file.size ?? 0) > MetadataRules.MAX_BYTES) {
+          throw new Error(tooLarge);
+        }
+        const text = await fetchText();
+        if (Buffer.byteLength(text) > MetadataRules.MAX_BYTES) {
+          throw new Error(tooLarge);
+        }
+        return MetadataRules.parse(text, { reservedKeys });
+      },
+      fallback: null,
+      itemId: `${source}/${file.path}`,
+      resource: "metadata_rules",
+      itemUnavailable: true,
+    });
   }
 
   protected flushFailures(): ConnectorItemFailure[] {

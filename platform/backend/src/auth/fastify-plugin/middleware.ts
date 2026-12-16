@@ -219,8 +219,8 @@ export class Authnz {
       url.startsWith(`${SKILL_MARKETPLACE_STATIC_PATH}/`) ||
       // Public bootstrap endpoints have their own rate limits and polling proof.
       (isGetOrHead && url === "/api/client-connections/installer") ||
-      // The `archestra` program's grant, plan, refresh, reissue, result and
-      // revoke calls carry a ticket, the device code, a legacy setup token or
+      // The `archestra` program's grant, plan, refresh, setups, reissue,
+      // result and revoke calls carry a ticket, the device code, a legacy setup token or
       // the CLI grant's connect token in the body instead.
       (method === "POST" &&
         (url === "/api/client-connections" ||
@@ -229,6 +229,7 @@ export class Authnz {
           url === "/api/client-connections/whoami" ||
           url === "/api/client-connections/plan" ||
           url === "/api/client-connections/refresh" ||
+          url === "/api/client-connections/setups" ||
           url === "/api/client-connections/reissue" ||
           url === "/api/client-connections/result" ||
           url === "/api/client-connections/revoke" ||

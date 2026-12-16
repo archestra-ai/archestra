@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { takesPlugins } from "@archestra/shared/connect-defaults";
 import {
   type ConnectSetupPart,
   INSTALLER_CLIENT_LABELS,
@@ -8,8 +9,13 @@ import { withDbTransaction } from "@/database";
 import logger from "@/logging";
 import ConnectionSetupModel from "@/models/connection-setup";
 import OrganizationModel from "@/models/organization";
+import PluginModel from "@/models/plugin";
+import UserModel from "@/models/user";
 import { CONNECT_PLAN_BUILDERS } from "@/services/agent-connection-setup/plans";
-import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import {
+  archestraCliGrantOrganizationId,
+  issueArchestraCliGrantForSetups,
+} from "@/services/archestra-cli-grant";
 import { reviewConnectClients } from "@/services/client-connection-previous";
 import { clientConnectionRunService } from "@/services/client-connection-run";
 import {
@@ -19,7 +25,10 @@ import {
   ticketRecord,
 } from "@/services/connect-tickets";
 import { createConnectionSetup } from "@/services/connection-setup-create";
-import { defaultConnectionSetupBody } from "@/services/connection-setup-defaults";
+import {
+  type ConnectPageChoices,
+  defaultConnectionSetupBody,
+} from "@/services/connection-setup-defaults";
 import { ApiError } from "@/types";
 import type {
   BatchClientConnectionStart,
@@ -97,7 +106,9 @@ class ClientConnectionService {
     // Consuming the browser request serializes competing approvals and denials across replicas.
     const pending = await takeConnectionState<Pending>(pendingKey(params.id));
     if (!pending || pending.expiresAt <= Date.now()) throw requestGone();
-    if ((pending.kind === "batch" && pending.signIn === true) !== !!params.signIn) {
+    if (
+      (pending.kind === "batch" && pending.signIn === true) !== !!params.signIn
+    ) {
       if (params.signIn || params.setups || params.setupId) {
         await restorePending(pending);
         throw new ApiError(
@@ -240,6 +251,84 @@ class ClientConnectionService {
       throw requestGone();
     }
     return issueArchestraCliGrantForSetups(setups, current);
+  }
+
+  /**
+   * The setups of a signed-in program's apps, built on the server and kept
+   * for its CLI grant as redeemed on `deviceName`: the program connects them
+   * with no approval, through the fresh plan of each
+   * (`POST /api/client-connections/refresh`). `run`: the Connect page's
+   * click the program took; its choices make the setup of its app.
+   */
+  async prepareForGrant(params: {
+    grant: { grantId: string; userId: string };
+    clients: BatchClientConnectionStart["clients"];
+    platform: ConnectionSetupPlatform;
+    deviceName: string | null;
+    run: string | null;
+    /** The origin the program reached this deployment on. */
+    origin: string;
+  }): Promise<{
+    setups: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
+    refused: Array<{ clientId: ConnectionSetupClientId; reason: string }>;
+  }> {
+    const organizationId = await archestraCliGrantOrganizationId(
+      params.grant.grantId,
+    );
+    const user = await UserModel.getById(params.grant.userId);
+    if (!organizationId || !user) {
+      throw new ApiError(
+        401,
+        "Your Archestra sign-in is not valid. Run archestra login again.",
+      );
+    }
+    const run = params.run
+      ? await clientConnectionRunService.choicesOf({
+          run: params.run,
+          userId: user.id,
+          organizationId,
+          platform: params.platform,
+        })
+      : null;
+    const choices =
+      run && params.clients.some((client) => client.clientId === run.clientId)
+        ? {
+            clientId: run.clientId,
+            choices: await pageChoices({ run, organizationId }),
+          }
+        : null;
+    const { built, refused } = await buildSetups({
+      clients: params.clients,
+      platform: params.platform,
+      deviceName: params.deviceName,
+      user: { id: user.id, email: user.email },
+      organizationId,
+      pageOrigin: params.origin,
+      choices,
+    });
+    const setups: Array<{
+      clientId: ConnectionSetupClientId;
+      setupId: string;
+    }> = [];
+    for (const setup of built) {
+      const adopted = await ConnectionSetupModel.adoptForGrant({
+        id: setup.setupId,
+        grantId: params.grant.grantId,
+        deviceName: params.deviceName,
+      });
+      if (adopted) setups.push(setup);
+      else refused.push({ clientId: setup.clientId, reason: NOT_KEPT });
+    }
+    logger.info(
+      {
+        platform: params.platform,
+        prepared: setups.map((setup) => setup.clientId),
+        refused: refused.map((entry) => entry.clientId),
+        fromRun: choices !== null,
+      },
+      "connect: the server prepared the setups of a signed-in archestra",
+    );
+    return { setups, refused };
   }
 
   /**
@@ -724,29 +813,76 @@ async function buildSignInSetups(params: {
   organizationId: string;
   pageOrigin: string | null;
 }): Promise<Array<{ clientId: ConnectionSetupClientId; setupId: string }>> {
-  const { pending, user, organizationId } = params;
+  const { pending } = params;
+  const { built } = await buildSetups({
+    clients: pending.clients,
+    platform: pending.platform,
+    deviceName: pending.deviceName ?? null,
+    user: params.user,
+    organizationId: params.organizationId,
+    pageOrigin: params.pageOrigin,
+    choices: null,
+  });
+  return built;
+}
+
+/**
+ * Builds the setup of each app on the server, for the signed-in person: from
+ * the Connect page's `choices` for the app they name, else from the app's
+ * earlier setup on that computer, else from the page's defaults. An app
+ * connected as it is now is not set up again. `refused`: the apps with
+ * nothing offered, or whose setup the checks refused, and why.
+ */
+async function buildSetups(params: {
+  clients: BatchClientConnectionStart["clients"];
+  platform: ConnectionSetupPlatform;
+  deviceName: string | null;
+  user: { id: string; email: string };
+  organizationId: string;
+  pageOrigin: string | null;
+  choices: {
+    clientId: ConnectionSetupClientId;
+    choices: ConnectPageChoices;
+  } | null;
+}): Promise<{
+  built: Array<{ clientId: ConnectionSetupClientId; setupId: string }>;
+  refused: Array<{ clientId: ConnectionSetupClientId; reason: string }>;
+}> {
+  const { user, organizationId } = params;
   const organization = await OrganizationModel.getById(organizationId);
   if (!organization) throw new ApiError(404, "Organization not found");
   const reviewed = await reviewConnectClients({
-    clients: pending.clients,
-    deviceName: pending.deviceName ?? null,
+    clients: params.clients,
+    deviceName: params.deviceName,
     userId: user.id,
     organizationId,
   });
   const built: Array<{ clientId: ConnectionSetupClientId; setupId: string }> =
     [];
+  const refused: Array<{ clientId: ConnectionSetupClientId; reason: string }> =
+    [];
   for (const client of reviewed) {
+    const picked =
+      params.choices?.clientId === client.clientId
+        ? params.choices.choices
+        : null;
     // As the page: an app connected as it is now is not set up again.
-    if (client.mode === "current" && !client.revokedInArchestra) continue;
+    if (!picked && client.mode === "current" && !client.revokedInArchestra) {
+      continue;
+    }
     const body = await defaultConnectionSetupBody({
       clientId: client.clientId,
-      platform: pending.platform,
+      platform: params.platform,
       previous: client.previous,
+      choices: picked,
       organization,
       userId: user.id,
       pageOrigin: params.pageOrigin,
     });
-    if (!body) continue;
+    if (!body) {
+      refused.push({ clientId: client.clientId, reason: NOTHING_OFFERED });
+      continue;
+    }
     try {
       const { setup } = await createConnectionSetup({
         body,
@@ -759,9 +895,47 @@ async function buildSignInSetups(params: {
       if (!(error instanceof ApiError)) throw error;
       logger.info(
         { clientId: client.clientId, reason: error.message },
-        "connect: a sign-in left out an app whose setup was refused",
+        "connect: the server left out an app whose setup was refused",
       );
+      refused.push({ clientId: client.clientId, reason: error.message });
     }
   }
-  return built;
+  return { built, refused };
+}
+
+const NOTHING_OFFERED =
+  "Archestra offers this app nothing to set up. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
+
+const NOT_KEPT = "The setup could not be kept for this sign-in. Try again.";
+
+/** The run's choices, with its gateway and plugins as ids. */
+async function pageChoices(params: {
+  run: {
+    clientId: ConnectionSetupClientId;
+    gateway?: string;
+    plugins?: string[];
+    exclude?: ConnectSetupPart[];
+  };
+  organizationId: string;
+}): Promise<ConnectPageChoices> {
+  const { run } = params;
+  return {
+    // The page sends the gateway's id; a slug falls back to the default.
+    gatewayId: run.gateway && isUuid(run.gateway) ? run.gateway : null,
+    exclude: run.exclude ?? [],
+    pluginIds:
+      run.plugins && takesPlugins(run.clientId)
+        ? await PluginModel.findIdsBySlugs({
+            organizationId: params.organizationId,
+            clientType: run.clientId,
+            slugs: run.plugins,
+          })
+        : null,
+  };
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+    value,
+  );
 }

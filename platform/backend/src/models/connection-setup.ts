@@ -326,6 +326,38 @@ class ConnectionSetupModel {
     return (row as ConnectionSetup | undefined) ?? null;
   }
 
+  /**
+   * A setup the server built for a CLI grant's own connect: it belongs to
+   * the grant and counts as redeemed on `deviceName` at once, as a setup
+   * whose approval the program redeemed does. Only a fresh setup: never
+   * one with a grant, redeemed, revoked or expired.
+   */
+  static async adoptForGrant(params: {
+    id: string;
+    grantId: string;
+    deviceName: string | null;
+  }): Promise<ConnectionSetup | null> {
+    const table = schema.connectionSetupsTable;
+    const [row] = await db
+      .update(table)
+      .set({
+        oauthGrantId: params.grantId,
+        consumedAt: new Date(),
+        deviceName: params.deviceName,
+      })
+      .where(
+        and(
+          eq(table.id, params.id),
+          isNull(table.oauthGrantId),
+          isNull(table.consumedAt),
+          isNull(table.revokedAt),
+          gt(table.expiresAt, sql`now()`),
+        ),
+      )
+      .returning();
+    return (row as ConnectionSetup | undefined) ?? null;
+  }
+
   static async findByIdAndGrantId(params: {
     id: string;
     grantId: string;

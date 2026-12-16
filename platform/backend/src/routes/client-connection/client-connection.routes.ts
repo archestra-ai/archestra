@@ -453,6 +453,57 @@ const routes: FastifyPluginAsyncZod = async (app) => {
   );
 
   app.post(
+    "/api/client-connections/setups",
+    {
+      schema: {
+        operationId: RouteId.PrepareClientConnectionSetups,
+        tags: ["Connection Setups"],
+        description:
+          "Builds the setup of each app of a signed-in `archestra` on the server, with no approval: from the Connect page's choices of the run it names, else from the app's earlier setup on that computer, else from the Connect page's defaults. Each setup belongs to the CLI grant of the connect token; the program then gets its plan from `POST /api/client-connections/refresh`.",
+        body: z.object({
+          token: RevokeTokenSchema,
+          clients: BatchClientConnectionStartSchema.shape.clients,
+          platform: ConnectionSetupPlatformSchema,
+          deviceName: z.string().trim().min(1).max(64).optional(),
+          /** The Connect page's run this connect answers, if one started it. */
+          run: ConnectRunIdSchema.optional(),
+          programVersion: ProgramVersionSchema.optional(),
+        }),
+        response: constructResponseSchema(
+          z.object({
+            setups: z.array(
+              z.object({
+                clientId: ConnectionSetupClientIdSchema,
+                setupId: z.string().uuid(),
+              }),
+            ),
+            refused: z.array(
+              z.object({
+                clientId: ConnectionSetupClientIdSchema,
+                reason: z.string(),
+              }),
+            ),
+          }),
+        ),
+      },
+    },
+    async (request, reply) => {
+      await rateLimit({ ip: request.ip, action: "setups", maxRequests: 30 });
+      const { body } = request;
+      const subject = await authenticateArchestraCliConnectToken(body.token);
+      const result = await clientConnectionService.prepareForGrant({
+        grant: subject,
+        clients: body.clients,
+        platform: body.platform,
+        deviceName: body.deviceName ?? null,
+        run: body.run ?? null,
+        origin: getPublicRequestOrigin(request),
+      });
+      return reply.header("Cache-Control", "no-store").send(result);
+    },
+  );
+
+  app.post(
     "/api/client-connections/reissue",
     {
       schema: {

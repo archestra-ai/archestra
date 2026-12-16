@@ -85,7 +85,7 @@ The reply is the agent's message:
 }
 ```
 
-**Some calls return a task, not a message:** an agent with a [dedicated runtime](/docs/agents/runtime), a tool call that needs approval, or a background run. A finished task holds the answer in its text artifact `agent-response`. `messageId` is optional.
+**Some calls return a task, not a message:** an agent with a [dedicated runtime](/docs/agents/runtime), a tool call that needs approval, or a background run. A finished task holds the answer in its text artifact `agent-response`. `messageId` is optional. Set it when you need to [retry a submission](#retrying-a-submission) safely.
 
 ## Sending Files
 
@@ -173,6 +173,33 @@ The result is a task in `TASK_STATE_SUBMITTED`. Poll it with `GetTask` until its
 ```
 
 `historyLength: 0` leaves out the history. A failed task gives the reason in `status.message`. A dropped connection does not stop a task. Only `CancelTask` does.
+
+## Retrying a Submission
+
+If the reply is lost after Archestra accepts your message, you hold no task ID, and sending again would start a second run. Give the message a `messageId` and send the same request again:
+
+```json
+"params": {
+  "message": {
+    "messageId": "6f1c2a9e-3b7d-4c55-9a40-0d2f8e1b7c33",
+    "role": "ROLE_USER",
+    "parts": [{ "text": "Audit every open PR." }]
+  },
+  "configuration": { "returnImmediately": true }
+}
+```
+
+Every request with that `messageId` returns the same task, in whatever state it has reached. Nothing runs twice, even when two copies arrive together or Archestra restarts in between.
+
+The retry must come from the same caller, go to the same agent, and carry the same `role` and `parts`. It may leave out `contextId`. Anything else fails with `-32602` and `A message with the given ID already exists`, and nothing runs. Send changed content under a new `messageId`.
+
+- Use a random UUID for each submission.
+- Only sends that create a task are covered: `returnImmediately`, `SendStreamingMessage`, and sends to an agent with a [dedicated runtime](/docs/agents/runtime). A plain `SendMessage` that answers with a message fails on a repeat and does not run again.
+- A retry returns at once, so poll the task with `GetTask`. A streaming retry follows the original run's events.
+- A failed or canceled task is returned as it is. To run the work again, use a new `messageId`.
+- The task is returned for as long as it exists: [`ARCHESTRA_A2A_TASK_RETENTION_DAYS`](/docs/admin/deployment/configuration#ARCHESTRA_A2A_TASK_RETENTION_DAYS) after it finishes, 90 days by default. After that the `messageId` stays refused.
+
+This prevents duplicate runs, not duplicate tool effects. A run that failed halfway may already have sent an email, and a new run may send it again.
 
 ## Streaming
 
@@ -270,6 +297,7 @@ Errors come back with HTTP status `200` and a JSON-RPC `error` object. Only Agen
 | `-32600` Invalid Request | The params do not match the schema. `data` names the field, for example a `role` that is not `ROLE_USER` |
 | `-32602` Invalid file part | A file is empty, too large, or its `url` could not be downloaded. The message names the file and the reason |
 | `-32602` Context not found | A `contextId` that Archestra did not create, or that belongs to someone else |
+| `-32602` A message with the given ID already exists | The `messageId` was already used, and this request is not a retry Archestra can answer. See [Retrying a Submission](#retrying-a-submission) |
 | `-32004` the task is in a terminal state | A message sent to a finished task. Send `contextId` without `taskId` |
 | `-32004` OAuth applications cannot use Agent Runtime | A client-credentials token targets a dedicated-runtime agent. Use an in-process agent or a permitted service-account API key or user credential. |
 | `-32009` Unsupported A2A-Version | An `A2A-Version` header other than `0.3` or `1.0` |

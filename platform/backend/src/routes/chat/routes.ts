@@ -33,12 +33,9 @@ import {
   createUIMessageStream,
   createUIMessageStreamResponse,
   generateId,
-  InvalidToolInputError,
   type ModelMessage,
   stepCountIs,
   type streamText,
-  type TextStreamPart,
-  type ToolSet,
   type UIMessage,
   type UIMessageChunk,
 } from "ai";
@@ -276,7 +273,10 @@ import {
   runSandboxCommandTurn,
 } from "./sandbox-command-turn";
 import { withStreamIdleTimeout } from "./stream-idle-timeout";
-import { createToolCallRepair } from "./tool-call-repair";
+import {
+  createInvalidToolInputTracker,
+  createToolCallRepair,
+} from "./tool-call-repair";
 import { createToolUiStartTransform } from "./tool-ui-stream";
 import { sendGatedUiMessageStreamResponse } from "./ui-stream-response";
 
@@ -1590,8 +1590,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                 // handler render them as tool-level errors instead of failing
                 // the run.
                 const toolExecutionErrors = new Set<unknown>();
-                const invalidToolInputErrors = new Set<unknown>();
-                const invalidToolCallIds = new Set<string>();
+                const invalidToolInput = createInvalidToolInputTracker();
                 // Computed in the model stream's onFinish, emitted by the
                 // abortive-turn tracker's flush (which runs after it).
                 let turnNoticeChunk: UIMessageChunk | null = null;
@@ -1675,31 +1674,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                     config.chat.modelStreamIdleTimeoutMs,
                   ),
                   messages: modelMessages,
-                  experimental_transform: () =>
-                    new TransformStream<
-                      TextStreamPart<ToolSet>,
-                      TextStreamPart<ToolSet>
-                    >({
-                      transform(chunk, controller) {
-                        if (
-                          chunk.type === "tool-call" &&
-                          chunk.invalid &&
-                          InvalidToolInputError.isInstance(chunk.error)
-                        ) {
-                          invalidToolCallIds.add(chunk.toolCallId);
-                          invalidToolInputErrors.add(chunk.error);
-                        } else if (
-                          chunk.type === "tool-error" &&
-                          invalidToolCallIds.delete(chunk.toolCallId)
-                        ) {
-                          const error = new Error(errorMessage(chunk.error));
-                          invalidToolInputErrors.add(error);
-                          controller.enqueue({ ...chunk, error });
-                          return;
-                        }
-                        controller.enqueue(chunk);
-                      },
-                    }),
+                  experimental_transform: invalidToolInput.transform,
                   experimental_onToolCallFinish: (event) => {
                     if (!event.success) {
                       toolExecutionErrors.add(event.error);
@@ -2259,7 +2234,7 @@ const chatRoutes: FastifyPluginAsyncZod = async (fastify) => {
                       return incomingErrorMessage;
                     }
 
-                    if (invalidToolInputErrors.delete(error)) {
+                    if (invalidToolInput.isInvalidToolInput(error)) {
                       return incomingErrorMessage;
                     }
 

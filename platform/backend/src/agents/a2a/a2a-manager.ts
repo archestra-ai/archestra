@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { A2A_OAUTH_SCOPE, coerceMalformedToolInputs } from "@archestra/shared";
 import { context as otelContext } from "@opentelemetry/api";
 import {
@@ -19,6 +20,7 @@ import config from "@/config";
 import logger from "@/logging";
 import {
   A2AArtifactModel,
+  A2AContextModel,
   A2AMessageModel,
   A2APushNotificationConfigModel,
   A2ATaskApprovalRequestModel,
@@ -72,6 +74,7 @@ import {
   type A2AContextCompactionEvent,
   applyA2AContextCompaction,
 } from "./a2a-context-compaction";
+import { toStoredParts } from "./a2a-file-parts";
 import {
   A2AContextManager,
   A2ATaskManager,
@@ -355,12 +358,13 @@ export class A2AManager {
       followFromSeq: number;
     }) => void | Promise<void>;
   }): Promise<A2AProtocolSendMessageResponse> {
-    // Set once an approval resume has CAS'd the task to WORKING: if anything
-    // between that point and the run lifecycle taking ownership throws
-    // (history load, compaction, team lookup), the catch below settles the
-    // task to FAILED instead of stranding a heartbeat-less WORKING task
-    // until the reaper fires.
-    let resumedWorkingTask: { taskId: string; contextId: string } | null = null;
+    // Set once a task is claimed for a run that has not started yet: an
+    // approval resume CAS'd it to WORKING, or a new submission was accepted
+    // as SUBMITTED. If anything between that point and the run lifecycle
+    // taking ownership throws (history load, compaction, team lookup), the
+    // catch below settles the task to FAILED instead of stranding it,
+    // heartbeat-less, until the reaper fires.
+    let taskAwaitingRun: { taskId: string; contextId: string } | null = null;
     try {
       const { actor, agentId, request, systemParams, abortSignal } = params;
       const fullTaskMode = this.config.taskMode === "full";
@@ -373,6 +377,16 @@ export class A2AManager {
       ]);
       if (!agent) {
         throw new A2AError(A2AErrorKind.AgentNotFound);
+      }
+
+      // A `messageId` that is already stored is a retry, not a new turn:
+      // answer it from the stored submission before anything is validated
+      // against (or written to) the present state of its task and context.
+      if (fullTaskMode) {
+        const replayed = await this.replayAcceptedSubmission(params);
+        if (replayed) {
+          return replayed;
+        }
       }
 
       if (
@@ -468,7 +482,7 @@ export class A2AManager {
           taskWasSwitchedToWorkingState = switchedToWorkingState;
           taskApprovalDecisionsWasApplied = approvalDecisionsWasApplied;
           if (fullTaskMode && switchedToWorkingState) {
-            resumedWorkingTask = { taskId: task.id, contextId: task.contextId };
+            taskAwaitingRun = { taskId: task.id, contextId: task.contextId };
           }
         }
       }
@@ -666,6 +680,21 @@ export class A2AManager {
         });
       }
 
+      const buildUserUiMessage = (): UIMessage => {
+        const uiMessageParts: TextUIPart[] = [];
+        messageParts.forEach((part) => {
+          if (part.type === "text") {
+            uiMessageParts.push({ type: "text" as const, text: part.text });
+          }
+          // Files are currently not supported in history.
+        });
+        return {
+          id: request.message.messageId,
+          parts: uiMessageParts,
+          role: "user",
+        };
+      };
+
       let userMessageSavedInDb = false;
       /** Returns the db row when the turn was persisted at context level (no task yet). */
       const saveUserMessageInDb = async (): Promise<A2AMessage | null> => {
@@ -682,18 +711,7 @@ export class A2AManager {
             "[A2AManager] No context when inserting user message in the db",
           );
         }
-        const uiMessageParts: TextUIPart[] = [];
-        messageParts.forEach((part) => {
-          if (part.type === "text") {
-            uiMessageParts.push({ type: "text" as const, text: part.text });
-          }
-          // Files are currently not supported in history.
-        });
-        const userUiMessage: UIMessage = {
-          id: request.message.messageId,
-          parts: uiMessageParts,
-          role: "user",
-        };
+        const userUiMessage = buildUserUiMessage();
         if (task) {
           const { task: updatedTask } = await A2ATaskManager.addMessageToTask({
             task,
@@ -717,7 +735,44 @@ export class A2AManager {
       // the run later creates an approval task, this row is re-parented into
       // the task's history.
       let persistedContextUserMessage: A2AMessage | null = null;
-      if (!this.config.stateless) {
+      // A send that starts a new task run is accepted in one transaction:
+      // context (when new), task and user message commit together or not at
+      // all. The message id is the primary key, so a concurrent submission
+      // with the same `messageId` cannot also commit; it answers from the
+      // stored one instead of starting a second run.
+      let acceptedRunTask: A2ATaskWithData | undefined;
+      if (
+        !this.config.stateless &&
+        fullTaskMode &&
+        params.taskRun?.createTask &&
+        !task &&
+        messageParts.length > 0
+      ) {
+        const accepted = await A2ATaskManager.acceptSubmission({
+          context,
+          actor,
+          agentId,
+          message: request.message,
+          uiMessage: buildUserUiMessage(),
+          // Written with the task, so a retry that is answered with the
+          // original task leaves the original request's context in place.
+          traceContext: callerTrace?.context ?? null,
+        });
+        if (!accepted) {
+          const replayed = await this.replayAcceptedSubmission(params);
+          if (replayed) {
+            return replayed;
+          }
+          throw new A2AError(A2AErrorKind.MessageIdAlreadyExists);
+        }
+        context = accepted.context;
+        acceptedRunTask = accepted.task;
+        userMessageSavedInDb = true;
+        taskAwaitingRun = {
+          taskId: accepted.task.id,
+          contextId: accepted.context.id,
+        };
+      } else if (!this.config.stateless) {
         if (!context) {
           context = await A2AContextManager.createContext(actor);
         }
@@ -865,19 +920,20 @@ export class A2AManager {
         let runTask: A2ATaskWithData;
         if (task) {
           runTask = task;
+        } else if (acceptedRunTask) {
+          runTask = acceptedRunTask;
         } else {
+          // A run with no user turn of its own (an interactive session
+          // resume): there is no message to store with the task.
           const created = await A2ATaskModel.createForRun({
             contextId: context.id,
             agentId,
-            userMessageId: persistedContextUserMessage?.id,
             traceContext: callerTrace?.context ?? null,
           });
           runTask = {
             ...created,
             approvalRequests: [],
-            history: persistedContextUserMessage
-              ? [{ ...persistedContextUserMessage, taskId: created.id }]
-              : [],
+            history: [],
             artifacts: [],
           };
         }
@@ -1049,18 +1105,18 @@ export class A2AManager {
 
       return { message: resultMessage };
     } catch (error) {
-      // A resumed task is WORKING but its run may never have started; settle
-      // it so pollers see a terminal outcome. If the run's own lifecycle
+      // The task was claimed for a run that may never have started; settle
+      // it so pollers and retries see a terminal outcome. If the run's own lifecycle
       // already settled it (or a cancel won), this CAS is a no-op.
-      if (resumedWorkingTask) {
+      if (taskAwaitingRun) {
         await settleFailedA2ATask({
-          taskId: resumedWorkingTask.taskId,
-          contextId: resumedWorkingTask.contextId,
+          taskId: taskAwaitingRun.taskId,
+          contextId: taskAwaitingRun.contextId,
           statusReason: error instanceof Error ? error.message : String(error),
         }).catch((settleError) => {
           logger.error(
-            { settleError, taskId: resumedWorkingTask?.taskId },
-            "[A2AManager] Failed to settle a resumed task after a send error",
+            { settleError, taskId: taskAwaitingRun?.taskId },
+            "[A2AManager] Failed to settle a task after a send error",
           );
         });
       }
@@ -1095,6 +1151,88 @@ export class A2AManager {
         )
       : false;
     return { context: candidate, continued };
+  }
+
+  /**
+   * Submission deduplication, keyed on the client's `messageId` (A2A v1.0
+   * §3.3.1: agents may use it to detect duplicate messages).
+   *
+   * Returns null when no message with this id is stored: the send is new.
+   * Otherwise the id is taken, and the send is never executed:
+   *
+   * - It repeats the submission that created a task, from the same caller,
+   *   to the same agent and context, with the same content: the answer is
+   *   that task as it is now, so a client whose first response was lost
+   *   recovers the original identifiers.
+   * - Anything else is refused. That covers a different caller (who must
+   *   learn nothing about the stored submission), different content, and
+   *   stored messages that never became the start of a task, such as a
+   *   blocking send answered with a message or a follow-up turn on a task.
+   *
+   * The scope is the caller, not the id alone: `a2a_message.id` is globally
+   * unique, so another caller's id can collide but is never answered with a
+   * task. The task is returned for as long as it is retained
+   * (`ARCHESTRA_A2A_TASK_RETENTION_DAYS` after it settles); after that the
+   * message outlives it in the context history, so the id stays refused.
+   */
+  private async replayAcceptedSubmission(params: {
+    actor: A2AActor;
+    agentId: string;
+    request: A2AProtocolSendMessageRequest;
+    onDetachedTaskRun?: (info: {
+      taskId: string;
+      followFromSeq: number;
+    }) => void | Promise<void>;
+  }): Promise<A2AProtocolSendMessageResponse | null> {
+    const { actor, agentId } = params;
+    const { message } = params.request;
+
+    const stored = await A2AMessageModel.findById(message.messageId);
+    if (!stored) {
+      return null;
+    }
+    const [context, task] = await Promise.all([
+      A2AContextModel.findById(stored.contextId),
+      stored.taskId ? A2ATaskModel.findById(stored.taskId) : null,
+    ]);
+    const ownedByCaller =
+      context &&
+      (this.config.trustedContextAccess ||
+        (context.actorKind === actor.kind && context.actorId === actor.id));
+    // Follow-up turns on a task are stored without what else they carried
+    // (approval decisions), so they cannot be told apart from a changed one.
+    if (!ownedByCaller || !task || message.taskId) {
+      throw new A2AError(A2AErrorKind.MessageIdAlreadyExists);
+    }
+
+    const acceptedTask = await A2ATaskManager.loadTaskWithData(task);
+    const sameSubmission =
+      // The message that started the task, not a later turn on it.
+      acceptedTask.history[0]?.id === stored.id &&
+      task.agentId === agentId &&
+      (!message.contextId || message.contextId === stored.contextId) &&
+      stored.role === message.role &&
+      isDeepStrictEqual(
+        stored.parts,
+        // As the stored copy reads back from JSON.
+        JSON.parse(JSON.stringify(toStoredParts(message.parts || []))),
+      );
+    if (!sameSubmission) {
+      throw new A2AError(
+        A2AErrorKind.MessageIdAlreadyExists,
+        "it was used for a different submission; send new content under a new messageId",
+      );
+    }
+
+    // A streaming retry follows the original run from here on. A settled
+    // task has nothing left to follow: its snapshot is the whole answer.
+    if (!isTerminalA2ATaskState(task.state)) {
+      await params.onDetachedTaskRun?.({
+        taskId: task.id,
+        followFromSeq: task.nextEventSeq - 1,
+      });
+    }
+    return { task: A2ATaskManager.toProtocolTask(acceptedTask) };
   }
 
   /**

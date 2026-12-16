@@ -411,6 +411,7 @@ describe("A2A caller trace continuation", () => {
     traceparent?: string;
     contextId?: string;
     returnImmediately?: boolean;
+    messageId?: string;
   }) {
     // Each HTTP request starts from an empty context, as on a real socket.
     return context.with(ROOT_CONTEXT, () =>
@@ -427,7 +428,7 @@ describe("A2A caller trace continuation", () => {
           method: "SendMessage",
           params: {
             message: {
-              messageId: crypto.randomUUID(),
+              messageId: params.messageId ?? crypto.randomUUID(),
               role: "ROLE_USER",
               parts: [{ text: params.text }],
               ...(params.contextId ? { contextId: params.contextId } : {}),
@@ -681,6 +682,7 @@ describe("A2A caller trace continuation", () => {
     const detached = callerSpan();
     const detachedB = callerSpan();
 
+    const submissionB = crypto.randomUUID();
     const [handleA, handleB] = await Promise.all([
       sendMessage({
         agentId: agent.id,
@@ -695,10 +697,23 @@ describe("A2A caller trace continuation", () => {
         text: "Call echo for caller B",
         traceparent: detachedB.traceparent,
         returnImmediately: true,
+        messageId: submissionB,
       }),
     ]);
     const taskA = handleA.json().result.task;
     const taskB = handleB.json().result.task;
+
+    // A retried submission is answered with the original task and leaves the
+    // original request's trace context in place.
+    const retryB = await sendMessage({
+      agentId: agent.id,
+      bearer: standard.bearer,
+      text: "Call echo for caller B",
+      traceparent: callerSpan().traceparent,
+      returnImmediately: true,
+      messageId: submissionB,
+    });
+    expect(retryB.json().result?.task?.id, retryB.body).toBe(taskB.id);
     await Promise.all([
       waitForTask({
         agentId: agent.id,

@@ -9,6 +9,86 @@ import {
 } from "./tool-call-repeat-tracker";
 
 describe("ToolCallRepeatTracker", () => {
+  function invalidCall(input: unknown) {
+    return {
+      toolName: "record_value",
+      input,
+      invalid: true,
+      error: new InvalidToolInputError({
+        toolName: "record_value",
+        toolInput: JSON.stringify(input),
+        cause: new Error("Invalid synthetic input"),
+      }),
+    };
+  }
+
+  it("counts invalid calls per step rather than counting parallel calls as retries", () => {
+    const tracker = new ToolCallRepeatTracker();
+    const calls = Array.from({ length: REPEAT_CALL_TERMINATION_CEILING }, () =>
+      invalidCall({ value: 42 }),
+    );
+    for (let step = 1; step < REPEAT_CALL_TERMINATION_CEILING; step++) {
+      tracker.recordInvalidInputStep(calls);
+      expect(tracker.hasReachedTerminationCeiling()).toBe(false);
+    }
+    tracker.recordInvalidInputStep(calls);
+    expect(tracker.hasReachedTerminationCeiling()).toBe(true);
+  });
+
+  it("resets the invalid-input streak when arguments change or a valid step intervenes", () => {
+    const tracker = new ToolCallRepeatTracker();
+    for (let step = 0; step < REPEAT_CALL_TERMINATION_CEILING - 1; step++) {
+      tracker.recordInvalidInputStep([invalidCall({ value: 42 })]);
+    }
+    tracker.recordInvalidInputStep([invalidCall({ value: 43 })]);
+    expect(tracker.hasReachedTerminationCeiling()).toBe(false);
+    for (let step = 0; step < REPEAT_CALL_TERMINATION_CEILING - 2; step++) {
+      tracker.recordInvalidInputStep([invalidCall({ value: 43 })]);
+    }
+    tracker.recordInvalidInputStep([
+      { toolName: "record_value", input: { value: "valid" } },
+    ]);
+    tracker.recordInvalidInputStep([invalidCall({ value: 43 })]);
+    expect(tracker.hasReachedTerminationCeiling()).toBe(false);
+  });
+
+  it("fingerprints the invalid step independently of parallel call and argument-key order", () => {
+    const tracker = new ToolCallRepeatTracker();
+    for (let step = 0; step < REPEAT_CALL_TERMINATION_CEILING; step++) {
+      tracker.recordInvalidInputStep(
+        step % 2 === 0
+          ? [
+              invalidCall({ value: 42, extra: false }),
+              invalidCall({ value: 43 }),
+            ]
+          : [
+              invalidCall({ value: 43 }),
+              invalidCall({ extra: false, value: 42 }),
+            ],
+      );
+    }
+    expect(tracker.hasReachedTerminationCeiling()).toBe(true);
+  });
+
+  it("does not let invalid-input tracking reset executed-call streaks", () => {
+    const tracker = new ToolCallRepeatTracker();
+    for (let step = 0; step < REPEAT_CALL_TERMINATION_CEILING; step++) {
+      tracker.record("real_tool", {});
+      tracker.recordInvalidInputStep([invalidCall({ value: step })]);
+    }
+    expect(tracker.hasReachedTerminationCeiling()).toBe(true);
+  });
+
+  it("distinguishes changing malformed arguments even when the SDK omits parsed input", () => {
+    const tracker = new ToolCallRepeatTracker();
+    for (let step = 0; step < REPEAT_CALL_TERMINATION_CEILING; step++) {
+      tracker.recordInvalidInputStep([
+        { ...invalidCall(`{"value":${step}`), input: undefined },
+      ]);
+    }
+    expect(tracker.hasReachedTerminationCeiling()).toBe(false);
+  });
+
   it("counts consecutive identical calls and nudges only past the threshold", () => {
     const tracker = new ToolCallRepeatTracker();
     const args = { path: "/tmp/x" };

@@ -223,6 +223,95 @@ describe("callEmbedding dimensions handling", () => {
   });
 });
 
+describe("callEmbedding dimensions on a vLLM-type key", () => {
+  const BASE_URL = "https://vllm.example.com/v1";
+  // One model per test: the adapter remembers, per process, which
+  // endpoint/model pairs reject the parameter.
+  let model = "";
+  let testIndex = 0;
+  let nativeLength = 4096;
+  let rejectDimensions = false;
+  let ignoreDimensions = false;
+  const requested: Array<number | undefined> = [];
+  useMswServer(
+    http.post(`${BASE_URL}/embeddings`, async ({ request }) => {
+      const body = (await request.json()) as { dimensions?: number };
+      requested.push(body.dimensions);
+      if (body.dimensions !== undefined && rejectDimensions) {
+        return HttpResponse.json(
+          { error: { message: "model is not resizable" } },
+          { status: 400 },
+        );
+      }
+      const length =
+        body.dimensions !== undefined && !ignoreDimensions
+          ? body.dimensions
+          : nativeLength;
+      return HttpResponse.json({
+        object: "list",
+        data: [
+          {
+            object: "embedding",
+            embedding: encodeEmbedding(new Array(length).fill(0.1)),
+            index: 0,
+          },
+        ],
+        model: "m",
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      });
+    }),
+  );
+
+  beforeEach(() => {
+    testIndex++;
+    model = `qwen3-embedding-8b-${testIndex}`;
+    nativeLength = 4096;
+    rejectDimensions = false;
+    ignoreDimensions = false;
+    requested.length = 0;
+  });
+
+  const embed = () =>
+    callEmbedding({
+      inputs: ["hello"],
+      model,
+      apiKey: "k",
+      baseUrl: BASE_URL,
+      dimensions: 1024,
+      provider: "vllm",
+    });
+
+  test("asks a resizable model for the configured size", async () => {
+    const response = await embed();
+    expect(requested).toEqual([1024]);
+    expect(response.data[0].embedding).toHaveLength(1024);
+  });
+
+  test("retries without the parameter when the server rejects it, then stops sending it", async () => {
+    rejectDimensions = true;
+    nativeLength = 1024;
+
+    await embed();
+    await embed();
+
+    expect(requested).toEqual([1024, undefined, undefined]);
+  });
+
+  test("reports the server's rejection when the model cannot return the configured size", async () => {
+    rejectDimensions = true;
+
+    await expect(embed()).rejects.toThrow("model is not resizable");
+  });
+
+  test("rejects vectors of another size from a server that ignores the parameter", async () => {
+    ignoreDimensions = true;
+
+    await expect(embed()).rejects.toThrow(
+      "expected 1024-dimension vectors but received 4096",
+    );
+  });
+});
+
 describe("OpenRouter embedding attribution", () => {
   const BASE_URL = "https://openrouter-embedding.example.com/v1";
   let capturedHeaders: Headers;

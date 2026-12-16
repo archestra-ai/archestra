@@ -315,7 +315,41 @@ describe("GET /api/dreamer/proposals", () => {
     ).toEqual({ [fromBoth]: 2, [fromAlice]: 1 });
     expect(
       (await get(ctx.alice, `/api/dreamer/proposals/${fromBoth}`)).json(),
-    ).toMatchObject({ peopleCount: 2 });
+    ).toMatchObject({
+      peopleCount: 2,
+      people: [{ userId: ctx.alice.id, name: "Alice" }],
+    });
+  });
+
+  test("a shared proposal names everyone its entries come from, through its lessons and their insights", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
+    const runId = await ctx.makeRun();
+    const bobsInsight = await ctx.makeInsight({
+      runId,
+      entries: [{ recordId: await ctx.recordId(ctx.bob, "s2"), entryId: "t0" }],
+    });
+    const team = await ctx.makeProposal({
+      runId,
+      scope: "team",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId,
+          scope: "team",
+          insightIds: [bobsInsight],
+          entries: [
+            { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+          ],
+        }),
+      ],
+    });
+
+    const response = await get(ctx.carol, `/api/dreamer/proposals/${team}`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().people).toEqual([
+      { userId: ctx.alice.id, name: "Alice" },
+      { userId: ctx.bob.id, name: "Bob" },
+    ]);
   });
 
   test("runId lists the proposals of that run", async () => {

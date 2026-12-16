@@ -37,9 +37,9 @@ use objc2::runtime::Sel;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{AllocAnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBezierPath, NSBorderType, NSButton, NSColor,
-    NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSCursor, NSEvent,
-    NSFont, NSLineBreakMode, NSMenu, NSMenuItem, NSPopUpButton, NSProgressIndicator,
+    NSAlert, NSAlertStyle, NSApplication, NSBackingStoreType, NSBezierPath, NSBorderType, NSButton,
+    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate, NSCursor,
+    NSEvent, NSFont, NSLineBreakMode, NSMenu, NSMenuItem, NSPopUpButton, NSProgressIndicator,
     NSProgressIndicatorStyle, NSResponder, NSScrollView, NSSearchField, NSTableColumn,
     NSTableColumnResizingOptions, NSTableView, NSTableViewColumnAutoresizingStyle,
     NSTableViewDataSource, NSTableViewDelegate, NSTextAlignment, NSTextField, NSTextView, NSView,
@@ -56,10 +56,11 @@ use super::to_front;
 use crate::sessions::{LIMITS, Look as PreviewLook, Preview, SearchResult};
 use crate::tray::actions::sessions::{Confirmed, ReviewWindow};
 use crate::tray::review_wizard::{
-    BACK, BUTTONS, CANCEL, Column, FULL_VIEW, FULL_VIEW_TIP, Field, LEAVE_OUT, LEFT, LIMIT_LABEL,
-    ListRow, NEXT, Opened, PREVIEW_LABEL, PROJECT_COLUMNS, Pressed, PreviewRun, RIGHT, SEARCH_CUE,
-    SELECT_ALL, SELECT_NONE, SESSION_COLUMNS, SESSION_STATE_COLUMN, SETUP_COLUMNS, SearchRun,
-    SearchStart, Step, StepView, Wake, Wizard, limit_text,
+    AGENT_ADD, AGENT_TIP, AgentButton, BACK, BUTTONS, CANCEL, Column, FULL_VIEW, FULL_VIEW_TIP,
+    Field, LEAVE_OUT, LEFT, LIMIT_LABEL, ListRow, NEXT, Opened, PREVIEW_LABEL, PROJECT_COLUMNS,
+    Pressed, PreviewRun, RIGHT, SEARCH_CUE, SELECT_ALL, SELECT_NONE, SESSION_COLUMNS,
+    SESSION_STATE_COLUMN, SETUP_COLUMNS, SearchRun, SearchStart, Step, StepView, Wake, Wizard,
+    add_agent, check_agent, limit_text,
 };
 
 mod full_view;
@@ -125,12 +126,17 @@ struct Controls {
     log: Retained<NSScrollView>,
     log_text: Retained<NSTextView>,
     buttons: [Retained<NSButton>; BUTTONS],
+    /// Adds the MCP server of the sessions to Claude Code, at the right of
+    /// the heading.
+    agent: Retained<NSButton>,
     /// The timer of the bar, while the upload runs.
     timer: RefCell<Option<Retained<NSTimer>>>,
 }
 
 thread_local! {
     static WIZARD: RefCell<Option<Wizard>> = const { RefCell::new(None) };
+    /// Where Claude Code stands with the MCP server of the sessions.
+    static AGENT: RefCell<AgentButton> = const { RefCell::new(AgentButton::Checking) };
     static CONTROLS: RefCell<Option<Rc<Controls>>> = const { RefCell::new(None) };
     /// The rows that each list shows: the lists read them as they draw.
     static ROWS: RefCell<[Vec<ListRow>; LISTS]> = const { RefCell::new([Vec::new(), Vec::new(), Vec::new()]) };
@@ -185,6 +191,12 @@ define_class!(
                 with_wizard(|wizard| wizard.set_limit(index));
                 render();
             }
+        }
+
+        /// Add to Claude Code.
+        #[unsafe(method(agent:))]
+        fn agent(&self, _sender: &NSButton) {
+            add_to_claude_code();
         }
 
         /// Full view: the selected row of the list of the step.
@@ -417,6 +429,13 @@ pub(super) fn open(
             on_main(move || loaded(read));
         });
     }
+    AGENT.set(AgentButton::Checking);
+    check_agent(|state| {
+        on_main(move || {
+            AGENT.set(state);
+            render();
+        });
+    });
     render();
     controls.window.center();
     to_front(mtm);
@@ -544,6 +563,19 @@ fn make(mtm: MainThreadMarker, title: &str) -> Controls {
         button
     });
 
+    // SAFETY: `agent:` is a method of the target that takes the button; a
+    // thread-local keeps the target for the life of the process.
+    let agent = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(AGENT_ADD),
+            Some(&target),
+            Some(sel!(agent:)),
+            mtm,
+        )
+    };
+    agent.setToolTip(Some(&NSString::from_str(AGENT_TIP)));
+    agent.setHidden(true);
+
     let (lists, tables): (Vec<_>, Vec<_>) = made.into_iter().unzip();
     let lists: [Retained<NSScrollView>; LISTS] =
         lists.try_into().unwrap_or_else(|_| unreachable!());
@@ -560,6 +592,7 @@ fn make(mtm: MainThreadMarker, title: &str) -> Controls {
         &**grip,
         &**preview_label,
         &**full,
+        &**agent,
         &**totals,
         &**bar,
         &**status,
@@ -593,6 +626,7 @@ fn make(mtm: MainThreadMarker, title: &str) -> Controls {
         log,
         log_text,
         buttons,
+        agent,
         timer: RefCell::new(None),
     }
 }
@@ -787,6 +821,15 @@ fn render() {
             None => button.setHidden(true),
         }
     }
+    let agent = AGENT.with_borrow(Clone::clone);
+    match agent.label().filter(|_| choosing) {
+        Some(label) => {
+            controls.agent.setTitle(&NSString::from_str(label));
+            controls.agent.setEnabled(agent.works());
+            controls.agent.setHidden(false);
+        }
+        None => controls.agent.setHidden(true),
+    }
     controls.buttons[NEXT].setEnabled(view.next_works());
     controls.buttons[CANCEL].setEnabled(!view.stopping());
     // Esc is Cancel while the person chooses; during the upload the close
@@ -815,9 +858,23 @@ fn lay_out(controls: &Controls, view: &StepView) {
         ));
     };
     let mut top = MARGIN;
-    let height = text_height(&controls.heading, inner);
-    place(&controls.heading, x, top, inner, height);
-    top += height + 8.0;
+    // Add to Claude Code, at the right of the heading.
+    let mut heading_width = inner;
+    if !controls.agent.isHidden() {
+        let agent = controls.agent.fittingSize();
+        let width = agent.width.max(BUTTON_MIN_WIDTH);
+        place(
+            &controls.agent,
+            x + inner - width,
+            top - 4.0,
+            width,
+            agent.height,
+        );
+        heading_width = (inner - width - BUTTON_GAP).max(100.0);
+    }
+    let height = text_height(&controls.heading, heading_width);
+    place(&controls.heading, x, top, heading_width, height);
+    top += height.max(controls.agent.fittingSize().height - 4.0) + 8.0;
     if !view.text.is_empty() {
         let height = text_height(&controls.text, inner);
         place(&controls.text, x, top, inner, height);
@@ -1022,6 +1079,41 @@ fn loaded(read: Result<crate::sessions::Review, String>) {
         &controls.buttons[CANCEL]
     };
     controls.window.makeFirstResponder(Some(focus));
+}
+
+/// Add to Claude Code: adds the MCP server off this thread, then says how
+/// it went.
+fn add_to_claude_code() {
+    if !AGENT.with_borrow(AgentButton::works) {
+        return;
+    }
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    AGENT.set(AgentButton::Adding);
+    render();
+    add_agent(home, |state, text, failed| {
+        on_main(move || {
+            AGENT.set(state);
+            render();
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let alert = NSAlert::new(mtm);
+            alert.setMessageText(&NSString::from_str(if failed {
+                "Claude Code did not get the MCP server"
+            } else {
+                "Claude Code can help you choose"
+            }));
+            alert.setInformativeText(&NSString::from_str(&text));
+            if failed {
+                alert.setAlertStyle(NSAlertStyle::Warning);
+            }
+            alert.addButtonWithTitle(&NSString::from_str("OK"));
+            to_front(mtm);
+            alert.runModal();
+        });
+    });
 }
 
 /// A button of the wizard.

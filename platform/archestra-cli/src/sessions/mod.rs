@@ -14,14 +14,17 @@
 //! Not on Linux yet: there the command says so.
 
 mod api;
+pub mod claude_code;
 mod content;
 mod device;
 mod matching;
+mod mcp;
 mod preview;
 mod progress;
 mod review;
 mod scan;
 mod search;
+mod staged;
 mod store;
 mod terminal;
 mod upload;
@@ -66,6 +69,13 @@ pub enum SessionsCommand {
     /// Approve sessions that were left out.
     Include(Vec<String>),
     UploadAgain(Vec<String>),
+    /// The MCP server for an agent, on stdio ([`mcp`]).
+    Mcp,
+    /// Adds the MCP server to Claude Code.
+    McpInstall,
+    /// Shows what an agent staged, and uploads it after the person
+    /// confirms.
+    Confirm,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -80,9 +90,7 @@ pub enum SessionsError {
     Files(#[from] io::Error),
     #[error("This computer has no session {0}. See the sessions: `archestra sessions list`.")]
     Unknown(String),
-    #[error(
-        "`archestra sessions review` needs a terminal. Run it in a terminal, or use the tray icon."
-    )]
+    #[error("This needs a terminal to ask you. Run it in a terminal, or use the tray icon.")]
     NoTerminal,
 }
 
@@ -114,6 +122,16 @@ impl Overview {
 /// Runs a command of `archestra sessions`.
 pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
     let home = std::env::home_dir().ok_or(SessionsError::NoHome)?;
+    // The MCP server starts with no context too: its tools say what is
+    // missing.
+    match command {
+        SessionsCommand::Mcp => {
+            mcp::serve()?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        SessionsCommand::McpInstall => return Ok(install_mcp(&home)),
+        _ => {}
+    }
     let context = current_context(&home)?;
     let store = Store::of(&home, &context);
     match command {
@@ -138,7 +156,63 @@ pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
         SessionsCommand::Exclude(ids) => decide(&home, &store, ids, Change::Exclude),
         SessionsCommand::Include(ids) => decide(&home, &store, ids, Change::Include),
         SessionsCommand::UploadAgain(ids) => decide(&home, &store, ids, Change::Again),
+        SessionsCommand::Mcp | SessionsCommand::McpInstall => unreachable!("handled above"),
+        SessionsCommand::Confirm => confirm_on_terminal(&home, &context),
     }
+}
+
+/// Adds `archestra sessions mcp` to Claude Code for every folder of the
+/// user ([`claude_code::add`]).
+fn install_mcp(home: &Path) -> ExitCode {
+    match claude_code::add(home) {
+        Ok(added) => {
+            println!("{}", added.text());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            println!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// What an agent staged, on the terminal: the person confirms it, then it
+/// is uploaded.
+fn confirm_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, SessionsError> {
+    eprintln!("Reading your Claude Code sessions…");
+    let store = Store::of(home, context);
+    let staged = staged::Staged::read(&store);
+    let review = load_review(home)?;
+    let plan = staged::Plan::of(&review, &staged);
+    if !plan.has_work(&staged) {
+        println!("Nothing is staged and nothing waits for the upload.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    println!("{}", plan.summary(&context.name, usize::MAX));
+    if !io::stdin().is_terminal() {
+        return Err(SessionsError::NoTerminal);
+    }
+    print!(
+        "{} [y/N] ",
+        if plan.sessions.is_empty() {
+            "Keep these choices?"
+        } else {
+            "Upload now?"
+        }
+    );
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().lock().read_line(&mut answer)?;
+    if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
+        println!("Nothing changed. The selection stays staged.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    staged::apply(&store, &plan, &staged)?;
+    if plan.sessions.is_empty() {
+        println!("Saved. No session waits for the upload.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    upload_here(home, context)
 }
 
 fn current_context(home: &Path) -> Result<Context, SessionsError> {

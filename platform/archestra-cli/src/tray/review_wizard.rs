@@ -158,6 +158,84 @@ pub fn keep_last_upload(upload: &SharedUpload) {
     *LAST_UPLOAD.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(upload));
 }
 
+/// The button of the window that adds the MCP server of the sessions to
+/// Claude Code ([`crate::sessions::claude_code`]): an agent then helps the
+/// person choose from the chat. Its label says where Claude Code stands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum AgentButton {
+    /// Claude Code is not asked yet, or is asked now.
+    #[default]
+    Checking,
+    NotAdded,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    Adding,
+    Added,
+    /// `claude` is not on the `PATH`: the button shows the command.
+    NoClaude,
+}
+
+/// What the button says and does.
+pub const AGENT_ADD: &str = "Add to Claude Code";
+pub const AGENT_ADDED: &str = "In Claude Code ✓";
+pub const AGENT_ADDING: &str = "Adding…";
+/// The tip of the button.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+pub const AGENT_TIP: &str = "Lets Claude Code help you choose from the chat: it adds the MCP server archestra-sessions for all your folders. Claude lists, searches and reads your sessions, and you confirm each upload.";
+
+impl AgentButton {
+    /// Its label; `None`: no button. The dialogs of Linux have a button
+    /// of their own.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub fn label(&self) -> Option<&'static str> {
+        match self {
+            Self::Checking => None,
+            Self::NotAdded | Self::NoClaude => Some(AGENT_ADD),
+            Self::Adding => Some(AGENT_ADDING),
+            Self::Added => Some(AGENT_ADDED),
+        }
+    }
+
+    /// A press adds the server.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    pub fn works(&self) -> bool {
+        matches!(self, Self::NotAdded | Self::NoClaude)
+    }
+
+    pub fn of(state: &crate::sessions::claude_code::McpState) -> Self {
+        use crate::sessions::claude_code::McpState;
+        match state {
+            McpState::Added => Self::Added,
+            McpState::NotAdded => Self::NotAdded,
+            McpState::NoClaude => Self::NoClaude,
+        }
+    }
+}
+
+#[cfg_attr(target_os = "linux", allow(dead_code))]
+/// Asks Claude Code whether it has the MCP server, off the window's thread:
+/// `done` gets the answer there.
+pub fn check_agent(done: impl FnOnce(AgentButton) + Send + 'static) {
+    std::thread::spawn(move || {
+        done(AgentButton::of(&crate::sessions::claude_code::state()));
+    });
+}
+
+/// Adds the MCP server to Claude Code, off the window's thread: `done` gets
+/// the new state of the button and what to tell the person.
+pub fn add_agent(
+    home: std::path::PathBuf,
+    done: impl FnOnce(AgentButton, String, bool) + Send + 'static,
+) {
+    std::thread::spawn(move || match crate::sessions::claude_code::add(&home) {
+        Ok(added) => done(AgentButton::Added, added.text(), false),
+        Err(error) => done(
+            AgentButton::of(&crate::sessions::claude_code::state()),
+            error,
+            true,
+        ),
+    });
+}
+
 /// The last step of the window, for the tray action.
 pub struct WindowView {
     pub shared: SharedUpload,

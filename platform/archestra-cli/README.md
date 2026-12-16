@@ -518,6 +518,14 @@ In the sketch `●` is a green dot, `○` a grey ring, `!` an amber dot with an 
 - On Linux the review is a run of dialogs of the desktop's helper (`src/tray/linux/review_dialogs.rs`); with no helper the menu has no Dreamer upload, and `archestra sessions review` does it in a terminal. With `zenity`, each step is a list: Full view, or a double-click on a row, shows the whole text with the words of the search as `[word]`; Choose… changes the check boxes in a checklist; Search… asks for the words; the upload is a progress dialog with Stop. With `kdialog`, each step is a menu with its actions first, and the upload tells its end in a notification.
 - The upload signs the computer in when it has no device key for the context: the person approves it in the browser, once. The key is the one of the MCP bridge (`src/sessions/device.rs`).
 
+### Dreamer upload from an agent
+
+`archestra sessions mcp` is an MCP server on stdio (`src/sessions/mcp.rs`) that lets an agent help the person choose what goes to the Dreamer from the chat. `archestra sessions mcp install`, or Add to Claude Code in the Dreamer upload window (at the right of the heading on macOS and Windows, a button of the first dialog on Linux), adds it to Claude Code for all folders (`claude mcp add --scope user archestra-sessions -- ~/.archestra/bin/archestra sessions mcp`); in another app, add that command as a stdio MCP server. The window asks Claude Code whether it has the server as it opens (`claude mcp get`), and the button then says In Claude Code ✓; one of that name with another program is replaced (`src/sessions/claude_code.rs`).
+
+- It reads what the review reads: `status`, `list_projects`, `list_sessions` (by project, state, time, title words and selection), `search_sessions` (the same search as the review, over the messages of every session), `read_session` (the places of a search, or the whole session, in parts), `list_setup_files` and `read_setup_file` for the rule files and skills.
+- `stage` includes or excludes sessions, whole projects, rule files and skills, or marks sessions to upload again; `discard_selection` empties the selection; `preview_upload` shows what an upload would send. The selection is kept in `staged.json` of the context's sessions folder (`src/sessions/staged.rs`) and changes nothing else.
+- Nothing goes before the person confirms. `upload` asks them in the agent's app (an MCP elicitation) with a summary of the sessions, their size, and the rule files and skills that go along. Their yes writes the decisions, as a review does, and starts `archestra sessions upload` in a process of its own; `upload_status` shows how it goes. An app that cannot ask gets an error that names `archestra sessions confirm`, which shows the same summary in a terminal and asks there.
+
 ## Files
 
 | File | Purpose |

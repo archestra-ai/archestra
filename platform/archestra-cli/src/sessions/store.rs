@@ -224,6 +224,11 @@ impl Store {
         }
     }
 
+    /// A file of the store, by its name.
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.dir.join(name)
+    }
+
     pub(crate) fn progress_path(&self) -> PathBuf {
         self.dir.join("progress.json")
     }

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::apps::{APPS, App};
 use super::files;
 use super::paths::Paths;
+use super::plan::Part;
 use super::receipt::{self, Receipt, SignInStatus};
 use crate::contexts::{Context, Contexts};
 
@@ -52,6 +53,10 @@ pub struct Remembered {
     /// whether it is signed in, and the command that signs it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sign_in: Option<SignInStatus>,
+    /// The parts the person kept off on this computer, as its receipt had
+    /// them: a connect again leaves them off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<Part>,
 }
 
 impl Remembered {
@@ -67,6 +72,7 @@ impl Remembered {
             disconnected_at: crate::bridge::timestamp::format(std::time::SystemTime::now()),
             paths: receipt.paths.clone(),
             sign_in: receipt.sign_in.clone(),
+            off: receipt.off.clone(),
         }
     }
 }
@@ -176,6 +182,7 @@ mod tests {
             revoke_token: "archestra_cst_one".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         }
     }
 

@@ -841,7 +841,15 @@ function ConnectArea({
       gateway: choices.tools ? data.gateway?.id : undefined,
       plugins:
         picks.pluginIds === null ? undefined : keptPlugins.map((p) => p.slug),
-      exclude: leftOutParts,
+      // A part the deployment does not offer this app is left out too: the
+      // server compares these with a setup the program kept, which lacks it.
+      exclude: [
+        ...leftOutParts,
+        ...(["tools", "proxy", "skills", "plugins"] as const).filter(
+          (part) =>
+            !data.partsFor(client)[part] && !leftOutParts.includes(part),
+        ),
+      ],
     },
     target: clickTarget,
     appTargets,

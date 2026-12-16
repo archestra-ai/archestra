@@ -477,6 +477,7 @@ mod tests {
             revoke_token: "t".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         };
         files::write_private(&path, receipt.to_text().as_bytes()).expect("receipt");
     }

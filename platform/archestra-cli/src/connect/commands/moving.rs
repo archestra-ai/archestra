@@ -34,7 +34,7 @@ use crate::connect::approval::{self, Fresh, PlanFetchError};
 use crate::connect::apps::App;
 use crate::connect::events::{AppState, Event, SignInState};
 use crate::connect::manifest::{self, Manifest};
-use crate::connect::plan::{AppSpec, PROGRAM_VERSION};
+use crate::connect::plan::{AppSpec, PROGRAM_VERSION, Part};
 use crate::connect::receipt::{self, Receipt};
 use crate::connect::remembered;
 use crate::connect::remote::{Outcome, Remote};
@@ -56,6 +56,9 @@ pub(super) struct Client<'c> {
     pub id: &'c str,
     pub label: &'c str,
     pub spec: AppSpec,
+    /// Parts this run turns on (`archestra connect <app> --part`): they
+    /// leave the parts that the kept setup keeps off on this computer.
+    pub turn_on: Vec<Part>,
 }
 
 impl Client<'static> {
@@ -64,13 +67,29 @@ impl Client<'static> {
             id: app.id,
             label: app.label,
             spec: app.spec(),
+            turn_on: Vec::new(),
         }
     }
+}
+
+/// What the approval of a client that turns on a part its setup does not
+/// have starts from, and what stays off on this computer after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted {
+    /// The parts the approval starts without: the ones that are not on
+    /// here, and not turned on by this run.
+    pub exclude: Vec<Part>,
+    /// The parts kept off on this computer that this run does not turn on:
+    /// they stay off in the new setup.
+    pub off: Vec<Part>,
 }
 
 /// How a connect with a kept setup ended.
 pub(super) enum Reconnected {
     Connected(Box<Connected>),
+    /// A part to turn on is not in the setup: the client needs the
+    /// approval, which adds it. The setup stays as it was.
+    NeedsParts(Wanted),
     /// The deployment no longer gives the setup, or nothing is kept: the
     /// client is first time, and needs the approval. The id of the setup
     /// that the deployment refused.
@@ -146,8 +165,8 @@ pub(super) fn reconnect(
             tracing::warn!(%error, "the disconnect could not be reported");
         }
     };
-    let plan = match runtime.block_on(approval::refresh(remote, &token, page_run)) {
-        Ok(Fresh::Plan(plan)) => *plan,
+    let (plan, from_page) = match runtime.block_on(approval::refresh(remote, &token, page_run)) {
+        Ok(Fresh::Plan { plan, from_page }) => (*plan, from_page),
         Ok(Fresh::FirstTime) => return Reconnected::FirstTime(Some(setup_id)),
         Err(PlanFetchError::Remote(error)) => return Reconnected::Failed(error.to_string()),
         Err(PlanFetchError::Refused {
@@ -162,10 +181,65 @@ pub(super) fn reconnect(
         }
     };
     keep_token(&plan.revoke_token);
+    // The parts the person keeps off on this computer stay off, unless this
+    // run turns them on again. A Connect page click chose the parts: the
+    // plan gives what it asked for, the parts turned off here included.
+    let kept_off: Vec<Part> = match (&kept, &record) {
+        _ if from_page => Vec::new(),
+        (Kept::Receipt(receipt), _) => receipt.off.clone(),
+        (Kept::Record, Some(record)) => record.off.clone(),
+        (Kept::Record, None) => Vec::new(),
+    };
+    let off: Vec<Part> = kept_off
+        .iter()
+        .copied()
+        .filter(|part| !client.turn_on.contains(part))
+        .collect();
+    // A part to turn on that the setup does not give needs the approval:
+    // the setup changes in Archestra. It starts from the parts that are on
+    // here, and the ones this run turns on.
+    // The approval chooses only the parts that connect the app to
+    // Archestra: a part that comes with them (the launch check) cannot be
+    // asked for. An approval for the other parts may bring it; with none
+    // to ask for, there is no approval to start.
+    let given = plan.shown_parts();
+    let missing = |part: &&Part| !given.contains(part);
+    let asks = client
+        .turn_on
+        .iter()
+        .filter(missing)
+        .any(|part| part.is_resource());
+    if let Some(part) = client
+        .turn_on
+        .iter()
+        .filter(missing)
+        .find(|part| !asks && !part.is_resource())
+    {
+        stays_off(&plan.revoke_token);
+        return Reconnected::Failed(format!(
+            "its setup has no {}, so archestra cannot turn it on",
+            part.label()
+        ));
+    }
+    if client.turn_on.iter().any(|part| !given.contains(part)) {
+        stays_off(&plan.revoke_token);
+        let on = |part: &Part| {
+            client.turn_on.contains(part) || (given.contains(part) && !kept_off.contains(part))
+        };
+        return Reconnected::NeedsParts(Wanted {
+            exclude: Part::ALL
+                .into_iter()
+                .filter(|part| part.is_resource() && !on(part))
+                .collect(),
+            off,
+        });
+    }
+    let plan = plan.without_parts(&off);
     engine
         .progress
         .event(&Event::started(id, client.label, plan.shown_parts(), false));
     let request = ConnectRequest {
+        off,
         base_url: remote.base_url().to_owned(),
         adopted: match &on_disk {
             Some(_) => Vec::new(),
@@ -241,6 +315,27 @@ enum Kept {
 
 /// The receipt is of the deployment at `remote`, whose context is
 /// `context`.
+/// The parts the person turned off on this computer for the app `id` of
+/// this deployment: in its receipt, or in what the deployment remembers.
+pub(super) fn kept_off(
+    home: &std::path::Path,
+    remote: &Remote,
+    context: Option<&Context>,
+    id: &str,
+) -> Vec<Part> {
+    if let Some(receipt) = receipt::load(home, id)
+        .ok()
+        .flatten()
+        .filter(|receipt| is_of(receipt, remote, context))
+    {
+        return receipt.off;
+    }
+    context
+        .and_then(|context| remembered::load(home, context, id))
+        .map(|record| record.off)
+        .unwrap_or_default()
+}
+
 fn is_of(receipt: &Receipt, remote: &Remote, context: Option<&Context>) -> bool {
     same_address(&receipt.base_url, remote.base_url())
         || matches!(
@@ -502,7 +597,9 @@ fn put_on_again(
     };
     match reconnect(engine, &reporter, &Client::of(app), context, None) {
         Reconnected::Connected(_) => Ok(()),
-        Reconnected::FirstTime(_) => Err("its deployment no longer gives its setup".to_owned()),
+        Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
+            Err("its deployment no longer gives its setup".to_owned())
+        }
         Reconnected::Failed(reason) => Err(reason),
     }
 }
@@ -793,7 +890,7 @@ pub(super) fn make_connected(
                     earlier: false,
                 });
             }
-            Reconnected::FirstTime(_) => {}
+            Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {}
             Reconnected::Failed(reason) => {
                 engine.progress.event(&Event::ended(
                     app.id,
@@ -838,7 +935,9 @@ pub(super) fn made_summary(made: &Made) -> Vec<(String, String)> {
                     "connected".to_owned()
                 }
                 Reconnected::Connected(_) => "connected, sign-in needed".to_owned(),
-                Reconnected::FirstTime(_) => needs_approval_line(moved.app.id),
+                Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
+                    needs_approval_line(moved.app.id)
+                }
                 Reconnected::Failed(reason) => format!("failed: {reason}"),
             },
         ));

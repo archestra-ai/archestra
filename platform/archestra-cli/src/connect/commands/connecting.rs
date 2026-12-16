@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::json;
 use tokio::runtime::Runtime;
 
-use super::moving::{self, Client, Done, Reconnected, Trail};
+use super::moving::{self, Client, Done, Reconnected, Trail, Wanted};
 use super::signing_in::{self, Seams, SignInRequest, SignedIn};
 use super::{
     ConnectArgs, Exit, Host, Stop, System, columns, failed, host_of, known_app, names,
@@ -281,6 +281,9 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
     // The clients that need the approval, each with the setup that the
     // deployment no longer gives.
     let mut first: Vec<(&Row<'_>, Option<String>)> = Vec::new();
+    // The clients that turn on a part their setup does not have: what
+    // their approval starts from.
+    let mut wanted: Vec<(String, Wanted)> = Vec::new();
     let mut stopped = false;
     // What the deployment connected again on its way in.
     for moved in made.on {
@@ -292,7 +295,11 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             Reconnected::FirstTime(stale) if !args.again && ids.contains(&row.app.id) => {
                 first.push((row, stale));
             }
-            Reconnected::FirstTime(_) => {
+            Reconnected::NeedsParts(parts) if ids.contains(&row.app.id) => {
+                wanted.push((row.app.id.clone(), parts));
+                first.push((row, None));
+            }
+            Reconnected::FirstTime(_) | Reconnected::NeedsParts(_) => {
                 moving::say_needs_approval(&engine, &row.app.id, &row.app.label);
                 ended.push((row, Ended::NeedsApproval));
             }
@@ -324,6 +331,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             id,
             label: &row.app.label,
             spec,
+            turn_on: args.parts.clone(),
         };
         // The page follows a run that names one client.
         let page_run = run.filter(|_| ids.len() == 1);
@@ -344,6 +352,11 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                 ended.push((*row, Ended::NeedsApproval));
             }
             Reconnected::FirstTime(stale) => first.push((*row, stale)),
+            // The approval adds the parts the setup does not have.
+            Reconnected::NeedsParts(parts) => {
+                wanted.push((row.app.id.clone(), parts));
+                first.push((*row, None));
+            }
             Reconnected::Failed(reason) => {
                 progress.event(&Event::ended(id, AppState::Failed, Some(reason.clone())));
                 ended.push((*row, Ended::Failed(reason)));
@@ -366,13 +379,61 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         } else {
             NOTHING_CHANGED
         };
+        // A deployment of before starts the approval from the earlier setup:
+        // the person ticks the part there.
+        if !manifest.takes_start_exclude() && !args.parts.is_empty() {
+            for (id, _) in &wanted {
+                if let Some((row, _)) = first.iter().find(|(row, _)| row.app.id == *id) {
+                    // The launch check comes with the others: none to tick.
+                    let names: Vec<&str> = args
+                        .parts
+                        .iter()
+                        .filter(|part| part.is_resource())
+                        .map(|part| part.label())
+                        .collect();
+                    if names.is_empty() {
+                        continue;
+                    }
+                    terminal.say(&format!(
+                        "{}: the approval starts from the earlier setup. Turn on {} there.",
+                        row.app.label,
+                        names.join(", ")
+                    ));
+                }
+            }
+        }
         let requested: Vec<RequestedApp> = first
             .iter()
-            .map(|(row, stale)| row.requested(stale.as_deref()))
+            .map(|(row, stale)| RequestedApp {
+                exclude: wanted
+                    .iter()
+                    .find(|(id, _)| *id == row.app.id)
+                    .filter(|_| manifest.takes_start_exclude())
+                    .map(|(_, parts)| parts.exclude.clone()),
+                ..row.requested(stale.as_deref())
+            })
             .collect();
         // A run of the page names one client: it is named where the run
         // asks for one client only.
         let page_run = run.filter(|_| ids.len() == 1);
+        // The parts each client keeps off on this computer, but the ones this
+        // run turns on. A fresh approval keeps them off, unless it starts
+        // from the Connect page's choices. Read now, while the old receipt
+        // is still here.
+        let offs: Vec<(String, Vec<Part>)> = first
+            .iter()
+            .map(|(row, _)| {
+                let id = &row.app.id;
+                let off = match wanted.iter().find(|(wanted, _)| wanted == id) {
+                    Some((_, parts)) => parts.off.clone(),
+                    None => moving::kept_off(&home, &remote, context.as_ref(), id)
+                        .into_iter()
+                        .filter(|part| !args.parts.contains(part))
+                        .collect(),
+                };
+                (id.clone(), off)
+            })
+            .collect();
         let started = runtime
             .block_on(approval::start(
                 &remote,
@@ -438,9 +499,26 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
             }
             terminal.say("");
             terminal.say(&row.app.label);
-            let mut one = apply(row, &started, &reporter, &engine, context.as_ref());
+            let off = offs
+                .iter()
+                .find(|(id, _)| *id == row.app.id)
+                .map(|(_, off)| off.clone())
+                .filter(|_| !started.from_page)
+                .unwrap_or_default();
+            let mut one = apply(row, &started, &reporter, &engine, context.as_ref(), off);
             match &mut one {
                 Ended::Connected(connected) => {
+                    // The person asked for the part, and the approved
+                    // setup has none: it was left out there, or the
+                    // deployment does not give it.
+                    let given = connected.plan.shown_parts();
+                    for part in args.parts.iter().filter(|part| !given.contains(part)) {
+                        terminal.say(&format!(
+                            "{}: the approved setup has no {}, so it stays off.",
+                            row.app.label,
+                            part.label()
+                        ));
+                    }
                     // A cancel during the setup takes the setup back: a
                     // sign-in would open its page for nothing.
                     if one_sign_in && !cancelled() {
@@ -932,6 +1010,7 @@ impl Row<'_> {
                 client_id: self.app.id.clone(),
                 mode: Mode::Current,
                 previous_setup_id: Some(stale.to_owned()),
+                exclude: None,
             };
         }
         RequestedApp {
@@ -944,6 +1023,7 @@ impl Row<'_> {
                 .as_ref()
                 .filter(|_| own)
                 .map(|receipt| receipt.setup_id.clone()),
+            exclude: None,
         }
     }
 
@@ -1539,6 +1619,7 @@ fn apply(
     reporter: &Reporter<'_>,
     engine: &Engine<'_>,
     context: Option<&Context>,
+    off: Vec<Part>,
 ) -> Ended {
     let (remote, runtime) = (reporter.remote, reporter.runtime);
     let home = engine.env.home().to_path_buf();
@@ -1563,6 +1644,9 @@ fn apply(
             return Ended::Failed(source.to_string());
         }
     };
+    // An approved setup gives what the person approved, but for the parts
+    // that the person keeps off on this computer and did not turn on.
+    let plan = plan.without_parts(&off);
     engine.progress.event(&Event::started(
         id,
         &row.app.label,
@@ -1570,6 +1654,7 @@ fn apply(
         plan.ending.sign_in.is_some(),
     ));
     let request = ConnectRequest {
+        off,
         base_url: remote.base_url().to_owned(),
         // The setup an earlier version wrote, as it is now (its startup
         // check may have refreshed while the person approved): what the plan
@@ -2073,6 +2158,7 @@ mod tests {
             user_code: "ABCD-1234".to_owned(),
             verification_path: "/connection/approve?request=r1".to_owned(),
             interval: 1.0,
+            from_page: false,
         };
         let url = "https://archestra.example.com/connection/approve?request=r1";
         let text = approval_text(&started, url);

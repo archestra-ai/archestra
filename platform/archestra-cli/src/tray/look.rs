@@ -1,4 +1,4 @@
-//! How the menu, the dialogs and the status windows of the tray icon look,
+//! How the menu, the dialogs and the windows of the tray icon look,
 //! from plain values, so that every system tests it: light or dark as the
 //! person chose for apps, high contrast, and the sizes of the windows and
 //! the icons at the scale of the screen. The drawing of each OS reads the values and applies
@@ -96,8 +96,7 @@ pub enum Paint {
 pub struct Palette {
     pub content: Paint,
     pub text: Paint,
-    /// The second text of a status window: the notes under the steps, and
-    /// the states that need nothing of the person.
+    /// The second text of a window: the lines under the main ones.
     pub secondary: Paint,
     /// The box with the lines of a run.
     pub details: Paint,
@@ -175,18 +174,6 @@ pub const BASE_DPI: u32 = 96;
 pub fn scaled(value: i32, dpi: u32) -> i32 {
     let dpi = dpi.max(1) as i32;
     (value * dpi + BASE_DPI as i32 / 2) / BASE_DPI as i32
-}
-
-/// Where a window of `size` that is at `at` goes when it grows: its top
-/// left stays, unless the window would cross the right or the bottom edge
-/// of `work` (left, top, right, bottom). Then it moves in, but never past
-/// the top or the left edge.
-pub fn keep_inside(at: (i32, i32), size: (i32, i32), work: (i32, i32, i32, i32)) -> (i32, i32) {
-    let (left, top, right, bottom) = work;
-    (
-        at.0.min(right - size.0).max(left),
-        at.1.min(bottom - size.1).max(top),
-    )
 }
 
 /// The size of the icon of a notification. Windows 11 shows it in a toast,
@@ -396,16 +383,11 @@ fn footer(dpi: u32, width: i32, footer_top: i32, texts: &[i32], inset: i32) -> (
     (buttons, footer_top + strip + button_height + strip)
 }
 
-/// The three styles of the text of a status window, and no other.
+/// The style of the title of a window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextStyle {
     /// What the person does now, or what happened: one per window.
     Title,
-    /// Every other text: the body, the names of the steps, their states,
-    /// the notes, the address.
-    Body,
-    /// The code of the approval, which the person compares with the browser.
-    Code,
 }
 
 /// A font of the window, made from the message font of the system.
@@ -429,213 +411,15 @@ impl TextStyle {
                 semibold: true,
                 fixed_faces: &[],
             },
-            Self::Body => FontSpec {
-                numerator: 1,
-                denominator: 1,
-                semibold: false,
-                fixed_faces: &[],
-            },
-            Self::Code => FontSpec {
-                numerator: 2,
-                denominator: 1,
-                semibold: true,
-                fixed_faces: &["Cascadia Mono", "Consolas"],
-            },
         }
     }
 }
 
-/// The colour of a text: `text` or `secondary` of the [`Palette`], which in
-/// high contrast are both the text colour of the system.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tone {
-    Text,
-    Secondary,
-}
-
-/// A text of a status window, which the drawing measures and paints.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Piece {
-    /// What the person does now, or what happened.
-    Title,
-    /// A reason or a next step.
-    Body,
-    /// The code of the approval, alone on its line.
-    Code,
-    /// The address of the approval, when the browser did not open.
-    Address,
-    /// The name of the step of a row, its state, and the text under it.
-    Label(usize),
-    State(usize),
-    Note(usize),
-}
-
-/// The style and the colour of `piece`. `attention`: the state of the row
-/// needs the person (in work, a step left, failed), and has the colour of
-/// the text; the other states and the notes are secondary.
-pub fn piece_look(piece: Piece, attention: bool) -> (TextStyle, Tone) {
-    match piece {
-        Piece::Title => (TextStyle::Title, Tone::Text),
-        Piece::Code => (TextStyle::Code, Tone::Text),
-        Piece::Body | Piece::Address | Piece::Label(_) => (TextStyle::Body, Tone::Text),
-        Piece::State(_) if attention => (TextStyle::Body, Tone::Text),
-        Piece::State(_) | Piece::Note(_) => (TextStyle::Body, Tone::Secondary),
-    }
-}
-
-/// The shape of one row of a status window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RowShape {
-    /// A step of one app among several.
-    pub indent: bool,
-    /// It has a text under it.
-    pub note: bool,
-}
-
-/// The texts of a status window under its title, each there or not.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Blocks {
-    pub body: bool,
-    pub code: bool,
-    pub address: bool,
-}
-
-/// Where the texts of one row go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RowLayout {
-    pub label: Area,
-    /// The state, on the right edge.
-    pub state: Area,
-    pub note: Option<Area>,
-}
-
-/// Where everything of a status window goes, on one left edge: the title,
-/// the body, the code alone on its line, the address, then one row for each
-/// step (its name on the left, its state on the right, what it needs under
-/// it), then the strip with the buttons, as a dialog has it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StatusLayout {
-    /// The size of the client area.
-    pub width: i32,
-    pub height: i32,
-    pub title: Area,
-    pub body: Option<Area>,
-    pub code: Option<Area>,
-    pub address: Option<Area>,
-    pub rows: Vec<RowLayout>,
-    /// The top of the strip with the buttons.
-    pub footer_top: i32,
-    pub buttons: Vec<Area>,
-}
-
-/// The space above each text of a status window, at 100%: 8 between the
-/// title and the body, 12 above the code and above what follows it, 20
-/// above the first row, 8 between rows, 2 between a row and its note.
+/// The space between the title of a window and the text under it, at 100%.
 const BODY_GAP: i32 = 8;
-const CODE_GAP: i32 = 12;
-const ROWS_GAP: i32 = 20;
-const ROW_GAP: i32 = 8;
-const NOTE_GAP: i32 = 2;
-/// The width of the column of the states, on the right edge, and the room
-/// between it and the names of the steps.
-const STATE_WIDTH: i32 = 120;
-const STATE_GAP: i32 = 12;
-/// The room on each side of a status window, at the top, and above the
-/// strip with the buttons.
+/// The room on each side of a window, at the top, and above the strip
+/// with the buttons.
 const PADDING: i32 = 24;
-/// The indent of the steps of one app among several.
-const INDENT: i32 = 16;
-
-/// The layout of a status window at `dpi`. `buttons`: the width of the text
-/// of each button. `height` gives the height of a text broken into lines of
-/// the width it gets.
-pub fn status_layout(
-    dpi: u32,
-    blocks: Blocks,
-    rows: &[RowShape],
-    buttons: &[i32],
-    height: impl Fn(Piece, i32) -> i32,
-) -> StatusLayout {
-    let px = |value: i32| scaled(value, dpi);
-    let width = px(480);
-    let padding = px(PADDING);
-    let right = width - padding;
-    let line = px(16);
-    let block = |piece: Piece, top: i32, least: i32| Area {
-        left: padding,
-        top,
-        right,
-        bottom: top + height(piece, right - padding).max(least),
-    };
-    let title = block(Piece::Title, padding, px(20));
-    let mut bottom = title.bottom;
-    let body = blocks
-        .body
-        .then(|| block(Piece::Body, bottom + px(BODY_GAP), line));
-    bottom = body.map_or(bottom, |body| body.bottom);
-    let code = blocks
-        .code
-        .then(|| block(Piece::Code, bottom + px(CODE_GAP), px(32)));
-    bottom = code.map_or(bottom, |code| code.bottom);
-    // The code has 12 above and below it: the address follows at 12, the
-    // rows at their own 20.
-    let gap = if code.is_some() { CODE_GAP } else { BODY_GAP };
-    let address = blocks
-        .address
-        .then(|| block(Piece::Address, bottom + px(gap), line));
-    bottom = address.map_or(bottom, |address| address.bottom);
-    let state_left = right - px(STATE_WIDTH);
-    let mut y = bottom + px(ROWS_GAP);
-    let rows = rows
-        .iter()
-        .enumerate()
-        .map(|(index, shape)| {
-            let left = padding + if shape.indent { px(INDENT) } else { 0 };
-            let label_right = state_left - px(STATE_GAP);
-            let row = height(Piece::Label(index), label_right - left)
-                .max(height(Piece::State(index), right - state_left))
-                .max(line);
-            let label = Area {
-                left,
-                top: y,
-                right: label_right,
-                bottom: y + row,
-            };
-            let state = Area {
-                left: state_left,
-                top: y,
-                right,
-                bottom: y + row,
-            };
-            // The note starts at the left edge of its step.
-            let note = shape.note.then(|| {
-                let top = label.bottom + px(NOTE_GAP);
-                Area {
-                    left,
-                    top,
-                    right,
-                    bottom: top + height(Piece::Note(index), right - left).max(line),
-                }
-            });
-            bottom = note.map_or(label.bottom, |note| note.bottom);
-            y = bottom + px(ROW_GAP);
-            RowLayout { label, state, note }
-        })
-        .collect();
-    let footer_top = bottom + px(PADDING);
-    let (buttons, height) = footer(dpi, width, footer_top, buttons, px(12));
-    StatusLayout {
-        width,
-        height,
-        title,
-        body,
-        code,
-        address,
-        rows,
-        footer_top,
-        buttons,
-    }
-}
 
 /// Where the parts of one host go in the hosts window: its name over its
 /// address on the left, its state, then its three buttons on the right.
@@ -1100,24 +884,6 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_grows_stays_on_the_screen() {
-        let work = (0, 0, 1024, 728);
-        // Room enough: it stays where it is.
-        assert_eq!(keep_inside((150, 240), (720, 480), work), (150, 240));
-        // Taller than the room below it: it moves up, as far as needed.
-        assert_eq!(keep_inside((150, 240), (720, 560), work), (150, 168));
-        // Too wide on the right: it moves left.
-        assert_eq!(keep_inside((500, 240), (720, 300), work), (304, 240));
-        // Taller than the screen: the top stays on the screen.
-        assert_eq!(keep_inside((150, 240), (720, 900), work), (150, 0));
-        // A second screen on the left, with negative positions.
-        assert_eq!(
-            keep_inside((-900, 600), (720, 560), (-1280, 0, 0, 1000)),
-            (-900, 440)
-        );
-    }
-
-    #[test]
     fn only_the_dark_look_has_colours_of_its_own() {
         let system = |palette: Palette| {
             [
@@ -1344,250 +1110,5 @@ mod tests {
             "Acme AI profile (archestra-context*.json)\0archestra-context*.json\0All files\0*.*\0\0"
         );
         assert_eq!(file_filter(&[]), [0]);
-    }
-
-    /// One line for each text: 16 pixels at 100%, as the message font has
-    /// it; the title 21, the code 34.
-    fn one_line(dpi: u32) -> impl Fn(Piece, i32) -> i32 {
-        move |piece, _| match piece {
-            Piece::Title => scaled(21, dpi),
-            Piece::Code => scaled(34, dpi),
-            _ => scaled(16, dpi),
-        }
-    }
-
-    const ROW: RowShape = RowShape {
-        indent: false,
-        note: false,
-    };
-    const NOTED: RowShape = RowShape {
-        indent: false,
-        note: true,
-    };
-    const INDENTED: RowShape = RowShape {
-        indent: true,
-        note: false,
-    };
-
-    /// Three styles of text and no other: the title at 4/3 of the message
-    /// font and semibold, the body as it is, the code at twice its size,
-    /// semibold, of fixed pitch.
-    #[test]
-    fn three_styles_of_text_and_two_colours() {
-        assert_eq!(
-            TextStyle::Title.font(),
-            FontSpec {
-                numerator: 4,
-                denominator: 3,
-                semibold: true,
-                fixed_faces: &[],
-            }
-        );
-        assert_eq!(
-            TextStyle::Body.font(),
-            FontSpec {
-                numerator: 1,
-                denominator: 1,
-                semibold: false,
-                fixed_faces: &[],
-            }
-        );
-        assert_eq!(
-            TextStyle::Code.font(),
-            FontSpec {
-                numerator: 2,
-                denominator: 1,
-                semibold: true,
-                fixed_faces: &["Cascadia Mono", "Consolas"],
-            }
-        );
-        // Each piece: its style and its colour.
-        let pieces = [
-            (Piece::Title, false, TextStyle::Title, Tone::Text),
-            (Piece::Body, false, TextStyle::Body, Tone::Text),
-            (Piece::Code, false, TextStyle::Code, Tone::Text),
-            (Piece::Address, false, TextStyle::Body, Tone::Text),
-            (Piece::Label(0), false, TextStyle::Body, Tone::Text),
-            (Piece::Label(0), true, TextStyle::Body, Tone::Text),
-            (Piece::State(0), false, TextStyle::Body, Tone::Secondary),
-            (Piece::State(0), true, TextStyle::Body, Tone::Text),
-            (Piece::Note(0), false, TextStyle::Body, Tone::Secondary),
-            (Piece::Note(0), true, TextStyle::Body, Tone::Secondary),
-        ];
-        for (piece, attention, style, tone) in pieces {
-            assert_eq!(piece_look(piece, attention), (style, tone), "{piece:?}");
-        }
-        // In high contrast both colours are the system's text colour.
-        let palette = Look::HighContrast.palette();
-        assert_eq!(
-            (palette.text, palette.secondary),
-            (Paint::WindowText, Paint::WindowText)
-        );
-    }
-
-    /// The approval: the title, the body 8 under it, the code alone with 12
-    /// above it, the rows 20 under the code, all on one left edge.
-    #[test]
-    fn a_status_window_puts_everything_on_one_left_edge() {
-        let blocks = Blocks {
-            body: true,
-            code: true,
-            address: false,
-        };
-        let rows = [NOTED, ROW, INDENTED];
-        let layout = status_layout(96, blocks, &rows, &[40], one_line(96));
-        assert_eq!(layout.width, 480);
-        assert_eq!(
-            layout.title,
-            Area {
-                left: 24,
-                top: 24,
-                right: 456,
-                bottom: 45,
-            }
-        );
-        let body = layout.body.expect("the body");
-        assert_eq!((body.left, body.top, body.bottom), (24, 53, 69));
-        let code = layout.code.expect("the code");
-        assert_eq!((code.left, code.top, code.bottom), (24, 81, 115));
-        assert_eq!(layout.address, None);
-        // The rows 20 under the code, the state on the right edge, the note
-        // 2 under its row at the same left edge.
-        let first = layout.rows[0];
-        assert_eq!((first.label.left, first.label.top), (24, 135));
-        assert_eq!((first.state.left, first.state.right), (336, 456));
-        assert_eq!(first.label.right, 324);
-        let note = first.note.expect("the note");
-        assert_eq!((note.left, note.top, note.bottom), (24, 153, 169));
-        assert_eq!(layout.rows[1].label.top, 177, "8 between rows");
-        assert_eq!(
-            layout.rows[2].label.left, 40,
-            "a step of one app among several"
-        );
-        assert_eq!(layout.rows[2].state.right, 456);
-        // Every text but the steps of one app among several starts at the
-        // same left edge.
-        let mut lefts = vec![
-            layout.title.left,
-            body.left,
-            code.left,
-            first.label.left,
-            note.left,
-        ];
-        lefts.dedup();
-        assert_eq!(lefts, [24]);
-        assert_eq!(layout.footer_top, layout.rows[2].label.bottom + 24);
-        assert_eq!(layout.height, layout.footer_top + 50);
-        assert_eq!(
-            layout.buttons,
-            [Area {
-                left: 480 - 12 - 88,
-                top: layout.footer_top + 12,
-                right: 480 - 12,
-                bottom: layout.footer_top + 38,
-            }]
-        );
-
-        // At 150% the same window, made larger.
-        let large = status_layout(144, blocks, &rows, &[60], one_line(144));
-        assert_eq!(large.width, 720);
-        assert_eq!(large.title.top, 36);
-        assert_eq!(large.code.expect("the code").top, scaled(69, 144) + 18);
-        assert_eq!(large.rows[0].state.left, scaled(336, 144));
-        assert_eq!(large.rows[2].label.left, 36 + 24);
-        assert_eq!(large.buttons[0].bottom - large.buttons[0].top, 39);
-        // At 200% as well.
-        let double = status_layout(192, blocks, &rows, &[80], one_line(192));
-        assert_eq!(double.width, 960);
-        assert_eq!(double.rows[0].label.top, 2 * 135);
-        assert_eq!(double.height, 2 * layout.height);
-    }
-
-    /// The browser did not open: the address 12 under the code, and the
-    /// button "Copy address" left of Cancel, as wide as its text needs.
-    #[test]
-    fn the_address_goes_under_the_code_and_buttons_fit_their_text() {
-        let blocks = Blocks {
-            body: true,
-            code: true,
-            address: true,
-        };
-        let layout = status_layout(96, blocks, &[ROW], &[90, 40], one_line(96));
-        let code = layout.code.expect("the code");
-        let address = layout.address.expect("the address");
-        assert_eq!((address.left, address.top), (24, code.bottom + 12));
-        assert_eq!(layout.rows[0].label.top, address.bottom + 20);
-        // A text of 90 pixels makes its button 90 + 24 wide; the other stays
-        // at the smallest width, on the right edge.
-        assert_eq!(
-            layout
-                .buttons
-                .iter()
-                .map(|button| (button.left, button.right))
-                .collect::<Vec<_>>(),
-            [(468 - 88 - 8 - 114, 468 - 88 - 8), (468 - 88, 468)]
-        );
-        // With no code, the address follows the body at 8.
-        let no_code = status_layout(
-            96,
-            Blocks {
-                code: false,
-                ..blocks
-            },
-            &[ROW],
-            &[40],
-            one_line(96),
-        );
-        assert_eq!(
-            no_code.address.expect("the address").top,
-            no_code.body.expect("the body").bottom + 8
-        );
-    }
-
-    #[test]
-    fn a_status_window_with_a_title_only_no_row_yet_and_a_long_note() {
-        // A title alone: the strip comes 24 under it.
-        let layout = status_layout(96, Blocks::default(), &[], &[40], one_line(96));
-        assert_eq!(
-            (layout.body, layout.code, layout.address),
-            (None, None, None)
-        );
-        assert_eq!(layout.footer_top, 45 + 24);
-        assert_eq!(layout.buttons.len(), 1);
-        // A title and rows: the rows 20 under it.
-        let rows = status_layout(96, Blocks::default(), &[ROW], &[40], one_line(96));
-        assert_eq!(rows.rows[0].label.top, 45 + 20);
-        let long = status_layout(
-            96,
-            Blocks {
-                body: true,
-                ..Blocks::default()
-            },
-            &[NOTED],
-            &[40],
-            |piece, width| match piece {
-                // Three lines in the width from the left edge to the right.
-                Piece::Note(0) => {
-                    assert_eq!(width, 456 - 24);
-                    48
-                }
-                Piece::Body => {
-                    assert_eq!(width, 456 - 24, "the body has the whole width");
-                    32
-                }
-                Piece::Label(0) => {
-                    assert_eq!(width, 324 - 24);
-                    16
-                }
-                _ => 16,
-            },
-        );
-        let note = long.rows[0].note.expect("the note");
-        assert_eq!(note.bottom - note.top, 48);
-        assert_eq!(long.footer_top, note.bottom + 24);
-        // A text of no height still gets one line.
-        let empty = status_layout(96, Blocks::default(), &[ROW], &[0], |_, _| 0);
-        assert_eq!(empty.title.bottom - empty.title.top, 20);
-        assert_eq!(empty.rows[0].label.bottom - empty.rows[0].label.top, 16);
     }
 }

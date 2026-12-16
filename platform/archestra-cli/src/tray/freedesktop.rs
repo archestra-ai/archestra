@@ -19,7 +19,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::app_icons;
 use super::model::{Action, Entry, Icon, Mark};
-use super::status::View;
 use crate::links::register::exec_word;
 
 /// The id of the root of the menu.
@@ -313,6 +312,33 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.children = children(entries, &name, ids);
                 node
             }
+            Entry::Switch {
+                label,
+                sign,
+                on,
+                action,
+            } => {
+                // By its action's app and part: the id stays when the part
+                // turns on or off.
+                let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
+                node.label = label_text(label);
+                node.icon = Some(Icon::sign(*sign));
+                node.action = Some(action.clone());
+                node.toggle = Some(Toggle::Check(*on));
+                node
+            }
+            Entry::Act {
+                label,
+                sign,
+                action,
+            } => {
+                // By its action: the id stays when its sign changes.
+                let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
+                node.label = label_text(label);
+                node.icon = Some(Icon::sign(*sign));
+                node.action = Some(action.clone());
+                node
+            }
             Entry::Stated { label, sign } => {
                 // By its label: its sign changes with the state.
                 let mut node = Node::new(ids.of(key(format!("{parent}/stated {label}"))));
@@ -332,6 +358,7 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
 fn action_key(action: &Action) -> String {
     match action {
         Action::AtLogin { .. } => "AtLogin".to_owned(),
+        Action::TogglePart { app, part, .. } => format!("TogglePart {app} {part}"),
         action => format!("{action:?}"),
     }
 }
@@ -795,29 +822,6 @@ pub fn helper_locale(values: [Option<&str>; 3]) -> Option<&'static str> {
     (!utf8).then_some("C.UTF-8")
 }
 
-/// The text of "Show status…" in a dialog: the title, the body in one
-/// style of text (the code in its sentence, the address on a line of its
-/// own), then each step with its state and the note under it.
-pub fn status_text(view: &View) -> String {
-    let mut lines = vec![view.title.clone()];
-    lines.extend(view.plain_body.clone());
-    if !view.rows.is_empty() {
-        lines.push(String::new());
-    }
-    for row in &view.rows {
-        let indent = if row.indent { "    " } else { "" };
-        if row.state.is_empty() {
-            lines.push(format!("{indent}{}", row.label));
-        } else {
-            lines.push(format!("{indent}{}: {}", row.label, row.state));
-        }
-        if let Some(note) = &row.note {
-            lines.push(format!("{indent}    {note}"));
-        }
-    }
-    lines.join("\n")
-}
-
 /// The XDG autostart entry that starts the tray icon of `program` at login.
 /// `name`: what the current deployment calls the desktop app, for the
 /// desktops that list what starts at login. `None`: the path cannot be
@@ -890,6 +894,7 @@ mod tests {
                         state: "Working…".to_owned(),
                         sign: Sign::Working,
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
+                        part: None,
                     }],
                 },
                 AppLine {
@@ -1007,28 +1012,27 @@ mod tests {
                 "      9 Approval in the browser\tWorking… [enabled=false]",
                 "      10 Check that the page shows the code ABCD-1234. [enabled=false]",
                 "      11  [type=separator]",
-                "      12 Show status… []",
-                "      13 Cancel []",
-                "    14 Codex\tNot connected [icon-data=codex children-display=submenu]",
-                "      15 Connect []",
-                "    16  [type=separator]",
-                "    17 More clients… []",
-                "  18 Local MCP bridge [children-display=submenu]",
-                "    19 Stopped [enabled=false]",
-                "    20 Start []",
-                "  21  [type=separator]",
-                "  22 Check for updates []",
-                "  23 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  24 Quit []",
+                "      12 Cancel []",
+                "    13 Codex\tNot connected [icon-data=codex children-display=submenu]",
+                "      14 Connect []",
+                "    15  [type=separator]",
+                "    16 More clients… []",
+                "  17 Local MCP bridge [children-display=submenu]",
+                "    18 Stopped [enabled=false]",
+                "    19 Start []",
+                "  20  [type=separator]",
+                "  21 Check for updates []",
+                "  22 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  23 Quit []",
             ]
         );
         assert_eq!(
-            tree.find(15).and_then(|node| node.action.clone()),
+            tree.find(14).and_then(|node| node.action.clone()),
             Some(Action::Connect { app: "codex" })
         );
         // While a run is in work, the hosts do nothing, nor do the notes;
         // the hosts window opens all the same.
-        for id in [1, 2, 5, 19] {
+        for id in [1, 2, 5, 18] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
@@ -1096,7 +1100,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(14).expect("the line of Codex");
+        let codex = before.find(13).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1112,7 +1116,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(14).expect("the same line").icon,
+            after.find(13).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1402,12 +1406,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let connect_codex = before
-            .find(15)
+            .find(14)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 24;
+        let quit = 23;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1422,17 +1426,17 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&connect_codex), Some(15));
+        assert_eq!(find(&connect_codex), Some(14));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The Cancel of Claude Code is gone, and its id is no other item.
-        assert!(after.find(13).is_none());
+        assert!(after.find(12).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(23).expect("the start at login");
+        let switch = after.find(22).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1462,7 +1466,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(23, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(22, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1482,13 +1486,13 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [7, 18]);
+        assert_eq!(submenus, [7, 17]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
         // The apps are one level down, behind the line of the clients. The
         // hosts are lines of the top, with nothing behind them.
-        assert_eq!(unread_submenus(&tree, 2), [8, 14]);
+        assert_eq!(unread_submenus(&tree, 2), [8, 13]);
         assert_eq!(unread_submenus(&tree, 3), Vec::<i32>::new());
     }
 
@@ -1724,66 +1728,6 @@ mod tests {
             Some("C.UTF-8")
         );
         assert_eq!(helper_locale([None, Some("POSIX"), None]), Some("C.UTF-8"));
-    }
-
-    #[test]
-    fn the_status_in_a_dialog_lists_the_steps_and_their_notes() {
-        let view = View {
-            title: "Claude Code needs a sign-in".to_owned(),
-            body: Some("It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.".to_owned()),
-            code: None,
-            address: None,
-            plain_body: Some("It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.".to_owned()),
-            rows: vec![
-                crate::tray::status::Row {
-                    label: "Tools".to_owned(),
-                    state: "Connected".to_owned(),
-                    sign: Sign::On,
-                    attention: false,
-                    note: None,
-                    indent: false,
-                },
-                crate::tray::status::Row {
-                    label: "Plugins".to_owned(),
-                    state: "Needs a step".to_owned(),
-                    sign: Sign::Needs,
-                    attention: true,
-                    note: Some("Install the plugin.".to_owned()),
-                    indent: false,
-                },
-                crate::tray::status::Row {
-                    label: "Sign-in to the MCP gateway".to_owned(),
-                    state: "Needed".to_owned(),
-                    sign: Sign::Needs,
-                    attention: true,
-                    note: None,
-                    indent: false,
-                },
-            ],
-            running: false,
-            can_cancel: false,
-            has_details: false,
-        };
-        assert_eq!(
-            status_text(&view),
-            "Claude Code needs a sign-in\nIt is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Archestra icon.\n\nTools: Connected\nPlugins: Needs a step\n    Install the plugin.\nSign-in to the MCP gateway: Needed"
-        );
-        // The approval: the code in the sentence, the address on its line.
-        let approval = crate::tray::status::RunStatus::connect(
-            Some(("claude-code", "Claude Code")),
-            "Archestra",
-        );
-        let mut approval = approval;
-        for line in [
-            r#"{"event":"approval","state":"waiting","url":"https://a.example.com/approve","code":"ABCD-1234"}"#,
-            r#"{"event":"line","level":"say","text":"archestra could not open the browser."}"#,
-        ] {
-            approval.apply(line);
-        }
-        assert_eq!(
-            status_text(&approval.view()),
-            "Approve in your browser\nThe browser did not open. Open the address below in it, check that the page shows the code ABCD-1234, then approve there.\nhttps://a.example.com/approve\n\nApproval in the browser: Waiting for you"
-        );
     }
 
     #[test]

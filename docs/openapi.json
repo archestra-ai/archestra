@@ -128780,6 +128780,15 @@
                         ]
                       }
                     },
+                    "startFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "exclude"
+                        ]
+                      }
+                    },
                     "setupRefresh": {
                       "type": "boolean"
                     },
@@ -129016,6 +129025,7 @@
                     "minProgramVersion",
                     "mcpToolPrefix",
                     "resultFields",
+                    "startFields",
                     "setupRefresh",
                     "icon",
                     "apps"
@@ -211317,6 +211327,19 @@
                               "type": "string",
                               "format": "uuid",
                               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "exclude": {
+                              "maxItems": 4,
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "tools",
+                                  "skills",
+                                  "proxy",
+                                  "plugins"
+                                ]
+                              }
                             }
                           },
                           "required": [
@@ -211384,6 +211407,9 @@
                     },
                     "interval": {
                       "type": "number"
+                    },
+                    "fromPage": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -214153,10 +214179,14 @@
                         "revokeToken"
                       ],
                       "additionalProperties": false
+                    },
+                    "fromPage": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
-                    "plan"
+                    "plan",
+                    "fromPage"
                   ],
                   "additionalProperties": false
                 }
@@ -215542,6 +215572,62 @@
                             ],
                             "additionalProperties": false
                           },
+                          "fromPage": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "exclude": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tools",
+                                    "skills",
+                                    "proxy",
+                                    "plugins"
+                                  ]
+                                }
+                              },
+                              "gateway": {
+                                "nullable": true,
+                                "type": "string"
+                              },
+                              "plugins": {
+                                "nullable": true,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "exclude",
+                              "gateway",
+                              "plugins"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "fromProgram": {
+                            "type": "object",
+                            "properties": {
+                              "exclude": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "enum": [
+                                    "tools",
+                                    "skills",
+                                    "proxy",
+                                    "plugins"
+                                  ]
+                                }
+                              }
+                            },
+                            "required": [
+                              "exclude"
+                            ],
+                            "additionalProperties": false
+                          },
                           "revokedInArchestra": {
                             "type": "boolean"
                           }
@@ -215550,6 +215636,7 @@
                           "clientId",
                           "mode",
                           "previous",
+                          "fromPage",
                           "revokedInArchestra"
                         ],
                         "additionalProperties": false

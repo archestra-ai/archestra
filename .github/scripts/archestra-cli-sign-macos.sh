@@ -116,6 +116,10 @@ for cpu in "${CPUS[@]}"; do
   inside="$(LC_ALL=C ls -A "$mounted" | grep -v '^\.' | paste -sd, - || true)"
   if [[ "$inside" == "Applications,Archestra.app" ]]; then
     ditto "${mounted}/Archestra.app" "${unpacked}/Archestra.app"
+    # Without extended attributes: codesign refuses an app with Finder
+    # information on it, which an image made with dmg-settings.py from before
+    # it dropped hide_extensions carries. `ditto --noextattr` keeps it.
+    xattr -cr "${unpacked}/Archestra.app"
   fi
   hdiutil detach -quiet "$mounted"
   if [[ "$inside" != "Applications,Archestra.app" ]]; then
@@ -172,6 +176,18 @@ for cpu in "${CPUS[@]}"; do
   sh "$make_dmg" "${work}/app-${cpu}/Archestra.app" "$image"
   codesign --force --timestamp --keychain "$keychain" --sign "$identities" "$image"
   codesign --verify --strict --verbose=2 "$image"
+  # The app as a person gets it from the image: dmgbuild must not have added
+  # anything a strict check of the signature rejects.
+  mounted="${work}/check-${cpu}"
+  mkdir "$mounted"
+  hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mounted" "$image"
+  verified=0
+  codesign --verify --deep --strict --verbose=2 -R "$app_requirement" "${mounted}/Archestra.app" || verified=$?
+  hdiutil detach -quiet "$mounted"
+  if [[ "$verified" -ne 0 ]]; then
+    echo "::error::Archestra.app on Archestra-darwin-${cpu}.dmg does not pass a strict check of its signature"
+    exit 1
+  fi
 done
 
 # One submission with the two bare binaries, and one per disk image (a disk

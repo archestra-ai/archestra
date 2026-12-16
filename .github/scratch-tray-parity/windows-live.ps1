@@ -101,7 +101,7 @@ function SaveEvidence {
 $tray = Start-Process -FilePath $exe_path -ArgumentList 'tray', '--foreground' -PassThru `
     -RedirectStandardOutput (Join-Path $Out 'tray-stdout.txt') -RedirectStandardError (Join-Path $Out 'tray-stderr.txt')
 Note "tray started, pid $($tray.Id), home $home_dir"
-if (-not (WaitFor { [W]::FindWindow('ArchestraTray', $null) -ne [IntPtr]::Zero } 60)) {
+if (-not (WaitFor { [W]::FindWindow('ArchestraTray', [NullString]::Value) -ne [IntPtr]::Zero } 60)) {
     Fail 'the window of the tray icon did not appear'
     if ($tray.HasExited) { Note "the tray ended with code $($tray.ExitCode)" } else { Note 'the tray still runs' }
     SaveEvidence
@@ -112,7 +112,7 @@ if (-not (WaitFor { [W]::FindWindow('ArchestraTray', $null) -ne [IntPtr]::Zero }
     Get-Process | Where-Object { $_.ProcessName -like 'archestra*' } | ForEach-Object { Write-Host "process: $($_.Id) $($_.ProcessName) $($_.MainWindowTitle)" }
     throw 'no tray window'
 }
-$window = [W]::FindWindow('ArchestraTray', $null)
+$window = [W]::FindWindow('ArchestraTray', [NullString]::Value)
 Start-Sleep -Seconds 8
 
 $menu_item = New-Object System.Windows.Automation.PropertyCondition($UIA::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)

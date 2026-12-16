@@ -486,8 +486,8 @@ const TOKEN = `sk-ant-oat01-${"example".repeat(8)}`;
 const MODELS = [
   {
     value: "opus",
-    displayName: "Opus",
-    description: "Default for new Claude Code runs",
+    displayName: "Claude Opus Latest",
+    description: "The newest Opus model, the default for new Claude Code runs",
   },
   {
     value: "default",

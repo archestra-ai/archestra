@@ -19,6 +19,11 @@ mod search;
 mod session;
 mod text;
 
+pub mod eligibility;
+pub mod fit;
+pub mod partition;
+pub mod weight;
+
 pub use curator::{
     AgentSetup, Audience, Change, CuratorInput, CuratorOutput, CuratorState, Destination, Lesson,
     NewSkill, Proposal, ProposalCount, RuleFile, Skill, SkillEditPart, SkillScope,

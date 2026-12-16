@@ -562,6 +562,16 @@ export const auth = betterAuth({
               "[databaseHooks:user] Failed to purge personal MCP credentials",
             );
           }
+          // Mirrors UserModel.delete: grants are JSON in the permission
+          // policies, so no foreign key takes them with the user.
+          try {
+            await UserModel.removeGrants({ userId: user.id });
+          } catch (error) {
+            logger.error(
+              { err: error, userId: user.id },
+              "[databaseHooks:user] Failed to remove permission grants",
+            );
+          }
           organizationsOfDeletedUser.set(
             user.id,
             await MemberModel.findOrganizationIdsByUserId(user.id),

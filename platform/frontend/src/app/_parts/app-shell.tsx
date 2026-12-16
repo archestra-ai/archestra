@@ -22,6 +22,7 @@ import {
   NavigationStatusProvider,
   useNavigationStatus,
 } from "@/components/navigation-status-provider";
+import { ReleaseCandidateBanner } from "@/components/release-candidate-banner";
 import {
   SidebarCircleToggle,
   SidebarPlaceholder,
@@ -33,6 +34,7 @@ import { Version } from "@/components/version";
 import { afterNextPaint, appInteractive } from "@/lib/app-interactive";
 import { MAIN_CONTENT_ID } from "@/lib/app-shell-region";
 import { useSession } from "@/lib/auth/auth.query";
+import { useConfig } from "@/lib/config/config.query";
 import {
   ConnectivityProvider,
   useConnectivity,
@@ -131,6 +133,7 @@ function AppShellSurface({
   const isViewportLocked = isChat || isProjectDetail || isPolicySource;
   const [sidebarOpen, setSidebarOpen] = useSidebarOpenState(initialSidebarOpen);
   const sidebarWidth = useSidebarWidthState();
+  const { data: appConfig } = useConfig();
   // Every signed-in user sees the active banner.
   // The banner waits for the page's first data (see useShellReady).
   const shellReady = useShellReady();
@@ -246,6 +249,7 @@ function AppShellSurface({
                   dismissible={notification.dismissible}
                 />
               )}
+              <ReleaseCandidateBanner version={appConfig?.version} />
               <ImpersonationBanner />
               <header className="h-14 border-b border-border flex md:hidden items-center justify-between gap-4 px-4 bg-card/50 backdrop-blur supports-backdrop-filter:bg-card/50">
                 <NavAwareSidebarTrigger />

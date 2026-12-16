@@ -126,6 +126,15 @@ jobs:
           TAG_NAME: ${{ needs.finalize.outputs.tag-name }}
         run: python3 .github/scripts/stable-line.py stable-notes --tag "$TAG_NAME"
 
+      # Release candidates are unstable; say so at the top of their notes.
+      # A failure here shows on the run but never holds back the release.
+      - name: Add the unstable warning to a release candidate
+        if: ${{ contains(needs.finalize.outputs.tag-name, '-rc.') }}
+        continue-on-error: true
+        env:
+          TAG_NAME: ${{ needs.finalize.outputs.tag-name }}
+        run: python3 .github/scripts/stable-line.py rc-notes --tag "$TAG_NAME"
+
       # Checks the chart against the request's sha256, then attaches it and
       # publishes the draft. Every registry write, :latest included, belongs to
       # release-publisher; an older line's patch keeps the newer line latest.

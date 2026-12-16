@@ -31,7 +31,7 @@ use crate::sessions::skip::SHOWN_PATH;
 use crate::tray::actions::sessions::{Confirmed, UploadDialog};
 use crate::tray::freedesktop::Helper;
 use crate::tray::upload_dialog::{
-    ASK_AGENT, CANCEL, CLOSE, Dialog, LEAVE_OUT, LOOKING, Opened, Phase, SKIP_LIST, STOP, Wake,
+    ASK_AGENT, CANCEL, CLOSE, Dialog, LEAVE_OUT, LOOKING, Opened, PASTE, Phase, STOP, Wake,
     kept_note, lock,
 };
 
@@ -130,7 +130,7 @@ impl Dialogs {
             let heading = dialog.heading();
             let buttons = dialog.buttons();
             let leave_out = format!("{LEAVE_OUT}…");
-            let edit = format!("{SKIP_LIST}…");
+            let edit = format!("{PASTE}…");
             let pressed = match buttons.upload {
                 Some(upload) => self.ask(&heading, upload, Some(&leave_out), buttons.dismiss),
                 // Nothing goes, but the skip list leaves some out: it can
@@ -171,7 +171,7 @@ impl Dialogs {
     /// The prompt for the agent, in a box that the person copies it from.
     /// `true`: on to the skip list; `false`: back to the count.
     fn show_prompt(&self, dialog: &Dialog) -> bool {
-        let next = format!("{SKIP_LIST}…");
+        let next = format!("{PASTE}…");
         let (arguments, input) = match self.helper {
             Helper::Zenity => (
                 text_box(&self.title, &next, false),
@@ -195,11 +195,11 @@ impl Dialogs {
         let before = dialog.skip_text.clone();
         loop {
             let arguments = match self.helper {
-                Helper::Zenity => text_box(&format!("{SKIP_LIST} ({SHOWN_PATH})"), "OK", true),
+                Helper::Zenity => text_box(&format!("{PASTE} ({SHOWN_PATH})"), "OK", true),
                 Helper::Kdialog => kdialog_text_box(
                     &self.title,
                     "OK",
-                    &format!("{SKIP_LIST}\n\n{}", kept_note()),
+                    &format!("{PASTE}\n\n{}", kept_note()),
                     &dialog.skip_text,
                 ),
             };

@@ -415,7 +415,7 @@ async fn every_new_session_goes_and_a_second_upload_sends_nothing() {
     assert_eq!((count.to_upload, count.projects, count.skipped), (1, 1, 0));
     assert_eq!(
         count_line(&count, "Acme"),
-        "Upload 1 new Claude Code session from 1 project to Acme."
+        "Upload 1 new Claude Code session from all projects to Acme."
     );
 
     let after = home.upload().await;
@@ -546,7 +546,7 @@ async fn a_skip_list_that_is_not_valid_sends_nothing() {
     .await
     .unwrap_err();
     assert!(
-        error.to_string().starts_with("The skip list is not valid"),
+        error.to_string().starts_with("Line 2 is not a project"),
         "{error}"
     );
     assert!(lock(&mock).calls.is_empty());
@@ -786,4 +786,37 @@ impl Home {
     fn store_path(&self) -> PathBuf {
         self.context.folder(self.path()).join("sessions")
     }
+}
+
+#[tokio::test]
+async fn the_prompt_names_what_the_scan_found_and_the_files_that_go_along() {
+    let (url, mock) = mock_archestra(&["tok"]).await;
+    let home = Home::new(&url, Some("tok"));
+    home.session("s1", "Fix the build");
+    home.session("s2", "And the tests");
+    let found = pending(home.path()).unwrap();
+    let prompt = agent_prompt(home.path(), "Acme", &found);
+    let sep = std::path::MAIN_SEPARATOR;
+    assert!(
+        prompt.starts_with(&format!(
+            "Look through my Claude Code sessions in ~{sep}.claude{sep}projects. Find the ones I shouldn't upload to Acme:"
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(&format!(
+            "The upload sends 2 sessions from these projects:\n- no repo: 2 sessions, run in ~{sep}work; transcripts in ~{sep}.claude{sep}projects{sep}-work"
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with(&format!("`file: <path>`:\n- {}", personal_rules())),
+        "{prompt}"
+    );
+
+    // A file line keeps the rule file out of the upload.
+    home.skip_list(&format!("- file: {}\n", personal_rules()));
+    home.upload().await;
+    assert!(lock(&mock).files.contains_key("s1"));
+    assert!(lock(&mock).setup.is_empty());
 }

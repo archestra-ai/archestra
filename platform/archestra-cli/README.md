@@ -513,12 +513,14 @@ In the sketch `●` is a green dot, `○` a grey ring, `!` an amber dot with an 
 
 "Upload sessions" in the menu opens one dialog (`src/tray/upload_dialog.rs`, drawn by each system), the same flow as `archestra sessions upload`:
 
-1. It reads the Claude Code sessions and says how many are new or changed since the last upload, and from how many projects: "Upload 24 new Claude Code sessions from 6 projects to Archestra." The tray asks once, after the first connect, whether to upload them.
-2. "Leave some sessions out" makes the dialog grow: a prompt to copy into an agent (Copy), and the skip list. The agent reads the sessions and writes the skip list to `~/.archestra/config.yaml`; the dialog shows the file as it changes, and the person can edit it there too. The count follows the skip list. A skip list that is not valid cannot be uploaded with.
-3. Upload keeps the skip list of the dialog, then runs `archestra sessions upload --now`: the same dialog shows a bar, the sign-in of this computer when it needs one, and how far the upload is, with Stop. Closed during the upload, the dialog lets it go on; a notification tells its end.
+1. It reads the Claude Code sessions and says how many are new or changed since the last upload: "Upload 24 new Claude Code sessions from all projects to Archestra." The tray asks once, after the first connect, whether to upload them.
+2. "Leave some sessions out" makes the dialog grow: "Ask Claude in any session" with a prompt and Copy, and "Paste what Claude wrote". The prompt asks for a skip list and names what the scan found: each project with its sessions, the folders they ran in and where their transcripts are, and the rule files and skills that go along. The person pastes Claude's answer; the count follows it. A line that is not a rule says so, and Upload waits for it to be fixed. The dialog also shows the skip list file as it changes, for an agent that writes it.
+3. Upload keeps the skip list in `~/.archestra/config.yaml` as YAML, then runs `archestra sessions upload --now`: the same dialog shows a bar, the sign-in of this computer when it needs one, and how far the upload is, with Stop. Closed during the upload, the dialog lets it go on; a notification tells its end.
+
+`archestra sessions upload` does the same in a terminal: the count and the prompt, then it takes what Claude wrote, pasted up to an empty line, and uploads.
 
 - On macOS and Windows the dialog is a window of the program (`src/tray/macos/upload_window.rs`, `src/tray/windows/upload_window.rs`). On Linux it is a run of dialogs of the desktop's helper (`src/tray/linux/upload_dialogs.rs`); with no helper the menu has no Upload sessions, and `archestra sessions upload` does it in a terminal.
-- The skip list leaves sessions out of this upload and the later ones (`src/sessions/skip.rs`): `project: <repo name>`, `folder: <path>` (`~` is the home folder; `/**` at the end adds its subfolders) and `session: <id>`, each with a comment that says why.
+- The skip list leaves sessions out of this upload and the later ones (`src/sessions/skip.rs`): `project: <repo name>`, `folder: <path>` (`~` is the home folder; `/**` at the end adds its subfolders), `session: <id>`, and `file: <path>` for a rule file or a skill, each with why. A pasted list is read line by line, so a code fence, list marks and a reason after a dash are fine.
 - The sessions that a review of an older program left out, and the projects it left out, move to the skip list once, with the comment "left out in an earlier review". The rule files and skills it left out stay out.
 - The upload signs the computer in when it has no device key for the context: the person approves it in the browser, once. The key is the one of the MCP bridge (`src/sessions/device.rs`).
 

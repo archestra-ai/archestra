@@ -56,7 +56,7 @@ use crate::sessions::Pending;
 use crate::tray::actions::sessions::{Confirmed, UploadDialog};
 use crate::tray::look::{self, Area, UploadParts, UploadPiece, scaled};
 use crate::tray::upload_dialog::{
-    ASK_AGENT, Buttons, CANCEL, COPIED, COPY, Dialog, LEAVE_OUT, Opened, Phase, SKIP_LIST, UPLOAD,
+    ASK_AGENT, Buttons, CANCEL, COPIED, COPY, Dialog, LEAVE_OUT, Opened, PASTE, Phase, UPLOAD,
     Wake, kept_note, lock,
 };
 
@@ -247,7 +247,7 @@ fn show(upload: UploadDialog, confirm: Sender<Option<Confirmed>>) -> io::Result<
         WS_EX_CLIENTEDGE,
         PROMPT_ID,
     );
-    child(window, "STATIC", SKIP_LIST, SS_NOPREFIX, 0, SKIP_LABEL_ID);
+    child(window, "STATIC", PASTE, SS_NOPREFIX, 0, SKIP_LABEL_ID);
     // No edge of its own: the dialog draws its frame, as a field's. Its
     // lines are not broken: YAML.
     let skip = edit | (ES_WANTRETURN | ES_AUTOHSCROLL) as u32;
@@ -737,10 +737,18 @@ fn loaded(window: HWND) {
     let Some(read) = read.flatten() else {
         return;
     };
-    let upload = with_state(|state| {
+    let loaded = with_state(|state| {
         state.dialog.loaded(read);
-        state.dialog.buttons().upload_enabled
+        (
+            state.dialog.buttons().upload_enabled,
+            crlf(&state.dialog.prompt),
+        )
     });
+    let upload = loaded.as_ref().map(|(upload, _)| *upload);
+    // The prompt names what the read found.
+    if let Some((_, prompt)) = &loaded {
+        set_text(window, PROMPT_ID, prompt);
+    }
     refresh(window);
     let focus = if upload == Some(true) {
         UPLOAD_ID

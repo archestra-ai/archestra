@@ -24,19 +24,22 @@ use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBorderType, NSButton, NSColor, NSControlStateValueOff,
-    NSControlStateValueOn, NSFont, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString,
-    NSProgressIndicator, NSProgressIndicatorStyle, NSScrollView, NSTextField, NSTextView, NSView,
-    NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSBorderType, NSBox, NSBoxType, NSButton, NSColor,
+    NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontAttributeName,
+    NSForegroundColorAttributeName, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString,
+    NSProgressIndicator, NSProgressIndicatorStyle, NSScrollView, NSTextField, NSTextView,
+    NSTitlePosition, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
+    NSAttributedString, NSMutableAttributedString, NSNotification, NSObjectProtocol, NSPoint,
+    NSRange, NSRect, NSSize, NSString, NSTimer,
 };
 
 use super::to_front;
+use crate::sessions::skip::SHOWN_PATH;
 use crate::tray::actions::sessions::{Confirmed, UploadDialog};
 use crate::tray::upload_dialog::{
-    ASK_AGENT, Buttons, COPIED, COPY, Dialog, LEAVE_OUT, Opened, Phase, SKIP_LIST, Wake, kept_note,
+    ASK_AGENT, Buttons, COPIED, COPY, Dialog, LEAVE_OUT, Opened, PASTE, Phase, Wake, kept_note,
 };
 
 /// The width of the window, in points.
@@ -45,11 +48,19 @@ const WIDTH: f64 = 560.0;
 const MARGIN: f64 = 20.0;
 const GAP: f64 = 12.0;
 const SMALL_GAP: f64 = 6.0;
-const BUTTON_HEIGHT: f64 = 28.0;
+const BUTTON_HEIGHT: f64 = 32.0;
 const BUTTON_MIN_WIDTH: f64 = 88.0;
-/// The boxes of the prompt and of the skip list.
-const PROMPT_HEIGHT: f64 = 120.0;
+/// The box that takes what Claude wrote.
 const SKIP_HEIGHT: f64 = 130.0;
+/// The space inside the panel of the prompt, and the corners of the
+/// panel and of the box.
+const PADDING: f64 = 12.0;
+const CORNER: f64 = 8.0;
+/// The space above "Paste what Claude wrote".
+const SECTION_GAP: f64 = 16.0;
+/// The bold labels over the prompt and the box, and the font of code.
+const SECTION_FONT: f64 = 12.0;
+const MONO_FONT: f64 = 12.0;
 /// The window reads the skip list file and the progress this often, in
 /// seconds.
 const TICK: f64 = 0.5;
@@ -64,8 +75,12 @@ struct Controls {
     check: Retained<NSButton>,
     ask: Retained<NSTextField>,
     copy: Retained<NSButton>,
-    prompt: Retained<NSScrollView>,
+    /// The grey panel of the prompt, and its text.
+    prompt: Retained<NSBox>,
+    prompt_text: Retained<NSTextField>,
     skip_label: Retained<NSTextField>,
+    /// The frame of the box Claude's answer is pasted in, and the box.
+    skip_frame: Retained<NSBox>,
     skip: Retained<NSScrollView>,
     skip_text: Retained<NSTextView>,
     note: Retained<NSTextField>,
@@ -279,23 +294,28 @@ fn make(mtm: MainThreadMarker, title: &str, dialog: &Dialog) -> Controls {
         )
     };
     check.setState(NSControlStateValueOff);
-    let ask = label(
-        mtm,
-        &NSFont::boldSystemFontOfSize(NSFont::smallSystemFontSize()),
-    );
+    let section = NSFont::boldSystemFontOfSize(SECTION_FONT);
+    let ask = label(mtm, &section);
     ask.setStringValue(&NSString::from_str(ASK_AGENT));
     let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
-    let (prompt, prompt_text) = text_box(mtm, &small);
-    prompt_text.setString(&NSString::from_str(&dialog.prompt));
-    prompt_text.setBackgroundColor(&NSColor::windowBackgroundColor());
-    let skip_label = label(
-        mtm,
-        &NSFont::boldSystemFontOfSize(NSFont::smallSystemFontSize()),
-    );
-    skip_label.setStringValue(&NSString::from_str(SKIP_LIST));
-    let mono = NSFont::userFixedPitchFontOfSize(NSFont::smallSystemFontSize())
-        .unwrap_or_else(|| small.clone());
+    // The prompt: a grey panel with rounded corners and the text in it.
+    let prompt = panel(mtm);
+    prompt.setFillColor(&NSColor::labelColor().colorWithAlphaComponent(0.05));
+    let prompt_text = label(mtm, &system_font());
+    prompt_text.setStringValue(&NSString::from_str(&dialog.prompt));
+    let skip_label = label(mtm, &section);
+    skip_label.setStringValue(&NSString::from_str(PASTE));
+    // The box that takes what Claude wrote: a frame in the accent colour
+    // around a text view with no border of its own.
+    let skip_frame = panel(mtm);
+    skip_frame.setFillColor(&NSColor::textBackgroundColor());
+    skip_frame.setBorderColor(&NSColor::controlAccentColor());
+    skip_frame.setBorderWidth(1.5);
+    let mono = NSFont::monospacedSystemFontOfSize_weight(MONO_FONT, 0.0);
     let (skip, skip_text) = text_box(mtm, &mono);
+    skip.setBorderType(NSBorderType::NoBorder);
+    skip.setDrawsBackground(false);
+    skip_text.setDrawsBackground(false);
     skip_text.setEditable(true);
     skip_text.setRichText(false);
     skip_text.setAutomaticQuoteSubstitutionEnabled(false);
@@ -305,7 +325,7 @@ fn make(mtm: MainThreadMarker, title: &str, dialog: &Dialog) -> Controls {
     skip_text.setString(&NSString::from_str(&dialog.skip_text));
     let note = label(mtm, &small);
     note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    note.setStringValue(&NSString::from_str(&kept_note()));
+    note.setAttributedStringValue(&kept_note_text(&small));
     let error = label(mtm, &small);
     error.setTextColor(Some(&NSColor::systemRedColor()));
     let bar = NSProgressIndicator::new(mtm);
@@ -333,6 +353,9 @@ fn make(mtm: MainThreadMarker, title: &str, dialog: &Dialog) -> Controls {
     };
     dismiss.setTag(DISMISS);
     upload.setTag(UPLOAD_BUTTON);
+    for button in [&dismiss, &upload] {
+        button.setControlSize(NSControlSize::Large);
+    }
     // Enter presses Upload, Esc the button on its left.
     upload.setKeyEquivalent(&NSString::from_str("\r"));
     dismiss.setKeyEquivalent(&NSString::from_str("\u{1b}"));
@@ -342,7 +365,9 @@ fn make(mtm: MainThreadMarker, title: &str, dialog: &Dialog) -> Controls {
         &ask,
         &copy,
         &prompt,
+        &prompt_text,
         &skip_label,
+        &skip_frame,
         &skip,
         &note,
         &error,
@@ -360,7 +385,9 @@ fn make(mtm: MainThreadMarker, title: &str, dialog: &Dialog) -> Controls {
         ask,
         copy,
         prompt,
+        prompt_text,
         skip_label,
+        skip_frame,
         skip,
         skip_text,
         note,
@@ -375,6 +402,46 @@ fn make(mtm: MainThreadMarker, title: &str, dialog: &Dialog) -> Controls {
 
 fn system_font() -> Retained<NSFont> {
     NSFont::systemFontOfSize(NSFont::systemFontSize())
+}
+
+/// A box with rounded corners and no title: the panel of the prompt, and
+/// the frame of the box of the skip list.
+fn panel(mtm: MainThreadMarker) -> Retained<NSBox> {
+    let panel = NSBox::new(mtm);
+    panel.setBoxType(NSBoxType::Custom);
+    panel.setTitlePosition(NSTitlePosition::NoTitle);
+    panel.setBorderWidth(0.0);
+    panel.setCornerRadius(CORNER);
+    panel
+}
+
+/// "Kept in ~/.archestra/config.yaml for later uploads.", with the path in
+/// the font of code.
+fn kept_note_text(font: &NSFont) -> Retained<NSAttributedString> {
+    let note = kept_note();
+    let text = NSMutableAttributedString::from_nsstring(&NSString::from_str(&note));
+    let whole = NSRange::new(0, note.encode_utf16().count());
+    let path = note.find(SHOWN_PATH).map(|at| {
+        NSRange::new(
+            note[..at].encode_utf16().count(),
+            SHOWN_PATH.encode_utf16().count(),
+        )
+    });
+    let mono = NSFont::monospacedSystemFontOfSize_weight(font.pointSize(), 0.0);
+    // SAFETY: `NSFontAttributeName` and `NSForegroundColorAttributeName`
+    // take a font and a colour, and the ranges are within the text.
+    unsafe {
+        text.addAttribute_value_range(NSFontAttributeName, font, whole);
+        text.addAttribute_value_range(
+            NSForegroundColorAttributeName,
+            &NSColor::secondaryLabelColor(),
+            whole,
+        );
+        if let Some(path) = path {
+            text.addAttribute_value_range(NSFontAttributeName, &mono, path);
+        }
+    }
+    Retained::into_super(text)
 }
 
 /// A text that breaks into lines.
@@ -488,29 +555,49 @@ fn render() {
         &*controls.ask as &NSView,
         &controls.copy,
         &controls.prompt,
+        &controls.prompt_text,
         &controls.skip_label,
+        &controls.skip_frame,
         &controls.skip,
         &controls.note,
     ] {
         view.setHidden(!skip_list);
     }
     if skip_list {
+        // "Ask Claude in any session", and Copy at the right of it.
         controls.copy.sizeToFit();
-        let copy_width = controls.copy.frame().size.width.max(70.0);
+        let copy = controls.copy.frame().size;
+        let copy_width = copy.width.max(64.0);
         controls.copy.setFrame(NSRect::new(
-            NSPoint::new(WIDTH - MARGIN - copy_width, y - 4.0),
-            NSSize::new(copy_width, 24.0),
+            NSPoint::new(WIDTH - MARGIN - copy_width, y),
+            NSSize::new(copy_width, copy.height),
         ));
         controls.ask.setFrame(NSRect::new(
-            NSPoint::new(MARGIN, y),
-            NSSize::new(width - copy_width - GAP, 17.0),
+            NSPoint::new(MARGIN, y + (copy.height - 16.0) / 2.0),
+            NSSize::new(width - copy_width - GAP, 16.0),
         ));
-        y += 24.0 + SMALL_GAP;
-        place(&controls.prompt, y, PROMPT_HEIGHT);
-        y += PROMPT_HEIGHT + GAP;
-        place(&controls.skip_label, y, 17.0);
-        y += 17.0 + SMALL_GAP;
-        place(&controls.skip, y, SKIP_HEIGHT);
+        y += copy.height + SMALL_GAP;
+        // The prompt in its panel: it names what the read found.
+        if let Some(prompt) = with_dialog(|dialog| dialog.prompt.clone()) {
+            controls
+                .prompt_text
+                .setStringValue(&NSString::from_str(&prompt));
+        }
+        let text_width = width - 2.0 * PADDING;
+        let text_height = height_of(&controls.prompt_text, text_width);
+        place(&controls.prompt, y, text_height + 2.0 * PADDING);
+        controls.prompt_text.setFrame(NSRect::new(
+            NSPoint::new(MARGIN + PADDING, y + PADDING),
+            NSSize::new(text_width, text_height),
+        ));
+        y += text_height + 2.0 * PADDING + SECTION_GAP;
+        place(&controls.skip_label, y, 16.0);
+        y += 16.0 + SMALL_GAP;
+        place(&controls.skip_frame, y, SKIP_HEIGHT);
+        controls.skip.setFrame(NSRect::new(
+            NSPoint::new(MARGIN + 4.0, y + 4.0),
+            NSSize::new(width - 8.0, SKIP_HEIGHT - 8.0),
+        ));
         y += SKIP_HEIGHT + SMALL_GAP;
         let height = height_of(&controls.note, width);
         place(&controls.note, y, height);

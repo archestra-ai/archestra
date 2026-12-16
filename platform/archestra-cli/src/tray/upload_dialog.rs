@@ -29,18 +29,15 @@ pub const ASK_AGENT: &str = "Ask Claude in any session";
 pub const COPY: &str = "Copy";
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 pub const COPIED: &str = "Copied";
-pub const SKIP_LIST: &str = "Skip list";
+pub const PASTE: &str = "Paste what Claude wrote";
 pub const CANCEL: &str = "Cancel";
 pub const UPLOAD: &str = "Upload";
 pub const STOP: &str = "Stop";
 pub const CLOSE: &str = "Close";
 
-/// Under the skip list: where it is kept, and who writes it.
+/// Under the skip list: where it is kept.
 pub fn kept_note() -> String {
-    format!(
-        "Claude writes it to {}, or you can edit it here. Later uploads use it too.",
-        skip::SHOWN_PATH
-    )
+    format!("Kept in {} for later uploads.", skip::SHOWN_PATH)
 }
 
 /// Wakes the dialog that shows the upload, on its own thread: the upload
@@ -235,6 +232,7 @@ impl Dialog {
         }
         match read {
             Ok(pending) => {
+                self.prompt = crate::sessions::agent_prompt(&self.home, &self.target, &pending);
                 self.pending = Some(pending);
                 self.phase = Phase::Ready;
             }
@@ -356,7 +354,10 @@ impl Dialog {
             skip::write_text(&self.home, &self.skip_text).inspect_err(|error| {
                 self.skip_error = Some(error.clone());
             })?;
-            self.on_disk = self.skip_text.clone();
+            // The file has the list as YAML, which may read otherwise than
+            // what was pasted.
+            self.on_disk = skip::read_text(&self.home).unwrap_or_default();
+            self.skip_text = self.on_disk.clone();
         }
         Ok(())
     }
@@ -479,6 +480,7 @@ mod tests {
             project: project.to_owned(),
             cwd: home.join(cwd).to_string_lossy().into_owned(),
             size: 1000,
+            transcripts: "~/.claude/projects/-code".to_owned(),
         };
         Pending {
             sessions: vec![
@@ -487,6 +489,7 @@ mod tests {
                 session("s3", "sales", "code/sales"),
                 session("s4", "no repo", ""),
             ],
+            setup: Vec::new(),
             uploading: false,
         }
     }
@@ -511,7 +514,7 @@ mod tests {
         let mut dialog = dialog(home.path());
         assert_eq!(
             dialog.heading(),
-            "Upload 4 new Claude Code sessions from 3 projects to Archestra."
+            "Upload 4 new Claude Code sessions from all projects to Archestra."
         );
         assert!(dialog.shows_choice() && !dialog.shows_skip_list());
         assert_eq!(
@@ -525,7 +528,11 @@ mod tests {
         );
         dialog.leave_out = true;
         assert!(dialog.shows_skip_list());
-        assert!(dialog.prompt.contains("~/personal/**"));
+        assert!(
+            dialog
+                .prompt
+                .starts_with("Look through my Claude Code sessions in ~/.claude/projects.")
+        );
 
         // The count follows the skip list as the person writes it.
         dialog.set_skip_text("skip:\n  - project: sales\n  - folder: ~\n");
@@ -565,10 +572,11 @@ mod tests {
         dialog.set_skip_text("skip:\n  - session: s1\n");
         skip::write_text(home.path(), "skip:\n  - project: archestra\n").unwrap();
         assert!(!dialog.reread_skip_list());
+        dialog.set_skip_text("- session: s1 — a token\n");
         dialog.confirm().unwrap();
         assert_eq!(
             skip::read_text(home.path()).unwrap(),
-            "skip:\n  - session: s1\n"
+            "skip:\n  - session: s1  # a token\n"
         );
     }
 

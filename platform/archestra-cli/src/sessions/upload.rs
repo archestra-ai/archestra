@@ -211,7 +211,7 @@ pub(crate) async fn run(
 
     let mut setup_failed = false;
     if !stopped {
-        match send_setup(home, &store, api, retry, &found, &server.setup).await {
+        match send_setup(home, &store, api, retry, &found, &server.setup, &skip).await {
             Ok(()) => {}
             Err(Failure::Session(reason)) => {
                 setup_failed = true;
@@ -333,7 +333,7 @@ async fn gzip_of(path: &Path, sha256: &str) -> Result<bytes::Bytes, Failure> {
 }
 
 /// Sends the rule files and skills of the folders of the sessions that
-/// Archestra has, but those the person left out, when they are not what it
+/// Archestra has, but those the person left out or the skip list names, when they are not what it
 /// has already. Archestra keeps the set it gets: one left out after an
 /// earlier upload goes away there.
 async fn send_setup(
@@ -343,6 +343,7 @@ async fn send_setup(
     retry: &Retry,
     found: &[Found],
     known: &[ServerSetupItem],
+    skip: &SkipList,
 ) -> Result<(), Failure> {
     let folders: Vec<(&str, &str)> = found
         .iter()
@@ -357,7 +358,7 @@ async fn send_setup(
     }
     let excluded = store.state().excluded_items;
     let mut items = setup::collect(home, &claude_dir(home), &folders);
-    items.retain(|item| !excluded.contains(&item.path));
+    items.retain(|item| !excluded.contains(&item.path) && !skip.skips_file(home, &item.path));
     items.truncate(SETUP_MAX);
     if same_setup(&items, known) {
         return Ok(());

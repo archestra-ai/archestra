@@ -70,6 +70,9 @@ pub enum SessionsError {
 #[derive(Debug, Clone, Default)]
 pub struct Pending {
     pub sessions: Vec<PendingSession>,
+    /// The rule files and skills that go with them, by their paths from
+    /// `~`.
+    pub setup: Vec<String>,
     /// An upload runs now.
     pub uploading: bool,
 }
@@ -81,6 +84,8 @@ pub struct PendingSession {
     /// The folder it ran in.
     pub cwd: String,
     pub size: u64,
+    /// The folder of its transcript, from `~`.
+    pub transcripts: String,
 }
 
 /// What an upload sends with a skip list.
@@ -132,10 +137,11 @@ pub fn count_line(count: &Count, target: &str) -> String {
         1 => "1 new Claude Code session".to_owned(),
         n => format!("{n} new Claude Code sessions"),
     };
-    format!(
-        "Upload {sessions} from {} to {target}.{skipped}",
-        plural(count.projects, "project")
-    )
+    let from = match count.skipped {
+        0 => "all projects".to_owned(),
+        _ => plural(count.projects, "project"),
+    };
+    format!("Upload {sessions} from {from} to {target}.{skipped}")
 }
 
 /// Runs a command of `archestra sessions`.
@@ -180,10 +186,21 @@ pub fn pending(home: &Path) -> Result<Pending, SessionsError> {
     let store = Store::of(home, &context);
     migrate(home, &store).map_err(SessionsError::SkipList)?;
     let found = scan::scan(home, &store)?;
-    Ok(pending_of(&store, &found))
+    let mut pending = pending_of(home, &store, &found);
+    let folders: Vec<(&str, &str)> = pending
+        .sessions
+        .iter()
+        .map(|session| (session.cwd.as_str(), session.project.as_str()))
+        .collect();
+    pending.setup =
+        crate::agent_files::setup::collect(home, &crate::agent_files::claude_dir(home), &folders)
+            .into_iter()
+            .map(|item| item.path)
+            .collect();
+    Ok(pending)
 }
 
-fn pending_of(store: &Store, found: &[Found]) -> Pending {
+fn pending_of(home: &Path, store: &Store, found: &[Found]) -> Pending {
     Pending {
         sessions: found
             .iter()
@@ -193,10 +210,92 @@ fn pending_of(store: &Store, found: &[Found]) -> Pending {
                 project: session.entry.scanned.project.clone(),
                 cwd: session.entry.scanned.cwd.clone(),
                 size: session.entry.scanned.size(),
+                transcripts: session
+                    .paths
+                    .first()
+                    .and_then(|(_, main)| main.parent())
+                    .map(|folder| crate::agent_files::tilde(home, folder))
+                    .unwrap_or_default(),
             })
             .collect(),
+        setup: Vec::new(),
         uploading: progress::read(store).is_some_and(|progress| progress.is_running()),
     }
+}
+
+/// The most folders the prompt names for one project, and the most rule
+/// files and skills it names.
+const PROMPT_FOLDERS: usize = 5;
+const PROMPT_FILES: usize = 40;
+
+/// What the person asks an agent so that it writes the skip list: the
+/// request, then what the scan found that would go, by project, and the
+/// rule files and skills that go with it.
+pub fn agent_prompt(home: &Path, product: &str, pending: &Pending) -> String {
+    let mut prompt = skip::agent_prompt(home, product);
+    if pending.sessions.is_empty() {
+        return prompt;
+    }
+    // The projects, the one with the most sessions first.
+    let mut projects: Vec<(&str, Vec<&PendingSession>)> = Vec::new();
+    for session in &pending.sessions {
+        match projects
+            .iter_mut()
+            .find(|(name, _)| *name == session.project)
+        {
+            Some((_, sessions)) => sessions.push(session),
+            None => projects.push((&session.project, vec![session])),
+        }
+    }
+    projects.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(b.0)));
+    prompt.push_str(&format!(
+        "\n\nThe upload sends {} from these projects:",
+        plural(pending.sessions.len(), "session")
+    ));
+    for (name, sessions) in &projects {
+        let mut folders: Vec<String> = Vec::new();
+        let mut transcripts: Vec<&str> = Vec::new();
+        for session in sessions {
+            let folder = crate::agent_files::tilde(home, Path::new(&session.cwd));
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+            if !transcripts.contains(&session.transcripts.as_str()) {
+                transcripts.push(&session.transcripts);
+            }
+        }
+        let more = folders.len().saturating_sub(PROMPT_FOLDERS);
+        folders.truncate(PROMPT_FOLDERS);
+        let mut shown = folders.join(", ");
+        if more > 0 {
+            shown.push_str(&format!(" and {more} more"));
+        }
+        prompt.push_str(&format!(
+            "\n- {}: {}, run in {shown}; transcripts in {}",
+            if *name == "no repo" {
+                "no repo".to_owned()
+            } else {
+                format!("project {name}")
+            },
+            plural(sessions.len(), "session"),
+            transcripts.join(", ")
+        ));
+    }
+    if !pending.setup.is_empty() {
+        prompt.push_str(
+            "\n\nThese rule files and skills go with them. Leave one out with a line `file: <path>`:",
+        );
+        for path in pending.setup.iter().take(PROMPT_FILES) {
+            prompt.push_str(&format!("\n- {path}"));
+        }
+        if pending.setup.len() > PROMPT_FILES {
+            prompt.push_str(&format!(
+                "\n- and {} more",
+                pending.setup.len() - PROMPT_FILES
+            ));
+        }
+    }
+    prompt
 }
 
 /// The progress of the upload of the current context, if one ran.
@@ -248,7 +347,7 @@ fn status_lines(
     migrate(home, store).map_err(SessionsError::SkipList)?;
     let skip = SkipList::read(home).map_err(SessionsError::SkipList)?;
     let found = scan::scan(home, store)?;
-    let pending = pending_of(store, &found);
+    let pending = pending_of(home, store, &found);
     let count = pending.count(home, &skip);
     let uploaded = found.len() - pending.sessions.len();
     let mut lines = vec![format!(
@@ -308,35 +407,44 @@ fn upload_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, Sessio
         let skip = SkipList::read(home).map_err(SessionsError::SkipList)?;
         Ok(pending.count(home, &skip))
     };
+    // The product name, as the tray icon says it.
+    let product = context.app_name.as_deref().unwrap_or("Archestra");
     let before = count(&pending)?;
-    println!("{}", count_line(&before, &context.name));
+    println!("{}", count_line(&before, product));
     if before.to_upload == 0 {
         return Ok(ExitCode::SUCCESS);
     }
-    println!(
-        "\nTo leave some sessions out, give this to your agent (Claude Code, Codex…) in any session:\n"
-    );
-    for line in skip::agent_prompt(home, &context.name).lines() {
+    println!("\nTo leave some sessions out, ask Claude in any session:\n");
+    for line in agent_prompt(home, product, &pending).lines() {
         println!("    {line}");
     }
-    println!(
-        "\nIt writes the skip list to {}, which later uploads use too.",
-        skip::SHOWN_PATH
-    );
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
-        println!("When the skip list is ready, upload: `archestra sessions upload --now`.");
+        println!(
+            "\nPut what Claude wrote in {}, then upload: `archestra sessions upload --now`.",
+            skip::SHOWN_PATH
+        );
         return Ok(ExitCode::SUCCESS);
     }
-    print!("Press Enter to upload when the skip list is ready, or Ctrl-C to cancel. ");
-    io::stdout().flush()?;
-    let mut answer = String::new();
-    if io::stdin().lock().read_line(&mut answer)? == 0 {
-        println!("\nNothing was uploaded.");
-        return Ok(ExitCode::SUCCESS);
+    println!(
+        "\nPaste what Claude wrote, then press Enter on an empty line. It is kept in {} for later uploads.\nPress Enter now to upload with the skip list as it is, or Ctrl-C to cancel.",
+        skip::SHOWN_PATH
+    );
+    loop {
+        let pasted = read_paste()?;
+        if pasted.trim().is_empty() {
+            break;
+        }
+        match skip::add_text(home, &pasted) {
+            Ok(added) => {
+                println!("Added {} to the skip list.", plural(added, "line"));
+                break;
+            }
+            Err(error) => println!("{error}\nPaste it again, or press Enter to upload without it."),
+        }
     }
     let after = count(&pending)?;
     if after != before {
-        println!("{}", count_line(&after, &context.name));
+        println!("{}", count_line(&after, product));
     }
     if after.to_upload == 0 {
         return Ok(ExitCode::SUCCESS);
@@ -374,6 +482,21 @@ fn upload_here(home: &Path, context: &Context) -> Result<ExitCode, SessionsError
         Some(Outcome::Done) => ExitCode::SUCCESS,
         _ => ExitCode::FAILURE,
     })
+}
+
+/// Lines from the terminal up to an empty one, or up to the end of the
+/// input.
+fn read_paste() -> io::Result<String> {
+    let mut text = String::new();
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            break;
+        }
+        text.push_str(&line);
+        text.push('\n');
+    }
+    Ok(text)
 }
 
 /// Whether to offer the upload of the sessions of the current context now:

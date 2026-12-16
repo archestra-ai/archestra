@@ -1,6 +1,7 @@
 //! The skip list: the sessions that no upload sends, in
-//! `~/.archestra/config.yaml`. The person writes it, or asks an agent to
-//! write it with [`agent_prompt`], and it applies to every later upload.
+//! `~/.archestra/config.yaml`. The person asks an agent with
+//! [`agent_prompt`], pastes what it wrote, and it applies to every later
+//! upload. The file is kept as YAML:
 //!
 //! ```yaml
 //! skip:
@@ -10,6 +11,10 @@
 //!   - session: 7c1e9a52-4b0d-4f8e-9a61-2d3b5c8e0f17
 //! ```
 //!
+//! What an agent writes varies, so a pasted list is read line by line: a
+//! `skip:` line, list marks, code fences and quotes are left aside, and the
+//! reason may follow `#` or a dash. Each other line names one of:
+//!
 //! - `project`: the repo name, as the upload names it (the last part of
 //!   the git remote of the folder the session ran in), or `no repo`.
 //! - `folder`: the folder the session ran in. `~` is the home folder. It
@@ -17,12 +22,12 @@
 //!   too.
 //! - `session`: the id of a session, the name of its file without
 //!   `.jsonl`.
+//! - `file`: a rule file or a skill that goes with the sessions, by its
+//!   path; with `/**` at its end, every file in that folder.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-
-use serde::Deserialize;
 
 use crate::connect::files::write_private;
 
@@ -43,75 +48,27 @@ pub enum Rule {
     Project(String),
     Folder(String),
     Session(String),
+    /// A rule file or a skill.
+    File(String),
 }
 
-/// A line as YAML has it. A value is any scalar: `~` alone is null in
-/// YAML, and the home folder here; a project may be a number.
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Line {
-    Project(Scalar),
-    Folder(Scalar),
-    Session(Scalar),
-}
-
-impl From<Line> for Rule {
-    fn from(line: Line) -> Self {
-        match line {
-            Line::Project(Scalar(value)) => Self::Project(value),
-            Line::Folder(Scalar(value)) => Self::Folder(value),
-            Line::Session(Scalar(value)) => Self::Session(value),
+impl Rule {
+    fn key(&self) -> (&'static str, &str) {
+        match self {
+            Self::Project(value) => ("project", value),
+            Self::Folder(value) => ("folder", value),
+            Self::Session(value) => ("session", value),
+            Self::File(value) => ("file", value),
         }
     }
-}
-
-/// The text of a scalar, whatever YAML reads it as; null is `~`.
-struct Scalar(String);
-
-impl<'de> Deserialize<'de> for Scalar {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Visitor;
-        impl serde::de::Visitor<'_> for Visitor {
-            type Value = Scalar;
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a name, a path or an id")
-            }
-            fn visit_str<E>(self, value: &str) -> Result<Scalar, E> {
-                Ok(Scalar(value.to_owned()))
-            }
-            fn visit_i64<E>(self, value: i64) -> Result<Scalar, E> {
-                Ok(Scalar(value.to_string()))
-            }
-            fn visit_u64<E>(self, value: u64) -> Result<Scalar, E> {
-                Ok(Scalar(value.to_string()))
-            }
-            fn visit_f64<E>(self, value: f64) -> Result<Scalar, E> {
-                Ok(Scalar(value.to_string()))
-            }
-            fn visit_bool<E>(self, value: bool) -> Result<Scalar, E> {
-                Ok(Scalar(value.to_string()))
-            }
-            fn visit_unit<E>(self) -> Result<Scalar, E> {
-                Ok(Scalar("~".to_owned()))
-            }
-            fn visit_none<E>(self) -> Result<Scalar, E> {
-                Ok(Scalar("~".to_owned()))
-            }
-        }
-        deserializer.deserialize_any(Visitor)
-    }
-}
-
-#[derive(Default, Deserialize)]
-struct ConfigFile {
-    #[serde(default)]
-    skip: Option<Vec<Line>>,
 }
 
 /// The rules of the skip list. An empty list skips nothing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SkipList {
     pub rules: Vec<Rule>,
+    /// Why each rule is there, in the order of the rules; "" for none.
+    whys: Vec<String>,
 }
 
 /// What a session is, for the skip list.
@@ -126,22 +83,41 @@ pub struct Subject<'a> {
 impl SkipList {
     /// The skip list in this text. `Err`: why it is not one, for a person.
     pub fn parse(text: &str) -> Result<Self, String> {
-        if text.trim().is_empty() {
-            return Ok(Self::default());
+        let mut list = Self::default();
+        for (number, line) in text.lines().enumerate() {
+            match parse_line(line) {
+                Ok(None) => {}
+                Ok(Some((rule, why))) => list.push(rule, why),
+                Err(()) => {
+                    return Err(format!(
+                        "Line {} is not a project, a folder or a session id: {}",
+                        number + 1,
+                        line.trim()
+                    ));
+                }
+            }
         }
-        let file: ConfigFile = serde_saphyr::from_str(text).map_err(|error| {
-            format!(
-                "The skip list is not valid: {error}. Each line is `- project: <name>`, `- folder: <path>` or `- session: <id>`, under `skip:`."
-            )
-        })?;
-        Ok(Self {
-            rules: file
-                .skip
-                .unwrap_or_default()
-                .into_iter()
-                .map(Rule::from)
-                .collect(),
-        })
+        Ok(list)
+    }
+
+    fn push(&mut self, rule: Rule, why: &str) {
+        self.rules.push(rule);
+        self.whys.push(why.to_owned());
+    }
+
+    /// The list as the file keeps it: YAML, one rule a line, with its
+    /// reason as a comment.
+    fn to_yaml(&self) -> String {
+        let mut text = "skip:\n".to_owned();
+        for (rule, why) in self.rules.iter().zip(&self.whys) {
+            let (key, value) = rule.key();
+            text.push_str(&format!("  - {key}: {}", yaml_scalar(value)));
+            if !why.is_empty() {
+                text.push_str(&format!("  # {why}"));
+            }
+            text.push('\n');
+        }
+        text
     }
 
     /// The skip list of `home`: none when the file is not there.
@@ -158,6 +134,16 @@ impl SkipList {
             Rule::Project(project) => project.trim() == session.project,
             Rule::Session(id) => id.trim() == session.id,
             Rule::Folder(folder) => folder_matches(home, folder, session.cwd),
+            Rule::File(_) => false,
+        })
+    }
+
+    /// The upload leaves out this rule file or skill, by its path from `~`.
+    pub fn skips_file(&self, home: &Path, path: &str) -> bool {
+        let path = expanded(home, path);
+        self.rules.iter().any(|rule| match rule {
+            Rule::File(file) => folder_matches(home, file, &path),
+            _ => false,
         })
     }
 }
@@ -171,44 +157,107 @@ pub fn read_text(home: &Path) -> io::Result<String> {
     }
 }
 
-/// Writes the skip list of `home`, when the text is one. `Err`: why not,
-/// for a person.
+/// Writes the skip list of `home`, when the text is one, as YAML. `Err`:
+/// why not, for a person.
 pub fn write_text(home: &Path, text: &str) -> Result<(), String> {
-    SkipList::parse(text)?;
-    let mut text = text.to_owned();
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    write_private(&path(home), text.as_bytes())
+    write_list(home, &SkipList::parse(text)?)
+}
+
+fn write_list(home: &Path, list: &SkipList) -> Result<(), String> {
+    write_private(&path(home), list.to_yaml().as_bytes())
         .map_err(|error| format!("archestra could not write {SHOWN_PATH}: {error}"))
 }
 
+/// Adds the lines of a pasted skip list to the skip list of `home`. The
+/// number of lines added.
+pub fn add_text(home: &Path, text: &str) -> Result<usize, String> {
+    let pasted = SkipList::parse(text)?;
+    let mut list = SkipList::read(home)?;
+    for (rule, why) in pasted.rules.iter().zip(&pasted.whys) {
+        list.push(rule.clone(), why);
+    }
+    write_list(home, &list)?;
+    Ok(pasted.rules.len())
+}
+
 /// Adds lines to the end of the skip list of `home`, each with its
-/// comment. The lines that are there stay as they are.
+/// reason. The lines that are there stay.
 pub(crate) fn append(home: &Path, lines: &[(Rule, &str)]) -> Result<(), String> {
     if lines.is_empty() {
         return Ok(());
     }
-    let mut text = read_text(home).map_err(|error| error.to_string())?;
-    if text.trim().is_empty() {
-        text = "skip:\n".to_owned();
-    } else if SkipList::parse(&text)?.rules.is_empty() && !text.contains("skip:") {
-        if !text.ends_with('\n') {
-            text.push('\n');
+    let mut list = SkipList::read(home)?;
+    for (rule, why) in lines {
+        list.push(rule.clone(), why);
+    }
+    write_list(home, &list)
+}
+
+/// One line of a pasted skip list: a rule and its reason, none for a line
+/// with no rule (blank, a comment, `skip:`, a code fence), `Err` for a line
+/// that is not one.
+fn parse_line(line: &str) -> Result<Option<(Rule, &str)>, ()> {
+    let line = line.trim();
+    let bare = line.trim_matches('`').trim();
+    if bare.is_empty()
+        || bare.starts_with('#')
+        || line.starts_with("```")
+        || bare.eq_ignore_ascii_case("skip:")
+    {
+        return Ok(None);
+    }
+    let line = line
+        .trim_start_matches(['-', '*', '•', ' ', '\t'])
+        .trim_matches('`');
+    let (key, rest) = line.split_once([':', '=']).ok_or(())?;
+    let key = key.trim().trim_matches(['`', '*']).to_ascii_lowercase();
+    let (value, why) = split_reason(rest);
+    let value = unquoted(value.trim().trim_matches('`'));
+    let rule = match key.as_str() {
+        "project" => Rule::Project(value),
+        "folder" => Rule::Folder(if value.is_empty() {
+            "~".to_owned()
+        } else {
+            value
+        }),
+        "session" | "session id" => Rule::Session(value),
+        "file" | "rule file" | "skill" => Rule::File(value),
+        _ => return Err(()),
+    };
+    if rule.key().1.is_empty() {
+        return Err(());
+    }
+    Ok(Some((rule, why)))
+}
+
+/// The value and the reason after it: after `#`, or after a dash with
+/// spaces around it.
+fn split_reason(rest: &str) -> (&str, &str) {
+    let at = [" #", " — ", " – ", " -- ", " - "]
+        .iter()
+        .filter_map(|mark| rest.find(mark).map(|at| (at, mark.len())))
+        .min();
+    match at {
+        Some((at, len)) => (&rest[..at], rest[at + len..].trim_start_matches('#').trim()),
+        None => (rest, ""),
+    }
+}
+
+/// A value without the quotes of YAML around it.
+fn unquoted(value: &str) -> String {
+    for quote in ['\'', '"'] {
+        if let Some(inner) = value
+            .strip_prefix(quote)
+            .and_then(|rest| rest.strip_suffix(quote))
+        {
+            return if quote == '\'' {
+                inner.replace("''", "'")
+            } else {
+                inner.to_owned()
+            };
         }
-        text.push_str("skip:\n");
-    } else if !text.ends_with('\n') {
-        text.push('\n');
     }
-    for (rule, comment) in lines {
-        let (key, value) = match rule {
-            Rule::Project(value) => ("project", value),
-            Rule::Folder(value) => ("folder", value),
-            Rule::Session(value) => ("session", value),
-        };
-        text.push_str(&format!("  - {key}: {}  # {comment}\n", yaml_scalar(value)));
-    }
-    write_text(home, &text)
+    value.to_owned()
 }
 
 /// A value as YAML takes it: quoted when it could be read as something
@@ -238,13 +287,7 @@ fn folder_matches(home: &Path, rule: &str, cwd: &str) -> bool {
         Some(folder) => (folder, true),
         None => (rule, false),
     };
-    let folder = match folder.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
-            format!("{}{rest}", home.to_string_lossy())
-        }
-        _ => folder.to_owned(),
-    };
-    let folder = normal(&folder);
+    let folder = normal(&expanded(home, folder));
     let cwd = normal(cwd);
     if folder.is_empty() || cwd.is_empty() {
         return false;
@@ -254,6 +297,16 @@ fn folder_matches(home: &Path, rule: &str, cwd: &str) -> bool {
             && cwd
                 .strip_prefix(&folder)
                 .is_some_and(|rest| rest.starts_with('/') || folder.ends_with('/')))
+}
+
+/// A path with `~` at its start as the home folder.
+fn expanded(home: &Path, path: &str) -> String {
+    match path.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(['/', '\\']) => {
+            format!("{}{rest}", home.to_string_lossy())
+        }
+        _ => path.to_owned(),
+    }
 }
 
 /// A path to compare: `/` between its parts, no `/` at its end, and on
@@ -275,16 +328,8 @@ fn normal(path: &str) -> String {
 pub fn agent_prompt(home: &Path, product: &str) -> String {
     let projects = crate::agent_files::claude_dir(home).join("projects");
     format!(
-        "Look through my Claude Code sessions in {projects}. Find the ones I should not upload to {product}: customer data, secrets, personal things. Write them to the skip list in {file}: one line each, a project, a folder or a session id, and why as a comment. Keep the lines that are there.
-
-skip:
-  - project: sales            # customer names and deal terms
-  - folder: ~/personal/**     # personal
-  - session: 7c1e9a52-4b0d-4f8e-9a61-2d3b5c8e0f17   # OAuth token in a tool result
-
-A project is the repo name from the git remote of the folder the session ran in, or `no repo`. A folder matches only itself; with /** at its end, its subfolders too. A session id is the name of its .jsonl file.",
-        projects = projects.display(),
-        file = path(home).display(),
+        "Look through my Claude Code sessions in {}. Find the ones I shouldn't upload to {product}: customer data, secrets, personal things. Write them as a skip list: one line each, a project, folder or session id, and why.",
+        crate::agent_files::tilde(home, &projects)
     )
 }
 
@@ -318,7 +363,38 @@ mod tests {
             SkipList::default()
         );
         let wrong = SkipList::parse("skip:\n  - repo: sales\n").unwrap_err();
-        assert!(wrong.starts_with("The skip list is not valid"), "{wrong}");
+        assert_eq!(
+            wrong,
+            "Line 2 is not a project, a folder or a session id: - repo: sales"
+        );
+    }
+
+    #[test]
+    fn a_list_as_claude_writes_it_reads_without_yaml() {
+        let list = SkipList::parse(
+            "Here is the skip list:\n```yaml\nskip:\n  - project: sales      # customer names\n```\n- folder: ~/notes — personal\n* Session: `7c1e9a52` - OAuth token\nproject: \"infra\"\n",
+        )
+        .unwrap_err();
+        assert!(list.starts_with("Line 1 "), "{list}");
+        let list = SkipList::parse(
+            "```yaml\nskip:\n  - project: sales      # customer names\n```\n- folder: ~/notes — personal\n* Session: `7c1e9a52` - OAuth token\nproject: \"infra\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            list.rules,
+            [
+                Rule::Project("sales".into()),
+                Rule::Folder("~/notes".into()),
+                Rule::Session("7c1e9a52".into()),
+                Rule::Project("infra".into()),
+            ]
+        );
+        // The file gets YAML, with the reasons as comments.
+        assert_eq!(
+            list.to_yaml(),
+            "skip:\n  - project: sales  # customer names\n  - folder: ~/notes  # personal\n  - session: 7c1e9a52  # OAuth token\n  - project: infra\n"
+        );
+        assert_eq!(SkipList::parse(&list.to_yaml()).unwrap(), list);
     }
 
     #[test]
@@ -342,6 +418,14 @@ mod tests {
         assert!(skips("s9", "archestra", "/home/anna/code/archestra"));
         assert!(!skips("s8", "archestra", "/home/anna/code/archestra"));
         assert!(!SkipList::default().skips(home, subject("s1", "sales", "/home/anna")));
+        // A file line leaves out a rule file or a skill, and no session.
+        let files =
+            SkipList::parse("- file: ~/.claude/CLAUDE.md\n- file: ~/.claude/skills/deploy/**\n")
+                .unwrap();
+        assert!(files.skips_file(home, "~/.claude/CLAUDE.md"));
+        assert!(files.skips_file(home, "~/.claude/skills/deploy/SKILL.md"));
+        assert!(!files.skips_file(home, "~/code/AGENTS.md"));
+        assert!(!files.skips(home, subject("s1", "no repo", "/home/anna")));
     }
 
     #[test]
@@ -350,7 +434,7 @@ mod tests {
         assert_eq!(read_text(home.path()).unwrap(), "");
         assert!(write_text(home.path(), "skip:\n  - nope\n").is_err());
         assert!(!path(home.path()).exists());
-        write_text(home.path(), "skip:\n  - project: sales").unwrap();
+        write_text(home.path(), "- project: sales").unwrap();
         assert_eq!(
             read_text(home.path()).unwrap(),
             "skip:\n  - project: sales\n"

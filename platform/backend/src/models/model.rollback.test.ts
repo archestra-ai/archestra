@@ -1499,6 +1499,24 @@ describe("ModelModel", () => {
         ["low", "medium", "high"],
         true,
       ],
+      [
+        { provider: "bedrock", modelId: "us.anthropic.claude-sonnet-4-6" },
+        ["low", "medium", "high", "max"],
+        true,
+      ],
+      [
+        {
+          provider: "bedrock",
+          modelId: "anthropic.claude-sonnet-4-5-20250929-v1:0",
+        },
+        ["low", "medium", "high"],
+        true,
+      ],
+      [
+        { provider: "bedrock", modelId: "openai.gpt-oss-120b-1:0" },
+        ["low", "medium", "high"],
+        true,
+      ],
       // Claude reasons, but the Unified Model API sends it no reasoning setting.
       [
         {

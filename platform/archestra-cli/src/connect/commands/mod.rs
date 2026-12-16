@@ -31,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub use account::{
-    AccountArgs, LLM_PROXY_VARIABLE, PartsArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
-    logout, parts, run_without_llm_proxy, status, token,
+    LLM_PROXY_VARIABLE, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
+    logout, parts, run_without_llm_proxy, token,
 };
 pub use connecting::{LeftOut, PRESS_CONNECT, RUN_NOT_TAKEN, connect, connect_app};
 pub use disconnecting::{disconnect, disconnect_all, disconnect_app};

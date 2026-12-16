@@ -144,10 +144,10 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         }
         if crate::grant::signed_in(&home, remote.base_url()).is_some() {
             match runtime.block_on(crate::grant::whoami(&home, &remote)) {
-                Ok(account) => {
+                Ok(who) => {
                     terminal.say(&format!(
                         "archestra is signed in to {deployment} as {}. Run `archestra connect` to connect more apps.",
-                        account.describe()
+                        who.describe()
                     ));
                     return Ok(Exit::Done);
                 }
@@ -597,9 +597,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
                         &remote,
                         &started.device_code,
                     )) {
-                        Ok(account) => {
-                            terminal.say(&format!("Signed in as {}.", account.describe()))
-                        }
+                        Ok(who) => terminal.say(&format!("Signed in as {}.", who.describe())),
                         Err(error) => return Err(failed(format!("{error}. {nothing_else}"))),
                     }
                 }

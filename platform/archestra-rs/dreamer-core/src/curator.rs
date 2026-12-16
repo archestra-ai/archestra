@@ -1207,6 +1207,7 @@ mod tests {
             quote: String::new(),
             needed: String::new(),
             skill: String::new(),
+            content_hash: Default::default(),
         }
     }
 

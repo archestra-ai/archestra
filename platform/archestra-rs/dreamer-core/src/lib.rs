@@ -2,17 +2,18 @@
 //! the agent's setup. Pure: the host reads the files, calls the model and stores the results;
 //! this crate builds the prompts and applies the answers.
 //!
-//! 1. Miner: `parts` of a `Session`, a `miner_prompt` for each, `parse_miner_answer` into the
-//!    session's `Record`.
-//! 2. Grouper: `GrouperState` puts the `Entry`s of the records into `Insight`s, one call at a time.
-//! 3. Curator: `CuratorState` turns the insights into `Proposal`s; the calls of one phase can run
-//!    at the same time.
+//! 1. Miner: `plan_review` of a `Session` from its last `MinerCheckpoint`, a `miner_prompt` for
+//!    the part, `parse_miner_answer` into the session's `Record`.
+//! 2. Grouper: `lanes::plan_lanes` splits the run into lanes; a `GrouperState` per lane puts the
+//!    unseen `Entry`s into insights, one call at a time; `grouper::merge` reconciles the lanes.
+//! 3. Curator: an agent per scope (`curator_agent_system_prompt`) whose proposals go through
+//!    `sink`. The older `CuratorState` turns insights into `Proposal`s in phases of calls.
 //!
 //! The states serialize to JSON, so the host can keep them between calls.
 
 mod curator;
 mod entry;
-mod grouper;
+mod hash;
 mod miner;
 mod prompts;
 mod render;
@@ -24,6 +25,7 @@ mod text;
 pub mod corpus;
 pub mod eligibility;
 pub mod fit;
+pub mod grouper;
 pub mod lanes;
 pub mod partition;
 pub mod sink;
@@ -34,12 +36,13 @@ pub use curator::{
     NewSkill, Proposal, ProposalCount, RuleFile, Skill, SkillEditPart, SkillScope,
 };
 pub use entry::{Entry, EntryKind, EntryOrigin, Insight, InsightCount, Share, project};
-pub use grouper::{GrouperInput, GrouperState};
+pub use grouper::{GrouperLaneInput, GrouperState};
+pub use hash::sha256_hex;
 pub use miner::{
-    MinerOutcome, NextIds, Part, Problem, Record, SkipReason, Task, miner_prompt,
-    parse_miner_answer, parts, parts_with,
+    MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part, Problem, Record, SkipReason, Task,
+    miner_prompt, parse_miner_answer, plan_review,
 };
-pub use prompts::SYSTEM;
+pub use prompts::{AgentScope, SYSTEM, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
 pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
@@ -89,7 +92,11 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "5591f9e62a52";
+pub const PIPELINE_VERSION: &str = "8ff29f03d53d";
+
+/// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
+/// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
+pub const MINER_VERSION: &str = "b1689dcf58e5";
 
 /// A model call for the host to make: send `prompt` with the `SYSTEM` prompt, then pass the
 /// answer's text to `apply` with `id`.
@@ -127,10 +134,41 @@ mod tests {
     };
     use crate::grouper::{CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL};
     use crate::miner::{MIN_MINUTES, MIN_PROMPTS};
-    use crate::prompts::{CURATOR, EDIT_SKILL, GROUPER, MERGE, MINER, NEW_SKILL, RULE};
+    use crate::prompts::{
+        CURATOR, CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, EDIT_SKILL, GROUPER,
+        MERGE, MINER, NEW_SKILL, RULE,
+    };
     use crate::render::RENDERER_VERSION;
 
-    /// FNV-1a over the prompts and the numbers, as 12 hex digits.
+    /// FNV-1a over the texts and the numbers, as 12 hex digits.
+    fn fnv12(texts: &[&str], numbers: &[(&str, usize)]) -> String {
+        let mut text = String::new();
+        for t in texts {
+            text += t;
+            text.push('\0');
+        }
+        for (name, n) in numbers {
+            text += &format!("{name}={n}\n");
+        }
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in text.bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{hash:016x}")[..12].to_owned()
+    }
+
+    fn miner_fingerprint() -> String {
+        fnv12(
+            &[SYSTEM, MINER],
+            &[
+                ("MIN_PROMPTS", MIN_PROMPTS),
+                ("MIN_MINUTES", MIN_MINUTES),
+                ("RENDERER_VERSION", RENDERER_VERSION),
+            ],
+        )
+    }
+
     fn fingerprint() -> String {
         let numbers = [
             ("MIN_PROMPTS", MIN_PROMPTS),
@@ -151,22 +189,22 @@ mod tests {
             ("BATCH_CHARS", BATCH_CHARS),
             ("RENDERER_VERSION", RENDERER_VERSION),
         ];
-        let mut text = String::new();
-        for prompt in [
-            SYSTEM, MINER, GROUPER, CURATOR, MERGE, RULE, EDIT_SKILL, NEW_SKILL,
-        ] {
-            text += prompt;
-            text.push('\0');
-        }
-        for (name, n) in numbers {
-            text += &format!("{name}={n}\n");
-        }
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in text.bytes() {
-            hash ^= u64::from(b);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-        format!("{hash:016x}")[..12].to_owned()
+        fnv12(
+            &[
+                SYSTEM,
+                MINER,
+                GROUPER,
+                CURATOR,
+                MERGE,
+                RULE,
+                EDIT_SKILL,
+                NEW_SKILL,
+                CURATOR_AGENT,
+                CURATOR_AGENT_REPO,
+                CURATOR_AGENT_PERSONAL,
+            ],
+            &numbers,
+        )
     }
 
     #[test]
@@ -175,6 +213,15 @@ mod tests {
         assert_eq!(
             PIPELINE_VERSION, got,
             "the prompts or the numbers changed: set PIPELINE_VERSION to {got:?}"
+        );
+    }
+
+    #[test]
+    fn the_miner_version_is_up_to_date() {
+        let got = miner_fingerprint();
+        assert_eq!(
+            MINER_VERSION, got,
+            "the Miner's prompts or numbers changed: set MINER_VERSION to {got:?}"
         );
     }
 }

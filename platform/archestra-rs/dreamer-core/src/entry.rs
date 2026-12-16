@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::grouper::NEEDED_CHARS;
 use crate::repo::CanonicalRepo;
+use crate::sink::ContentHash;
 use crate::text::{flat, head};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +39,10 @@ pub struct Entry {
     /// The steps of a task, or what a problem needs.
     pub needed: String,
     pub skill: String,
+    /// The hash of the record entry's normalized text: a re-mined entry with other text is
+    /// another piece of evidence. Left out by entries made before it existed.
+    #[serde(default)]
+    pub content_hash: ContentHash,
 }
 
 /// Where a record comes from: what its entries carry besides their text.

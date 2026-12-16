@@ -42,8 +42,8 @@ pub struct OwnerId(pub String);
 #[serde(transparent)]
 pub struct OrgId(pub String);
 
-/// A content hash the host computed (of a frozen target, or of a piece).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+/// A content hash (of a frozen target, a piece, or a record's entry), SHA-256 hex.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ContentHash(pub String);
 
@@ -52,8 +52,8 @@ pub struct ContentHash(pub String);
 #[serde(transparent)]
 pub struct Fingerprint(pub String);
 
-/// The host's SHA-256 (hex). Passed in rather than implemented here: the crate stays on
-/// serde/thiserror, and the context stays plain JSON the host can build in TypeScript.
+/// SHA-256 (hex) in production, `crate::sha256_hex`; a parameter so the fingerprints stay
+/// readable in tests.
 pub type Hasher = fn(&[u8]) -> String;
 
 /// A path relative to the repository root: no leading `/` or `~`, no `.`/`..` or empty
@@ -485,14 +485,12 @@ impl fmt::Display for ScopeKey {
     }
 }
 
-/// D25: one intent per (scope, repo, kind, physical destination).
+/// D25: one intent per (scope, repo, kind, physical destination, topic), hashed by the
+/// sink's hasher. The topic is the draft's verified grounding facts, so two rules on different
+/// facts of the same rule file are two intents; without grounding, its insights.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct IntentKey {
-    pub scope: ScopeKey,
-    pub canonical_repo: Option<CanonicalRepo>,
-    pub kind: ChangeKind,
-    pub destination: Destination,
-}
+#[serde(transparent)]
+pub struct IntentKey(pub String);
 
 /// A citation as the proposal stores it (D23 snapshot).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1113,12 +1111,13 @@ pub fn submit(
     }
     Ok(Routed {
         change: draft.change,
-        intent_key: IntentKey {
-            scope: fresh.scope,
-            canonical_repo: fresh.canonical_repo.clone(),
-            kind: draft.change,
-            destination: fresh.destination.clone(),
-        },
+        intent_key: IntentKey(hasher(&preimage(&[
+            &fresh.scope.to_string(),
+            repo_key,
+            &target_key,
+            kind_name(draft.change),
+            &topic(draft),
+        ]))),
         destination: fresh.destination,
         audience: fresh.audience,
         canonical_repo: fresh.canonical_repo,
@@ -1290,6 +1289,27 @@ fn normalized_delta(edits: &[Edit], references: &[SkillReference]) -> String {
 }
 
 /// Length-prefixed fields: free text (the delta, paths) may hold any separator.
+/// The sorted, distinct normalized grounding values; the sorted insight ids without any.
+fn topic(draft: &ProposalDraft) -> String {
+    let facts: BTreeSet<String> = draft
+        .grounding
+        .iter()
+        .map(|g| normalize_fact(&g.value))
+        .collect();
+    let parts: Vec<String> = match facts.is_empty() {
+        true => draft
+            .insight_ids
+            .iter()
+            .map(|i| i.0.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+        false => facts.into_iter().collect(),
+    };
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    String::from_utf8_lossy(&preimage(&parts)).into_owned()
+}
+
 fn preimage(fields: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     for field in fields {
@@ -1513,7 +1533,6 @@ mod tests {
         );
         assert_eq!(routed.audience, Audience::Team);
         assert_eq!(routed.canonical_repo, Some(repo()));
-        assert_eq!(routed.intent_key.scope, ScopeKey::Team);
         assert_eq!(routed.citations.len(), 3);
         assert_eq!(
             routed.support,
@@ -1642,6 +1661,43 @@ mod tests {
     }
 
     #[test]
+    fn rules_on_other_facts_of_one_rule_file_are_other_intents() {
+        let ctx = ctx();
+        let rule = |facts: &[&str], text: &str| ProposalDraft {
+            grounding: facts
+                .iter()
+                .map(|f| Grounding {
+                    kind: GroundingKind::Command,
+                    value: (*f).into(),
+                })
+                .collect(),
+            ..draft(ChangeKind::Rule, repo_file("AGENTS.md"), append(text))
+        };
+        let key = |d: &ProposalDraft| {
+            route(d, &mut SinkLedger::default(), &ctx)
+                .unwrap()
+                .intent_key
+        };
+        let queue = key(&rule(&["pnpm enqueue"], "Use `pnpm enqueue`.\n"));
+        let isolation = key(&rule(
+            &["ARCHESTRA_DREAMER_CURATOR_ISOLATION"],
+            "Set ARCHESTRA_DREAMER_CURATOR_ISOLATION.\n",
+        ));
+        assert_ne!(queue, isolation);
+        // The same facts, in another order, quoting and edit, are the same intent.
+        let both = key(&rule(
+            &["pnpm enqueue", "ARCHESTRA_DREAMER_CURATOR_ISOLATION"],
+            "a\n",
+        ));
+        let both_again = key(&rule(
+            &["`ARCHESTRA_DREAMER_CURATOR_ISOLATION`", " pnpm enqueue "],
+            "b\n",
+        ));
+        assert_eq!(both, both_again);
+        assert_ne!(both, queue);
+    }
+
+    #[test]
     fn aliases_share_one_cumulative_budget() {
         let ctx = BatchContext {
             batch_budget: LineBudget(4),
@@ -1725,7 +1781,9 @@ mod tests {
         let routed = route(&d, &mut SinkLedger::default(), &solo).unwrap();
         assert_eq!(routed.audience, Audience::Personal);
         assert_eq!(
-            routed.intent_key.scope,
+            resolve(&d.target, &d.citations, &SinkLedger::default(), &solo)
+                .unwrap()
+                .scope,
             ScopeKey::Personal {
                 owners: BTreeSet::from([owner("alice")])
             }

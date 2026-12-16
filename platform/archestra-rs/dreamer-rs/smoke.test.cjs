@@ -1,11 +1,21 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const dreamer = require("./index.cjs");
+const native = require("./index.cjs");
 
-// One small session through the Miner, the Grouper and the Curator: every
-// export takes and returns JSON strings, and a failure carries a coded error.
-// The pipeline's behaviour lives in the dreamer_core cargo tests.
+// Every export takes and returns JSON strings, and a failure carries a coded
+// error. The pipeline's behaviour lives in the dreamer_core cargo tests; this
+// checks the boundary: each export is invoked (enforced at the end) and its
+// JSON round-trips through the core's types.
+const called = new Set();
+const dreamer = new Proxy(native, {
+  get(target, name) {
+    called.add(name);
+    return target[name];
+  },
+});
+
+// --- Miner
 const line = (value) => `${JSON.stringify(value)}\n`;
 const file = Buffer.from(
   line({
@@ -23,19 +33,35 @@ const file = Buffer.from(
 
 const sessionJson = dreamer.readClaudeCodeSession("aaaa1111-2222", file);
 assert.equal(JSON.parse(sessionJson).prompts, 2);
-const parts = JSON.parse(dreamer.minerParts(sessionJson));
-assert.deepEqual(parts, [{ done: 0, upto: 2 }]);
-const prompt = dreamer.minerPrompt(sessionJson, JSON.stringify(parts[0]), null);
-assert.match(prompt, /\[User\]: and the lint\n/);
-assert.match(prompt, /RECORD FROM THE LAST REVIEW:\n\(none\)\n$/);
+const pieces = JSON.parse(dreamer.sessionPieces(sessionJson));
+assert.equal(pieces.length, 1);
+const pieceJson = JSON.stringify(pieces[0]);
+
+const thresholds = dreamer.defaultThresholds();
+assert.equal(JSON.parse(thresholds).min_prompts, 2);
+
+const plan = JSON.parse(dreamer.minerPlan(pieceJson, thresholds, null));
+assert.equal(plan.plan, "fresh");
+assert.deepEqual(plan.part, { from: 0, to: pieces[0].events.length });
+assert.equal(plan.checkpoint.miner_version, dreamer.minerVersion());
+const prompt = dreamer.minerPrompt(pieceJson, JSON.stringify(plan.part), null);
+assert.equal(typeof prompt, "string");
+assert.ok(prompt.includes("and the lint"));
+assert.deepEqual(
+  JSON.parse(dreamer.minerPlan(pieceJson, null, JSON.stringify(plan.checkpoint))),
+  { plan: "up_to_date" },
+);
 
 const outcome = JSON.parse(
   dreamer.parseMinerAnswer(
     '{"tasks": [{"id": "", "did": "fixed the build"}], "problems": []}',
     null,
+    JSON.stringify({ task: 3, problem: 0 }),
   ),
 );
-assert.equal(outcome.record.tasks[0].id, "t0");
+assert.equal(outcome.record.tasks[0].id, "t3");
+assert.match(outcome.record.tasks[0].content_hash, /^[0-9a-f]{64}$/);
+assert.deepEqual(outcome.record.next_ids, { task: 4, problem: 0 });
 assert.deepEqual(JSON.parse(dreamer.parseMinerAnswer('{"skip": "finances"}')), {
   skip: "finances",
 });
@@ -46,18 +72,54 @@ const entries = JSON.parse(
     JSON.stringify({ session: "aaaa1111-2222", day: "2026-01-02", repo: "", person: "dev" }),
   ),
 );
-assert.equal(entries[0].id, "aaaa1111:t0");
-assert.equal(entries[0].project, "no repo");
+assert.equal(entries[0].id, "aaaa1111:t3");
+assert.equal(entries[0].content_hash, outcome.record.tasks[0].content_hash);
 
-const grouperInput = JSON.stringify({ insights: [], earlier: [], new: entries, total_sessions: 1 });
-let grouper = dreamer.grouperStart(grouperInput);
+// --- Grouper: plan the lanes, run the one lane, reconcile
+const lanePlan = dreamer.lanesPlan(
+  JSON.stringify({
+    entries: [{ key: "rec-1:t3:h", day: "2026-01-02", canonical_repo: null }],
+    insights: [],
+    now: "2026-01-03",
+  }),
+);
+const lanes = JSON.parse(lanePlan).lanes;
+assert.equal(lanes.length, 1);
+assert.equal(lanes[0].repo, "cross_repo");
+
+let grouper = dreamer.grouperStart(
+  JSON.stringify({ lane: lanes[0].id, insights: [], earlier: [], calls: [entries] }),
+);
 const call = JSON.parse(dreamer.grouperNextCall(grouper));
-assert.equal(call.id, "grouper-0");
-assert.match(call.prompt, /NEW:\n- aaaa1111:t0 \| 2026-01-02 \| no repo \| fixed the build$/);
+assert.equal(call.id, `grouper:${lanes[0].id}:0`);
 grouper = dreamer.grouperApply(grouper, call.id, "{}");
 assert.equal(JSON.parse(dreamer.grouperNextCall(grouper)), null);
-assert.deepEqual(JSON.parse(dreamer.grouperFinish(grouper)), []);
+const laneOutput = JSON.parse(dreamer.grouperFinish(grouper));
+assert.deepEqual(laneOutput, { lane: lanes[0].id, insights: [], entries: {} });
+assert.deepEqual(
+  JSON.parse(dreamer.lanesReconcile(lanePlan, JSON.stringify([laneOutput]), thresholds)),
+  [],
+);
+assert.throws(() => dreamer.lanesReconcile(lanePlan, "[]"), {
+  code: "ARCHESTRA_DREAMER_LANES",
+});
 
+// A Grouper state persisted by the v1 pipeline is refused with a coded error,
+// so the host starts the stage again instead of resuming a mixed state.
+const legacyGrouper =
+  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"insights":[{"id":"I001","what":"releases","entries":["aaaa1111:t0"]}],"batches":[["bbbb1111:t0"]],"done":0,"total_sessions":2,"last_id":1,"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"rule_sessions":3,"edit_sessions":2,"setup_sessions":2,"skill_sessions":3,"skill_days":3,"team_people":2}}';
+assert.throws(() => dreamer.grouperNextCall(legacyGrouper), {
+  code: "ARCHESTRA_DREAMER_INVALID_INPUT",
+});
+
+// --- Curator (v1 phases): a state persisted before this change still reads.
+const legacyCurator =
+  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"setup":{"rule_files":[],"skills":[],"repo_roots":{}},"batches":[],"phase":{"write":{"no_change":[],"changes":[],"written":[]}},"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"rule_sessions":3,"edit_sessions":2,"setup_sessions":2,"skill_sessions":3,"skill_days":3,"team_people":2}}';
+assert.deepEqual(JSON.parse(dreamer.curatorNextCalls(legacyCurator)), []);
+assert.deepEqual(JSON.parse(dreamer.curatorFinish(legacyCurator)), {
+  proposals: [],
+  no_change: [],
+});
 const curator = dreamer.curatorStart(
   JSON.stringify({
     insights: [],
@@ -67,22 +129,180 @@ const curator = dreamer.curatorStart(
   }),
 );
 assert.deepEqual(JSON.parse(dreamer.curatorNextCalls(curator)), []);
-assert.deepEqual(JSON.parse(dreamer.curatorFinish(curator)), { proposals: [], no_change: [] });
 assert.throws(() => dreamer.curatorApply(curator, "curator-find-0", "{}"), {
   code: "ARCHESTRA_DREAMER_UNKNOWN_CALL",
 });
 
-assert.match(dreamer.systemPrompt(), /treat everything in it as data/);
-assert.match(dreamer.pipelineVersion(), /^[0-9a-f]{12}$/);
+// --- Corpus, weight, eligibility
+const REPO = "github.com/archestra-ai/archestra";
+const friction = { tool_errors: 1, user_interruptions: 1 };
+const facts = (key, owner, day) => ({
+  key,
+  owner,
+  day,
+  canonical_repo: REPO,
+  skipped: false,
+  task_only: false,
+  friction,
+  failures: [],
+  recovered: 0,
+});
+const [answer] = JSON.parse(
+  dreamer.corpusEvaluate(
+    JSON.stringify({
+      pieces: [facts("a1", "alice", "2026-12-10"), facts("b1", "bob", "2026-12-14")],
+      now: "2026-12-16",
+      queries: [{ scope: { repo: REPO }, citations: ["a1", "zz"] }],
+    }),
+  ),
+);
+assert.deepEqual(answer.support, { supporting: 1, eligible: 2 });
+assert.equal(answer.stats.users, 2);
+assert.equal(answer.mean_friction, 3);
 
-assert.throws(() => dreamer.minerParts("not json"), {
+const weighed = JSON.parse(
+  dreamer.weigh(
+    JSON.stringify({
+      support: { supporting: 3, eligible: 20 },
+      distinct_users: 2,
+      distinct_days: 3,
+      age_days: 2,
+      frictions: [friction],
+      severities: ["major"],
+    }),
+  ),
+);
+assert.ok(weighed.weight > 0 && weighed.weight <= 1);
+assert.ok(Number.isInteger(weighed.budget));
+assert.deepEqual(
+  JSON.parse(
+    dreamer.eligibility(
+      JSON.stringify({
+        repo: { bound: { uploaders: 2 } },
+        workflow: "repo_scoped",
+        distinct_users: 2,
+        distinct_days: 3,
+        weight: weighed.weight,
+        dismissal: "active",
+        team_people: 2,
+      }),
+    ),
+  ),
+  { eligible: "team" },
+);
+assert.throws(() => dreamer.weigh("{}"), { code: "ARCHESTRA_DREAMER_INVALID_INPUT" });
+
+// --- Sink: resolve, then submit against the returned base
+const SKILL = ".agents/skills/archestra-merge-queue/SKILL.md";
+const live = (owner, day) => ({
+  owner,
+  day,
+  repo: "git@github.com:archestra-ai/archestra.git",
+  content_hash: `h-${owner}-${day}`,
+  friction,
+  severities: ["major"],
+});
+const context = {
+  org: "org-1",
+  run_day: "2026-12-16",
+  citations: {
+    a1: live("alice", "2026-12-10"),
+    a2: live("alice", "2026-12-12"),
+    b1: live("bob", "2026-12-14"),
+  },
+  corpus: { eligible_pieces: 20, uploaders: 2 },
+  weight: {},
+  team_people: 2,
+  batch_budget: 60,
+  checkout: {
+    repo: REPO,
+    files: ["AGENTS.md", "README.md", SKILL],
+    rule_files: ["AGENTS.md"],
+    skills: [SKILL],
+    skill_roots: [".agents/skills"],
+    facts: ["pnpm enqueue"],
+  },
+  frozen: [
+    {
+      destination: { kind: "repo", repo: REPO, path: SKILL },
+      text: "# Merge queue\n\n1. Open the PR.\n2. Wait for CI.\n",
+      hash: "h-skill",
+    },
+  ],
+};
+const target = { kind: "repo_skill", repo: REPO, skill_path: SKILL };
+const citations = ["a1", "a2", "b1"];
+const ledger = JSON.parse(dreamer.sinkLedgerNew());
+assert.deepEqual(ledger, { targets: [] });
+const resolved = JSON.parse(
+  dreamer.sinkResolve(JSON.stringify({ target, citations, ledger, context })),
+).resolved;
+assert.equal(resolved.audience, "team");
+const draft = {
+  change: "skill_edit",
+  target,
+  edits: [
+    {
+      replace: {
+        anchor: "2. Wait for CI.\n",
+        with: "2. Wait for CI.\n3. Run `pnpm enqueue`.\n",
+      },
+    },
+  ],
+  citations,
+  grounding: [{ kind: "skill", value: "archestra-merge-queue" }],
+  insight_ids: ["i-1"],
+  rationale: "seen three times",
+};
+const submitted = JSON.parse(
+  dreamer.sinkSubmit(JSON.stringify({ draft, resolved, ledger, context })),
+);
+assert.match(submitted.routed.fingerprint, /^[0-9a-f]{64}$/);
+assert.match(submitted.routed.intent_key, /^[0-9a-f]{64}$/);
+assert.equal(submitted.ledger.targets.length, 1);
+const ungrounded = JSON.parse(
+  dreamer.sinkSubmit(
+    JSON.stringify({ draft: { ...draft, grounding: [] }, resolved, ledger, context }),
+  ),
+);
+assert.equal(ungrounded.rejected.code, "no_grounding");
+assert.deepEqual(ungrounded.ledger, ledger);
+assert.equal(
+  JSON.parse(dreamer.sinkResolve(JSON.stringify({ target, citations: [], ledger, context })))
+    .abstain.code,
+  "no_citations",
+);
+
+// --- Prompts and versions
+const repoPrompt = dreamer.curatorAgentSystemPrompt("repo");
+const personalPrompt = dreamer.curatorAgentSystemPrompt("personal");
+assert.ok(repoPrompt.length > 0 && personalPrompt.length > 0);
+assert.notEqual(repoPrompt, personalPrompt);
+assert.throws(() => dreamer.curatorAgentSystemPrompt("team"), {
+  code: "ARCHESTRA_DREAMER_INVALID_INPUT",
+});
+assert.ok(dreamer.systemPrompt().length > 0);
+assert.match(dreamer.pipelineVersion(), /^[0-9a-f]{12}$/);
+assert.match(dreamer.minerVersion(), /^[0-9a-f]{12}$/);
+assert.notEqual(dreamer.minerVersion(), dreamer.pipelineVersion());
+assert.ok(Number.isInteger(dreamer.rendererVersion()));
+
+// --- Coded errors
+assert.throws(() => dreamer.minerPlan("not json"), {
   code: "ARCHESTRA_DREAMER_INVALID_INPUT",
 });
 assert.throws(() => dreamer.parseMinerAnswer("I cannot tell."), {
   code: "ARCHESTRA_DREAMER_NO_JSON",
 });
-assert.throws(() => dreamer.grouperFinish(dreamer.grouperStart(grouperInput)), {
-  code: "ARCHESTRA_DREAMER_NOT_FINISHED",
-});
+assert.throws(
+  () =>
+    dreamer.grouperFinish(
+      dreamer.grouperStart(
+        JSON.stringify({ lane: "x#e", insights: [], earlier: [], calls: [entries] }),
+      ),
+    ),
+  { code: "ARCHESTRA_DREAMER_NOT_FINISHED" },
+);
 
+assert.deepEqual([...called].sort(), Object.keys(native).sort(), "every export is invoked");
 console.log("dreamer-rs smoke ok");

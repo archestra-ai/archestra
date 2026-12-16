@@ -56964,6 +56964,110 @@ export type RefreshClientConnectionPlanResponses = {
 
 export type RefreshClientConnectionPlanResponse = RefreshClientConnectionPlanResponses[keyof RefreshClientConnectionPlanResponses];
 
+export type PrepareClientConnectionSetupsData = {
+    body: {
+        token: string;
+        clients: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            mode: 'new' | 'update' | 'current';
+            previousSetupId?: string;
+        }>;
+        platform: 'macos' | 'linux' | 'windows';
+        deviceName?: string;
+        run?: string;
+        programVersion?: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/client-connections/setups';
+};
+
+export type PrepareClientConnectionSetupsErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type PrepareClientConnectionSetupsError = PrepareClientConnectionSetupsErrors[keyof PrepareClientConnectionSetupsErrors];
+
+export type PrepareClientConnectionSetupsResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        setups: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            setupId: string;
+        }>;
+        refused: Array<{
+            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
+            reason: string;
+        }>;
+    };
+};
+
+export type PrepareClientConnectionSetupsResponse = PrepareClientConnectionSetupsResponses[keyof PrepareClientConnectionSetupsResponses];
+
 export type ReissueClientConnectionTicketData = {
     body: {
         deviceCode: string;

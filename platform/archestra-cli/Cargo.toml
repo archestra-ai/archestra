@@ -6,7 +6,7 @@
 
 [package]
 name = "archestra_cli"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2024"
 publish = false
 
@@ -109,6 +109,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSAttributedString",
     "NSBezierPath",
     "NSBitmapImageRep",
+    "NSBox",
     "NSButton",
     "NSButtonCell",
     "NSCell",

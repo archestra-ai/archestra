@@ -570,47 +570,35 @@ A session is in no room until it joins one.";
 /// The line of the main help for `archestra sessions`, shown where it is
 /// available: not on Linux yet.
 const MAIN_HELP_SESSIONS: &str =
-    "  sessions <action> Upload your Claude Code sessions to Archestra, after
-                    you choose them. Run `archestra sessions --help`.";
+    "  sessions <action> Upload your new Claude Code sessions to Archestra.
+                    Run `archestra sessions --help`.";
 
 const SESSIONS_HELP: &str = "\
-Usage: archestra sessions <action> [<id>...]
+Usage: archestra sessions <action>
 
 Uploads your Claude Code sessions to the Archestra of the current context,
 with the rule files (CLAUDE.md, AGENTS.md, CLAUDE.local.md) and the skills
-of their folders. Nothing goes before you choose it in a review. A session
-that changes after its upload waits for a review again. A session that you
-leave out stays out.
+of their folders. An upload sends the sessions that are new or changed
+since the last upload. The skip list in ~/.archestra/config.yaml leaves
+sessions out, for this upload and the later ones:
+
+  skip:
+    - project: sales          # a repo, by its name
+    - folder: ~/personal/**   # a folder; /** adds its subfolders
+    - session: 7c1e9a52-4b0d-4f8e-9a61-2d3b5c8e0f17
 
 Actions:
-  review            Choose the sessions to upload, then upload them. Keys:
-                    Up and Down move, Space checks a session, A checks all,
-                    N checks none, P leaves out the project, Enter
-                    confirms, Esc cancels.
-  upload            Upload the sessions that you chose and that Archestra
-                    does not have. An upload that stops goes on at the
-                    next one.
-  status            Show how many sessions are uploaded, waiting, new,
-                    changed and left out, and how the last upload went.
+  upload            Show how many sessions go and a prompt for your agent
+                    that writes the skip list, then upload when you press
+                    Enter. An upload that stops goes on at the next one.
+  upload --now      Upload at once, with the skip list as it is.
+  status            Show how many sessions are uploaded, new and left out,
+                    and how the last upload went.
   list              Show each session: its id, state, last activity,
-                    project, size and title.
-  exclude <id>...   Leave out these sessions.
-  include <id>...   Choose these sessions for the next upload.
-  upload-again <id>...
-                    Send these sessions again with the next upload.
-  mcp               Run the MCP server that lets an agent (Claude Code)
-                    help you choose: it lists, searches and reads your
-                    sessions, rule files and skills, and stages a
-                    selection. Nothing goes before you confirm it.
-  mcp install       Add that MCP server to Claude Code, for all folders.
-  confirm           Show what an agent staged, and upload it after you
-                    confirm.
+                    project, folder, size and title.
 
 Options:
-  -h, --help        Show this text.
-
-The upload uses the setup of an app that is connected to this Archestra.
-With no connected app, it waits.";
+  -h, --help        Show this text.";
 
 /// The components that are off by default, and whether each is on.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -889,12 +877,12 @@ pub fn parse(
     }
 }
 
-/// `archestra sessions <action> [<id>...]`.
+/// `archestra sessions <action> [--now]`.
 fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
     let error = |text: String| Err(CliError::Sessions(text));
     let Some(action) = arguments.next() else {
         return error(
-            "`archestra sessions` needs an action, for example `archestra sessions review`"
+            "`archestra sessions` needs an action, for example `archestra sessions upload`"
                 .to_owned(),
         );
     };
@@ -906,46 +894,15 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
     {
         return Ok(Invocation::Help(Help::Sessions));
     }
-    let with_ids: Option<fn(Vec<String>) -> SessionsCommand> = match action.as_str() {
-        "exclude" => Some(SessionsCommand::Exclude),
-        "include" => Some(SessionsCommand::Include),
-        "upload-again" => Some(SessionsCommand::UploadAgain),
-        _ => None,
-    };
-    let command = match (action.as_str(), with_ids) {
-        (_, Some(command)) => {
-            if let Some(option) = rest.iter().find(|argument| argument.starts_with('-')) {
-                return error(format!(
-                    "`archestra sessions {action}` does not take {option}"
-                ));
-            }
-            if rest.is_empty() {
-                return error(format!(
-                    "`archestra sessions {action}` needs the id of a session. See the ids: `archestra sessions list`."
-                ));
-            }
-            command(rest)
-        }
-        ("mcp", None) => match rest.as_slice() {
-            [] => SessionsCommand::Mcp,
-            [word] if word == "install" => SessionsCommand::McpInstall,
-            [argument, ..] => {
-                return error(format!("`archestra sessions mcp` does not take {argument}"));
-            }
-        },
-        ("review" | "upload" | "status" | "list" | "confirm", None) => {
-            if let Some(argument) = rest.first() {
-                return error(format!(
-                    "`archestra sessions {action}` does not take {argument}"
-                ));
-            }
-            match action.as_str() {
-                "review" => SessionsCommand::Review,
-                "upload" => SessionsCommand::Upload,
-                "status" => SessionsCommand::Status,
-                "confirm" => SessionsCommand::Confirm,
-                _ => SessionsCommand::List,
-            }
+    let command = match (action.as_str(), rest.as_slice()) {
+        ("upload", []) => SessionsCommand::Upload { now: false },
+        ("upload", [now]) if now == "--now" => SessionsCommand::Upload { now: true },
+        ("status", []) => SessionsCommand::Status,
+        ("list", []) => SessionsCommand::List,
+        ("upload" | "status" | "list", [argument, ..]) => {
+            return error(format!(
+                "`archestra sessions {action}` does not take {argument}"
+            ));
         }
         _ => return error(format!("unknown action of `archestra sessions`: {action}")),
     };
@@ -3124,37 +3081,27 @@ mod tests {
 
     #[test]
     fn sessions_actions_parse() {
-        let ids = || vec!["s1".to_owned(), "s2".to_owned()];
         for (words, command) in [
-            (&["sessions", "review"][..], SessionsCommand::Review),
-            (&["sessions", "upload"], SessionsCommand::Upload),
+            (
+                &["sessions", "upload"][..],
+                SessionsCommand::Upload { now: false },
+            ),
+            (
+                &["sessions", "upload", "--now"],
+                SessionsCommand::Upload { now: true },
+            ),
             (&["sessions", "status"], SessionsCommand::Status),
             (&["sessions", "list"], SessionsCommand::List),
-            (&["sessions", "confirm"], SessionsCommand::Confirm),
-            (&["sessions", "mcp"], SessionsCommand::Mcp),
-            (&["sessions", "mcp", "install"], SessionsCommand::McpInstall),
-            (
-                &["sessions", "exclude", "s1", "s2"],
-                SessionsCommand::Exclude(ids()),
-            ),
-            (
-                &["sessions", "include", "s1", "s2"],
-                SessionsCommand::Include(ids()),
-            ),
-            (
-                &["sessions", "upload-again", "s1", "s2"],
-                SessionsCommand::UploadAgain(ids()),
-            ),
         ] {
             assert_eq!(parse_strs(words), sessions(command), "{words:?}");
         }
-        for help in [&["sessions", "--help"][..], &["sessions", "exclude", "-h"]] {
+        for help in [&["sessions", "--help"][..], &["sessions", "upload", "-h"]] {
             assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Sessions)));
         }
         assert!(
             Help::Sessions
                 .shown(Enabled::default())
-                .contains("upload-again <id>...")
+                .contains("upload --now")
         );
         assert!(
             Help::Main
@@ -3168,10 +3115,11 @@ mod tests {
         for wrong in [
             &["sessions"][..],
             &["sessions", "send"],
-            &["sessions", "review", "s1"],
+            &["sessions", "review"],
+            &["sessions", "mcp"],
+            &["sessions", "upload", "--all"],
             &["sessions", "status", "--json"],
-            &["sessions", "exclude"],
-            &["sessions", "include", "--all"],
+            &["sessions", "list", "s1"],
         ] {
             let error = parse_strs(wrong).expect_err("not a command");
             assert!(matches!(error, CliError::Sessions(_)), "{wrong:?}");

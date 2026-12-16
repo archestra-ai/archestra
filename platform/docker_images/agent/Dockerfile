@@ -32,7 +32,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && tar -xzf /tmp/gh-source.tar.gz --strip-components=1 \
  && rm /tmp/gh-source.tar.gz \
- && go get golang.org/x/net@v0.63.0 \
+ && go get golang.org/x/net@v0.64.0 \
  && go mod verify \
  && CGO_ENABLED=0 go build -trimpath \
       -ldflags='-s -w -X github.com/cli/cli/v2/internal/build.Version=2.103.2 -X github.com/cli/cli/v2/internal/build.Date=2026-10-23' \
@@ -42,7 +42,7 @@ RUN apt-get update \
  && /out/gh api --help >/dev/null \
  && /out/gh auth git-credential --help >/dev/null
 
-FROM dhi.io/node:24.23.0-debian13-dev@sha256:206a1d099d454a80417f7ae93478d16fbad777b756cf414e835b5b5a1ba70c9e AS agent-base
+FROM dhi.io/node:24.23.0-debian13-dev@sha256:439b49b9b607ccb62af6c6df765f49025ee7099de88f6322974f75a8d2484ad6 AS agent-base
 ARG TARGETARCH
 # refresh-os-packages.yml moves this date every week. A new value changes the
 # cache key of every RUN below, so the package installs resolve against the
@@ -55,7 +55,8 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 
 # Require fixed apt, OpenSSL and Cyrus SASL packages and refresh cached apt layers.
 # CVE-2026-109518 (apt), CVE-2026-84782 (OpenSSL), CVE-2026-107161 (Cyrus SASL).
-# Keep already-installed hardened packages, except OpenSSL: the base ships
+# Keep already-installed hardened packages, except libattr1 (the base still
+# ships an older build than DHI's mirror) and OpenSSL: the base ships
 # 3.5.9-1~deb13u1+dhi2 and DHI's mirror has nothing newer, while
 # CVE-2026-84786, CVE-2026-107493 and CVE-2026-107496 are fixed in Debian's
 # 3.5.10-1~deb13u1 (trixie-security). Upgrade every binary of the openssl
@@ -68,7 +69,7 @@ RUN apt-get update -qq \
       libsasl2-2 libsasl2-modules-db \
       openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
  && apt-get install -y --no-install-recommends \
-      libssl-dev libssl3t64 openssl openssl-provider-legacy \
+      libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \

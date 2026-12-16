@@ -2264,6 +2264,36 @@ describe("LimitValidationService", () => {
       expect(contentMessage).toContain("Limit:");
     });
 
+    test("reports a spend limit with no recorded usage in dollars, not tokens", async ({
+      makeAgent,
+    }) => {
+      // An all-models limit has no usage rows until its first charge, so a $0
+      // budget blocks before any usage exists.
+      const agent = await makeAgent();
+      await LimitModel.create({
+        entityType: "agent",
+        entityId: agent.id,
+        limitType: "token_cost",
+        limitValue: 0,
+      });
+
+      const result = await LimitValidationService.checkLimitsBeforeRequest({
+        agentId: agent.id,
+      });
+
+      expect(result).not.toBeNull();
+      const [refusalMessage, contentMessage] = result as unknown as [
+        string,
+        string,
+      ];
+      expect(contentMessage).toContain("Current usage: $0.00");
+      expect(contentMessage).toContain("Limit: $0.00");
+      expect(contentMessage).not.toContain("tokens");
+      expect(refusalMessage).toContain(
+        "<archestra-limit-unit>usd</archestra-limit-unit>",
+      );
+    });
+
     test("fails closed when the budgets cannot be read", async () => {
       // A request whose budgets cannot be read could spend past them unseen.
       await expect(

@@ -385,10 +385,12 @@ impl Home {
         self.store().entry(id).unwrap().state()
     }
 
-    /// The review with its default checks, applied.
-    fn approve_all(&self) {
-        let review = load_review(self.path()).unwrap();
-        apply_review(self.path(), &review).unwrap();
+    fn signed_in(&self) -> bool {
+        api::Api::new(self.path(), &self.context).is_ok_and(|api| api.is_signed_in())
+    }
+
+    fn skip_list(&self, text: &str) {
+        skip::write_text(self.path(), text).unwrap();
     }
 }
 
@@ -401,23 +403,20 @@ fn file_calls(mock: &Shared) -> usize {
 }
 
 #[tokio::test]
-async fn nothing_goes_before_the_review_and_all_goes_after_it() {
+async fn every_new_session_goes_and_a_second_upload_sends_nothing() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
+    assert_eq!(home.store().entry("s1"), None);
 
-    let before = home.upload().await;
-    assert_eq!(before.outcome, Some(Outcome::Done));
-    assert_eq!(before.sessions_total, 0);
-    assert!(lock(&mock).files.is_empty());
-    assert_eq!(home.state_of("s1"), SessionState::New);
-
-    let review = load_review(home.path()).unwrap();
-    assert_eq!(review.rows.len(), 1);
-    assert_eq!(review.rows[0].state, SessionState::New);
-    assert_eq!(review.confirm_label(), "Upload 1 session");
-    apply_review(home.path(), &review).unwrap();
-    assert_eq!(home.state_of("s1"), SessionState::Waiting);
+    let count = pending(home.path())
+        .unwrap()
+        .count(home.path(), &SkipList::default());
+    assert_eq!((count.to_upload, count.projects, count.skipped), (1, 1, 0));
+    assert_eq!(
+        count_line(&count, "Acme"),
+        "Upload 1 new Claude Code session from all projects to Acme."
+    );
 
     let after = home.upload().await;
     assert_eq!(after.outcome, Some(Outcome::Done), "{after:?}");
@@ -443,24 +442,24 @@ async fn nothing_goes_before_the_review_and_all_goes_after_it() {
         assert_eq!(item["scope"], "personal");
     }
 
-    // A second run sends nothing again.
+    // A second run sends nothing again, and nothing is new.
     let calls = file_calls(&mock);
     let again = home.upload().await;
     assert_eq!(again.outcome, Some(Outcome::Done));
     assert_eq!(again.sessions_total, 0);
     assert_eq!(file_calls(&mock), calls);
     assert_eq!(lock(&mock).setup_calls, 1);
+    assert!(pending(home.path()).unwrap().sessions.is_empty());
     let progress = current_progress(home.path()).unwrap();
     assert!(!progress.is_running());
     assert_eq!(progress, again);
 }
 
 #[tokio::test]
-async fn a_changed_session_waits_for_a_review_again() {
+async fn a_session_that_grew_goes_again_with_its_changed_files_only() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));
     let main = home.session("s1", "Fix the build");
-    home.approve_all();
     home.upload().await;
     assert_eq!(home.state_of("s1"), SessionState::Uploaded);
 
@@ -469,18 +468,10 @@ async fn a_changed_session_waits_for_a_review_again() {
     text.push_str(&transcript("/w", "And the tests"));
     fs::write(&main, text).unwrap();
     touch(&main, 10);
-    let review = load_review(home.path()).unwrap();
-    assert_eq!(review.rows[0].state, SessionState::Changed);
-    assert!(review.rows[0].checked);
+    assert_eq!(pending(home.path()).unwrap().sessions.len(), 1);
     let calls = file_calls(&mock);
     let progress = home.upload().await;
-    assert_eq!(progress.sessions_total, 0);
-    assert_eq!(file_calls(&mock), calls);
-    assert_eq!(home.state_of("s1"), SessionState::Changed);
-
-    // After the review, only the changed file goes.
-    apply_review(home.path(), &review).unwrap();
-    home.upload().await;
+    assert_eq!(progress.sessions_done, 1);
     assert_eq!(file_calls(&mock), calls + 1);
     assert_eq!(home.state_of("s1"), SessionState::Uploaded);
 
@@ -488,109 +479,133 @@ async fn a_changed_session_waits_for_a_review_again() {
     let folder = main.parent().unwrap().join("s1/tool-results");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("r.txt"), "result").unwrap();
-    assert_eq!(
-        load_review(home.path()).unwrap().rows[0].state,
-        SessionState::Changed
-    );
-    home.upload().await;
-    assert!(!lock(&mock).files["s1"].contains_key("s1/tool-results/r.txt"));
+    assert_eq!(home.upload().await.sessions_done, 1);
+    assert!(lock(&mock).files["s1"].contains_key("s1/tool-results/r.txt"));
 }
 
 #[tokio::test]
-async fn an_excluded_session_never_goes() {
+async fn the_skip_list_keeps_its_sessions_out_of_every_upload() {
+    let (url, mock) = mock_archestra(&["tok"]).await;
+    let home = Home::new(&url, Some("tok"));
+    let work = home.path().join("work");
+    home.session("keep", "Keep this");
+    home.session("private", "Private things");
+    home.session_in(
+        "taxes",
+        "My taxes",
+        &home.path().join("personal/2026").to_string_lossy(),
+    );
+    home.skip_list(
+        "skip:\n  - session: private   # a token\n  - folder: ~/personal/**   # personal\n",
+    );
+    let count = pending(home.path())
+        .unwrap()
+        .count(home.path(), &SkipList::read(home.path()).unwrap());
+    assert_eq!((count.to_upload, count.skipped), (1, 2));
+
+    home.upload().await;
+    home.upload().await;
+    {
+        let mock = lock(&mock);
+        assert!(mock.files.contains_key("keep"));
+        assert!(!mock.files.contains_key("private"));
+        assert!(!mock.files.contains_key("taxes"));
+        assert!(
+            mock.calls
+                .iter()
+                .all(|(_, path, _)| !path.contains("private") && !path.contains("taxes"))
+        );
+    }
+    assert_eq!(home.state_of("private"), SessionState::New);
+
+    // A project of the list leaves out every session of the project; the
+    // sessions here have no repo.
+    home.session_in("later", "Later", &work.to_string_lossy());
+    home.skip_list("skip:\n  - project: no repo\n");
+    assert_eq!(home.upload().await.sessions_total, 0);
+
+    // Taken off the list, the sessions go with the next upload.
+    home.skip_list("skip:\n");
+    assert_eq!(home.upload().await.sessions_done, 3);
+}
+
+#[tokio::test]
+async fn a_skip_list_that_is_not_valid_sends_nothing() {
+    let (url, mock) = mock_archestra(&["tok"]).await;
+    let home = Home::new(&url, Some("tok"));
+    home.session("s1", "Fix the build");
+    fs::create_dir_all(home.path().join(".archestra")).unwrap();
+    fs::write(skip::path(home.path()), "skip:\n  - repo: sales\n").unwrap();
+    let error = upload::run(
+        home.path(),
+        &home.context,
+        &FAST,
+        upload::SignIn::Never,
+        &mut |_| {},
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.to_string().starts_with("Line 2 is not a project"),
+        "{error}"
+    );
+    assert!(lock(&mock).calls.is_empty());
+}
+
+#[tokio::test]
+async fn what_an_older_review_left_out_moves_to_the_skip_list_once() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));
     home.session("keep", "Keep this");
     home.session("skip", "Private things");
-    let mut review = load_review(home.path()).unwrap();
-    let skip = review
-        .rows
-        .iter()
-        .position(|row| row.session_id == "skip")
+    // The files of an older program: a session left out, and a project.
+    pending(home.path()).unwrap();
+    let store = home.store();
+    let mut text = fs::read_to_string(home.store_path().join("items/skip.json")).unwrap();
+    text = text.replacen('{', r#"{"decision":{"decision":"excluded"},"#, 1);
+    fs::write(home.store_path().join("items/skip.json"), text).unwrap();
+    store
+        .save_state(&store::StoreState {
+            excluded_projects: vec!["sales".to_owned(), "~/notes".to_owned()],
+            ..store::StoreState::default()
+        })
         .unwrap();
-    review.toggle(skip);
-    apply_review(home.path(), &review).unwrap();
+    // A scan that saves the session again before the move keeps what the
+    // review decided.
+    home.session("skip", "Private things, and more");
+    super::scan::scan(home.path(), &store).unwrap();
+    assert!(store.entry("skip").unwrap().was_left_out());
 
     home.upload().await;
-    assert_eq!(home.state_of("skip"), SessionState::Excluded);
-    // A later review keeps it out; select all is a choice of the person.
-    home.approve_all();
+    assert!(lock(&mock).files.contains_key("keep"));
+    assert!(!lock(&mock).files.contains_key("skip"));
+    let list = skip::read_text(home.path()).unwrap();
+    assert_eq!(
+        list,
+        "skip:\n  - project: sales  # left out in an earlier review\n  - folder: ~/notes  # left out in an earlier review\n  - session: skip  # left out in an earlier review\n"
+    );
+    // Once: the person may take the lines away.
+    home.skip_list("skip:\n");
     home.upload().await;
-    let mock = lock(&mock);
-    assert!(mock.files.contains_key("keep"));
-    assert!(!mock.files.contains_key("skip"));
-    assert!(mock.calls.iter().all(|(_, path, _)| !path.contains("skip")));
-    drop(mock);
-    let overview = overview(home.path()).unwrap();
-    assert_eq!((overview.uploaded, overview.excluded), (1, 1));
-    assert!(overview.reviewed && overview.signed_in && !overview.review_due());
+    assert!(lock(&mock).files.contains_key("skip"));
+    assert_eq!(skip::read_text(home.path()).unwrap(), "skip:\n");
 }
 
 #[tokio::test]
-async fn a_rule_file_or_skill_left_out_never_goes_and_leaves_archestra() {
+async fn a_rule_file_or_skill_an_older_review_left_out_never_goes() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));
-    let skill = home.path().join(".claude/skills/deploy");
-    fs::create_dir_all(&skill).unwrap();
-    fs::write(
-        skill.join("SKILL.md"),
-        "description: Deploy.\nThe token is in the vault.\n",
-    )
-    .unwrap();
     home.session("s1", "Fix the build");
-
-    // The search finds the skill, and the person leaves it out.
-    let mut review = load_review(home.path()).unwrap();
-    review.search_setup("token");
-    assert_eq!(review.exclude_setup_hits(), 1);
-    apply_review(home.path(), &review).unwrap();
-    home.upload().await;
-    let paths = |mock: &Shared| -> Vec<String> { lock(mock).setup.keys().cloned().collect() };
-    assert_eq!(paths(&mock), [personal_rules()]);
-
-    // A later review keeps it out.
-    home.approve_all();
-    home.upload().await;
-    assert_eq!(paths(&mock), [personal_rules()]);
-
-    // A file left out after an upload goes away from Archestra.
-    let mut review = load_review(home.path()).unwrap();
-    let rule = review
-        .setup
-        .iter()
-        .position(|row| row.path == personal_rules())
+    let store = home.store();
+    store
+        .save_state(&store::StoreState {
+            excluded_items: vec![personal_rules()],
+            ..store::StoreState::default()
+        })
         .unwrap();
-    review.toggle_setup(rule);
-    apply_review(home.path(), &review).unwrap();
     home.upload().await;
-    assert!(paths(&mock).is_empty());
-}
-
-#[tokio::test]
-async fn upload_again_sends_every_file_again() {
-    let (url, mock) = mock_archestra(&["tok"]).await;
-    let home = Home::new(&url, Some("tok"));
-    home.session("s1", "Fix the build");
-    home.approve_all();
-    home.upload().await;
-    let calls = file_calls(&mock);
-
-    // The review proposes no session Archestra has.
-    let review = load_review(home.path()).unwrap();
-    assert!(review.proposed().is_empty());
-    assert_eq!(review.confirm_label(), "Save");
-    decide(
-        home.path(),
-        &home.store(),
-        &["s1".to_owned()],
-        Change::Again,
-    )
-    .unwrap();
-    assert_eq!(home.state_of("s1"), SessionState::Waiting);
-    let progress = home.upload().await;
-    assert_eq!(progress.sessions_done, 1);
-    assert_eq!(file_calls(&mock), calls + 2);
-    assert_eq!(home.state_of("s1"), SessionState::Uploaded);
+    assert!(lock(&mock).files.contains_key("s1"));
+    assert!(lock(&mock).setup.is_empty());
 }
 
 #[tokio::test]
@@ -598,7 +613,6 @@ async fn a_key_read_again_after_a_refusal_is_used() {
     let (url, mock) = mock_archestra(&["new"]).await;
     let home = Home::new(&url, Some("old"));
     home.session("s1", "Fix the build");
-    home.approve_all();
     // The bridge signs in again while the first call is under way: its key
     // is refused, and the config file has the new one.
     lock(&mock).reconnect = Some(home.device_key_text(&url, "new"));
@@ -616,11 +630,10 @@ async fn a_key_read_again_after_a_refusal_is_used() {
     // nothing counts as sent.
     home.device_key(&url, "gone");
     home.session("s2", "Another one");
-    home.approve_all();
     let stopped = home.upload().await;
     assert_eq!(stopped.outcome, Some(Outcome::Stopped));
     assert!(stopped.last_error.unwrap().contains("did not accept"));
-    assert_eq!(home.state_of("s2"), SessionState::Waiting);
+    assert_eq!(home.state_of("s2"), SessionState::New);
 }
 
 #[tokio::test]
@@ -628,8 +641,7 @@ async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
     let (url, mock) = mock_archestra(&[]).await;
     let home = Home::new(&url, None);
     home.session("s1", "Fix the build");
-    home.approve_all();
-    assert!(!overview(home.path()).unwrap().signed_in);
+    assert!(!home.signed_in());
 
     // Without the sign-in, the upload does not start.
     let error = upload::run(
@@ -667,7 +679,7 @@ async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
     let config = Config::load(&config_path).unwrap().unwrap();
     assert_eq!(config.control_plane.api_key, "archestra_dev_signed-1");
     assert!(!crate::bridge::is_on(&config_path));
-    assert!(overview(home.path()).unwrap().signed_in);
+    assert!(home.signed_in());
 }
 
 #[tokio::test]
@@ -675,7 +687,6 @@ async fn a_refused_key_signs_in_again_and_keeps_the_bridge() {
     let (url, mock) = mock_archestra(&[]).await;
     let home = Home::new(&url, Some("replaced"));
     home.session("s1", "Fix the build");
-    home.approve_all();
     let progress = upload::run(
         home.path(),
         &home.context,
@@ -702,7 +713,6 @@ async fn a_network_failure_leaves_the_session_for_the_next_upload() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
-    home.approve_all();
 
     // One failure: tried again in the same upload.
     lock(&mock).failing_files = 1;
@@ -711,13 +721,12 @@ async fn a_network_failure_leaves_the_session_for_the_next_upload() {
 
     // More failures than tries: the upload stops with the session not sent.
     home.session("s2", "Another one");
-    home.approve_all();
     lock(&mock).failing_files = 10;
     let stopped = home.upload().await;
     assert_eq!(stopped.outcome, Some(Outcome::Stopped));
     assert_eq!(stopped.sessions_done, 0);
     assert!(stopped.line().starts_with("The last upload stopped"));
-    assert_eq!(home.state_of("s2"), SessionState::Waiting);
+    assert_eq!(home.state_of("s2"), SessionState::New);
 
     lock(&mock).failing_files = 0;
     let next = home.upload().await;
@@ -732,10 +741,9 @@ async fn an_archestra_that_lost_files_gets_them_again() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
-    home.approve_all();
     home.upload().await;
     lock(&mock).files.clear();
-    // Archestra has nothing now: approved before, it waits, and goes.
+    // Archestra has nothing now: the session is new again, and goes.
     assert_eq!(home.upload().await.sessions_done, 1);
     assert_eq!(lock(&mock).files["s1"].len(), 2);
 }
@@ -763,7 +771,6 @@ async fn the_remote_goes_without_its_secret() {
         "https://person:s3cr3t-token@git.example.com/org/demo.git",
     ]);
     home.session_in("s1", "Fix the build", &repo.to_string_lossy());
-    home.approve_all();
     home.upload().await;
 
     let mock = lock(&mock);
@@ -784,4 +791,48 @@ impl Home {
     fn store_path(&self) -> PathBuf {
         self.context.folder(self.path()).join("sessions")
     }
+}
+
+#[tokio::test]
+async fn the_prompt_names_what_the_scan_found_and_the_files_that_go_along() {
+    let (url, mock) = mock_archestra(&["tok"]).await;
+    let home = Home::new(&url, Some("tok"));
+    home.session("s1", "Fix the build");
+    home.session("s2", "And the tests");
+    let found = pending(home.path()).unwrap();
+    let prompt = agent_prompt(home.path(), "Acme", &found);
+    let sep = std::path::MAIN_SEPARATOR;
+    assert!(
+        prompt.starts_with(&format!(
+            "Look through my Claude Code sessions in ~{sep}.claude{sep}projects. Find the ones I shouldn't upload to Acme:"
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(&format!(
+            "The upload sends 2 sessions from these projects:\n- no repo: 2 sessions, run in ~{sep}work; transcripts in ~{sep}.claude{sep}projects{sep}-work"
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains(&format!("`file: <folder>/**`:\n- {}\n\n", personal_rules())),
+        "{prompt}"
+    );
+    // It ends with where the agent saves the list, and in which form.
+    assert!(
+        prompt.contains(&format!(
+            "Save the skip list to ~{sep}.archestra{sep}config.yaml in this format:"
+        )),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with("  - file: <rule file or skill>    # why"),
+        "{prompt}"
+    );
+
+    // A file line keeps the rule file out of the upload.
+    home.skip_list(&format!("- file: {}\n", personal_rules()));
+    home.upload().await;
+    assert!(lock(&mock).files.contains_key("s1"));
+    assert!(lock(&mock).setup.is_empty());
 }

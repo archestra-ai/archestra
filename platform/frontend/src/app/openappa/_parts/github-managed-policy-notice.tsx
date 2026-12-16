@@ -25,13 +25,14 @@ export function GithubManagedPolicyNotice(
 ) {
   const folders = useEnvironmentFoldersPending();
   const notice = <SyncNotice {...props} />;
-  // The environments' pull request shows wherever the setup's notice does;
+  // The environments' pull request shows wherever the setup's notice does,
+  // under it as on the Git sync settings;
   // a toolbar's chip leaves it to the page's notices.
   if (!folders || props.healthyOnly) return notice;
   return (
     <div className="space-y-2">
-      <EnvironmentFoldersProgress />
       {notice}
+      <EnvironmentFoldersProgress />
     </div>
   );
 }

@@ -41,3 +41,14 @@ These fields distinguish a known zero from a missing count.
 | `cacheWrite1hTokens` | Tokens written to a one-hour provider cache, when the provider reports them. |
 
 A numeric count can still be partial if a stream ends early. The endpoint's response schema below contains the complete field list.
+
+## List a run's usage
+
+[`GET /api/llm-proxy-logs/sessions`](/docs/reference/api/llm-proxy/logs#tag/llm-proxy-logs/GET/api/llm-proxy-logs/sessions) sums usage per session. With `runId`, each session sums only that run's requests, so two turns of one conversation get separate totals; [subagents](/docs/agents/subagents) running in the same process are counted once, inside the run. With `sessionId` or `runId`, each session also carries `toolCalls`: `succeeded`, `failed` (ran and returned an error), and `blocked` (stopped by a guardrail), kept even when logging stores metadata only.
+
+```bash
+curl -H "Authorization: arch_..." \
+  "https://archestra.example.com/api/llm-proxy-logs/sessions?runId=<task-id>"
+```
+
+[`log:read-metadata`](/docs/reference/permissions#log:read-metadata) opens only this list, for the caller's own requests, with `lastUserMessagePreview`, `conversationTitle`, and `claudeCodeTitle` set to `null`. Every log detail endpoint still needs `log:read`.

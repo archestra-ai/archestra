@@ -592,8 +592,8 @@
     "searchText": "list LLM provider API keys, OpenAI Anthropic Gemini credentials metadata, primary key, scope, filter by provider"
   },
   "list_llm_sessions": {
-    "definitionHash": "f0f7126c8f306cbedd1e66d65eecb7b75b1b267d316d41032a3f955bf32c1ee7",
-    "searchText": "list LLM gateway sessions, AI model proxy conversation history, token usage summaries, cost tracking, filter by profile, user, session ID, date range, pagination cursor, audit LLM activity, monitor usage"
+    "definitionHash": "14b9f6baeede539e27a17f7a9ed67f665db914d617944cc795bf2fc80bf0264b",
+    "searchText": "list LLM gateway sessions, model proxy conversation history, token usage summaries, cost tracking, tool call outcomes succeeded failed blocked, usage of one run, A2A task or message run ID, find session by run ID, filter by profile, user, session ID, date range, pagination cursor"
   },
   "list_mcp_server_deployments": {
     "definitionHash": "56b8b31cb5cf21a69b76350b1ffc08b4b58ff8e7bb224164b6ff84cc5075c1ed",

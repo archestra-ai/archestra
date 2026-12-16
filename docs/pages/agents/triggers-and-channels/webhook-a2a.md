@@ -21,8 +21,6 @@ To start, open the agent's **A2A** tab. It shows the endpoint, your token, and `
 | `GET` | `/v2/a2a/{agentId}/.well-known/agent-card.json` | The agent's AgentCard: name, description, and capabilities |
 | `GET` | `/v2/a2a/agents` | The AgentCards of every agent your token can reach |
 | `GET` | `/v2/a2a/{agentId}/tasks/{taskId}/files/{fileId}` | A file a task produced, linked from its `agent-response` artifact |
-| `GET` | `/v2/a2a/{agentId}/runs/{runId}/usage` | Model calls, tokens, and tool outcomes of one run. See [Reading Usage](#reading-usage) |
-| `GET` | `/v2/a2a/{agentId}/contexts/{contextId}/usage` | The same for a whole conversation, with each of its runs |
 
 Give clients the full AgentCard URL. The card lives under each agent, not at the domain root. A request to `/.well-known/agent-card.json` on the host gets a `401`, which looks like a token problem.
 
@@ -239,39 +237,7 @@ What to know:
 
 ## Reading Usage
 
-Ask what a run cost: its model calls, tokens, and how its tool calls ended. The answer holds counts and timestamps only, never a prompt, a message, or a tool payload:
-
-```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  https://<host>/v2/a2a/<agentId>/runs/<runId>/usage
-```
-
-```json
-{
-  "runId": "7d1f6f0e-2a53-4a43-9a0b-3a1f3e3f9a11",
-  "contextId": "327a5306-c7dc-4e0c-ba2f-107da6c2548b",
-  "state": "TASK_STATE_COMPLETED",
-  "asOf": "2026-12-15T10:05:00.000Z",
-  "coverage": "settled",
-  "usage": {
-    "modelCalls": { "total": 4, "failed": 0, "delegated": 1 },
-    "tokens": { "input": 1850, "cacheRead": 12000, "cacheWrite": 900, "output": 640, "reasoning": null, "total": 15390 },
-    "toolCalls": { "total": 5, "succeeded": 3, "failed": 1, "blocked": 1, "unknown": 0 }
-  }
-}
-```
-
-The example leaves out the per-tool and per-agent breakdowns. `GET /v2/a2a/{agentId}/contexts/{contextId}/usage` returns the same for a whole conversation, with a `runs` list of its 200 most recent runs.
-
-What to know:
-
-- `runId` is the task ID. For a send that returned a message and no task, it is the `messageId` you sent.
-- A run's totals cover that run only. [Subagents](/docs/agents/subagents) that run in the same process are included once. A run in a [dedicated runtime](/docs/agents/runtime) and a call to an [external agent](/docs/agents/subagents/external) are not.
-- `tokens.input` leaves out cached tokens, so `total` is `input + cacheRead + cacheWrite + output`. `reasoning` is `null` because it is not stored apart from `output`.
-- `blocked` counts tool calls a [guardrail](/docs/agents/guardrails/policies) refused. They are counted but not named.
-- `coverage` is `partial` while the run can still add to its totals, and `settled` once it has ended.
-- You read only the runs of conversations you started. Any other token gets `404`.
-- The numbers come from stored records, so trace sampling does not change them.
+Every model and tool call a run makes is logged under a run ID: the task ID, or the `messageId` you sent when the reply came back without a task. Pass it as `runId` to [`GET /api/llm-proxy-logs/sessions`](/docs/reference/api/llm-proxy/logs#list-a-runs-usage) to get that run's requests, tokens, cost, and tool outcomes. A service account API key with the [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) permission reads its own runs this way without seeing prompts or responses.
 
 ## Other Methods
 
@@ -294,7 +260,7 @@ The A2A SDKs work with `/v2/a2a`: [a2a-python](https://github.com/a2aproject/a2a
 
 ## Troubleshooting
 
-Errors come back with HTTP status `200` and a JSON-RPC `error` object. Only the `GET` endpoints use HTTP status codes: `401` for a missing or invalid token, and `404` from the file and usage endpoints for something that does not exist or is not yours.
+Errors come back with HTTP status `200` and a JSON-RPC `error` object. Only AgentCard and registry requests use HTTP `401`.
 
 | Error | Cause |
 | --- | --- |

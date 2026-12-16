@@ -51,7 +51,6 @@ import { resolveAgentRuntime } from "@/services/agent-runtime/pod-run";
 import { FileBytesMissingError } from "@/skills-sandbox/file-storage";
 import { type Agent, ApiError, UuidIdSchema } from "@/types";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
-import { A2AContextUsageSchema, A2ARunUsageSchema } from "@/types/a2a-usage";
 import { clientErrorMessage } from "@/utils/db";
 
 /**
@@ -362,59 +361,6 @@ const a2aRoutes: FastifyPluginAsyncZod = async (fastify) => {
         .header("Content-Security-Policy", "default-src 'none'; sandbox")
         .header("Cache-Control", "private, no-store")
         .send(file.data);
-    },
-  );
-
-  // Usage of the caller's own runs, as counts and timestamps only. Same
-  // bearer credential as the JSON-RPC endpoint, and the same ownership rule
-  // as GetTask: no log permission is involved, and no content is returned.
-  fastify.get(
-    `${endpoint}/:agentId/runs/:runId/usage`,
-    {
-      schema: {
-        description:
-          "Get metadata-only usage of one A2A run: model calls, tokens, and tool outcomes. The run id is a task id, or the messageId of a send that ran without a task.",
-        tags: ["A2A"],
-        params: z.object({
-          agentId: UuidIdSchema,
-          runId: UuidIdSchema,
-        }),
-        response: {
-          200: A2ARunUsageSchema,
-        },
-      },
-    },
-    async (request, reply) => {
-      const token = requireBearerToken(request, reply);
-      const usage = await readUsage(reply, "Run not found", () =>
-        router.getRunUsage({ ...request.params, token }),
-      );
-      return reply.header("Cache-Control", "private, no-store").send(usage);
-    },
-  );
-
-  fastify.get(
-    `${endpoint}/:agentId/contexts/:contextId/usage`,
-    {
-      schema: {
-        description:
-          "Get metadata-only usage of an A2A conversation (context): a total, and the usage of each of its runs",
-        tags: ["A2A"],
-        params: z.object({
-          agentId: UuidIdSchema,
-          contextId: UuidIdSchema,
-        }),
-        response: {
-          200: A2AContextUsageSchema,
-        },
-      },
-    },
-    async (request, reply) => {
-      const token = requireBearerToken(request, reply);
-      const usage = await readUsage(reply, "Context not found", () =>
-        router.getContextUsage({ ...request.params, token }),
-      );
-      return reply.header("Cache-Control", "private, no-store").send(usage);
     },
   );
 
@@ -1023,53 +969,6 @@ function buildSkillTags(agentName: string): string[] {
   return tags.length > 0 ? Array.from(new Set(tags)) : ["agent"];
 }
 
-/** The bearer token of a REST read, or the 401 that tells a client how to retry. */
-function requireBearerToken(
-  request: Parameters<typeof extractBearerToken>[0],
-  reply: FastifyReply,
-): string {
-  const token = extractBearerToken(request);
-  if (!token) {
-    reply.header("WWW-Authenticate", 'Bearer realm="a2a"');
-    throw new ApiError(
-      401,
-      "Authorization header required. Use: Bearer <platform_token>",
-    );
-  }
-  return token;
-}
-
-/**
- * Run a usage read. A credential the agent does not accept is a 401; an
- * unknown agent, an unknown run or context, and one that belongs to another
- * caller all answer the same 404, so the endpoint never confirms that
- * something it will not show exists.
- */
-async function readUsage<T>(
-  reply: FastifyReply,
-  notFoundMessage: string,
-  read: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await read();
-  } catch (error) {
-    if (
-      error instanceof A2AV2RouterError &&
-      error.kind === A2AV2RouterErrorKind.FailedToResolveActor
-    ) {
-      reply.header(
-        "WWW-Authenticate",
-        'Bearer realm="a2a", error="invalid_token"',
-      );
-      throw new ApiError(401, "Invalid or unauthorized token");
-    }
-    if (error instanceof A2AV2RouterError || error instanceof A2AError) {
-      throw new ApiError(404, notFoundMessage);
-    }
-    throw error;
-  }
-}
-
 /** JSON-RPC error `code`/`message` for an error thrown during A2A handling. */
 function jsonRpcErrorParts(error: unknown): { code: number; message: string } {
   if (error instanceof A2AV2RouterError || error instanceof A2AError) {
@@ -1327,31 +1226,6 @@ class A2AV2Router {
       agentId: agent.id,
       taskId: params.taskId,
       fileId: params.fileId,
-    });
-  }
-
-  /** Usage of one of the caller's runs, for the run usage route. */
-  async getRunUsage(params: { agentId: string; runId: string; token: string }) {
-    const agent = await this.getAgentById(params.agentId);
-    const actor = await this.resolveActor(agent.id, params.token);
-    return this.manager.getRunUsage({
-      actor,
-      agentId: agent.id,
-      runId: params.runId,
-    });
-  }
-
-  /** Usage of one of the caller's conversations, for the context usage route. */
-  async getContextUsage(params: {
-    agentId: string;
-    contextId: string;
-    token: string;
-  }) {
-    const agent = await this.getAgentById(params.agentId);
-    const actor = await this.resolveActor(agent.id, params.token);
-    return this.manager.getContextUsage({
-      actor,
-      contextId: params.contextId,
     });
   }
 

@@ -62893,1320 +62893,6 @@
         }
       }
     },
-    "/v2/a2a/{agentId}/runs/{runId}/usage": {
-      "get": {
-        "tags": [
-          "A2A"
-        ],
-        "description": "Get metadata-only usage of one A2A run: model calls, tokens, and tool outcomes. The run id is a task id, or the messageId of a send that ran without a task.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "path",
-            "name": "agentId",
-            "required": true
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "path",
-            "name": "runId",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "runId": {
-                      "type": "string",
-                      "description": "The task id when the run has a task, otherwise the `messageId` of the message that started it."
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "task",
-                        "message"
-                      ]
-                    },
-                    "taskId": {
-                      "nullable": true,
-                      "type": "string"
-                    },
-                    "contextId": {
-                      "type": "string"
-                    },
-                    "agentId": {
-                      "nullable": true,
-                      "description": "The agent the run was sent to. Null for a `message` run and for a task whose agent was deleted.",
-                      "type": "string"
-                    },
-                    "invocationIds": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "The `messageId` of every message sent to this run, oldest first."
-                    },
-                    "state": {
-                      "nullable": true,
-                      "description": "The task's state. Null for a `message` run.",
-                      "type": "string",
-                      "enum": [
-                        "TASK_STATE_UNSPECIFIED",
-                        "TASK_STATE_SUBMITTED",
-                        "TASK_STATE_WORKING",
-                        "TASK_STATE_COMPLETED",
-                        "TASK_STATE_FAILED",
-                        "TASK_STATE_CANCELED",
-                        "TASK_STATE_INPUT_REQUIRED",
-                        "TASK_STATE_REJECTED",
-                        "TASK_STATE_AUTH_REQUIRED"
-                      ]
-                    },
-                    "startedAt": {
-                      "type": "string"
-                    },
-                    "endedAt": {
-                      "nullable": true,
-                      "description": "When the run settled. Null while `coverage` is `partial`.",
-                      "type": "string"
-                    },
-                    "asOf": {
-                      "type": "string",
-                      "description": "When these totals were read."
-                    },
-                    "coverage": {
-                      "type": "string",
-                      "enum": [
-                        "settled",
-                        "partial"
-                      ],
-                      "description": "`settled`: the work has ended and the totals will not change. `partial`: it may still be running, so the totals can grow."
-                    },
-                    "usage": {
-                      "type": "object",
-                      "properties": {
-                        "modelCalls": {
-                          "type": "object",
-                          "properties": {
-                            "total": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests sent to a model, one per attempt: a request that a model pool retried on another member counts once for each member it tried."
-                            },
-                            "failed": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests whose final answer was an error. An attempt a model pool recovered from is in `failedOver`, not here."
-                            },
-                            "failedOver": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Attempts that failed and were retried on another pool member."
-                            },
-                            "usageUnavailable": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests with no token counts at all, such as a refused attempt. They add nothing to `tokens`."
-                            },
-                            "inputEstimated": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests whose input token count is an estimate."
-                            },
-                            "direct": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests made by the agent the run was sent to."
-                            },
-                            "delegated": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests made by subagents the run delegated to. Included in `total`."
-                            }
-                          },
-                          "required": [
-                            "total",
-                            "failed",
-                            "failedOver",
-                            "usageUnavailable",
-                            "inputEstimated",
-                            "direct",
-                            "delegated"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "tokens": {
-                          "type": "object",
-                          "properties": {
-                            "input": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one."
-                            },
-                            "inputEstimated": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "The part of `input` that the platform estimated because the provider reported no count."
-                            },
-                            "cacheRead": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Tokens read from the prompt cache."
-                            },
-                            "cacheWrite": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Tokens written to the prompt cache, at any lifetime."
-                            },
-                            "cacheWrite1h": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition."
-                            },
-                            "output": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Output tokens, reasoning tokens included."
-                            },
-                            "reasoning": {
-                              "nullable": true,
-                              "description": "Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.",
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "total": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "`input` + `cacheRead` + `cacheWrite` + `output`."
-                            }
-                          },
-                          "required": [
-                            "input",
-                            "inputEstimated",
-                            "cacheRead",
-                            "cacheWrite",
-                            "cacheWrite1h",
-                            "output",
-                            "reasoning",
-                            "total"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "toolCalls": {
-                          "type": "object",
-                          "properties": {
-                            "total": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "`succeeded` + `failed` + `blocked` + `unknown`."
-                            },
-                            "succeeded": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "failed": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Executed tool calls that returned an error."
-                            },
-                            "blocked": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Tool calls a guardrail refused before they ran. They never executed, so they are in no other count."
-                            },
-                            "unknown": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Executed tool calls recorded without an outcome."
-                            }
-                          },
-                          "required": [
-                            "total",
-                            "succeeded",
-                            "failed",
-                            "blocked",
-                            "unknown"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "tools": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "toolName": {
-                                "nullable": true,
-                                "description": "Null when the tool call was recorded without a name.",
-                                "type": "string"
-                              },
-                              "serverName": {
-                                "type": "string"
-                              },
-                              "succeeded": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "failed": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "unknown": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              }
-                            },
-                            "required": [
-                              "toolName",
-                              "serverName",
-                              "succeeded",
-                              "failed",
-                              "unknown"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "description": "Executed tool calls by tool. Blocked calls are not listed: their names are not stored."
-                        },
-                        "agents": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "agentId": {
-                                "nullable": true,
-                                "description": "Null when the agent has since been deleted.",
-                                "type": "string"
-                              },
-                              "invocation": {
-                                "type": "string",
-                                "enum": [
-                                  "direct",
-                                  "delegated"
-                                ]
-                              },
-                              "parentAgentId": {
-                                "nullable": true,
-                                "description": "The agent that delegated to this one. Null for a direct call.",
-                                "type": "string"
-                              },
-                              "delegationPath": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                },
-                                "description": "Agent ids from the agent the run was sent to down to this one. Empty when the path was not recorded."
-                              },
-                              "modelCalls": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "tokens": {
-                                "type": "object",
-                                "properties": {
-                                  "input": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one."
-                                  },
-                                  "inputEstimated": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "The part of `input` that the platform estimated because the provider reported no count."
-                                  },
-                                  "cacheRead": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Tokens read from the prompt cache."
-                                  },
-                                  "cacheWrite": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Tokens written to the prompt cache, at any lifetime."
-                                  },
-                                  "cacheWrite1h": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition."
-                                  },
-                                  "output": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Output tokens, reasoning tokens included."
-                                  },
-                                  "reasoning": {
-                                    "nullable": true,
-                                    "description": "Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.",
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991
-                                  },
-                                  "total": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "`input` + `cacheRead` + `cacheWrite` + `output`."
-                                  }
-                                },
-                                "required": [
-                                  "input",
-                                  "inputEstimated",
-                                  "cacheRead",
-                                  "cacheWrite",
-                                  "cacheWrite1h",
-                                  "output",
-                                  "reasoning",
-                                  "total"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "required": [
-                              "agentId",
-                              "invocation",
-                              "parentAgentId",
-                              "delegationPath",
-                              "modelCalls",
-                              "tokens"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "description": "Model calls by the agent that made them."
-                        },
-                        "firstRecordAt": {
-                          "nullable": true,
-                          "description": "When the earliest counted model or tool call was recorded.",
-                          "type": "string"
-                        },
-                        "lastRecordAt": {
-                          "nullable": true,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "modelCalls",
-                        "tokens",
-                        "toolCalls",
-                        "tools",
-                        "agents",
-                        "firstRecordAt",
-                        "lastRecordAt"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "runId",
-                    "kind",
-                    "taskId",
-                    "contextId",
-                    "agentId",
-                    "invocationIds",
-                    "state",
-                    "startedAt",
-                    "endedAt",
-                    "asOf",
-                    "coverage",
-                    "usage"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v2/a2a/{agentId}/contexts/{contextId}/usage": {
-      "get": {
-        "tags": [
-          "A2A"
-        ],
-        "description": "Get metadata-only usage of an A2A conversation (context): a total, and the usage of each of its runs",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "path",
-            "name": "agentId",
-            "required": true
-          },
-          {
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "in": "path",
-            "name": "contextId",
-            "required": true
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "contextId": {
-                      "type": "string"
-                    },
-                    "asOf": {
-                      "type": "string"
-                    },
-                    "coverage": {
-                      "type": "string",
-                      "enum": [
-                        "settled",
-                        "partial"
-                      ],
-                      "description": "`settled` only when every run of the conversation is settled."
-                    },
-                    "runCount": {
-                      "type": "integer",
-                      "minimum": -9007199254740991,
-                      "maximum": 9007199254740991,
-                      "description": "Runs in the conversation."
-                    },
-                    "runsTruncated": {
-                      "type": "boolean",
-                      "description": "True when the conversation has more runs than one response lists. `usage` and `runs` then cover the most recent ones only."
-                    },
-                    "usage": {
-                      "type": "object",
-                      "properties": {
-                        "modelCalls": {
-                          "type": "object",
-                          "properties": {
-                            "total": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests sent to a model, one per attempt: a request that a model pool retried on another member counts once for each member it tried."
-                            },
-                            "failed": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests whose final answer was an error. An attempt a model pool recovered from is in `failedOver`, not here."
-                            },
-                            "failedOver": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Attempts that failed and were retried on another pool member."
-                            },
-                            "usageUnavailable": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests with no token counts at all, such as a refused attempt. They add nothing to `tokens`."
-                            },
-                            "inputEstimated": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests whose input token count is an estimate."
-                            },
-                            "direct": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests made by the agent the run was sent to."
-                            },
-                            "delegated": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Requests made by subagents the run delegated to. Included in `total`."
-                            }
-                          },
-                          "required": [
-                            "total",
-                            "failed",
-                            "failedOver",
-                            "usageUnavailable",
-                            "inputEstimated",
-                            "direct",
-                            "delegated"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "tokens": {
-                          "type": "object",
-                          "properties": {
-                            "input": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one."
-                            },
-                            "inputEstimated": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "The part of `input` that the platform estimated because the provider reported no count."
-                            },
-                            "cacheRead": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Tokens read from the prompt cache."
-                            },
-                            "cacheWrite": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Tokens written to the prompt cache, at any lifetime."
-                            },
-                            "cacheWrite1h": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition."
-                            },
-                            "output": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Output tokens, reasoning tokens included."
-                            },
-                            "reasoning": {
-                              "nullable": true,
-                              "description": "Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.",
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "total": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "`input` + `cacheRead` + `cacheWrite` + `output`."
-                            }
-                          },
-                          "required": [
-                            "input",
-                            "inputEstimated",
-                            "cacheRead",
-                            "cacheWrite",
-                            "cacheWrite1h",
-                            "output",
-                            "reasoning",
-                            "total"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "toolCalls": {
-                          "type": "object",
-                          "properties": {
-                            "total": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "`succeeded` + `failed` + `blocked` + `unknown`."
-                            },
-                            "succeeded": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991
-                            },
-                            "failed": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Executed tool calls that returned an error."
-                            },
-                            "blocked": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Tool calls a guardrail refused before they ran. They never executed, so they are in no other count."
-                            },
-                            "unknown": {
-                              "type": "integer",
-                              "minimum": -9007199254740991,
-                              "maximum": 9007199254740991,
-                              "description": "Executed tool calls recorded without an outcome."
-                            }
-                          },
-                          "required": [
-                            "total",
-                            "succeeded",
-                            "failed",
-                            "blocked",
-                            "unknown"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "tools": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "toolName": {
-                                "nullable": true,
-                                "description": "Null when the tool call was recorded without a name.",
-                                "type": "string"
-                              },
-                              "serverName": {
-                                "type": "string"
-                              },
-                              "succeeded": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "failed": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "unknown": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              }
-                            },
-                            "required": [
-                              "toolName",
-                              "serverName",
-                              "succeeded",
-                              "failed",
-                              "unknown"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "description": "Executed tool calls by tool. Blocked calls are not listed: their names are not stored."
-                        },
-                        "agents": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "agentId": {
-                                "nullable": true,
-                                "description": "Null when the agent has since been deleted.",
-                                "type": "string"
-                              },
-                              "invocation": {
-                                "type": "string",
-                                "enum": [
-                                  "direct",
-                                  "delegated"
-                                ]
-                              },
-                              "parentAgentId": {
-                                "nullable": true,
-                                "description": "The agent that delegated to this one. Null for a direct call.",
-                                "type": "string"
-                              },
-                              "delegationPath": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                },
-                                "description": "Agent ids from the agent the run was sent to down to this one. Empty when the path was not recorded."
-                              },
-                              "modelCalls": {
-                                "type": "integer",
-                                "minimum": -9007199254740991,
-                                "maximum": 9007199254740991
-                              },
-                              "tokens": {
-                                "type": "object",
-                                "properties": {
-                                  "input": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one."
-                                  },
-                                  "inputEstimated": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "The part of `input` that the platform estimated because the provider reported no count."
-                                  },
-                                  "cacheRead": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Tokens read from the prompt cache."
-                                  },
-                                  "cacheWrite": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Tokens written to the prompt cache, at any lifetime."
-                                  },
-                                  "cacheWrite1h": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition."
-                                  },
-                                  "output": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Output tokens, reasoning tokens included."
-                                  },
-                                  "reasoning": {
-                                    "nullable": true,
-                                    "description": "Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.",
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991
-                                  },
-                                  "total": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "`input` + `cacheRead` + `cacheWrite` + `output`."
-                                  }
-                                },
-                                "required": [
-                                  "input",
-                                  "inputEstimated",
-                                  "cacheRead",
-                                  "cacheWrite",
-                                  "cacheWrite1h",
-                                  "output",
-                                  "reasoning",
-                                  "total"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "required": [
-                              "agentId",
-                              "invocation",
-                              "parentAgentId",
-                              "delegationPath",
-                              "modelCalls",
-                              "tokens"
-                            ],
-                            "additionalProperties": false
-                          },
-                          "description": "Model calls by the agent that made them."
-                        },
-                        "firstRecordAt": {
-                          "nullable": true,
-                          "description": "When the earliest counted model or tool call was recorded.",
-                          "type": "string"
-                        },
-                        "lastRecordAt": {
-                          "nullable": true,
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "modelCalls",
-                        "tokens",
-                        "toolCalls",
-                        "tools",
-                        "agents",
-                        "firstRecordAt",
-                        "lastRecordAt"
-                      ],
-                      "additionalProperties": false,
-                      "description": "The sum of `runs`. Each model and tool call belongs to one run, so nothing is counted twice."
-                    },
-                    "runs": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "runId": {
-                            "type": "string",
-                            "description": "The task id when the run has a task, otherwise the `messageId` of the message that started it."
-                          },
-                          "kind": {
-                            "type": "string",
-                            "enum": [
-                              "task",
-                              "message"
-                            ]
-                          },
-                          "taskId": {
-                            "nullable": true,
-                            "type": "string"
-                          },
-                          "contextId": {
-                            "type": "string"
-                          },
-                          "agentId": {
-                            "nullable": true,
-                            "description": "The agent the run was sent to. Null for a `message` run and for a task whose agent was deleted.",
-                            "type": "string"
-                          },
-                          "invocationIds": {
-                            "type": "array",
-                            "items": {
-                              "type": "string"
-                            },
-                            "description": "The `messageId` of every message sent to this run, oldest first."
-                          },
-                          "state": {
-                            "nullable": true,
-                            "description": "The task's state. Null for a `message` run.",
-                            "type": "string",
-                            "enum": [
-                              "TASK_STATE_UNSPECIFIED",
-                              "TASK_STATE_SUBMITTED",
-                              "TASK_STATE_WORKING",
-                              "TASK_STATE_COMPLETED",
-                              "TASK_STATE_FAILED",
-                              "TASK_STATE_CANCELED",
-                              "TASK_STATE_INPUT_REQUIRED",
-                              "TASK_STATE_REJECTED",
-                              "TASK_STATE_AUTH_REQUIRED"
-                            ]
-                          },
-                          "startedAt": {
-                            "type": "string"
-                          },
-                          "endedAt": {
-                            "nullable": true,
-                            "description": "When the run settled. Null while `coverage` is `partial`.",
-                            "type": "string"
-                          },
-                          "asOf": {
-                            "type": "string",
-                            "description": "When these totals were read."
-                          },
-                          "coverage": {
-                            "type": "string",
-                            "enum": [
-                              "settled",
-                              "partial"
-                            ],
-                            "description": "`settled`: the work has ended and the totals will not change. `partial`: it may still be running, so the totals can grow."
-                          },
-                          "usage": {
-                            "type": "object",
-                            "properties": {
-                              "modelCalls": {
-                                "type": "object",
-                                "properties": {
-                                  "total": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Requests sent to a model, one per attempt: a request that a model pool retried on another member counts once for each member it tried."
-                                  },
-                                  "failed": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Requests whose final answer was an error. An attempt a model pool recovered from is in `failedOver`, not here."
-                                  },
-                                  "failedOver": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Attempts that failed and were retried on another pool member."
-                                  },
-                                  "usageUnavailable": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Requests with no token counts at all, such as a refused attempt. They add nothing to `tokens`."
-                                  },
-                                  "inputEstimated": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Requests whose input token count is an estimate."
-                                  },
-                                  "direct": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Requests made by the agent the run was sent to."
-                                  },
-                                  "delegated": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Requests made by subagents the run delegated to. Included in `total`."
-                                  }
-                                },
-                                "required": [
-                                  "total",
-                                  "failed",
-                                  "failedOver",
-                                  "usageUnavailable",
-                                  "inputEstimated",
-                                  "direct",
-                                  "delegated"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "tokens": {
-                                "type": "object",
-                                "properties": {
-                                  "input": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one."
-                                  },
-                                  "inputEstimated": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "The part of `input` that the platform estimated because the provider reported no count."
-                                  },
-                                  "cacheRead": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Tokens read from the prompt cache."
-                                  },
-                                  "cacheWrite": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Tokens written to the prompt cache, at any lifetime."
-                                  },
-                                  "cacheWrite1h": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition."
-                                  },
-                                  "output": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Output tokens, reasoning tokens included."
-                                  },
-                                  "reasoning": {
-                                    "nullable": true,
-                                    "description": "Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.",
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991
-                                  },
-                                  "total": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "`input` + `cacheRead` + `cacheWrite` + `output`."
-                                  }
-                                },
-                                "required": [
-                                  "input",
-                                  "inputEstimated",
-                                  "cacheRead",
-                                  "cacheWrite",
-                                  "cacheWrite1h",
-                                  "output",
-                                  "reasoning",
-                                  "total"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "toolCalls": {
-                                "type": "object",
-                                "properties": {
-                                  "total": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "`succeeded` + `failed` + `blocked` + `unknown`."
-                                  },
-                                  "succeeded": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991
-                                  },
-                                  "failed": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Executed tool calls that returned an error."
-                                  },
-                                  "blocked": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Tool calls a guardrail refused before they ran. They never executed, so they are in no other count."
-                                  },
-                                  "unknown": {
-                                    "type": "integer",
-                                    "minimum": -9007199254740991,
-                                    "maximum": 9007199254740991,
-                                    "description": "Executed tool calls recorded without an outcome."
-                                  }
-                                },
-                                "required": [
-                                  "total",
-                                  "succeeded",
-                                  "failed",
-                                  "blocked",
-                                  "unknown"
-                                ],
-                                "additionalProperties": false
-                              },
-                              "tools": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "toolName": {
-                                      "nullable": true,
-                                      "description": "Null when the tool call was recorded without a name.",
-                                      "type": "string"
-                                    },
-                                    "serverName": {
-                                      "type": "string"
-                                    },
-                                    "succeeded": {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    },
-                                    "failed": {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    },
-                                    "unknown": {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    }
-                                  },
-                                  "required": [
-                                    "toolName",
-                                    "serverName",
-                                    "succeeded",
-                                    "failed",
-                                    "unknown"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "description": "Executed tool calls by tool. Blocked calls are not listed: their names are not stored."
-                              },
-                              "agents": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "agentId": {
-                                      "nullable": true,
-                                      "description": "Null when the agent has since been deleted.",
-                                      "type": "string"
-                                    },
-                                    "invocation": {
-                                      "type": "string",
-                                      "enum": [
-                                        "direct",
-                                        "delegated"
-                                      ]
-                                    },
-                                    "parentAgentId": {
-                                      "nullable": true,
-                                      "description": "The agent that delegated to this one. Null for a direct call.",
-                                      "type": "string"
-                                    },
-                                    "delegationPath": {
-                                      "type": "array",
-                                      "items": {
-                                        "type": "string"
-                                      },
-                                      "description": "Agent ids from the agent the run was sent to down to this one. Empty when the path was not recorded."
-                                    },
-                                    "modelCalls": {
-                                      "type": "integer",
-                                      "minimum": -9007199254740991,
-                                      "maximum": 9007199254740991
-                                    },
-                                    "tokens": {
-                                      "type": "object",
-                                      "properties": {
-                                        "input": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991,
-                                          "description": "Uncached input tokens. Cache reads and writes are counted in their own fields and never in this one."
-                                        },
-                                        "inputEstimated": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991,
-                                          "description": "The part of `input` that the platform estimated because the provider reported no count."
-                                        },
-                                        "cacheRead": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991,
-                                          "description": "Tokens read from the prompt cache."
-                                        },
-                                        "cacheWrite": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991,
-                                          "description": "Tokens written to the prompt cache, at any lifetime."
-                                        },
-                                        "cacheWrite1h": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991,
-                                          "description": "The part of `cacheWrite` written with a one-hour lifetime. A subset, not an addition."
-                                        },
-                                        "output": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991,
-                                          "description": "Output tokens, reasoning tokens included."
-                                        },
-                                        "reasoning": {
-                                          "nullable": true,
-                                          "description": "Reasoning tokens, a subset of `output`. Null: the platform does not store this breakdown, so it is unavailable, not zero.",
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991
-                                        },
-                                        "total": {
-                                          "type": "integer",
-                                          "minimum": -9007199254740991,
-                                          "maximum": 9007199254740991,
-                                          "description": "`input` + `cacheRead` + `cacheWrite` + `output`."
-                                        }
-                                      },
-                                      "required": [
-                                        "input",
-                                        "inputEstimated",
-                                        "cacheRead",
-                                        "cacheWrite",
-                                        "cacheWrite1h",
-                                        "output",
-                                        "reasoning",
-                                        "total"
-                                      ],
-                                      "additionalProperties": false
-                                    }
-                                  },
-                                  "required": [
-                                    "agentId",
-                                    "invocation",
-                                    "parentAgentId",
-                                    "delegationPath",
-                                    "modelCalls",
-                                    "tokens"
-                                  ],
-                                  "additionalProperties": false
-                                },
-                                "description": "Model calls by the agent that made them."
-                              },
-                              "firstRecordAt": {
-                                "nullable": true,
-                                "description": "When the earliest counted model or tool call was recorded.",
-                                "type": "string"
-                              },
-                              "lastRecordAt": {
-                                "nullable": true,
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "modelCalls",
-                              "tokens",
-                              "toolCalls",
-                              "tools",
-                              "agents",
-                              "firstRecordAt",
-                              "lastRecordAt"
-                            ],
-                            "additionalProperties": false
-                          }
-                        },
-                        "required": [
-                          "runId",
-                          "kind",
-                          "taskId",
-                          "contextId",
-                          "agentId",
-                          "invocationIds",
-                          "state",
-                          "startedAt",
-                          "endedAt",
-                          "asOf",
-                          "coverage",
-                          "usage"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "description": "Newest first."
-                    }
-                  },
-                  "required": [
-                    "contextId",
-                    "asOf",
-                    "coverage",
-                    "runCount",
-                    "runsTruncated",
-                    "usage",
-                    "runs"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v2/a2a/{agentId}": {
       "post": {
         "tags": [
@@ -175121,6 +173807,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -322500,7 +321187,7 @@
         "tags": [
           "LLM Proxy Logs"
         ],
-        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
+        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization. [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read-metadata`](/docs/reference/permissions#log:read-metadata): List your own LLM sessions with usage and tool outcomes, without prompts or responses\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
         "parameters": [
           {
             "schema": {
@@ -322600,6 +321287,28 @@
             "name": "sessionId",
             "required": false,
             "description": "Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "description": "Only the requests of this run (X-Archestra-Run-Id; an A2A task ID, or the messageId of a send without a task). Each session then sums just this run."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "sessionOrRunId",
+            "required": false,
+            "description": "A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole."
           },
           {
             "schema": {
@@ -322996,6 +321705,34 @@
                             "nullable": true,
                             "description": "Name of the knowledge-base connector a knowledge:* session ran for, when exactly one connector owns it.",
                             "type": "string"
+                          },
+                          "toolCalls": {
+                            "description": "Tool call outcomes of the session, or of the run when runId is set. Present only when the request filters by sessionId, runId or sessionOrRunId. Recorded with Metadata only log content too.",
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "number",
+                                "description": "Every tool call: the three outcomes below, plus calls logged before outcomes were recorded."
+                              },
+                              "succeeded": {
+                                "type": "number"
+                              },
+                              "failed": {
+                                "type": "number",
+                                "description": "Calls that ran and returned an error."
+                              },
+                              "blocked": {
+                                "type": "number",
+                                "description": "Calls guardrails stopped before they ran."
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "succeeded",
+                              "failed",
+                              "blocked"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -323312,7 +322049,7 @@
           "kind": "static",
           "note": "`log:read` returns the caller's sessions. `log:admin` includes every session in the active organization.",
           "permissions": [
-            "log:read"
+            "log:read-metadata"
           ]
         }
       }
@@ -522052,6 +520789,7 @@
                                   "query",
                                   "impersonate",
                                   "full-view",
+                                  "read-metadata",
                                   "admin"
                                 ]
                               }
@@ -522411,6 +521149,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -522464,6 +521203,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -522811,6 +521551,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -523122,6 +521863,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -523197,6 +521939,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -613407,6 +612150,7 @@
                               "query",
                               "impersonate",
                               "full-view",
+                              "read-metadata",
                               "admin"
                             ]
                           }
@@ -613691,6 +612435,7 @@
                         "query",
                         "impersonate",
                         "full-view",
+                        "read-metadata",
                         "admin"
                       ]
                     }

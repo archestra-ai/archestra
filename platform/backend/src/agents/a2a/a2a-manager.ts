@@ -35,11 +35,6 @@ import {
   decideCallerHitlReviews,
 } from "@/openappa/a2a-hitl-review";
 import { validateMCPGatewayToken } from "@/routes/mcp-gateway/utils";
-import {
-  findA2AUsageRun,
-  getA2AContextUsage,
-  getA2ARunUsage,
-} from "@/services/a2a-usage";
 import { persistAgentRunInputs } from "@/services/agent-runtime/input-files";
 import {
   resolveAgentRuntime,
@@ -58,7 +53,6 @@ import type {
 } from "@/types";
 import type { A2AAttachment } from "@/types/a2a-attachment";
 import { isTerminalA2ATaskState } from "@/types/a2a-task";
-import type { A2AContextUsage, A2ARunUsage } from "@/types/a2a-usage";
 import {
   type OutboundUrlRejection,
   validateOutboundUrl,
@@ -584,9 +578,7 @@ export class A2AManager {
           },
           userId: actor.kind === "user" ? actor.id : null,
           sessionId: systemParams?.sessionId,
-          // The summary is work this send caused. Its task may not exist yet,
-          // so it is filed under the send's own message id, which the usage
-          // read resolves to the same run (see services/a2a-usage.ts).
+          // Filed under the run this send belongs to (see executeRun below).
           usageRunId: fullTaskMode
             ? (task?.id ?? request.message.messageId)
             : undefined,
@@ -786,12 +778,11 @@ export class A2AManager {
               oauthExecution: actor.oauthExecution,
               sessionId,
               runId: runOpts.taskId,
-              // The protocol surface records every send's usage under a run:
-              // its task, or the send's own message when it has none.
+              // The protocol surface files every send's model and tool calls
+              // under a run id the client knows: its task id, or the send's
+              // own messageId when it has no task. The LLM logs filter by it.
               usageRunId: fullTaskMode
-                ? (runOpts.taskId ??
-                  task?.id ??
-                  persistedContextUserMessage?.id)
+                ? (runOpts.taskId ?? task?.id ?? request.message.messageId)
                 : undefined,
               source: systemParams?.source,
               // A chat posts a paused review to the requester (see ChatOps).
@@ -1629,65 +1620,6 @@ export class A2AManager {
     if (!delivered) return null;
     return await fileStore.getDeliveredByA2ATask({
       fileId: params.fileId,
-      organizationId: params.actor.organizationId,
-    });
-  }
-
-  /**
-   * Metadata-only usage of one run, named by its task id or by the
-   * `messageId` of the send that started it. A caller reads only runs of its
-   * own contexts; any other run answers exactly like one that does not exist.
-   */
-  public async getRunUsage(params: {
-    actor: A2AActor;
-    agentId: string;
-    runId: string;
-  }): Promise<A2ARunUsage> {
-    const run = await findA2AUsageRun(params.runId);
-    if (!run) throw new A2AError(A2AErrorKind.TaskNotFound);
-    const contextId =
-      run.kind === "task" ? run.task.contextId : run.message.contextId;
-    try {
-      await A2AContextManager.findAndValidateContext(contextId, params.actor, {
-        trustedActorAccess: Boolean(this.config.trustedContextAccess),
-      });
-    } catch (error) {
-      if (
-        error instanceof A2AError &&
-        error.kind === A2AErrorKind.ContextNotFound
-      ) {
-        throw new A2AError(A2AErrorKind.TaskNotFound);
-      }
-      throw error;
-    }
-    if (
-      run.kind === "task" &&
-      run.task.agentId &&
-      run.task.agentId !== params.agentId
-    ) {
-      throw new A2AError(A2AErrorKind.TaskNotFound);
-    }
-    return getA2ARunUsage({
-      run,
-      organizationId: params.actor.organizationId,
-    });
-  }
-
-  /**
-   * Metadata-only usage of a conversation and of each of its runs. The
-   * context must belong to the caller, as for every other context read.
-   */
-  public async getContextUsage(params: {
-    actor: A2AActor;
-    contextId: string;
-  }): Promise<A2AContextUsage> {
-    const context = await A2AContextManager.findAndValidateContext(
-      params.contextId,
-      params.actor,
-      { trustedActorAccess: Boolean(this.config.trustedContextAccess) },
-    );
-    return getA2AContextUsage({
-      contextId: context.id,
       organizationId: params.actor.organizationId,
     });
   }

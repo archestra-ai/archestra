@@ -203,7 +203,14 @@ vi.mock("@/components/llm-provider-api-key-form", () => ({
     clientId: "",
     subscriptionId: "",
   }),
+  deserializeVertexAiSettings: () => ({
+    project: "",
+    location: "",
+    workloadIdentityProvider: "",
+    serviceAccount: "",
+  }),
   serializeAzureIdentity: () => null,
+  serializeVertexAiSettings: () => null,
   PROVIDER_CONFIG: {
     anthropic: { icon: "/anthropic.svg", name: "Anthropic" },
     gemini: { icon: "/gemini.svg", name: "Gemini" },

@@ -50,6 +50,7 @@ import {
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   PROVIDER_CONFIG,
+  serializeVertexAiSettings,
 } from "@/components/llm-provider-api-key-form";
 import { LoadingWrapper } from "@/components/loading";
 import { QueryLoadError } from "@/components/query-load-error";
@@ -200,6 +201,7 @@ function AddApiKeyDialog({
       provider: formValues.provider,
       azureEntraIdEnabled: azureOpenAiEntraIdEnabled === true,
       anthropicKeylessAuthEnabled: anthropicKeylessAuthEnabled === true,
+      geminiVertexAiEnabled: geminiVertexAiEnabled === true,
     }) ||
       formValues.apiKey);
 
@@ -213,6 +215,7 @@ function AddApiKeyDialog({
         apiKey: isBedrockSigV4 ? undefined : values.apiKey || undefined,
         baseUrl: values.baseUrl || undefined,
         inferenceBaseUrl: values.inferenceBaseUrl || undefined,
+        vertexAiSettings: serializeVertexAiSettings(values) ?? undefined,
         shared: true,
         isPrimary: values.isPrimary,
 

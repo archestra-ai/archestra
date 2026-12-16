@@ -134,6 +134,7 @@ class ModelSyncService {
       const providerModels = await fetcher(apiKeyValue, baseUrl, extraHeaders, {
         providerApiKeyId: apiKeyId,
         azureIdentity: credentialRow?.azureIdentity,
+        vertexAiSettings: credentialRow?.vertexAiSettings,
       });
       if (credentialRow?.requiresReauthentication) {
         await LlmProviderApiKeyModel.setRequiresReauthentication({

@@ -39,6 +39,7 @@ import {
   A2ATaskModel,
   AgentRunModel,
   AgentWorkspaceModel,
+  LlmProviderApiKeyModel,
   ModelModel,
   OrganizationModel,
   VirtualApiKeyModel,
@@ -59,7 +60,14 @@ import { resolveAgentRunLimits } from "@/services/agent-runtime/runtime-tiers";
 import { getObservedClaudeCodeToolTokenCount } from "@/services/claude-code-tool-token-count";
 import { llmToolCallSessions } from "@/services/llm-tool-call-sessions";
 import { buildClaudeMcpToolDefinitions } from "@/services/mcp-tool-token-estimate";
-import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import {
+  accessGrants,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "@/test";
 import { setupTestCacheManager } from "@/test/cache-manager";
 import { createAnthropicTestClient } from "@/test/llm-provider-stubs";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
@@ -1568,6 +1576,131 @@ describe("Anthropic count_tokens passthrough", () => {
 
     expect(response.statusCode).toBe(200);
     expect(forwardedBodies).toEqual([payload]);
+  });
+});
+
+describe("Anthropic count_tokens through a key with its own base URL", () => {
+  let defaultUpstream: FastifyInstance;
+  let keyUpstream: FastifyInstance;
+  let defaultUpstreamHits: number;
+  let keyUpstreamRequests: Array<{
+    url: string;
+    headers: Record<string, string | string[] | undefined>;
+  }>;
+  let keyUpstreamReply: { status: number; body: unknown };
+  let agentId: string;
+  let virtualKey: string;
+
+  beforeEach(async ({ makeAgent, makeSecret, makeLlmProviderApiKey }) => {
+    defaultUpstreamHits = 0;
+    defaultUpstream = Fastify();
+    defaultUpstream.all("/*", async (_request, reply) => {
+      defaultUpstreamHits++;
+      return reply.code(401).send({ type: "error" });
+    });
+    config.llm.anthropic.baseUrl = await defaultUpstream.listen({
+      port: 0,
+      host: "127.0.0.1",
+    });
+
+    keyUpstreamRequests = [];
+    keyUpstreamReply = { status: 200, body: { input_tokens: 42 } };
+    keyUpstream = Fastify();
+    keyUpstream.post(
+      "/inference/v1/messages/count_tokens",
+      (request, reply) => {
+        keyUpstreamRequests.push({
+          url: request.url,
+          headers: request.headers,
+        });
+        return reply.code(keyUpstreamReply.status).send(keyUpstreamReply.body);
+      },
+    );
+    const keyUpstreamUrl = await keyUpstream.listen({
+      port: 0,
+      host: "127.0.0.1",
+    });
+
+    const agent = await makeAgent({ name: "count_tokens key endpoint" });
+    agentId = agent.id;
+    const secret = await makeSecret({
+      secret: { apiKey: "fw-compatible-key" },
+    });
+    const providerKey = await makeLlmProviderApiKey(
+      agent.organizationId,
+      secret.id,
+      { provider: "anthropic", baseUrl: `${keyUpstreamUrl}/inference` },
+    );
+    await LlmProviderApiKeyModel.update(providerKey.id, {
+      extraHeaders: { "x-gateway-tenant": "team-a" },
+    });
+    virtualKey = (
+      await VirtualApiKeyModel.create({
+        organizationId: agent.organizationId,
+        name: "count_tokens key endpoint",
+        ...accessGrants("org"),
+        providerApiKeys: [
+          { provider: "anthropic", providerApiKeyId: providerKey.id },
+        ],
+      })
+    ).value;
+  });
+
+  afterEach(async () => {
+    await defaultUpstream.close();
+    await keyUpstream.close();
+  });
+
+  async function countTokens() {
+    const app = Fastify().withTypeProvider<ZodTypeProvider>();
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    app.setErrorHandler(handleServerError);
+    await app.register(anthropicProxyRoutes);
+    try {
+      return await app.inject({
+        method: "POST",
+        url: `/v1/anthropic/${agentId}/v1/messages/count_tokens`,
+        headers: {
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          authorization: `Bearer ${virtualKey}`,
+        },
+        payload: JSON.stringify({
+          model: "accounts/fireworks/models/kimi-k2",
+          messages: [{ role: "user", content: "hi" }],
+        }),
+      });
+    } finally {
+      await app.close();
+    }
+  }
+
+  test("sends the call to the key's base URL with the key and its extra headers", async () => {
+    const response = await countTokens();
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ input_tokens: 42 });
+    expect(defaultUpstreamHits).toBe(0);
+    expect(keyUpstreamRequests).toHaveLength(1);
+    const [forwarded] = keyUpstreamRequests;
+    expect(forwarded.url).toBe("/inference/v1/messages/count_tokens");
+    expect(forwarded.headers["x-api-key"]).toBe("fw-compatible-key");
+    expect(forwarded.headers["x-gateway-tenant"]).toBe("team-a");
+    expect(forwarded.headers.authorization).toBeUndefined();
+  });
+
+  test("relays the endpoint's own answer when it does not count tokens", async () => {
+    keyUpstreamReply = {
+      status: 404,
+      body: { error: { message: "Not found" } },
+    };
+
+    const response = await countTokens();
+
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toEqual({ error: { message: "Not found" } });
+    expect(defaultUpstreamHits).toBe(0);
   });
 });
 

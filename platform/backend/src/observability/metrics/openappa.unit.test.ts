@@ -169,14 +169,16 @@ test.each([
 
 test("a failed helper consult counts its cause; other outcomes count no failure", async () => {
   initializeOpenappaMetrics();
+  // The bridge's outcome carries its reason too; none of it may reach a label.
+  const failed = {
+    kind: "failed",
+    cause: "helper_exited",
+    reason: "private helper output",
+    exitStatus: 1,
+  } as const;
   observeOpenappaHelperConsult({
     cohort: "github_context",
-    outcome: {
-      kind: "failed",
-      cause: "helper_exited",
-      reason: "private helper output",
-      exitStatus: 1,
-    },
+    outcome: failed,
     skipped: false,
     seconds: 0.7,
   });

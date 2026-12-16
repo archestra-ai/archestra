@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise
 import client from "prom-client";
-import type { HelperConsultOutcome } from "@/openappa/helper-bridge";
 
 const hooks = new Set([
   "session_start",
@@ -50,8 +49,14 @@ const annotatorOutcomes = new Set([
  */
 export type HelperCohort = "github_context" | "audience" | "other" | "unknown";
 
-/** A consult that threw instead of settling to an outcome. */
-type HelperConsultError = { kind: "error" };
+/**
+ * How a helper consult ended, as the bridge's outcome or `error` when it threw.
+ * Spelled out here: this module sits below the OpenAPPA code it measures.
+ */
+type HelperConsultEnd =
+  | { kind: "answered"; answer: Record<string, unknown> }
+  | { kind: "failed"; cause: string }
+  | { kind: "not_found" | "busy" | "timed_out" | "error" };
 
 /**
  * A settled consult. `null` ran the helper for a null answer; `skipped` is the
@@ -61,10 +66,10 @@ type HelperOutcomeLabel =
   | "answered"
   | "null"
   | "skipped"
-  | Exclude<(HelperConsultOutcome | HelperConsultError)["kind"], "answered">;
+  | Exclude<HelperConsultEnd["kind"], "answered">;
 
 export function helperOutcomeLabel(
-  outcome: HelperConsultOutcome | HelperConsultError,
+  outcome: HelperConsultEnd,
   skipped: boolean,
 ): HelperOutcomeLabel {
   if (outcome.kind !== "answered") return outcome.kind;
@@ -118,7 +123,7 @@ export function initializeOpenappaMetrics(): void {
 /** Records one settled battery helper consult. */
 export function observeOpenappaHelperConsult(params: {
   cohort: HelperCohort;
-  outcome: HelperConsultOutcome | HelperConsultError;
+  outcome: HelperConsultEnd;
   skipped: boolean;
   seconds: number;
 }): void {

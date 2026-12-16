@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { callRuling } from "@/test/openappa-rulings";
+import { callOutcome } from "@/test/openappa-rulings";
 import { environmentView, lowerEnvironmentLevels } from "./environment-levels";
 import {
   type MoveEnvironment,
@@ -668,6 +668,39 @@ requires = { attention = ["human-approval"] }
     expectSameRulings({ root, environments: list, move });
   });
 
+  test("a rule routed to an annotator an environment's policy declares under the same name stays at the root for that environment, which would route it to its own", () => {
+    // Launch's own refund-check reviews its exports; refunds go to the root's.
+    const launch = `[[policy.annotator]]
+name = "refund-check"
+builtin = "archestra"
+audiences = ["self"]
+
+[[policy.tool]]
+name = "payments_api__export_ledger"
+annotator = "refund-check"
+`;
+    const list = environments({ [LAUNCH]: launch });
+    const move = planned({ root: ROOT, environments: list });
+
+    expect(ruleOf(move, "payments_api__refund_payment")).toMatchObject({
+      copiedTo: [EXPLORE],
+      kept: [
+        {
+          kind: "refused",
+          environment: LAUNCH,
+          errors: [
+            "It routes calls to the annotator refund-check, and this environment's policy declares its own annotator of that name: there, calls would go to that one. Rename one of the two annotators.",
+          ],
+        },
+      ],
+    });
+    expect(move.levels.get(LAUNCH) ?? launch).not.toContain(
+      "payments_api__refund_payment",
+    );
+    expect(move.root).toContain('name = "payments_api__refund_payment"');
+    expectSameRulings({ root: ROOT, environments: list, move });
+  });
+
   test("the wildcard and a host's tools hold no rule back", () => {
     const root = `[policy]
 version = 2
@@ -878,8 +911,12 @@ function expectSameRulings(params: {
 }) {
   const { move } = params;
   const list = params.environments;
-  const before = views(list, (environment) => environment.level, params.root);
-  const after = views(
+  const before = composed(
+    list,
+    (environment) => environment.level,
+    params.root,
+  );
+  const after = composed(
     list,
     (environment) => move.levels.get(environment.key) ?? environment.level,
     move.root,
@@ -888,31 +925,44 @@ function expectSameRulings(params: {
     key: "default",
     servers: params.defaultServers ?? DEFAULT_SERVERS,
   };
+  const outcome = (
+    policy: ReturnType<typeof composed>,
+    key: string,
+    servers: readonly string[],
+    server: string,
+    tool: string,
+  ) =>
+    callOutcome({
+      view: policy.views.get(key) as string,
+      composed: policy.content,
+      // A server composition tells apart is ruled under its identity.
+      ruledAs:
+        policy.keys.includes(key) && servers.includes(server)
+          ? `${server}.${key}`
+          : server,
+      server,
+      tool,
+    });
   for (const environment of [builtIn, ...list])
     for (const server of environment.servers)
       for (const tool of TOOLS[server as keyof typeof TOOLS] ?? [])
         expect(
-          callRuling({
-            view: after.get(environment.key) as string,
-            server,
-            tool,
-          }),
+          outcome(after, environment.key, environment.servers, server, tool),
           `${server}__${tool} in ${environment.key}`,
         ).toEqual(
-          callRuling({
-            view: before.get(environment.key) as string,
-            server,
-            tool,
-          }),
+          outcome(before, environment.key, environment.servers, server, tool),
         );
 }
 
-/** Each environment's view of the composed policy, the built-in one's too. */
-function views(
+/**
+ * The composed policy, with each environment's view of it, the built-in
+ * one's too.
+ */
+function composed(
   list: readonly MoveEnvironment[],
   level: (environment: MoveEnvironment) => string,
   root: string,
-): Map<string, string> {
+) {
   const lowered = lowerEnvironmentLevels({
     root,
     levels: list.map((environment) => ({
@@ -921,10 +971,14 @@ function views(
       servers: environment.servers,
     })),
   });
-  return new Map(
-    ["default", ...list.map((environment) => environment.key)].map((key) => [
-      key,
-      environmentView({ composed: lowered.content, key, keys: lowered.keys }),
-    ]),
-  );
+  return {
+    content: lowered.content,
+    keys: lowered.keys,
+    views: new Map(
+      ["default", ...list.map((environment) => environment.key)].map((key) => [
+        key,
+        environmentView({ composed: lowered.content, key, keys: lowered.keys }),
+      ]),
+    ),
+  };
 }

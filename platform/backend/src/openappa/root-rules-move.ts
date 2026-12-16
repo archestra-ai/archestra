@@ -209,6 +209,23 @@ export function plannedRootRulesMove(params: {
     const unreadable = environmentLevelErrors(environment.level, {
       defaultName,
     });
+    // A rule copied here routes to the environment's own annotator of the
+    // name it gives, where the policy declares one: not to the root's.
+    const declared = new Set(
+      (() => {
+        const list = asRecord(
+          parsePolicyToml(environment.level)?.policy,
+        )?.annotator;
+        return Array.isArray(list)
+          ? list.flatMap((entry) => {
+              const annotator = asRecord(entry);
+              return annotator && typeof annotator.name === "string"
+                ? [annotator.name]
+                : [];
+            })
+          : [];
+      })(),
+    );
     const copied = new Set<number>();
     // The calls each rule that stays here could rule, in order.
     const standing: Array<Claim & { label: string }> = [];
@@ -241,10 +258,15 @@ export function plannedRootRulesMove(params: {
           ? []
           : unreadable.length > 0
             ? unreadable
-            : environmentLevelErrors(
-                stringifyToml({ policy: { tool: [rule] } }),
-                { defaultName },
-              );
+            : typeof rule?.annotator === "string" &&
+                declared.has(rule.annotator)
+              ? [
+                  `It routes calls to the annotator ${rule.annotator}, and this environment's policy declares its own annotator of that name: there, calls would go to that one. Rename one of the two annotators.`,
+                ]
+              : environmentLevelErrors(
+                  stringifyToml({ policy: { tool: [rule] } }),
+                  { defaultName },
+                );
       if (earlier === undefined && errors.length === 0) {
         copied.add(index);
         for (const prefix of levelTargets({

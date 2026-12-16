@@ -551,11 +551,12 @@ fn the_status_of_a_connect_follows_the_command_to_the_sign_in() {
         "{rows:#?}"
     );
     assert!(!rows.iter().any(|row| row.contains("Done")), "{rows:#?}");
-    // The menu lists the same steps.
+    // The menu lists the same steps. A sign-in that is done is the MCP
+    // gateway part: checked, with its state.
     let menu = world.app_menu(&machine, "Claude Code");
     assert_eq!(menu[0], "Claude Code | Connected");
     assert!(
-        menu.contains(&"Sign-in to the MCP gateway\tSigned in".to_owned()),
+        menu.contains(&"[x] MCP gateway\tSigned in".to_owned()),
         "{menu:#?}"
     );
     assert!(!menu.contains(&"[Sign in to the MCP gateway]".to_owned()));

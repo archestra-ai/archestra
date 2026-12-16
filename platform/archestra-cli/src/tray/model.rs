@@ -612,7 +612,7 @@ fn all_entries(state: &State, current: &ContextLine) -> Vec<Entry> {
             Some(Action::DisconnectContext { name: name() }),
         )
     } else {
-        (Some(Action::ConnectAll), None, None)
+        (connects(state).then_some(Action::ConnectAll), None, None)
     };
     let mut entries = vec![line("Connect all", connect)];
     if let Some(reconnect) = reconnect {
@@ -1597,6 +1597,16 @@ mod tests {
             top(&had_none)[2..5],
             ["Connect all -> ConnectAll", "Disconnect all", "---"]
         );
+        // Until a check of the deployment answers, the menu cannot tell the
+        // clients of its Connect page apart: "Connect all" waits, as for a
+        // connected deployment.
+        for reach in [Reach::Unknown, Reach::Unreachable] {
+            let unanswered = State {
+                reach,
+                ..disconnected.clone()
+            };
+            assert_eq!(top(&unanswered)[2], "Connect all");
+        }
         for (bridge, line) in [
             // A connect starts no bridge that was never set up.
             (Bridge::NotLinked, "Not set up on this computer"),

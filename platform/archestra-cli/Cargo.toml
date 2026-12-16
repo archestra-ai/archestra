@@ -90,14 +90,13 @@ zbus = { version = "6.6", default-features = false, features = [
     "tokio",
 ] }
 
-# macOS: the item in the menu bar and its menu, the dialogs, the window of
-# a run, the file dialog, the links that LaunchServices sends to the app as
-# Apple events, and the work of other threads on the main thread. The
-# AppKit and Foundation bindings, with only the classes that the program
-# uses, and the main queue of Grand Central Dispatch.
+# macOS: the item in the menu bar and its menu, the dialogs, the banners
+# of its notifications, the window of a run, the file dialog, the links
+# that LaunchServices sends to the app as Apple events, and the work of
+# other threads on the main thread. The AppKit and Foundation bindings,
+# with only the classes that the program uses, and the main queue of Grand
+# Central Dispatch.
 [target.'cfg(target_os = "macos")'.dependencies]
-# The completion handlers of the notification center.
-block2 = { version = "0.6", default-features = false, features = ["std"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -152,6 +151,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSUserInterfaceItemIdentification",
     "NSUserInterfaceLayout",
     "NSView",
+    "NSVisualEffectView",
     "NSWindow",
     "NSWorkspace",
 ] }
@@ -161,11 +161,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSAppleEventManager",
     "NSArray",
     "NSAttributedString",
-    "NSBundle",
     "NSDate",
     "NSDictionary",
     "NSEnumerator",
-    "NSError",
     "NSGeometry",
     "NSIndexSet",
     "NSNotification",
@@ -177,18 +175,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSTimer",
     "NSURL",
     "NSValue",
-] }
-# The notifications of the app, in the Notification Center under its name.
-objc2-user-notifications = { version = "0.3", default-features = false, features = [
-    "std",
-    "bitflags",
-    "block2",
-    "UNNotification",
-    "UNNotificationContent",
-    "UNNotificationRequest",
-    "UNNotificationResponse",
-    "UNNotificationTrigger",
-    "UNUserNotificationCenter",
 ] }
 
 # Windows: the Run key, the `Path` value of the user, the job object that ends

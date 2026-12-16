@@ -20,12 +20,14 @@
 //! ([`snapshot::check`]) and the connected apps for their sign-in
 //! ([`snapshot::ask`]).
 //!
-//! Notifications are those of the app ([`notifications`]), under its name
-//! and icon. A notice of a run that failed, with lines to read, is an
-//! alert with those lines.
+//! Notifications are banners of the tray icon's own ([`banner`]): the
+//! Notification Center takes none from an app signed on this computer, and
+//! those of `osascript` belong to Script Editor, which a click on one opens.
+//! A notice of a run that failed, with lines to read, is an alert with
+//! those lines.
 
+mod banner;
 mod hosts_window;
-mod notifications;
 mod review_window;
 
 use std::cell::RefCell;
@@ -356,7 +358,6 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     let app = application(mtm);
     controller(mtm);
-    notifications::install();
     let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
@@ -1040,41 +1041,30 @@ fn quit() {
     }
 }
 
-/// A notification. A run that failed with lines to read shows them in an
-/// alert, as a click on the notification of Windows does. Where the app
-/// has no notifications (the program does not run as the app, or the
-/// person turned them off), a failure is an alert, and anything else is
-/// only in the log.
+/// A notification: a banner. A run that failed with lines to read shows
+/// them in an alert, as a click on the notification of Windows does.
 fn notify(shared: &Arc<Shared>, notice: Notice) {
     // In the log too: a notification that was missed can be read there.
     info!(text = %notice.text, failed = notice.failed, "a notification");
     let title = shared.product();
-    if !notice.failed {
-        if !notifications::post(&title, &notice.text, || {}) {
-            warn!(text = %notice.text, "the notification is not shown: the program does not run as an app");
-        }
-        return;
-    }
-    if notice.details.is_empty() {
-        let (alert_title, text) = (title.clone(), notice.text.clone());
-        let refused = move || failure_alert(alert_title.clone(), text.clone(), Vec::new());
-        if notifications::post(&title, &notice.text, refused) {
+    DispatchQueue::main().exec_async(move || {
+        let Some(mtm) = MainThreadMarker::new() else {
             return;
+        };
+        if notice.failed && !notice.details.is_empty() {
+            details_alert(mtm, &title, &notice.text, &notice.details);
+        } else {
+            banner::show(mtm, &title, &notice.text, notice.failed);
         }
-    }
-    failure_alert(title, notice.text, notice.details);
+    });
 }
 
-/// The alert of a failure, on the main thread: with Copy and the lines of
-/// the run when it has some.
-fn failure_alert(title: String, text: String, details: Vec<String>) {
-    DispatchQueue::main().exec_async(move || {
-        if let Some(mtm) = MainThreadMarker::new() {
-            if details.is_empty() {
-                alert(mtm, &title, &text, &["OK"], None, true);
-            } else {
-                details_alert(mtm, &title, &text, &details);
-            }
+/// Opens the menu of the item, as a click on it does: a click on a banner.
+fn open_menu(mtm: MainThreadMarker) {
+    TRAY.with_borrow(|tray| {
+        if let Some(button) = tray.as_ref().and_then(|tray| tray.item.button(mtm)) {
+            // SAFETY: plain call; the sender may be nil.
+            unsafe { button.performClick(None) };
         }
     });
 }

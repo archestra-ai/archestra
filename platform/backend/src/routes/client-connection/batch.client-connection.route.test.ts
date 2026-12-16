@@ -832,6 +832,47 @@ describe("archestra connect: one approval for several apps", () => {
       });
     });
 
+    test("a part the program asks for comes from the page's defaults when the earlier setup lacks it", async () => {
+      await signedIn();
+      const first = await prepare({
+        clients: [
+          {
+            clientId: "codex",
+            mode: "new",
+            exclude: ["proxy", "skills", "plugins"],
+          },
+        ],
+      });
+      expect(first.statusCode, first.body).toBe(200);
+      const [without] = first.json<{
+        setups: Array<{ setupId: string }>;
+      }>().setups;
+      const before = await ConnectionSetupModel.findById(without.setupId);
+      expect(before?.provider).toBeNull();
+      expect(before?.mcpGatewayId).not.toBeNull();
+
+      // `archestra parts on proxy`: the earlier setup has no proxy, and the
+      // program asks for one.
+      const again = await prepare({
+        clients: [
+          {
+            clientId: "codex",
+            mode: "current",
+            previousSetupId: without.setupId,
+            exclude: ["skills", "plugins"],
+          },
+        ],
+      });
+      expect(again.statusCode, again.body).toBe(200);
+      const [withProxy] = again.json<{
+        setups: Array<{ setupId: string }>;
+      }>().setups;
+      const after = await ConnectionSetupModel.findById(withProxy.setupId);
+      expect(after?.provider).toBe("openai");
+      // The rest follows the earlier setup.
+      expect(after?.mcpGatewayId).toBe(before?.mcpGatewayId);
+    });
+
     test("the Connect page's run makes the setup of its app from the page's choices, and follows it with no approval", async ({
       makeAgent,
     }) => {

@@ -890,8 +890,18 @@ async function buildSetups(params: {
       params.choices?.clientId === client.clientId
         ? params.choices.choices
         : null;
-    // As the page: an app connected as it is now is not set up again.
-    if (!picked && client.mode === "current" && !client.revokedInArchestra) {
+    // The parts the program asked for this app (`archestra parts`).
+    const programExclude =
+      params.clients.find((asked) => asked.clientId === client.clientId)
+        ?.exclude ?? null;
+    // As the page: an app connected as it is now is not set up again,
+    // unless the program asks for other parts.
+    if (
+      !picked &&
+      !programExclude &&
+      client.mode === "current" &&
+      !client.revokedInArchestra
+    ) {
       continue;
     }
     const body = await defaultConnectionSetupBody({
@@ -899,6 +909,7 @@ async function buildSetups(params: {
       platform: params.platform,
       previous: client.previous,
       choices: picked,
+      programExclude,
       organization,
       userId: user.id,
       pageOrigin: params.pageOrigin,

@@ -55,6 +55,13 @@ export async function defaultConnectionSetupBody(params: {
   previous: PreviousConnectionSetup | null;
   /** The Connect page's choices: they win over the earlier setup. */
   choices?: ConnectPageChoices | null;
+  /**
+   * The parts the program left out (`archestra parts`, the tray's "Choose
+   * what to connect"): the others are wanted. A wanted part that the earlier
+   * setup lacks comes from the page's defaults; the rest of the earlier
+   * setup stays as it was.
+   */
+  programExclude?: ConnectSetupPart[] | null;
   organization: Organization;
   userId: string;
   /** The origin the page or the program reached this deployment on. */
@@ -63,8 +70,20 @@ export async function defaultConnectionSetupBody(params: {
   const { clientId, platform, organization, userId } = params;
   const choices = params.choices ?? null;
   const previous = choices ? null : params.previous;
+  const programExclude = choices ? null : (params.programExclude ?? null);
   const leftOut = (part: ConnectSetupPart) =>
-    choices?.exclude.includes(part) === true;
+    choices?.exclude.includes(part) === true ||
+    programExclude?.includes(part) === true;
+  // A part the program wants that the earlier setup lacks starts from the
+  // page's defaults, as with no earlier setup.
+  const lacks: Record<ConnectSetupPart, boolean> = {
+    tools: !previous?.mcpGatewayId,
+    proxy: !previous?.provider,
+    skills: !previous?.includeSkills,
+    plugins: previous?.pluginIds?.length === 0,
+  };
+  const previousFor = (part: ConnectSetupPart) =>
+    programExclude && lacks[part] ? null : previous;
   const organizationId = organization.id;
   const can = (
     resource: "mcpGateway" | "llmProxy" | "skill" | "llmVirtualKey",
@@ -80,22 +99,31 @@ export async function defaultConnectionSetupBody(params: {
       ? await defaultGatewayId({
           organization,
           userId,
-          previous,
+          previous: previousFor("tools"),
           picked: choices?.gatewayId ?? null,
         })
       : null;
 
   const llm = leftOut("proxy")
     ? null
-    : await defaultLlm({ clientId, organization, userId, previous });
+    : await defaultLlm({
+        clientId,
+        organization,
+        userId,
+        previous: previousFor("proxy"),
+      });
 
   const skillIds = leftOut("skills")
     ? null
-    : await defaultSkillIds({ organization, userId, previous });
+    : await defaultSkillIds({
+        organization,
+        userId,
+        previous: previousFor("skills"),
+      });
 
   const pluginIds = leftOut("plugins")
     ? []
-    : (choices?.pluginIds ?? previous?.pluginIds ?? null);
+    : (choices?.pluginIds ?? previousFor("plugins")?.pluginIds ?? null);
 
   const raw = {
     clientId,

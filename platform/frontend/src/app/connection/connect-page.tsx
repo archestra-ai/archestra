@@ -117,6 +117,7 @@ import {
 import {
   connectProgramCommand,
   connectsWithProgram,
+  installAddsContext,
   offersProgramLinks,
   type ProgramTarget,
   programLink,
@@ -733,6 +734,20 @@ function ConnectArea({
   // command's.
   const [programTerminal, setProgramTerminal] = useState(false);
   const commandShown = !oneButton || programTerminal;
+  // The person installs the CLI with a command in the download card. The
+  // setup card follows that choice: its command is the CLI's next step. Its
+  // own switch leaves the download card as it is. Back to the app, the setup
+  // card is again as the person last picked it.
+  const [programCli, setProgramCli] = useState(false);
+  const pickedTerminal = useRef(false);
+  const pickProgramTerminal = (terminal: boolean) => {
+    pickedTerminal.current = terminal;
+    setProgramTerminal(terminal);
+  };
+  const pickProgramCli = (cli: boolean) => {
+    setProgramCli(cli);
+    setProgramTerminal(cli || pickedTerminal.current);
+  };
   useEffect(() => {
     if (program) setWindows(programOs === "windows");
   }, [program, programOs, setWindows]);
@@ -826,7 +841,15 @@ function ConnectArea({
       gateway: choices.tools ? data.gateway?.id : undefined,
       plugins:
         picks.pluginIds === null ? undefined : keptPlugins.map((p) => p.slug),
-      exclude: leftOutParts,
+      // A part the deployment does not offer this app is left out too: the
+      // server compares these with a setup the program kept, which lacks it.
+      exclude: [
+        ...leftOutParts,
+        ...(["tools", "proxy", "skills", "plugins"] as const).filter(
+          (part) =>
+            !data.partsFor(client)[part] && !leftOutParts.includes(part),
+        ),
+      ],
     },
     target: clickTarget,
     appTargets,
@@ -924,7 +947,7 @@ function ConnectArea({
           // box of the longer one's width: the shorter one ends at the card's
           // edge too, where the heading line ends.
           <TextButton
-            onClick={() => setProgramTerminal(!programTerminal)}
+            onClick={() => pickProgramTerminal(!programTerminal)}
             className="text-xs text-muted-foreground"
           >
             <OneOf
@@ -932,7 +955,7 @@ function ConnectArea({
               className="justify-items-end"
               shown={programTerminal ? 1 : 0}
             >
-              <span>Or use the CLI</span>
+              <span>Or connect with the CLI</span>
               <span>Or use the desktop app</span>
             </OneOf>
           </TextButton>
@@ -1269,7 +1292,9 @@ function ConnectArea({
               />
             ))}
 
-          {program && commandShown && (
+          {/* The CLI's install command in the download card adds this
+              deployment itself. */}
+          {program && commandShown && !programCli && (
             <p className="mt-2 px-1 text-xs text-muted-foreground">
               First time with this deployment on this computer?{" "}
               <ProfileDownloadLink>Download its profile</ProfileDownloadLink>,
@@ -1344,6 +1369,9 @@ function ConnectArea({
             clickRun={waitingRun}
             downloaded={clickTaken ? null : downloaded}
             onDownload={setDownloaded}
+            cli={programCli}
+            onCliChange={pickProgramCli}
+            installAddsContext={installAddsContext(manifest)}
             dim={phase === "connected"}
           />
           <Connector />

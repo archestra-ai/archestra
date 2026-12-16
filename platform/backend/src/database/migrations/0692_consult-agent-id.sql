@@ -1,0 +1,1 @@
+ALTER TABLE "openappa_external_consults" ADD COLUMN "agent_id" uuid;

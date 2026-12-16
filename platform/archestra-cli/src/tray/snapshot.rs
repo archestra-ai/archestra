@@ -137,6 +137,25 @@ pub fn check(home: &Path, base_url: &str) -> Check {
     }
 }
 
+/// Whether the Archestra at `base_url` answers, as [`check`] finds it:
+/// with its manifest, or as an Archestra from before the command or of a
+/// newer format.
+pub fn answers(base_url: &str) -> bool {
+    let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
+        return false;
+    };
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    !matches!(
+        runtime.block_on(manifest::fetch(&remote)),
+        Err(ManifestError::Remote(_))
+    )
+}
+
 /// Takes the brand of the deployment from its manifest: the product name
 /// into its context, and its icon into the folder of the context
 /// ([`super::brand`]). The tray icon reads both again by itself.
@@ -357,6 +376,42 @@ pub fn face(home: &Path, check: Option<&Check>) -> Face {
     }
 }
 
+/// The hosts window now: each host with its state, as the menu has it
+/// ([`super::model::hosts_view`]). It reads the contexts only, so the window
+/// can follow them every few seconds.
+pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::HostsView {
+    let state = match contexts::list(home) {
+        Ok(listed) => {
+            let current = listed.iter().find(|context| context.current);
+            let check = check
+                .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
+            State {
+                busy: !runs.idle(),
+                switching: runs.switching(),
+                ..blank(
+                    PRODUCT.to_owned(),
+                    reach(check),
+                    listed
+                        .iter()
+                        .map(|context| ContextLine {
+                            name: context.name.clone(),
+                            base_url: context.base_url.clone(),
+                            current: context.current,
+                            connected: context.connected,
+                        })
+                        .collect(),
+                )
+            }
+        }
+        Err(error) => State {
+            contexts: Contexts::Unreadable(error.to_string().replace('`', "")),
+            busy: !runs.idle(),
+            ..blank(PRODUCT.to_owned(), Reach::Unknown, Vec::new())
+        },
+    };
+    super::model::hosts_view(&state)
+}
+
 /// A state with the connection only: what [`face`] needs.
 fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
     State {
@@ -487,6 +542,7 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
             state: row.state,
             sign: row.sign,
             note: row.note,
+            part: row.part,
         })
         .collect()
 }
@@ -592,6 +648,7 @@ mod tests {
             revoke_token: "token".to_owned(),
             parts: Vec::new(),
             sign_in: None,
+            off: Vec::new(),
         }
         .save(home)
         .expect("a receipt");
@@ -740,7 +797,7 @@ mod tests {
         let state = read_with(home.path(), RUNNING, None, &Runs::default());
         let needed = Setup {
             steps: vec![
-                Step::of("Tools", "Connected", Sign::On),
+                Step::of("Tools", "Connected", Sign::On).for_part("tools"),
                 Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
             ],
             sign_in_needed: true,

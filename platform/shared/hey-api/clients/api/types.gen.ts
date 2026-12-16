@@ -34980,6 +34980,7 @@ export type GetArchestraCliConnectManifestResponses = {
         minProgramVersion: string;
         mcpToolPrefix: string;
         resultFields: Array<'parts' | 'signIn'>;
+        startFields: Array<'exclude'>;
         setupRefresh: boolean;
         icon: {
             sha256: string;
@@ -56065,6 +56066,7 @@ export type StartClientConnectionData = {
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
             mode: 'new' | 'update' | 'current';
             previousSetupId?: string;
+            exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
         }>;
         platform: 'macos' | 'linux' | 'windows';
         deviceName?: string;
@@ -56155,6 +56157,7 @@ export type StartClientConnectionResponses = {
         verificationPath: string;
         expiresAt: string;
         interval: number;
+        fromPage?: boolean;
     };
 };
 
@@ -56728,6 +56731,7 @@ export type RefreshClientConnectionPlanResponses = {
             };
             revokeToken: string;
         };
+        fromPage: boolean;
     };
 };
 
@@ -57112,6 +57116,14 @@ export type GetClientConnectionResponses = {
                 skillIds: Array<string> | null;
                 pluginIds: Array<string> | null;
             } | null;
+            fromPage: {
+                exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
+                gateway: string | null;
+                plugins: Array<string> | null;
+            } | null;
+            fromProgram?: {
+                exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
+            };
             revokedInArchestra: boolean;
         }>;
     };
@@ -129466,7 +129478,7 @@ export type GetOpenappaGuardrailEventsData = {
     path?: never;
     query?: {
         /**
-         * Only yells raised by this agent; leaves consults out
+         * Only consults whose request came through this agent, and yells it raised
          */
         agentId?: string;
         /**
@@ -129587,6 +129599,7 @@ export type GetOpenappaGuardrailEventsResponses = {
                 organizationId: string;
                 sessionId: string | null;
                 callerId: string | null;
+                agentId: string | null;
                 createdAt: string;
                 startedAt: string;
                 durationMs: number;
@@ -129606,6 +129619,14 @@ export type GetOpenappaGuardrailEventsResponses = {
                 offerId: string | null;
                 callDigest: string | null;
             };
+            /**
+             * The agent the consult's request came through, when one was recorded and still exists
+             */
+            agent: {
+                id: string;
+                name: string;
+                agentType: 'profile' | 'mcp_gateway' | 'llm_proxy' | 'agent';
+            } | null;
         } | {
             type: 'yell';
             yell: {
@@ -129862,6 +129883,7 @@ export type GetOpenappaExternalConsultsResponses = {
             organizationId: string;
             sessionId: string | null;
             callerId: string | null;
+            agentId: string | null;
             createdAt: string;
             startedAt: string;
             durationMs: number;
@@ -129978,6 +130000,7 @@ export type GetOpenappaExternalConsultResponses = {
             organizationId: string;
             sessionId: string | null;
             callerId: string | null;
+            agentId: string | null;
             createdAt: string;
             startedAt: string;
             durationMs: number;

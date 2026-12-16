@@ -30,7 +30,7 @@ const events = (...consults: object[]) =>
     data: consults.map((consult) =>
       "message" in consult
         ? { type: "yell", yell: consult }
-        : { type: "consult", consult },
+        : { type: "consult", consult, agent: null },
     ),
     pagination: { limit: 20, nextCursor: null, hasNext: false },
   });
@@ -240,23 +240,20 @@ it.each([
     query: "",
     shown: [],
     hidden: ["Source", "Filter by consult outcome", "Yell status"],
-    agent: false,
   },
   {
     query: "type=consult",
     shown: ["Source", "Filter by consult outcome"],
     hidden: ["Yell status"],
-    agent: false,
   },
   {
     query: "type=yell",
     shown: ["Yell status"],
     hidden: ["Source", "Filter by consult outcome"],
-    agent: true,
   },
 ])(
   "shows only the filters of the listed kind ($query)",
-  async ({ query, shown, hidden, agent }) => {
+  async ({ query, shown, hidden }) => {
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams(query) as unknown as ReturnType<
         typeof useSearchParams
@@ -276,7 +273,8 @@ it.each([
       expect(screen.getByRole("combobox", { name })).toBeInTheDocument();
     for (const name of hidden)
       expect(screen.queryByRole("combobox", { name })).toBeNull();
-    expect(screen.queryByText("All Agents") !== null).toBe(agent);
+    // Consults and yells both name an agent, so its filter is always there.
+    expect(screen.getByText("All Agents")).toBeInTheDocument();
   },
 );
 
@@ -305,8 +303,9 @@ it("drops the filters a new type hides", async () => {
   const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
   expect(destination.searchParams.has("type")).toBe(false);
   expect(destination.searchParams.has("yellStatus")).toBe(false);
-  expect(destination.searchParams.has("agentId")).toBe(false);
   expect(destination.searchParams.has("userId")).toBe(false);
+  // The agent filter applies to every kind, so it stays.
+  expect(destination.searchParams.get("agentId")).toBe(CONSULT.id);
 });
 
 it.each(["externalName=github", "type=yell&externalName=github"])(
@@ -400,26 +399,41 @@ it("shows the agent that raised a yell and still renders older yells", async () 
   expect(screen.getAllByText("Blocked reading the ledger")).toHaveLength(2);
 });
 
-it.each([
-  "type=consult",
-  "type=consult&externalName=github",
-  "type=consult&outcome=timeout",
-])(
-  "leaves the agent column out when only consults are listed (%s)",
-  async (query) => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(query) as unknown as ReturnType<
-        typeof useSearchParams
-      >,
-    );
-    renderTable();
-    const table = await screen.findByRole("table");
-    await within(table).findByText("fetch");
-    expect(
-      within(table).queryByRole("columnheader", { name: "Agent" }),
-    ).toBeNull();
-  },
-);
+it("shows the agent a consult's request came through, and a dash without one", async () => {
+  const agent = {
+    id: "0a000000-0000-4000-8000-000000000001",
+    name: "Support Agent",
+    agentType: "agent",
+  };
+  server.use(
+    http.get(eventsUrl, () =>
+      HttpResponse.json({
+        data: [
+          {
+            type: "consult",
+            consult: { ...CONSULT, agentId: agent.id },
+            agent,
+          },
+          {
+            type: "consult",
+            consult: { ...CONSULT, id: "01999999-0000-7000-8000-000000000002" },
+            agent: null,
+          },
+        ],
+        pagination: { limit: 20, nextCursor: null, hasNext: false },
+      }),
+    ),
+  );
+  renderTable();
+  const table = await screen.findByRole("table");
+  expect(
+    within(table).getByRole("columnheader", { name: "Agent" }),
+  ).toBeInTheDocument();
+  expect(await within(table).findByText("Support Agent")).toBeInTheDocument();
+  expect(
+    within(table).getByTitle("No agent was recorded for this consult"),
+  ).toBeInTheDocument();
+});
 
 it("sends agent and user filters from the URL and Clear removes both and the cursor", async () => {
   vi.mocked(useSearchParams).mockReturnValue(
@@ -516,7 +530,7 @@ it.each(["not-a-uuid", "11111111-1111-4111-0111-111111111111"])(
   },
 );
 
-it("clears yell filters and the cursor when choosing a consult outcome", async () => {
+it("clears yell-only filters and the cursor when choosing a consult outcome, and keeps the agent", async () => {
   vi.mocked(useSearchParams).mockReturnValue(
     new URLSearchParams(
       `type=consult&agentId=${CONSULT.id}&userId=u1&yellStatus=unresolved&cursor=older`,
@@ -540,7 +554,7 @@ it("clears yell filters and the cursor when choosing a consult outcome", async (
 
   const destination = new URL(push.mock.calls.at(-1)?.[0] ?? "", origin);
   expect(destination.searchParams.get("outcome")).toBe("answered");
-  expect(destination.searchParams.has("agentId")).toBe(false);
+  expect(destination.searchParams.get("agentId")).toBe(CONSULT.id);
   expect(destination.searchParams.has("userId")).toBe(false);
   expect(destination.searchParams.has("yellStatus")).toBe(false);
   expect(destination.searchParams.has("cursor")).toBe(false);
@@ -585,6 +599,7 @@ const CONSULT = {
   organizationId: "org",
   sessionId: "ses-1",
   callerId: "user:u1",
+  agentId: null,
   createdAt: "2026-09-25T10:00:00.000Z",
   startedAt: "2026-09-25T10:00:00.000Z",
   durationMs: 812,

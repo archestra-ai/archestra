@@ -33,6 +33,39 @@ export function installCommand(baseUrl: string, windows: boolean): string {
 }
 
 /**
+ * The command that installs the `archestra` CLI and adds this deployment to
+ * it, so `archestra connect --host` on the Connect page finds it. Neither
+ * form switches from another current context: `connect` does that.
+ *
+ * - `addsContext`: the program the deployment serves adds the deployment
+ *   itself at `archestra install --url`, so the command is
+ *   {@link installCommand} alone.
+ * - Otherwise: {@link installCommand}, then `archestra context add`, by the
+ *   full path of the installed program (the terminal does not have the new
+ *   PATH yet). An address that is a context already only prints which one.
+ * - Windows PowerShell 5.1 has no `&&`: the parts go one after the other.
+ */
+export function installCliCommand(
+  baseUrl: string,
+  windows: boolean,
+  addsContext: boolean,
+): string {
+  if (addsContext) return installCommand(baseUrl, windows);
+  const origin = deploymentAddress(baseUrl);
+  if (windows) {
+    return (
+      `${installCommand(baseUrl, true)}; \`\n` +
+      `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
+      `    context add ${origin}`
+    );
+  }
+  return (
+    `${installCommand(baseUrl, false)} && \\\n` +
+    `  ~/.archestra/bin/archestra context add ${origin}`
+  );
+}
+
+/**
  * The command that sets up the MCP bridge on a device: {@link installCommand},
  * then `archestra bridge start`, by the full path of the installed program
  * (the terminal does not have the new PATH yet). That signs in and turns the

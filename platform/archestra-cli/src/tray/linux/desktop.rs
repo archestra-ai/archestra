@@ -28,7 +28,7 @@ use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Structure};
 
 use super::super::actions::sessions::{Confirmed, ReviewWindow};
 use super::super::actions::{
-    self, AtLogin, Desktop, FileQuestion, Notice, Question, Runs, Seams, TextQuestion,
+    self, AtLogin, Desktop, FileQuestion, ListQuestion, Notice, Question, Runs, Seams, TextQuestion,
 };
 use super::super::brand;
 use super::super::child::ChildProgram;
@@ -640,6 +640,24 @@ impl Desktop for Screen {
             .map(PathBuf::from)
     }
 
+    /// A list of the helper. With no helper, a notification names the
+    /// command that does the same.
+    fn choose(&self, question: &ListQuestion) -> Option<usize> {
+        let asked = self.helper.and_then(|helper| {
+            let arguments = helper.list(
+                &question.title,
+                &question.text,
+                &question.rows,
+                &question.yes,
+                &question.no,
+            );
+            read_helper(helper, &arguments)
+        });
+        self.answer_or(asked, &question.otherwise)
+            .and_then(|place| place.trim().parse().ok())
+            .filter(|place| *place < question.rows.len())
+    }
+
     fn notify(&self, notice: Notice) {
         // In the log too: a notification that was missed can be read there.
         info!(text = %notice.text, failed = notice.failed, "a notification");
@@ -663,45 +681,6 @@ impl Desktop for Screen {
 
     fn open(&self, url: &str) -> bool {
         crate::bridge::open_url::open_url(url)
-    }
-
-    /// "Show status…": the steps of the run as they are now, in a dialog of
-    /// the helper, with Details at the end of a run; with no helper, in a
-    /// notification. The menu of the app shows them while the run goes on.
-    fn show_status(&self, tracked: &Arc<Tracked>) {
-        let status = tracked.status();
-        let view = status.view();
-        let text = freedesktop::status_text(&view);
-        let title = product(&self.home);
-        match self.helper {
-            Some(helper) => {
-                let lines = if !view.running && view.has_details {
-                    status.lines().to_vec()
-                } else {
-                    Vec::new()
-                };
-                let home = self.home.clone();
-                std::thread::spawn(move || tell_with(helper, &home, &title, &text, &lines));
-            }
-            None => {
-                if let Some(notifier) = self.notifier() {
-                    notifier.send(&Note {
-                        app: &title,
-                        // The title is the summary: the text goes on from
-                        // the line after it.
-                        summary: &view.title,
-                        body: text
-                            .split_once('\n')
-                            .map_or("", |(_, rest)| rest.trim_start()),
-                        icon: "",
-                        image: self.logo().as_ref(),
-                        actions: &[],
-                        urgency: NORMAL,
-                        replaces: 0,
-                    });
-                }
-            }
-        }
     }
 
     fn status_changed(&self, tracked: &Arc<Tracked>) {

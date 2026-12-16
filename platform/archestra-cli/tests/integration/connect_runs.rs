@@ -268,6 +268,39 @@ fn a_reconnect_names_the_run_that_it_took_in_its_ask_for_the_fresh_plan() {
     assert!(world.receipt().is_some());
 }
 
+/// A part turned off on this computer comes on again when the page's click
+/// asks for it: the page chose the parts, and the plan gives them.
+#[test]
+fn a_click_on_the_page_turns_on_a_part_that_is_off_here() {
+    use archestra_cli::connect::plan::Part;
+    let world = World::new();
+    let mut keeps = manifest();
+    keeps["setupRefresh"] = json!(true);
+    world.mock.set_manifest(keeps);
+    let world = world.connected();
+    let mut person = Person::away();
+    let exit = world.disconnect(
+        DisconnectArgs {
+            app: Some("claude-code".to_owned()),
+            parts: vec![Part::Proxy],
+            yes: true,
+            ..DisconnectArgs::default()
+        },
+        &mut person,
+    );
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    assert_eq!(world.receipt().expect("connected").off, [Part::Proxy]);
+
+    world.mock.offer_run(RUN, "claude-code");
+    let (mut person, machine) = (Person::default(), Machine::default());
+    let link = link_of(&world.mock.base_url, Some("claude-code"));
+    let exit = world.follow(&link, &mut person, &machine);
+    assert_eq!(exit, Exit::Done, "{}\n{:?}", person.text(), person.warned);
+    let receipt = world.receipt().expect("connected");
+    assert!(receipt.off.is_empty(), "{:?}", receipt.off);
+    assert!(receipt.parts.iter().any(|status| status.part == "proxy"));
+}
+
 /// A new address: the run is taken only after the yes, never before.
 #[test]
 fn the_run_of_a_new_address_is_taken_only_after_the_yes() {

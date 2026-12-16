@@ -91,6 +91,7 @@ pub async fn execute_remedy_by_offer(
         // Scopes a caller-bound receipt to the authenticated spender. Absent
         // for an anonymous organization token.
         caller_id: input.caller_id.clone(),
+        agent_id: None,
         session_id: owner.session_id,
         parent_id: owner.parent_id,
         principal: None,

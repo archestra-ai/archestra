@@ -378,6 +378,7 @@ fn request() -> ConnectRequest {
     ConnectRequest {
         base_url: BASE_URL.to_owned(),
         adopted: Vec::new(),
+        off: Vec::new(),
     }
 }
 
@@ -606,6 +607,42 @@ fn full_plan() -> Plan {
         {"id": "check", "type": "fileWrite", "part": "launch", "path": file("archestraDir", "startup/claude-code.json"), "content": "{\"v\": 1}\n"},
         profile_block("claude() { command claude \"$@\"; }\n")
     ]))
+}
+
+/// A part turned off on this computer leaves the plan with its steps; with
+/// the tools goes the sign-in to the MCP gateway.
+#[test]
+fn a_plan_without_parts_has_none_of_their_steps() {
+    let full = full_plan();
+    assert!(full.shown_parts().contains(&Part::Proxy));
+    assert_eq!(full.without_parts(&[]), full);
+
+    let no_proxy = full.without_parts(&[Part::Proxy]);
+    assert!(!no_proxy.shown_parts().contains(&Part::Proxy));
+    assert!(
+        no_proxy
+            .steps
+            .iter()
+            .all(|step| step.part != Some(Part::Proxy))
+    );
+    assert_eq!(
+        no_proxy.steps.len(),
+        full.steps
+            .iter()
+            .filter(|step| step.part != Some(Part::Proxy))
+            .count()
+    );
+    assert_eq!(no_proxy.ending.sign_in, full.ending.sign_in);
+
+    let no_tools = full.without_parts(&[Part::Tools, Part::Launch]);
+    assert_eq!(
+        no_tools.shown_parts(),
+        full.shown_parts()
+            .into_iter()
+            .filter(|part| !matches!(part, Part::Tools | Part::Launch))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(no_tools.ending.sign_in, None);
 }
 
 #[test]
@@ -1327,6 +1364,46 @@ fn a_command_that_fails_its_undo_stays_in_a_reduced_receipt() {
     assert!(outcome.revoke_token.is_none());
 }
 
+/// A part whose uninstall fails stays on: its line stays in the receipt's
+/// parts, so the list and the tray menu still show it.
+#[test]
+fn a_part_that_does_not_all_come_off_keeps_its_line() {
+    let home = Home::new();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&plan(json!([
+        {"id": "base-url", "type": "jsonSet", "part": "proxy", "file": settings_file(), "at": ["env", "ANTHROPIC_BASE_URL"], "value": "https://archestra.example/v1"},
+        {"id": "p", "type": "command", "part": "plugins", "argv": ["claude", "plugin", "install", "p@m"],
+         "undo": {"argv": ["claude", "plugin", "uninstall", "p@m"]}}
+    ])))
+    .expect("connect");
+    let shown = |receipt: &Receipt| -> Vec<String> {
+        receipt
+            .parts
+            .iter()
+            .map(|status| status.part.clone())
+            .collect()
+    };
+    let before = receipt::load(home.path(), "claude-code")
+        .expect("load")
+        .expect("receipt");
+    assert_eq!(shown(&before), ["proxy", "plugins"]);
+    claude.fail("uninstall");
+    let engine = run.engine();
+    let mut session = engine.open(app()).expect("open");
+    let outcome = session
+        .disconnect_parts(&[Part::Proxy, Part::Plugins])
+        .expect("parts");
+    drop(session);
+    assert_eq!(outcome.left_behind.len(), 1, "{outcome:?}");
+    let receipt = outcome.receipt.expect("reduced receipt");
+    assert_eq!(shown(&receipt), ["plugins"]);
+    let saved = receipt::load(home.path(), "claude-code")
+        .expect("load")
+        .expect("receipt");
+    assert_eq!(shown(&saved), ["plugins"]);
+}
+
 #[test]
 fn disconnect_parts_takes_out_only_those_parts() {
     let home = Home::new();
@@ -1501,6 +1578,7 @@ fn adopted_entries_count_as_the_old_receipt() {
             &ConnectRequest {
                 base_url: BASE_URL.to_owned(),
                 adopted,
+                off: Vec::new(),
             },
         )
         .expect("connect");
@@ -1681,6 +1759,7 @@ fn a_profile_file_an_earlier_setup_made_goes_with_the_block_that_replaced_its_ow
             &ConnectRequest {
                 base_url: BASE_URL.to_owned(),
                 adopted,
+                off: Vec::new(),
             },
         )
         .expect("connect");

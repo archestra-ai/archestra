@@ -3,6 +3,8 @@ import {
   programChanges,
   type RequestedApp,
   rowStart,
+  rowStartsFrom,
+  rowStatus,
   shownRequestApps,
 } from "./program-request.utils";
 
@@ -32,11 +34,76 @@ describe("rowStart", () => {
       },
       gatewayId: "gw-earlier",
       provider: "anthropic",
+      pluginSlugs: null,
     });
+  });
+
+  test("the Connect page's choices win over the earlier setup's", () => {
+    const start = rowStart({
+      ...app("claude-code", {
+        provider: "anthropic",
+        model: "claude-sonnet",
+        includeSkills: false,
+        pluginIds: [],
+      }),
+      // Skills turned on, the LLM proxy left out, and one plugin kept.
+      fromPage: {
+        exclude: ["proxy"],
+        gateway: "gw-page",
+        plugins: ["review"],
+      },
+    });
+    expect(start).toMatchObject({
+      exclude: ["proxy"],
+      gatewayId: "gw-page",
+      pluginSlugs: ["review"],
+      preset: { pluginIds: null },
+    });
+    // A page that left out nothing gets everything, whatever the setup had.
+    expect(
+      rowStart({
+        ...app("claude-code", { includeSkills: false, pluginIds: [] }),
+        fromPage: { exclude: [], gateway: null, plugins: null },
+      }),
+    ).toMatchObject({
+      exclude: [],
+      gatewayId: "gw-earlier",
+      pluginSlugs: null,
+    });
+  });
+
+  test("the parts the program asks for start from the earlier setup", () => {
+    // The person turned the LLM proxy on in the terminal; skills stay off.
+    const start = rowStart({
+      ...app("claude-code", {
+        provider: null,
+        model: null,
+        includeSkills: false,
+        skillIds: null,
+        pluginIds: ["plugin-1"],
+      }),
+      fromProgram: { exclude: ["skills"] },
+    });
+    expect(start).toEqual({
+      exclude: ["skills"],
+      // The proxy was off: nothing of it was picked before.
+      preset: { model: null, skillIds: null, pluginIds: ["plugin-1"] },
+      gatewayId: "gw-earlier",
+      provider: null,
+      pluginSlugs: null,
+    });
+    // The Connect page's choices win.
+    expect(
+      rowStart({
+        ...app("claude-code", { includeSkills: false }),
+        fromPage: { exclude: [], gateway: null, plugins: null },
+        fromProgram: { exclude: ["skills", "proxy"] },
+      }).exclude,
+    ).toEqual([]);
   });
 });
 
-test("a current app shows only when its setup was revoked", () => {
+test("a current app shows only when its setup was revoked or the page chose other parts", () => {
   const apps = [
     { ...app("codex"), mode: "current" as const },
     {
@@ -45,11 +112,35 @@ test("a current app shows only when its setup was revoked", () => {
       revokedInArchestra: true,
     },
     app("cursor"),
+    // A click on the Connect page asked for other parts than the kept setup.
+    {
+      ...app("opencode"),
+      mode: "current" as const,
+      fromPage: { exclude: ["proxy" as const], gateway: null, plugins: null },
+    },
   ];
   expect(shownRequestApps(apps).map((shown) => shown.clientId)).toEqual([
     "claude-code",
     "cursor",
+    "opencode",
   ]);
+});
+
+test("a connected app the page chose other parts for says so", () => {
+  const chosen = {
+    ...app("claude-code"),
+    mode: "current" as const,
+    fromPage: { exclude: ["proxy" as const], gateway: null, plugins: null },
+  };
+  expect(rowStatus(chosen, "Claude Code")).toBe("Connected");
+  expect(
+    rowStartsFrom({
+      app: chosen,
+      label: "Claude Code",
+      deviceName: null,
+      appName: "Archestra",
+    }),
+  ).toBe("Starts from your choices on the Connect page.");
 });
 
 test("on Windows the details name the paths as Windows writes them", () => {
@@ -98,6 +189,7 @@ function app(
           ...previous,
         } as RequestedApp["previous"])
       : null,
+    fromPage: null,
     revokedInArchestra: false,
   };
 }

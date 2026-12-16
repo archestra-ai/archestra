@@ -19,6 +19,7 @@ use archestra_cli::bridge::start::StartArgs;
 use archestra_cli::connect::apps::APPS;
 use archestra_cli::connect::cancel::CANCEL_OPTION;
 use archestra_cli::connect::commands::{ConnectArgs, DisconnectArgs};
+use archestra_cli::connect::plan::Part;
 use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::dreamer::{DEFAULT_JOBS, DEFAULT_LIMIT, DreamerCommand};
 use archestra_cli::install::InstallArgs;
@@ -39,6 +40,8 @@ Commands:
                     Code and more.
   disconnect [<app>]
                     Take those setups off this device again.
+  status            What the tray icon shows: the deployment, each app with
+                    the parts of its setup, and the MCP bridge.
   context           The Archestras this device knows, and the one that
                     commands use. Actions: list, use, connect, disconnect,
                     add, rename, remove.
@@ -137,6 +140,13 @@ Options:
   --no-sign-in      Leave out the sign-in to the MCP gateway.
   --sign-in         With <app>: only the sign-in to the MCP gateway, for
                     an app that is connected.
+  --part <part>     With <app>: turn this part of the app's setup on
+                    again: tools (the MCP gateway), proxy (the LLM proxy),
+                    skills, plugins or launch (the launch check). Repeat it
+                    for more parts. A part that the setup has connects with
+                    no approval; one that it does not have opens the
+                    approval in the browser, with the parts the app has
+                    and this one.
   -h, --help        Show this text.
 
 The program copies itself to ~/.archestra/bin/ and puts the `archestra`
@@ -172,6 +182,12 @@ Options:
                     gateway, revoke its setup in Archestra, and delete
                     what was kept for a later connect. With <app>, also
                     for an app that is disconnected already.
+  --part <part>     With <app>: turn only this part of the app's setup off,
+                    and keep the rest connected: tools (the MCP gateway),
+                    proxy (the LLM proxy), skills, plugins or launch (the
+                    launch check). Repeat it for more parts. With no part
+                    left, the app is disconnected. `archestra connect <app>
+                    --part <part>` turns a part on again.
   --list            Show the connected apps. It changes nothing.
   --json            With --list: as JSON.
   -h, --help        Show this text.
@@ -410,12 +426,29 @@ Installs archestra on this device. It needs no sign-in:
   program about every three minutes and installs it by itself, when
   Archestra allows it. The first install also turns auto-start on:
   archestra then starts at each login.
+- With --url, adds that Archestra as a context, so commands can use it.
+  It does not switch from another current context.
 
 The MCP bridge stays off: `archestra bridge start` turns it on.
 
 Options:
   --url <url>       The address of Archestra. Necessary for the first
                     install only.
+  -h, --help        Show this text.";
+
+const STATUS_OVERVIEW_HELP: &str = "\
+Usage: archestra status [--json]
+
+Shows what the menu of the tray icon shows: the current deployment, each app
+that archestra connects with the state of each part of its setup (tools, LLM
+proxy, skills, plugins, launch check) and its sign-in, and the local MCP
+bridge. It asks each connected app whether it is signed in.
+
+A part turns on or off with `archestra connect <app> --part <part>` and
+`archestra disconnect <app> --part <part>`.
+
+Options:
+  --json            Print the same as JSON, for scripts.
   -h, --help        Show this text.";
 
 const UNINSTALL_HELP: &str = "\
@@ -647,6 +680,10 @@ pub enum Command {
         cancel_on_stdin: bool,
     },
     Tray(TrayArgs),
+    /// `archestra status [--json]`: what the menu of the tray icon shows.
+    Status {
+        json: bool,
+    },
     Update(UpdateArgs),
     Uninstall,
     /// `archestra setup`, or the program opened with a double-click on
@@ -691,6 +728,7 @@ pub enum Help {
     DisableAutoStart,
     Context,
     Tray,
+    Status,
     Update,
     Uninstall,
     Setup,
@@ -716,6 +754,7 @@ impl Help {
             Self::DisableAutoStart => DISABLE_AUTO_START_HELP,
             Self::Context => CONTEXT_HELP,
             Self::Tray => TRAY_HELP,
+            Self::Status => STATUS_OVERVIEW_HELP,
             Self::Update => UPDATE_HELP,
             Self::Uninstall => UNINSTALL_HELP,
             Self::Setup => SETUP_HELP,
@@ -817,6 +856,7 @@ impl std::fmt::Display for Help {
             Self::DisableAutoStart => DISABLE_AUTO_START,
             Self::Context => CONTEXT,
             Self::Tray => TRAY,
+            Self::Status => STATUS,
             Self::Update => UPDATE,
             Self::Uninstall => UNINSTALL,
             Self::Setup => SETUP,
@@ -838,6 +878,7 @@ const ENABLE_AUTO_START: &str = "enable-auto-start";
 const DISABLE_AUTO_START: &str = "disable-auto-start";
 const CONTEXT: &str = "context";
 const TRAY: &str = "tray";
+const STATUS: &str = "status";
 const UPDATE: &str = "update";
 const UNINSTALL: &str = "uninstall";
 const SETUP: &str = "setup";
@@ -873,6 +914,7 @@ pub fn parse(
         }
         CONTEXT => parse_context(arguments),
         TRAY => parse_tray(arguments),
+        STATUS => parse_status(arguments),
         UPDATE => parse_update(arguments),
         UNINSTALL => no_more_arguments(Help::Uninstall, Command::Uninstall, arguments),
         SETUP => no_more_arguments(
@@ -1186,6 +1228,10 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--no-open" => args.no_open = true,
             "--no-sign-in" => args.no_sign_in = true,
             "--sign-in" => args.sign_in = true,
+            "--part" => {
+                let name = arguments.next().ok_or(refuse(PART_NEEDS_NAME))?;
+                push_part(&mut args.parts, &name).map_err(|text| refuse(&text))?;
+            }
             // For the tray icon: not in the help.
             "--events" => args.events = true,
             // For the tray icon: its Cancel asks the run to take itself
@@ -1239,6 +1285,18 @@ fn parse_connect(mut arguments: impl Iterator<Item = String>) -> Result<Invocati
             "--sign-in signs in an app that is set up: leave out --run",
         ));
     }
+    if !args.parts.is_empty() {
+        if args.app.is_none() {
+            return Err(refuse(
+                "--part needs the app: archestra connect <app> --part <part>",
+            ));
+        }
+        if args.list || args.all || args.again || args.sign_in || args.run.is_some() {
+            return Err(refuse(
+                "--part turns on parts of one app: leave out --list, --all, --again, --sign-in and --run",
+            ));
+        }
+    }
     if args.sign_in {
         if args.app.is_none() {
             return Err(refuse(
@@ -1266,6 +1324,24 @@ fn more_than_one(url: &Option<String>, context: &Option<String>, host: &Option<S
         .filter(|value| value.is_some())
         .count()
         > 1
+}
+
+/// `archestra status [--json]`.
+fn parse_status(arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let mut json = false;
+    for argument in arguments {
+        match argument.as_str() {
+            "--json" => json = true,
+            "-h" | "--help" => return Ok(Invocation::Help(Help::Status)),
+            _ => {
+                return Err(CliError::UnknownArgument {
+                    command: Help::Status,
+                    argument,
+                });
+            }
+        }
+    }
+    Ok(Invocation::Run(Command::Status { json }))
 }
 
 /// `archestra update [--check] [--context <name> | --host <host> | --url <url>]
@@ -1425,11 +1501,16 @@ fn parse_disconnect(arguments: impl Iterator<Item = String>) -> Result<Invocatio
         text: text.to_owned(),
     };
     let mut args = DisconnectArgs::default();
-    for argument in arguments {
+    let mut arguments = arguments;
+    while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--yes" | "-y" => args.yes = true,
             "--all" => args.all = true,
             "--forget" => args.forget = true,
+            "--part" => {
+                let name = arguments.next().ok_or(refuse(PART_NEEDS_NAME))?;
+                push_part(&mut args.parts, &name).map_err(|text| refuse(&text))?;
+            }
             "--list" => args.list = true,
             "--json" => args.json = true,
             // For the tray icon: not in the help.
@@ -1465,7 +1546,37 @@ fn parse_disconnect(arguments: impl Iterator<Item = String>) -> Result<Invocatio
             "--list only shows the apps: leave out --events, --all and --forget",
         ));
     }
+    if !args.parts.is_empty() {
+        if args.app.is_none() {
+            return Err(refuse(
+                "--part needs the app: archestra disconnect <app> --part <part>",
+            ));
+        }
+        if args.list || args.all || args.forget {
+            return Err(refuse(
+                "--part turns off parts of one app: leave out --list, --all and --forget",
+            ));
+        }
+    }
     Ok(Invocation::Run(Command::Disconnect(args)))
+}
+
+const PART_NEEDS_NAME: &str = "--part needs a part: tools, proxy, skills, plugins or launch";
+
+/// Adds the part that `name` names, once. Besides the names of a plan, the
+/// words a person may use for one: `gateway` and `mcp` for the tools of the
+/// MCP gateway, `llm-proxy` for the proxy.
+fn push_part(parts: &mut Vec<Part>, name: &str) -> Result<(), String> {
+    let part = match name.to_ascii_lowercase().as_str() {
+        "gateway" | "mcp" | "mcp-gateway" => Some(Part::Tools),
+        "llm-proxy" | "llm" => Some(Part::Proxy),
+        other => Part::from_name(other),
+    }
+    .ok_or_else(|| format!("{name} is not a part: use tools, proxy, skills, plugins or launch"))?;
+    if !parts.contains(&part) {
+        parts.push(part);
+    }
+    Ok(())
 }
 
 /// `archestra dev apply-plan <plan.json>` and `archestra dev undo <app>`.
@@ -2404,6 +2515,7 @@ mod tests {
             Help::DisableAutoStart,
             Help::Context,
             Help::Tray,
+            Help::Status,
             Help::Update,
             Help::Uninstall,
             Help::Setup,
@@ -2590,6 +2702,74 @@ mod tests {
             Err(CliError::Rooms(
                 "`archestra rooms list` does not take --context".to_owned()
             ))
+        );
+    }
+
+    #[test]
+    fn status_prints_the_menu_and_takes_json() {
+        assert_eq!(
+            parse_strs(&["status"]),
+            Ok(Invocation::Run(Command::Status { json: false }))
+        );
+        assert_eq!(
+            parse_strs(&["status", "--json"]),
+            Ok(Invocation::Run(Command::Status { json: true }))
+        );
+        assert_eq!(
+            parse_strs(&["status", "--help"]),
+            Ok(Invocation::Help(Help::Status))
+        );
+        assert_eq!(
+            parse_strs(&["status", "claude-code"]),
+            Err(CliError::UnknownArgument {
+                command: Help::Status,
+                argument: "claude-code".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn part_turns_parts_of_one_app_on_and_off() {
+        assert_eq!(
+            parse_strs(&["connect", "claude-code", "--part", "proxy", "--part", "MCP"]),
+            Ok(Invocation::Run(Command::Connect(ConnectArgs {
+                app: Some("claude-code".to_owned()),
+                parts: vec![Part::Proxy, Part::Tools],
+                ..ConnectArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&[
+                "disconnect",
+                "claude-code",
+                "--part",
+                "llm-proxy",
+                "--part",
+                "proxy"
+            ]),
+            Ok(Invocation::Run(Command::Disconnect(DisconnectArgs {
+                app: Some("claude-code".to_owned()),
+                parts: vec![Part::Proxy],
+                ..DisconnectArgs::default()
+            })))
+        );
+        let refused = |arguments: &[&str]| match parse_strs(arguments) {
+            Err(CliError::Apps { text, .. }) => text,
+            other => panic!("{arguments:?}: {other:?}"),
+        };
+        assert!(refused(&["connect", "--part", "proxy"]).contains("needs the app"));
+        assert!(refused(&["disconnect", "--part", "proxy"]).contains("needs the app"));
+        assert!(refused(&["connect", "claude-code", "--part"]).contains("needs a part"));
+        assert!(
+            refused(&["connect", "claude-code", "--part", "mail"]).contains("mail is not a part")
+        );
+        assert!(
+            refused(&["connect", "claude-code", "--part", "tools", "--sign-in"])
+                .contains("leave out")
+        );
+        assert!(
+            refused(&["disconnect", "claude-code", "--part", "tools", "--forget"])
+                .contains("leave out")
         );
     }
 

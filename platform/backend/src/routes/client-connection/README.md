@@ -50,10 +50,16 @@ second body shape, and redeems a plan instead of a script.
    (public): the apps, how to find each one, the paths each setup may change,
    each app's setup revision, and the served program's version and hash.
 2. `POST /api/client-connections` with `{ clients: [{ clientId, mode,
-   previousSetupId? }], platform, deviceName?, programVersion? }`
+   previousSetupId?, exclude? }], platform, deviceName?, programVersion? }`
    starts a batch request. Every app must have a plan builder
    (`services/agent-connection-setup/plans`); the shown-apps setting is not
-   checked.
+   checked. `exclude` is the parts an app's row starts without: the program
+   sends it when the person turns on a part that the app's setup does not
+   have (`archestra connect <app> --part <part>`, or a click in the tray
+   menu), with the parts the app has on that computer plus the new one. The
+   review reports it as `fromProgram`; the Connect page's choices
+   (`fromPage`) win over it. The manifest lists `exclude` in `startFields`;
+   a program sends it nowhere else, since the body is strict.
 3. The program opens the verification path in a browser tab, as the installer
    does. `GET /api/client-connections/:id` returns `kind: "batch"` and, per app, the
    earlier choices to start from: the receipt's setup when it is the caller's
@@ -135,8 +141,15 @@ can show the connect as it goes:
 2. The program takes it once: `POST /api/client-connections/runs/take` `{ run }`
    (public) answers `{ clientId }`; 409 when taken, 410 when expired, 404 when
    unknown.
-3. The program names it in the batch start (`run`). The request keeps the run;
-   the run then follows the decision and the result of its app, both reports
+3. The program names it in the batch start (`run`). The request keeps the run
+   and the page's choices for the run's app (`gateway`, `plugins`, `exclude`);
+   the review reports them on that app as `fromPage`, and the approval row
+   starts from them rather than from the earlier setup. The start answers
+   `fromPage: true` when the run brought choices: the program applies the
+   approved plan whole, with no part kept off. An app the review would hide
+   (its setup is `current`) shows when the run chose its parts, so that the
+   person approves them. The run then follows
+   the decision and the result of its app, both reports
    (after the setup, after the sign-in). Another account's decision declines
    the run; its approval also sets `approvedByAnotherAccount`.
 4. `GET /api/client-connections/runs/:id` (the same user) answers its state:
@@ -151,7 +164,15 @@ can show the connect as it goes:
    `reconnect: true`, and then follows the result. The page leaves the
    approval step out for such a run and waits for no sign-in tab. A run of
    another account refuses the refresh (410), so that the click gets its own
-   approval.
+   approval. So does a run whose choices differ from the kept setup: a part
+   left out that the setup has or kept that it lacks (the tools of the MCP
+   gateway count as kept when the setup names a gateway), another gateway
+   (named by its id or its slug), or other plugins. That approval starts from the page's choices. A
+   comparison that fails asks for the approval too. The page leaves out the
+   parts the deployment does not offer the app, so that a setup without them
+   matches. A refresh that follows a run with choices answers
+   `fromPage: true`: the program applies the plan whole, with the parts it
+   had turned off on the computer.
 
 A run is no credential: it never stands in for the approval. A run that does
 not fit a request (not taken, expired, of another app or system) is left out,

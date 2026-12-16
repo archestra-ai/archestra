@@ -74,11 +74,19 @@ crate-type = ["cdylib"]
 # shell routed through the file-tracker battery (#959), a subagent's return
 # that a host can defer to its parent's decision, declared on the spawn as
 # `DeclaredReturn` (#960), and the archestra battery ruling the four MCP
-# server rules tools (#965).
-appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a", features = ["archestra"] }
-appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a" }
-appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a", features = ["postgres"] }
-appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "b8d63cdded690af45b87393d33de8e7c472f939a" }
+# server rules tools (#965); then, on the release/1.4 backport branch, a
+# sanitizer whose `from` no source can answer left off the remedy menu
+# (#1085), a recipient check over a built-in audience level no membership
+# source answers blocked and recorded with its remedies instead of denied
+# unrecorded (#1099), the floor a parent should re-declare named when a child
+# is below it (#1093), and a spawn's declared return checked against its
+# return routes, with the refusal's detail, before its schema compiles (#1114),
+# and a family's stored log replayed with its recorded decisions instead of
+# deciding them again (#1125).
+appa-runtime = { package = "appa", git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "65098832d01a876410ed37e14a5e91bcea4fd864", features = ["archestra"] }
+appa-runtime-api = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "65098832d01a876410ed37e14a5e91bcea4fd864" }
+appa-eventlog = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "65098832d01a876410ed37e14a5e91bcea4fd864", features = ["postgres"] }
+appa-package = { git = "https://github.com/archestra-ai/OpenAPPA.git", rev = "65098832d01a876410ed37e14a5e91bcea4fd864" }
 opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["metrics", "experimental_metrics_custom_reader", "spec_unstable_metrics_views"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

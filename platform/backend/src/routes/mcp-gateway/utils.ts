@@ -88,6 +88,7 @@ import mcpClient, {
   McpServerStoppedError,
   type TokenAuthContext,
 } from "@/clients/mcp-client";
+import type { McpElicitationHandler } from "@/clients/mcp-elicitation";
 import { BuiltInFileAnswer } from "@/clients/mcp-files/built-in-files";
 import {
   holdsFileShapedUpload,
@@ -1343,6 +1344,18 @@ export async function createAgentServer(params: {
                     },
                     files: builtInFiles,
                     inspectableReviewForm: params.cursorForms === true,
+                    // run_tool's upstream call relays the server's questions
+                    // to this client, as a direct call does.
+                    upstreamElicitation: {
+                      createHandler: ({ toolName }) =>
+                        createGatewayUpstreamElicitationHandler({
+                          extra,
+                          mrtr: builtInMrtr,
+                          mrtrEnabled,
+                          agentId,
+                          toolName,
+                        }),
+                    },
                     elicitation: {
                       elicit: createGatewayUserElicit({
                         extra,
@@ -1517,50 +1530,13 @@ export async function createAgentServer(params: {
                   // A call that may detach is bounded by the task TTL, not the
                   // synchronous patience window (see mcp-client).
                   ...(taskEligible ? { upstreamTimeoutMs: TASK_TTL_MS } : {}),
-                  elicitationHandler: async (request) => {
-                    // MRTR: a retry already carries the answer, so consume it
-                    // instead of asking again.
-                    const supplied =
-                      mrtr?.inputResponses?.[GATEWAY_INPUT_REQUEST_KEY];
-                    if (supplied !== undefined) {
-                      return ElicitResultSchema.parse(supplied);
-                    }
-
-                    // Under 2026-07-28 a server may not open a request mid-call,
-                    // so unwind and let the handler answer with an
-                    // InputRequiredResult carrying this request.
-                    if (mrtrEnabled) {
-                      throw new InputRequiredSignal({
-                        key: GATEWAY_INPUT_REQUEST_KEY,
-                        request: {
-                          method: "elicitation/create",
-                          params: request.params as Record<string, unknown>,
-                        },
-                      });
-                    }
-
-                    try {
-                      return await extra.sendRequest(
-                        request,
-                        ElicitResultSchema,
-                        { timeout: ELICITATION_ANSWER_TIMEOUT_MS },
-                      );
-                    } catch (error) {
-                      logger.warn(
-                        {
-                          agentId,
-                          toolName: name,
-                          mode: request.params.mode ?? "form",
-                          error:
-                            error instanceof Error
-                              ? error.message
-                              : String(error),
-                        },
-                        "MCP elicitation request was not completed by caller",
-                      );
-                      throw error;
-                    }
-                  },
+                  elicitationHandler: createGatewayUpstreamElicitationHandler({
+                    extra,
+                    mrtr,
+                    mrtrEnabled,
+                    agentId,
+                    toolName: name,
+                  }),
                 },
               );
             const r = await recoverExpiredAuthWithUrlElicitation({
@@ -3054,6 +3030,66 @@ function getImplicitAskUserTools(archestraTools: ArchestraMcpTool[]) {
       archestraMcpBranding.getToolShortName(tool.name) ===
       TOOL_ASK_USER_SHORT_NAME,
   );
+}
+
+/**
+ * Relays an upstream server's questions during a tool call to the gateway's
+ * own client: as an InputRequiredResult under 2026-07-28, in-band otherwise.
+ */
+function createGatewayUpstreamElicitationHandler(params: {
+  extra: {
+    sendRequest: (
+      request: ElicitRequest,
+      resultSchema: typeof ElicitResultSchema,
+      options?: { timeout?: number },
+    ) => Promise<unknown>;
+  };
+  mrtr?: { inputResponses?: InputResponses };
+  mrtrEnabled: boolean;
+  agentId: string;
+  toolName: string;
+}): McpElicitationHandler {
+  const { extra, mrtr, mrtrEnabled, agentId, toolName } = params;
+  return async (request) => {
+    // MRTR: a retry already carries the answer, so consume it instead of
+    // asking again.
+    const supplied = mrtr?.inputResponses?.[GATEWAY_INPUT_REQUEST_KEY];
+    if (supplied !== undefined) {
+      return ElicitResultSchema.parse(supplied);
+    }
+
+    // Under 2026-07-28 a server may not open a request mid-call, so unwind
+    // and let the handler answer with an InputRequiredResult carrying this
+    // request.
+    if (mrtrEnabled) {
+      throw new InputRequiredSignal({
+        key: GATEWAY_INPUT_REQUEST_KEY,
+        request: {
+          method: "elicitation/create",
+          params: request.params as Record<string, unknown>,
+        },
+      });
+    }
+
+    try {
+      return ElicitResultSchema.parse(
+        await extra.sendRequest(request, ElicitResultSchema, {
+          timeout: ELICITATION_ANSWER_TIMEOUT_MS,
+        }),
+      );
+    } catch (error) {
+      logger.warn(
+        {
+          agentId,
+          toolName,
+          mode: request.params.mode ?? "form",
+          error: error instanceof Error ? error.message : String(error),
+        },
+        "MCP elicitation request was not completed by caller",
+      );
+      throw error;
+    }
+  };
 }
 
 function createGatewayUserElicit(params: {

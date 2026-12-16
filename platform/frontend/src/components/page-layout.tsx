@@ -183,15 +183,27 @@ export function PageLayout({
     null,
   );
   const [headerHeight, setHeaderHeight] = useState(0);
+  const [scrollContainerHeight, setScrollContainerHeight] = useState<
+    number | null
+  >(null);
   const mobileTabsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!headerElement) return;
-    const measure = () =>
+    // The app's scroll container: the viewport less any notification bars
+    // above it. Absent outside the app shell.
+    const scrollContainer = headerElement.closest<HTMLElement>(
+      "[data-page-scroll-container]",
+    );
+    const measure = () => {
       setHeaderHeight(headerElement.getBoundingClientRect().height);
+      if (scrollContainer)
+        setScrollContainerHeight(scrollContainer.clientHeight);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(headerElement);
+    if (scrollContainer) observer.observe(scrollContainer);
     return () => observer.disconnect();
   }, [headerElement]);
 
@@ -579,9 +591,14 @@ export function PageLayout({
           data-page-content
           // What a sticky element inside the content must clear: the page
           // header above it, from `md` up, where the header itself sticks.
+          // `--page-scroll-height` is the height of the area the page scrolls
+          // in, so a sticky element can size itself to what stays on screen.
           style={
             {
               "--page-header-height": `${headerHeight}px`,
+              ...(scrollContainerHeight !== null && {
+                "--page-scroll-height": `${scrollContainerHeight}px`,
+              }),
             } as React.CSSProperties
           }
           className={cn(

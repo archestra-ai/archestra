@@ -2013,7 +2013,24 @@ fn a_marketplace_that_cannot_be_registered_fails_the_run_in_plain_sentences() {
         .expect_err("failed");
     assert_eq!(
         error.to_string(),
-        "Step \"marketplace\" did not work: Could not register the \"org-skills\" marketplace. Shared skills were not installed. Everything archestra changed for Claude Code was put back."
+        "Step \"marketplace\" did not work: Could not register the \"org-skills\" marketplace: `claude plugin marketplace add` failed with exit code 1. Shared skills were not installed. Everything archestra changed for Claude Code was put back."
+    );
+}
+
+/// A tray icon that macOS started had only the `PATH` of launchd, and the
+/// marketplace failed with no reason: the message says that `claude` is not
+/// on the PATH.
+#[test]
+fn a_marketplace_with_no_claude_on_the_path_says_so() {
+    let home = Home::new();
+    let claude = FakeClaude::finding(&home, vec!["git"]);
+    let run = Run::new(&home, &claude);
+    let error = run
+        .connect(&plan(json!([marketplace_with(&one())])))
+        .expect_err("failed");
+    assert_eq!(
+        error.to_string(),
+        "Step \"marketplace\" did not work: Could not register the \"org-skills\" marketplace: archestra could not find `claude` on the PATH. Shared skills were not installed. Everything archestra changed for Claude Code was put back."
     );
 }
 

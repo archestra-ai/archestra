@@ -174436,6 +174436,9 @@
                         "connectionRuntimeHandoffEnabled": {
                           "type": "boolean"
                         },
+                        "connectionAppEnabled": {
+                          "type": "boolean"
+                        },
                         "connectionRuntimeHandoffInstructions": {
                           "nullable": true,
                           "type": "string"
@@ -174781,6 +174784,7 @@
                         "connectionLlmProxyEnabled",
                         "connectionPluginsEnabled",
                         "connectionRuntimeHandoffEnabled",
+                        "connectionAppEnabled",
                         "connectionRuntimeHandoffInstructions",
                         "modelProviderOverrides",
                         "messagingChannelOverrides",
@@ -175065,6 +175069,9 @@
                             },
                             "devFeedbackEnabled": {
                               "type": "boolean"
+                            },
+                            "connectAppEnabled": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -175104,7 +175111,8 @@
                             "kbBm25DefaultB",
                             "kbContextualRetrievalDefaultMode",
                             "kbGoogleDriveOAuth",
-                            "devFeedbackEnabled"
+                            "devFeedbackEnabled",
+                            "connectAppEnabled"
                           ],
                           "additionalProperties": false
                         },
@@ -218365,6 +218373,9 @@
                         },
                         "devFeedbackEnabled": {
                           "type": "boolean"
+                        },
+                        "connectAppEnabled": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -218404,7 +218415,8 @@
                         "kbBm25DefaultB",
                         "kbContextualRetrievalDefaultMode",
                         "kbGoogleDriveOAuth",
-                        "devFeedbackEnabled"
+                        "devFeedbackEnabled",
+                        "connectAppEnabled"
                       ],
                       "additionalProperties": false
                     },
@@ -522778,6 +522790,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -523123,6 +523138,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -524634,6 +524650,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -524979,6 +524998,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -526214,6 +526234,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -526559,6 +526582,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -527402,6 +527426,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -527747,6 +527774,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -528587,6 +528615,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -528932,6 +528963,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -531256,6 +531288,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -531601,6 +531636,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -531982,6 +532018,10 @@
                     "type": "boolean"
                   },
                   "connectionRuntimeHandoffEnabled": {
+                    "type": "boolean"
+                  },
+                  "connectionAppEnabled": {
+                    "description": "Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
                     "type": "boolean"
                   },
                   "connectionRuntimeHandoffInstructions": {
@@ -532576,6 +532616,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -532921,6 +532964,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -533970,6 +534014,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -534315,6 +534362,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -535224,6 +535272,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -535569,6 +535620,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -536446,6 +536498,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -536791,6 +536846,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -537676,6 +537732,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -538021,6 +538080,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -538843,6 +538903,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -539188,6 +539251,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",
@@ -541214,6 +541278,9 @@
                     "connectionRuntimeHandoffEnabled": {
                       "type": "boolean"
                     },
+                    "connectionAppEnabled": {
+                      "type": "boolean"
+                    },
                     "connectionRuntimeHandoffInstructions": {
                       "nullable": true,
                       "type": "string"
@@ -541559,6 +541626,7 @@
                     "connectionLlmProxyEnabled",
                     "connectionPluginsEnabled",
                     "connectionRuntimeHandoffEnabled",
+                    "connectionAppEnabled",
                     "connectionRuntimeHandoffInstructions",
                     "modelProviderOverrides",
                     "messagingChannelOverrides",

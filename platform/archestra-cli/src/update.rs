@@ -67,8 +67,12 @@ use crate::connect::remote::origin_of;
 use crate::contexts::{self, ContextError};
 use crate::{layout, program};
 
-/// How often `archestra` in the background asks Archestra for its program.
-pub const CHECK_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// How often `archestra` in the background asks Archestra for its program,
+/// before the jitter ([`jittered`]).
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60);
+/// How far a wait between two checks goes from its length, each way, as a
+/// part of it.
+const CHECK_JITTER: f64 = 0.25;
 /// How often the loop looks if a tool call is still in work.
 const IDLE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 /// After this long with tool calls in work, the update goes on: one tool
@@ -363,12 +367,22 @@ pub struct AutoUpdate {
     /// `archestra` in the background again. The process that calls it ends
     /// soon after.
     pub install: fn(&Path) -> io::Result<()>,
-    /// The time between two checks: [`CHECK_INTERVAL`]; tests use a short
-    /// one.
+    /// The time between two checks, before the jitter: [`CHECK_INTERVAL`];
+    /// tests use a short one.
     pub interval: Duration,
 }
 
-/// Checks for a new program now and then at each `interval`, and installs it
+/// A wait of about `wait`: from 75% to 125% of it, by `chance` (from 0 to
+/// 1, a new one for each wait). The programs of many computers ask one
+/// Archestra, and they start together, at the start of a work day or when
+/// the Archestra answers again after a restart. With one fixed wait they
+/// would all ask in the same second. With this one they are spread over the
+/// wait after a few of them, and stay so.
+pub fn jittered(wait: Duration, chance: f64) -> Duration {
+    wait.mul_f64(1.0 - CHECK_JITTER + 2.0 * CHECK_JITTER * chance.clamp(0.0, 1.0))
+}
+
+/// Checks for a new program now and then about each `interval`, and installs it
 /// when Archestra allows it. It does not return. With no `auto_update` it
 /// does nothing. `in_flight`: the tool calls of the MCP bridge that are in
 /// work; an update waits for none.
@@ -410,7 +424,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
             Ok(None) => {}
             Err(error) => warn!(%error, "cannot ask Archestra for its program"),
         }
-        tokio::time::sleep(auto_update.interval).await;
+        tokio::time::sleep(jittered(auto_update.interval, fastrand::f64())).await;
     }
 }
 
@@ -662,6 +676,21 @@ mod tests {
             update_of(Some(served("bb", false)), Some("aa")).map(|update| update.auto),
             Some(false)
         );
+    }
+
+    #[test]
+    fn the_checks_are_about_three_minutes_apart_and_spread_over_them() {
+        let secs = Duration::from_secs_f64;
+        assert_eq!(jittered(CHECK_INTERVAL, 0.0), secs(135.0));
+        assert_eq!(jittered(CHECK_INTERVAL, 0.5), secs(180.0));
+        assert_eq!(jittered(CHECK_INTERVAL, 1.0), secs(225.0));
+        // A chance out of its range stays within the spread.
+        assert_eq!(jittered(CHECK_INTERVAL, -1.0), secs(135.0));
+        assert_eq!(jittered(CHECK_INTERVAL, 2.0), secs(225.0));
+        for _ in 0..100 {
+            let wait = jittered(CHECK_INTERVAL, fastrand::f64());
+            assert!((secs(135.0)..=secs(225.0)).contains(&wait), "{wait:?}");
+        }
     }
 
     #[test]

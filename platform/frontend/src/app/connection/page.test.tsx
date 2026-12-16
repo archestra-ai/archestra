@@ -27,6 +27,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
@@ -196,10 +197,17 @@ vi.mock("./program-request-flow", () => ({
   ProgramRequestFlow: (props: unknown) => programRequestFlowMock(props),
 }));
 // The one button's waits, short: the order of what happens stays the same.
+// A test that looks at the button while it waits makes the wait longer.
+const SHORT_WAITS = { download: 60, over: 120 };
+const buttonWaits = vi.hoisted(() => ({ download: 60, over: 120 }));
 vi.mock("./connect-run.utils", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./connect-run.utils")>()),
-  DOWNLOAD_AFTER_MS: 60,
-  WAIT_OVER_AFTER_MS: 120,
+  get DOWNLOAD_AFTER_MS() {
+    return buttonWaits.download;
+  },
+  get WAIT_OVER_AFTER_MS() {
+    return buttonWaits.over;
+  },
 }));
 
 function render(ui: ReactElement) {
@@ -2761,7 +2769,25 @@ describe("ConnectPage with the archestra program", () => {
     );
   beforeEach(() => {
     for (const frame of document.querySelectorAll("iframe")) frame.remove();
+    Object.assign(buttonWaits, SHORT_WAITS);
   });
+  /**
+   * The browser asks to open Archestra as soon as the page opens a link: the
+   * question takes the focus from the page. The page listens for it from the
+   * moment it opens the link.
+   */
+  const browserAsksOnEachLink = () => {
+    const observer = new MutationObserver((changes) => {
+      const opened = changes.some((change) =>
+        [...change.addedNodes].some(
+          (node) => node instanceof HTMLIFrameElement,
+        ),
+      );
+      if (opened) fireEvent.blur(window);
+    });
+    observer.observe(document.body, { childList: true });
+    onTestFinished(() => observer.disconnect());
+  };
 
   it("keeps the download and the command on a Mac where the deployment serves no app, approved in a browser tab", async () => {
     onSystem(macBrowser);
@@ -3122,18 +3148,21 @@ describe("ConnectPage with the archestra program", () => {
     onSystem(windowsBrowser);
     mockProgram({ manifest: programManifest() });
     show();
+    // Long enough to see the button wait on a busy machine.
+    buttonWaits.over = 1500;
+    browserAsksOnEachLink();
 
     await userEvent.click(await findConnectButton());
     await waitFor(() => expect(openedLinks()).toEqual([connectLink()]));
     expect(connectButton()).toHaveAttribute("aria-busy", "true");
-    // The browser's question takes the focus from the page.
-    fireEvent.blur(window);
-    await pastTheWaits();
+    // The wait is over; the run still waits for the program.
+    await waitFor(
+      () => expect(connectButton()).not.toHaveAttribute("aria-busy"),
+      { timeout: 3000 },
+    );
     expect(saved).toEqual([]);
     expectNoNoteOnTheFile();
     expectNoNothingHappened();
-    // The wait is over; the run still waits for the program.
-    expect(connectButton()).not.toHaveAttribute("aria-busy");
     expect(download()).toHaveAttribute(
       "href",
       programFile("windows-x86_64", "archestra.exe").href,

@@ -365,9 +365,9 @@ Brings the program on this device to the one that your Archestra serves
   background again.
 
 With the same program on this device already, it does nothing.
-archestra in the background also does this by itself, every 15 minutes,
-when no tool call is running and Archestra allows it. This command does it
-at once.
+archestra in the background also does this by itself: it checks about
+every three minutes, and updates when no tool call is running and
+Archestra allows it. This command does it at once.
 
 Options:
   --check           Only ask which program Archestra serves. Nothing is
@@ -422,9 +422,9 @@ Installs archestra on this device. It needs no sign-in:
 - Copies the program to ~/.archestra/bin and puts the `archestra` command
   on your PATH (for each new terminal).
 - Runs archestra in the background. It asks your Archestra for a new
-  program every 15 minutes and installs it by itself, when Archestra allows
-  it. The first install also turns auto-start on: archestra then starts at
-  each login.
+  program about every three minutes and installs it by itself, when
+  Archestra allows it. The first install also turns auto-start on:
+  archestra then starts at each login.
 
 The MCP bridge stays off: `archestra bridge start` turns it on.
 

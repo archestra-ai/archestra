@@ -23,6 +23,10 @@ case "${1:-}" in
 esac
 
 MAX_STACKS=10
+# The VM is one machine for every worktree's stack and has no swap: out of
+# memory it stalls for all of them. A stack's servers, database and Tilt hold
+# about 3 GiB, so a new one needs that and room for a check run.
+NEW_STACK_FREE_KIB=$((4 * 1024 * 1024))
 # The kind network's gateway, which provision.sh fixes.
 KIND_GATEWAY=172.30.0.1
 
@@ -40,6 +44,15 @@ touch "$state/stacks"
 kept="$(while read -r n dir; do [ ! -d "$dir" ] || echo "$n $dir"; done < "$state/stacks")"
 stack="$(awk -v dir="$repo" '$2 == dir { print $1 }' <<< "$kept")"
 if [ -z "$stack" ]; then
+  free_kib="$(awk '$1 == "MemAvailable:" { print $2; exit }' /proc/meminfo)"
+  if [ "${free_kib:-$NEW_STACK_FREE_KIB}" -lt "$NEW_STACK_FREE_KIB" ]; then
+    {
+      echo "start.sh: the VM has $(awk -v kib="$free_kib" 'BEGIN { printf "%.1f", kib / 1048576 }') GiB of memory available, and a new stack needs 4. The stacks it has:"
+      sed 's/^/  /' <<< "${kept:-  none: something else holds the memory (top)}"
+      echo "Free one that is no longer used. In its worktree: dev-vm run tilt down, then dev-vm run ../dev-vm/cleanup.sh."
+    } >&2
+    exit 1
+  fi
   for n in $(seq 0 $((MAX_STACKS - 1))); do
     grep -q "^$n " <<< "$kept" || { stack=$n; break; }
   done

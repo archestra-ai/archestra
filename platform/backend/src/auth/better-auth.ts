@@ -503,6 +503,13 @@ export const auth = betterAuth({
 
   advanced: {
     cookiePrefix,
+    // The session's IP comes from the header the auth routes inject from
+    // Fastify's `request.ip` (see `resolveAuthClientIp`). Better Auth's default,
+    // `x-forwarded-for`, is dropped whenever it lists more than one hop, so
+    // behind a load balancer every session was stored with an empty IP.
+    ipAddress: {
+      ipAddressHeaders: ["x-archestra-client-ip", "x-forwarded-for"],
+    },
     defaultCookieAttributes: {
       ...(cookieDomain ? { domain: cookieDomain } : {}),
       // "lax" is required for OAuth/SSO flows because the callback is a cross-site top-level navigation

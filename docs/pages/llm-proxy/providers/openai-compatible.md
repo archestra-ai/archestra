@@ -32,4 +32,6 @@ The API key variable alone does not create a provider key at startup: the Base U
 
 OpenAI-compatible servers manage their own prompt or prefix caches, and support depends on the server and model. The `/v1/vllm` endpoint currently does not forward explicit `prompt_cache_key`, `prompt_cache_retention`, `prompt_cache_options`, or content-block `prompt_cache_breakpoint` fields; the native OpenAI endpoint has separate request validation.
 
+Archestra forwards the `x-session-affinity` and `x-claude-code-session-id` request headers to the upstream server on every provider route. Servers that route by them, such as Fireworks, keep a session's requests on the replica that holds its cache.
+
 Archestra does not configure the server's cache, insert cache breakpoints, or guarantee cache hits. Check your server's documentation for automatic prefix caching and the usage fields it reports.

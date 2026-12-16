@@ -215,7 +215,11 @@ describe("Anthropic anthropic-beta forwarding", () => {
 
   // Drive a real /messages request and return the headers the handler actually
   // hands the upstream client (the strip/forward decision's observable effect).
-  async function forwardedHeaders(agentId: string, model: string) {
+  async function forwardedHeaders(
+    agentId: string,
+    model: string,
+    extraRequestHeaders: Record<string, string> = {},
+  ) {
     let captured: Record<string, string> | undefined;
     vi.spyOn(anthropicAdapterFactory, "createClient").mockImplementation(((
       _apiKey: string | undefined,
@@ -245,6 +249,7 @@ describe("Anthropic anthropic-beta forwarding", () => {
           "x-api-key": "test-anthropic-key",
           // Loopback-only override that marks the upstream as a custom base URL.
           "x-archestra-provider-base-url": "http://localhost:9/v1",
+          ...extraRequestHeaders,
         },
         payload: {
           model,
@@ -272,6 +277,22 @@ describe("Anthropic anthropic-beta forwarding", () => {
     const agent = await makeAgent({ name: "Beta Forward Agent" });
     const headers = await forwardedHeaders(agent.id, "claude-opus-4-20250514");
     expect(headers?.["anthropic-beta"]).toBe("pdfs-2024-09-25");
+  });
+
+  test("forwards session-affinity headers to a custom base URL", async ({
+    makeAgent,
+  }) => {
+    const agent = await makeAgent({ name: "Affinity Forward Agent" });
+    const headers = await forwardedHeaders(agent.id, "kimi-k2", {
+      "x-claude-code-session-id": "cc-session-1",
+      "x-session-affinity": "affinity-1",
+    });
+    expect(headers).toMatchObject({
+      "x-claude-code-session-id": "cc-session-1",
+      "x-session-affinity": "affinity-1",
+    });
+    expect(headers?.authorization).toBeUndefined();
+    expect(headers?.["x-api-key"]).toBeUndefined();
   });
 });
 

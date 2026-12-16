@@ -1289,6 +1289,7 @@ export const RouteId = {
   // white-label-ok: wire identifier of the `archestra` program's brand icon, not copy
   GetArchestraCliIcon: "getArchestraCliIcon",
   StartDesktopDeviceSignIn: "startDesktopDeviceSignIn",
+  RegisterDesktopDeviceWithGrant: "registerDesktopDeviceWithGrant",
   PollDesktopDeviceSignIn: "pollDesktopDeviceSignIn",
   GetDesktopDeviceSignIn: "getDesktopDeviceSignIn",
   DecideDesktopDeviceSignIn: "decideDesktopDeviceSignIn",

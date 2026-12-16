@@ -5,10 +5,15 @@ import { isRateLimited } from "@/agents/utils";
 import { CacheKey } from "@/cache-manager";
 import DesktopDeviceModel from "@/models/desktop-device";
 import {
+  DESKTOP_DEVICE_GRANT_PATH,
   DESKTOP_DEVICE_SETUP_CODES_PATH,
   DESKTOP_DEVICE_SIGN_IN_PATH,
   DESKTOP_DEVICES_PATH,
 } from "@/routes/route-paths";
+import {
+  archestraCliGrantOrganizationId,
+  authenticateArchestraCliConnectToken,
+} from "@/services/archestra-cli-grant";
 import { desktopBridgeControlService } from "@/services/desktop-mcp/desktop-bridge-control";
 import {
   assertServerOfDevice,
@@ -158,6 +163,49 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
           catalogId,
         }),
       };
+    },
+  );
+
+  fastify.post(
+    DESKTOP_DEVICE_GRANT_PATH,
+    {
+      schema: {
+        operationId: RouteId.RegisterDesktopDeviceWithGrant,
+        description:
+          "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user.",
+        tags: ["Desktop Devices"],
+        body: z.object({
+          /** A `connect` token of the CLI grant. */
+          token: z.string().min(1).max(512),
+          /** Hostname of the computer, shown in the list of devices. */
+          deviceName: z.string().trim().min(1).max(64),
+          platform: ConnectionSetupPlatformSchema,
+        }),
+        response: constructResponseSchema(
+          z.object({ deviceKey: z.string(), tunnelId: z.string() }),
+        ),
+      },
+    },
+    async (request, reply) => {
+      await rateLimit({ ip: request.ip, action: "grant", maxRequests: 10 });
+      reply.header("Cache-Control", "no-store");
+      const { token, deviceName, platform } = request.body;
+      const subject = await authenticateArchestraCliConnectToken(token);
+      const organizationId = await archestraCliGrantOrganizationId(
+        subject.grantId,
+      );
+      if (!organizationId) {
+        throw new ApiError(
+          401,
+          "Your Archestra sign-in is not valid. Run archestra login again.",
+        );
+      }
+      return desktopDeviceSignInService.registerForGrant({
+        userId: subject.userId,
+        organizationId,
+        deviceName,
+        platform,
+      });
     },
   );
 

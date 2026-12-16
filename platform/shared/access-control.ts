@@ -682,6 +682,7 @@ export const requiredEndpointPermissionsMap: Partial<
   // poll carry a polling proof, the program download and its install scripts
   // are not secret, and the tunnel endpoints authenticate with the device key.
   [RouteId.StartDesktopDeviceSignIn]: {},
+  [RouteId.RegisterDesktopDeviceWithGrant]: {},
   [RouteId.PollDesktopDeviceSignIn]: {},
   [RouteId.DownloadArchestraCli]: {},
   [RouteId.DownloadArchestraCliApp]: {},

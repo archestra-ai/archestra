@@ -56570,7 +56570,7 @@ export type GetClientConnectionPlanResponses = {
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
                 type: 'jsonSetProgramCommand';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
                     rel: string;
                 };
                 at: Array<string>;
@@ -56866,7 +56866,7 @@ export type RefreshClientConnectionPlanResponses = {
                 part?: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
                 type: 'jsonSetProgramCommand';
                 file: {
-                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome';
+                    base: 'home' | 'archestraDir' | 'claudeConfigDir' | 'claudeConfigHome' | 'codexHome';
                     rel: string;
                 };
                 at: Array<string>;
@@ -57047,6 +57047,7 @@ export type PrepareClientConnectionSetupsData = {
             clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
             mode: 'new' | 'update' | 'current';
             previousSetupId?: string;
+            exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
         }>;
         platform: 'macos' | 'linux' | 'windows';
         deviceName?: string;
@@ -61290,6 +61291,97 @@ export type GetDesktopDeviceServerLogResponses = {
 };
 
 export type GetDesktopDeviceServerLogResponse = GetDesktopDeviceServerLogResponses[keyof GetDesktopDeviceServerLogResponses];
+
+export type RegisterDesktopDeviceWithGrantData = {
+    body: {
+        token: string;
+        deviceName: string;
+        platform: 'macos' | 'linux' | 'windows';
+    };
+    path?: never;
+    query?: never;
+    url: '/api/desktop-devices/grant';
+};
+
+export type RegisterDesktopDeviceWithGrantErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RegisterDesktopDeviceWithGrantError = RegisterDesktopDeviceWithGrantErrors[keyof RegisterDesktopDeviceWithGrantErrors];
+
+export type RegisterDesktopDeviceWithGrantResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        deviceKey: string;
+        tunnelId: string;
+    };
+};
+
+export type RegisterDesktopDeviceWithGrantResponse = RegisterDesktopDeviceWithGrantResponses[keyof RegisterDesktopDeviceWithGrantResponses];
 
 export type StartDesktopDeviceSignInData = {
     body: {

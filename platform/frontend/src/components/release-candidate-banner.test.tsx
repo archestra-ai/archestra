@@ -7,9 +7,9 @@ test("warns on a release candidate", () => {
   expect(screen.getByRole("status")).toHaveTextContent(
     "This is a release candidate (v1.6.0-rc.3). It's unstable",
   );
-  expect(screen.getByRole("link", { name: /Stable releases/ })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: /Install stable/ })).toHaveAttribute(
     "href",
-    "https://github.com/archestra-ai/archestra/releases",
+    "https://archestra.ai/#self-hosted-production",
   );
 });
 

@@ -113,6 +113,34 @@ For non-GKE environments, Vertex AI supports several authentication methods thro
 
 See the [Vertex AI authentication guide](https://cloud.google.com/vertex-ai/docs/authentication) for detailed setup instructions for each environment.
 
+### Several Google Cloud Projects in One Deployment
+
+The settings above are the deployment's own: one project, one location, one set of credentials. Sometimes a team needs Gemini from a second project too, for example one billed to another cost center, or one in a cloud account your cluster reaches only through Workload Identity Federation.
+
+Each Gemini connection can carry its own settings. Go to **Model Providers → Add API Key**, pick **Gemini**, leave the API key empty (there is none on Vertex AI), and open **Advanced**:
+
+| Field                      | What it does                                                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Project ID                 | The project this connection's requests run in and bill to.                                                                                      |
+| Location                   | The Vertex AI location, such as `us-central1`, `europe-west4` or `global`.                                                                       |
+| Workload identity provider | Sign in through this Workload Identity Federation provider instead of the deployment's credentials, as `//iam.googleapis.com/projects/<project number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`. |
+| Service account            | A service account to impersonate after the exchange. Leave it empty when the pool's principal has Vertex AI access itself.                     |
+
+Leave a field empty to use the deployment's value. Model discovery, chat, the LLM Proxy and Knowledge embeddings all use the connection's settings, so its models come from its own project.
+
+**Test & Create** makes a real call into the project, so a connection whose identity cannot use Vertex AI there is refused with Google's error instead of failing later on every request.
+
+#### The federated token
+
+A connection names the provider, never the token. Archestra reads the token from the file in [`ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE`](/docs/admin/deployment/configuration#ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE), or from `AZURE_FEDERATED_TOKEN_FILE` when that is unset. On AKS with Workload Identity, that second variable is already set to the service account token Kubernetes mounts into the pod, so there is nothing to configure in Archestra.
+
+On the Google Cloud side, create an OIDC provider in a workload identity pool that trusts your cluster's issuer, accepts the token's audience (`api://AzureADTokenExchange` for AKS), and maps `google.subject` to `assertion.sub`. Then grant either:
+
+- `roles/aiplatform.user` in the project directly to `principal://iam.googleapis.com/projects/<project number>/locations/global/workloadIdentityPools/<pool>/subject/<subject>`, or
+- `roles/iam.workloadIdentityUser` on a service account to that principal, and `roles/aiplatform.user` in the project to the service account. Put that service account in the connection's **Service account** field.
+
+See [Workload Identity Federation with other clouds](https://cloud.google.com/iam/docs/workload-identity-federation-with-other-clouds) for the provider setup.
+
 ## Prompt Caching
 
 Cache a long system prompt or tool list once, and every request that references it bills its input at Gemini's cached rate.

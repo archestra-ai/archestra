@@ -319,10 +319,17 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 action,
             } => {
                 // By its action's app and part: the id stays when the part
-                // turns on or off. With no action, by its label.
-                let name = action
-                    .as_ref()
-                    .map_or_else(|| format!("switch {label}"), action_key);
+                // turns on or off. With no action, by its label without the
+                // state after a tab, which can change.
+                let name = action.as_ref().map_or_else(
+                    || {
+                        let named = label
+                            .split_once('\t')
+                            .map_or(label.as_str(), |(name, _)| name);
+                        format!("switch {named}")
+                    },
+                    action_key,
+                );
                 let mut node = Node::new(ids.of(key(format!("{parent}/{name}"))));
                 node.label = label_text(label);
                 node.icon = Some(Icon::sign(*sign));
@@ -988,6 +995,63 @@ mod tests {
         assert_eq!(label, "127.0.0.1:3611 · Disconnected");
         assert!(matches!(action, Some(Action::ConnectContext { .. })));
         assert_eq!((during, after), (off, off));
+    }
+
+    /// A switch with no action (the MCP gateway of a signed-in app) is a
+    /// checked toggle that sends nothing on a click. Its id is its own in
+    /// each app, apart from the parts, and stays when its state words change.
+    #[test]
+    fn a_switch_with_no_action_is_checked_and_keeps_its_id() {
+        let app = |label: &str, app: &'static str, gateway: &str| Entry::Submenu {
+            label: label.to_owned(),
+            detail: None,
+            icon: None,
+            entries: vec![
+                Entry::Switch {
+                    label: "Tools".to_owned(),
+                    sign: Sign::On,
+                    on: true,
+                    action: Some(Action::TogglePart {
+                        app,
+                        part: "tools",
+                        on: false,
+                    }),
+                },
+                Entry::Switch {
+                    label: gateway.to_owned(),
+                    sign: Sign::On,
+                    on: true,
+                    action: None,
+                },
+            ],
+        };
+        let menu = |gateway: &str| {
+            vec![
+                app("Claude Code", "claude-code", gateway),
+                app("Codex", "codex", gateway),
+            ]
+        };
+        let mut ids = Ids::default();
+        let gateways = |tree: &Node| -> Vec<(i32, i32)> {
+            tree.children
+                .iter()
+                .map(|app| (app.children[0].id, app.children[1].id))
+                .collect()
+        };
+
+        let tree = layout(&menu("MCP gateway\tSigned in"), &mut ids);
+        let gateway = &tree.children[0].children[1];
+        assert_eq!(gateway.action, None);
+        assert_eq!(gateway.toggle, Some(Toggle::Check(true)));
+        let first = gateways(&tree);
+        let mut every: Vec<i32> = first.iter().flat_map(|(a, b)| [*a, *b]).collect();
+        every.sort_unstable();
+        every.dedup();
+        assert_eq!(every.len(), 4, "each line has an id of its own: {first:?}");
+
+        // Other state words after the tab: the same ids.
+        let again = layout(&menu("MCP gateway\tConnected"), &mut ids);
+        assert_eq!(gateways(&again), first);
     }
 
     /// The menu of the model goes to the desktop as it is: the same lines,

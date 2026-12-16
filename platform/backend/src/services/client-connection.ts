@@ -280,7 +280,7 @@ class ClientConnectionService {
     if (!organizationId || !user) {
       throw new ApiError(
         401,
-        "Your Archestra sign-in is not valid. Run archestra login again.",
+        "Your sign-in is not valid. Run archestra login again.",
       );
     }
     const run = params.run
@@ -823,7 +823,7 @@ function userCode(id: string): string {
 }
 
 const NOTHING_TO_SET_UP =
-  "Archestra has nothing to set up for the apps on that computer. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
+  "There is nothing to set up for the apps on that computer. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
 
 /**
  * The setups of a sign-in's apps, built on the server: each app the page
@@ -928,7 +928,7 @@ async function buildSetups(params: {
 }
 
 const NOTHING_OFFERED =
-  "Archestra offers this app nothing to set up. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
+  "This app has nothing to set up. Ask your admin to turn on the MCP gateway, the LLM Proxy or skills for connections.";
 
 const NOT_KEPT = "The setup could not be kept for this sign-in. Try again.";
 

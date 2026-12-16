@@ -174,7 +174,7 @@ export async function authenticateArchestraCliConnectToken(token: string) {
   ) {
     throw new ApiError(
       401,
-      "Your Archestra sign-in is not valid. Run archestra login again.",
+      "Your sign-in is not valid. Run archestra login again.",
     );
   }
   return {
@@ -352,7 +352,7 @@ export async function archestraCliAccount(grantId: string): Promise<{
   if (!setup || !user) {
     throw new ApiError(
       401,
-      "Your Archestra sign-in is not valid. Run archestra login again.",
+      "Your sign-in is not valid. Run archestra login again.",
     );
   }
   const organization = await OrganizationModel.getByIdWithoutImages(

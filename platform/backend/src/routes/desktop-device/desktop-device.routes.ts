@@ -197,7 +197,7 @@ const desktopDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       if (!organizationId) {
         throw new ApiError(
           401,
-          "Your Archestra sign-in is not valid. Run archestra login again.",
+          "Your sign-in is not valid. Run archestra login again.",
         );
       }
       return desktopDeviceSignInService.registerForGrant({

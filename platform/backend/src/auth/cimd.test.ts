@@ -480,7 +480,7 @@ describe("CIMD", () => {
       });
 
       await expect(ensureCimdClientRegistered(clientIdUrl)).rejects.toThrow(
-        "The connect scope is reserved for Archestra CLI.",
+        "The connect scope is reserved for the archestra program.",
       );
       expect(await OAuthClientModel.existsByClientId(clientIdUrl)).toBe(false);
     });

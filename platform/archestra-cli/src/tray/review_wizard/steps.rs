@@ -683,14 +683,26 @@ mod tests {
         let confirmed = confirmed.try_recv().expect("sent").expect("a review");
         assert_eq!(confirmed.review.to_upload(), sample_review().to_upload());
         // What the upload prints before the sessions go (such as what to
-        // approve for a sign-in) is the line under its bar, and no box of
+        // approve for a sign-in) is the text under its bar, and no box of
         // lines shows.
-        confirmed
-            .view
-            .line("Sign this computer in to Archestra to upload the sessions.");
+        // A sign-in prints the address and the code on lines of their own:
+        // the person needs both, also when the browser did not open.
+        for line in [
+            "Reading your Claude Code sessions…",
+            "",
+            "Sign this computer in to Archestra to upload the sessions.",
+            "This device is not authorized. Approve it in the browser:",
+            "https://acme.example.com/device?code=ABCD-1234",
+            "Make sure the code ABCD-1234 matches the code in the browser.",
+        ] {
+            confirmed.view.line(line);
+        }
         assert_eq!(
             wizard.view().status,
-            "Sign this computer in to Archestra to upload the sessions."
+            "Sign this computer in to Archestra to upload the sessions.\n\
+             This device is not authorized. Approve it in the browser:\n\
+             https://acme.example.com/device?code=ABCD-1234\n\
+             Make sure the code ABCD-1234 matches the code in the browser."
         );
         assert_eq!(wizard.view().buttons[CANCEL].as_deref(), Some("Stop"));
     }

@@ -467,8 +467,8 @@ pub fn totals_line(totals: Totals, review: &Review) -> String {
 }
 
 /// How far the upload is, under its bar. Before the sessions go: the last
-/// line that the upload printed, such as what to approve for the sign-in
-/// of this computer.
+/// lines that the upload printed ([`last_said`]), such as the address and
+/// the code to approve for the sign-in of this computer.
 pub fn upload_status(progress: Option<&Progress>, upload: &UploadShared) -> String {
     match progress.filter(|progress| progress.is_running()) {
         Some(progress) if progress.sessions_total > 0 => {
@@ -488,14 +488,27 @@ pub fn upload_status(progress: Option<&Progress>, upload: &UploadShared) -> Stri
         _ if upload.cancel.as_ref().is_some_and(Cancel::is_cancelled) => {
             "Stopping the upload…".to_owned()
         }
-        _ => upload
-            .lines
-            .iter()
-            .rev()
-            .find(|line| !line.trim().is_empty())
-            .cloned()
-            .unwrap_or_else(|| "Starting the upload…".to_owned()),
+        _ => last_said(&upload.lines).unwrap_or_else(|| "Starting the upload…".to_owned()),
     }
+}
+
+/// The most lines of the upload that its status shows.
+const SAID_LINES: usize = 4;
+
+/// The last block of lines that the upload printed: the lines after the
+/// last empty one, at most [`SAID_LINES`]. A sign-in prints the address
+/// to approve and the code on lines of their own, and the person needs
+/// both. `None`: it printed nothing.
+fn last_said(lines: &[String]) -> Option<String> {
+    let said: Vec<&str> = lines
+        .iter()
+        .rev()
+        .skip_while(|line| line.trim().is_empty())
+        .take_while(|line| !line.trim().is_empty())
+        .take(SAID_LINES)
+        .map(String::as_str)
+        .collect();
+    (!said.is_empty()).then(|| said.into_iter().rev().collect::<Vec<_>>().join("\n"))
 }
 
 /// The cells of a project in the list of the first step.

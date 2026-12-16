@@ -277,6 +277,7 @@ export async function handleSkillDelegation(
       chatOpsPinnedAgentId: context.chatOpsPinnedAgentId,
       scheduleTriggerRunId: context.scheduleTriggerRunId,
       runId: context.runId,
+      usageRunId: context.usageRunId,
       abortSignal: context.abortSignal,
       subagentToolStream: context.subagentToolStream,
       generatedImages: context.generatedImages,

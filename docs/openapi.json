@@ -173819,6 +173819,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -321198,7 +321199,7 @@
         "tags": [
           "LLM Proxy Logs"
         ],
-        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
+        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization. [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read-metadata`](/docs/reference/permissions#log:read-metadata): List your own LLM sessions with usage and tool outcomes, without prompts or responses\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
         "parameters": [
           {
             "schema": {
@@ -321298,6 +321299,28 @@
             "name": "sessionId",
             "required": false,
             "description": "Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "description": "Only the requests of this run (X-Archestra-Run-Id; an A2A task ID, or the messageId of a send without a task). Each session then sums just this run."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "sessionOrRunId",
+            "required": false,
+            "description": "A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole."
           },
           {
             "schema": {
@@ -321694,6 +321717,34 @@
                             "nullable": true,
                             "description": "Name of the knowledge-base connector a knowledge:* session ran for, when exactly one connector owns it.",
                             "type": "string"
+                          },
+                          "toolCalls": {
+                            "description": "Tool call outcomes of the session, or of the run when runId is set. Present only when the request filters by sessionId, runId or sessionOrRunId. Recorded with Metadata only log content too.",
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "number",
+                                "description": "Every tool call: the three outcomes below, plus calls logged before outcomes were recorded."
+                              },
+                              "succeeded": {
+                                "type": "number"
+                              },
+                              "failed": {
+                                "type": "number",
+                                "description": "Calls that ran and returned an error."
+                              },
+                              "blocked": {
+                                "type": "number",
+                                "description": "Calls guardrails stopped before they ran."
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "succeeded",
+                              "failed",
+                              "blocked"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -322010,7 +322061,7 @@
           "kind": "static",
           "note": "`log:read` returns the caller's sessions. `log:admin` includes every session in the active organization.",
           "permissions": [
-            "log:read"
+            "log:read-metadata"
           ]
         }
       }
@@ -521120,6 +521171,7 @@
                                   "query",
                                   "impersonate",
                                   "full-view",
+                                  "read-metadata",
                                   "admin"
                                 ]
                               }
@@ -521479,6 +521531,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -521532,6 +521585,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -521879,6 +521933,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -522190,6 +522245,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -522265,6 +522321,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -612475,6 +612532,7 @@
                               "query",
                               "impersonate",
                               "full-view",
+                              "read-metadata",
                               "admin"
                             ]
                           }
@@ -612759,6 +612817,7 @@
                         "query",
                         "impersonate",
                         "full-view",
+                        "read-metadata",
                         "admin"
                       ]
                     }

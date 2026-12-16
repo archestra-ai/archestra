@@ -203,6 +203,13 @@ interface A2AExecuteParamsBase {
   scheduleTriggerRunId?: string;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container or chat. */
   runId?: string;
+  /**
+   * The A2A run this execution's LLM calls and tool executions are recorded
+   * under (`run_id` on both log tables), so usage can be read back per run.
+   * Set by the A2A protocol surface and inherited by delegated subagents;
+   * unlike `runId` it may name a send that has no task.
+   */
+  usageRunId?: string;
 
   /**
    * History of UI messages needed for persistance at new UIMessage generation
@@ -438,6 +445,7 @@ export async function executeA2AMessage(
       abortSignal,
       scheduleTriggerRunId,
       runId: params.runId,
+      usageRunId: params.usageRunId,
       generatedImages,
       // Forward the same bridge so a nested delegation's tool calls surface too,
       // attributed to the nested delegation call (recursion through the chain).
@@ -495,6 +503,7 @@ export async function executeA2AMessage(
       model: selectedModel,
       provider,
       sessionId,
+      runId: params.usageRunId,
       source,
       externalAgentId: delegationChain,
       agentLlmApiKeyId: llmApiKeyId,
@@ -648,6 +657,7 @@ export async function executeA2AMessage(
         model: selectedModel,
         provider,
         sessionId,
+        runId: params.usageRunId,
         source: "a2a:compaction",
         externalAgentId: delegationChain,
         agentLlmApiKeyId: llmApiKeyId,
@@ -746,6 +756,7 @@ export async function executeA2AMessage(
                 model: selectedModel,
                 provider,
                 sessionId,
+                runId: params.usageRunId,
                 source: "a2a:tool_call_repair",
                 externalAgentId: delegationChain,
                 agentLlmApiKeyId: llmApiKeyId,

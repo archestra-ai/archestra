@@ -53,6 +53,7 @@ const actionVerbs: Record<Action, string> = {
   query: "Query",
   impersonate: "Impersonate",
   "full-view": "Full view of",
+  "read-metadata": "View metadata of",
   admin: "All",
 };
 

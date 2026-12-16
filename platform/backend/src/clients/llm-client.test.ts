@@ -3,6 +3,7 @@ import {
   CHAT_API_KEY_ID_HEADER,
   CHATGPT_SUBSCRIPTION_LABEL,
   PROVIDER_BASE_URL_HEADER,
+  RUN_ID_HEADER,
   SESSION_ID_HEADER,
   type SupportedProviderEndpoint,
 } from "@archestra/shared";
@@ -1294,6 +1295,25 @@ describe("createLLMModel", () => {
       }
     },
   );
+
+  test("names the run its calls are recorded under only when the caller has one", () => {
+    const base = {
+      provider: "openai" as const,
+      apiKey: "test",
+      agentId: "agent",
+      modelName: "gpt-4",
+      baseUrl: null,
+    };
+    createLLMModel({ ...base, runId: "run-1" });
+    expect(
+      new Headers(capturedCreateOpenAIOptions.headers).get(RUN_ID_HEADER),
+    ).toBe("run-1");
+
+    createLLMModel(base);
+    expect(
+      new Headers(capturedCreateOpenAIOptions.headers).has(RUN_ID_HEADER),
+    ).toBe(false);
+  });
 
   test("keeps an internal call's session out of OpenAPPA", () => {
     config.llmProxy.plugins = ["appa"];

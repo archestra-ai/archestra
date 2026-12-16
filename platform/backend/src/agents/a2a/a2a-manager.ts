@@ -621,6 +621,10 @@ export class A2AManager {
               },
               userId: actor.kind === "user" ? actor.id : null,
               sessionId: systemParams?.sessionId,
+              // Filed under the run this send belongs to (see executeRun below).
+              usageRunId: fullTaskMode
+                ? (task?.id ?? request.message.messageId)
+                : undefined,
               abortSignal,
             }),
         );
@@ -863,6 +867,12 @@ export class A2AManager {
                 oauthExecution: actor.oauthExecution,
                 sessionId,
                 runId: runOpts.taskId,
+                // The protocol surface files every send's model and tool calls
+                // under a run id the client knows: its task id, or the send's
+                // own messageId when it has no task. The LLM logs filter by it.
+                usageRunId: fullTaskMode
+                  ? (runOpts.taskId ?? task?.id ?? request.message.messageId)
+                  : undefined,
                 source: systemParams?.source,
                 // A chat posts a paused review to the requester (see ChatOps).
                 // Detached tasks a chat starts report back without a form.

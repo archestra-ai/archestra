@@ -9,6 +9,7 @@ import {
   ArrowLeftRight,
   Boxes,
   Brain,
+  CircleDollarSign,
   Eye,
   EyeOff,
   Fingerprint,
@@ -105,13 +106,17 @@ import {
   formatMediaPricing,
   formatPricePerMillion,
 } from "@/lib/model-price-format";
+import { useModelStatistics } from "@/lib/statistics.query";
 import { formatContextLength } from "@/lib/utils/format-context-length";
 import { formatThousands } from "@/lib/utils/format-thousands";
 import { EditModelDialog } from "./_parts/edit-model-dialog";
+import { UnpricedModelBadge } from "./_parts/unpriced-model-badge";
 import {
   canFilterFreeModelsForApiKey,
   filterModelsForPage,
+  isUnpricedModel,
   type ModelsPageModelTypeFilter,
+  type ModelsPagePricingFilter,
   OBSERVED_MODEL_SOURCE_DESCRIPTION,
   OBSERVED_MODEL_SOURCE_LABEL,
   resolveDisplayContextLength,
@@ -174,6 +179,23 @@ export default function ModelsPage() {
       ? modelTypeParam
       : "all";
   const freeOnly = searchParams.get("freeOnly") === "true";
+  const { data: canReadUsage } = useHasPermissions({ usage: ["read"] });
+  const pricingParam = searchParams.get("pricing");
+  const pricingFilter: ModelsPagePricingFilter =
+    pricingParam === "unpriced" || (pricingParam === "used" && canReadUsage)
+      ? pricingParam
+      : "all";
+  // Traffic is looked up only for the filter that needs it.
+  const { data: modelStatistics, isPending: isModelStatisticsPending } =
+    useModelStatistics({
+      timeframe: RECENT_TRAFFIC_TIMEFRAME,
+      enabled: pricingFilter === "used",
+    });
+  const recentRequests = useMemo(
+    () =>
+      new Map((modelStatistics ?? []).map((row) => [row.model, row.requests])),
+    [modelStatistics],
+  );
   const labelsFilter = searchParams.get("labels") ?? "";
   const editId = searchParams.get("edit");
   const modelFromUrl = useMemo(
@@ -211,6 +233,8 @@ export default function ModelsPage() {
       modelTypeFilter,
       freeOnly,
       canFilterFreeModels,
+      pricingFilter,
+      recentRequests,
     });
     // Labels narrow the selected instance's catalog in the browser.
     if (!selectedLabels) return byPageFilters;
@@ -228,6 +252,8 @@ export default function ModelsPage() {
     modelTypeFilter,
     freeOnly,
     canFilterFreeModels,
+    pricingFilter,
+    recentRequests,
     selectedLabels,
   ]);
 
@@ -256,6 +282,7 @@ export default function ModelsPage() {
       apiKeyFilter,
       modelTypeFilter,
       freeOnly,
+      pricingFilter,
       labelsFilter,
       access,
       sharedWith,
@@ -268,6 +295,7 @@ export default function ModelsPage() {
     apiKeyFilter !== "all" ||
     modelTypeFilter !== "all" ||
     (canFilterFreeModels && freeOnly) ||
+    pricingFilter !== "all" ||
     labelsFilter ||
     hasActiveScopeFilters,
   );
@@ -277,6 +305,7 @@ export default function ModelsPage() {
       apiKey: null,
       modelType: null,
       freeOnly: null,
+      pricing: null,
       labels: null,
       ...Object.fromEntries(
         RESOURCE_ACCESS_FILTER_PARAMS.map((param) => [param, null]),
@@ -495,8 +524,24 @@ export default function ModelsPage() {
               </span>
             );
           }
+          const unpricedBadge = isUnpricedModel(row.original) ? (
+            <UnpricedModelBadge
+              pricePerMillionInput={pricePerMillionInput}
+              pricePerMillionOutput={pricePerMillionOutput}
+              recentRequests={
+                pricingFilter === "used"
+                  ? (recentRequests.get(row.original.modelId) ?? 0)
+                  : undefined
+              }
+            />
+          ) : null;
           if (!pricePerMillionInput && !pricePerMillionOutput) {
-            return <span className="text-sm text-muted-foreground">-</span>;
+            return (
+              <div className="space-y-1">
+                <span className="text-sm text-muted-foreground">-</span>
+                {unpricedBadge}
+              </div>
+            );
           }
           const input = pricePerMillionInput
             ? `$${formatPricePerMillion(pricePerMillionInput)}`
@@ -507,6 +552,7 @@ export default function ModelsPage() {
           return (
             <div className="space-y-1">
               <span className="text-sm font-mono">{`${input} / ${output}`}</span>
+              {unpricedBadge}
               {(row.original.longContextThreshold ??
                 row.original.syncedLongContextPricing?.threshold) != null && (
                 <div className="text-xs text-muted-foreground">
@@ -675,6 +721,8 @@ export default function ModelsPage() {
       canUpdateModel,
       baseCanUpdate,
       iacManagedLabel,
+      pricingFilter,
+      recentRequests,
     ],
   );
 
@@ -842,6 +890,28 @@ export default function ModelsPage() {
                   },
                 ]}
               />
+              <FilterSelect
+                value={pricingFilter}
+                onValueChange={(v) =>
+                  setFilters({ pricing: v === "all" ? null : v })
+                }
+                placeholder="Pricing"
+                items={[
+                  { value: "all", label: "All prices" },
+                  { value: "unpriced", label: "Unpriced" },
+                  ...(canReadUsage
+                    ? [{ value: "used", label: "Unpriced, used in 30 days" }]
+                    : []),
+                ].map((item) => {
+                  const node = (
+                    <span className="flex items-center gap-2">
+                      <CircleDollarSign className="h-4 w-4 text-muted-foreground" />
+                      <span>{item.label}</span>
+                    </span>
+                  );
+                  return { ...item, content: node, selectedContent: node };
+                })}
+              />
               {canFilterFreeModels && (
                 <div className="flex items-center gap-2">
                   <Switch
@@ -919,7 +989,9 @@ export default function ModelsPage() {
             row.ignored ? "opacity-60 [&_td]:text-muted-foreground" : undefined
           }
           hideSelectedCount
-          isLoading={isFetching}
+          isLoading={
+            isFetching || (pricingFilter === "used" && isModelStatisticsPending)
+          }
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No models match your filters"
           onClearFilters={clearFilters}
@@ -1037,3 +1109,6 @@ function hasUnknownCapabilities(model: ModelWithApiKeys): boolean {
     !hasPricing
   );
 }
+
+/** The window the "used" pricing filter looks for traffic in. */
+const RECENT_TRAFFIC_TIMEFRAME = "30d";

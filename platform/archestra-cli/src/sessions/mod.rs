@@ -1,81 +1,54 @@
 //! `archestra sessions`: the upload of the person's Claude Code sessions to
 //! the Archestra of the current context, with the rule files and skills of
-//! their folders. Nothing goes before the person approves it in a review: a
-//! new session and a session that changed after its upload wait for one,
-//! and a session the person left out stays out. The upload carries the
-//! device key of this computer, which the MCP bridge uses too: a computer
-//! with none signs in when the upload starts. No app needs to be connected.
+//! their folders. An upload sends every session that Archestra does not
+//! have as it is here: the new ones, and those that changed since their
+//! upload. The skip list ([`skip`]) leaves sessions out, for this upload and
+//! the later ones. The upload carries the device key of this computer,
+//! which the MCP bridge uses too: a computer with none signs in when the
+//! upload starts. No app needs to be connected.
 //!
-//! The tray icon uses the same parts: [`load_review`] and [`apply_review`]
-//! for its review window, [`overview`] for its menu, a child process with
-//! [`UPLOAD_ARGS`] for the upload, and [`current_progress`] for how far it
-//! is.
-//!
-//! Not on Linux yet: there the command says so.
+//! The tray icon uses the same parts: [`pending`] and [`Pending::count`]
+//! for its dialog, a child process with [`UPLOAD_ARGS`] for the upload, and
+//! [`current_progress`] for how far it is.
 
 mod api;
-pub mod claude_code;
-mod content;
 mod device;
-mod matching;
-mod mcp;
-mod preview;
 mod progress;
-mod review;
 mod scan;
-mod search;
-mod staged;
+pub mod skip;
 mod store;
-mod terminal;
 mod upload;
 
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
 use self::progress::{plural, size};
 use self::scan::Found;
-use self::store::{Decision, Store};
+use self::skip::{Rule, SkipList};
+use self::store::Store;
 use crate::contexts::{self, Context, ContextError};
-use crate::startup_check::screen::{Palette, Tty};
 
 pub use self::api::ApiError;
-pub use self::preview::{Look, Place, Preview, PreviewJob};
-pub(crate) use self::progress::size as shown_size;
 pub use self::progress::{Outcome, Progress};
-#[cfg(test)]
-pub(crate) use self::review::tests::sample_review;
-pub use self::review::{
-    LIMITS, Limit, ProjectRow, Review, ReviewRow, SetupRow, SetupSearch, Totals,
-};
-pub use self::search::{Hit, SearchJob, SearchResult};
 pub use self::store::SessionState;
 pub use self::upload::UploadError;
 
-/// The arguments of `archestra` that upload what waits, for a child process
-/// of the tray icon. It writes its progress where [`current_progress`]
-/// reads it.
-pub const UPLOAD_ARGS: [&str; 2] = ["sessions", "upload"];
+/// The arguments of `archestra` that upload the new sessions at once, for
+/// a child process of the tray icon. It writes its progress where
+/// [`current_progress`] reads it.
+pub const UPLOAD_ARGS: [&str; 3] = ["sessions", "upload", "--now"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionsCommand {
-    /// Check the sessions to upload and leave out the others, then upload.
-    Review,
-    /// Upload the approved sessions that Archestra does not have.
-    Upload,
+    /// Count the new sessions, show how to leave some out, then upload.
+    /// `now`: upload at once.
+    Upload {
+        now: bool,
+    },
     Status,
     List,
-    Exclude(Vec<String>),
-    /// Approve sessions that were left out.
-    Include(Vec<String>),
-    UploadAgain(Vec<String>),
-    /// The MCP server for an agent, on stdio ([`mcp`]).
-    Mcp,
-    /// Adds the MCP server to Claude Code.
-    McpInstall,
-    /// Shows what an agent staged, and uploads it after the person
-    /// confirms.
-    Confirm,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,55 +61,91 @@ pub enum SessionsError {
     Upload(#[from] UploadError),
     #[error("archestra could not read or write its files of the sessions: {0}")]
     Files(#[from] io::Error),
-    #[error("This computer has no session {0}. See the sessions: `archestra sessions list`.")]
-    Unknown(String),
-    #[error("This needs a terminal to ask you. Run it in a terminal, or use the tray icon.")]
-    NoTerminal,
+    #[error("{0}")]
+    SkipList(String),
 }
 
-/// The sessions by state, for the menu of the tray icon.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Overview {
-    pub new: usize,
-    pub changed: usize,
-    pub waiting: usize,
-    pub uploaded: usize,
-    pub excluded: usize,
-    /// Older than the sessions the last review proposed, and not changed
-    /// since: a review with a higher limit proposes them.
-    pub later: usize,
-    /// The person went through a review once.
-    pub reviewed: bool,
-    /// This computer has a device key of the context. Without one, the
-    /// upload signs in first.
-    pub signed_in: bool,
+/// The sessions that Archestra does not have as they are here, before the
+/// skip list.
+#[derive(Debug, Clone, Default)]
+pub struct Pending {
+    pub sessions: Vec<PendingSession>,
+    /// An upload runs now.
+    pub uploading: bool,
 }
 
-impl Overview {
-    /// Sessions wait for the person's review.
-    pub fn review_due(&self) -> bool {
-        self.new + self.changed > 0
+#[derive(Debug, Clone)]
+pub struct PendingSession {
+    pub id: String,
+    pub project: String,
+    /// The folder it ran in.
+    pub cwd: String,
+    pub size: u64,
+}
+
+/// What an upload sends with a skip list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Count {
+    pub to_upload: usize,
+    /// The projects of the sessions it sends.
+    pub projects: usize,
+    pub bytes: u64,
+    /// New sessions that the skip list leaves out.
+    pub skipped: usize,
+}
+
+impl Pending {
+    pub fn count(&self, home: &Path, skip: &SkipList) -> Count {
+        let mut count = Count::default();
+        let mut projects = BTreeSet::new();
+        for session in &self.sessions {
+            let subject = skip::Subject {
+                id: &session.id,
+                project: &session.project,
+                cwd: &session.cwd,
+            };
+            if skip.skips(home, subject) {
+                count.skipped += 1;
+            } else {
+                count.to_upload += 1;
+                count.bytes += session.size;
+                projects.insert(session.project.as_str());
+            }
+        }
+        count.projects = projects.len();
+        count
     }
+}
+
+/// The line that says what an upload sends, the same in the terminal and
+/// in the tray icon.
+pub fn count_line(count: &Count, target: &str) -> String {
+    let skipped = match count.skipped {
+        0 => String::new(),
+        n if count.to_upload == 0 => format!(" The skip list leaves out {}.", plural(n, "session")),
+        n => format!(" The skip list leaves out {n} more."),
+    };
+    if count.to_upload == 0 {
+        return format!("No new Claude Code sessions to upload to {target}.{skipped}");
+    }
+    let sessions = match count.to_upload {
+        1 => "1 new Claude Code session".to_owned(),
+        n => format!("{n} new Claude Code sessions"),
+    };
+    format!(
+        "Upload {sessions} from {} to {target}.{skipped}",
+        plural(count.projects, "project")
+    )
 }
 
 /// Runs a command of `archestra sessions`.
 pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
     let home = std::env::home_dir().ok_or(SessionsError::NoHome)?;
-    // The MCP server starts with no context too: its tools say what is
-    // missing.
-    match command {
-        SessionsCommand::Mcp => {
-            mcp::serve()?;
-            return Ok(ExitCode::SUCCESS);
-        }
-        SessionsCommand::McpInstall => return Ok(install_mcp(&home)),
-        _ => {}
-    }
     let context = current_context(&home)?;
     let store = Store::of(&home, &context);
     match command {
-        SessionsCommand::Review => review_on_terminal(&home, &context),
-        SessionsCommand::Upload => upload_here(&home, &context),
+        SessionsCommand::Upload { now: true } => upload_here(&home, &context),
+        SessionsCommand::Upload { now: false } => upload_on_terminal(&home, &context),
         SessionsCommand::Status => {
             for line in status_lines(&home, &context, &store)? {
                 println!("{line}");
@@ -144,75 +153,18 @@ pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
             Ok(ExitCode::SUCCESS)
         }
         SessionsCommand::List => {
+            migrate(&home, &store).map_err(SessionsError::SkipList)?;
+            let skip = SkipList::read(&home).map_err(SessionsError::SkipList)?;
             let found = scan::scan(&home, &store)?;
             if found.is_empty() {
                 println!("This computer has no Claude Code sessions.");
             }
             for session in &found {
-                println!("{}", list_line(session));
+                println!("{}", list_line(&home, &skip, session));
             }
             Ok(ExitCode::SUCCESS)
         }
-        SessionsCommand::Exclude(ids) => decide(&home, &store, ids, Change::Exclude),
-        SessionsCommand::Include(ids) => decide(&home, &store, ids, Change::Include),
-        SessionsCommand::UploadAgain(ids) => decide(&home, &store, ids, Change::Again),
-        SessionsCommand::Mcp | SessionsCommand::McpInstall => unreachable!("handled above"),
-        SessionsCommand::Confirm => confirm_on_terminal(&home, &context),
     }
-}
-
-/// Adds `archestra sessions mcp` to Claude Code for every folder of the
-/// user ([`claude_code::add`]).
-fn install_mcp(home: &Path) -> ExitCode {
-    match claude_code::add(home) {
-        Ok(added) => {
-            println!("{}", added.text());
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            println!("{error}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-/// What an agent staged, on the terminal: the person confirms it, then it
-/// is uploaded.
-fn confirm_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, SessionsError> {
-    eprintln!("Reading your Claude Code sessions…");
-    let store = Store::of(home, context);
-    let staged = staged::Staged::read(&store);
-    let review = load_review(home)?;
-    let plan = staged::Plan::of(&review, &staged);
-    if !plan.has_work(&staged) {
-        println!("Nothing is staged and nothing waits for the upload.");
-        return Ok(ExitCode::SUCCESS);
-    }
-    println!("{}", plan.summary(&context.name, usize::MAX));
-    if !io::stdin().is_terminal() {
-        return Err(SessionsError::NoTerminal);
-    }
-    print!(
-        "{} [y/N] ",
-        if plan.sessions.is_empty() {
-            "Keep these choices?"
-        } else {
-            "Upload now?"
-        }
-    );
-    io::stdout().flush()?;
-    let mut answer = String::new();
-    io::stdin().lock().read_line(&mut answer)?;
-    if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
-        println!("Nothing changed. The selection stays staged.");
-        return Ok(ExitCode::SUCCESS);
-    }
-    staged::apply(&store, &plan, &staged)?;
-    if plan.sessions.is_empty() {
-        println!("Saved. No session waits for the upload.");
-        return Ok(ExitCode::SUCCESS);
-    }
-    upload_here(home, context)
 }
 
 fn current_context(home: &Path) -> Result<Context, SessionsError> {
@@ -220,30 +172,31 @@ fn current_context(home: &Path) -> Result<Context, SessionsError> {
     Ok(contexts::current_of(&contexts)?.clone())
 }
 
-/// The review of the sessions of the current context, for the window of
-/// the tray icon. It reads every new or changed file of the sessions, so
-/// it can take a while the first time.
-pub fn load_review(home: &Path) -> Result<Review, SessionsError> {
+/// The sessions of the current context that an upload would send before
+/// the skip list. It reads every new or changed file of the sessions, so it
+/// can take a while the first time.
+pub fn pending(home: &Path) -> Result<Pending, SessionsError> {
     let context = current_context(home)?;
     let store = Store::of(home, &context);
+    migrate(home, &store).map_err(SessionsError::SkipList)?;
     let found = scan::scan(home, &store)?;
-    Ok(review_of(home, &store, &found))
+    Ok(pending_of(&store, &found))
 }
 
-/// Keeps what the person decided in the review. Start an upload after it
-/// for the sessions that wait: [`UPLOAD_ARGS`].
-pub fn apply_review(home: &Path, review: &Review) -> Result<(), SessionsError> {
-    let context = current_context(home)?;
-    review.apply(&Store::of(home, &context))?;
-    Ok(())
-}
-
-/// The sessions of the current context by state.
-pub fn overview(home: &Path) -> Result<Overview, SessionsError> {
-    let context = current_context(home)?;
-    let store = Store::of(home, &context);
-    let found = scan::scan(home, &store)?;
-    Ok(overview_of(home, &context, &store, &found))
+fn pending_of(store: &Store, found: &[Found]) -> Pending {
+    Pending {
+        sessions: found
+            .iter()
+            .filter(|session| session.entry.state() != SessionState::Uploaded)
+            .map(|session| PendingSession {
+                id: session.id.clone(),
+                project: session.entry.scanned.project.clone(),
+                cwd: session.entry.scanned.cwd.clone(),
+                size: session.entry.scanned.size(),
+            })
+            .collect(),
+        uploading: progress::read(store).is_some_and(|progress| progress.is_running()),
+    }
 }
 
 /// The progress of the upload of the current context, if one ran.
@@ -251,37 +204,40 @@ pub fn current_progress(home: &Path) -> Option<Progress> {
     progress::of_current(home)
 }
 
-fn review_of(home: &Path, store: &Store, found: &[Found]) -> Review {
-    Review::of(
-        found,
-        uploading(store),
-        home,
-        &store.state(),
-        review::setup_of(home),
-    )
-}
-
-fn uploading(store: &Store) -> bool {
-    progress::read(store).is_some_and(|progress| progress.is_running())
-}
-
-fn overview_of(home: &Path, context: &Context, store: &Store, found: &[Found]) -> Overview {
-    let mut overview = Overview {
-        reviewed: store.state().reviewed,
-        signed_in: api::Api::new(home, context).is_ok_and(|api| api.is_signed_in()),
-        ..Overview::default()
-    };
-    for session in found {
-        match session.entry.state() {
-            SessionState::New => overview.new += 1,
-            SessionState::Changed => overview.changed += 1,
-            SessionState::Waiting | SessionState::Uploading => overview.waiting += 1,
-            SessionState::Uploaded => overview.uploaded += 1,
-            SessionState::Excluded => overview.excluded += 1,
-            SessionState::Later => overview.later += 1,
-        }
+/// Once for each context: moves what the reviews of an older program left
+/// out to the skip list, so that no upload sends it. The sessions keep
+/// their ids; the projects and folders left out become lines too.
+pub(crate) fn migrate(home: &Path, store: &Store) -> Result<(), String> {
+    let mut state = store.state();
+    if state.skip_list_migrated {
+        return Ok(());
     }
-    overview
+    const WHY: &str = "left out in an earlier review";
+    let sessions: Vec<String> = store
+        .entries()
+        .into_iter()
+        .filter(|(_, entry)| entry.was_left_out())
+        .map(|(id, _)| id)
+        .collect();
+    let mut lines: Vec<(Rule, &str)> = state
+        .excluded_projects
+        .iter()
+        .map(|name| {
+            // The review named a folder that is no repo by its path.
+            let rule = if name.starts_with(['~', '/', '\\']) || name.contains(":\\") {
+                Rule::Folder(name.clone())
+            } else {
+                Rule::Project(name.clone())
+            };
+            (rule, WHY)
+        })
+        .collect();
+    lines.extend(sessions.into_iter().map(|id| (Rule::Session(id), WHY)));
+    skip::append(home, &lines)?;
+    state.skip_list_migrated = true;
+    store
+        .save_state(&state)
+        .map_err(|error| format!("archestra could not write its files of the sessions: {error}"))
 }
 
 fn status_lines(
@@ -289,44 +245,42 @@ fn status_lines(
     context: &Context,
     store: &Store,
 ) -> Result<Vec<String>, SessionsError> {
+    migrate(home, store).map_err(SessionsError::SkipList)?;
+    let skip = SkipList::read(home).map_err(SessionsError::SkipList)?;
     let found = scan::scan(home, store)?;
-    let overview = overview_of(home, context, store, &found);
+    let pending = pending_of(store, &found);
+    let count = pending.count(home, &skip);
+    let uploaded = found.len() - pending.sessions.len();
     let mut lines = vec![format!(
-        "Sessions of {}: {} uploaded, {} waiting for the upload, {} new, {} changed, {} left out, {} older than the last review proposed.",
+        "Sessions of {}: {uploaded} uploaded, {} new or changed, {} left out by the skip list ({}).",
         context.name,
-        overview.uploaded,
-        overview.waiting,
-        overview.new,
-        overview.changed,
-        overview.excluded,
-        overview.later
+        count.to_upload,
+        count.skipped,
+        skip::SHOWN_PATH
     )];
     if let Some(progress) = progress::read(store) {
         lines.push(progress.line());
     }
-    if !overview.signed_in {
+    let signed_in = api::Api::new(home, context).is_ok_and(|api| api.is_signed_in());
+    if !signed_in {
         lines.push(format!(
             "This computer is not signed in to {}. The upload signs it in: you approve it in the browser.",
             context.name
         ));
     }
-    if overview.review_due() {
-        lines.push("Review the new and changed sessions: `archestra sessions review`.".to_owned());
-    } else if overview.waiting > 0 {
-        lines.push("Upload them now: `archestra sessions upload`.".to_owned());
+    if count.to_upload > 0 {
+        lines.push("Upload them: `archestra sessions upload`.".to_owned());
     }
     Ok(lines)
 }
 
-fn list_line(session: &Found) -> String {
+fn list_line(home: &Path, skip: &SkipList, session: &Found) -> String {
     let scanned = &session.entry.scanned;
     let state = match session.entry.state() {
+        _ if skip.skips(home, upload::subject(session)) => "skipped",
         SessionState::New => "new",
         SessionState::Changed => "changed",
-        SessionState::Waiting | SessionState::Uploading => "waiting",
         SessionState::Uploaded => "uploaded",
-        SessionState::Excluded => "left out",
-        SessionState::Later => "older",
     };
     let activity = scanned
         .ended_at
@@ -334,8 +288,9 @@ fn list_line(session: &Found) -> String {
         .or(scanned.started_at.as_deref())
         .map(progress::shown_time)
         .unwrap_or_default();
+    let folder = crate::agent_files::tilde(home, Path::new(&scanned.cwd));
     format!(
-        "{}  {state:<9}  {activity:<16}  {}  {}  {}",
+        "{}  {state:<8}  {activity:<16}  {}  {folder}  {}  {}",
         session.id,
         scanned.project,
         size(scanned.size()),
@@ -343,81 +298,50 @@ fn list_line(session: &Found) -> String {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Change {
-    Exclude,
-    Include,
-    Again,
-}
-
-/// Excludes, includes or sends again the sessions with these ids. A
-/// session included or sent again is approved at its files now.
-fn decide(
-    home: &Path,
-    store: &Store,
-    ids: &[String],
-    change: Change,
-) -> Result<ExitCode, SessionsError> {
-    let found = scan::scan(home, store)?;
-    let mut changed = Vec::new();
-    for id in ids {
-        let session = found
-            .iter()
-            .find(|session| session.id == *id)
-            .ok_or_else(|| SessionsError::Unknown(id.clone()))?;
-        changed.push(session);
+/// `archestra sessions upload`: how many sessions go, how to leave some
+/// out with an agent, then the upload once the person is ready. With no
+/// terminal to wait in, it says how to upload later.
+fn upload_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, SessionsError> {
+    eprintln!("Looking for new Claude Code sessions…");
+    let pending = pending(home)?;
+    let count = |pending: &Pending| -> Result<Count, SessionsError> {
+        let skip = SkipList::read(home).map_err(SessionsError::SkipList)?;
+        Ok(pending.count(home, &skip))
+    };
+    let before = count(&pending)?;
+    println!("{}", count_line(&before, &context.name));
+    if before.to_upload == 0 {
+        return Ok(ExitCode::SUCCESS);
     }
-    for session in &changed {
-        let mut entry = session.entry.clone();
-        entry.decision = match change {
-            Change::Exclude => Decision::Excluded,
-            Change::Include | Change::Again => Decision::Approved {
-                files: entry.scanned.hashes(),
-                again: change == Change::Again,
-            },
-        };
-        store.save_entry(&session.id, &entry)?;
-    }
-    let sessions = plural(changed.len(), "session");
-    let them = if changed.len() == 1 { "it" } else { "them" };
     println!(
-        "{}",
-        match change {
-            Change::Exclude => format!("Left out {sessions}. The upload does not send {them}."),
-            Change::Include => format!(
-                "Included {sessions}. The next upload sends {them}: `archestra sessions upload`."
-            ),
-            Change::Again =>
-                format!("The next upload sends {sessions} again: `archestra sessions upload`."),
-        }
+        "\nTo leave some sessions out, give this to your agent (Claude Code, Codex…) in any session:\n"
     );
-    Ok(ExitCode::SUCCESS)
-}
-
-/// The review on the terminal, then the upload of what it approved.
-fn review_on_terminal(home: &Path, context: &Context) -> Result<ExitCode, SessionsError> {
-    eprintln!("Reading your Claude Code sessions…");
-    let store = Store::of(home, context);
-    let found = scan::scan(home, &store)?;
-    let mut review = review_of(home, &store, &found);
-    let mut tty = Tty::open().ok_or(SessionsError::NoTerminal)?;
-    let ended = terminal::run(&mut tty, &mut review, &context.name, Palette::from_env());
-    tty.close(&[]);
-    match ended? {
-        terminal::Ended::Canceled => {
-            println!("Nothing changed.");
-            Ok(ExitCode::SUCCESS)
-        }
-        terminal::Ended::Confirmed => {
-            review.apply(&store)?;
-            if review.to_upload() == 0 {
-                println!("Saved. No session waits for the upload.");
-                return Ok(ExitCode::SUCCESS);
-            }
-            println!("Step 3 of 3: the upload to {}.", context.name);
-            upload_here(home, context)
-        }
+    for line in skip::agent_prompt(home, &context.name).lines() {
+        println!("    {line}");
     }
+    println!(
+        "\nIt writes the skip list to {}, which later uploads use too.",
+        skip::SHOWN_PATH
+    );
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        println!("When the skip list is ready, upload: `archestra sessions upload --now`.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    print!("Press Enter to upload when the skip list is ready, or Ctrl-C to cancel. ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    if io::stdin().lock().read_line(&mut answer)? == 0 {
+        println!("\nNothing was uploaded.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    let after = count(&pending)?;
+    if after != before {
+        println!("{}", count_line(&after, &context.name));
+    }
+    if after.to_upload == 0 {
+        return Ok(ExitCode::SUCCESS);
+    }
+    upload_here(home, context)
 }
 
 /// An upload in this process, with a line for each session.
@@ -452,10 +376,10 @@ fn upload_here(home: &Path, context: &Context) -> Result<ExitCode, SessionsError
     })
 }
 
-/// Whether to offer the review of the sessions of the current context now:
-/// once for each context, before any review, when this computer has
-/// sessions. `true` keeps that it was
-/// offered, so neither the terminal nor the tray icon offers it again.
+/// Whether to offer the upload of the sessions of the current context now:
+/// once for each context, when this computer has sessions. `true` keeps
+/// that it was offered, so neither the terminal nor the tray icon offers it
+/// again.
 pub fn take_offer(home: &Path) -> bool {
     current_context(home).is_ok_and(|context| take_offer_of(home, &context))
 }
@@ -463,7 +387,7 @@ pub fn take_offer(home: &Path) -> bool {
 fn take_offer_of(home: &Path, context: &Context) -> bool {
     let store = Store::of(home, context);
     let mut state = store.state();
-    if state.offered || state.reviewed {
+    if state.offered {
         return false;
     }
     if crate::agent_files::sessions::find(&crate::agent_files::claude_dir(home)).is_empty() {
@@ -478,7 +402,7 @@ fn take_offer_of(home: &Path, context: &Context) -> bool {
 }
 
 /// After the first `archestra connect` in a terminal that connected an app:
-/// asks once per context whether to review the sessions now.
+/// asks once per context whether to upload the sessions now.
 pub fn offer_after_connect() {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return;
@@ -493,7 +417,7 @@ pub fn offer_after_connect() {
         return;
     }
     print!(
-        "\nArchestra can keep your Claude Code sessions, so that it learns from them. Nothing goes before you choose.\nChoose the sessions to upload now? [y/N] "
+        "\nArchestra can learn from your Claude Code sessions. You can leave some out first.\nUpload them now? [y/N] "
     );
     let _ = io::stdout().flush();
     let mut answer = String::new();
@@ -501,10 +425,10 @@ pub fn offer_after_connect() {
         return;
     }
     if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
-        println!("Choose them later: `archestra sessions review`.");
+        println!("Upload them later: `archestra sessions upload`.");
         return;
     }
-    if let Err(error) = review_on_terminal(&home, &context) {
+    if let Err(error) = upload_on_terminal(&home, &context) {
         eprintln!("archestra: {error}");
     }
 }

@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
 pub(crate) use self::flow::{Key, Terminal};
-pub(crate) use self::render::{Palette, Renderer};
 #[cfg(unix)]
 pub(crate) use self::tty_unix::Tty;
 #[cfg(windows)]

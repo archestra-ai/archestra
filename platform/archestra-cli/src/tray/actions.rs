@@ -196,12 +196,12 @@ pub trait Desktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
     }
-    /// The wizard that reviews the Claude Code sessions to upload
-    /// ([`sessions::ReviewWindow`]). It gives the review as the person
-    /// confirmed it, with the window, which stays open for the upload.
-    /// `None`: they closed the window, or this desktop has none.
-    fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
-        let _ = window;
+    /// The dialog that uploads the Claude Code sessions
+    /// ([`sessions::UploadDialog`]). It returns when the person presses
+    /// Upload, with the dialog, which stays open for the upload. `None`:
+    /// they closed the dialog, or this desktop has none.
+    fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
+        let _ = dialog;
         None
     }
 }
@@ -746,7 +746,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::Update => return update(seams),
         Action::CheckForUpdates => return check_for_updates(seams),
-        Action::UploadSessions => sessions::review(seams),
+        Action::UploadSessions => sessions::upload(seams),
         Action::AtLogin { on } => {
             if let Err(error) = seams.at_login.set(*on) {
                 let change = if *on { "on" } else { "off" };
@@ -2365,19 +2365,18 @@ mod tests {
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
         drawn: Mutex<Vec<View>>,
-        /// The review window of the sessions: the person confirms the
-        /// review after this change of it. `None`: they close the window.
-        review: Mutex<Option<ReviewChange>>,
-        /// What the last step of the review window showed of the upload.
+        /// The person presses Upload in the dialog of the sessions; else
+        /// they close it.
+        presses_upload: bool,
+        /// The sessions the dialog read, when it opened.
+        dialog_read: Mutex<Option<usize>>,
+        /// What the dialog showed of the upload.
         upload_seen: Arc<Mutex<Vec<String>>>,
-        /// The person closes the review window as the upload starts.
-        closes_review: bool,
+        /// The person closes the dialog as the upload starts.
+        closes_dialog: bool,
     }
 
-    /// What the person changes in the review window before they confirm.
-    type ReviewChange = Box<dyn FnOnce(&mut crate::sessions::Review) + Send>;
-
-    /// The last step of the review window, which keeps what it shows.
+    /// The dialog as it shows the upload, which keeps what it shows.
     struct SeenUpload {
         seen: Arc<Mutex<Vec<String>>>,
         open: bool,
@@ -2510,15 +2509,16 @@ mod tests {
             self.drawn.lock().unwrap().push(tracked.status().view());
         }
 
-        fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
-            let change = self.review.lock().unwrap().take()?;
-            let mut review = (window.load)().expect("the sessions");
-            change(&mut review);
+        fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
+            let pending = (dialog.load)().expect("the sessions");
+            *self.dialog_read.lock().unwrap() = Some(pending.sessions.len());
+            if !self.presses_upload {
+                return None;
+            }
             Some(sessions::Confirmed {
-                review,
                 view: Box::new(SeenUpload {
                     seen: Arc::clone(&self.upload_seen),
-                    open: !self.closes_review,
+                    open: !self.closes_dialog,
                 }),
             })
         }
@@ -2664,7 +2664,7 @@ mod tests {
     }
 
     #[test]
-    fn a_review_keeps_the_choice_and_shows_the_upload_in_its_window() {
+    fn upload_in_the_dialog_runs_the_upload_and_shows_it_there() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
@@ -2678,11 +2678,12 @@ mod tests {
             )
         });
         let person = Person {
-            review: Mutex::new(Some(Box::new(|_| {}))),
+            presses_upload: true,
             ..Person::default()
         };
         perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(program.runs(), ["sessions upload"]);
+        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
+        assert_eq!(program.runs(), ["sessions upload --now"]);
         assert_eq!(
             *person.upload_seen.lock().unwrap(),
             [
@@ -2693,18 +2694,17 @@ mod tests {
                 "end: Nothing waited for the upload",
             ]
         );
-        // The review window shows the upload: no other window, and no
-        // notification while it is open.
+        // The dialog shows the upload: no other window, and no notification
+        // while it is open.
         assert!(person.windows.lock().unwrap().is_empty());
         assert!(person.notices().is_empty());
-        assert_eq!(crate::sessions::overview(home.path()).unwrap().waiting, 1);
         assert!(test.runs.idle());
 
         // Closed during the upload: a notification tells the end.
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
         let person = Person {
-            review: Mutex::new(Some(Box::new(|_| {}))),
-            closes_review: true,
+            presses_upload: true,
+            closes_dialog: true,
             ..Person::default()
         };
         perform(&Action::UploadSessions, &test.seams(&program, &person));
@@ -2712,28 +2712,16 @@ mod tests {
     }
 
     #[test]
-    fn a_review_that_approves_nothing_keeps_it_and_uploads_nothing() {
+    fn a_dialog_closed_before_upload_runs_nothing() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path());
-        let person = Person {
-            review: Mutex::new(Some(Box::new(|review| review.select_projects(false)))),
-            ..Person::default()
-        };
-        perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert!(program.runs().is_empty());
-        assert_eq!(
-            *person.upload_seen.lock().unwrap(),
-            ["end: Your choice is kept"]
-        );
-        let overview = crate::sessions::overview(home.path()).unwrap();
-        assert_eq!((overview.excluded, overview.reviewed), (1, true));
-
-        // Closed before the second step: nothing changes, nothing runs.
         let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
+        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
         assert!(program.runs().is_empty());
+        assert!(person.upload_seen.lock().unwrap().is_empty());
         assert!(person.notices().is_empty());
     }
 

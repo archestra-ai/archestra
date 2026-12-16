@@ -1,7 +1,7 @@
 //! What the upload of sessions keeps for one context, in
-//! `~/.archestra/contexts/<id>/sessions/`: `state.json` (whether the first
-//! review happened, and whether `archestra connect` offered it), one file for each session in `items/` (what the last scan found,
-//! what the person decided, and what Archestra has of it), `progress.json`
+//! `~/.archestra/contexts/<id>/sessions/`: `state.json` (whether
+//! `archestra connect` offered the upload), one file for each session in
+//! `items/` (what the last scan found and what Archestra has of it), `progress.json`
 //! of the upload that runs or ran last, and `upload.lock`, held while an
 //! upload runs. The files are only the user's to read: they name the
 //! person's folders and the titles of their sessions.
@@ -80,73 +80,48 @@ impl Scanned {
     }
 }
 
-/// What the person decided about a session.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "decision", rename_all = "camelCase")]
-pub(crate) enum Decision {
-    /// Not reviewed yet.
-    #[default]
-    None,
-    /// Approved at these files: a change after that needs a review again.
-    /// `again`: send every file, also those Archestra has.
-    Approved { files: Vec<FileHash>, again: bool },
-    /// Never sent, until the person includes it again.
-    Excluded,
-    /// Older than the sessions a review proposed (its limit), at these
-    /// files: it waits for no review until it changes, and a review with a
-    /// higher limit proposes it.
-    Later { files: Vec<FileHash> },
-}
-
 /// What the program keeps of one session.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Entry {
     pub scanned: Scanned,
-    pub decision: Decision,
     /// The files Archestra confirmed, at their hashes.
     pub uploaded: Vec<FileHash>,
+    /// What a review of an older program decided, read once to move the
+    /// sessions it left out to the skip list ([`super::migrate`]); never
+    /// written again.
+    #[serde(default, rename = "decision", skip_serializing)]
+    pub legacy_decision: Option<serde_json::Value>,
 }
 
 /// Where a session stands, from its entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionState {
-    /// Never reviewed and not on Archestra.
+    /// Not on Archestra.
     New,
-    /// Its files changed since it was uploaded or approved.
+    /// Its files changed since it was uploaded.
     Changed,
     /// Archestra has it as it is here.
     Uploaded,
-    /// Approved and not sent yet: the next upload sends it.
-    Waiting,
-    Excluded,
-    /// Waiting while an upload runs. Only the review shows it.
-    Uploading,
-    /// Older than the sessions the last review proposed: no review waits
-    /// for it until it changes.
-    Later,
 }
 
 impl Entry {
     pub(crate) fn state(&self) -> SessionState {
-        let current = self.scanned.hashes();
-        match &self.decision {
-            Decision::Excluded => SessionState::Excluded,
-            Decision::Approved { files, again } if *files == current => {
-                if *again || sorted(&self.uploaded) != current {
-                    SessionState::Waiting
-                } else {
-                    SessionState::Uploaded
-                }
-            }
-            Decision::Approved { .. } => SessionState::Changed,
-            Decision::Later { files } if *files == current => SessionState::Later,
-            Decision::Later { .. } if self.uploaded.is_empty() => SessionState::New,
-            Decision::Later { .. } if sorted(&self.uploaded) == current => SessionState::Uploaded,
-            Decision::Later { .. } => SessionState::Changed,
-            Decision::None if self.uploaded.is_empty() => SessionState::New,
-            Decision::None if sorted(&self.uploaded) == current => SessionState::Uploaded,
-            Decision::None => SessionState::Changed,
+        if self.uploaded.is_empty() {
+            SessionState::New
+        } else if sorted(&self.uploaded) == self.scanned.hashes() {
+            SessionState::Uploaded
+        } else {
+            SessionState::Changed
         }
+    }
+
+    /// A review of an older program left it out.
+    pub(crate) fn was_left_out(&self) -> bool {
+        self.legacy_decision
+            .as_ref()
+            .and_then(|decision| decision.get("decision"))
+            .and_then(|kind| kind.as_str())
+            == Some("excluded")
     }
 }
 
@@ -157,51 +132,26 @@ fn sorted(files: &[FileHash]) -> Vec<FileHash> {
 }
 
 /// `state.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StoreState {
     #[serde(default)]
     pub format: u64,
-    /// The person went through a review once.
-    #[serde(default)]
-    pub reviewed: bool,
-    /// `archestra connect` asked once whether to review now.
+    /// `archestra connect` or the tray icon asked once whether to upload.
     #[serde(default)]
     pub offered: bool,
-    /// The projects and folders the person left out in the last review:
-    /// the next review has them unselected.
+    /// The projects and folders that a review of an older program left
+    /// out: moved to the skip list once ([`super::migrate`]).
     #[serde(default)]
     pub excluded_projects: Vec<String>,
-    /// The most sessions the last review proposed; none: all.
-    #[serde(default = "default_limit")]
-    pub limit: Option<usize>,
-    /// The rule files and skills the person left out, by their path from
-    /// `~`: no upload sends them, and the next one takes them away from
-    /// Archestra.
+    /// The rule files and skills that a review of an older program left
+    /// out, by their path from `~`: no upload sends them.
     #[serde(default)]
     pub excluded_items: Vec<String>,
+    /// What older reviews left out is in the skip list.
+    #[serde(default)]
+    pub skip_list_migrated: bool,
 }
-
-fn default_limit() -> Option<usize> {
-    Some(DEFAULT_LIMIT)
-}
-
-impl Default for StoreState {
-    fn default() -> Self {
-        Self {
-            format: 0,
-            reviewed: false,
-            offered: false,
-            excluded_projects: Vec::new(),
-            limit: default_limit(),
-            excluded_items: Vec::new(),
-        }
-    }
-}
-
-/// The most sessions a review proposes, the newest first, unless the person
-/// chooses another limit.
-pub(crate) const DEFAULT_LIMIT: usize = 500;
 
 /// The folder of one context's files.
 #[derive(Debug, Clone)]
@@ -222,11 +172,6 @@ impl Store {
         Self {
             dir: dir.to_path_buf(),
         }
-    }
-
-    /// A file of the store, by its name.
-    pub(crate) fn file(&self, name: &str) -> PathBuf {
-        self.dir.join(name)
     }
 
     pub(crate) fn progress_path(&self) -> PathBuf {
@@ -285,6 +230,22 @@ impl Store {
         }
     }
 
+    /// Every session the program keeps, by its id.
+    pub(crate) fn entries(&self) -> Vec<(String, Entry)> {
+        let files = fs::read_dir(self.items_dir())
+            .into_iter()
+            .flatten()
+            .flatten();
+        files
+            .filter_map(|file| {
+                let name = file.file_name().to_string_lossy().into_owned();
+                let id = name.strip_suffix(".json")?.to_owned();
+                let entry = self.entry(&id)?;
+                Some((id, entry))
+            })
+            .collect()
+    }
+
     fn items_dir(&self) -> PathBuf {
         self.dir.join("items")
     }
@@ -327,73 +288,43 @@ pub(crate) mod tests {
         }
     }
 
-    fn entry(files: &[(&str, &str)], decision: Decision, uploaded: &[(&str, &str)]) -> Entry {
+    fn entry(files: &[(&str, &str)], uploaded: &[(&str, &str)]) -> Entry {
         Entry {
             scanned: Scanned {
                 files: files.iter().map(|(p, h)| file(p, h)).collect(),
                 ..Scanned::default()
             },
-            decision,
             uploaded: uploaded.iter().map(|(p, h)| hash(p, h)).collect(),
-        }
-    }
-
-    fn approved(files: &[(&str, &str)], again: bool) -> Decision {
-        Decision::Approved {
-            files: files.iter().map(|(p, h)| hash(p, h)).collect(),
-            again,
+            legacy_decision: None,
         }
     }
 
     #[test]
-    fn a_session_is_new_until_decided_and_waits_once_approved() {
-        let now = [("s.jsonl", "a")];
-        assert_eq!(entry(&now, Decision::None, &[]).state(), SessionState::New);
-        assert_eq!(
-            entry(&now, approved(&now, false), &[]).state(),
-            SessionState::Waiting
-        );
-        assert_eq!(
-            entry(&now, approved(&now, false), &now).state(),
-            SessionState::Uploaded
-        );
-        assert_eq!(
-            entry(&now, approved(&now, true), &now).state(),
-            SessionState::Waiting
-        );
-        assert_eq!(
-            entry(&now, Decision::Excluded, &[]).state(),
-            SessionState::Excluded
-        );
-    }
-
-    #[test]
-    fn a_change_after_the_approval_or_the_upload_needs_a_review() {
+    fn a_session_is_new_until_uploaded_and_changed_when_it_grows() {
         let before = [("s.jsonl", "a")];
         let grown = [("s.jsonl", "b")];
         let more = [("s.jsonl", "a"), ("s/subagents/x.jsonl", "c")];
-        assert_eq!(
-            entry(&grown, approved(&before, false), &before).state(),
-            SessionState::Changed
-        );
-        assert_eq!(
-            entry(&more, approved(&before, false), &before).state(),
-            SessionState::Changed
-        );
-        // On Archestra from another computer: it was approved there.
-        assert_eq!(
-            entry(&before, Decision::None, &before).state(),
-            SessionState::Uploaded
-        );
-        assert_eq!(
-            entry(&grown, Decision::None, &before).state(),
-            SessionState::Changed
-        );
-        // Excluded stays excluded, also when it changes.
-        assert_eq!(
-            entry(&grown, Decision::Excluded, &before).state(),
-            SessionState::Excluded
-        );
+        assert_eq!(entry(&before, &[]).state(), SessionState::New);
+        assert_eq!(entry(&before, &before).state(), SessionState::Uploaded);
+        assert_eq!(entry(&grown, &before).state(), SessionState::Changed);
+        assert_eq!(entry(&more, &before).state(), SessionState::Changed);
+    }
+
+    #[test]
+    fn a_session_an_older_review_left_out_is_known_as_such() {
+        let old: Entry = serde_json::from_str(
+            r#"{"scanned":{"cwd":"/w","title":"t","repo":"","project":"no repo","checkout":"","files":[]},"decision":{"decision":"excluded"},"uploaded":[]}"#,
+        )
+        .unwrap();
+        assert!(old.was_left_out());
+        // It is not written again.
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("decision"), "{text}");
+        let approved: Entry = serde_json::from_str(
+            r#"{"scanned":{"cwd":"/w","title":"t","repo":"","project":"no repo","checkout":"","files":[]},"decision":{"decision":"approved","files":[],"again":false},"uploaded":[]}"#,
+        )
+        .unwrap();
+        assert!(!approved.was_left_out());
     }
 
     #[test]
@@ -405,18 +336,18 @@ pub(crate) mod tests {
         assert_eq!(store.state(), StoreState::default());
         assert_eq!(store.entry("s1"), None);
 
-        let kept = entry(&[("s1.jsonl", "a")], Decision::Excluded, &[]);
+        let kept = entry(&[("s1.jsonl", "a")], &[]);
         store.save_entry("s1", &kept).unwrap();
         store
             .save_state(&StoreState {
-                reviewed: true,
+                offered: true,
                 ..StoreState::default()
             })
             .unwrap();
         assert!(store.save_entry("../x", &kept).is_err());
 
         assert_eq!(store.entry("s1"), Some(kept));
-        assert!(store.state().reviewed);
+        assert!(store.state().offered);
         assert_eq!(store.state().format, FORMAT);
         #[cfg(unix)]
         {

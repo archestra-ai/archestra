@@ -26,7 +26,7 @@
 //! alert with those lines.
 
 mod hosts_window;
-mod review_window;
+mod upload_window;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ use objc2_foundation::{
 };
 use tracing::{debug, info, warn};
 
-use super::actions::sessions::{Confirmed, ReviewWindow};
+use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Question, Runs, Seams,
     TextQuestion,
@@ -703,7 +703,7 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
-        // "Dreamer upload" opens the review window of the sessions.
+        // "Upload sessions" opens the dialog of the upload.
         upload: true,
         // A line of a menu of macOS has an image before its title.
         signs: true,
@@ -984,8 +984,8 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
     });
 }
 
-/// Asks once for each context whether to choose the Claude Code sessions
-/// to upload ([`actions::sessions::offer`]), on a worker.
+/// Asks once for each context whether to upload the Claude Code sessions
+/// ([`actions::sessions::offer`]), on a worker.
 fn offer_sessions() {
     if let Some(shared) = with_shared(Arc::clone) {
         work(&shared, |seams| {
@@ -1246,11 +1246,11 @@ impl Desktop for MacDesktop {
         }
     }
 
-    /// The review window of the sessions, on the main thread; this worker
-    /// waits for the person to confirm it.
-    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+    /// The dialog of the upload, on the main thread; this worker waits for
+    /// the person to press Upload.
+    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
         let (send, receive) = mpsc::channel();
-        run_on_main(move |mtm| review_window::open(mtm, window, send));
+        run_on_main(move |mtm| upload_window::open(mtm, dialog, send));
         receive.recv().ok().flatten()
     }
 }

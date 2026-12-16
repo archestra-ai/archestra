@@ -1177,6 +1177,41 @@ describe("OpenAIStreamAdapter", () => {
     expect(message.content).toBe("the answer");
   });
 
+  // Under Structured Outputs a model that refuses streams the refusal in
+  // `delta.refusal`, not `delta.content`. Those chunks were neither forwarded
+  // nor recorded, so the client saw an empty answer ending in "stop".
+  test("forwards streamed refusal deltas and records the refusal", () => {
+    const adapter = openaiAdapterFactory.createStreamAdapter();
+    const chunk = (delta: object, finish_reason: string | null = null) =>
+      ({
+        id: "chatcmpl-refusal",
+        object: "chat.completion.chunk",
+        created: 0,
+        model: "gpt-4o",
+        choices: [{ index: 0, delta, finish_reason }],
+      }) as unknown as Chunk;
+
+    const forwarded = [
+      chunk({ role: "assistant", content: null, refusal: null }),
+      chunk({ refusal: "I'm sorry, " }),
+      chunk({ refusal: "I can't help with that." }),
+      chunk({}, "stop"),
+    ]
+      .map((c) => adapter.processChunk(c).sseData)
+      .filter((sse) => sse !== null)
+      .map((sse) => (typeof sse === "string" ? sse : ""))
+      .join("");
+
+    expect(forwarded).toContain('"refusal":"I\'m sorry, "');
+    expect(forwarded).toContain('"refusal":"I can\'t help with that."');
+    const response = adapter.toProviderResponse();
+    expect(response.choices[0].message.refusal).toBe(
+      "I'm sorry, I can't help with that.",
+    );
+    expect(response.choices[0].message.content).toBeNull();
+    expect(response.choices[0].finish_reason).toBe("stop");
+  });
+
   test("carries the trailing usage chunk into the final SSE as gross prompt_tokens with cache detail", () => {
     const adapter = openaiAdapterFactory.createStreamAdapter();
     adapter.processChunk({

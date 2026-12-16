@@ -670,7 +670,16 @@ export const CONNECT_APP_DETECT: Record<InstallerClientId, ConnectProbe[]> = {
     path("home", ".claude/local/claude"),
   ],
   cursor: [command("cursor"), path("home", ".cursor")],
-  codex: [command("codex"), path("home", ".codex")],
+  // The command, or where Codex's own installer puts it. Not `~/.codex`:
+  // Codex in an editor makes that folder with a program of its own, and the
+  // setup runs `codex`.
+  codex: [
+    command("codex"),
+    path("home", ".local/bin/codex", ["macos", "linux"]),
+    path("home", "AppData/Local/Programs/OpenAI/Codex/bin/codex.exe", [
+      "windows",
+    ]),
+  ],
   chatgpt: [
     path("home", "Library/Application Support/com.openai.chat", ["macos"]),
     // Windows has the app from the Store: the name of its program and the

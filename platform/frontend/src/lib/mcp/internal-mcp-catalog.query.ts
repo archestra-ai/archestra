@@ -260,9 +260,9 @@ function announceCarriedGuardrails(
       pending: "Removing the server's own Guardrails rules",
     },
     delete: {
-      failed: "Could not comment out the server's Guardrails rules",
-      applied: "The server's Guardrails rules are commented out",
-      pending: "Commenting out the server's Guardrails rules",
+      failed: "Could not delete the server's Guardrails rules",
+      applied: "The server's Guardrails rules are deleted",
+      pending: "Deleting the server's Guardrails rules",
     },
   }[kind];
   if (outcome.state === "failed") {

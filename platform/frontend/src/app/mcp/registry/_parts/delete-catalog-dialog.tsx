@@ -68,7 +68,7 @@ export function DeleteCatalogDialog({
       </p>
     ) : null;
 
-  // With Guardrails, the dialog shows the rules the deletion comments out
+  // With Guardrails, the dialog shows the rules the deletion deletes
   // before it is confirmed, and follows the pull request that does it.
   if (guardrails) {
     const close = () => {

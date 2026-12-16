@@ -167,7 +167,7 @@ export function useServerRulesMovePreview(params: {
   name?: string;
   /** Asked for a clone of it, named `name`, in `environmentId`. */
   clone?: boolean;
-  /** Asked for deleting it: its rules are commented out. */
+  /** Asked for deleting it: its rules are deleted. */
   deleting?: boolean;
   enabled: boolean;
 }) {
@@ -346,7 +346,7 @@ function moveProgressOptions(params: {
 }
 
 /**
- * The pull requests that comment out deleted servers' Guardrails rules and
+ * The pull requests that delete deleted servers' Guardrails rules and
  * are still on their way, each by the deleted server's id: the registry
  * shows them, read again every few seconds while any is listed.
  */

@@ -39,13 +39,13 @@ const item = {
   environmentId: "env-launch",
 } as never;
 
-const COMMENTED = {
+const DELETED = {
   path: "environments/launch/appa.toml",
   change: "changed" as const,
-  before: '[[policy.tool]]\nname = "notes__read"\ndelta = {}\n',
-  after:
-    '# notes in Launch was deleted by Ada; commented out:\n# [[policy.tool]]\n# name = "notes__read"\n# delta = {}\n',
-  diff: "--- a/environments/launch/appa.toml\n+++ b/environments/launch/appa.toml\n@@ -1,3 +1,4 @@\n-[[policy.tool]]\n+# notes in Launch was deleted by Ada; commented out:\n+# [[policy.tool]]\n",
+  before:
+    '[[policy.tool]]\nname = "notes__read"\ndelta = {}\n\n[[policy.tool]]\nname = "wiki__read"\ndelta = {}\n',
+  after: '[[policy.tool]]\nname = "wiki__read"\ndelta = {}\n',
+  diff: '--- a/environments/launch/appa.toml\n+++ b/environments/launch/appa.toml\n@@ -1,6 +1,3 @@\n-[[policy.tool]]\n-name = "notes__read"\n-delta = {}\n-\n [[policy.tool]]\n name = "wiki__read"\n delta = {}\n',
   kind: "policy" as const,
   environment: "Launch",
 };
@@ -76,13 +76,13 @@ describe("DeleteCatalogDialog", () => {
     } as ReturnType<typeof useServerRulesMoveProgress>);
   });
 
-  it("shows the Guardrails rules a deletion comments out before it is confirmed, then follows its pull request; a stray key does not close it", async () => {
+  it("shows the Guardrails rules a deletion deletes before it is confirmed, then follows its pull request; a stray key does not close it", async () => {
     found({
       from: "Launch",
       to: "Launch",
       delivery: "pull_request",
       outcome: "moves",
-      documents: [COMMENTED],
+      documents: [DELETED],
     });
     const onClose = vi.fn();
     const onDeleted = vi.fn();
@@ -108,7 +108,7 @@ describe("DeleteCatalogDialog", () => {
       "Deleting this catalog item will uninstall all of them.",
     );
     expect(dialog).toHaveTextContent(
-      "notes's own Guardrails rules will be commented out, under a note of who deleted it and when. Review below.",
+      "notes's own Guardrails rules will be deleted with it. Review below.",
     );
     expect(dialog).toHaveTextContent("Policy of Launch");
     expect(mutate).not.toHaveBeenCalled();
@@ -153,7 +153,7 @@ describe("DeleteCatalogDialog", () => {
       delivery: "pull_request",
       outcome: "refused",
       reason:
-        "notes can't be deleted: its Guardrails rules get commented out through the Archestra GitHub App, and Git sync reads the policy repository without it.",
+        "notes can't be deleted: its Guardrails rules get deleted through the Archestra GitHub App, and Git sync reads the policy repository without it.",
     });
     const onClose = vi.fn();
     const user = userEvent.setup();
@@ -163,7 +163,7 @@ describe("DeleteCatalogDialog", () => {
       name: "notes can't be deleted",
     });
     expect(dialog).toHaveTextContent(
-      "its Guardrails rules get commented out through the Archestra GitHub App",
+      "its Guardrails rules get deleted through the Archestra GitHub App",
     );
     expect(
       within(dialog).queryByRole("button", { name: "Delete" }),

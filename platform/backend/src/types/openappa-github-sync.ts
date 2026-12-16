@@ -528,7 +528,7 @@ const CarryOverPullRequestSchema = z.object({
 /**
  * What became of an MCP server's Guardrails when it was cloned or renamed,
  * or deleted or restored: `applied` once the clone or the new name carries
- * them, or they are commented out or back (in the policy at once, or through
+ * them, or they are deleted or back (in the policy at once, or through
  * a pull request on the policy repository that merged and synced), `pending`
  * while that pull request is still merging or syncing, `failed` with why
  * nothing changed. `note` names a part left behind.
@@ -623,7 +623,7 @@ export type EnvironmentFoldersPreview = z.infer<
 
 /**
  * How far the pull request that carries a moved, renamed or cloned server's
- * Guardrails rules, or comments out a deleted one's, has come: `opened` while it waits for its checks and its merge, `merged`
+ * Guardrails rules, or deletes a deleted one's, has come: `opened` while it waits for its checks and its merge, `merged`
  * until Git sync has applied it, `applied`, or `closed` without a merge.
  */
 export const ServerRulesMoveProgressSchema = z.object({
@@ -652,7 +652,7 @@ export type ServerRulesMoveProgress = z.infer<
 >;
 
 /**
- * The pull requests that comment out deleted servers' Guardrails rules, still
+ * The pull requests that delete deleted servers' Guardrails rules, still
  * on their way: each by the deleted server's id.
  */
 export const ServerRulesDeletionsSchema = z.array(

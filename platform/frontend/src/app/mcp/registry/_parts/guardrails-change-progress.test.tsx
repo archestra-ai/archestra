@@ -126,7 +126,7 @@ describe("GuardrailsDeletionsProgress", () => {
     vi.mocked(useFeature).mockReturnValue(true);
   });
 
-  it("on the registry, says each deleted server's pull request that comments out its rules is on its way, and shows its progress again", async () => {
+  it("on the registry, says each deleted server's pull request that deletes its rules is on its way, and shows its progress again", async () => {
     const deleting = {
       state: "opened" as const,
       pullRequest: PULL,
@@ -139,11 +139,11 @@ describe("GuardrailsDeletionsProgress", () => {
     render(<GuardrailsDeletionsProgress />);
 
     expect(
-      screen.getByText("notes's Guardrails rules are being commented out"),
+      screen.getByText("notes's Guardrails rules are being deleted"),
     ).toBeVisible();
     expect(
       screen.getByText(
-        "Pull request #21 comments out notes's Guardrails rules. It merges by itself once its checks pass.",
+        "Pull request #21 deletes notes's Guardrails rules. It merges by itself once its checks pass.",
       ),
     ).toBeVisible();
     expect(vi.mocked(useServerRulesMoveProgress)).toHaveBeenCalledWith(

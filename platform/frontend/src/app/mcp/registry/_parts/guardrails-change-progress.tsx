@@ -57,7 +57,7 @@ export function GuardrailsChangeProgress({
         : "";
   const carries =
     change?.kind === "delete"
-      ? `comments out ${server}'s Guardrails rules`
+      ? `deletes ${server}'s Guardrails rules`
       : named?.kind === "clone"
         ? `copies ${change?.from}'s Guardrails rules to ${server}`
         : `carries ${server}'s Guardrails rules${where}`;
@@ -77,7 +77,7 @@ export function GuardrailsChangeProgress({
           <GitPullRequest aria-hidden />
           <span className="font-medium">
             {change?.kind === "delete"
-              ? `${server}'s Guardrails rules are being commented out`
+              ? `${server}'s Guardrails rules are being deleted`
               : "Guardrails rules are on their way"}
           </span>
           <InlineNoticeText className="w-full">{sentence}</InlineNoticeText>
@@ -137,7 +137,7 @@ export function GuardrailsChangeProgress({
 }
 
 /**
- * On the registry: each pull request that comments out a deleted server's
+ * On the registry: each pull request that deletes a deleted server's
  * Guardrails rules while it is still on its way, with the progress the
  * dialog that deleted it showed. The server has no page of its own anymore.
  */

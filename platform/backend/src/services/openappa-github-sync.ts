@@ -105,6 +105,7 @@ import {
   withoutRepositoryIncludes,
   withRequester,
   withServerGuardrailsCommentedOut,
+  withServerGuardrailsRemoved,
   withServerGuardrailsRestored,
   withServerRulesPrefix,
 } from "@/openappa/policy-text";
@@ -4179,11 +4180,12 @@ async function judgeServerLeavingDefault(params: {
 
 /**
  * Whether a pull request on a carry-over branch is a deleted server's
- * guardrails commented out under the note its trailer names, or uncommented
- * again when the server was restored, and nothing more: each file it changes
- * is exactly that change of the same file at the commit it was made on. The
- * rules are commented out only while no server's tools carry the prefix, and
- * come back only while one does. Null for a read that failed for now.
+ * guardrails deleted, or commented out under the note its trailer names (as
+ * deletions did before), or uncommented again when the server was restored,
+ * and nothing more: each file it changes is exactly that change of the same
+ * file at the commit it was made on, and the server's own file may go whole.
+ * The rules go only while no server's tools carry the prefix, and come back
+ * only while one does. Null for a read that failed for now.
  */
 async function judgeDeletionChange(params: {
   source: PolicySource;
@@ -4207,7 +4209,7 @@ async function judgeDeletionChange(params: {
     })
   ).byPrefix;
   const stillCarried = prefixes.find((prefix) => carried.get(prefix)?.size);
-  if (deletion.kind === "comment-out" && stillCarried)
+  if (deletion.kind !== "restore" && stillCarried)
     return refused(
       `An MCP server's tools carry the prefix ${stillCarried}__ again, so its Guardrails rules stay in force.`,
     );
@@ -4249,12 +4251,22 @@ async function judgeDeletionChange(params: {
     let expected: string | null | undefined;
     if (was !== undefined && (path === root || path.endsWith(".toml"))) {
       const own =
-        deletion.kind === "comment-out"
-          ? deletion.names.filter(
+        deletion.kind === "restore"
+          ? []
+          : deletion.names.filter(
               (name) => serverRulesPath(servers, name) === path,
-            )
-          : [];
-      if (deletion.kind === "restore")
+            );
+      if (deletion.kind === "remove") {
+        // Its own file goes whole, or stays without its rules.
+        if (own.length > 0 && !after.has(path)) continue;
+        expected = withServerGuardrailsRemoved({
+          content: was,
+          prefix: own.length > 0 ? own : deletion.names,
+          annotators: own.length > 0,
+        });
+        if (own.length === 0 && isServerRulesFile(servers, path))
+          expected = undefined;
+      } else if (deletion.kind === "restore")
         expected = withServerGuardrailsRestored({
           content: was,
           label: deletion.label,
@@ -4280,7 +4292,7 @@ async function judgeDeletionChange(params: {
       expected !== after.get(path)
     )
       return refused(
-        `${path} is not the guardrails of ${deletion.kind === "comment-out" ? `${deletion.names.join(", ")} commented out` : "the restored server uncommented"} and nothing more.`,
+        `${path} is not the guardrails of ${deletion.kind === "remove" ? `${deletion.names.join(", ")} deleted` : deletion.kind === "comment-out" ? `${deletion.names.join(", ")} commented out` : "the restored server uncommented"} and nothing more.`,
       );
   }
   return { accepted: true };

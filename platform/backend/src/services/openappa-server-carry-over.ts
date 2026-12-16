@@ -47,7 +47,7 @@ import {
   restoredServerGuardrails,
   type ServerBinding,
   unreachedRootNames,
-  withNamesCommentedOut,
+  withNamesRemoved,
   withoutServerGuardrails,
 } from "@/openappa/level-carry-over";
 import {
@@ -55,7 +55,6 @@ import {
   type CarryOverMode,
   carriedPolicyText,
   carryOverBranch,
-  commentedOutServerFile,
   deletedServerLabel,
   deletionNote,
   type GuardrailsDeletion,
@@ -71,7 +70,7 @@ import {
   withCarryOver,
   withGuardrailsDeletion,
   withRequester,
-  withServerGuardrailsCommentedOut,
+  withServerGuardrailsRemoved,
   withServerGuardrailsRestored,
 } from "@/openappa/policy-text";
 import {
@@ -475,7 +474,7 @@ export async function previewServerGuardrailsMove(
      * rather than for the server itself.
      */
     clone?: boolean;
-    /** Asked for deleting the server: its rules are commented out. */
+    /** Asked for deleting the server: its rules are deleted. */
     deleting?: boolean;
   },
 ): Promise<ServerRulesMovePreview> {
@@ -981,8 +980,8 @@ function shownPolicies(params: {
 
 /**
  * What deleting the server writes in the policy, for the form to show before
- * it is deleted: its own Guardrails rules commented out under a note of who
- * deletes it, in each policy text that has them. None when it has no rules
+ * it is deleted: its own Guardrails rules deleted from each policy text that
+ * has them. None when it has no rules
  * of its own, or another server's tools still carry its prefix. A deletion
  * its rules could not follow is refused as the deletion would be.
  */
@@ -1210,7 +1209,7 @@ async function noteServerDeletion(params: {
 }
 
 /**
- * The pull requests that comment out deleted servers' Guardrails rules,
+ * The pull requests that delete deleted servers' Guardrails rules,
  * still on their way, for the registry to show again: each by the deleted
  * server's id, as far as it has come, for the servers the caller could reach.
  */
@@ -1464,7 +1463,7 @@ export async function getServerRulesCarryOver(
 }
 
 /**
- * Refuse deleting an MCP server whose Guardrails could not be commented out,
+ * Refuse deleting an MCP server whose Guardrails could not be deleted,
  * before anything changes, so that they never outlive it in force. Only the
  * last server whose tools carry the prefix takes them along, so one that
  * shares its prefix with another is never refused, nor one with none of its
@@ -1493,12 +1492,12 @@ export async function assertServerGuardrailsCanBeRestored(
 }
 
 /**
- * Comment out a deleted MCP server's Guardrails under a note of who deleted
- * it and when, unless another server's tools still carry its prefix. Null
- * when nothing in the policy is its own. Never throws: what could not be
- * commented out is a `failed` outcome, and the deletion stands either way.
+ * Delete a deleted MCP server's Guardrails, unless another server's tools
+ * still carry its prefix. Null when nothing in the policy is its own. Never
+ * throws: what could not be deleted is a `failed` outcome, and the deletion
+ * stands either way.
  */
-export async function commentOutServerGuardrails(
+export async function deleteServerGuardrails(
   params: Caller & {
     server: Server & { catalogId: string };
     deletion: Deletion;
@@ -1989,7 +1988,6 @@ async function plannedDeletionChange(
       label: deletedServerLabel(named),
     }));
   else {
-    const note = deletionNote({ ...named, ...params.deletion });
     const [{ levels }, catalog] = await Promise.all([
       guardrailsPolicyService.levels({
         organizationId,
@@ -2022,20 +2020,19 @@ async function plannedDeletionChange(
     // Another server there whose tools carry the prefix keeps its rules.
     levelAfter = left.includes(server.prefix)
       ? level.content
-      : withNamesCommentedOut({
+      : withNamesRemoved({
           content: level.content,
           names: ownNames({
             root: root.content,
             level: level.content,
             prefix: server.prefix,
           }),
-          note,
           level: true,
         });
     rootAfter =
       levelAfter === null
         ? null
-        : withNamesCommentedOut({
+        : withNamesRemoved({
             content: root.content,
             names: unreachedRootNames({
               root: root.content,
@@ -2046,7 +2043,6 @@ async function plannedDeletionChange(
                 { level: levelAfter, servers: left },
               ],
             }),
-            note,
             level: false,
           });
   }
@@ -2982,14 +2978,14 @@ function refusals(params: {
   const rules = {
     clone: "its Guardrails rules go along",
     rename: "its Guardrails rules go along",
-    delete: "its Guardrails rules get commented out",
+    delete: "its Guardrails rules get deleted",
     restore:
       "its Guardrails rules, commented out when it was deleted, come back",
   }[kind];
   const byHand = {
     clone: "",
     rename: "",
-    delete: "Comment them out in the policy repository, or ",
+    delete: "Delete them in the policy repository, or ",
     restore: "Uncomment them in the policy repository, or ",
   }[kind];
   const sentence = (message: string) =>
@@ -2998,11 +2994,11 @@ function refusals(params: {
     annotator: (name: string) =>
       `${refused}: its Guardrails rules use the annotator ${name}, and the Guardrails policy of the environment ${kind === "clone" ? "the clone" : "it"} is in has another one of that name. Rename one of the two first.`,
     changed: (errors: readonly string[]) =>
-      `${refused}: the Guardrails policy would not be valid with its rules ${kind === "delete" ? "commented out" : "back"}: ${errors.join("; ")}. Change the policy first.`,
+      `${refused}: the Guardrails policy would not be valid with its rules ${kind === "delete" ? "deleted" : "back"}: ${errors.join("; ")}. Change the policy first.`,
     unfollowable: {
       clone: `${refused}: its Guardrails rules are written in a way they could not be carried along here. Copy them in the policy repository first.`,
       rename: `${refused}: its Guardrails rules are written in a way they could not be carried along here. Change them in the policy repository first.`,
-      delete: `${refused}: its Guardrails rules are written in a way they could not be commented out here. Comment them out in the policy first.`,
+      delete: `${refused}: its Guardrails rules are written in a way they could not be deleted here. Delete them in the policy first.`,
       restore: `${refused}: its Guardrails rules, commented out when it was deleted, were changed since and could not be uncommented here. Uncomment them in the policy first.`,
     }[kind],
     followed: (here: string, there: string) =>
@@ -3312,9 +3308,10 @@ async function landCarryOver(params: {
   }
 }
 
-// --- A deleted server's guardrails: commented out, and back on restore ---
+// --- A deleted server's guardrails: deleted; ones an earlier deletion
+// commented out come back on restore ---
 
-/** A server deleted, its guardrails commented out under `note`; or restored. */
+/** A server deleted, its guardrails deleted; or restored. */
 type DeletionChange = Caller & {
   kind: "delete" | "restore";
   server: Server & { catalogId: string };
@@ -3439,7 +3436,7 @@ async function assertDeletionChange(params: DeletionChange): Promise<void> {
     throw new ApiError(409, refuse.changed(planned.errors));
 }
 
-/** The policy document with the server's guardrails commented out, or back. */
+/** The policy document with the server's guardrails deleted, or back. */
 function deletionChangedText(params: {
   kind: "delete" | "restore";
   names: readonly string[];
@@ -3449,11 +3446,7 @@ function deletionChangedText(params: {
 }): string | null {
   const { content, label } = params;
   if (params.kind === "delete")
-    return withServerGuardrailsCommentedOut({
-      content,
-      prefix: params.names,
-      note: params.note ?? "",
-    });
+    return withServerGuardrailsRemoved({ content, prefix: params.names });
   const deleted = lastDeletionOf({ contents: [content], label });
   return deleted === null
     ? content
@@ -3496,7 +3489,7 @@ async function changeServerGuardrails(
         error instanceof ApiError
           ? error.message
           : kind === "delete"
-            ? `${server.name}'s Guardrails rules could not be commented out, so the rules for tools that start with ${server.prefix}__ stay in force.`
+            ? `${server.name}'s Guardrails rules could not be deleted, so the rules for tools that start with ${server.prefix}__ stay in force.`
             : `${server.name} has no Guardrails of its own yet: the rules its deletion commented out could not be uncommented.`,
     };
   }
@@ -3509,7 +3502,7 @@ type ScopedDeletionChange = DeletionChange & {
 };
 
 /**
- * The policy's own levels with the server's guardrails commented out or back
+ * The policy's own levels with the server's guardrails deleted, or back
  * now: the level of its environment first, then the root.
  */
 async function changeInLevels(
@@ -3522,7 +3515,7 @@ async function changeInLevels(
       throw new ApiError(
         409,
         kind === "delete"
-          ? `${server.name}'s Guardrails rules are written in a way they could not be commented out here: comment them out in the policy.`
+          ? `${server.name}'s Guardrails rules are written in a way they could not be deleted here: delete them in the policy.`
           : `The Guardrails rules ${server.name}'s deletion commented out were changed since: uncomment them in the policy.`,
       );
     return (
@@ -3535,13 +3528,13 @@ async function changeInLevels(
     steps: [step(false), step(true)],
     changing:
       kind === "delete"
-        ? `${server.name}'s rules were commented out: comment them out in the policy.`
+        ? `${server.name}'s rules were deleted: delete them in the policy.`
         : `${server.name}'s rules were uncommented: uncomment them in the policy.`,
   });
 }
 
 /**
- * The repository's policy with the server's guardrails commented out, or
+ * The repository's policy with the server's guardrails deleted, or
  * back, through a pull request the App opens, merges, and Git sync pulls, all
  * at once.
  */
@@ -3558,12 +3551,12 @@ async function changeThroughRepository(
   if (!interval || !repo || !path || !sourceCommit)
     throw new ApiError(
       409,
-      `Git sync has not pulled the policy yet, so ${left}: ${kind === "delete" ? "comment them out" : "uncomment the rules its deletion commented out"} in the policy repository once it has.`,
+      `Git sync has not pulled the policy yet, so ${left}: ${kind === "delete" ? "delete them" : "uncomment the rules its deletion commented out"} in the policy repository once it has.`,
     );
   if (!githubAppConfigId || source.gitlabTokenId)
     throw new ApiError(
       409,
-      `Git sync reads the policy repository without the ${appName} GitHub App, which opens the pull request, so ${left}: ${kind === "delete" ? "comment out" : "uncomment"} the rules for ${server.prefix}__* in the policy repository by hand.`,
+      `Git sync reads the policy repository without the ${appName} GitHub App, which opens the pull request, so ${left}: ${kind === "delete" ? "delete" : "uncomment"} the rules for ${server.prefix}__* in the policy repository by hand.`,
     );
   const repoSource = {
     ...source,
@@ -3583,40 +3576,38 @@ async function changeThroughRepository(
     throw new ApiError(
       409,
       kind === "delete"
-        ? `${server.name}'s Guardrails rules are written in a way they could not be commented out here, so they stay in force: comment them out in the policy repository.`
+        ? `${server.name}'s Guardrails rules are written in a way they could not be deleted here, so they stay in force: delete them in the policy repository.`
         : `The Guardrails rules ${server.name}'s deletion commented out were changed since: uncomment them in the policy repository.`,
     );
   if (planned.files.length === 0) return null;
   if (planned.errors.length > 0)
     throw new ApiError(
       400,
-      `The Guardrails policy would not be valid with ${server.name}'s rules ${kind === "delete" ? "commented out" : "back"}: ${planned.errors.join("; ")}`,
+      `The Guardrails policy would not be valid with ${server.name}'s rules ${kind === "delete" ? "deleted" : "back"}: ${planned.errors.join("; ")}`,
     );
   const requester = await UserModel.getById(params.userId);
   const ownFile = serverRulesPath(folder, server.prefix);
   const name = oneLine(server.name);
   const title =
     kind === "delete"
-      ? `Comment out the Guardrails of ${name}, deleted`
+      ? `Delete the Guardrails of ${name}, deleted`
       : `Uncomment the Guardrails of ${name}, restored`;
   const filePart = planned.files.some((file) => file.path === ownFile)
-    ? `, and \`${ownFile}\` whole`
+    ? kind === "delete"
+      ? `, and its own file \`${ownFile}\``
+      : `, and \`${ownFile}\` whole`
     : "";
   const by = `${requester?.name || "a user"}${requester?.email ? ` (${requester.email})` : ""}`;
   const body = [
     kind === "delete"
-      ? `${params.note} in ${appName}. This comments out its Guardrails, written under ${params.names.map((written) => `\`${written}\``).join(", ")}, in every policy file that names them${filePart}, each part under that note; they come back if the server is restored.`
+      ? `${params.label} was deleted in ${appName}. This deletes its Guardrails, written under ${params.names.map((written) => `\`${written}\``).join(", ")}, from every policy file that names them${filePart}.`
       : `${server.name} was restored in ${appName}. This uncomments the Guardrails that its deletion commented out${filePart}.`,
     "",
     `Requested in ${appName} by ${by}, who ${kind === "delete" ? "deleted" : "restored"} the server. The ${POLICY_CHECK_NAME} check confirms this pull request changes nothing else; ${appName} merges it once its checks pass, and Git sync applies it right after.`,
   ].join("\n");
   const change: GuardrailsDeletion =
     kind === "delete"
-      ? {
-          kind: "comment-out",
-          names: [...params.names],
-          note: params.note ?? "",
-        }
+      ? { kind: "remove", names: [...params.names] }
       : {
           kind: "restore",
           prefix: server.prefix,
@@ -3726,29 +3717,30 @@ async function plannedRepositoryDeletionChange(
           label,
         })
       : null;
-  const files: Array<{ path: string; content: string }> = [];
+  const files: Array<{ path: string; content: string | null }> = [];
   let rootAfter = root;
   let unfollowable = false;
+  // A deleted server's own file goes whole, unless the root names it in
+  // its includes: then it stays, without the server's rules.
+  const named = new Set(repositoryIncludePaths(root));
   if (kind === "delete" || deleted !== null)
     for (const { file, content } of documents) {
       const serverFile = isServerRulesFile(folder, file);
       // Another server's own file names that server's tools alone.
       if (kind === "delete" && serverFile && !ownPaths.has(file)) continue;
+      if (kind === "delete" && serverFile && !named.has(file)) {
+        files.push({ path: file, content: null });
+        continue;
+      }
       const after =
         kind === "delete"
-          ? serverFile
-            ? commentedOutServerFile({
-                content,
-                prefix: names.filter(
-                  (name) => serverRulesPath(folder, name) === file,
-                ),
-                note: params.note ?? "",
-              })
-            : withServerGuardrailsCommentedOut({
-                content,
-                prefix: names,
-                note: params.note ?? "",
-              })
+          ? withServerGuardrailsRemoved({
+              content,
+              prefix: serverFile
+                ? names.filter((name) => serverRulesPath(folder, name) === file)
+                : names,
+              annotators: serverFile,
+            })
           : withServerGuardrailsRestored({
               content,
               label,
@@ -3764,7 +3756,7 @@ async function plannedRepositoryDeletionChange(
   if (files.length === 0 || unfollowable)
     return { ...planned, errors: [] as string[], unfollowable };
   const shape = files.flatMap((file) =>
-    isServerRulesFile(folder, file.path)
+    file.content !== null && isServerRulesFile(folder, file.path)
       ? includedFileErrors(file.path, file.content, folder)
       : [],
   );
@@ -3773,7 +3765,9 @@ async function plannedRepositoryDeletionChange(
     previous: root,
     files: new Map(
       files.flatMap((file) =>
-        file.path !== rootName ? [[file.path, file.content] as const] : [],
+        file.content !== null && file.path !== rootName
+          ? [[file.path, file.content] as const]
+          : [],
       ),
     ),
   });

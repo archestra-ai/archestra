@@ -208,7 +208,7 @@ export function McpCatalogItemPage({ id }: { id: string }) {
   // still mounted — without the flag the page would answer with its "Server
   // not found" empty state, flashing a 404 for a delete that just succeeded.
   const [isLeavingAfterDelete, setIsLeavingAfterDelete] = useState(false);
-  // While its dialog follows the pull request that comments out a deleted
+  // While its dialog follows the pull request that deletes a deleted
   // server's Guardrails rules, the page keeps showing the server: the dialog
   // is on it.
   const [deletionFollowed, setDeletionFollowed] = useState(false);

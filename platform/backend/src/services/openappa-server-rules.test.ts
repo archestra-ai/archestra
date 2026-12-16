@@ -22,6 +22,7 @@ import { environmentKey } from "@/openappa/environment-key";
 import {
   toolEntries,
   withCarryOver,
+  withGuardrailsDeletion,
   withRequester,
 } from "@/openappa/policy-text";
 import { OPENAPPA_TEMPLATE } from "@/openappa/template.generated";
@@ -8168,7 +8169,84 @@ test("the policy check takes a carry-over pull request only as the carry-over it
   expect(pulls.merges).toEqual([{ number: exact.number, sha: exact.head }]);
 });
 
-test("with Git sync, the App's pull request comments a deleted server's Guardrails out, its own file whole, and a restore's brings them back; each merges at once and is pulled. Without the App, a server with Guardrails is not deleted, and nothing changes", async ({
+test("the policy check takes a pull request that deletes a deleted server's Guardrails only as that: its own file may go whole, and anything more, or a prefix a server still carries, is refused and left open", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+  makeTeam,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser({ email: "admin@example.com" });
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+  await makeTeamServer({
+    organizationId: org.id,
+    teamId: payments.id,
+    name: "payments_api",
+    environmentId: null,
+  });
+  await connectApp({ organizationId: org.id });
+  // No server's tools carry ledger_api__ any more: it was deleted.
+  const ledger = REFUNDS.replaceAll("payments_api__", "ledger_api__");
+  const repo = {
+    head: FIRST,
+    files: {
+      [FIRST]: {
+        "appa.toml": `include = ["mcp/*.toml"]\n${RULES}`,
+        "mcp/payments_api.toml": REFUNDS,
+        "mcp/ledger_api.toml": ledger,
+      },
+    } as Record<string, Record<string, string>>,
+  };
+  serveRepository(repo);
+  await syncAppaGithubPolicy(org.id);
+  const pulls = serveAppPulls(repo);
+  const message = (names: string[]) =>
+    withGuardrailsDeletion(
+      withRequester("Delete the Guardrails", "nobody@example.com"),
+      { kind: "remove", names },
+    );
+  const exact = pulls.open({
+    ref: "archestra/openappa-carry-over-ledger_api-0a1b2c3d",
+    message: message(["ledger_api"]),
+    files: { "mcp/ledger_api.toml": null },
+  });
+  const widened = pulls.open({
+    ref: "archestra/openappa-carry-over-ledger_api-4e5f6a7b",
+    message: message(["ledger_api"]),
+    files: { "mcp/ledger_api.toml": null, "mcp/payments_api.toml": null },
+  });
+  const carried = pulls.open({
+    ref: "archestra/openappa-carry-over-payments_api-8c9d0e1f",
+    message: message(["payments_api"]),
+    files: { "mcp/payments_api.toml": null },
+  });
+
+  await checkDueAppaGithubSyncs();
+  const run = (head: string) =>
+    pulls.runs.find((posted) => posted.head_sha === head);
+  expect(run(exact.head)?.conclusion).toBe("success");
+  expect(run(widened.head)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: expect.stringContaining(
+        "mcp/payments_api.toml is not the guardrails of ledger_api deleted and nothing more",
+      ),
+    },
+  });
+  expect(run(carried.head)).toMatchObject({
+    conclusion: "failure",
+    output: {
+      summary: expect.stringContaining(
+        "An MCP server's tools carry the prefix payments_api__ again",
+      ),
+    },
+  });
+  expect(pulls.merges).toEqual([{ number: exact.number, sha: exact.head }]);
+});
+
+test("with Git sync, the App's pull request deletes a deleted server's Guardrails, its own file whole, and merges at once and is pulled; a restore brings none back. Without the App, a server with Guardrails is not deleted, and nothing changes", async ({
   makeOrganization,
   makeUser,
   makeMember,
@@ -8196,8 +8274,7 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
   serveRepository(repo);
   await syncAppaGithubPolicy(org.id);
   const pulls = serveAppPulls(repo);
-  // The pull requests that comment a server's Guardrails out or bring them
-  // back. After a pull, the move of the servers' rules into the
+  // The pull requests that delete a server's Guardrails. After a pull, the move of the servers' rules into the
   // environments' folders is proposed in the same repository, on a branch of
   // its own, for people.
   const carryOvers = () =>
@@ -8213,8 +8290,6 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
     });
   });
   await app.register(internalMcpCatalogRoutes);
-  const note =
-    "payments_api was deleted by Ada Admin (ada@example.com) on 2026-11-23 at 21:40 UTC";
   const caller = { organizationId: org.id, userId: admin.id };
   try {
     // Before it is deleted, the form shows the files its pull request
@@ -8242,15 +8317,9 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
       {
         path: "mcp/payments_api.toml",
         kind: "server_rules",
-        change: "changed",
+        change: "removed",
       },
     ]);
-    const ownFile = shown.documents?.find(
-      (document) => document.kind === "server_rules",
-    );
-    expect(ownFile?.after).toMatch(
-      /^\[policy\]\nversion = 2\n\n# payments_api was deleted by Ada Admin \(ada@example\.com\) on .+; commented out:\n# \[\[policy\.tool\]\]\n# name = "payments_api__refund_payment"\n# requires = \{ trust = "trusted" \}\n$/,
-    );
     expect(pulls.opened).toHaveLength(0);
 
     const deleted = await app.inject({
@@ -8273,17 +8342,14 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
       /^archestra\/openappa-carry-over-payments_api-[0-9a-f]{8}$/,
     );
     expect(pulls.commits.get(first?.head ?? "")?.message).toBe(
-      `Comment out the Guardrails of payments_api, deleted\n\nRequested-by: ada@example.com\nComments-out-guardrails: payments_api\nDeletion-note: ${note}`,
+      "Delete the Guardrails of payments_api, deleted\n\nRequested-by: ada@example.com\nRemoves-guardrails: payments_api",
     );
-    // Its own file keeps the version every included file starts with.
+    // Its own file goes, and the root keeps nothing of it.
     const files = repo.files[first?.head ?? ""] ?? {};
-    expect(files["mcp/payments_api.toml"]).toBe(
-      `[policy]\nversion = 2\n\n# ${note}; commented out:\n# [[policy.tool]]\n# name = "payments_api__refund_payment"\n# requires = { trust = "trusted" }\n`,
-    );
+    expect(files).not.toHaveProperty(["mcp/payments_api.toml"]);
     expect(toolEntries(files["appa.toml"] ?? "")).toEqual([]);
-    expect(files["appa.toml"]).toContain(
-      `# ${note}; commented out:\n# [[policy.tool]]\n# name = "payments_api__export_ledger"`,
-    );
+    expect(files["appa.toml"]).not.toContain("payments_api");
+    expect(files["appa.toml"]).not.toContain("commented out");
     // Its check passed, and the App merged it at once; Git sync pulled it.
     expect(pulls.runs).toEqual([
       expect.objectContaining({ head_sha: first?.head, conclusion: "success" }),
@@ -8313,32 +8379,23 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
       ]),
     );
 
+    // Restored, it comes back without them: they were deleted, and no pull
+    // request opens.
     const restored = await app.inject({
       method: "POST",
       url: `/api/internal_mcp_catalog/${source.id}/restore`,
     });
-    expect(restored.json()).toMatchObject({
-      success: true,
-      guardrailsRules: { state: "applied", pullRequest: { number: 42 } },
-    });
-    const second = pulls.opened.find((pull) => pull.number === 42);
-    expect(carryOvers()).toEqual([first, second]);
-    expect(pulls.commits.get(second?.head ?? "")?.message).toContain(
-      "\nRestores-guardrails: payments_api 2026-11-23T21:40",
-    );
-    const back = repo.files[repo.head] ?? {};
-    expect(back["mcp/payments_api.toml"]).toBe(REFUNDS);
-    expect(back["appa.toml"]).toBe(root);
-    // The App merged the two of them, and nothing else.
-    expect(pulls.merges).toEqual([
-      { number: 41, sha: first?.head },
-      { number: 42, sha: second?.head },
-    ]);
+    expect(restored.json()).toEqual({ success: true });
+    expect(carryOvers()).toEqual([first]);
+    expect(pulls.merges).toEqual([{ number: 41, sha: first?.head }]);
     expect(
       (await openappaBatteriesService.getEffectivePolicy(org.id)).content,
-    ).toContain("payments_api__refund_payment");
+    ).not.toContain("payments_api__refund_payment");
 
-    // Git sync without the App opens no pull request: the server stays.
+    // Git sync without the App opens no pull request: a server with rules
+    // written for it again stays.
+    repo.files[THIRD] = { "appa.toml": root, "mcp/payments_api.toml": REFUNDS };
+    repo.head = THIRD;
     await connect({ organizationId: org.id });
     await syncAppaGithubPolicy(org.id);
     const kept = await app.inject({
@@ -8347,14 +8404,14 @@ test("with Git sync, the App's pull request comments a deleted server's Guardrai
     });
     expect(kept.statusCode).toBe(409);
     expect(kept.json().error.message).toBe(
-      "payments_api can't be deleted: its Guardrails rules get commented out through the Archestra GitHub App, and Git sync reads the policy repository without it. Comment them out in the policy repository, or ask an administrator to connect Git sync through the App.",
+      "payments_api can't be deleted: its Guardrails rules get deleted through the Archestra GitHub App, and Git sync reads the policy repository without it. Delete them in the policy repository, or ask an administrator to connect Git sync through the App.",
     );
     expect(
       await InternalMcpCatalogModel.findById(source.id, {
         expandSecrets: false,
       }),
     ).not.toBeNull();
-    expect(carryOvers()).toHaveLength(2);
+    expect(carryOvers()).toHaveLength(1);
   } finally {
     await app.close();
   }

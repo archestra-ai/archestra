@@ -192,7 +192,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
               z.boolean(),
             )
             .optional(),
-          /** Asked for deleting it: its rules are commented out. */
+          /** Asked for deleting it: its rules are deleted. */
           delete: z
             .preprocess(
               (value) => value === "true" || value === true,
@@ -224,7 +224,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesMoveProgress,
         description:
-          "How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules, or comments out a deleted one's, has come; null when no such change of the server opened one",
+          "How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules, or deletes a deleted one's, has come; null when no such change of the server opened one",
         tags: ["OpenAPPA"],
         params: z.object({ catalogId: UuidIdSchema }),
         response: constructResponseSchema(
@@ -274,7 +274,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
       schema: {
         operationId: RouteId.GetOpenappaServerRulesDeletions,
         description:
-          "The pull requests that comment out deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come",
+          "The pull requests that delete deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come",
         tags: ["OpenAPPA"],
         response: constructResponseSchema(ServerRulesDeletionsSchema),
       },

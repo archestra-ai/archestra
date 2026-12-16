@@ -11152,7 +11152,7 @@ export const getOpenappaServerRulesCarryOver = <ThrowOnError extends boolean = f
 export const getOpenappaServerRulesMovePreview = <ThrowOnError extends boolean = false>(options: Options<GetOpenappaServerRulesMovePreviewData, ThrowOnError>) => (options.client ?? client).get<GetOpenappaServerRulesMovePreviewResponses, GetOpenappaServerRulesMovePreviewErrors, ThrowOnError>({ url: '/api/openappa/server-rules/move/{catalogId}', ...options });
 
 /**
- * How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules, or comments out a deleted one's, has come; null when no such change of the server opened one
+ * How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules, or deletes a deleted one's, has come; null when no such change of the server opened one
  *
  * Authentication:
  *
@@ -11178,7 +11178,7 @@ export const getOpenappaServerRulesMoveProgress = <ThrowOnError extends boolean 
 export const getOpenappaEnvironmentFoldersPreview = <ThrowOnError extends boolean = false>(options: Options<GetOpenappaEnvironmentFoldersPreviewData, ThrowOnError>) => (options.client ?? client).get<GetOpenappaEnvironmentFoldersPreviewResponses, GetOpenappaEnvironmentFoldersPreviewErrors, ThrowOnError>({ url: '/api/openappa/environment-folders/preview', ...options });
 
 /**
- * The pull requests that comment out deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come
+ * The pull requests that delete deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come
  *
  * Authentication:
  *

@@ -42,7 +42,7 @@ export type GuardrailsMoveRun =
 /**
  * Shown before an MCP server moves to another environment, takes a new name
  * its Guardrails rules follow, is cloned with them, or is deleted and has
- * them commented out: what the change does with its rules, file by file, or
+ * them deleted: what the change does with its rules, file by file, or
  * that it has none to take. Where the policy a move goes to
  * already has rules for its name, it asks which ones the server follows
  * there; nothing is chosen for the user, and Cancel leaves the server as it
@@ -85,7 +85,7 @@ export function GuardrailsMoveDialog({
    */
   clone?: { id: string | null };
   /**
-   * The server is deleted, and its own rules commented out; `details` says
+   * The server is deleted, and its own rules with it; `details` says
    * what else goes with it.
    */
   deleting?: { details?: ReactNode };
@@ -349,7 +349,7 @@ export function GuardrailsMoveDialog({
             {found.outcome === "moves" ? (
               <p className="text-sm">
                 {deleting
-                  ? `${server}'s own Guardrails rules will be commented out, under a note of who deleted it and when. Review below.`
+                  ? `${server}'s own Guardrails rules will be deleted with it. Review below.`
                   : named?.kind === "clone"
                     ? `${server}'s Guardrails rules will be copied to ${named.name}. Review below.`
                     : `The Guardrails rules related to ${server} will change accordingly. Review below.`}
@@ -566,7 +566,7 @@ export function MoveProgress({
   server: string;
   /** The name it takes, renamed where it is, or its clone's, rather than moved. */
   named?: NamedChange;
-  /** The server is deleted, and its own rules commented out. */
+  /** The server is deleted, and its own rules with it. */
   deleting?: boolean;
   found: Pick<Preview, "from" | "to" | "delivery">;
   /** Whether its rules go along. */
@@ -608,7 +608,7 @@ export function MoveProgress({
   const serverRow =
     run.state === "failed" ? "failed" : moved || pull ? "done" : "running";
   const rules = deleting
-    ? `${server}'s Guardrails rules commented out`
+    ? `${server}'s Guardrails rules deleted`
     : named?.kind === "clone"
       ? `Guardrails rules copied to ${named.name}`
       : named
@@ -651,7 +651,7 @@ export function MoveProgress({
             <ProgressRow state="done">
               <span>
                 {deleting
-                  ? `${server} had no Guardrails rules of its own, so none were commented out.`
+                  ? `${server} had no Guardrails rules of its own, so none were deleted.`
                   : named?.kind === "clone"
                     ? `${server} had no Guardrails rules of its own, so none were copied.`
                     : named
@@ -763,7 +763,7 @@ export function MoveProgress({
             {deleting
               ? run.state === "failed"
                 ? "The server was not deleted"
-                : "Its Guardrails rules were not commented out"
+                : "Its Guardrails rules were not deleted"
               : named?.kind === "clone"
                 ? run.state === "failed"
                   ? "The clone was not added"

@@ -11,10 +11,14 @@ import {
   renamedServerBindings,
   restoredServerGuardrails,
   unreachedRootNames,
-  withNamesCommentedOut,
+  withNamesRemoved,
   withoutServerGuardrails,
 } from "./level-carry-over";
-import { deletedServerLabel, deletionNote } from "./policy-text";
+import {
+  deletedServerLabel,
+  deletionNote,
+  withServerGuardrailsCommentedOut,
+} from "./policy-text";
 
 /** The root: a rule every payments_api follows, and a battery bound to it. */
 const ROOT = `[policy]
@@ -722,88 +726,67 @@ describe("a deleted server's guardrails", () => {
   const says =
     "payments_api in Explore was deleted by Ada Admin (ada@example.com) on 2026-11-23 at 21:40 UTC";
 
-  test("are commented out in its environment's level under the note, its own annotator with them, and come back as they were", () => {
-    const commented = withNamesCommentedOut({
-      content: EXPLORE,
-      names: ["payments_api"],
-      note,
-      level: true,
-    });
-    expect(commented).toBe(`# ${says}; commented out:
-# [[policy.annotator]]
-# name = "payments_api.refund-check"
-# builtin = "archestra"
-
-# In Explore, refunds are checked first.
-# ${says}; commented out:
-# [[policy.tool]]
-# name = "payments_api__refund_payment"
-# annotator = "payments_api.refund-check"
-
-[[policy.tool]]
+  test("are deleted from its environment's level, its own annotator with them, and from the root", () => {
+    expect(
+      withNamesRemoved({
+        content: EXPLORE,
+        names: ["payments_api"],
+        level: true,
+      }),
+    ).toBe(`[[policy.tool]]
 name = "helpdesk__read_ticket"
 delta = {}
 
 [policy.deployment]
-# ${says}; left out of the next line:
 confined_results = ["helpdesk__read_ticket"]
-# was: confined_results = ["payments_api__refund_payment", "helpdesk__read_ticket"]
-`);
-    const rootCommented = withNamesCommentedOut({
-      content: ROOT,
-      names: ["payments_api"],
-      note,
-      level: false,
-    });
-    expect(rootCommented).toBe(`[policy]
-version = 2
-
-# Refunds need a trusted caller.
-# ${says}; commented out:
-# [[policy.tool]]
-# name = "payments_api__refund_payment"
-# requires = { trust = "trusted" }
-
-[aliases.mcp]
-# ${says}; commented out:
-# github = ["payments_api"]
 `);
     expect(
+      withNamesRemoved({
+        content: ROOT,
+        names: ["payments_api"],
+        level: false,
+      }),
+    ).toBe(`[policy]
+version = 2
+`);
+  });
+
+  test("stay as they are in a text that names no name of its own", () => {
+    expect(
+      withNamesRemoved({
+        content: EXPLORE,
+        names: [],
+        level: true,
+      }),
+    ).toBe(EXPLORE);
+  });
+
+  // Deletions before rules were deleted commented them out under a note:
+  // restoring such a server brings them back as they were.
+  const commentedOut = (content: string, level: boolean) =>
+    withServerGuardrailsCommentedOut({
+      content,
+      prefix: ["payments_api"],
+      note,
+      annotators: level,
+    }) as string;
+
+  test("an earlier deletion commented out under its note come back as they were", () => {
+    const commented = commentedOut(EXPLORE, true);
+    expect(commented).toContain(`# ${says}; commented out:`);
+    expect(
       restoredServerGuardrails({
-        root: rootCommented as string,
-        level: commented as string,
+        root: commentedOut(ROOT, false),
+        level: commented,
         prefix: "payments_api",
         label: deletedServerLabel(named),
       }),
     ).toEqual({ root: ROOT, level: EXPLORE });
   });
 
-  test("stay as they are in a text that names no name of its own", () => {
-    expect(
-      withNamesCommentedOut({
-        content: EXPLORE,
-        names: [],
-        note,
-        level: true,
-      }),
-    ).toBe(EXPLORE);
-  });
-
-  test("come back in the level alone while the root has rules for its name in force again", () => {
-    const commented = withNamesCommentedOut({
-      content: EXPLORE,
-      names: ["payments_api"],
-      note,
-      level: true,
-    }) as string;
-    const rootCommented = withNamesCommentedOut({
-      content: ROOT,
-      names: ["payments_api"],
-      note,
-      level: false,
-    }) as string;
+  test("an earlier deletion commented out come back in the level alone while the root has rules for its name in force again", () => {
     // Someone wrote the rule again while the server was gone.
-    const rewritten = `${rootCommented}
+    const rewritten = `${commentedOut(ROOT, false)}
 [[policy.tool]]
 name = "payments_api__refund_payment"
 requires = { trust = "trusted" }
@@ -811,7 +794,7 @@ requires = { trust = "trusted" }
     expect(
       restoredServerGuardrails({
         root: rewritten,
-        level: commented,
+        level: commentedOut(EXPLORE, true),
         prefix: "payments_api",
         label: deletedServerLabel(named),
       }),

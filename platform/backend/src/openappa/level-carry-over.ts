@@ -13,7 +13,6 @@ import {
   serverToolOf,
   withRulesRemoved,
   withServerGuardrailsAdded,
-  withServerGuardrailsCommentedOut,
   withServerGuardrailsRemoved,
   withServerGuardrailsRestored,
 } from "@/openappa/policy-text";
@@ -38,9 +37,9 @@ import {
  * - A server moved to another environment takes the rules its old
  *   environment's level holds for it along, and stays bound to the root's
  *   names that stood for it.
- * - A deleted server's guardrails are commented out in its environment's
- *   level, and in the root once no server in any environment answers to the
- *   name they are written under.
+ * - A deleted server's guardrails are deleted from its environment's level,
+ *   and from the root once no server in any environment answers to the name
+ *   they are written under.
  */
 
 /** One `[aliases.mcp]` line of a level: the name, and the servers it stands for there. */
@@ -403,21 +402,19 @@ export function unreachedRootNames(params: {
 }
 
 /**
- * A level or the root with these names' guardrails commented out under
- * `note`. In a level, the annotators named `<name>.<annotator>` go with
- * them: they are that server's own there, as a move takes them along.
+ * A level or the root with these names' guardrails deleted. In a level, the
+ * annotators named `<name>.<annotator>` go with them: they are that
+ * server's own there, as a move takes them along.
  */
-export function withNamesCommentedOut(params: {
+export function withNamesRemoved(params: {
   content: string;
   names: readonly string[];
-  note: string;
   level: boolean;
 }): string | null {
   if (params.names.length === 0) return params.content;
-  return withServerGuardrailsCommentedOut({
+  return withServerGuardrailsRemoved({
     content: params.content,
     prefix: params.names,
-    note: params.note,
     annotators: params.level,
   });
 }

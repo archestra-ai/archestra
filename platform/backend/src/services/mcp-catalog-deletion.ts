@@ -12,7 +12,7 @@ import { openappaBatteriesService } from "@/openappa/batteries";
 import { desktopBridgeControlService } from "@/services/desktop-mcp/desktop-bridge-control";
 import {
   assertServerGuardrailsCanBeCommentedOut,
-  commentOutServerGuardrails,
+  deleteServerGuardrails,
   serverRemovalBy,
 } from "@/services/openappa-server-carry-over";
 import { ResourcePermissions } from "@/services/resource-permissions";
@@ -130,7 +130,7 @@ async function applyCatalogItemDelete(params: {
   });
 
   // The last server whose tools carry its prefix takes its Guardrails rules
-  // along, commented out under a note: refused here, before anything is
+  // along, deleted: refused here, before anything is
   // deleted, when they could not be.
   const removal = await serverRemovalBy({
     organizationId: params.organizationId,
@@ -148,7 +148,7 @@ async function applyCatalogItemDelete(params: {
   await openappaBatteriesService.recompileForCatalog(
     catalogItem.organizationId,
   );
-  const guardrailsRules = await commentOutServerGuardrails(removal);
+  const guardrailsRules = await deleteServerGuardrails(removal);
   return {
     organizationId: catalogItem.organizationId,
     catalogIds: affectedSources.catalogIds,

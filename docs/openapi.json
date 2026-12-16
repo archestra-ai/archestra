@@ -507320,7 +507320,7 @@
         "tags": [
           "OpenAPPA"
         ],
-        "description": "How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules, or comments out a deleted one's, has come; null when no such change of the server opened one\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read): Open the MCP registry and use its built-in servers",
+        "description": "How far the pull request that carries a moved, renamed or cloned MCP server's Guardrails rules, or deletes a deleted one's, has come; null when no such change of the server opened one\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read): Open the MCP registry and use its built-in servers",
         "parameters": [
           {
             "schema": {
@@ -508020,7 +508020,7 @@
         "tags": [
           "OpenAPPA"
         ],
-        "description": "The pull requests that comment out deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read): Open the MCP registry and use its built-in servers",
+        "description": "The pull requests that delete deleted MCP servers' Guardrails rules and are still on their way, for the servers the caller could reach: each by the deleted server's id, as far as it has come\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read): Open the MCP registry and use its built-in servers",
         "responses": {
           "200": {
             "description": "Default Response",

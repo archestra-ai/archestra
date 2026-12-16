@@ -2976,11 +2976,20 @@ function listClose(text: string, open: number): number | null {
  * policy check writes again, or the deletion they come back from.
  */
 const COMMENTS_OUT_TRAILER = "Comments-out-guardrails";
+const REMOVES_TRAILER = "Removes-guardrails";
 const DELETION_NOTE_TRAILER = "Deletion-note";
 const RESTORES_TRAILER = "Restores-guardrails";
 
-/** A deleted server's guardrails, commented out or uncommented. */
+/**
+ * A deleted server's guardrails: deleted, or commented out (as deletions did
+ * before), or uncommented.
+ */
 export type GuardrailsDeletion =
+  | {
+      kind: "remove";
+      /** The names they are written under, the server's tool prefix first. */
+      names: string[];
+    }
   | {
       kind: "comment-out";
       /** The names they are written under, the server's tool prefix first. */
@@ -3009,9 +3018,11 @@ export function withGuardrailsDeletion(
       .every((line) => /^[A-Za-z][A-Za-z-]*:\s/.test(line));
   const one = (text: string) => text.replace(/\s+/g, " ").trim();
   const added =
-    change.kind === "comment-out"
-      ? `${COMMENTS_OUT_TRAILER}: ${change.names.join(" ")}\n${DELETION_NOTE_TRAILER}: ${one(change.note)}`
-      : `${RESTORES_TRAILER}: ${change.prefix} ${change.deleted} ${one(change.label)}`;
+    change.kind === "remove"
+      ? `${REMOVES_TRAILER}: ${change.names.join(" ")}`
+      : change.kind === "comment-out"
+        ? `${COMMENTS_OUT_TRAILER}: ${change.names.join(" ")}\n${DELETION_NOTE_TRAILER}: ${one(change.note)}`
+        : `${RESTORES_TRAILER}: ${change.prefix} ${change.deleted} ${one(change.label)}`;
   return `${trimmed}${trailers ? "\n" : "\n\n"}${added}`;
 }
 
@@ -3029,6 +3040,10 @@ export function guardrailsDeletionOf(
       );
     if (out?.[1])
       found.push({ kind: "comment-out", names: out[1].split(" "), note: "" });
+    const removes =
+      /^Removes-guardrails:\s*([a-z0-9_.-]+(?: [a-z0-9_.-]+)*)$/.exec(line);
+    if (removes?.[1])
+      found.push({ kind: "remove", names: removes[1].split(" ") });
     const back =
       /^Restores-guardrails:\s*([a-z0-9_.-]+)\s+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\s+(\S.*)$/.exec(
         line,
@@ -3045,7 +3060,8 @@ export function guardrailsDeletionOf(
   }
   const [change] = found;
   if (found.length !== 1 || !change) return null;
-  if (change.kind === "restore") return notes.length === 0 ? change : null;
+  if (change.kind === "restore" || change.kind === "remove")
+    return notes.length === 0 ? change : null;
   const [note] = notes;
   // The note is written into the policy as a comment, so it must read as one.
   return notes.length === 1 && note && !/[\r\n]/.test(note)

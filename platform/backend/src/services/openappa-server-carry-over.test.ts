@@ -1930,7 +1930,7 @@ delta = {}
     expect(whole.documents?.[1].before).toContain("payroll__export");
   });
 
-  test("a deleted server's rules are commented out in its environment's policy under a note of who deleted it and when, and in the root once no server of its name is left in any environment; a restore brings them back", async ({
+  test("a deleted server's rules are deleted from its environment's policy, and from the root once no server of its name is left in any environment; a restore brings none back", async ({
     makeOrganization,
     makeUser,
     makeMember,
@@ -1996,33 +1996,11 @@ delta = {}
     const root = async () =>
       (await guardrailsPolicyService.get(org.id)).content;
     const decided = decisions(org.id);
-    const note =
-      "payments_api in Explore was deleted by Ada Admin (ada@example.com) on 2026-11-23 at 21:40 UTC";
-    const commented = `# ${note}; commented out:
-# [[policy.annotator]]
-# name = "payments_api.refund-check"
-# builtin = "archestra"
+    // What is left once its own rules are deleted: the helpdesk's.
+    const deleted = helpdeskRule;
 
-# In Explore, refunds are checked first.
-# ${note}; commented out:
-# [[policy.tool]]
-# name = "payments_api__refund_payment"
-# annotator = "payments_api.refund-check"
-
-# Exports are fine in Explore.
-# ${note}; commented out:
-# [[policy.tool]]
-# name = "payments_api__export_ledger"
-# delta = {}
-
-[policy.deployment]
-# ${note}; commented out:
-# confined_results = ["payments_api__export_ledger"]
-
-${helpdeskRule}`;
-
-    // Before it is deleted, the form shows what the deletion comments out,
-    // and changes nothing.
+    // Before it is deleted, the form shows what the deletion deletes, and
+    // changes nothing.
     const shown = await previewServerGuardrailsMove({
       organizationId: org.id,
       userId: admin.id,
@@ -2045,12 +2023,7 @@ ${helpdeskRule}`;
     ).toEqual([
       { path: "Policy of Explore", kind: "policy", change: "changed" },
     ]);
-    // The note names the moment the preview was read; the deletion's own
-    // moment is its own.
-    const atPreview = /on \d{4}-\d{2}-\d{2} at \d{2}:\d{2} UTC/g;
-    expect(shown.documents?.[0]?.after.replace(atPreview, "")).toBe(
-      commented.replace(atPreview, ""),
-    );
+    expect(shown.documents?.[0]?.after).toBe(deleted);
     expect(await level(explore.id)).toBe(written);
 
     const app = await registryAs(admin, org.id);
@@ -2065,7 +2038,7 @@ ${helpdeskRule}`;
         success: true,
         guardrailsRules: { state: "applied" },
       });
-      expect(await level(explore.id)).toBe(commented);
+      expect(await level(explore.id)).toBe(deleted);
       expect(await root()).toBe(ROOT);
       expect(
         await decided({
@@ -2074,24 +2047,16 @@ ${helpdeskRule}`;
         }),
       ).toEqual([]);
 
-      // Restored, it gets them back as they were.
+      // Restored, it comes back without them: they were deleted.
       const restored = await app.inject({
         method: "POST",
         url: `/api/internal_mcp_catalog/${inExplore.id}/restore`,
       });
-      expect(restored.json()).toEqual({
-        success: true,
-        guardrailsRules: { state: "applied" },
-      });
-      expect(await level(explore.id)).toBe(written);
-      expect(
-        await decided({
-          [`payments_api.${explore.id}__export_ledger`]: "allow",
-        }),
-      ).toEqual([]);
+      expect(restored.json()).toEqual({ success: true });
+      expect(await level(explore.id)).toBe(deleted);
 
       // Launch's policy holds nothing for its server, and Explore's still
-      // answers to the name: nothing to comment out.
+      // answers to the name: nothing to delete.
       const second = await app.inject({
         method: "DELETE",
         url: `/api/internal_mcp_catalog/${inLaunch.id}`,
@@ -2108,16 +2073,10 @@ ${helpdeskRule}`;
         success: true,
         guardrailsRules: { state: "applied" },
       });
-      expect(await level(explore.id)).toBe(commented);
+      expect(await level(explore.id)).toBe(deleted);
       expect(await guardrailsPolicyService.get(org.id)).toMatchObject({
         content: `[policy]
 version = 2
-
-# Reading an invoice changes nothing.
-# ${note}; commented out:
-# [[policy.tool]]
-# name = "payments_api__get_invoice"
-# delta = {}
 `,
         updatedBy: admin.id,
       });
@@ -2126,18 +2085,10 @@ version = 2
         method: "POST",
         url: `/api/internal_mcp_catalog/${inExplore.id}/restore`,
       });
-      expect(back.json()).toEqual({
-        success: true,
-        guardrailsRules: { state: "applied" },
-      });
-      expect(await level(explore.id)).toBe(written);
-      expect(await root()).toBe(ROOT);
-      expect(
-        await decided({
-          [`payments_api.${explore.id}__get_invoice`]: "allow",
-          [`payments_api.${explore.id}__export_ledger`]: "allow",
-        }),
-      ).toEqual([]);
+      expect(back.json()).toEqual({ success: true });
+      expect(await root()).toBe(`[policy]
+version = 2
+`);
     } finally {
       await app.close();
     }

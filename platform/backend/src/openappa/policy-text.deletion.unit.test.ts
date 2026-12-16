@@ -351,6 +351,27 @@ name = "read_ticket"`);
     expect(guardrailsDeletionOf(undefined)).toBeNull();
   });
 
+  test("the commit trailer of a deletion that deletes the rules names what goes, with no note", () => {
+    const message = withGuardrailsDeletion(
+      withRequester(
+        "Delete the Guardrails of payments_api, deleted",
+        "ada@example.com",
+      ),
+      { kind: "remove", names: ["payments_api.launch", "payments_api"] },
+    );
+    expect(message).toBe(
+      "Delete the Guardrails of payments_api, deleted\n\nRequested-by: ada@example.com\nRemoves-guardrails: payments_api.launch payments_api",
+    );
+    expect(guardrailsDeletionOf(message)).toEqual({
+      kind: "remove",
+      names: ["payments_api.launch", "payments_api"],
+    });
+    // A note belongs to a comment-out alone.
+    expect(
+      guardrailsDeletionOf(`${message}\nDeletion-note: ${NOTE}`),
+    ).toBeNull();
+  });
+
   test("a server in a named environment takes its own names along in one pass, each part once under a note that names its environment, and comes back by that note", () => {
     const note = deletionNote({
       name: "payments_api",

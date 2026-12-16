@@ -16,7 +16,7 @@ import logger from "@/logging";
  * boot, the replacement process reads its own pod's `lastState.terminated`
  * from the Kubernetes API and reports any abnormal termination to Sentry.
  *
- * Two deliberate design points:
+ * Deliberate design points:
  * - The pod is resolved from the service-account namespace file plus an
  *   in-cluster client — never from the orchestrator's MCP-workload
  *   configuration, which may point at a different namespace or an external
@@ -26,6 +26,9 @@ import logger from "@/logging";
  *   re-read on every such restart; a marker file in container-local tmp
  *   (preserved across process restarts, wiped by a real container restart)
  *   suppresses the duplicates.
+ *
+ * - A container that went down with its node (the node rebooted after the
+ *   container started) is logged, not reported: see `diedWithItsNode`.
  *
  * Best-effort by design: outside Kubernetes the namespace file is absent and
  * this is a no-op; any failure is logged at debug level and never affects
@@ -71,6 +74,20 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
       newlyReported.push(marker);
 
       const reason = terminated.reason ?? "unknown";
+      if (diedWithItsNode(terminated)) {
+        logger.warn(
+          {
+            podName,
+            namespace,
+            container: status.name,
+            reason,
+            exitCode: terminated.exitCode,
+            startedAt: terminated.startedAt,
+          },
+          "Previous container instance ended when its node restarted",
+        );
+        continue;
+      }
       const error = new Error(
         `Container "${status.name}" in pod "${podName}" restarted after ${reason} (exit code ${terminated.exitCode})`,
       );
@@ -123,6 +140,26 @@ export async function reportAbnormalPreviousTermination(): Promise<void> {
 }
 
 // === Internal helpers
+
+/**
+ * True when the previous container went down with its node rather than on its
+ * own: the node booted after that container had started, so nothing the
+ * container did ended it. The runtime never saw it exit and records exit code
+ * 255. A node reboot, upgrade or preemption is the operator's event, not an
+ * application failure, so it is logged and not reported as an error.
+ *
+ * A container shares its node's kernel, so `os.uptime()` here is the node's.
+ */
+function diedWithItsNode(terminated: k8s.V1ContainerStateTerminated): boolean {
+  if (terminated.exitCode !== NODE_LOST_EXIT_CODE || !terminated.startedAt) {
+    return false;
+  }
+  const nodeBootedAt = Date.now() - os.uptime() * 1000;
+  return nodeBootedAt > new Date(terminated.startedAt).getTime();
+}
+
+/** What the container runtime records for a container it never saw exit. */
+const NODE_LOST_EXIT_CODE = 255;
 
 /** Present exactly when this process runs inside a Kubernetes pod. */
 const SERVICE_ACCOUNT_NAMESPACE_PATH =

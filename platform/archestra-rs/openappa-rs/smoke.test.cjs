@@ -1483,7 +1483,8 @@ builtin = "hitl"
     const organization_id = `smoke-org-${randomUUID()}`;
     await client.query('INSERT INTO organization (id, name, slug, created_at) VALUES ($1, $1, $1, now())', [organization_id]);
     st.after(() => client.query('DELETE FROM organization WHERE id = $1', [organization_id]));
-    const session = { organization_id, presenter: 'attended', caller_id: 'user:owner', session_id: randomUUID() };
+    const agent_id = randomUUID();
+    const session = { organization_id, presenter: 'attended', caller_id: 'user:owner', agent_id, session_id: randomUUID() };
     assert.equal((await call(session, 'annotated-1', 'annotated_read', { a: 1 })).decision, 'allow_call');
 
     const { rows } = await client.query(
@@ -1494,14 +1495,14 @@ builtin = "hitl"
     const [row] = rows;
     assert.deepEqual(
       {
-        session_id: row.session_id, caller_id: row.caller_id, role: row.role, external_name: row.external_name,
+        session_id: row.session_id, caller_id: row.caller_id, agent_id: row.agent_id, role: row.role, external_name: row.external_name,
         backend: row.backend, outcome: row.outcome, http_status: row.http_status, root: row.root,
         trajectory: row.trajectory, call_id: row.call_id, offer_id: row.offer_id,
         raw_response: row.raw_response.toString(), diagnostics: row.diagnostics.toString(),
         diagnostics_truncated: row.diagnostics_truncated, answer: row.answer, request_kind: row.request.kind,
       },
       {
-        session_id: session.session_id, caller_id: 'user:owner', role: 'annotator', external_name: 'gatekeeper',
+        session_id: session.session_id, caller_id: 'user:owner', agent_id, role: 'annotator', external_name: 'gatekeeper',
         backend: 'url', outcome: 'answered', http_status: 200, root: row.session_root,
         trajectory: row.session_root, call_id: 'call:annotated-1', offer_id: null,
         raw_response: annotation, diagnostics: 'model=m1',

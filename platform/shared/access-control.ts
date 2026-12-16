@@ -652,6 +652,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.ReissueClientConnectionTicket]: {},
   [RouteId.ReportClientConnectionResult]: {},
   [RouteId.RevokeClientConnectionSetup]: {},
+  // Session uploads of the `archestra` program, authenticated by its device
+  // key in the route.
+  [RouteId.GetSessionUploadState]: {},
+  [RouteId.PutCodingSession]: {},
+  [RouteId.PutCodingSessionFile]: {},
+  [RouteId.PutAgentSetup]: {},
   // Connect runs: any signed-in user makes and reads their own (the service
   // answers another user's as unknown); the program's take is public, as a
   // run id lets it name the page's click and nothing more.

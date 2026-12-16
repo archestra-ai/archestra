@@ -454,6 +454,10 @@ export const openappaExternalConsultsTable = pgTable(
       .references(() => organizationsTable.id, { onDelete: "cascade" }),
     sessionId: text("session_id"),
     callerId: text("caller_id"),
+    // The agent, MCP gateway or LLM proxy the dispatch came through, when the
+    // host named one. No foreign key: the runtime writes this row on a hot
+    // path, and a deleted agent's consults keep their place in the log.
+    agentId: uuid("agent_id"),
     // Milliseconds, as a JS Date holds them: the export's keyset cursor
     // round-trips this value exactly.
     createdAt: timestamp("created_at", { withTimezone: true, precision: 3 })

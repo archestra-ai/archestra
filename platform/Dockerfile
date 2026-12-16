@@ -178,9 +178,10 @@ if (typeof lock.url !== "string" || !/^https:\/\/[^\s\/][^\s]*[^\s\/]$/.test(loc
 }
 if (names.length === 0) fail("a pinned version needs files");
 for (const name of names) {
-  // The six binaries, and the macOS app of each macOS CPU (releases from
-  // before the app have none; the backend then offers no app).
-  if (!/^archestra-(darwin|linux)-(arm64|x86_64)$|^archestra-windows-(arm64|x86_64)\.exe$|^Archestra-darwin-(arm64|x86_64)\.zip$/.test(name)) {
+  // The six binaries, and the macOS app of each macOS CPU: on a disk image,
+  // zipped in releases up to 0.2.3 (the backend serves only the disk image),
+  // none in releases from before the app (the backend then offers no app).
+  if (!/^archestra-(darwin|linux)-(arm64|x86_64)$|^archestra-windows-(arm64|x86_64)\.exe$|^Archestra-darwin-(arm64|x86_64)\.(dmg|zip)$/.test(name)) {
     fail("unexpected file name: " + name);
   }
   if (typeof files[name] !== "string" || !/^[0-9a-f]{64}$/.test(files[name])) {
@@ -213,7 +214,7 @@ while read -r _ name; do
   done
 done < "$sums"
 sha256sum -c "$sums"
-# The binaries only: the apps are archives, served as they are.
+# The binaries only: the apps are disk images, served as they are.
 chmod 0755 archestra-*
 rm "$sums"
 printf '{ "version": "%s" }\n' "$version" > manifest.json

@@ -18,7 +18,6 @@
 //! ```
 
 mod api;
-mod git;
 mod mine;
 mod setup;
 mod state;
@@ -33,6 +32,7 @@ use dreamer_core::{ClaudeCode, Part, Session, SessionSource};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+use crate::agent_files::git;
 use crate::rooms::Failure;
 use api::{Archestra, BATCH, RecordBody};
 use mine::Reviewed;

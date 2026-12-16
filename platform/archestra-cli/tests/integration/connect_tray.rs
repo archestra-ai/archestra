@@ -340,6 +340,7 @@ impl World {
             check: None,
             asked: &[],
             at_login: false,
+            upload: false,
             signs: false,
         });
         assert_eq!(
@@ -365,6 +366,7 @@ impl World {
             check: None,
             asked: &[],
             at_login: false,
+            upload: false,
             signs: false,
         });
         // The apps are behind the line of the clients.
@@ -644,10 +646,11 @@ fn the_menu_switches_the_context_as_the_command_does() {
     assert_eq!(current.as_deref(), Some("main"));
 }
 
-/// "Load new profile…" takes the profile that the Connect page of another
-/// deployment downloaded: its deployment is added and used, and the file
-/// goes. "Remove…" then disconnects the app that is connected to the
-/// deployment, switches away from it and removes it.
+/// "Add from profile…" takes the profile that the Connect page of another
+/// deployment downloaded: its deployment is added, the file goes, and
+/// nothing is connected. A click on the host then connects it. "Remove…"
+/// then disconnects the app that is connected to the deployment, switches
+/// away from it and removes it.
 #[test]
 fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
     let world = World::new().connected();
@@ -688,22 +691,34 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         ..Screen::default()
     };
     let runs = world.click(&Action::AddContext, &machine, &screen);
-    assert_eq!(
-        runs,
-        [
-            format!("context add {}", profile.display()),
-            format!("context use {second} --events --cancel-on-stdin"),
-        ]
-    );
+    assert_eq!(runs, [format!("context add {}", profile.display())]);
     assert_eq!(
         screen.texts(),
         [format!(
-            "Added {}. Archestra now uses it.",
+            "Added {}. To connect it, choose it in the menu.",
             shown(&other.base_url)
         )]
     );
-    assert_eq!(summary(), [(first.clone(), false), (second.clone(), true)]);
+    // The connected deployment stays the connected one, with its app.
+    assert_eq!(summary(), [(first.clone(), true), (second.clone(), false)]);
     assert!(!profile.exists(), "the profile did its work");
+    assert!(world.receipt().is_some());
+    assert!(world.mock.revokes().is_empty());
+
+    // A click on the new host, and a yes, connects it.
+    let screen = Screen::answering(&[true]);
+    let runs = world.click(
+        &Action::UseContext {
+            name: second.clone(),
+        },
+        &machine,
+        &screen,
+    );
+    assert_eq!(
+        runs,
+        [format!("context use {second} --events --cancel-on-stdin")]
+    );
+    assert_eq!(summary(), [(first.clone(), false), (second.clone(), true)]);
     // The clients move with the deployment: Claude Code came off the first
     // one, which keeps no setup, so its setup ended there.
     assert!(world.receipt().is_none());
@@ -763,11 +778,12 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         check: None,
         asked: &[],
         at_login: false,
+        upload: false,
         signs: false,
     });
     assert!(matches!(
         &model::menu(&state)[0],
-        Entry::Submenu { label, .. } if label == "Connection"
+        Entry::Item { label, .. } if label == model::MANAGE_HOSTS
     ));
 }
 
@@ -829,10 +845,10 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
     assert_eq!(program.runs.borrow().len(), 2);
 }
 
-/// A deployment that keeps setups, with Claude Code connected: "Disconnect
-/// all" takes it off with its client after a yes, the menu says so, the
-/// deployment's "Connect" connects it again with no approval, and
-/// "Remove…" ends the setup for good and connects no other deployment.
+/// A deployment that keeps setups, with Claude Code connected: a click on
+/// its line takes it off with its client after a yes, the menu says so, a
+/// click on the line again connects it with no approval, and "Remove…" ends
+/// the setup for good and connects no other deployment.
 #[test]
 fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_them_back() {
     let world = World::new();
@@ -843,9 +859,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     let name = context_name(&world.mock.base_url);
     let shown = world.mock.base_url.trim_start_matches("http://").to_owned();
     let machine = Machine::default();
-    // The line of the connection, the "Connect" of the deployment (`None`:
-    // it has none), the action of "Disconnect all" (`None`: greyed), and
-    // the state.
+    // The line of the deployment, what a click on it does, and the state.
     let lines = || {
         let env = world.computer.env(false);
         let state = snapshot::read(&Sources {
@@ -856,56 +870,19 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             check: None,
             asked: &[],
             at_login: false,
+            upload: false,
             signs: false,
         });
         let menu = model::menu(&state);
-        let Some(Entry::Submenu { label, entries, .. }) = menu.first() else {
-            panic!("the line of the connection");
+        let Some(Entry::Item { label, action, .. }) = menu.first() else {
+            panic!("the line of the deployment: {menu:?}");
         };
-        // The deployment opens its lines: its address, then the line that
-        // connects it, if it is not connected.
-        let Some(Entry::Submenu {
-            detail,
-            entries: lines,
-            ..
-        }) = entries.first()
-        else {
-            panic!("the line of the deployment");
-        };
-        assert_eq!(
-            lines[..2],
-            [Entry::Note(world.mock.base_url.clone()), Entry::Separator]
-        );
-        let connect = lines.iter().find_map(|line| match line {
-            Entry::Item { label, action, .. } if label == "Connect" => {
-                Some(action.clone().expect("a click"))
-            }
-            _ => None,
-        });
-        let disconnect_all = menu
-            .iter()
-            .find_map(|line| match line {
-                Entry::Item { label, action, .. } if label == "Disconnect all" => {
-                    Some(action.clone())
-                }
-                Entry::Note(label) if label == "Disconnect all" => Some(None),
-                _ => None,
-            })
-            .expect("the line \"Disconnect all\"");
-        (
-            label.clone(),
-            connect,
-            disconnect_all,
-            detail.as_deref() == Some("Connected"),
-            model::health(&state),
-        )
+        (label.clone(), action.clone(), model::health(&state))
     };
-    let (label, connect, disconnect_all, connected, _) = lines();
-    assert_eq!(label, format!("Connecting to {shown}…"));
-    assert!(connected);
-    assert_eq!(connect, None, "a connected deployment has no Connect");
+    let (label, click, _) = lines();
+    assert_eq!(label, format!("{shown} · Connecting…"));
     let disconnect = Action::DisconnectContext { name: name.clone() };
-    assert_eq!(disconnect_all, Some(disconnect.clone()));
+    assert_eq!(click, Some(disconnect.clone()));
 
     // A no in the dialog: nothing runs.
     let screen = Screen::answering(&[false]);
@@ -928,13 +905,11 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
     assert_eq!(screen.texts(), [format!("Disconnected from {shown}.")]);
     assert!(world.receipt().is_none());
     assert!(world.mock.revokes().is_empty());
-    let (label, connect, disconnect_all, connected, health) = lines();
-    assert_eq!(label, format!("Disconnected from {shown}"));
-    assert!(!connected);
+    let (label, click, health) = lines();
+    assert_eq!(label, format!("{shown} · Disconnected"));
     assert_eq!(health, model::Health::NotConnected);
-    let connect = connect.expect("the Connect of the deployment");
+    let connect = click.expect("a click connects it");
     assert_eq!(connect, Action::ConnectContext { name: name.clone() });
-    assert_eq!(disconnect_all, None, "greyed: nothing is connected");
     assert_eq!(
         world.app_lines(&machine)[0],
         ("claude-code", AppStatus::Remembered)
@@ -944,8 +919,8 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ["Claude Code | Disconnected", "[Connect]"]
     );
 
-    // The deployment's "Connect": connected again after a yes, with no
-    // approval, in one run.
+    // A click on the line again: connected after a yes, with no approval,
+    // in one run.
     let screen = Screen {
         ..Screen::answering(&[true])
     };
@@ -981,8 +956,8 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         ("claude-code", AppStatus::Connected)
     );
 
-    // "Disconnect all" again, then "Connect all" and "Reconnect all": the
-    // same client, after a yes, in one run each, with no approval.
+    // A disconnect again, then "Connect all" and "Reconnect all": the same
+    // client, after a yes, in one run each, with no approval.
     let screen = Screen::answering(&[true]);
     let runs = world.click(&disconnect, &machine, &screen);
     assert_eq!(
@@ -1078,13 +1053,21 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         check: None,
         asked: &[],
         at_login: false,
+        upload: false,
         signs: false,
     });
     let menu = model::menu(&state);
-    assert!(matches!(
-        &menu[0],
-        Entry::Submenu { label, .. } if label == "Not connected"
-    ));
+    assert_eq!(
+        menu[0],
+        Entry::Item {
+            label: "staging · Disconnected".to_owned(),
+            action: Some(Action::UseContext {
+                name: "staging".to_owned()
+            }),
+            mark: model::Mark::None,
+            icon: None,
+        }
+    );
     assert_eq!(model::health(&state), model::Health::NotConnected);
     assert!(
         !menu.iter().any(|entry| matches!(

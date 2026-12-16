@@ -493,6 +493,11 @@ describe("handleBeforeHook", () => {
     beforeEach(() => {
       mockDisableInvitations.value = true;
     });
+    // Suites outside `handleBeforeHook` never reset the flag, so a shuffled
+    // run would otherwise hand them disabled invitations.
+    afterEach(() => {
+      mockDisableInvitations.value = false;
+    });
 
     test("should throw FORBIDDEN for invite-member when invitations are disabled", async () => {
       const ctx = createMockContext({

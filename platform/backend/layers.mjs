@@ -973,6 +973,7 @@ const layerTable = [
           "src/server/source-maps.ts",
           "src/server/spa/compress.ts",
           "src/server/spa/dev-server-proxy.ts",
+          "src/server/spa/dev-server-start.ts",
           "src/server/spa/document-boot.ts",
           "src/server/spa/document.ts",
           "src/server/spa/frontend-build.ts",

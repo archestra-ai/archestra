@@ -6,6 +6,7 @@ import {
   connectProgramCommand,
   connectsWithProgram,
   defaultProgramTarget,
+  installAddsContext,
   offersProgramLinks,
   PROGRAM_TARGETS,
   programDownload,
@@ -163,6 +164,25 @@ describe("programLink", () => {
   });
 });
 
+describe("installAddsContext", () => {
+  it("is one command from the program that adds the deployment at its install", () => {
+    expect(installAddsContext(manifest({ programVersion: "0.2.5" }))).toBe(
+      true,
+    );
+    expect(installAddsContext(manifest({ programVersion: "0.3.0" }))).toBe(
+      true,
+    );
+  });
+
+  it("keeps the context add for an older program, none served, or no manifest", () => {
+    expect(installAddsContext(manifest({ programVersion: "0.2.4" }))).toBe(
+      false,
+    );
+    expect(installAddsContext(manifest({ programVersion: null }))).toBe(false);
+    expect(installAddsContext(null)).toBe(false);
+  });
+});
+
 describe("offersProgramLinks", () => {
   it("offers the links on Windows and Linux with a program that opens them", () => {
     for (const platform of ["windows", "linux"] as const) {
@@ -277,14 +297,14 @@ describe("program downloads", () => {
     const appTargets = ["darwin-arm64"] as const;
     expect(programDownload({ target: "darwin-arm64", appTargets })).toEqual({
       href: "/api/archestra-cli/darwin-arm64/app",
-      fileName: "Archestra.zip",
+      fileName: "Archestra.dmg",
       app: true,
     });
     expect(
       programDownload({ target: "darwin-arm64", appTargets, run }),
     ).toEqual({
       href: `/api/archestra-cli/darwin-arm64/app?run=${run}`,
-      fileName: "Archestra.zip",
+      fileName: "Archestra.dmg",
       app: true,
     });
     // No app for this Mac, or none at all: the program file, as before.

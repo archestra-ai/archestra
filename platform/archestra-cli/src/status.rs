@@ -36,6 +36,8 @@ pub fn run(json: bool) -> Result<ExitCode, String> {
         asked: &asked,
         at_login: false,
         signs: true,
+        // The terminal has no window of the upload of the sessions.
+        upload: false,
     });
     let overview = model::overview(&state);
     if json {

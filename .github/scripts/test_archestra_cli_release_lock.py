@@ -19,7 +19,8 @@ SIX = (
     "archestra-darwin-arm64", "archestra-darwin-x86_64", "archestra-linux-arm64",
     "archestra-linux-x86_64", "archestra-windows-arm64.exe", "archestra-windows-x86_64.exe",
 )
-APPS = ("Archestra-darwin-arm64.zip", "Archestra-darwin-x86_64.zip")
+APPS = ("Archestra-darwin-arm64.dmg", "Archestra-darwin-x86_64.dmg")
+LEGACY_APPS = ("Archestra-darwin-arm64.zip", "Archestra-darwin-x86_64.zip")
 
 
 def content(name):
@@ -190,10 +191,30 @@ class LockTests(unittest.TestCase):
 
     def test_an_app_of_another_system_is_refused(self):
         listed = self.root / "SHA256SUMS"
-        listed.write_text(self.sums(SIX + APPS) + f"{'a' * 64}  Archestra-linux-x86_64.zip\n")
+        listed.write_text(self.sums(SIX + APPS) + f"{'a' * 64}  Archestra-linux-x86_64.dmg\n")
         result = self.run_writer("--version", "0.2.0", "--sums", str(listed))
         self.assertEqual(result.returncode, 1)
-        self.assertIn("unexpected: Archestra-linux-x86_64.zip", result.stderr)
+        self.assertIn("unexpected: Archestra-linux-x86_64.dmg", result.stderr)
+
+    def test_a_release_with_zipped_apps_keeps_them_but_a_new_one_needs_disk_images(self):
+        # Releases up to 0.2.3 have the apps zipped: their lock still writes.
+        listed = self.root / "SHA256SUMS"
+        listed.write_text(self.sums(SIX + LEGACY_APPS))
+        result = self.run_writer("--version", "0.2.3", "--sums", str(listed))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(self.output.read_text())["files"],
+            {name: checksum(name) for name in SIX + LEGACY_APPS},
+        )
+        # A new release (--with-app) has disk images.
+        result = self.run_writer("--version", "0.2.3", "--sums", str(listed), "--with-app")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"missing: {', '.join(APPS)}", result.stderr)
+        # One kind, not both.
+        listed.write_text(self.sums(SIX + APPS + LEGACY_APPS))
+        result = self.run_writer("--version", "0.2.3", "--sums", str(listed))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unexpected:", result.stderr)
 
     def test_committed_lock_is_empty_or_what_the_writer_writes(self):
         text = writer.LOCK.read_text()

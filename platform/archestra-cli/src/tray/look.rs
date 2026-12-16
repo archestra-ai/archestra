@@ -1,4 +1,4 @@
-//! How the menu and the dialogs of the tray icon look,
+//! How the menu, the dialogs and the windows of the tray icon look,
 //! from plain values, so that every system tests it: light or dark as the
 //! person chose for apps, high contrast, and the sizes of the windows and
 //! the icons at the scale of the screen. The drawing of each OS reads the values and applies
@@ -96,8 +96,7 @@ pub enum Paint {
 pub struct Palette {
     pub content: Paint,
     pub text: Paint,
-    /// The second text of a dialog: the notes, and the texts that need
-    /// nothing of the person.
+    /// The second text of a window: the lines under the main ones.
     pub secondary: Paint,
     /// The box with the lines of a run.
     pub details: Paint,
@@ -215,11 +214,13 @@ pub struct DialogLayout {
 }
 
 /// The layout of a dialog at `dpi`. `text_height` gives the height of the
-/// text broken into lines of the width it gets.
+/// text broken into lines of the width it gets. `buttons`: the width of
+/// the text of each button, in pixels at `dpi`: a long one makes its button
+/// wider.
 pub fn dialog_layout(
     dpi: u32,
     details: bool,
-    buttons: usize,
+    buttons: &[i32],
     text_height: impl FnOnce(i32) -> i32,
 ) -> DialogLayout {
     let px = |value: i32| scaled(value, dpi);
@@ -241,7 +242,7 @@ pub fn dialog_layout(
     });
     let content_bottom = details.map_or(text.bottom, |area| area.bottom);
     let footer_top = content_bottom + px(22);
-    let (buttons, height) = footer(dpi, width, footer_top, &vec![0; buttons], px(12));
+    let (buttons, height) = footer(dpi, width, footer_top, buttons, px(12));
     DialogLayout {
         width,
         height,
@@ -259,7 +260,7 @@ pub fn dialog_layout(
 /// and its text on the left and the right, and the radius of its corners:
 /// a text field of Windows 11 for the font of a dialog.
 const FIELD_HEIGHT: i32 = 28;
-const FIELD_TEXT_INSET: i32 = 10;
+pub const FIELD_TEXT_INSET: i32 = 10;
 const FIELD_RADIUS: i32 = 4;
 
 /// The frame of the field at `dpi`, in pixels: how wide and how high the
@@ -271,18 +272,15 @@ pub fn field_frame(dpi: u32, focused: bool) -> (i32, i32) {
     (2 * scaled(FIELD_RADIUS, dpi), line)
 }
 
-/// The room on each side of a dialog that asks for a text, at the top, and
-/// above the strip with the buttons.
-const PADDING: i32 = 24;
-
 /// The layout of a dialog that asks for a text. The text names the field.
 /// The field is one line under it, as wide as the window without its
 /// padding, and the buttons end where the field ends. `note`: one more line
 /// under the field. `line` is the height of a line of the font; the text of
-/// the field is in the middle of its frame.
+/// the field is in the middle of its frame. `buttons`: the width of the
+/// text of each button, as [`dialog_layout`] has it.
 pub fn field_layout(
     dpi: u32,
-    buttons: usize,
+    buttons: &[i32],
     note: bool,
     line: i32,
     text_height: impl FnOnce(i32) -> i32,
@@ -318,7 +316,7 @@ pub fn field_layout(
     });
     let content_bottom = note.map_or(field.bottom, |area| area.bottom);
     let footer_top = content_bottom + padding;
-    let (buttons, height) = footer(dpi, width, footer_top, &vec![0; buttons], padding);
+    let (buttons, height) = footer(dpi, width, footer_top, buttons, padding);
     DialogLayout {
         width,
         height,
@@ -384,9 +382,453 @@ fn footer(dpi: u32, width: i32, footer_top: i32, texts: &[i32], inset: i32) -> (
     buttons.reverse();
     (buttons, footer_top + strip + button_height + strip)
 }
+
+/// The style of the title of a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextStyle {
+    /// What the person does now, or what happened: one per window.
+    Title,
+}
+
+/// A font of the window, made from the message font of the system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FontSpec {
+    /// The size of the message font times `numerator / denominator`.
+    pub numerator: i32,
+    pub denominator: i32,
+    pub semibold: bool,
+    /// The faces of fixed pitch to take, the first that the system has.
+    /// Empty: the face of the message font.
+    pub fixed_faces: &'static [&'static str],
+}
+
+impl TextStyle {
+    pub fn font(self) -> FontSpec {
+        match self {
+            Self::Title => FontSpec {
+                numerator: 4,
+                denominator: 3,
+                semibold: true,
+                fixed_faces: &[],
+            },
+        }
+    }
+}
+
+/// The space between the title of a window and the text under it, at 100%.
+const BODY_GAP: i32 = 8;
+/// The room on each side of a window, at the top, and above the strip
+/// with the buttons.
+const PADDING: i32 = 24;
+
+/// Where the parts of one host go in the hosts window: its name over its
+/// address on the left, its state, then its three buttons on the right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostRowLayout {
+    pub name: Area,
+    pub address: Area,
+    pub state: Area,
+    pub buttons: [Area; 3],
+}
+
+/// Where everything of the hosts window goes: a text over the rows when
+/// there is one, a row for each host, then a strip with "Add from
+/// profile…" on the left and "Close" on the right.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostsLayout {
+    pub width: i32,
+    pub height: i32,
+    pub note: Option<Area>,
+    pub rows: Vec<HostRowLayout>,
+    pub footer_top: i32,
+    pub add: Area,
+    pub close: Area,
+}
+
+/// The width of the state of a host, at 100%.
+const HOST_STATE_WIDTH: i32 = 96;
+
+/// The layout of the hosts window at `dpi`. `line`: the height of a line
+/// of the font. `note_height`: the height of the note broken into lines of
+/// the width it gets, when there is a note. `row_buttons`: the width of the widest text of each
+/// of the three buttons of a row; `add` and `close`: of the buttons of the
+/// strip. The buttons of every row have the same widths, so that they
+/// stand in columns.
+pub fn hosts_layout(
+    dpi: u32,
+    rows: usize,
+    line: i32,
+    note_height: Option<&dyn Fn(i32) -> i32>,
+    row_buttons: [i32; 3],
+    (add, close): (i32, i32),
+) -> HostsLayout {
+    let px = |value: i32| scaled(value, dpi);
+    let width = px(640);
+    let padding = px(PADDING);
+    let right = width - padding;
+    let button_height = px(26);
+    let button_width = |text: i32| px(72).max(text + 2 * px(BUTTON_TEXT_INSET));
+    let mut y = padding;
+    let note = note_height.map(|height| {
+        let area = Area {
+            left: padding,
+            top: y,
+            right,
+            bottom: y + height(right - padding).max(line),
+        };
+        y = area.bottom + px(16);
+        area
+    });
+    let widths = row_buttons.map(button_width);
+    let buttons_left = right - widths.iter().sum::<i32>() - 2 * px(8);
+    let state_left = buttons_left - px(12) - px(HOST_STATE_WIDTH);
+    let rows: Vec<HostRowLayout> = (0..rows)
+        .map(|_| {
+            let height = (2 * line + px(2)).max(button_height);
+            let name = Area {
+                left: padding,
+                top: y,
+                right: state_left - px(12),
+                bottom: y + line,
+            };
+            let address = Area {
+                top: name.bottom + px(2),
+                bottom: name.bottom + px(2) + line,
+                ..name
+            };
+            let middle = y + (height - button_height) / 2;
+            let state = Area {
+                left: state_left,
+                top: y + (height - line) / 2,
+                right: buttons_left - px(12),
+                bottom: y + (height - line) / 2 + line,
+            };
+            let mut left = buttons_left;
+            let buttons = widths.map(|width| {
+                let area = Area {
+                    left,
+                    top: middle,
+                    right: left + width,
+                    bottom: middle + button_height,
+                };
+                left = area.right + px(8);
+                area
+            });
+            y += height + px(14);
+            HostRowLayout {
+                name,
+                address,
+                state,
+                buttons,
+            }
+        })
+        .collect();
+    let bottom = if rows.is_empty() && note.is_none() {
+        padding
+    } else {
+        y - px(14)
+    };
+    let footer_top = bottom + padding;
+    let strip = px(12);
+    let top = footer_top + strip;
+    let add = Area {
+        left: padding,
+        top,
+        right: padding + button_width(add).max(px(BUTTON_WIDTH)),
+        bottom: top + button_height,
+    };
+    let close = Area {
+        left: right - button_width(close).max(px(BUTTON_WIDTH)),
+        top,
+        right,
+        bottom: top + button_height,
+    };
+    HostsLayout {
+        width,
+        height: top + button_height + strip,
+        note,
+        rows,
+        footer_top,
+        add,
+        close,
+    }
+}
+
+/// The size of the review window of the sessions at 100%, when it opens,
+/// and the smallest size the person can make it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const REVIEW_SIZE: (i32, i32) = (900, 720);
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const REVIEW_MIN_SIZE: (i32, i32) = (560, 380);
+
+/// A text of the review window of the sessions, to measure. A text with
+/// nothing to say measures 0 and takes no room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPiece {
+    Heading,
+    /// What the step is, or what the window waits for.
+    Text,
+    /// Under the bar of the upload: how far it is.
+    Status,
+    /// What goes: the totals, and the rule files and skills.
+    Totals,
+}
+
+/// The rows of controls of a step of the review window, between its text
+/// and its list.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReviewRows {
+    /// The search field, with the state of the search after it.
+    pub search: bool,
+    /// The choice of the limit: `Some` with the width of its label.
+    pub limit: Option<i32>,
+    /// The bar of the upload, and its status under it.
+    pub progress: bool,
+    /// Under the list: what the session that is selected holds.
+    pub preview: bool,
+}
+
+/// Where everything of the review window of the sessions goes: the heading
+/// and the text at the top, the rows of the step, the list in the room that
+/// is left (with the preview of the selected session under it, when the
+/// step has it), the line of what goes, then the strip with buttons on the
+/// left and on the right. A row the step has not is an empty area.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewLayout {
+    pub heading: Area,
+    pub text: Area,
+    pub search: Area,
+    pub search_state: Area,
+    pub limit_label: Area,
+    pub limit: Area,
+    pub progress: Area,
+    pub status: Area,
+    pub list: Area,
+    pub preview: Area,
+    pub totals: Area,
+    pub footer_top: i32,
+    /// The buttons on the left of the strip, then those on the right.
+    pub buttons: Vec<Area>,
+}
+
+/// The layout of the review window in a client area of `size` at `dpi`.
+/// `left` and `right`: the width of the text of each button on each side
+/// of the strip, in pixels. `measure` gives the height of a text at a
+/// width.
+pub fn review_layout(
+    dpi: u32,
+    size: (i32, i32),
+    rows: ReviewRows,
+    left: &[i32],
+    right: &[i32],
+    measure: impl Fn(ReviewPiece, i32) -> i32,
+) -> ReviewLayout {
+    let px = |value: i32| scaled(value, dpi);
+    let (width, height) = size;
+    let padding = px(PADDING);
+    let inner = (width - 2 * padding).max(1);
+    let line = |top: i32, bottom: i32| Area {
+        left: padding,
+        top,
+        right: padding + inner,
+        bottom,
+    };
+    let none = |top: i32| line(top, top);
+    let heading = line(padding, padding + measure(ReviewPiece::Heading, inner));
+    let text_top = heading.bottom + px(BODY_GAP);
+    let text = line(text_top, text_top + measure(ReviewPiece::Text, inner));
+    let mut at = text.bottom + px(16);
+
+    let field_height = px(24);
+    let (mut search, mut search_state) = (none(at), none(at));
+    if rows.search {
+        // A text field as the dialogs have it: its frame. The text goes
+        // inside it, `FIELD_TEXT_INSET` from its sides.
+        let frame_height = px(FIELD_HEIGHT);
+        let field = (inner * 45 / 100).clamp(px(200).min(inner), px(360).max(1));
+        search = Area {
+            right: padding + field,
+            ..line(at, at + frame_height)
+        };
+        // The state of the search: one line, its middle on the field's.
+        let state_top = at + (frame_height - px(16)) / 2;
+        search_state = Area {
+            left: search.right + px(12),
+            ..line(state_top, state_top + px(16))
+        };
+        at = search.bottom + px(BODY_GAP);
+    }
+    let (mut limit_label, mut limit) = (none(at), none(at));
+    if let Some(label) = rows.limit {
+        let label_top = at + (field_height - px(16)) / 2;
+        limit_label = Area {
+            right: padding + label,
+            ..line(label_top, label_top + px(16))
+        };
+        limit = Area {
+            left: limit_label.right + px(8),
+            right: (limit_label.right + px(8) + px(200)).min(padding + inner),
+            ..line(at, at + field_height)
+        };
+        at = limit.bottom + px(BODY_GAP);
+    }
+    let (mut progress, mut status) = (none(at), none(at));
+    if rows.progress {
+        progress = line(at, at + px(16));
+        let status_top = progress.bottom + px(BODY_GAP);
+        status = line(status_top, status_top + measure(ReviewPiece::Status, inner));
+        at = status.bottom + px(BODY_GAP);
+    }
+    let list_top = at + px(8);
+
+    // The strip ends the window; the room left above it is the list's.
+    let button_height = px(26);
+    let strip = px(12);
+    let footer_top = height - (strip + button_height + strip);
+    let mut bottom = footer_top - px(16);
+    let mut under = |piece: ReviewPiece| {
+        let tall = measure(piece, inner);
+        let area = line(bottom - tall, bottom);
+        if tall > 0 {
+            bottom = area.top - px(BODY_GAP);
+        }
+        area
+    };
+    let totals = under(ReviewPiece::Totals);
+    let bottom = bottom.max(list_top);
+    let (list, preview) = if rows.preview {
+        // The list keeps 40% of the room, and room for a few rows; the
+        // preview has the rest, to read.
+        let room = bottom - list_top;
+        let gap = px(BODY_GAP);
+        let list_height = (room * 40 / 100).max(px(110)).min(room);
+        let list = line(list_top, list_top + list_height);
+        let preview_top = (list.bottom + gap).min(bottom);
+        (list, line(preview_top, bottom))
+    } else {
+        (line(list_top, bottom), none(bottom))
+    };
+
+    let (mut buttons, _) = footer(dpi, width, footer_top, right, padding);
+    let mut at = padding;
+    let mut on_left: Vec<Area> = left
+        .iter()
+        .map(|text| {
+            let width = px(BUTTON_WIDTH).max(text + 2 * px(BUTTON_TEXT_INSET));
+            let area = Area {
+                left: at,
+                top: footer_top + strip,
+                right: at + width,
+                bottom: footer_top + strip + button_height,
+            };
+            at = area.right + px(8);
+            area
+        })
+        .collect();
+    on_left.append(&mut buttons);
+    ReviewLayout {
+        heading,
+        text,
+        search,
+        search_state,
+        limit_label,
+        limit,
+        progress,
+        status,
+        list,
+        preview,
+        totals,
+        footer_top,
+        buttons: on_left,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_review_list_takes_the_room_between_the_rows_and_the_lines_under_it() {
+        let measure = |piece, _| match piece {
+            ReviewPiece::Heading => 24,
+            ReviewPiece::Text => 40,
+            ReviewPiece::Status => 16,
+            ReviewPiece::Totals => 16,
+        };
+        let rows = ReviewRows {
+            search: true,
+            limit: Some(60),
+            progress: false,
+            preview: false,
+        };
+        let layout = review_layout(96, (820, 560), rows, &[60, 70], &[120, 40], measure);
+        assert_eq!(
+            layout.heading,
+            Area {
+                left: 24,
+                top: 24,
+                right: 796,
+                bottom: 48
+            }
+        );
+        assert_eq!(layout.text.top, 56);
+        // The search field takes 45% of the width, its state the rest.
+        assert_eq!((layout.search.top, layout.search.bottom), (112, 140));
+        assert_eq!(layout.search.right - layout.search.left, 347);
+        assert_eq!(layout.search_state.left, layout.search.right + 12);
+        assert_eq!(layout.search_state.right, 796);
+        assert_eq!((layout.limit.top, layout.limit_label.right), (148, 84));
+        assert_eq!(layout.limit.left, 92);
+        assert_eq!(layout.list.top, layout.limit.bottom + 16);
+        // No progress and no preview on this step.
+        assert_eq!(layout.progress.top, layout.progress.bottom);
+        assert_eq!(layout.preview.top, layout.preview.bottom);
+        // The strip: 12 + 26 + 12 at the bottom.
+        assert_eq!(layout.footer_top, 510);
+        assert_eq!(layout.totals.bottom, 494);
+        assert_eq!(layout.list.bottom, layout.totals.top - 8);
+        // Two on the left from the padding, two on the right to it.
+        assert_eq!(layout.buttons.len(), 4);
+        assert_eq!(layout.buttons[0].left, 24);
+        assert_eq!(layout.buttons[1].left, layout.buttons[0].right + 8);
+        assert_eq!(layout.buttons[3].right, 820 - 24);
+        assert!(layout.buttons[2].right < layout.buttons[3].left);
+        // A short text keeps the smallest width of a button.
+        assert_eq!(layout.buttons[3].right - layout.buttons[3].left, 88);
+
+        // The upload: the bar and its status above the list of its lines.
+        let upload = ReviewRows {
+            progress: true,
+            ..ReviewRows::default()
+        };
+        let layout = review_layout(96, (820, 560), upload, &[], &[60], measure);
+        assert_eq!(layout.search.top, layout.search.bottom);
+        assert_eq!((layout.progress.top, layout.progress.bottom), (112, 128));
+        assert_eq!((layout.status.top, layout.status.bottom), (136, 152));
+        assert_eq!(layout.list.top, 168);
+
+        // The sessions: the preview under the list, which keeps 40%.
+        let sessions = ReviewRows {
+            search: true,
+            preview: true,
+            ..ReviewRows::default()
+        };
+        let layout = review_layout(96, (820, 560), sessions, &[60], &[60], measure);
+        let room = layout.totals.top - 8 - layout.list.top;
+        assert_eq!(layout.list.bottom - layout.list.top, room * 40 / 100);
+        assert_eq!(layout.preview.top, layout.list.bottom + 8);
+        assert_eq!(layout.preview.bottom, layout.totals.top - 8);
+    }
+
+    #[test]
+    fn a_review_window_too_small_for_its_texts_keeps_an_empty_list_in_place() {
+        let rows = ReviewRows {
+            search: true,
+            ..ReviewRows::default()
+        };
+        let layout = review_layout(96, (560, 120), rows, &[], &[80], |_, _| 30);
+        assert_eq!(layout.list.bottom, layout.list.top);
+    }
 
     #[test]
     fn the_look_follows_the_choice_for_apps_and_high_contrast_wins() {
@@ -397,6 +839,48 @@ mod tests {
         assert_eq!(Look::choose(Some(1), true), Look::HighContrast);
         assert!(Look::Dark.is_dark());
         assert!(!Look::HighContrast.is_dark());
+    }
+
+    /// The hosts window: the rows one under the other, each with its
+    /// buttons in the same columns at the right edge and its state left of
+    /// them; the strip with "Add from profile…" on the left and "Close" on
+    /// the right. At 200% everything is twice as large.
+    #[test]
+    fn the_hosts_window_has_its_buttons_in_columns() {
+        let layout = hosts_layout(96, 2, 16, None, [60, 50, 55], (110, 40));
+        assert_eq!(layout.width, 640);
+        assert_eq!(layout.note, None);
+        let [first, second] = [&layout.rows[0], &layout.rows[1]];
+        assert_eq!(first.name.left, 24);
+        assert_eq!(first.address.top, first.name.bottom + 2);
+        assert!(second.name.top > first.address.bottom);
+        for (one, other) in first.buttons.iter().zip(&second.buttons) {
+            assert_eq!((one.left, one.right), (other.left, other.right));
+        }
+        assert_eq!(first.buttons[2].right, 640 - 24);
+        assert!(first.state.right < first.buttons[0].left);
+        assert!(first.name.right < first.state.left);
+        assert_eq!((layout.add.left, layout.close.right), (24, 616));
+        assert_eq!(layout.add.top, layout.footer_top + 12);
+        assert_eq!(layout.height, layout.add.bottom + 12);
+        // A note over the rows pushes them down.
+        let noted = hosts_layout(
+            96,
+            1,
+            16,
+            Some(&|width| if width == 592 { 40 } else { 0 }),
+            [60, 50, 55],
+            (110, 40),
+        );
+        let note = noted.note.expect("the note");
+        assert_eq!(note.bottom - note.top, 40);
+        assert!(noted.rows[0].name.top > note.bottom);
+        // No host and no note: only the strip.
+        let empty = hosts_layout(96, 0, 16, None, [60, 50, 55], (110, 40));
+        assert_eq!(empty.footer_top, 48);
+        let double = hosts_layout(192, 2, 32, None, [120, 100, 110], (220, 80));
+        assert_eq!(double.width, 2 * layout.width);
+        assert_eq!(double.height, 2 * layout.height);
     }
 
     #[test]
@@ -450,9 +934,27 @@ mod tests {
     }
 
     #[test]
+    fn a_long_label_makes_its_button_of_a_dialog_wider() {
+        // "Choose sessions" is about 100 px wide at 100%: wider than the
+        // smallest button.
+        let layout = dialog_layout(96, false, &[100, 30], |_| 20);
+        let widths: Vec<i32> = layout
+            .buttons
+            .iter()
+            .map(|area| area.right - area.left)
+            .collect();
+        assert_eq!(widths, [100 + 2 * BUTTON_TEXT_INSET, BUTTON_WIDTH]);
+        let field = field_layout(96, &[100], false, 15, |_| 15);
+        assert_eq!(
+            field.buttons[0].right - field.buttons[0].left,
+            100 + 2 * BUTTON_TEXT_INSET
+        );
+    }
+
+    #[test]
     fn a_dialog_at_150_percent_is_the_one_at_100_percent_made_larger() {
         let at = |dpi: u32| {
-            dialog_layout(dpi, false, 2, |width| {
+            dialog_layout(dpi, false, &[0, 0], |width| {
                 assert_eq!(width, scaled(420 - 48, dpi));
                 // Two lines of the message font.
                 scaled(32, dpi)
@@ -497,7 +999,7 @@ mod tests {
 
     #[test]
     fn the_details_go_between_the_text_and_the_buttons() {
-        let layout = dialog_layout(96, true, 2, |_| 20);
+        let layout = dialog_layout(96, true, &[0, 0], |_| 20);
         let details = layout.details.expect("the box of the details");
         assert_eq!(layout.width, 560);
         assert_eq!(
@@ -508,12 +1010,12 @@ mod tests {
         assert_eq!(layout.footer_top, details.bottom + 22);
         assert_eq!(layout.height, layout.footer_top + 50);
         // A text of no height still gets one line.
-        assert_eq!(dialog_layout(96, false, 1, |_| 0).text.bottom, 22 + 20);
+        assert_eq!(dialog_layout(96, false, &[0], |_| 0).text.bottom, 22 + 20);
     }
 
     #[test]
     fn the_field_of_a_dialog_is_one_line_under_its_text() {
-        let layout = field_layout(96, 2, false, 15, |width| {
+        let layout = field_layout(96, &[0, 0], false, 15, |width| {
             assert_eq!(width, 420 - 48);
             15
         });
@@ -533,7 +1035,7 @@ mod tests {
         assert_eq!(layout.buttons[1].right, field.right);
 
         // A line that the person only reads is under the field.
-        let noted = field_layout(96, 2, true, 15, |_| 15);
+        let noted = field_layout(96, &[0, 0], true, 15, |_| 15);
         let note = noted.note.expect("the note");
         assert_eq!((note.left, note.right), (24, 396));
         assert_eq!((note.top, note.bottom), (77, 92));
@@ -541,10 +1043,10 @@ mod tests {
 
         // At twice the scale everything is twice as large, and a font that
         // is higher than the field makes the field higher.
-        let large = field_layout(192, 2, false, 30, |_| 30);
+        let large = field_layout(192, &[0, 0], false, 30, |_| 30);
         let field = large.field.expect("the field");
         assert_eq!(field.bottom - field.top, 56);
-        let tall = field_layout(96, 2, false, 40, |_| 40);
+        let tall = field_layout(96, &[0, 0], false, 40, |_| 40);
         let field = tall.field.expect("the field");
         assert_eq!(field.bottom - field.top, 48);
         // The round of a corner grows with the scale; the line under the
@@ -553,7 +1055,7 @@ mod tests {
         assert_eq!(field_frame(96, true), (8, 2));
         assert_eq!(field_frame(144, false), (12, 1));
         assert_eq!(field_frame(144, true), (12, 3));
-        assert_eq!(dialog_layout(96, false, 2, |_| 16).field, None);
+        assert_eq!(dialog_layout(96, false, &[0, 0], |_| 16).field, None);
     }
 
     #[test]

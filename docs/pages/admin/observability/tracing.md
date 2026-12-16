@@ -72,11 +72,9 @@ To group LLM Proxy calls into one trace, send [`X-Archestra-Session-Id`](/docs/l
 
 ## Continue a Caller's Trace
 
-An application that calls an agent over [A2A](/docs/agents/triggers-and-channels/webhook-a2a) often traces its own work already. By default the agent's spans go to the session's trace, so the application's trace stops at the HTTP call and you match the two by hand. An OAuth client can ask for the agent's spans to be put in the application's own trace.
+An app that calls an agent over [A2A](/docs/agents/triggers-and-channels/webhook-a2a) usually has its own trace. By default the agent's run goes into the session's trace, and the agent span only links back to the caller's span (`archestra.link.kind` = `caller`).
 
-Turn it on per [OAuth client](/docs/mcp/authentication/applications): set `a2aTraceMode` to `caller` when you create or update the client through the API or the [`update_oauth_client`](/docs/reference/archestra-mcp-server#update_oauth_client) tool. The client needs the `a2a` scope. The default is `session`.
-
-Then send a W3C `traceparent` header, and `tracestate` if you use one, with each A2A request:
+To put the run inside the caller's trace, set `a2aTraceMode` to `caller` on the [OAuth client](/docs/mcp/authentication/applications), through the API or the [`update_oauth_client`](/docs/reference/archestra-mcp-server#update_oauth_client) tool. The client needs the `a2a` scope. Then send `traceparent` with each A2A request:
 
 ```bash
 curl -X POST "https://archestra.example.com/v2/a2a/<agentId>" \
@@ -86,39 +84,13 @@ curl -X POST "https://archestra.example.com/v2/a2a/<agentId>" \
   -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"Audit every open PR."}]}}}'
 ```
 
-The `chat <agent name>` span becomes a child of the span named in `traceparent`. The model calls, tool calls, Guardrails hooks and delegated agents of that run are its descendants, in the same trace. HTTP MCP servers the run calls receive a `traceparent` that names the `execute_tool` span, so their own spans join the trace too.
+The `chat <agent name>` span becomes a child of your span, with the run's model calls, tool calls and subagents under it. HTTP MCP servers get the `traceparent` too.
 
-What the setting does not change:
-
-- It applies to A2A requests authenticated with that client's tokens, on `/v1/a2a` and `/v2/a2a`. Other clients calling the same agent keep session grouping, and that client's own calls to the LLM Proxy or the MCP Gateway are traced as before. A personal token, a service account API key or an identity provider JWT cannot select it.
-- A request with no `traceparent`, or one that is not valid W3C trace context, is grouped by session.
-- Session, exporter, content capture and verbose tracing settings work the same in both modes. Sampling follows the usual parent rule: a `traceparent` flagged as sampled is recorded whatever [`ARCHESTRA_OTEL_TRACES_SAMPLE_RATE`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_TRACES_SAMPLE_RATE) says, and one flagged as not sampled is not recorded.
-
-Without the setting, a valid `traceparent` is not ignored: the agent span stays in the session's trace and carries a span link to the span it names, with `archestra.link.kind` set to `caller`. Background tasks keep the link too.
-
-### IDs in a Continued Trace
-
-The trace ID no longer comes from the session, so search by attribute:
-
-| ID | Attribute | Relation to the trace |
-| --- | --- | --- |
-| `contextId` | `gen_ai.conversation.id` on every span, `archestra.a2a.context.id` on the agent span | The session. One conversation can span several traces: each turn is in the trace of the request that started it. |
-| `taskId` | `archestra.a2a.task.id` on the agent span | One task is one agent span. A task that pauses for an approval and resumes has one agent span per run. |
-| Run ID | `archestra.run.id` on the agent span | The same value as `taskId`. A send that returns a message without a task has neither. |
-| Trace ID | | The trace ID from `traceparent`. Archestra does not generate one. |
-| Span ID | | The agent span's parent is the span ID from `traceparent`. Every other span gets a new ID under its real parent. |
-
-**Session Investigation** in Grafana looks a session up by the trace ID derived from its session ID. It does not show the spans of continued runs. Find them in your tracing backend by `gen_ai.conversation.id`.
-
-### Background Tasks and Restarts
-
-The run carries the mode and its parent, not the HTTP request. A task started with `returnImmediately` or `SendStreamingMessage` keeps adding spans to the caller's trace after the request has returned or the stream has dropped.
-
-- A run starts at once, on the replica that received the request. It is not queued and never moves to another replica. If that replica stops, the task fails as it always has, and the spans already exported stay in the caller's trace.
-- The task stores the trace context of the request that created it. A later request that feeds the same task, such as an approval answer, is traced under its own `traceparent`. If it has none, it continues the stored context, on whichever replica receives it.
-- A new turn in the same `contextId` is a new task. It joins the trace of its own request, or the session's trace if that request has no valid `traceparent`.
-- The client's setting is read on every send. After you switch it back to `session`, new sends and resumed tasks are grouped by session. Runs already in progress finish in the trace they started in.
-- For an agent with a dedicated [Agent Runtime](/docs/agents/runtime), only the agent span joins the caller's trace. The model and tool calls made from inside its container are grouped by session.
+- Only A2A requests made with that client's tokens are affected. Requests without a valid `traceparent` stay in the session's trace.
+- Your `traceparent` decides sampling, not [`ARCHESTRA_OTEL_TRACES_SAMPLE_RATE`](/docs/admin/deployment/configuration#ARCHESTRA_OTEL_TRACES_SAMPLE_RATE).
+- Background tasks stay in your trace after the request returns.
+- With a dedicated [Agent Runtime](/docs/agents/runtime), only the agent span joins your trace.
+- **Session Investigation** doesn't show these runs. Search your tracing backend for `gen_ai.conversation.id` (the A2A `contextId`) or `archestra.a2a.task.id`.
 
 ## Investigate a Session
 

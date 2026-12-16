@@ -348,7 +348,7 @@ pub fn read(sources: &Sources<'_>) -> State {
 
 /// The sign-in to the current deployment. It is read from this computer
 /// alone: a sign-in that is there shows even before the first check, and
-/// "Sign in…" shows once a check found that the deployment offers it.
+/// "Log in" shows once a check found that the deployment offers it.
 fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>) -> Account {
     let Some(base_url) = base_url else {
         return Account::NotOffered;
@@ -932,7 +932,7 @@ mod tests {
         assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
     }
 
-    /// The sign-in is read from this computer: "Sign in…" once a check
+    /// The sign-in is read from this computer: "Log in" once a check
     /// found that the deployment offers it, and who is signed in even
     /// before a check.
     #[test]

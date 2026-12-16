@@ -777,15 +777,15 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
     After::Nothing
 }
 
-/// "Sign out…": after a yes, `archestra logout`. The clients of the
+/// "Log out": after a yes, `archestra logout`. The clients of the
 /// sign-in come off, and the sign-in ends in the deployment too.
 fn sign_out(context: &Context, seams: &Seams<'_>) {
     let product = product_of(context);
     let question = Question {
         text: format!(
-            "Sign out of {product}? The clients that this sign-in connected are disconnected."
+            "Log out of {product}? The clients that this login connected are disconnected."
         ),
-        yes: "Sign out".to_owned(),
+        yes: "Log out".to_owned(),
         no: "Cancel".to_owned(),
     };
     if !seams.desktop.ask(&question) {
@@ -799,11 +799,11 @@ fn sign_out(context: &Context, seams: &Seams<'_>) {
     if ran.succeeded() {
         seams
             .desktop
-            .notify(Notice::done(format!("Signed out of {product}."), &ran));
+            .notify(Notice::done(format!("Logged out of {product}."), &ran));
     } else {
         seams.desktop.notify(Notice::failed(
             &ran,
-            &format!("The sign-out of {product} did not finish."),
+            &format!("The logout of {product} did not finish."),
         ));
     }
 }
@@ -1550,8 +1550,8 @@ impl Operation<'_> {
                 "Reconnect all",
             ),
             Self::SignIn(_) => (
-                format!("Sign in to {product} and connect all your clients?"),
-                "Sign in",
+                format!("Log in to {product} and connect all your clients?"),
+                "Log in",
             ),
         };
         Question {
@@ -1568,7 +1568,7 @@ impl Operation<'_> {
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
             Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
             Self::ReconnectAll(_) => format!("Reconnecting your clients to {product}"),
-            Self::SignIn(_) => format!("Signing in to {product}"),
+            Self::SignIn(_) => format!("Logging in to {product}"),
         }
     }
 
@@ -1585,7 +1585,7 @@ impl Operation<'_> {
             Self::Connect(_) => Some(format!("Connected to {name}")),
             Self::Disconnect(_) => Some(format!("Disconnected from {name}")),
             Self::ConnectAll(_) | Self::ReconnectAll(_) => of(status.connected(), "connected to"),
-            Self::SignIn(_) => Some(format!("Signed in to {product}")),
+            Self::SignIn(_) => Some(format!("Logged in to {product}")),
         }
     }
 
@@ -1615,7 +1615,7 @@ impl Operation<'_> {
             }
             Self::ConnectAll(_) => "Your clients are not connected".to_owned(),
             Self::ReconnectAll(_) => "Your clients were not reconnected".to_owned(),
-            Self::SignIn(_) => format!("You are not signed in to {name}"),
+            Self::SignIn(_) => format!("You are not logged in to {name}"),
         }
     }
 }
@@ -4004,8 +4004,8 @@ mod tests {
         assert_eq!(view.title, "acme is still connected");
     }
 
-    /// "Sign in…" asks first, then is one run of `archestra login` in its
-    /// window; "Sign out…" asks first, then runs `archestra logout`. A no
+    /// "Log in" asks first, then is one run of `archestra login` in its
+    /// window; "Log out" asks first, then runs `archestra logout`. A no
     /// runs nothing.
     #[test]
     fn sign_in_and_sign_out_ask_then_run_the_program() {
@@ -4033,10 +4033,10 @@ mod tests {
         assert_eq!(
             person.asked(),
             [
-                "Sign in to Acme AI and connect all your clients? [Sign in / Cancel]",
-                "Sign in to Acme AI and connect all your clients? [Sign in / Cancel]",
-                "Sign out of Acme AI? The clients that this sign-in connected are disconnected. [Sign out / Cancel]",
-                "Sign out of Acme AI? The clients that this sign-in connected are disconnected. [Sign out / Cancel]",
+                "Log in to Acme AI and connect all your clients? [Log in / Cancel]",
+                "Log in to Acme AI and connect all your clients? [Log in / Cancel]",
+                "Log out of Acme AI? The clients that this login connected are disconnected. [Log out / Cancel]",
+                "Log out of Acme AI? The clients that this login connected are disconnected. [Log out / Cancel]",
             ]
         );
         assert_eq!(
@@ -4053,10 +4053,10 @@ mod tests {
             .expect("kept")
             .status()
             .view();
-        assert_eq!(view.title, "Signed in to Acme AI");
+        assert_eq!(view.title, "Logged in to Acme AI");
         assert_eq!(
             person.notices().last().map(|notice| notice.text.as_str()),
-            Some("Signed out of Acme AI.")
+            Some("Logged out of Acme AI.")
         );
     }
 

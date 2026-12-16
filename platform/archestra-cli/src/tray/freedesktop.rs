@@ -1269,7 +1269,6 @@ mod tests {
             [
                 ("prod", Icon::sign(Sign::On), false),
                 ("my__staging", Icon::sign(Sign::Off), false),
-                ("Clients", Icon::sign(Sign::Working), true),
                 // An app's line says its state only: nothing to click.
                 ("Claude Code", working, false),
                 ("Codex", off, false),

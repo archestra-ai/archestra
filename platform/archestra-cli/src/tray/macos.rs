@@ -701,7 +701,12 @@ fn line_picture(icon: Icon) -> Option<Retained<NSImage>> {
             Some((logo.size as usize, logo.rgba))
         })
         .collect();
-    image_of(&images, LINE_PICTURE)
+    let image = image_of(&images, LINE_PICTURE)?;
+    // A pictogram takes the colour of the text, as a symbol of the system.
+    if icon.glyph.is_some() {
+        image.setTemplate(true);
+    }
+    Some(image)
 }
 
 /// Builds the menu from the state of the computer, as it opens.

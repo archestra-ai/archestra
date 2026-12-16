@@ -360,10 +360,10 @@ pub enum Action {
     /// "Dreamer upload": the window of the Claude Code sessions, which
     /// chooses them, uploads them and shows how the upload goes.
     UploadSessions,
-    /// "Sign in…": `archestra login`, one approval in the browser that
+    /// "Log in": `archestra login`, one approval in the browser that
     /// signs this computer in and connects every client.
     SignInAccount,
-    /// "Sign out…": `archestra logout`, after a yes.
+    /// "Log out": `archestra logout`, after a yes.
     SignOutAccount,
     Quit,
 }
@@ -430,6 +430,19 @@ pub struct Icon {
     /// The id of the app whose logo it is.
     pub app: Option<&'static str>,
     pub sign: Option<Sign>,
+    /// A pictogram of what the line does, drawn in the colour of the text.
+    pub glyph: Option<Glyph>,
+}
+
+/// The pictogram of a line that does something to the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Glyph {
+    /// An arrow that goes into a door.
+    LogIn,
+    /// An arrow that leaves a door.
+    LogOut,
+    /// A person: the account that is logged in.
+    Account,
 }
 
 impl Icon {
@@ -437,6 +450,7 @@ impl Icon {
         Self {
             app: Some(app),
             sign: None,
+            glyph: None,
         }
     }
 
@@ -444,6 +458,15 @@ impl Icon {
         Self {
             app: None,
             sign: Some(sign),
+            glyph: None,
+        }
+    }
+
+    pub fn glyph(glyph: Glyph) -> Self {
+        Self {
+            app: None,
+            sign: None,
+            glyph: Some(glyph),
         }
     }
 }
@@ -472,6 +495,16 @@ pub fn menu(state: &State) -> Vec<Entry> {
         .iter()
         .map(|context| host_entry(context, state))
         .collect();
+    // What to connect, for every app: over the line of the hosts, on a
+    // host that signs this computer in.
+    if current.is_some() && state.account != Account::NotOffered {
+        entries.push(Entry::Submenu {
+            label: CHOOSE.to_owned(),
+            detail: None,
+            icon: None,
+            entries: choose_entries(state),
+        });
+    }
     entries.push(item(
         MANAGE_HOSTS.to_owned(),
         Action::ManageHosts,
@@ -492,7 +525,7 @@ pub fn menu(state: &State) -> Vec<Entry> {
         // of them all is in its label, not at the right edge: a menu is as
         // wide as its widest label plus its widest detail, and the widest
         // label here (the connection) has none.
-        let (clients_sign, clients_words) = clients_state(&state.apps);
+        let (_, clients_words) = clients_state(&state.apps);
         entries.push(Entry::Submenu {
             label: if state.signs {
                 CLIENTS.to_owned()
@@ -500,17 +533,10 @@ pub fn menu(state: &State) -> Vec<Entry> {
                 format!("{CLIENTS} · {clients_words}")
             },
             detail: None,
-            icon: state.signs.then_some(Icon::sign(clients_sign)),
+            // Each client says its state: the line of them all has no sign.
+            icon: None,
             entries: clients_entries(state),
         });
-        if state.account != Account::NotOffered {
-            entries.push(Entry::Submenu {
-                label: CHOOSE.to_owned(),
-                detail: None,
-                icon: None,
-                entries: choose_entries(state),
-            });
-        }
         entries.push(Entry::Submenu {
             label: "Local MCP bridge".to_owned(),
             detail: None,
@@ -880,24 +906,37 @@ fn connect_all(state: &State) -> Entry {
     }
 }
 
-/// The sign-in: who is signed in and "Sign out…", or "Sign in…". None
-/// where the deployment offers no sign-in. While a run is in work the line
-/// only says so.
+/// The line of "Log in".
+pub const LOG_IN: &str = "Log in";
+/// The line of "Log out".
+pub const LOG_OUT: &str = "Log out";
+
+/// The sign-in: the address that is logged in and "Log out", or "Log in",
+/// each with its pictogram. None where the deployment offers no sign-in. While a run is
+/// in work the line only says so.
 fn account_entries(state: &State) -> Vec<Entry> {
     let waits = in_work(state);
-    let line = |label: &str, action: Action| {
-        if waits {
-            Entry::Note(label.to_owned())
-        } else {
-            item(label.to_owned(), action, Mark::None)
-        }
+    let line = |label: &str, action: Action, glyph: Glyph| Entry::Item {
+        label: label.to_owned(),
+        action: (!waits).then_some(action),
+        mark: Mark::None,
+        icon: Some(Icon::glyph(glyph)),
     };
     match &state.account {
         Account::NotOffered => Vec::new(),
-        Account::SignedOut => vec![line("Sign in…", Action::SignInAccount), Entry::Separator],
+        Account::SignedOut => vec![
+            line(LOG_IN, Action::SignInAccount, Glyph::LogIn),
+            Entry::Separator,
+        ],
         Account::SignedIn(who) => vec![
-            Entry::Note(format!("Signed in as {who}")),
-            line("Sign out…", Action::SignOutAccount),
+            // Who is logged in: the person and the address, nothing to click.
+            Entry::Item {
+                label: who.clone(),
+                action: None,
+                mark: Mark::None,
+                icon: Some(Icon::glyph(Glyph::Account)),
+            },
+            line(LOG_OUT, Action::SignOutAccount, Glyph::LogOut),
             Entry::Separator,
         ],
     }
@@ -960,21 +999,21 @@ pub const NO_CLIENTS: &str = "No supported app on this computer";
 /// The line of "Choose what to connect".
 pub const CHOOSE: &str = "Choose what to connect";
 
-/// The switches of "Choose what to connect": each part on or off for every
-/// app. Greyed while a run is in work.
+/// The lines of "Choose what to connect": each part on or off for every
+/// app, with a check mark while it is on. Greyed while a run is in work.
 fn choose_entries(state: &State) -> Vec<Entry> {
     crate::connect::choice::CHOOSABLE
         .into_iter()
         .map(|part| {
             let on = !state.chosen_off.contains(&part);
-            Entry::Switch {
+            Entry::Item {
                 label: chosen_label(part).to_owned(),
-                sign: if on { Sign::On } else { Sign::Off },
-                on,
                 action: (!in_work(state)).then_some(Action::ChooseParts {
                     part: part.name(),
                     on: !on,
                 }),
+                mark: Mark::Check(on),
+                icon: None,
             }
         })
         .collect()
@@ -1344,13 +1383,18 @@ mod tests {
                         .as_ref()
                         .map(|action| format!(" -> {action:?}"))
                         .unwrap_or_default();
-                    // As a submenu's: "[On] ", "[codex Off] ".
+                    // As a submenu's: "[On] ", "[codex Off] ", and a
+                    // pictogram by its name: "[LogIn] ".
                     let icon = icon
-                        .filter(|icon| icon.app.is_some() || icon.sign.is_some())
                         .map(|icon| {
                             let sign = icon.sign.map(|sign| format!("{sign:?}"));
-                            let parts: Vec<&str> =
-                                icon.app.into_iter().chain(sign.as_deref()).collect();
+                            let glyph = icon.glyph.map(|glyph| format!("{glyph:?}"));
+                            let parts: Vec<&str> = icon
+                                .app
+                                .into_iter()
+                                .chain(sign.as_deref())
+                                .chain(glyph.as_deref())
+                                .collect();
                             format!("[{}] ", parts.join(" "))
                         })
                         .unwrap_or_default();
@@ -1506,18 +1550,18 @@ mod tests {
         assert!(account(Account::NotOffered, false).is_empty());
         assert_eq!(
             account(Account::SignedOut, false),
-            ["Sign in… -> SignInAccount", "---"]
+            ["[LogIn] Log in -> SignInAccount", "---"]
         );
         assert_eq!(
             account(Account::SignedIn("ada@example.com".to_owned()), false),
             [
-                "Signed in as ada@example.com",
-                "Sign out… -> SignOutAccount",
+                "[Account] ada@example.com",
+                "[LogOut] Log out -> SignOutAccount",
                 "---"
             ]
         );
         // While a run is in work, the line only says so.
-        assert_eq!(account(Account::SignedOut, true), ["Sign in…", "---"]);
+        assert_eq!(account(Account::SignedOut, true), ["[LogIn] Log in", "---"]);
         // With no context there is nothing to sign in to.
         let lines = drawn(&menu(&State {
             contexts: Contexts::Ready(Vec::new()),
@@ -1924,10 +1968,10 @@ mod tests {
             assert_eq!(
                 choose(&state).expect("the choice"),
                 [
-                    "[x] [On] LLM proxy -> ChooseParts { part: \"proxy\", on: false }",
-                    "[x] [On] MCP gateway -> ChooseParts { part: \"tools\", on: false }",
-                    "[x] [On] Skills -> ChooseParts { part: \"skills\", on: false }",
-                    "[x] [On] Plugins -> ChooseParts { part: \"plugins\", on: false }",
+                    "LLM proxy [x] -> ChooseParts { part: \"proxy\", on: false }",
+                    "MCP gateway [x] -> ChooseParts { part: \"tools\", on: false }",
+                    "Skills [x] -> ChooseParts { part: \"skills\", on: false }",
+                    "Plugins [x] -> ChooseParts { part: \"plugins\", on: false }",
                 ]
             );
         }
@@ -1938,7 +1982,7 @@ mod tests {
         };
         assert_eq!(
             choose(&off).expect("the choice")[0],
-            "[ ] [Off] LLM proxy -> ChooseParts { part: \"proxy\", on: true }"
+            "LLM proxy [ ] -> ChooseParts { part: \"proxy\", on: true }"
         );
         // While a run is in work, the switches only say the state.
         let busy = State {
@@ -2214,7 +2258,7 @@ mod tests {
                 "---",
                 "Connect all -> ConnectAll",
                 "---",
-                "[On] Clients >",
+                "Clients >",
                 "    [claude-code On] Claude Code",
                 "    [codex Off] Codex",
                 "[On] Local MCP bridge >",
@@ -2290,23 +2334,23 @@ mod tests {
         let of = |clients: &str, client: &str| (clients.to_owned(), client.to_owned());
         assert_eq!(
             line(AppStatus::Connected, None),
-            of("[On] Clients >", "[codex On] Codex")
+            of("Clients >", "[codex On] Codex")
         );
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Needed", false))),
-            of("[Needs] Clients >", "[codex Needs] Codex")
+            of("Clients >", "[codex Needs] Codex")
         );
         // A step that needs the person, with the sign-in done: the client
         // is no greener than its steps. A step that failed is red.
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Signed in", true))),
-            of("[Needs] Clients >", "[codex Needs] Codex")
+            of("Clients >", "[codex Needs] Codex")
         );
         let mut failed = setup("Signed in", true);
         failed.steps[0] = Step::of("Tools", "Failed", Sign::Failed);
         assert_eq!(
             line(AppStatus::Connected, Some(failed)),
-            of("[Failed] Clients >", "[codex Failed] Codex")
+            of("Clients >", "[codex Failed] Codex")
         );
         for status in [
             AppStatus::NotConnected,
@@ -2314,15 +2358,12 @@ mod tests {
             AppStatus::ConnectedElsewhere("staging".to_owned()),
             AppStatus::EarlierVersion,
         ] {
-            assert_eq!(
-                line(status, None),
-                of("[Off] Clients >", "[codex Off] Codex")
-            );
+            assert_eq!(line(status, None), of("Clients >", "[codex Off] Codex"));
         }
         // Not on this computer: no line.
         assert_eq!(
             line(AppStatus::NotInstalled, None),
-            of("[Off] Clients >", NO_CLIENTS)
+            of("Clients >", NO_CLIENTS)
         );
         for status in [
             AppStatus::Connecting,
@@ -2330,10 +2371,7 @@ mod tests {
             AppStatus::SigningIn,
             AppStatus::Disconnecting,
         ] {
-            assert_eq!(
-                line(status, None),
-                of("[Working] Clients >", "[codex Working] Codex")
-            );
+            assert_eq!(line(status, None), of("Clients >", "[codex Working] Codex"));
         }
 
         // The steps of a setup, and of a run with what is under a step.

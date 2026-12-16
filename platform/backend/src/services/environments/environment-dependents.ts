@@ -180,6 +180,14 @@ export async function reassignEnvironmentDependents(params: {
             `${moved.guardrailsRules.reason.replace(/\.?$/, ".")} ${back ? `${entry.name} was moved back, and the environment` : "The environment"} was not deleted.`,
           );
         }
+        // Under Git sync, rules a pull request carries stay in this
+        // environment's folder until it merges, and the folder goes with
+        // the environment.
+        if (moved?.guardrailsRules?.state === "pending")
+          throw new ApiError(
+            409,
+            `${entry.name} moved, and pull request #${moved.guardrailsRules.pullRequest.number} carries its Guardrails rules along. They stay in this environment's folder until it merges: delete the environment once it has.`,
+          );
         break;
       }
       case "agent":

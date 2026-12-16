@@ -2600,6 +2600,66 @@ test("an environment deleted with its servers moved to another one takes their r
   ).toEqual([]);
 });
 
+test("an environment deleted while the pull request that carries a moved server's rules has not merged stays, since its folder still holds them: the server has moved, and once the pull request merges the environment is deleted", async ({
+  makeOrganization,
+  makeAdmin,
+  makeMember,
+}) => {
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin();
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const { repo, pulls, launch, explore, catalogs } = await connected({
+    organizationId,
+    servers: ["explore"],
+    files: {
+      "mcp/payments_api.toml": null,
+      "environments/explore/mcp/payments_api.toml": EXPLORE_FILE,
+    },
+  });
+  const carryOvers = () =>
+    pulls.pulls.filter((pull) => pull.title.startsWith("Guardrails for "));
+  // GitHub does not merge it while the delete waits for it.
+  server.use(
+    http.put(`${POLICY_REPOSITORY_API}/pulls/:number/merge`, () =>
+      HttpResponse.json(
+        { message: "Pull Request is not mergeable" },
+        { status: 405 },
+      ),
+    ),
+  );
+  const remove = () =>
+    deleteEnvironmentAndReassign({
+      id: explore.id,
+      organizationId,
+      userId: admin.id,
+      targetEnvironmentId: launch.id,
+      reportStatus: () => {},
+    });
+
+  const refused = await remove().catch((error: unknown) => error);
+  expect(carryOvers()).toHaveLength(1);
+  expect(refused).toMatchObject({
+    statusCode: 409,
+    message: `payments_api moved, and pull request #${carryOvers()[0]?.number} carries its Guardrails rules along. They stay in this environment's folder until it merges: delete the environment once it has.`,
+  });
+  expect(pulls.merges).toEqual([]);
+  expect(await EnvironmentModel.findById(explore.id)).not.toBeNull();
+  expect(
+    await InternalMcpCatalogModel.findById(catalogs.explore, {
+      expandSecrets: false,
+    }),
+  ).toMatchObject({ environmentId: launch.id });
+
+  // Merged by hand, the rules are in Launch's folder, and the environment goes.
+  const [pull] = carryOvers();
+  mergeByHand(repo, pull as ServedPull);
+  expect(
+    repo.commits[repo.head]?.["environments/launch/mcp/payments_api.toml"],
+  ).toBe(EXPLORE_FILE);
+  await remove();
+  expect(await EnvironmentModel.findById(explore.id)).toBeNull();
+}, 60_000);
+
 async function connected(params: {
   organizationId: string;
   /** The policy's folder with its slash; the repository's root unless given. */

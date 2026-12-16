@@ -11,7 +11,7 @@ import {
   Sparkles,
   TriangleAlert,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import Link from "@/components/link";
 import { ProgressRow } from "@/components/progress-row";
@@ -162,6 +162,25 @@ export function DeleteEnvironmentDialog({
     run !== null &&
     (run.removal.state === "waiting" || run.removal.state === "running");
 
+  const went = (id: string, next: GuardrailsMoveRun) =>
+    setRun(
+      (current) =>
+        current && {
+          ...current,
+          servers: current.servers.map((server) =>
+            server.id === id ? { ...server, run: next } : server,
+          ),
+        },
+    );
+  const removal = (next: Run["removal"], folders?: string | null) =>
+    setRun(
+      (current) =>
+        current && {
+          ...current,
+          removal: next,
+          ...(folders === undefined ? {} : { folders }),
+        },
+    );
   const start = async () => {
     const to = destination?.name ?? "";
     // A pull request an earlier move of a server opened is not this run's.
@@ -181,25 +200,7 @@ export function DeleteEnvironmentDialog({
       removal: { state: "waiting" },
       folders: null,
     });
-    const went = (id: string, next: GuardrailsMoveRun) =>
-      setRun(
-        (current) =>
-          current && {
-            ...current,
-            servers: current.servers.map((server) =>
-              server.id === id ? { ...server, run: next } : server,
-            ),
-          },
-      );
-    const removal = (next: Run["removal"], folders?: string | null) =>
-      setRun(
-        (current) =>
-          current && {
-            ...current,
-            removal: next,
-            ...(folders === undefined ? {} : { folders }),
-          },
-      );
+    let landing = false;
     for (const server of list) {
       went(server.id, { state: "moving" });
       try {
@@ -241,12 +242,24 @@ export function DeleteEnvironmentDialog({
           return;
         }
         went(server.id, { state: "moved", carried });
+        if (carried?.state === "pending") landing = true;
       } catch (error) {
         went(server.id, { state: "failed", reason: reasonOf(error) });
         removal({ state: "stopped" });
         return;
       }
     }
+    // Under Git sync, rules a pull request carries are still in this
+    // environment's folder until it merges: the folder goes with the
+    // environment, so the delete waits for them to land.
+    if (landing) {
+      setRun((current) => current && { ...current, landing: true });
+      return;
+    }
+    await finish();
+  };
+
+  const finish = async () => {
     removal({ state: "running" });
     try {
       await deleteMutation.mutateAsync({
@@ -266,6 +279,60 @@ export function DeleteEnvironmentDialog({
       known?.data?.environmentFolders?.checkedAt ?? null,
     );
   };
+
+  // Where each pull request the delete waits for has come: merged, its
+  // rules are in the folder of the environment the server is in now.
+  const landings = run?.landing
+    ? run.servers.map((server, index) => {
+        if (
+          server.run.state !== "moved" ||
+          server.run.carried?.state !== "pending"
+        )
+          return "landed";
+        const read = progresses[index]?.data;
+        const live =
+          read && read.pullRequest.number !== server.earlier ? read : null;
+        return live?.state === "closed"
+          ? "closed"
+          : live?.state === "merged" || live?.state === "applied"
+            ? "landed"
+            : "waiting";
+      })
+    : [];
+  const closed = landings.indexOf("closed");
+  const landed =
+    landings.length > 0 && landings.every((landing) => landing === "landed");
+  const settle = useEffectEvent(() => {
+    if (!run?.landing) return;
+    setRun((current) => current && { ...current, landing: false });
+    if (landed) {
+      void finish();
+      return;
+    }
+    // Closed, its rules stay in this environment's folder: the server goes
+    // back to them, and the environment stays.
+    const server = run.servers[closed];
+    if (!server) return;
+    void updateCatalog
+      .mutateAsync({
+        id: server.id,
+        data: { environmentId: target.id },
+        environmentBefore: destinationId === "default" ? null : destinationId,
+        quietGuardrails: "always",
+      })
+      .then(
+        () =>
+          went(server.id, {
+            state: "failed",
+            reason: `The pull request that carries ${server.name}'s Guardrails rules was closed, so they stay in ${target.name}. It was moved back.`,
+          }),
+        () => {},
+      )
+      .finally(() => removal({ state: "stopped" }));
+  });
+  useEffect(() => {
+    if (run?.landing && (closed >= 0 || landed)) settle();
+  }, [run?.landing, closed, landed]);
 
   const destinations: Destination[] = [
     {
@@ -562,6 +629,8 @@ type Run = {
     | { state: "failed"; reason: string };
   /** When the repository's folders were last looked at before the delete. */
   folders: string | null;
+  /** The delete waits for the pull requests that carry servers' rules to merge. */
+  landing?: boolean;
 };
 
 export type EnvironmentFolders = NonNullable<

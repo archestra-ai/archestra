@@ -679,7 +679,7 @@ describe("DeleteEnvironmentDialog", () => {
       expect(onClose).toHaveBeenCalledOnce();
     });
 
-    test("with Git sync, follows each server's pull request and the one for the environment's folder", async () => {
+    test("with Git sync, follows each server's pull request, deletes the environment once the rules it carries have merged, and follows the one for the environment's folder", async () => {
       setPreviews({ crm: carried("crm", "pull_request"), notes: NOTHING });
       // A pull request an earlier move of notes opened is not this run's.
       setProgress({
@@ -701,22 +701,24 @@ describe("DeleteEnvironmentDialog", () => {
       const user = await pick("Keep");
       await user.click(screen.getByRole("button", { name: "Move and delete" }));
       const dialog = await screen.findByRole("dialog", {
-        name: "Retiring deleted",
+        name: "Deleting Retiring",
       });
-      expect(within(dialog).getByRole("link", { name: "#7" })).toHaveAttribute(
-        "href",
-        PULL.url,
+      await waitFor(() =>
+        expect(
+          within(dialog).getByRole("link", { name: "#7" }),
+        ).toHaveAttribute("href", PULL.url),
       );
       expect(dialog).toHaveTextContent(
         "Waiting for its checks, then it merges by itself",
       );
       expect(dialog).not.toHaveTextContent("#3");
-      // The folders were last looked at before the delete: nothing to say yet.
+      // crm's rules are still in Retiring's folder, which goes with it.
       expect(dialog).toHaveTextContent(
-        "Checking its folder on the policy repository…",
+        "Retiring is deleted once everything has moved",
       );
+      expect(remove).not.toHaveBeenCalled();
 
-      // The server's pull request is held, and the folder's one opens.
+      // The server's pull request is held: the delete still waits.
       setProgress({
         crm: {
           state: "opened",
@@ -724,6 +726,27 @@ describe("DeleteEnvironmentDialog", () => {
           held: "a review is required",
         },
       });
+      view.rerender(
+        <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+      );
+      expect(dialog).toHaveTextContent(
+        "The pull request did not merge by itself: a review is required.",
+      );
+      expect(remove).not.toHaveBeenCalled();
+
+      // Merged, the rules are in Keep's folder: the environment goes.
+      setProgress({ crm: { state: "merged", pullRequest: PULL } });
+      view.rerender(
+        <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+      );
+      await screen.findByRole("dialog", { name: "Retiring deleted" });
+      expect(remove).toHaveBeenCalledOnce();
+      // The folders were last looked at before the delete: nothing to say yet.
+      expect(dialog).toHaveTextContent(
+        "Checking its folder on the policy repository…",
+      );
+
+      // The folder's pull request opens.
       setFolders({
         state: "pull_open",
         changes: [
@@ -735,9 +758,6 @@ describe("DeleteEnvironmentDialog", () => {
       });
       view.rerender(
         <DeleteEnvironmentDialog target={target} onClose={onClose} />,
-      );
-      expect(dialog).toHaveTextContent(
-        "The pull request did not merge by itself: a review is required.",
       );
       expect(within(dialog).getByRole("link", { name: "#8" })).toHaveAttribute(
         "href",
@@ -767,6 +787,50 @@ describe("DeleteEnvironmentDialog", () => {
         "Nothing is left to change on the policy repository",
       );
       expect(dialog).not.toHaveTextContent("You can close this window");
+    });
+
+    test("with Git sync, a server whose pull request closes goes back to its rules, and the environment is not deleted", async () => {
+      setPreviews({ crm: carried("crm", "pull_request"), notes: NOTHING });
+      setFolders(
+        {
+          state: "current",
+          changes: [],
+          autoMerge: true,
+          checkedAt: "2026-01-01T10:00:00.000Z",
+        },
+        true,
+      );
+      move.mockResolvedValueOnce({
+        guardrailsRules: { state: "pending", pullRequest: PULL, reason: "" },
+      });
+      const view = render(
+        <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+      );
+      const user = await pick("Keep");
+      await user.click(screen.getByRole("button", { name: "Move and delete" }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Deleting Retiring",
+      });
+      // crm, then notes.
+      await waitFor(() => expect(move).toHaveBeenCalledTimes(2));
+
+      setProgress({ crm: { state: "closed", pullRequest: PULL } });
+      view.rerender(
+        <DeleteEnvironmentDialog target={target} onClose={onClose} />,
+      );
+      await waitFor(() =>
+        expect(dialog).toHaveTextContent("Retiring was not deleted"),
+      );
+      expect(dialog).toHaveTextContent("crm stays in Retiring");
+      expect(dialog).toHaveTextContent(
+        "The pull request that carries crm's Guardrails rules was closed, so they stay in Retiring. It was moved back.",
+      );
+      expect(move).toHaveBeenCalledTimes(3);
+      expect(move.mock.calls[2][0]).toMatchObject({
+        id: "crm",
+        data: { environmentId: target.id },
+      });
+      expect(remove).not.toHaveBeenCalled();
     });
 
     test("a server that cannot move stops the run before the delete", async () => {

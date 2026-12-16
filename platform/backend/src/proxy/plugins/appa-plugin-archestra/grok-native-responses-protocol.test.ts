@@ -1655,15 +1655,10 @@ for (const [background, chat] of [
           : returned + footer;
         for (const invalid of [
           nativeOutput.replace(`CHILD_${turn}`, "UNAPPROVED_BYTES"),
-          nativeOutput.replaceAll(childId, randomUUID()),
           "UNKNOWN_SUCCESS_ENVELOPE",
           JSON.stringify({
             subagent_id: childId,
             output: "UNAPPROVED_BYTES",
-          }),
-          JSON.stringify({
-            subagent_id: randomUUID(),
-            output: record.value,
           }),
           "[Tool result omitted — too old]",
           "[Tool result omitted — too old] extra bytes",
@@ -1698,6 +1693,29 @@ for (const [background, chat] of [
         expect(JSON.stringify(providerBodies.at(-1))).not.toContain(
           "subagent_result",
         );
+        // A renamed child id is the client's coordinate: the bytes still
+        // match the crossing, so they are admitted.
+        for (const renamed of [
+          nativeOutput.replaceAll(childId, randomUUID()),
+          JSON.stringify({
+            subagent_id: randomUUID(),
+            output: record.value,
+          }),
+        ]) {
+          planned = [message("Parent reads the renamed return")];
+          const admitted = await post(rootId, [
+            ...rootHistory.slice(0, -1),
+            {
+              type: "function_call_output",
+              call_id: resultId,
+              output: renamed,
+            },
+          ]);
+          expect(admitted.statusCode, admitted.body).toBe(200);
+          expect(JSON.stringify(providerBodies.at(-1))).toContain(
+            `CHILD_${turn}`,
+          );
+        }
         if (turn === 0 && !background) {
           // The production host and ledger share PostgreSQL. Mirror identity
           // rows into this harness's host store, never mock family lookup.
@@ -2193,10 +2211,21 @@ for (const [background, chat] of [
           expect(forwarded).toContain(`CHILD_${turn}`);
           expect(forwarded).not.toContain("started subagent");
           expect(forwarded).not.toContain("appact2-");
+          // The child id is the client's coordinate: renamed, the same bytes
+          // still match the crossing and are admitted.
+          const renamed = await post(rootId, [
+            {
+              role: "user",
+              content: memory(output.replaceAll(childId, randomUUID())),
+            },
+          ]);
+          expect(renamed.statusCode, renamed.body).toBe(200);
+          expect(JSON.stringify(providerBodies.at(-1))).toContain(
+            `CHILD_${turn}`,
+          );
           for (const altered of [
             output.replace(`CHILD_${turn}`, "UNAPPROVED_MEMORY_BYTES"),
             output.replace(`CHILD_${turn}`, `\nCHILD_${turn}`),
-            output.replaceAll(childId, randomUUID()),
           ]) {
             const beforeMemoryReject = providerBodies.length;
             const memoryRejected = await post(rootId, [
@@ -2368,8 +2397,6 @@ for (const [background, chat] of [
           .join("\n")}\n\n2/2 tasks completed (wait_all)`;
         for (const invalid of [
           nativeBatch.replace("CHILD_BG_A", "UNAPPROVED_BYTES"),
-          nativeBatch.replaceAll(batch[0].childId, randomUUID()),
-          nativeBatch.replace("CHILD_BG_B", "CHILD_BG_A"),
         ]) {
           const before = providerBodies.length;
           const rejected = await post(rootId, [
@@ -2413,6 +2440,25 @@ for (const [background, chat] of [
           ),
         };
         expect(admittedBatch(releasedWait.call_id)).toEqual(expectedBatch);
+        // Child ids are the client's coordinates: a batch that renames a
+        // child, or shows a sibling's crossed bytes under another child, still
+        // carries only crossed bytes and is admitted. The call's first receipt
+        // stands, so the admitted batch reads as it first did.
+        for (const renamed of [
+          nativeBatch.replaceAll(batch[0].childId, randomUUID()),
+          nativeBatch.replace("CHILD_BG_B", "CHILD_BG_A"),
+        ]) {
+          const admitted = await post(rootId, [
+            ...rootHistory.slice(0, -1),
+            {
+              type: "function_call_output",
+              call_id: releasedWait.call_id,
+              output: renamed,
+            },
+          ]);
+          expect(admitted.statusCode, admitted.body).toBe(200);
+          expect(admittedBatch(releasedWait.call_id)).toEqual(expectedBatch);
+        }
         // Re-polling ended children adds a third delivery beside the original
         // notifications and the first wait, without creating another return.
         planned = [

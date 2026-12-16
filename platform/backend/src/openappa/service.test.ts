@@ -1772,11 +1772,11 @@ describe("APPA feature boundary", () => {
   });
 
   test("reads stored consult http_status when 1.5 bindings omit structured missing_fact on deny_call", async () => {
-    // OpenAPPA 0afa7428 answers tool-call annotator failures with generic
-    // MissingIn::Call feedback and no `missing_fact` object, after
-    // synchronously persisting the consult row to `openappa_external_consults`.
-    const genericFeedback =
-      "[appa] this call was not checked: a fact its check needs could not be obtained.";
+    // The runtime's feedback names the annotator, but a deny_call can come
+    // without the binding's `missing_fact` object, after the consult row was
+    // synchronously persisted to `openappa_external_consults`.
+    const unchecked = (annotator: string, status: number) =>
+      `[appa] this call was not checked: annotator ${annotator} gave no answer (non_success status=${status}). The deployment needs fixing, and making the call again will not help until it is fixed.`;
     const now = new Date();
     const insertConsult = async (values: {
       callId: string;
@@ -1807,13 +1807,14 @@ describe("APPA feature boundary", () => {
         });
     };
 
-    const denyWithoutMissingFact = JSON.stringify({
-      decision: "deny_call",
-      feedback: genericFeedback,
-      outcomes: ["missing_fact"],
-      deciding: "missing_fact",
-      retry: "after_repair",
-    });
+    const denyWithoutMissingFact = (feedback: string) =>
+      JSON.stringify({
+        decision: "deny_call",
+        feedback,
+        outcomes: ["missing_fact"],
+        deciding: "missing_fact",
+        retry: "after_repair",
+      });
 
     // 1. Sole failing consult is builtin="archestra" annotator with HTTP 451 -> content-filter notice.
     await insertConsult({
@@ -1824,7 +1825,9 @@ describe("APPA feature boundary", () => {
       outcome: "non_success",
       httpStatus: 451,
     });
-    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    native.dispatchHook.mockResolvedValueOnce(
+      denyWithoutMissingFact(unchecked("archestra.llm-annotator", 451)),
+    );
     const refusalDecisions = await evaluateToolCalls(
       session,
       [{ id: "call_15_refusal", name: "custom__tool", arguments: {} }],
@@ -1849,7 +1852,9 @@ describe("APPA feature boundary", () => {
       outcome: "non_success",
       httpStatus: 451,
     });
-    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    native.dispatchHook.mockResolvedValueOnce(
+      denyWithoutMissingFact(unchecked("custom.http-helper", 451)),
+    );
     const customDecisions = await evaluateToolCalls(
       session,
       [{ id: "call_15_custom", name: "custom__tool", arguments: {} }],
@@ -1858,7 +1863,7 @@ describe("APPA feature boundary", () => {
     expect(customDecisions).toHaveLength(1);
     if (customDecisions[0].kind === "deny") {
       expect(customDecisions[0].feedback).toBe(
-        genericFeedback +
+        unchecked("custom.http-helper", 451) +
           refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
       );
     }
@@ -1880,7 +1885,9 @@ describe("APPA feature boundary", () => {
       outcome: "timeout",
       httpStatus: null,
     });
-    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    native.dispatchHook.mockResolvedValueOnce(
+      denyWithoutMissingFact(unchecked("archestra.llm-annotator", 451)),
+    );
     const mixedDecisions = await evaluateToolCalls(
       session,
       [{ id: "call_15_mixed", name: "custom__tool", arguments: {} }],
@@ -1889,7 +1896,7 @@ describe("APPA feature boundary", () => {
     expect(mixedDecisions).toHaveLength(1);
     if (mixedDecisions[0].kind === "deny") {
       expect(mixedDecisions[0].feedback).toBe(
-        genericFeedback +
+        unchecked("archestra.llm-annotator", 451) +
           refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
       );
     }
@@ -1903,7 +1910,9 @@ describe("APPA feature boundary", () => {
       outcome: "non_success",
       httpStatus: 502,
     });
-    native.dispatchHook.mockResolvedValueOnce(denyWithoutMissingFact);
+    native.dispatchHook.mockResolvedValueOnce(
+      denyWithoutMissingFact(unchecked("archestra.llm-annotator", 502)),
+    );
     const transientDecisions = await evaluateToolCalls(
       session,
       [{ id: "call_15_502", name: "custom__tool", arguments: {} }],
@@ -1912,7 +1921,7 @@ describe("APPA feature boundary", () => {
     expect(transientDecisions).toHaveLength(1);
     if (transientDecisions[0].kind === "deny") {
       expect(transientDecisions[0].feedback).toBe(
-        genericFeedback +
+        unchecked("archestra.llm-annotator", 502) +
           refusalGuidance({ kind: "refuse_unjudged", retry: "after_repair" }),
       );
     }
@@ -2637,7 +2646,9 @@ describe("APPA feature boundary", () => {
     "a remedy result whose gate could not judge the remedy says it did not run (%s)",
     async (retry) => {
       const refused =
-        "[appa] this call was not checked: a fact its check needs could not be obtained.";
+        retry === "later"
+          ? "[appa] this call was not checked: the session record stayed busy with other writes. This can be temporary: make the same call again later."
+          : "[appa] this call was not checked: annotator archestra.llm-annotator gave no answer (malformed). The deployment needs fixing, and making the call again will not help until it is fixed.";
       native.dispatchHook.mockImplementation(async (raw: string) =>
         JSON.stringify(
           JSON.parse(raw).event === "tool_result"

@@ -49,18 +49,22 @@ function peerTrailer(body: string): AppaPeerTrailer | undefined {
  * - `<cross-session-message …>` from another session.
  *
  * Claude Code puts them in user turns, merges queued ones into the preceding
- * tool result, and on some models moves them into a mid-conversation system
- * message, so every one of those places is read. Assistant turns only quote
- * them and are never read.
+ * tool result as trailing reminders, and on some models moves them into a
+ * mid-conversation system message, so every one of those places is read.
+ * Assistant turns only quote them and are never read. A tool's own output is
+ * never read: its envelopes are escaped, so the model cannot take them for a
+ * delivery.
  *
- * A text that holds more messages than Claude Code delivers at once, such as a
- * fetched page full of envelopes, is one arrival: it costs one decision.
+ * Each user text, system text, or reminder is one container, checked on its
+ * own: a container with text Claude Code never writes around its messages is
+ * withheld whole, and nothing else is. A container that holds more messages
+ * than Claude Code delivers at once is one arrival: it costs one decision.
  */
 export function claudeCodeRelayArrivals(
   requestBody: unknown,
 ): AppaRelayArrival[] {
   const arrivals: AppaRelayArrival[] = [];
-  for (const holder of textHolders(requestBody)) {
+  for (const holder of containers(requestBody)) {
     const text = holder.get();
     if (!envelopeTagsBalance(text) || peerFramingResidue(text)) {
       if (containsPeerFraming(text)) arrivals.push(withheldText(holder));
@@ -976,44 +980,95 @@ function replaceOnce(
   );
 }
 
-/** Every text a user turn, a tool result, or a mid-conversation system message carries. */
-function* textHolders(requestBody: unknown): Generator<TextHolder> {
+/** Every container a user turn or a mid-conversation system message carries. */
+function* containers(requestBody: unknown): Generator<TextHolder> {
   const messages = asRecord(requestBody)?.messages;
   for (const message of Array.isArray(messages) ? messages : []) {
     const record = asRecord(message);
     if (!record || record.role === "assistant") continue;
-    yield* contentHolders(record, "content");
+    const content = record.content;
+    if (typeof content === "string") {
+      yield fieldHolder(record, "content");
+      continue;
+    }
+    for (const block of Array.isArray(content) ? content : []) {
+      const part = asRecord(block);
+      if (part?.type === "text" && typeof part.text === "string") {
+        yield fieldHolder(part, "text");
+      } else if (part?.type === "tool_result") {
+        yield* toolResultContainers(part);
+      }
+    }
   }
 }
 
-function* contentHolders(
+function* toolResultContainers(
+  result: Record<string, unknown>,
+): Generator<TextHolder> {
+  if (typeof result.content === "string") {
+    yield* appendedReminders(result, "content");
+    return;
+  }
+  for (const block of Array.isArray(result.content) ? result.content : []) {
+    const part = asRecord(block);
+    if (part?.type === "text" && typeof part.text === "string") {
+      yield* appendedReminders(part, "text");
+    }
+  }
+}
+
+/**
+ * The reminders Claude Code appended to a tool result's text, one container
+ * each. The tool's own output before them is escaped and never read.
+ */
+function* appendedReminders(
   owner: Record<string, unknown>,
   key: string,
 ): Generator<TextHolder> {
-  const content = owner[key];
-  if (typeof content === "string") {
+  const parts = splitTrailingReminders(owner[key] as string);
+  const write = () => {
+    owner[key] = parts.join("");
+  };
+  const output = escapeRelayMarkup(parts[0] ?? "");
+  if (output !== parts[0]) {
+    parts[0] = output;
+    write();
+  }
+  for (let index = 1; index < parts.length; index++) {
     yield {
-      get: () => owner[key] as string,
+      get: () => parts[index] ?? "",
       set: (value) => {
-        owner[key] = value;
+        parts[index] = value;
+        write();
       },
     };
-    return;
   }
-  for (const block of Array.isArray(content) ? content : []) {
-    const record = asRecord(block);
-    if (!record) continue;
-    if (record.type === "text" && typeof record.text === "string") {
-      yield {
-        get: () => record.text as string,
-        set: (value) => {
-          record.text = value;
-        },
-      };
-    } else if (record.type === "tool_result") {
-      yield* contentHolders(record, "content");
-    }
+}
+
+/** The text before its trailing reminders, then each reminder with the space after it. */
+function splitTrailingReminders(text: string): string[] {
+  const reminders: string[] = [];
+  let end = text.length;
+  for (
+    let trimmed = text.trimEnd();
+    trimmed.endsWith(REMINDER_CLOSE);
+    trimmed = text.slice(0, end).trimEnd()
+  ) {
+    const start = trimmed.lastIndexOf(REMINDER_OPEN);
+    if (start < 0) break;
+    reminders.unshift(text.slice(start, end));
+    end = start;
   }
+  return [text.slice(0, end), ...reminders];
+}
+
+function fieldHolder(owner: Record<string, unknown>, key: string): TextHolder {
+  return {
+    get: () => owner[key] as string,
+    set: (value) => {
+      owner[key] = value;
+    },
+  };
 }
 
 /**

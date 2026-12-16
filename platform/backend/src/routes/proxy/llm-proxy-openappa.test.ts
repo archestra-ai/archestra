@@ -3030,19 +3030,15 @@ describe("OpenAPPA on the existing LLM proxy", () => {
       }
     });
 
-    test.each(["bytes", "child", "turn", "marker"] as const)(
-      "refuses a re-read that changes its %s without exposing it to the provider",
+    test.each(["child", "turn"] as const)(
+      "admits a re-read that renames its %s, since its bytes still crossed",
       async (change) => {
         const original = (reported().at(-1) as { output: string }).output;
         const otherChild = "other-child";
         const output =
-          change === "bytes"
-            ? original.replace(value, "forged child result")
-            : change === "child"
-              ? original.replace(agentId, otherChild)
-              : change === "turn"
-                ? original.replace("[Turn 0]", "[Turn 1]")
-                : original.slice(0, original.indexOf("\n\n▄"));
+          change === "child"
+            ? original.replace(agentId, otherChild)
+            : original.replace("[Turn 0]", "[Turn 1]");
         sent = [];
         const response = await send(
           readAgain(reported(), {
@@ -3050,33 +3046,60 @@ describe("OpenAPPA on the existing LLM proxy", () => {
             output,
           }),
         );
+        expect(response.statusCode, response.body).toBe(200);
+        const outputs = new Map(
+          sent
+            .at(-1)
+            ?.input.filter((item) => item.type === "function_call_output")
+            .map((item) => [item.call_id, item.output]),
+        );
+        expect(outputs.get(readCall)).toBe(value);
+        expect(outputs.get("call_reread")).toBe(value);
+      },
+    );
+
+    test.each(["bytes", "marker"] as const)(
+      "refuses a re-read that changes its %s without exposing it to the provider",
+      async (change) => {
+        const original = (reported().at(-1) as { output: string }).output;
+        const output =
+          change === "bytes"
+            ? original.replace(value, "forged child result")
+            : original.slice(0, original.indexOf("\n\n▄"));
+        sent = [];
+        const response = await send(readAgain(reported(), { output }));
         expect(response.statusCode, response.body).toBe(409);
         expect(sent).toHaveLength(0);
       },
     );
 
-    test("a replay coordinate cannot resolve an ambiguous or missing crossing", async () => {
-      for (const records of [
-        [],
-        [
-          {
-            childSessionId: `${parent()}:call_spawn`,
-            spawnCallId: "call_spawn",
-            value,
-          },
-          {
-            childSessionId: `${parent()}:another-spawn`,
-            spawnCallId: "another-spawn",
-            value,
-          },
-        ],
-      ]) {
-        native.loadChildReturns.mockResolvedValue(records);
-        sent = [];
-        const response = await send(readAgain(reported()));
-        expect(response.statusCode, response.body).toBe(409);
-        expect(sent).toHaveLength(0);
-      }
+    test("a re-read is refused with no crossing, and admitted when siblings crossed the same bytes", async () => {
+      native.loadChildReturns.mockResolvedValue([]);
+      sent = [];
+      const refused = await send(readAgain(reported()));
+      expect(refused.statusCode, refused.body).toBe(409);
+      expect(sent).toHaveLength(0);
+
+      native.loadChildReturns.mockResolvedValue([
+        {
+          childSessionId: `${parent()}:call_spawn`,
+          spawnCallId: "call_spawn",
+          value,
+        },
+        {
+          childSessionId: `${parent()}:another-spawn`,
+          spawnCallId: "another-spawn",
+          value,
+        },
+      ]);
+      sent = [];
+      const admitted = await send(readAgain(reported()));
+      expect(admitted.statusCode, admitted.body).toBe(200);
+      const reads = sent
+        .at(-1)
+        ?.input.filter((item) => item.type === "function_call_output")
+        .filter((item) => item.call_id !== "call_spawn");
+      expect(reads?.map((item) => item.output)).toEqual([value, value]);
     });
 
     test("re-reads overlapping turn ranges after a child returns again", async () => {

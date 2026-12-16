@@ -315,11 +315,17 @@ export function useOpenAppaProxyHarness(): OpenAppaProxyHarness {
                   output_source: "runtime",
                   offers: [{ offer_id: "test-offer" }],
                 }
-              : {
-                  decision: "replace_output",
-                  approved_output: "APPROVED REPLACEMENT",
-                  output_source: "tool",
-                },
+              : typeof event.spawned_id === "string"
+                ? {
+                    decision: "ack",
+                    approved_output:
+                      typeof event.output === "string" ? event.output : "",
+                  }
+                : {
+                    decision: "replace_output",
+                    approved_output: "APPROVED REPLACEMENT",
+                    output_source: "tool",
+                  },
           );
         }
         return JSON.stringify({ decision: "ack" });

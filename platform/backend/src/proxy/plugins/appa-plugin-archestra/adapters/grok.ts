@@ -252,7 +252,6 @@ export class AppaGrokAdapter implements AppaClientAdapter {
   }
 
   readonly resumesForBackgroundReturns = true;
-  readonly repeatsChildReturns = true;
   readonly childTranscriptPaths = [
     { prefix: ".grok/sessions/", suffix: "" },
     { prefix: ".archestra/grok/native/sessions/", suffix: "" },

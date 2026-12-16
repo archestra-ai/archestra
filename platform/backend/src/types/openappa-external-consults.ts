@@ -36,6 +36,7 @@ export const ExternalConsultOutcomeSchema = z.enum([
   "dismissed",
   "non_success",
   "timeout",
+  "saturated",
   "transport",
   "malformed",
   "oversized",

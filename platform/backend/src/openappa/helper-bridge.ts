@@ -137,6 +137,10 @@ class OpenAppaHelperBridge {
         ...(outcome.kind === "failed" && {
           reason: outcome.reason,
           exitStatus: outcome.exitStatus,
+          diagnostics: outcome.diagnostics,
+        }),
+        ...(outcome.kind === "timed_out" && {
+          diagnostics: outcome.diagnostics,
         }),
         durationMs: Date.now() - startedAt,
       },

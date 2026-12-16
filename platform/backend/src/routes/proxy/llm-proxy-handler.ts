@@ -187,6 +187,7 @@ import {
   type OpenAiCodexPassthrough,
   type StreamErrorFrameContext,
   type ToolCallBlock,
+  type VertexAiSettings,
 } from "@/types";
 import type { AttributionLabels } from "@/types/attribution-label";
 import type { AutoRoutingRequestContext } from "@/types/auto-routing";
@@ -2335,6 +2336,8 @@ async function handleObservedLLMProxy<
       providerApiKeyId: string | undefined;
       /** The identity the target's Azure AI Foundry connection signs in as. */
       azureIdentity?: AzureIdentity | null;
+      /** The project, location and identity the target's Gemini connection uses on Vertex AI. */
+      vertexAiSettings?: VertexAiSettings | null;
       model: string;
       /** Aborts this call alone, on top of the request's own signal. */
       attemptSignal?: AbortSignal;
@@ -2352,6 +2355,7 @@ async function handleObservedLLMProxy<
         ...(target.azureRequest ? { azureRequest: target.azureRequest } : {}),
         azureChatBackingModel: target.azureChatBackingModel,
         azureIdentity: target.azureIdentity,
+        vertexAiSettings: target.vertexAiSettings,
         baseUrl: target.baseUrl,
         agent: resolvedAgent,
         abortSignal:
@@ -2514,6 +2518,7 @@ async function handleObservedLLMProxy<
           },
           providerApiKeyId: row.id,
           azureIdentity: row.azureIdentity,
+          vertexAiSettings: row.vertexAiSettings,
           model: member.modelId,
           azureChatBackingModel:
             azureEvidence?.status === "known" &&
@@ -2574,6 +2579,7 @@ async function handleObservedLLMProxy<
             headers: mergedHeaders,
             providerApiKeyId: perKeyChatApiKeyId,
             azureIdentity: perKeyProviderApiKeyRow?.azureIdentity,
+            vertexAiSettings: perKeyProviderApiKeyRow?.vertexAiSettings,
             model: requestAdapter.getModel(),
             azureChatBackingModel,
             azureRequest:
@@ -5793,6 +5799,7 @@ function shouldUseKeylessProviderApiKey(params: {
     provider: row.provider,
     azureEntraIdEnabled: isAzureOpenAiEntraIdEnabled(),
     anthropicKeylessAuthEnabled: isAnthropicKeylessAuthEnabled(),
+    geminiVertexAiEnabled: isVertexAiEnabled(),
   });
 }
 

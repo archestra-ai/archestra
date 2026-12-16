@@ -3137,6 +3137,16 @@ const config = {
         // If not set, uses default ADC (Workload Identity, attached service account, etc.)
         credentialsFile:
           process.env.ARCHESTRA_GEMINI_VERTEX_AI_CREDENTIALS_FILE || "",
+        /**
+         * The token a connection that names a workload identity provider
+         * exchanges for Google Cloud credentials: an OIDC token in a file the
+         * platform keeps current, such as a Kubernetes projected service
+         * account token. Set by the deployment, never by a connection, so a
+         * connection cannot send any other file to Google.
+         */
+        workloadIdentityTokenFile:
+          process.env.ARCHESTRA_GEMINI_VERTEX_AI_WORKLOAD_IDENTITY_TOKEN_FILE?.trim() ||
+          "",
       },
     },
     cohere: {

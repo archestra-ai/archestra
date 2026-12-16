@@ -7,7 +7,10 @@ import type {
 } from "@archestra/shared";
 import type { AzureModelEvidence } from "@archestra/shared/azure-models";
 import { ApiError } from "@/types/api";
-import type { AzureIdentity } from "@/types/llm-provider-api-key";
+import type {
+  AzureIdentity,
+  VertexAiSettings,
+} from "@/types/llm-provider-api-key";
 import type { ModelDefaultParameters } from "@/types/model";
 import type { ProviderModelPricing } from "@/types/provider-model-pricing";
 
@@ -157,6 +160,11 @@ export interface ModelFetchOptions {
    * as, and the subscription its deployment discovery is limited to.
    */
   azureIdentity?: AzureIdentity | null;
+  /**
+   * Gemini on Vertex AI only: the project, location and identity a keyless
+   * connection uses instead of the deployment's.
+   */
+  vertexAiSettings?: VertexAiSettings | null;
 }
 
 export type ModelFetcher = (

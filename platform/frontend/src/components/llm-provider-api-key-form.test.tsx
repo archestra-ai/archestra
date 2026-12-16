@@ -17,10 +17,12 @@ import {
 } from "@/lib/organization.query";
 import { useTeams } from "@/lib/teams/team.query";
 import {
+  deserializeVertexAiSettings,
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   type LlmProviderApiKeyResponse,
   serializeAzureIdentity,
+  serializeVertexAiSettings,
 } from "./llm-provider-api-key-form";
 
 Element.prototype.hasPointerCapture = vi.fn().mockReturnValue(false);
@@ -286,7 +288,7 @@ describe("LlmProviderApiKeyForm", () => {
     expect(screen.getAllByText("OpenAI").length).toBeGreaterThan(0);
   });
 
-  it("explains Vertex AI Gemini inline and skips it for pointer and keyboard selection", async () => {
+  it("offers Gemini on Vertex AI as a keyless connection", async () => {
     const user = userEvent.setup();
     renderForm({
       geminiVertexAiEnabled: true,
@@ -296,21 +298,58 @@ describe("LlmProviderApiKeyForm", () => {
 
     await user.click(screen.getByLabelText("Provider"));
     const gemini = screen.getByRole("option", { name: /^Gemini/ });
-    expect(gemini).toBeDisabled();
+    expect(gemini).toBeEnabled();
     expect(gemini).toHaveTextContent(/Vertex AI.*No API key needed/);
-
-    await user.hover(gemini);
     await user.click(gemini);
-    expect(form.getValues("provider")).toBe("deepseek");
 
-    const search = screen.getByPlaceholderText("Search providers...");
-    await user.type(search, "gemini");
-    await user.keyboard("{ArrowDown}{Enter}");
-    expect(form.getValues("provider")).toBe("deepseek");
+    expect(form.getValues("provider")).toBe("gemini");
+    // No API key and no Base URL: the connection names its project,
+    // location and identity instead.
+    expect(screen.queryByLabelText(/API Key/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Base URL/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Signs in to Vertex AI with Google Cloud credentials/),
+    ).toBeInTheDocument();
+    for (const label of [
+      /Project ID/,
+      /Location/,
+      /Workload identity provider/,
+      /Service account/,
+    ]) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
+  });
 
-    await user.clear(search);
-    await user.keyboard("{ArrowDown}{Enter}");
-    expect(form.getValues("provider")).toBe("groq");
+  it("validates a Gemini connection's Vertex AI settings inline", async () => {
+    const user = userEvent.setup();
+    renderForm({
+      geminiVertexAiEnabled: true,
+      defaults: { provider: "gemini" },
+    });
+
+    await user.type(screen.getByLabelText(/Project ID/), "Not A Project");
+    await user.type(
+      screen.getByLabelText(/Service account/),
+      "vertex@my-project.iam.gserviceaccount.com",
+    );
+    await act(() => form.trigger());
+
+    expect(
+      screen.getByText(/Enter a Google Cloud project ID/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/needs a workload identity provider/),
+    ).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/Project ID/));
+    await user.type(screen.getByLabelText(/Project ID/), "my-project-123");
+    await user.type(
+      screen.getByLabelText(/Workload identity provider/),
+      "//iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+    );
+    await act(() => form.trigger());
+
+    expect(form.formState.errors.vertexAiSettings).toBeUndefined();
   });
 
   it("allows Gemini API-key selection when Vertex AI is disabled", async () => {
@@ -879,5 +918,63 @@ describe("serializeAzureIdentity", () => {
         azureIdentity: { tenantId: "", clientId: " ", subscriptionId: "" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("serializeVertexAiSettings", () => {
+  const settings = {
+    project: " second-project ",
+    location: "",
+    workloadIdentityProvider:
+      "projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+    serviceAccount: "",
+  };
+
+  it("sends the values a keyless Gemini connection names", () => {
+    expect(
+      serializeVertexAiSettings({
+        provider: "gemini",
+        apiKey: null,
+        vertexAiSettings: settings,
+      }),
+    ).toEqual({
+      project: "second-project",
+      workloadIdentityProvider: settings.workloadIdentityProvider,
+    });
+  });
+
+  it.each([
+    { name: "an API key is set", provider: "gemini", apiKey: "key" },
+    { name: "the provider is not Gemini", provider: "openai", apiKey: null },
+  ] as const)("sends none when $name", ({ provider, apiKey }) => {
+    expect(
+      serializeVertexAiSettings({
+        provider,
+        apiKey,
+        vertexAiSettings: settings,
+      }),
+    ).toBeNull();
+  });
+
+  it("round-trips stored settings through the form", () => {
+    const stored = {
+      project: "second-project",
+      location: "europe-west4",
+      serviceAccount: "vertex@second-project.iam.gserviceaccount.com",
+      workloadIdentityProvider: settings.workloadIdentityProvider,
+    };
+    expect(
+      serializeVertexAiSettings({
+        provider: "gemini",
+        apiKey: null,
+        vertexAiSettings: deserializeVertexAiSettings(stored),
+      }),
+    ).toEqual(stored);
+    expect(deserializeVertexAiSettings(null)).toEqual({
+      project: "",
+      location: "",
+      workloadIdentityProvider: "",
+      serviceAccount: "",
+    });
   });
 });

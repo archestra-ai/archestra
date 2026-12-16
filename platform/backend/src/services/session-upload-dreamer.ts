@@ -253,6 +253,7 @@ export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
     modelName: model.modelId,
     baseUrl: resolved.baseUrl,
     chatApiKeyId: keyId,
+    vertexAiSettings: resolved.vertexAiSettings,
   });
   const maxOutputTokens = defaultMaxOutputTokens(
     resolved.provider,

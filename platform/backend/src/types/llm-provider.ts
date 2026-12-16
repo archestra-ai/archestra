@@ -41,7 +41,7 @@ import type {
 } from "@/utils/billable-usage";
 
 import type { GatewayAgent } from "./agent";
-import type { AzureIdentity } from "./llm-provider-api-key";
+import type { AzureIdentity, VertexAiSettings } from "./llm-provider-api-key";
 
 /**
  * GenAI operation names for tracing span names.
@@ -82,6 +82,11 @@ export interface CreateClientOptions {
    * when it names one and has no API key.
    */
   azureIdentity?: AzureIdentity | null;
+  /**
+   * The project, location and identity the request's Gemini connection uses
+   * on Vertex AI, when it names its own.
+   */
+  vertexAiSettings?: VertexAiSettings | null;
   /** Base URL override for the provider API */
   baseUrl?: string;
   /**

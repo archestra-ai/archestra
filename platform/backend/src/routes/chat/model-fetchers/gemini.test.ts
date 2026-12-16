@@ -244,6 +244,56 @@ describe("gemini model fetchers", () => {
     });
   });
 
+  describe("a keyless connection on Vertex AI", () => {
+    test("lists its own project and location instead of the API-key catalog", async () => {
+      config.llm.gemini.vertexAi.enabled = true;
+      config.llm.gemini.vertexAi.project = "deployment-project";
+      config.llm.gemini.vertexAi.location = "us-central1";
+      config.llm.gemini.vertexAi.allowGlobalEndpoint = false;
+      const pager = {
+        async *[Symbol.asyncIterator]() {
+          yield {
+            name: "publishers/google/models/gemini-2.5-flash",
+            displayName: "Gemini 2.5 Flash",
+          };
+          yield {
+            name: "publishers/google/models/gemini-embedding-001",
+            displayName: "Gemini Embedding 001",
+          };
+        },
+      };
+      mockCreateVertexClientForLocation.mockReturnValue({
+        models: {
+          list: vi.fn().mockResolvedValue(pager),
+          get: vi.fn().mockRejectedValue(new Error("Not found")),
+          countTokens: vi.fn().mockResolvedValue({ totalTokens: 1 }),
+        },
+      } as unknown as GoogleGenAI);
+      const vertexAiSettings = {
+        project: "second-project",
+        location: "europe-west4",
+        workloadIdentityProvider:
+          "projects/123456789/locations/global/workloadIdentityPools/aks-pool/providers/aks-provider",
+      };
+
+      const models = await fetchGeminiModels("", null, null, {
+        vertexAiSettings,
+      });
+
+      expect(models.map((model) => model.id)).toEqual([
+        "gemini-2.5-flash",
+        "gemini-embedding-001",
+      ]);
+      expect(mockFetch).not.toHaveBeenCalled();
+      // Every client — the listing and each probe — is the connection's.
+      expect(mockCreateVertexClientForLocation).toHaveBeenCalled();
+      for (const call of mockCreateVertexClientForLocation.mock.calls) {
+        expect(call[0]).toBe("europe-west4");
+        expect(call[4]).toBe(vertexAiSettings);
+      }
+    });
+  });
+
   describe("fetchGeminiModelsViaVertexAi", () => {
     beforeEach(() => {
       // These tests are about catalog assembly, not location routing, so every
@@ -638,6 +688,35 @@ describe("gemini model fetchers", () => {
         // An empty list would unlink every Gemini model from the system key;
         // the error keeps the linked models until Vertex AI answers again.
         await expect(fetchGeminiModelsViaVertexAi()).rejects.toBe(denied);
+      });
+
+      test("fails when the catalog lists but the project refuses every model", async () => {
+        // The publisher catalog answers any signed-in identity; only a call
+        // into the project shows whether this identity may use it.
+        const client = {
+          models: {
+            list: vi.fn().mockResolvedValue({
+              [Symbol.asyncIterator]: async function* () {
+                yield { name: "publishers/google/models/gemini-3.5-flash" };
+                yield { name: "publishers/google/models/gemini-embedding-001" };
+              },
+            }),
+            get: vi.fn().mockRejectedValue(new Error("Not found")),
+            countTokens: vi.fn(async ({ model }: { model: string }) => {
+              if (model === "gemini-embedding-001") {
+                throw Object.assign(new Error("Bad request"), { status: 400 });
+              }
+              throw Object.assign(new Error("Permission denied"), {
+                status: 403,
+              });
+            }),
+          },
+        } as unknown as GoogleGenAI;
+        mockCreateVertexClientForLocation.mockReturnValue(client);
+
+        await expect(fetchGeminiModelsViaVertexAi()).rejects.toThrow(
+          "Permission denied",
+        );
       });
 
       test("keeps the catalog of the location that still lists", async () => {

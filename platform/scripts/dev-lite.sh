@@ -730,16 +730,18 @@ start_backend() {
   local kubeconfig
   kubeconfig="$(lite_kubeconfig)"
   # A switch turned off by hand, in the environment or in .env, stays off.
+  # A resume keeps the decision of the stack: the kubeconfig kept is there
+  # only while Kubernetes was on, whatever its caller's environment says.
   if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] \
-    && [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" != false ]; then
+    && { [ "${KUBECONFIG_KEPT_ONLY:-0}" = 1 ] || [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" != false ]; }; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
     # The path only, in a file of its own name: a kubeconfig the developer
     # keeps in the state folder is never written over.
     printf '%s\n' "$kubeconfig" > "$STATE_DIR/kubeconfig-path"
-    # e2e counts on Kubernetes while the log of this start (start_session
-    # begins a new one) shows no failure of its runtime: a kubeconfig it
-    # cannot use turns the runtime off.
-    echo on > "$BACKEND_KUBERNETES_FILE"
+    # e2e counts on Kubernetes once the log of this start (start_session
+    # begins a new one) says that its runtime runs: a kubeconfig it cannot
+    # use turns the runtime off. The log level says which words it shows.
+    echo "on ${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info}" > "$BACKEND_KUBERNETES_FILE"
   else
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
     # Off, also by hand: a later resume stays off.
@@ -1501,12 +1503,13 @@ available_cpus() {
 
 # The last word of the Kubernetes runtime of the running backend in its
 # log: "running", "failed", or empty while it has said nothing since its
-# start. The log is this start's (start_session begins a new one). The
-# latest word wins: a backend that the watcher or the loop of start_backend
-# started again says its own. awk reads the whole log, so no pipe ends early.
+# start. The log is this start's (start_session begins a new one). A
+# backend that the watcher ("Stopping previous server...") or the loop of
+# start_backend ("backend exited (") started again says its own. awk reads
+# the whole log, so no pipe ends early.
 kubernetes_state() {
   [ -f "$LOG_DIR/backend.log" ] || return 0
-  awk '/backend exited \(/ { state = "" }
+  awk '/backend exited \(|Stopping previous server\.\.\./ { state = "" }
     /MCP Server Runtime is running/ { state = "running" }
     /Failed to load Kubernetes config|Failed to initialize MCP Server Runtime/ { state = "failed" }
     END { print state }' "$LOG_DIR/backend.log"
@@ -1514,9 +1517,14 @@ kubernetes_state() {
 
 # The runtime runs: it says so within DEV_LITE_KUBERNETES_WAIT seconds
 # (default 60). It connects to the cluster after /ready answers, so e2e
-# right after `up` waits for its word.
+# right after `up` waits for its word. At a log level above info
+# ($1) the backend does not say that it runs, only that it failed: no
+# failure is the answer then.
 kubernetes_runs() {
-  local waited=0 state
+  local level="${1:-info}" waited=0 state
+  case "$level" in
+    warn | error | fatal | silent) [ "$(kubernetes_state)" != failed ]; return ;;
+  esac
   while :; do
     state="$(kubernetes_state)"
     [ -n "$state" ] && break
@@ -1555,9 +1563,9 @@ cmd_e2e() {
   # kubeconfig that appears later does not turn it on in that backend, and
   # one it cannot use turns it off.
   if [ -z "${E2E_UNAVAILABLE+set}" ]; then
-    local unavailable=() kubernetes=off
-    read -r kubernetes < "$BACKEND_KUBERNETES_FILE" 2>/dev/null || true
-    if [ "$kubernetes" != on ] || ! kubernetes_runs; then
+    local unavailable=() kubernetes=off level=info
+    read -r kubernetes level < "$BACKEND_KUBERNETES_FILE" 2>/dev/null || true
+    if [ "$kubernetes" != on ] || ! kubernetes_runs "$level"; then
       unavailable+=(kubernetes)
     fi
     keycloak_requested || unavailable+=(keycloak)

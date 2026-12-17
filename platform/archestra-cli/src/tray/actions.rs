@@ -1796,7 +1796,25 @@ pub fn update_due(
     if !matches!(crate::update::UpdateLock::try_acquire(home), Ok(Some(_))) {
         return false;
     }
+    // `archestra` in the background updates by itself, once no tool call
+    // runs: an install from here would stop it in the middle of one. The
+    // tray icon starts again from the program it installs.
+    if background_updates(home) {
+        return false;
+    }
     runs.try_of_update(&update.sha256, Instant::now())
+}
+
+/// `archestra` in the background runs and updates by itself.
+#[cfg(not(test))]
+fn background_updates(home: &Path) -> bool {
+    crate::connect::install::runs_in_the_background(home)
+}
+
+/// In the tests nothing runs in the background.
+#[cfg(test)]
+fn background_updates(_home: &Path) -> bool {
+    false
 }
 
 /// An update waits for the tray icon: an installed program to start again
@@ -1830,7 +1848,12 @@ pub fn update_by_itself(seams: &Seams<'_>) -> After {
 /// Runs the update in its status.
 fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     let product = product(seams.env.home());
-    let ran = watched(seams, &["update", "--events"], &Cancel::default(), tracked);
+    let ran = watched(
+        seams,
+        &["update", "--events", "--auto"],
+        &Cancel::default(),
+        tracked,
+    );
     // `archestra` in the background took the update first: it installs the
     // program, and the next check starts the tray icon again from it.
     if ran.code == Some(i32::from(crate::update::BUSY_EXIT_CODE)) {
@@ -1841,23 +1864,28 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         let reason = update_failure(&tracked.status(), &ran);
         if installed_another(seams) {
             // The program is in place, and what came after it failed: the
-            // tray icon starts again from it now.
+            // tray icon starts again from it at the next check, once it is
+            // ready (a window opened meanwhile holds it).
             let version = match tracked.status().found() {
                 Some(Found::Newer(version)) => version,
                 _ => None,
             };
             let outcome = End::updated_with_failure(&product, version.as_deref(), reason);
             end(seams, tracked, outcome, false);
-            return After::Restart;
+            return After::AskAgain;
         }
         end(seams, tracked, End::update_failed(reason), false);
         return After::AskAgain;
     }
     if installed_another(seams) {
         // The status says that the tray icon starts again, until it does.
+        // The start again is the one of an installed program
+        // ([`super::instance::restart_for_installed`]): it waits until the
+        // tray icon is ready, as a window may have opened during the
+        // download.
         tracked.update(RunStatus::restarting);
         seams.desktop.status_changed(tracked);
-        return After::Restart;
+        return After::AskAgain;
     }
     let outcome = match tracked.status().found() {
         Some(Found::Newer(version)) => End::updated(&product, version.as_deref()),
@@ -5208,8 +5236,9 @@ mod tests {
         assert!(person.notices().is_empty());
 
         // Another program is installed: each step shows, and the window
-        // stays as it is until the tray icon starts again.
-        assert_eq!(update_by_itself(&seams), After::Restart);
+        // stays as it is until the tray icon starts again, at the next check
+        // once it is ready.
+        assert_eq!(update_by_itself(&seams), After::AskAgain);
         assert_eq!(
             last_window(&person),
             (
@@ -5232,7 +5261,11 @@ mod tests {
                 .expect("a window")
                 .running
         );
-        assert_eq!(program.runs(), ["update --events", "update --events"]);
+        // An update that no person asked for: only where Archestra allows it.
+        assert_eq!(
+            program.runs(),
+            ["update --events --auto", "update --events --auto"]
+        );
         // The steps came one after the other.
         let titles: Vec<String> = person
             .drawn
@@ -5347,7 +5380,7 @@ mod tests {
         });
         let person = Person::default();
         let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::Restart);
+        assert_eq!(update_by_itself(&seams), After::AskAgain);
         assert_eq!(
             person.texts(),
             [

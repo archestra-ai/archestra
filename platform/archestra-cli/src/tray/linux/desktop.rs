@@ -118,10 +118,40 @@ impl Screen {
             shown.insert(tracked.key().to_owned(), text.clone());
         }
         let title = status.product().to_owned();
-        std::thread::spawn(move || {
-            run_helper(helper, &helper.message(&title, &text));
-        });
+        // The key of a run of one app is its id; others start with "(".
+        let app = Some(tracked.key()).filter(|key| !key.starts_with('('));
+        let text = without_tray(&text, &title, app);
+        // Started now, not on a thread: the run of a link ends the process
+        // right after its last step, and the dialog must open before that.
+        // Its process lives on alone; nothing waits for the person.
+        let started = helper_command(helper)
+            .args(helper.message(&title, &text))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Err(error) = started {
+            warn!(%error, helper = helper.program(), "the dialog did not open");
+        }
     }
+}
+
+/// A text of the tray icon for a desktop with no tray: where it points to
+/// the menu of the icon for a sign-in, it names the command instead.
+fn without_tray(text: &str, product: &str, app: Option<&str>) -> String {
+    use super::super::model::SIGN_IN_ITEM;
+    let command = format!(
+        "archestra connect {} --sign-in in a terminal",
+        app.unwrap_or("<app>")
+    );
+    text.replace(
+        &format!("use {SIGN_IN_ITEM} in the menu of the {product} icon"),
+        &format!("run {command}"),
+    )
+    .replace(
+        &format!(" with {SIGN_IN_ITEM} in the menu"),
+        &format!(" by running {command}"),
+    )
 }
 
 impl Desktop for Screen {
@@ -411,4 +441,30 @@ pub(in crate::tray) fn tell(home: &Path, product: &str, text: &str) {
         return;
     }
     warn!(text, "nothing on this desktop can show the end of the run");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_tray;
+
+    /// A desktop with no tray has no menu: its dialogs name the command.
+    #[test]
+    fn a_dialog_with_no_tray_names_the_command_not_the_menu() {
+        assert_eq!(
+            without_tray(
+                "It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon.",
+                "Acme AI",
+                Some("claude-code"),
+            ),
+            "It is set up. To sign it in, run archestra connect claude-code --sign-in in a terminal."
+        );
+        assert_eq!(
+            without_tray(
+                "Cancelled. Claude Code stays set up: try again with Sign in to the MCP gateway in the menu.",
+                "Acme AI",
+                None,
+            ),
+            "Cancelled. Claude Code stays set up: try again by running archestra connect <app> --sign-in in a terminal."
+        );
+    }
 }

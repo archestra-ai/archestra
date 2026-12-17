@@ -113,7 +113,7 @@ pub const RETRY_WAITS: [Duration; 4] = [
 /// The longest `archestra update` waits for the downloaded program to
 /// install itself. One that hangs (a system tool that does not answer) is
 /// stopped, so the lock of the update and the tray icon are free again.
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// The wait before the next try, after `tries` tries, by `waits`
 /// ([`RETRY_WAITS`]). No try yet: no wait.
@@ -148,6 +148,10 @@ pub struct UpdateArgs {
     pub check: bool,
     /// Print the steps as JSON lines, for the tray icon.
     pub events: bool,
+    /// An update that no person asked for (the tray icon's): only when
+    /// Archestra allows automatic updates (`auto_update` of the program it
+    /// serves), as `archestra` in the background does.
+    pub auto: bool,
 }
 
 /// A step of the update, as `--events` names it.
@@ -423,7 +427,41 @@ impl UpdateLock {
             Err(TryLockError::Error(error)) => Err(error),
         }
     }
+
+    /// Takes the lock for the install of a downloaded program, which may
+    /// have stopped the `archestra` in the background that held it (the
+    /// install on Windows stops it before the copy). It waits for the
+    /// lock at most `wait`. `None`: `archestra update` started this
+    /// install and holds the lock for it ([`LOCK_HELD_VAR`]), or the lock
+    /// did not come free in time; the install goes on without it.
+    pub fn for_install(home: &Path, wait: Duration) -> Option<Self> {
+        if std::env::var_os(LOCK_HELD_VAR).is_some() {
+            return None;
+        }
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            match Self::try_acquire(home) {
+                Ok(Some(lock)) => return Some(lock),
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Ok(None) => {
+                    warn!("the lock of the update did not come free: the install goes on");
+                    return None;
+                }
+                Err(error) => {
+                    warn!(%error, "cannot take the lock of the update: the install goes on");
+                    return None;
+                }
+            }
+        }
+    }
 }
+
+/// Set by `archestra update` for the downloaded program it starts: it holds
+/// [`UpdateLock`] until that program ends, so the install does not wait for
+/// it.
+pub const LOCK_HELD_VAR: &str = "ARCHESTRA_UPDATE_LOCK_HELD";
 
 /// The exit code of `archestra update` when another update is in work: that
 /// one installs the program, so the tray icon says nothing of this one.
@@ -555,6 +593,9 @@ pub struct AutoUpdate {
     /// The waits before the next try of a program that did not install:
     /// [`RETRY_WAITS`]; tests use short ones.
     pub retry_waits: &'static [Duration],
+    /// How long the lock of an install stays when the install did not end
+    /// this process: [`INSTALL_TIMEOUT`]; tests use a short one.
+    pub install_wait: Duration,
 }
 
 /// A wait of about `wait`: from 75% to 125% of it, by `chance` (from 0 to
@@ -578,7 +619,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
     let home = auto_update.home.as_path();
     // The lock of the update whose program installs itself now, which ends
     // this process: held until then, so no other update starts meanwhile.
-    let mut installing: Option<UpdateLock> = None;
+    let mut installing: Option<(UpdateLock, std::time::Instant)> = None;
     loop {
         match check(home).await {
             Ok(Some(update)) => {
@@ -596,7 +637,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                         Ok(Some(lock)) => match download(home, &update).await {
                             Ok(downloaded) => match install(auto_update, &update, &downloaded) {
                                 Ok(()) => {
-                                    installing = Some(lock);
+                                    installing = Some((lock, std::time::Instant::now()));
                                     info!(
                                         version = update.version.as_deref().unwrap_or("unknown"),
                                         "the new program installs itself; this archestra ends soon"
@@ -615,9 +656,16 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
             Err(error) => warn!(%error, "cannot ask Archestra for its program"),
         }
         tokio::time::sleep(jittered(auto_update.interval, fastrand::f64())).await;
-        // An install takes seconds: one that did not end this process by
-        // now does not hold back the next update.
-        drop(installing.take());
+        // An install takes seconds, and ends this process. One that did not
+        // end it within the time an install may take ([`INSTALL_TIMEOUT`])
+        // failed: it no longer holds back the next update. Until then the
+        // lock stays, so no other update overlaps a slow install.
+        if installing
+            .as_ref()
+            .is_some_and(|(_, at)| at.elapsed() >= auto_update.install_wait)
+        {
+            drop(installing.take());
+        }
     }
 }
 
@@ -710,6 +758,12 @@ pub enum UpdateCommandError {
         "the new program is installed, but it did not start archestra in the background again ({0}); run `archestra install` to start it"
     )]
     NotStartedAgain(std::process::ExitStatus),
+    /// The downloaded program kept the installed one, which may be newer:
+    /// nothing changed.
+    #[error(
+        "the installed program stayed in place: it may be newer than the downloaded one (it did not say its version in time); the next check tries again"
+    )]
+    Kept,
     /// The downloaded program did not end in time, and was stopped.
     #[error(
         "the downloaded program did not finish installing itself within {} minutes and was stopped; the next check tries again",
@@ -770,8 +824,13 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     // background, also when this command runs from another copy.
     let installed = Own::installed(&home);
     let present = layout::program_path(&home).is_file();
-    let nothing = nothing_to_update(served.as_ref(), installed.as_ref(), present);
-    let update = update_of(served, installed.as_ref());
+    let allowed = !args.auto || served.as_ref().is_some_and(|served| served.auto_update);
+    let nothing = if allowed {
+        nothing_to_update(served.as_ref(), installed.as_ref(), present)
+    } else {
+        "Archestra does not allow automatic updates: nothing to update. Run archestra update to update now."
+    };
+    let update = update_of(served, installed.as_ref()).filter(|_| allowed);
     report.done(Step::Check);
     report.found(update.as_ref());
     let Some(update) = update else {
@@ -795,6 +854,9 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     report.working(Step::Install);
     let mut command = Command::new(&downloaded);
     command.args(install_arguments());
+    // This run holds the lock until the program ends: the install does not
+    // wait for it.
+    command.env(LOCK_HELD_VAR, "1");
     crate::bridge::process_tree::share_console(&mut command);
     if args.events {
         // Stdout is the events: what the program that installs itself
@@ -821,6 +883,12 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         } else {
             UpdateCommandError::Install(status)
         });
+    }
+    // A setup keeps an installed program that may be newer (one that did
+    // not say its version in time): the downloaded one then never took its
+    // place, though its run went well.
+    if !installed_is(&home, &update.sha256) {
+        return Err(UpdateCommandError::Kept);
     }
     report.done(Step::Install);
     report.say(&updated_message(&update));

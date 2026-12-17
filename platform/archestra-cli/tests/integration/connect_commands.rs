@@ -2103,6 +2103,17 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
     // updates it.
     world.mock.serve_program(newer);
     world.mock.set_manifest(serves.clone());
+    // This Archestra does not allow automatic updates (`auto_update` is
+    // false): the update that no person asked for, the tray icon's, does
+    // nothing, and says why.
+    let (code, out, err) = run(downloaded, &["update", "--auto"]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(
+        out.contains("Archestra does not allow automatic updates"),
+        "{out}"
+    );
+    assert_eq!(run(&installed, &["--version"]).1.trim(), "archestra 9.9.8");
+    // A person who asks updates all the same.
     let (code, out, err) = run(downloaded, &["update"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(

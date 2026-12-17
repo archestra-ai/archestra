@@ -990,11 +990,28 @@ fn any_in_work(apps: &[AppLine]) -> bool {
 /// other clients are set up. A client that the program cannot connect to
 /// the current deployment has no line: one that the deployment does not
 /// offer, and one that it sets up on its Connect page only.
+///
+/// Under a client with a run in work, its steps follow as notes: the step
+/// that waits for the person, with the code to compare and the address when
+/// the browser did not open. The tray icon shows no notification, so the
+/// menu is the one place that has them.
 fn clients_entries(state: &State) -> Vec<Entry> {
     let entries: Vec<Entry> = state
         .apps
         .iter()
-        .filter_map(|app| app_line(app, state.signs))
+        .flat_map(|app| {
+            let Some(line) = app_line(app, state.signs) else {
+                return Vec::new();
+            };
+            let mut lines = vec![line];
+            for step in &app.run {
+                lines.push(Entry::Note(format!("{} · {}", step.label, step.state)));
+                if let Some(note) = &step.note {
+                    lines.push(Entry::Note(note.clone()));
+                }
+            }
+            lines
+        })
         .collect();
     if entries.is_empty() {
         return vec![Entry::Note(NO_CLIENTS.to_owned())];
@@ -2416,6 +2433,10 @@ mod tests {
                 // Each client is one line: its sign says its state.
                 "[claude-code Needs] Claude Code",
                 "[codex Working] Codex",
+                // A run in work shows its steps under the client, with the
+                // code to compare: no notification carries it.
+                "Approval in the browser · Waiting for you",
+                "Check that the page shows the code ABCD-1234.",
                 "[cursor Off] Cursor",
             ]
         );

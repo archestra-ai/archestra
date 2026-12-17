@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::manifest::version;
 use super::plan::PROGRAM_VERSION;
 use crate::bridge::autostart;
 use crate::{layout, shell_path, update};
@@ -91,7 +90,7 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
         // A program from before `--version` gives none: it is older. One
         // that does not answer in time may be newer: it stays.
         let installed = probe_version(&target);
-        let own = version(own_version);
+        let own = update::version_core(own_version);
         // The same version with other bytes is another build of it: the
         // one the person runs now wins, or the installed program could
         // lack what this one registers it for (links, for one).
@@ -287,9 +286,12 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
         return Probe::Unknown;
     };
     if code != 0 {
-        // A crash on Windows ends with a status code (0xC0000005 and the
-        // like), not a signal: not an answer either.
-        if cfg!(windows) && (code as u32) >= 0xC000_0000 {
+        // A crash on Windows ends with a status code (0xC0000005, a
+        // breakpoint 0x80000003 and the like), not a signal: not an answer
+        // either.
+        // 0x8000_0000 and up are the exception statuses (a breakpoint,
+        // 0x80000003, too).
+        if cfg!(windows) && (code as u32) >= 0x8000_0000 {
             return Probe::Unknown;
         }
         return Probe::Unnamed;
@@ -335,8 +337,11 @@ pub fn version_text() -> String {
     format!("archestra {PROGRAM_VERSION}")
 }
 
+/// The version of the first line of `archestra --version`, as every
+/// updater reads one ([`update::version_core`]): a build `0.6.0-dev` or
+/// `0.6.0+build.1` is of version `0.6.0`.
 fn version_line(text: &str) -> Option<(u64, u64, u64)> {
-    version(text.lines().next()?.strip_prefix("archestra ")?)
+    update::version_core(text.lines().next()?.strip_prefix("archestra ")?)
 }
 
 #[cfg(test)]
@@ -345,7 +350,10 @@ mod tests {
 
     #[test]
     fn the_version_line_is_read_back() {
-        assert_eq!(version_line(&version_text()), version(PROGRAM_VERSION));
+        assert_eq!(
+            version_line(&version_text()),
+            update::version_core(PROGRAM_VERSION)
+        );
         assert_eq!(version_line("archestra 0.2.0\n"), Some((0, 2, 0)));
         assert_eq!(version_line("unknown command: --version"), None);
         assert_eq!(version_line(""), None);
@@ -386,6 +394,16 @@ mod tests {
         assert_eq!(answered(&named), Probe::Named((0, 3, 1)));
         let unnamed = program(dir.path(), "unnamed", "#!/bin/sh\nexit 2\n");
         assert_eq!(answered(&unnamed), Probe::Unnamed);
+        // A build of a developer, or with build metadata, is of its version:
+        // it is no program from before `--version`.
+        let dev = program(dir.path(), "dev", "#!/bin/sh\necho 'archestra 0.6.0-dev'\n");
+        assert_eq!(answered(&dev), Probe::Named((0, 6, 0)));
+        let built = program(
+            dir.path(),
+            "built",
+            "#!/bin/sh\necho 'archestra 0.6.0+build.1'\n",
+        );
+        assert_eq!(answered(&built), Probe::Named((0, 6, 0)));
         let garbled = program(dir.path(), "garbled", "#!/bin/sh\necho 'something else'\n");
         assert_eq!(answered(&garbled), Probe::Unnamed);
         let slow = program(

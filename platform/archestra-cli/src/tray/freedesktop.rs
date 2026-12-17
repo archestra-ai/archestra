@@ -1026,18 +1026,20 @@ mod tests {
                 "  6  [type=separator]",
                 "  7 Clients · Working [children-display=submenu]",
                 "    8 Claude Code · Connecting [enabled=false icon-data=claude-code]",
-                "    9 Codex · Not connected [enabled=false icon-data=codex]",
-                "  10 Local MCP bridge [children-display=submenu]",
-                "    11 Stopped [enabled=false]",
-                "    12 Start []",
-                "  13  [type=separator]",
-                "  14 Start at login [toggle-type=checkmark toggle-state=1]",
+                "    9 Approval in the browser · Working [enabled=false]",
+                "    10 Check that the page shows the code ABCD-1234. [enabled=false]",
+                "    11 Codex · Not connected [enabled=false icon-data=codex]",
+                "  12 Local MCP bridge [children-display=submenu]",
+                "    13 Stopped [enabled=false]",
+                "    14 Start []",
+                "  15  [type=separator]",
+                "  16 Start at login [toggle-type=checkmark toggle-state=1]",
                 concat!(
-                    "  15 Version ",
+                    "  17 Version ",
                     env!("CARGO_PKG_VERSION"),
                     " [enabled=false]"
                 ),
-                "  16 Quit []",
+                "  18 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
@@ -1110,7 +1112,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(9).expect("the line of Codex");
+        let codex = before.find(11).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1126,7 +1128,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(9).expect("the same line").icon,
+            after.find(11).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1386,12 +1388,12 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let start_bridge = before
-            .find(12)
+            .find(14)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 16;
+        let quit = 18;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1406,7 +1408,7 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&start_bridge), Some(12));
+        assert_eq!(find(&start_bridge), Some(14));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(8).is_none());
@@ -1422,7 +1424,7 @@ mod tests {
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(14).expect("the start at login");
+        let switch = after.find(16).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1452,7 +1454,7 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(14, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(16, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1472,7 +1474,7 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [7, 10]);
+        assert_eq!(submenus, [7, 12]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());

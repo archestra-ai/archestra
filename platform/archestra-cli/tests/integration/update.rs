@@ -59,6 +59,9 @@ fn run_auto_update_with(
         // Often: only the schedule of the tries stops the next one.
         interval: Duration::from_millis(50),
         retry_waits,
+        // The install of the tests does not end the process: its lock
+        // stays this long.
+        install_wait: Duration::ZERO,
     };
     tokio::spawn(async move {
         let in_flight = AtomicUsize::new(0);

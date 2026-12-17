@@ -454,6 +454,8 @@ Options:
   --context <name>  The Archestra of this context, for this run.
   --url <url>       The address of Archestra, for this run.
   --events          Print the steps as JSON lines, for another program.
+  --auto            Update only when Archestra allows automatic updates, as
+                    the tray icon does.
   -h, --help        Show this text.";
 
 const TRAY_HELP: &str = "\
@@ -1499,6 +1501,7 @@ fn parse_update(mut arguments: impl Iterator<Item = String>) -> Result<Invocatio
             "--host" => args.host = Some(arguments.next().ok_or(refuse("--host needs a host"))?),
             "--check" => args.check = true,
             "--events" => args.events = true,
+            "--auto" => args.auto = true,
             "-h" | "--help" => return Ok(Invocation::Help(Help::Update)),
             _ => {
                 return Err(CliError::UnknownArgument {
@@ -2268,6 +2271,14 @@ mod tests {
             Ok(Invocation::Run(Command::Update(UpdateArgs {
                 check: true,
                 events: true,
+                ..UpdateArgs::default()
+            })))
+        );
+        assert_eq!(
+            parse_strs(&["update", "--events", "--auto"]),
+            Ok(Invocation::Run(Command::Update(UpdateArgs {
+                events: true,
+                auto: true,
                 ..UpdateArgs::default()
             })))
         );

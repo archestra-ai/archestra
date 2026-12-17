@@ -17,11 +17,7 @@ import {
 import { LlmProviderApiKeyDropdown } from "@/components/llm-provider-api-key-dropdown";
 import { Button } from "@/components/ui/button";
 import { DialogBody, DialogStickyFooter } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -256,38 +252,37 @@ function ConfigureForm({
             {limitedTier && (
               <InlineNotice variant="info">
                 <Info />
-                <InlineNoticeBody>
-                  <span className="font-medium">
-                    {limitedTier.kind === "responses-only"
-                      ? `${limitedTier.name} is served only on the Responses API`
-                      : `${limitedTier.name} takes tools only on the Responses API`}
-                  </span>
-                  <InlineNoticeText>
-                    {limitedTier.kind === "responses-only"
-                      ? "While it is a tier, the router serves Responses requests only. Chat completions requests are refused, and chats and agents on the router are not routed."
-                      : "While it is a tier, chats and agents on the router are not routed. Requests to the Unified Model API still are."}
-                  </InlineNoticeText>
-                </InlineNoticeBody>
+                <span className="font-medium">
+                  {limitedTier.kind === "responses-only"
+                    ? `${limitedTier.name} is served only on the Responses API`
+                    : `${limitedTier.name} takes tools only on the Responses API`}
+                </span>
+                <InlineNoticeText>
+                  {limitedTier.kind === "responses-only"
+                    ? "While it is a tier, the router serves Responses requests only. Chat completions requests are refused, and chats and agents on the router are not routed."
+                    : "While it is a tier, chats and agents on the router are not routed. Requests to the Unified Model API still are."}
+                </InlineNoticeText>
               </InlineNotice>
             )}
             {unsharedKey && (
-              <InlineNotice>
+              <InlineNotice
+                action={
+                  <Link
+                    href="/llm/model-providers"
+                    className="text-primary hover:underline"
+                  >
+                    Model Providers
+                  </Link>
+                }
+              >
                 <TriangleAlert />
-                <InlineNoticeBody>
-                  <span className="font-medium">
-                    {`"${unsharedKey.name}" is not shared with the whole organization`}
-                  </span>
-                  <InlineNoticeText>
-                    The router keeps running on it, but changing the tiers needs
-                    organization-wide keys.
-                  </InlineNoticeText>
-                </InlineNoticeBody>
-                <Link
-                  href="/llm/model-providers"
-                  className="ml-auto text-primary hover:underline"
-                >
-                  Model Providers
-                </Link>
+                <span className="font-medium">
+                  {`"${unsharedKey.name}" is not shared with the whole organization`}
+                </span>
+                <InlineNoticeText>
+                  The router keeps running on it, but changing the tiers needs
+                  organization-wide keys.
+                </InlineNoticeText>
               </InlineNotice>
             )}
           </section>

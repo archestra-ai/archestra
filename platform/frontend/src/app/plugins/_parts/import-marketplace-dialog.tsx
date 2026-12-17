@@ -56,11 +56,7 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { FieldDescription } from "@/components/ui/field-description";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -724,16 +720,14 @@ export function ImportMarketplaceDialog({
             <ImportSettings>
               {selectionLimitReached &&
                 totalImportable > PLUGIN_MARKETPLACE_IMPORT_LIMIT && (
-                  <InlineNotice className="items-start">
-                    <AlertTriangle className="mt-0.5" />
-                    <InlineNoticeBody>
-                      <span className="font-medium">
-                        {PLUGIN_MARKETPLACE_IMPORT_LIMIT}-plugin import limit
-                      </span>
-                      <InlineNoticeText>
-                        Import this batch, then reopen for the next.
-                      </InlineNoticeText>
-                    </InlineNoticeBody>
+                  <InlineNotice>
+                    <AlertTriangle />
+                    <span className="font-medium">
+                      {PLUGIN_MARKETPLACE_IMPORT_LIMIT}-plugin import limit
+                    </span>
+                    <InlineNoticeText>
+                      Import this batch, then reopen for the next.
+                    </InlineNoticeText>
                   </InlineNotice>
                 )}
 

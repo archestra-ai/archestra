@@ -28,11 +28,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { SecretInput, SecretTextarea } from "@/components/ui/secret-input";
 import {
@@ -495,14 +491,12 @@ export function EditConnectorDialog({
           <>
             <InlineNotice>
               <AlertTriangle />
-              <InlineNoticeBody>
-                <span className="font-medium">Migrate before Summer ’27</span>
-                <InlineNoticeText>
-                  Existing username/password connectors can continue while
-                  Salesforce allows SOAP login. Salesforce retires it in Summer
-                  ’27. New connectors require OAuth.
-                </InlineNoticeText>
-              </InlineNoticeBody>
+              <span className="font-medium">Migrate before Summer ’27</span>
+              <InlineNoticeText>
+                Existing username/password connectors can continue while
+                Salesforce allows SOAP login. Salesforce retires it in Summer
+                ’27. New connectors require OAuth.
+              </InlineNoticeText>
             </InlineNotice>
             <FormField
               control={form.control}

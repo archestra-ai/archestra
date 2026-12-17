@@ -6,11 +6,7 @@ import { format } from "date-fns/format";
 import { startOfDay } from "date-fns/startOfDay";
 import { ArrowRight, Info, Loader2 } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Progress } from "@/components/ui/progress";
 import {
   RadioGroup,
@@ -498,10 +494,8 @@ function AvailabilityNotice({
   return (
     <InlineNotice variant="info">
       <Info />
-      <InlineNoticeBody>
-        <span className="font-medium">{notice.title}</span>
-        <InlineNoticeText>{notice.text}</InlineNoticeText>
-      </InlineNoticeBody>
+      <span className="font-medium">{notice.title}</span>
+      <InlineNoticeText>{notice.text}</InlineNoticeText>
     </InlineNotice>
   );
 }
@@ -559,12 +553,10 @@ function LatestBackfill({ backfill }: { backfill: ModelCostBackfill }) {
     return (
       <InlineNotice variant="error">
         <Info />
-        <InlineNoticeBody>
-          <span className="font-medium">The last recompute stopped</span>
-          <InlineNoticeText>
-            {`${backfill.rowsUpdated.toLocaleString("en-US")} requests were updated before it stopped. Pick a range and save to run it again.`}
-          </InlineNoticeText>
-        </InlineNoticeBody>
+        <span className="font-medium">The last recompute stopped</span>
+        <InlineNoticeText>
+          {`${backfill.rowsUpdated.toLocaleString("en-US")} requests were updated before it stopped. Pick a range and save to run it again.`}
+        </InlineNoticeText>
       </InlineNotice>
     );
   }

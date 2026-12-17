@@ -98,17 +98,21 @@ function ReadableServiceAccountField({
         searchPlaceholder="Search service accounts…"
       />
       {isError && (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => void refetch()}
+            >
+              Retry
+            </Button>
+          }
+        >
           <AlertTriangle />
           <InlineNoticeText>Could not load service accounts.</InlineNoticeText>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => void refetch()}
-          >
-            Retry
-          </Button>
         </InlineNotice>
       )}
     </div>

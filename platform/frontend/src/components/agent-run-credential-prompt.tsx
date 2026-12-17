@@ -117,16 +117,20 @@ export function AgentRuntimeCredentialPrompt({
     // Their own sign-in is all that is missing, so it is offered here, as on
     // the agent's page. Signing in refreshes the setup check.
     return (
-      <InlineNotice variant="warning">
+      <InlineNotice
+        variant="warning"
+        action={
+          <SubscriptionSignInButton
+            kind={missingSubscription}
+            size="xs"
+            variant="outline"
+            className="bg-background"
+          />
+        }
+      >
         <AlertTriangle />
         <span className="font-medium">Sign in to run this agent</span>
         {accountError && <InlineNoticeText>{accountError}</InlineNoticeText>}
-        <SubscriptionSignInButton
-          kind={missingSubscription}
-          size="xs"
-          variant="outline"
-          className="ml-auto shrink-0 bg-background"
-        />
       </InlineNotice>
     );
   }
@@ -136,7 +140,14 @@ export function AgentRuntimeCredentialPrompt({
     // runs yet. Both pickers are on the agent's page, on the card for their
     // account, so the notice leads there.
     return (
-      <InlineNotice variant="warning">
+      <InlineNotice
+        variant="warning"
+        action={
+          <Button asChild size="xs" variant="outline" className="bg-background">
+            <Link href={`/agents/${agentId}`}>Open agent</Link>
+          </Button>
+        }
+      >
         <AlertTriangle />
         <span className="font-medium">
           {accountErrorFromConnection
@@ -146,14 +157,6 @@ export function AgentRuntimeCredentialPrompt({
             : "Choose a model to run this agent"}
         </span>
         <InlineNoticeText>{accountError}</InlineNoticeText>
-        <Button
-          asChild
-          size="xs"
-          variant="outline"
-          className="ml-auto shrink-0 bg-background"
-        >
-          <Link href={`/agents/${agentId}`}>Open agent</Link>
-        </Button>
       </InlineNotice>
     );
   }
@@ -162,7 +165,22 @@ export function AgentRuntimeCredentialPrompt({
     // The backend's message names the fix; the title only says whose it is.
     return (
       <>
-        <InlineNotice variant="warning">
+        <InlineNotice
+          variant="warning"
+          action={
+            accountErrorFromChoice && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="bg-background"
+                onClick={() => setChoosingAccount(true)}
+              >
+                Choose account
+              </Button>
+            )
+          }
+        >
           <AlertTriangle />
           <span className="font-medium">
             {accountErrorFromChoice
@@ -170,17 +188,6 @@ export function AgentRuntimeCredentialPrompt({
               : "This agent's account cannot run"}
           </span>
           <InlineNoticeText>{accountError}</InlineNoticeText>
-          {accountErrorFromChoice && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="ml-auto shrink-0 bg-background"
-              onClick={() => setChoosingAccount(true)}
-            >
-              Choose account
-            </Button>
-          )}
         </InlineNotice>
         {choosingAccount && (
           <AgentRuntimeCredentialsDialog
@@ -240,7 +247,19 @@ export function AgentRuntimeCredentialPrompt({
         </InlineNotice>
       )}
       {connectable.length > 0 && (
-        <InlineNotice>
+        <InlineNotice
+          action={
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="bg-background"
+              onClick={() => setConnecting(true)}
+            >
+              {allConnectableOptionalReconnect ? "Reconnect" : "Connect"}
+            </Button>
+          }
+        >
           <KeyRound />
           <span className="font-medium">
             {allConnectableOptionalReconnect
@@ -252,15 +271,6 @@ export function AgentRuntimeCredentialPrompt({
                 : `${connectable.length} connections are required`}
           </span>
           <InlineNoticeText>{helperText}</InlineNoticeText>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            className="ml-auto shrink-0 bg-background"
-            onClick={() => setConnecting(true)}
-          >
-            {allConnectableOptionalReconnect ? "Reconnect" : "Connect"}
-          </Button>
         </InlineNotice>
       )}
       {connecting && (
@@ -296,7 +306,22 @@ export function AgentRuntimePreflightError({
 }) {
   const refusal = getApiRefusal(error);
   return (
-    <InlineNotice variant="error">
+    <InlineNotice
+      variant="error"
+      action={
+        refusal !== "forbidden" && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="bg-background"
+            onClick={onRetry}
+          >
+            Retry
+          </Button>
+        )
+      }
+    >
       <AlertTriangle />
       <span className="font-medium">
         Can&apos;t check this agent&apos;s setup
@@ -308,17 +333,6 @@ export function AgentRuntimePreflightError({
             ? "Your session ended. Sign in again to continue."
             : "Check your internet connection and try again."}
       </InlineNoticeText>
-      {refusal !== "forbidden" && (
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          className="ml-auto shrink-0 bg-background"
-          onClick={onRetry}
-        >
-          Retry
-        </Button>
-      )}
     </InlineNotice>
   );
 }

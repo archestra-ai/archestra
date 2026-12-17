@@ -28,7 +28,20 @@ export function AgentRuntimeUnavailableNotice({
     : capabilities?.agentSandbox?.message;
 
   return (
-    <InlineNotice variant="info" mobileLayout="stacked" className={className}>
+    <InlineNotice
+      variant="info"
+      className={className}
+      action={
+        canInspectCluster && (
+          <ExternalDocsLink
+            href={setupDocsUrl}
+            className="underline underline-offset-2"
+          >
+            Install controller
+          </ExternalDocsLink>
+        )
+      }
+    >
       <Info />
       <InlineNoticeText>
         <span className="font-medium">Some agent options are unavailable.</span>{" "}
@@ -38,16 +51,6 @@ export function AgentRuntimeUnavailableNotice({
             : "Ask an administrator to install the Agent Sandbox controller."}
         </span>
       </InlineNoticeText>
-      {canInspectCluster && (
-        <span className="ml-auto" data-slot="inline-notice-action">
-          <ExternalDocsLink
-            href={setupDocsUrl}
-            className="underline underline-offset-2"
-          >
-            Install controller
-          </ExternalDocsLink>
-        </span>
-      )}
       {canInspectCluster && diagnostics && (
         <InlineNoticeDetails expandOnMobile>{diagnostics}</InlineNoticeDetails>
       )}

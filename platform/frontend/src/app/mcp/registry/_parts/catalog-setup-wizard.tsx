@@ -39,11 +39,7 @@ import {
   EmptyHeader,
   EmptyMedia,
 } from "@/components/ui/empty";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { InlineNoticeDetails } from "@/components/ui/inline-notice-details";
 import { PermissionButton } from "@/components/ui/permission-button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -425,30 +421,26 @@ export function TestConnectionStep({ item }: { item: CatalogItem }) {
         </div>
       ) : status === "error" ? (
         <div className="flex flex-col gap-3">
-          <InlineNotice variant="error">
+          <InlineNotice
+            variant="error"
+            action={
+              <Button variant="outline" size="sm" onClick={startInstall}>
+                <RotateCcw />
+                Retry
+              </Button>
+            }
+          >
             <CircleAlert />
-            <InlineNoticeBody>
-              <span className="font-medium">Connection failed</span>
-              <InlineNoticeText>
-                {failureSummary({
-                  hasLogs: showFailureLogs,
-                  status: targetStatus,
-                })}
-              </InlineNoticeText>
-            </InlineNoticeBody>
+            <span className="font-medium">Connection failed</span>
+            <InlineNoticeText>
+              {failureSummary({
+                hasLogs: showFailureLogs,
+                status: targetStatus,
+              })}
+            </InlineNoticeText>
             <InlineNoticeDetails label="error">
               {target?.localInstallationError ?? "Installation failed"}
             </InlineNoticeDetails>
-            <Button
-              data-slot="inline-notice-action"
-              variant="outline"
-              size="sm"
-              className="ml-auto"
-              onClick={startInstall}
-            >
-              <RotateCcw />
-              Retry
-            </Button>
           </InlineNotice>
           {showFailureLogs && target && (
             <TestConnectionLogs

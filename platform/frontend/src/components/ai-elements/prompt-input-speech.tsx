@@ -314,12 +314,16 @@ export function PromptInputSpeechButton({
       ) : null}
       {error && (
         <div className="absolute bottom-full right-0 z-20 mb-2 w-[min(22rem,calc(100vw-2rem))]">
-          <InlineNotice variant="error">
+          <InlineNotice
+            variant="error"
+            action={
+              <Button type="button" size="xs" variant="ghost" onClick={start}>
+                <span>Retry</span>
+              </Button>
+            }
+          >
             <AlertCircleIcon />
             <InlineNoticeText>{state.error}</InlineNoticeText>
-            <Button type="button" size="xs" variant="ghost" onClick={start}>
-              <span>Retry</span>
-            </Button>
           </InlineNotice>
         </div>
       )}

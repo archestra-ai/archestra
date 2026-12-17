@@ -65,11 +65,7 @@ import { BulkActionsScope } from "@/components/ui/bulk-actions-context";
 import { createSelectColumn } from "@/components/ui/bulk-select-column";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { InlineTag } from "@/components/ui/inline-tag";
 import { PermissionButton } from "@/components/ui/permission-button";
 import {
@@ -1112,15 +1108,13 @@ export default function ApiKeysPage() {
                 <>
                   <InlineNotice variant="neutral">
                     <Info />
-                    <InlineNoticeBody>
-                      <span className="font-medium">
-                        Configured through environment variables
-                      </span>
-                      <InlineNoticeText>
-                        Change this key's credentials in the deployment's
-                        environment. Here you choose who can reach it.
-                      </InlineNoticeText>
-                    </InlineNoticeBody>
+                    <span className="font-medium">
+                      Configured through environment variables
+                    </span>
+                    <InlineNoticeText>
+                      Change this key's credentials in the deployment's
+                      environment. Here you choose who can reach it.
+                    </InlineNoticeText>
                   </InlineNotice>
                   {editAccessSection}
                 </>

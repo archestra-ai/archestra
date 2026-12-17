@@ -101,29 +101,35 @@ export function ProviderAuthRequiredCard({
     : undefined;
 
   return (
-    <InlineNotice className={cn("items-start", !isPreflight && "my-2")}>
-      <KeyRound className="mt-0.5" />
-      <div className="min-w-0 flex-1 space-y-2">
-        <div>
-          <p className="font-medium">
-            Connect {providerLabel}
-            {isPreflight && agentName ? ` to use ${agentName}` : ""}
-          </p>
-          <InlineNoticeText className="block">
-            {isPreflight
-              ? `This agent uses a personal ${providerLabel} subscription. Connect your own account before sending a message; your account is never shared with other users.`
-              : `${providerLabel} is per-user — connect your own account to use this model, then send your message again.`}
-          </InlineNoticeText>
-        </div>
-
-        {turnedOff ? (
-          <InlineNoticeText className="block">
-            {personalSubscriptionTurnedOffMessage(
-              providerCatalog.overrides,
-              provider,
-            )}
-          </InlineNoticeText>
-        ) : subscriptionKind ? (
+    <InlineNotice
+      className={cn(!isPreflight && "my-2")}
+      action={
+        !turnedOff && !subscriptionKind ? (
+          <Button asChild type="button" variant="outline" size="sm">
+            <a href="/llm/model-providers">Connect in Model Providers</a>
+          </Button>
+        ) : null
+      }
+    >
+      <KeyRound />
+      <span className="font-medium">
+        Connect {providerLabel}
+        {isPreflight && agentName ? ` to use ${agentName}` : ""}
+      </span>
+      <InlineNoticeText>
+        {isPreflight
+          ? `This agent uses a personal ${providerLabel} subscription. Connect your own account before sending a message; your account is never shared with other users.`
+          : `${providerLabel} is per-user — connect your own account to use this model, then send your message again.`}
+      </InlineNoticeText>
+      {turnedOff ? (
+        <InlineNoticeText>
+          {personalSubscriptionTurnedOffMessage(
+            providerCatalog.overrides,
+            provider,
+          )}
+        </InlineNoticeText>
+      ) : subscriptionKind ? (
+        <div className="pt-1.5">
           <SubscriptionSignIn
             kind={subscriptionKind}
             disabled={createKey.isPending || reconnectKey.isPending}
@@ -157,12 +163,8 @@ export function ProviderAuthRequiredCard({
               onConnected?.();
             }}
           />
-        ) : (
-          <Button asChild type="button" variant="outline" size="sm">
-            <a href="/llm/model-providers">Connect in Model Providers</a>
-          </Button>
-        )}
-      </div>
+        </div>
+      ) : null}
     </InlineNotice>
   );
 }

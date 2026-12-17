@@ -77,7 +77,7 @@ The program keeps itself up to date from the Archestra of the current context, b
 1. Archestra names the program it serves for this system and CPU: its version and the SHA-256 of its file (each sync answer of the MCP bridge: `program: { version, sha256, auto_update }`; `GET /api/archestra-cli/<target>/info`; the manifest's `programVersion` and `programSha256`). With each request the MCP bridge sends its system and CPU (`X-Tunnel-Client-Target`, for example `darwin-arm64`), its version, and the SHA-256 of its file (`X-Tunnel-Client-Sha256`).
 2. A newer version is an update. The same version with another SHA-256 is an update too: another build of that version, as each build of a developer is (`0.3.0-dev` is of version `0.3.0`: what follows a `-` or a `+` does not count).
 3. An older version is never an update, and neither is a program whose version Archestra does not name. A computer that went to a newer program keeps it at an Archestra that serves an older one: the newer program works with that Archestra, and with what the older program wrote on the computer (see [Compatibility](#compatibility)). An older program could do neither.
-4. A program on the computer that gives no version (`--version`) is from before it: every program that names a version is newer.
+4. A program on the computer that answers `--version` with no version is from before it: every program that names a version is newer. One that does not answer within 5 seconds, or does not start, may be of any version: it is no reason to update (the next check asks again, as the answer is not kept), and a setup keeps it in place (`connect::install::Probe`).
 
 Three parts of the program look for an update, and the first to find one installs it:
 

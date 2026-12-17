@@ -479,16 +479,17 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
     }
 }
 
-/// The program at `installed` is of a newer version than `own_version`, the
-/// version of `current_program`. Only asked when the two are other files: a
-/// program that runs from `~/.archestra/bin` replaces nothing.
+/// The program at `installed` stays in place of `current_program`, of
+/// `own_version`: it is newer, or it could not be asked and may be newer
+/// ([`crate::connect::install::keeps_installed`]). Only asked when the two
+/// are other files: a program that runs from `~/.archestra/bin` replaces
+/// nothing.
 fn keeps_newer_program(installed: &Path, current_program: &Path, own_version: &str) -> bool {
     if !installed.is_file() || crate::connect::install::same_file(installed, current_program) {
         return false;
     }
     let own = crate::update::version_core(own_version);
-    let theirs = crate::connect::install::program_version(installed);
-    matches!((theirs, own), (Some(theirs), Some(own)) if theirs > own)
+    crate::connect::install::keeps_installed(crate::connect::install::probe_version(installed), own)
 }
 
 /// The program for an entry of the start at login: the copy in

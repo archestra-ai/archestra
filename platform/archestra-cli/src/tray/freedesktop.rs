@@ -1197,7 +1197,6 @@ mod tests {
                 // An app's line says its state only: nothing to click.
                 ("Claude Code", working, false),
                 ("Codex", off, false),
-                ("Local MCPs", Icon::sign(Sign::Off), true),
             ]
         );
 

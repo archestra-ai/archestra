@@ -536,9 +536,9 @@ pub fn menu(state: &State) -> Vec<Entry> {
         entries.push(Entry::Submenu {
             label: LOCAL_MCPS.to_owned(),
             detail: None,
-            icon: state
-                .signs
-                .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
+            // No sign: the MCP bridge runs while the tray icon does. A
+            // bridge that stopped says so inside.
+            icon: None,
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
         // One line for the upload, in a part of its own: its dialog does
@@ -1192,9 +1192,8 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
             Entry::Note(BRIDGE_NOT_SET_UP.to_owned()),
             item("Set up".to_owned(), Action::StartBridge, Mark::None),
         ],
-        // With pictures, the line of the MCP bridge has the sign of
-        // "stopped" and "running": no line here says it again in words.
-        Bridge::Stopped if signs => vec![start()],
+        // The line of the MCP bridge has no sign: one that stopped (it
+        // ended, or `archestra bridge stop` stopped it) says so here.
         Bridge::Stopped => vec![Entry::Note("Stopped".to_owned()), start()],
         Bridge::Running { servers } => {
             let mut entries = Vec::new();
@@ -2226,9 +2225,10 @@ mod tests {
 
     /// A menu that draws pictures says each state with its sign, before
     /// the label, and has no word for it: the deployment of the first line
-    /// and each deployment, the clients and each client, each step, the MCP
-    /// bridge and each of its servers. One state has words too: an
-    /// Archestra that does not answer.
+    /// and each deployment, each client, each step, and each server of the
+    /// MCP bridge. The line of the MCP bridge has none: it runs while the
+    /// tray icon does. One state has words too: an Archestra that does not
+    /// answer.
     #[test]
     fn with_pictures_a_state_is_a_sign_and_not_a_word() {
         let signed = |state: State| State {
@@ -2246,7 +2246,7 @@ mod tests {
                 "Clients >",
                 "    [claude-code On] Claude Code",
                 "    [codex Off] Codex",
-                "[On] Local MCPs >",
+                "Local MCPs >",
                 "    [On] files",
                 "---",
                 "Check for updates -> CheckForUpdates",
@@ -2282,8 +2282,9 @@ mod tests {
             lines[0],
             "[Off] acme.example.com -> ConnectContext { name: \"acme.example.com\" }"
         );
-        // The MCP bridge of a deployment that is disconnected is off.
-        assert!(lines.contains(&"[Off] Local MCPs >".to_owned()));
+        // The MCP bridge of a deployment that is disconnected says so in
+        // words: its line has no sign.
+        assert!(lines.contains(&"Local MCPs >".to_owned()));
         // No deployment is the current one: the host is off, and there
         // are no clients.
         let none = State {
@@ -2384,7 +2385,7 @@ mod tests {
             ]
         );
 
-        // The MCP bridge: its sign, and the sign of each server.
+        // The MCP bridge: no sign on its line, a sign for each server.
         let bridge = |bridge: Bridge| {
             let state = signed(State { bridge, ..state() });
             let line = top(&state)
@@ -2408,7 +2409,7 @@ mod tests {
             ("mail", "no_command"),
             ("old", "stopped"),
         ]));
-        assert_eq!(line, "[On] Local MCPs >");
+        assert_eq!(line, "Local MCPs >");
         assert_eq!(
             lines[..5],
             [
@@ -2421,10 +2422,10 @@ mod tests {
         );
         assert_eq!(bridge(servers(&[])).1[0], "No local MCP servers");
         let (line, lines) = bridge(Bridge::Stopped);
-        assert_eq!(line, "[Off] Local MCPs >");
-        assert_eq!(lines, ["Start -> StartBridge"]);
-        assert_eq!(bridge(Bridge::Busy).0, "[Working] Local MCPs >");
-        assert_eq!(bridge(Bridge::NotLinked).0, "[Off] Local MCPs >");
+        assert_eq!(line, "Local MCPs >");
+        assert_eq!(lines, ["Stopped", "Start -> StartBridge"]);
+        assert_eq!(bridge(Bridge::Busy).0, "Local MCPs >");
+        assert_eq!(bridge(Bridge::NotLinked).0, "Local MCPs >");
     }
 
     /// The clients are the ones that the program connects to the current

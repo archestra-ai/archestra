@@ -1,5 +1,6 @@
 import type { ConnectedDevice } from "@/lib/connected-device.query";
 import { programUpdateInstruction } from "@/lib/mcp/mcp-bridge-command";
+import { PROGRAM_NAME } from "../connect-program.utils";
 
 interface DeviceProgramUpdateNotice {
   title: string;
@@ -28,8 +29,8 @@ export function deviceProgramUpdateNotice(
   const { version } = device.programUpdate;
   return {
     title: version
-      ? `A new version of the Archestra app (${version}) is available`
-      : "A new version of the Archestra app is available",
+      ? `A new version of the ${PROGRAM_NAME} app (${version}) is available`
+      : `A new version of the ${PROGRAM_NAME} app is available`,
     text: programUpdateInstruction(device),
   };
 }

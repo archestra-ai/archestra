@@ -66,14 +66,19 @@ const FIXTURES: Record<string, SetupScriptContext> = {
   "skills-plugins-macos": context({ ...ONLY, skills: SKILLS }),
   "all-macos": context(),
   "all-windows": context({ platform: "windows" }),
+  "grant-macos": context(),
+  "grant-windows": context({ platform: "windows" }),
 };
+
+/** The fixtures of a program that holds a CLI grant. */
+const GRANT_FIXTURES = new Set(["grant-macos", "grant-windows"]);
 
 describe("Codex plan fixtures for the archestra program", () => {
   test.each(Object.entries(FIXTURES))(
     "codex-%s.json is the plan the builder renders",
     (name, ctx) => {
       const file = path.join(FIXTURE_DIR, `codex-${name}.json`);
-      const text = `${JSON.stringify(plan(ctx), null, 2)}\n`;
+      const text = `${JSON.stringify(plan(ctx, GRANT_FIXTURES.has(name)), null, 2)}\n`;
       if (UPDATE) {
         writeFileSync(file, text);
         return;
@@ -111,12 +116,12 @@ function context(
   };
 }
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+function plan(ctx: SetupScriptContext, grant: boolean): ConnectPlan {
   return ConnectPlanSchema.parse(
     buildCodexPlan({
       setup: {} as never,
       context: ctx,
-      grant: null,
+      grant: grant ? { appVersion: "0.177.1" } : null,
       plan: {
         format: 1,
         clientId: "codex",

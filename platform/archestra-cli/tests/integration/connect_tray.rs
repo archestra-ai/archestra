@@ -350,7 +350,14 @@ impl World {
         model::menu(&state)
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Item {
+                // A line of a state while a run works on the app, else the
+                // line that opens it.
+                Entry::Stated {
+                    label: line,
+                    icon: model::Icon { app: Some(_), .. },
+                    ..
+                }
+                | Entry::Item {
                     label: line,
                     icon: Some(model::Icon { app: Some(_), .. }),
                     ..
@@ -928,6 +935,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             }),
             mark: model::Mark::None,
             icon: None,
+            help: None,
         }
     );
     assert_eq!(model::health(&state), model::Health::NotConnected);

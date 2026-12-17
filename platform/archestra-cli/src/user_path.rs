@@ -60,6 +60,17 @@ pub fn path_now() -> Option<OsString> {
     }
 }
 
+/// The shell of the user, and the words before a command for it, as a new
+/// terminal starts it: a login shell that is interactive, which reads the
+/// startup files of a terminal (the shell functions of the startup check
+/// among them).
+#[cfg(unix)]
+pub fn terminal_shell() -> (std::path::PathBuf, &'static [&'static str]) {
+    let shell = unix::login_shell();
+    let words = unix::shell_args(&shell);
+    (shell, words)
+}
+
 #[cfg(unix)]
 mod unix {
     use std::ffi::OsString;
@@ -228,7 +239,7 @@ mod unix {
 
     /// The shell of the user: `$SHELL`, else the one of the account
     /// (`/etc/passwd`), else the default shell of terminals.
-    fn login_shell() -> PathBuf {
+    pub(super) fn login_shell() -> PathBuf {
         std::env::var_os("SHELL")
             .map(PathBuf::from)
             .filter(|shell| shell.is_absolute())
@@ -259,7 +270,7 @@ mod unix {
     /// (`.zprofile` and `.zshrc`, `.bash_profile`, fish's `config.fish`,
     /// nushell's `config.nu`). csh and tcsh take `-l` only as their one
     /// flag, and read `.cshrc` for every shell.
-    fn shell_args(shell: &Path) -> &'static [&'static str] {
+    pub(super) fn shell_args(shell: &Path) -> &'static [&'static str] {
         match shell.file_name().and_then(|name| name.to_str()) {
             Some("csh" | "tcsh") => &["-c"],
             _ => &["-l", "-i", "-c"],

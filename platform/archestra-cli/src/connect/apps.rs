@@ -3,6 +3,8 @@
 //! A deployment's manifest lists the same apps with what it offers for
 //! each.
 
+use std::path::PathBuf;
+
 use super::command::CommandRunner;
 use super::manifest::{self, ProbePath};
 use super::paths::Environment;
@@ -231,6 +233,43 @@ impl App {
             client_id: self.id.to_owned(),
             command: self.command.unwrap_or_default().to_owned(),
         }
+    }
+
+    /// The program file of the app's command on this computer: the command
+    /// on `PATH`, else the file of that name where the app's own installer
+    /// puts it. `None`: the app has no command, or it is not found.
+    pub fn program(&self, env: &Environment, runner: &dyn CommandRunner) -> Option<PathBuf> {
+        let command = self.command?;
+        self.program_on_path(env, runner).or_else(|| {
+            let platform = approval::platform();
+            self.detect.iter().find_map(|probe| match *probe {
+                Probe::Home { rel, os } if os.is_empty() || os.contains(&platform) => {
+                    let file = env.home().join(rel);
+                    let named = file
+                        .file_stem()
+                        .is_some_and(|stem| stem.eq_ignore_ascii_case(command));
+                    (named && file.is_file()).then_some(file)
+                }
+                _ => None,
+            })
+        })
+    }
+
+    /// The program file of the app's command on `PATH`: a shell finds it by
+    /// its name. `None`: the app has no command, or `PATH` does not have it.
+    pub fn program_on_path(
+        &self,
+        env: &Environment,
+        runner: &dyn CommandRunner,
+    ) -> Option<PathBuf> {
+        let command = self.command?;
+        let command_env = super::command::CommandEnv {
+            path: env.var("PATH").map(ToOwned::to_owned),
+            pathext: env.var("PATHEXT").map(ToOwned::to_owned),
+            set: Vec::new(),
+            remove: Vec::new(),
+        };
+        runner.find(command, &command_env)
     }
 
     /// Whether the app is on this computer, by the probes of this system.

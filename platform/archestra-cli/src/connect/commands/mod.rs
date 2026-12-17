@@ -30,6 +30,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub(crate) use account::apps_of_grant;
 pub use account::{
     LLM_PROXY_VARIABLE, LogoutArgs, PartsArgs, RunAppArgs, TokenArgs, TokenFor, TokenFormat,
     logout, parts, run_without_llm_proxy, token,

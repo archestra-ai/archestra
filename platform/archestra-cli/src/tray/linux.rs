@@ -527,9 +527,13 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
         Event::Click(id) => match shared.action_of(id) {
             Some(Action::Quit) => return false,
             Some(action) => {
+                let keeps_open = action.keeps_menu_open();
                 work(shared, move |seams| actions::perform(&action, seams));
                 // A run that began shows in the menu.
                 shared.changed();
+                if keeps_open {
+                    open_again(shared, conn, id).await;
+                }
             }
             None => debug!(id, "a click on an item that is gone"),
         },
@@ -548,6 +552,21 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
         }),
     }
     true
+}
+
+/// A switch turned ([`Action::keeps_menu_open`]): the desktop closed the
+/// menu at the click, as every desktop does, and is asked to open the menu
+/// that holds the switch again (`ItemActivationRequested`). A desktop that
+/// does not take the request leaves it closed.
+async fn open_again(shared: &Shared, conn: &Connection, id: i32) {
+    let Some(parent) = shared.menu().tree.parent_of(id) else {
+        return;
+    };
+    if let Ok(emitter) = SignalEmitter::new(conn, MENU_PATH)
+        && let Err(error) = Menu::item_activation_requested(&emitter, parent, 0).await
+    {
+        debug!(%error, "the desktop was not asked to open the menu again");
+    }
 }
 
 /// The tooltip and the menu as the files say them now.
@@ -662,6 +681,9 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 });
             }
             *lock(&shared.check) = check;
+            // What an earlier version left of an old setup, and that keeps
+            // an app from starting, goes.
+            super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
             // it starts again from it, when no run or dialog is open.
             if super::instance::restart_for_installed(

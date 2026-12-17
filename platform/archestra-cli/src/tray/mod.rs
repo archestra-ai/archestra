@@ -57,6 +57,7 @@ pub mod model;
 mod sessions_watch;
 pub mod snapshot;
 pub mod status;
+mod terminal;
 mod upload_dialog;
 #[cfg(windows)]
 mod windows;
@@ -526,6 +527,31 @@ pub(super) fn auto_connect_due(
     (!waiting.is_empty()).then(|| check.clone())
 }
 
+/// At each check, while the tray icon is quiet: what an earlier version of
+/// this program left of a setup from before receipts, and that keeps an app
+/// from starting, is taken out ([`crate::connect::leftover`]). So an update
+/// of the program puts such an app right by itself. A run that holds the
+/// app is not waited for: the next check tries again.
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+pub(super) fn sweep_leftovers(home: &Path, quiet: bool) {
+    use crate::connect::{Engine, Options, Quiet, SystemRunner, apps, leftover};
+    if !quiet {
+        return;
+    }
+    // The sweep starts no program: no wait for the `PATH` of the user's
+    // shell.
+    let env = crate::connect::paths::Environment::of_this_process_now(home);
+    let engine = Engine {
+        env: &env,
+        runner: &SystemRunner,
+        progress: &Quiet,
+        options: Options::default(),
+    };
+    for app in apps::APPS {
+        leftover::sweep(&engine, &app.spec());
+    }
+}
+
 /// The program that the tray icon starts from: the one in
 /// `~/.archestra/bin` when it is there, else the one that runs.
 #[cfg_attr(
@@ -713,6 +739,26 @@ mod tests {
         let _lock = prepare(home.path(), START_WAIT, || Err(io::Error::other("denied")))
             .expect("prepare")
             .expect("the lock");
+    }
+
+    /// `config.toml` of Codex as a version from before left it: the block
+    /// of the old setup names a model list that is gone, and Codex does
+    /// not start.
+    #[test]
+    fn a_check_takes_out_what_keeps_codex_from_starting() {
+        let home = tempfile::tempdir().expect("home");
+        let config = home.path().join(".codex").join("config.toml");
+        std::fs::create_dir_all(config.parent().expect("parent")).expect("folder");
+        let broken = "model = \"gpt-5.1-codex\"\n# >>> archestra:codex-direct:root >>>\n# original: model_catalog_json = \"archestra-direct-model-catalog.json\"\nweb_search = \"disabled\"\nmodel_catalog_json = \"archestra-direct-model-catalog.json\"\n# <<< archestra:codex-direct:root <<<\n\n[features]\nhooks = true\n";
+        std::fs::write(&config, broken).expect("config");
+        // A run or a dialog is open: not now.
+        sweep_leftovers(home.path(), false);
+        assert_eq!(std::fs::read_to_string(&config).expect("read"), broken);
+        sweep_leftovers(home.path(), true);
+        assert_eq!(
+            std::fs::read_to_string(&config).expect("read"),
+            "model = \"gpt-5.1-codex\"\n\n[features]\nhooks = true\n"
+        );
     }
 
     #[test]

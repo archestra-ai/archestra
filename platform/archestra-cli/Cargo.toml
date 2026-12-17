@@ -91,13 +91,12 @@ zbus = { version = "6.6", default-features = false, features = [
     "tokio",
 ] }
 
-# macOS: the item in the menu bar and its menu, the dialogs, the banners
-# of its notifications, the window of a run, the file dialog, the links
-# that LaunchServices sends to the app as Apple events, the Trash for the
-# downloaded app after its setup, and the work of other threads on the main
-# thread. The AppKit and Foundation bindings,
-# with only the classes that the program uses, and the main queue of Grand
-# Central Dispatch.
+# macOS: the item in the menu bar and its menu, the dialogs, the window of
+# a run, the file dialog, the links that LaunchServices sends to the app as
+# Apple events, the Trash for the downloaded app after its setup, and the
+# work of other threads on the main thread. The AppKit and Foundation
+# bindings, with only the classes that the program uses, and the main queue
+# of Grand Central Dispatch.
 [target.'cfg(target_os = "macos")'.dependencies]
 # The refresh token of `archestra login` in the Keychain. rustls has this
 # crate already (its verifier asks the system's trust store).

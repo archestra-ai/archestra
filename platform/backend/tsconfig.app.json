@@ -305,7 +305,6 @@
     "src/services/chat-model-pools.ts",
     "src/services/claude-code-tool-token-count.ts",
     "src/services/client-connection-previous.ts",
-    "src/services/client-connection-run.ts",
     "src/services/client-connection.ts",
     "src/services/compaction-llm.ts",
     "src/services/connect-tickets.ts",

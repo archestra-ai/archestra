@@ -473,7 +473,6 @@ const PUBLIC_UNAUTHENTICATED_ROUTE_IDS = new Set<RouteId>([
   RouteId.ReportClientConnectionResult,
   RouteId.RevokeClientConnectionSetup,
   // The program takes the Connect page's connect run by its id alone.
-  RouteId.TakeClientConnectionRun,
   RouteId.GetArchestraCliConnectManifest,
   RouteId.CheckArchestraCliKnownOrigins,
   RouteId.GetArchestraCliContext,

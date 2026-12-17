@@ -234,8 +234,6 @@ export class Authnz {
           url === "/api/client-connections/reissue" ||
           url === "/api/client-connections/result" ||
           url === "/api/client-connections/revoke" ||
-          // A connect run's id names the page's click; it grants nothing.
-          url === "/api/client-connections/runs/take" ||
           url === `${ARCHESTRA_CLI_DOWNLOAD_PREFIX}/known-origins`)) ||
       // The `archestra` program's session uploads carry its device key,
       // which the routes check.

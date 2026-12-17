@@ -1259,9 +1259,6 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
-  StartClientConnectionRun: "startClientConnectionRun",
-  TakeClientConnectionRun: "takeClientConnectionRun",
-  GetClientConnectionRun: "getClientConnectionRun",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
   UpdateDesktopDeviceServer: "updateDesktopDeviceServer",

@@ -89,8 +89,9 @@ pub fn run(args: BackgroundArgs) -> Result<ExitCode, BackgroundError> {
         .config
         .map(|path| std::path::absolute(&path).unwrap_or(path))
         .filter(|path| *path != followed);
-    // A program that an update downloaded installed itself by now.
-    update::remove_downloaded_program(&home);
+    // The programs that updates downloaded and that installed themselves by
+    // now. One that an install still runs from is new: it stays.
+    update::remove_stale_downloads(&home);
     // What rooms wrote into the coding agents is as this program has it.
     crate::rooms::refresh(&home);
 

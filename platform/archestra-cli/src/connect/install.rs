@@ -86,6 +86,10 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
     if same_file(current, &target) || in_the_app_of_this_user(home, current) {
         return Ok(Installed::InPlace);
     }
+    // One update at a time: the version that is looked at here is still the
+    // one in place at the copy (an automatic update waits).
+    let _lock = update::UpdateLock::for_install(home, std::time::Duration::from_secs(60))
+        .map_err(io::Error::other)?;
     if target.is_file() {
         // A program from before `--version` gives none: it is older. One
         // that does not answer in time may be newer: it stays.
@@ -107,8 +111,16 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
         command
             .args(update::install_arguments())
             .stdin(Stdio::null());
+        // The lock of the update is held for that install: by this run, by
+        // the one that started it, or by this process.
+        command.env(update::LOCK_HELD_VAR, "1");
         crate::bridge::process_tree::share_console(&mut command);
-        let status = command.status()?;
+        let child = command.spawn()?;
+        let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {
+            return Err(io::Error::other(
+                "archestra did not finish installing itself in time and was stopped",
+            ));
+        };
         if !status.success() {
             return Err(io::Error::other(format!(
                 "archestra did not start again in the background on the new program ({status})"
@@ -286,18 +298,21 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
         return Probe::Unknown;
     };
     if code != 0 {
-        // A crash on Windows ends with a status code (0xC0000005, a
-        // breakpoint 0x80000003 and the like), not a signal: not an answer
-        // either.
-        // 0x8000_0000 and up are the exception statuses (a breakpoint,
-        // 0x80000003, too).
-        if cfg!(windows) && (code as u32) >= 0x8000_0000 {
-            return Probe::Unknown;
-        }
-        return Probe::Unnamed;
+        // A program from before `--version` answers it as an argument it
+        // does not know: a usage error, exit code 2. Any other failure (a
+        // panic, a missing library, a crash) says nothing of its version.
+        return if code == LEGACY_USAGE_EXIT {
+            Probe::Unnamed
+        } else {
+            Probe::Unknown
+        };
     }
     version_line(&String::from_utf8_lossy(&output.stdout)).map_or(Probe::Unnamed, Probe::Named)
 }
+
+/// The exit code of a program from before `--version` for an argument it
+/// does not know.
+const LEGACY_USAGE_EXIT: i32 = 2;
 
 /// The file cannot run as a program at all: missing, not a program of this
 /// system, or (on Unix) with no right to run for anyone. Any other failure
@@ -409,6 +424,12 @@ mod tests {
         assert_eq!(answered(&named), Probe::Named((0, 3, 1)));
         let unnamed = program(dir.path(), "unnamed", "#!/bin/sh\nexit 2\n");
         assert_eq!(answered(&unnamed), Probe::Unnamed);
+        // A panic (101) or a missing library (127) says nothing of the
+        // version: it may be a newer program.
+        let panicked = program(dir.path(), "panicked", "#!/bin/sh\nexit 101\n");
+        assert_eq!(answered(&panicked), Probe::Unknown);
+        let no_library = program(dir.path(), "no-library", "#!/bin/sh\nexit 127\n");
+        assert_eq!(answered(&no_library), Probe::Unknown);
         // A build of a developer, or with build metadata, is of its version:
         // it is no program from before `--version`.
         let dev = program(dir.path(), "dev", "#!/bin/sh\necho 'archestra 0.6.0-dev'\n");

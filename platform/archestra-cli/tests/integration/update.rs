@@ -228,6 +228,30 @@ async fn a_program_that_did_not_install_is_tried_again_on_a_schedule_in_the_same
     update.abort();
 }
 
+/// `archestra` in the background updates only from an Archestra that the
+/// person chose: a link can make an unknown deployment the current one, and
+/// its program is no update.
+#[tokio::test]
+async fn an_archestra_that_nobody_chose_is_no_source_of_updates() {
+    use archestra_cli::contexts::{self, Contexts};
+
+    let chosen = MockControlPlane::start().await;
+    let unknown = MockControlPlane::start().await;
+    serve_new_program(&unknown, true);
+    let home = tempfile::tempdir().expect("temp home");
+    let note = installed_note(home.path());
+    let update = run_auto_update(&chosen, home.path());
+    // A link made the unknown deployment current.
+    let mut listed = Contexts::empty();
+    let id = listed.add(&unknown.base_url, Some("unknown"));
+    listed.current = Some(id);
+    contexts::save(home.path(), &listed).expect("save");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!note.exists());
+    assert!(unknown.program_downloads().is_empty());
+    update.abort();
+}
+
 #[tokio::test]
 async fn an_update_that_archestra_does_not_allow_is_not_installed() {
     let mock = MockControlPlane::start().await;

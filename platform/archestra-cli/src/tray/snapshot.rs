@@ -583,8 +583,9 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
 }
 
 /// A run of no single app (Connect all, a sign-in, a switch) that failed
-/// leaves its end once, under the first client the menu lists, until the
-/// next such run: no notification says why any more.
+/// leaves its end once in the Clients submenu, until the next such run: no
+/// notification says why any more. Also with no client to list: the menu
+/// shows it alone then.
 fn with_failed_run_of_all(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
     if runs.statuses().running(NO_APP).is_some() {
         return apps;
@@ -593,16 +594,21 @@ fn with_failed_run_of_all(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
     if failed.is_empty() {
         return apps;
     }
-    let listed = apps.iter_mut().find(|app| {
+    // The first client the menu lists that has no end of its own, else any
+    // client with none: the menu shows the steps of a client it does not
+    // list on their own.
+    let listed = |app: &AppLine| {
         !matches!(
             app.status,
             AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
         )
-    });
-    if let Some(app) = listed
-        && app.run.is_empty()
-    {
-        app.run = failed;
+    };
+    let carrier = apps
+        .iter()
+        .position(|app| listed(app) && app.run.is_empty())
+        .or_else(|| apps.iter().position(|app| app.run.is_empty()));
+    if let Some(carrier) = carrier {
+        apps[carrier].run = failed;
     }
     apps
 }

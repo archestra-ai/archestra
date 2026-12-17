@@ -230,18 +230,58 @@ fn run_tool<S: AsRef<OsStr>>(
 ) -> io::Result<CommandOutput> {
     use std::process::{Command, Stdio};
 
-    let output = Command::new(tool)
+    let mut child = Command::new(tool)
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()?;
+        .spawn()?;
+    // Read on threads: a tool that writes much must not block on a full
+    // pipe while this waits for its end.
+    let read = |pipe: Option<Box<dyn io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = io::Read::read_to_end(&mut pipe, &mut text);
+            }
+            text
+        })
+    };
+    let stdout = read(
+        child
+            .stdout
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn io::Read + Send>),
+    );
+    let stderr = read(
+        child
+            .stderr
+            .take()
+            .map(|pipe| Box::new(pipe) as Box<dyn io::Read + Send>),
+    );
+    // A system tool that hangs (launchctl, systemctl, systemd-run) never
+    // holds a start, or the lock of an update, for good.
+    let Some(status) = crate::update::wait_at_most(child, TOOL_TIMEOUT) else {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "{tool} did not answer in {} seconds",
+                TOOL_TIMEOUT.as_secs()
+            ),
+        ));
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
     Ok(CommandOutput {
-        success: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        success: status.success(),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).trim().to_owned(),
     })
 }
+
+/// The longest a system tool of the start at login may take.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The arguments after the program in the start at login. Each entry of the
 /// start at login is written from them, and `archestra` in the background
@@ -464,8 +504,20 @@ fn spawn_in_own_process_group(program: &Path, arguments: &[OsString]) -> io::Res
 /// ([`crate::update::update_of`]): an older download that runs `archestra
 /// install` or `archestra bridge start` starts `archestra` in the
 /// background from the newer program.
+/// How long a copy of the program waits for an update that runs.
+const REPLACE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, AutostartError> {
     let program = layout::program_path(home);
+    // One update at a time: the version that is looked at here is still the
+    // one in place at the copy (an automatic update waits).
+    let _lock =
+        crate::update::UpdateLock::for_install(home, REPLACE_LOCK_WAIT).map_err(|error| {
+            AutostartError::CopyProgram {
+                path: program.clone(),
+                source: io::Error::other(error),
+            }
+        })?;
     if keeps_newer_program(
         &program,
         current_program,

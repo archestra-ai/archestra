@@ -409,6 +409,16 @@ pub struct UpdateLock {
     _file: File,
 }
 
+/// This process holds [`UpdateLock`]: a step of the same update (the copy
+/// of `archestra install`) does not wait for it.
+static HELD_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+impl Drop for UpdateLock {
+    fn drop(&mut self) {
+        HELD_HERE.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl UpdateLock {
     /// Takes the lock. `None`: another update is in work.
     pub fn try_acquire(home: &Path) -> io::Result<Option<Self>> {
@@ -422,7 +432,10 @@ impl UpdateLock {
             .write(true)
             .open(&path)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(Self { _file: file })),
+            Ok(()) => {
+                HELD_HERE.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(Some(Self { _file: file }))
+            }
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
         }
@@ -432,11 +445,14 @@ impl UpdateLock {
     /// have stopped the `archestra` in the background that held it (the
     /// install on Windows stops it before the copy). It waits for the
     /// lock at most `wait`. `Ok(None)`: `archestra update` or a connect
-    /// started this install and holds the lock for it ([`LOCK_HELD_VAR`]).
+    /// started this install and holds the lock for it ([`LOCK_HELD_VAR`]),
+    /// or this process holds it already.
     /// `Err`: another update holds it still, or it cannot be taken: the
     /// install does not go on, so two installs never overlap.
     pub fn for_install(home: &Path, wait: Duration) -> Result<Option<Self>, String> {
-        if std::env::var_os(LOCK_HELD_VAR).is_some() {
+        if std::env::var_os(LOCK_HELD_VAR).is_some()
+            || HELD_HERE.load(std::sync::atomic::Ordering::SeqCst)
+        {
             return Ok(None);
         }
         let deadline = std::time::Instant::now() + wait;
@@ -472,9 +488,52 @@ pub fn install_arguments() -> Vec<OsString> {
     vec![OsString::from("install")]
 }
 
-/// Where a downloaded program waits until it installs itself.
+/// Where a program that this process downloads waits until it installs
+/// itself: a file of this process (`archestra-update-<pid>`), so another
+/// update never writes over or removes the file an install runs from.
 pub fn downloaded_program_path(home: &Path) -> PathBuf {
-    layout::bin_dir(home).join(format!("archestra-update{}", std::env::consts::EXE_SUFFIX))
+    layout::bin_dir(home).join(format!(
+        "{DOWNLOADED_PREFIX}{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ))
+}
+
+/// The start of the name of a downloaded program, in `~/.archestra/bin`.
+const DOWNLOADED_PREFIX: &str = "archestra-update-";
+
+/// Removes the downloaded programs that an install left: those older than
+/// the time an install may take ([`INSTALL_TIMEOUT`]), which no install
+/// runs from any more, and the name of before (`archestra-update`). Best
+/// effort: a file that still runs on Windows stays for the next start.
+pub fn remove_stale_downloads(home: &Path) {
+    let Ok(entries) = std::fs::read_dir(layout::bin_dir(home)) else {
+        return;
+    };
+    let earlier = format!("archestra-update{}", std::env::consts::EXE_SUFFIX);
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let downloaded = name.starts_with(DOWNLOADED_PREFIX) || name == earlier;
+        let stale = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok())
+            .is_some_and(|age| age >= INSTALL_TIMEOUT);
+        if downloaded && (stale || name == earlier) && !is_this_program(&entry.path()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `path` is the file of this program: the downloaded program runs this code
+/// too, while it installs itself.
+fn is_this_program(path: &Path) -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|current| std::fs::canonicalize(current).ok())
+        .zip(std::fs::canonicalize(path).ok())
+        .is_some_and(|(current, downloaded)| current == downloaded)
 }
 
 /// Downloads the program that Archestra serves for this computer and checks
@@ -515,14 +574,7 @@ pub async fn download_verified(
 /// on Windows it can still run for a moment, and the next start removes it.
 pub fn remove_downloaded_program(home: &Path) {
     let path = downloaded_program_path(home);
-    // Not the file of this program: the downloaded program runs this code
-    // too, while it installs itself.
-    let is_this_program = std::env::current_exe()
-        .ok()
-        .and_then(|current| std::fs::canonicalize(current).ok())
-        .zip(std::fs::canonicalize(&path).ok())
-        .is_some_and(|(current, downloaded)| current == downloaded);
-    if !is_this_program {
+    if !is_this_program(&path) {
         let _ = std::fs::remove_file(path);
     }
 }
@@ -611,7 +663,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
     let home = auto_update.home.as_path();
     loop {
         match check(home).await {
-            Ok(Some(update)) => {
+            Ok(Some((base_url, update))) => {
                 // A program that did not install is tried again on the
                 // schedule, in this run: no new start is needed.
                 let wanted = update.auto && try_due(home, &update.sha256, auto_update.retry_waits);
@@ -623,7 +675,7 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                         Err(error) => warn!(%error, "cannot take the lock of the update"),
                         // A download that fails is tried again at the next
                         // check: it is not a try of the program.
-                        Ok(Some(lock)) => match download(home, &update).await {
+                        Ok(Some(lock)) => match download(home, &base_url, &update).await {
                             Ok(downloaded) => match install(auto_update, &update, &downloaded) {
                                 Ok(()) => {
                                     // The install takes the lock over
@@ -653,15 +705,55 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
 
 /// Asks Archestra for its program. `None`: no update, or no address of
 /// Archestra on this device.
-async fn check(home: &Path) -> Result<Option<Update>, AutoUpdateError> {
+async fn check(home: &Path) -> Result<Option<(String, Update)>, AutoUpdateError> {
     let Some(base_url) = archestra_url(home) else {
         return Ok(None);
     };
+    // Only from an Archestra that the person chose: a link can make an
+    // unknown deployment the current one.
+    if !trusted_source(home, &base_url) {
+        return Ok(None);
+    }
     let http = control_plane::http_client().map_err(AutoUpdateError::HttpClient)?;
     let served = served_program(&http, &base_url)
         .await
         .map_err(AutoUpdateError::Ask)?;
-    Ok(update_of(served, Own::this_program().as_ref()))
+    Ok(update_of(served, Own::this_program().as_ref()).map(|update| (base_url, update)))
+}
+
+/// An update that no person asked for (of the tray icon, of `archestra` in
+/// the background) comes only from an Archestra that the person chose: the one this program was installed from
+/// (`~/.archestra/url`, which `archestra install` and the MCP bridge of a
+/// connected deployment write, and a link never does), the connected
+/// deployment of a computer linked to it (its sign-in was approved in the
+/// browser), or one an app was connected to (its connect was approved).
+/// The update runs with that address, so the program comes from the
+/// Archestra that was checked.
+pub fn trusted_source(home: &Path, base_url: &str) -> bool {
+    let same = |url: &str| {
+        crate::bridge::config::normalize_base_url(url)
+            == crate::bridge::config::normalize_base_url(base_url)
+    };
+    let installed_from = std::fs::read_to_string(crate::layout::archestra_url_path(home))
+        .is_ok_and(|saved| !saved.trim().is_empty() && same(saved.trim()));
+    // A receipt is written once the person approved a connect in the
+    // browser: a setup by a double-click has no bridge and no saved
+    // address, but has these.
+    let approved = || {
+        crate::connect::apps::APPS.iter().any(|app| {
+            crate::connect::receipt::load(home, app.id)
+                .ok()
+                .flatten()
+                .is_some_and(|receipt| same(&receipt.base_url))
+        })
+    };
+    installed_from
+        || crate::contexts::load(home)
+            .ready()
+            .ok()
+            .and_then(|contexts| contexts.connected().cloned())
+            .is_some_and(|context| context.is_linked(home) && same(&context.base_url))
+        || approved()
 }
 
 async fn wait_until_idle(in_flight: &AtomicUsize) {
@@ -679,18 +771,21 @@ enum AutoUpdateError {
     HttpClient(#[source] ControlPlaneError),
     #[error("{0}")]
     Ask(#[source] ControlPlaneError),
-    #[error("no address of Archestra on this device")]
-    NoUrl,
     #[error("cannot write {path}: {source}")]
     RecordTry { path: PathBuf, source: io::Error },
     #[error("cannot start the downloaded program {path}: {source}")]
     Start { path: PathBuf, source: io::Error },
 }
 
-async fn download(home: &Path, update: &Update) -> Result<PathBuf, AutoUpdateError> {
-    let base_url = archestra_url(home).ok_or(AutoUpdateError::NoUrl)?;
+/// Downloads the program from `base_url`, the Archestra that the check
+/// asked: the current context may have changed since.
+async fn download(
+    home: &Path,
+    base_url: &str,
+    update: &Update,
+) -> Result<PathBuf, AutoUpdateError> {
     let http = control_plane::http_client().map_err(AutoUpdateError::HttpClient)?;
-    Ok(download_verified(&http, &base_url, &update.sha256, home).await?)
+    Ok(download_verified(&http, base_url, &update.sha256, home).await?)
 }
 
 /// Records the try, then starts the downloaded program. The try is recorded
@@ -1239,6 +1334,35 @@ mod tests {
         assert_eq!(tries_of(home.path(), "aa"), 1);
         record_try(home.path(), "aa").expect("record");
         assert_eq!(tries_of(home.path(), "aa"), 2);
+    }
+
+    /// Each update downloads to a file of its own; the start of `archestra`
+    /// in the background removes only those an install no longer runs from.
+    #[test]
+    fn a_start_removes_only_the_downloads_that_no_install_runs_from() {
+        let home = tempfile::tempdir().expect("home");
+        let bin = layout::bin_dir(home.path());
+        std::fs::create_dir_all(&bin).expect("bin");
+        let exe = std::env::consts::EXE_SUFFIX;
+        let fresh = bin.join(format!("archestra-update-1{exe}"));
+        let stale = bin.join(format!("archestra-update-2{exe}"));
+        let earlier = bin.join(format!("archestra-update{exe}"));
+        let other = bin.join(format!("archestra{exe}"));
+        for file in [&fresh, &stale, &earlier, &other] {
+            std::fs::write(file, b"program").expect("write");
+        }
+        let long_ago = std::time::SystemTime::now() - INSTALL_TIMEOUT - Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&stale)
+            .and_then(|file| file.set_modified(long_ago))
+            .expect("age");
+        remove_stale_downloads(home.path());
+        assert!(fresh.exists(), "an install may run from it");
+        assert!(!stale.exists());
+        assert!(!earlier.exists());
+        assert!(other.exists());
+        assert_ne!(downloaded_program_path(home.path()), earlier);
     }
 
     #[test]

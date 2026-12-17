@@ -410,7 +410,7 @@ pub fn update_of(served: Option<ServedProgram>, own: Option<&Own>) -> Option<Upd
 /// that version is not older than the installed program's. Archestra names
 /// the version of its program apart from the file it serves, so the file
 /// itself is asked. Why not, in words for a person.
-pub fn goes_forward(home: &Path, downloaded: &Path) -> Result<(), String> {
+pub fn goes_forward(home: &Path, downloaded: &Path) -> Result<(u64, u64, u64), String> {
     use crate::connect::install::{Probe, probe_version};
     // The installed program, asked itself: one that names no version is
     // from before `--version` (any download that names one is newer), one
@@ -436,7 +436,7 @@ pub fn goes_forward(home: &Path, downloaded: &Path) -> Result<(), String> {
         }
     };
     match probe_version(downloaded) {
-        Probe::Named(theirs) if installed.is_none_or(|installed| theirs >= installed) => Ok(()),
+        Probe::Named(theirs) if installed.is_none_or(|installed| theirs >= installed) => Ok(theirs),
         Probe::Named(_) => Err(
             "the downloaded program is older than the installed one: it is not installed"
                 .to_owned(),
@@ -485,16 +485,27 @@ impl Drop for UpdateLock {
 /// lock of the update that this process holds: its process id
 /// ([`LOCK_HELD_VAR`]), and on Unix the open file of the lock itself, so
 /// the lock stays held, with no gap, also when this process ends first.
-pub fn hand_the_lock(command: &mut Command) {
+/// `installer`: the version of that program. Only one that knows
+/// [`LOCK_FD_VAR`] ([`LOCK_FD_SINCE`]) gets the open file: an older one
+/// would leave it open in the `archestra` it starts in the background, which
+/// would hold the lock for good. An older one waits for nothing, as it
+/// knows no lock: this process holds it until that program ends.
+pub fn hand_the_lock(command: &mut Command, installer: Option<(u64, u64, u64)>) {
     command.env(LOCK_HELD_VAR, lock_held_here());
     #[cfg(unix)]
     {
         let fd = HELD_FD.load(std::sync::atomic::Ordering::SeqCst);
-        if fd >= 0 {
+        if fd >= 0 && installer.is_some_and(|version| version >= LOCK_FD_SINCE) {
             hand_open_lock(command, fd);
         }
     }
+    #[cfg(not(unix))]
+    let _ = installer;
 }
+
+/// The first version of the program that takes the open file of the lock
+/// ([`LOCK_FD_VAR`]) and keeps it from the programs it starts.
+pub const LOCK_FD_SINCE: (u64, u64, u64) = (0, 5, 0);
 
 /// Gives `command` the open file `fd` of the lock (Unix): it stays open in
 /// that program, and the program knows its number ([`LOCK_FD_VAR`]).
@@ -608,11 +619,20 @@ impl UpdateLock {
         }
         // A holder that has ended holds nothing: the install takes the
         // lock as any other.
-        if let Some(holder) = holder
-            && crate::connect::files::is_running(holder)
-        {
-            follow_the_holder(home.to_owned(), holder);
-            return Ok(None);
+        if let Some(holder) = holder {
+            if crate::connect::files::is_running(holder) {
+                follow_the_holder(home.to_owned(), holder);
+                return Ok(None);
+            }
+            // The holder ended after this install began to follow it: the
+            // install takes the lock over as its watcher does, in one step.
+            if FOLLOWING.load(std::sync::atomic::Ordering::SeqCst) {
+                return if take_over(home) {
+                    Ok(None)
+                } else {
+                    Err("another update of the program took the lock".to_owned())
+                };
+            }
         }
         let deadline = std::time::Instant::now() + wait;
         loop {
@@ -692,7 +712,6 @@ fn lock_holder() -> Option<u32> {
 fn follow_the_holder(home: PathBuf, holder: u32) {
     // One watcher for the process: a second one would take the lock of the
     // first for another update's, and stop the install.
-    static FOLLOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if FOLLOWING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
@@ -700,17 +719,40 @@ fn follow_the_holder(home: PathBuf, holder: u32) {
         while crate::connect::files::is_running(holder) {
             std::thread::sleep(Duration::from_millis(50));
         }
-        match UpdateLock::try_acquire(&home) {
-            // Held until this process ends.
-            Ok(Some(lock)) => std::mem::forget(lock),
-            _ => {
-                warn!(
-                    "the process that held the lock of the update ended, and another took it: the install stops"
-                );
-                std::process::exit(1);
-            }
+        if !take_over(&home) {
+            warn!(
+                "the process that held the lock of the update ended, and another took it: the install stops"
+            );
+            std::process::exit(1);
         }
     });
+}
+
+/// This process follows the process that holds the lock for its install
+/// ([`follow_the_holder`]).
+static FOLLOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Takes [`UpdateLock`] over for the rest of this process, once the process
+/// that held it for this install ended. One step for the watcher and for a
+/// later look of the same install ([`UpdateLock::for_install`]): the one
+/// that comes second finds the lock held here, and is not taken for another
+/// update. `false`: another process took it.
+fn take_over(home: &Path) -> bool {
+    static TAKING_OVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = TAKING_OVER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if HELD_HERE.load(std::sync::atomic::Ordering::SeqCst) {
+        return true;
+    }
+    match UpdateLock::try_acquire(home) {
+        // Held until this process ends.
+        Ok(Some(lock)) => {
+            std::mem::forget(lock);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// The exit code of `archestra update` when another update is in work: that
@@ -1184,7 +1226,7 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     let present = layout::program_path(&home).is_file();
     // An automatic update comes only from an Archestra that the person
     // chose, as the tray icon and `archestra` in the background ask.
-    let chosen = !args.auto || trusted_source(&home, &base_url);
+    let chosen = !args.auto || still_the_source(&home, &base_url);
     let allowed =
         chosen && (!args.auto || served.as_ref().is_some_and(|served| served.auto_update));
     let nothing = if !chosen {
@@ -1233,7 +1275,7 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     report.done(Step::Download);
     // An automatic update asks again after the download, which may have been
     // long: the person may have left that Archestra meanwhile.
-    if args.auto && !trusted_source(&home, &base_url) {
+    if args.auto && !still_the_source(&home, &base_url) {
         remove_downloaded_program(&home);
         report.say(
             "This computer no longer updates by itself from this Archestra: nothing was installed.",
@@ -1241,15 +1283,18 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         return Ok(ExitCode::SUCCESS);
     }
     report.working(Step::Install);
-    if let Err(reason) = goes_forward(&home, &downloaded) {
-        remove_downloaded_program(&home);
-        return Err(UpdateCommandError::NotForward(reason));
-    }
+    let installer = match goes_forward(&home, &downloaded) {
+        Ok(version) => version,
+        Err(reason) => {
+            remove_downloaded_program(&home);
+            return Err(UpdateCommandError::NotForward(reason));
+        }
+    };
     let mut command = Command::new(&downloaded);
     command.args(install_arguments());
     // This run holds the lock until the program ends: the install does not
     // wait for it.
-    hand_the_lock(&mut command);
+    hand_the_lock(&mut command, Some(installer));
     crate::bridge::process_tree::share_console(&mut command);
     if args.events {
         // Stdout is the events: what the program that installs itself
@@ -1550,9 +1595,9 @@ mod tests {
         script(&downloaded, "echo 'archestra 1.4.0'");
         assert!(goes_forward(home.path(), &downloaded).is_err());
         script(&downloaded, "echo 'archestra 1.5.0'");
-        assert_eq!(goes_forward(home.path(), &downloaded), Ok(()));
+        assert!(goes_forward(home.path(), &downloaded).is_ok());
         script(&downloaded, "echo 'archestra 2.0.0'");
-        assert_eq!(goes_forward(home.path(), &downloaded), Ok(()));
+        assert!(goes_forward(home.path(), &downloaded).is_ok());
         script(&downloaded, "exit 0");
         assert!(goes_forward(home.path(), &downloaded).is_err());
         // An installed program that does not answer in time may be newer.
@@ -1561,7 +1606,7 @@ mod tests {
         assert!(goes_forward(home.path(), &downloaded).is_err());
         // One from before `--version` is older than any that names one.
         script(&layout::program_path(home.path()), "exit 2");
-        assert_eq!(goes_forward(home.path(), &downloaded), Ok(()));
+        assert!(goes_forward(home.path(), &downloaded).is_ok());
     }
 
     /// A file of the lock that was deleted, or replaced, is not the one at
@@ -1578,6 +1623,26 @@ mod tests {
         assert!(!is_at(&old, &path));
         let _new = File::create(&path).expect("file");
         assert!(!is_at(&old, &path));
+    }
+
+    /// An installer older than [`LOCK_FD_SINCE`] does not know the open file
+    /// of the lock: it would leave it open in `archestra` in the background.
+    /// It gets the process id only.
+    #[cfg(unix)]
+    #[test]
+    fn an_older_installer_gets_no_open_file_of_the_lock() {
+        let home = tempfile::tempdir().expect("home");
+        let _lock = UpdateLock::try_acquire(home.path())
+            .expect("lock")
+            .expect("free");
+        let mut command = Command::new("/bin/true");
+        hand_the_lock(&mut command, Some((0, 4, 3)));
+        let names: Vec<_> = command
+            .get_envs()
+            .map(|(name, _)| name.to_owned())
+            .collect();
+        assert!(names.iter().any(|name| name == LOCK_HELD_VAR));
+        assert!(!names.iter().any(|name| name == LOCK_FD_VAR));
     }
 
     /// A program that installs itself for the process that holds the lock

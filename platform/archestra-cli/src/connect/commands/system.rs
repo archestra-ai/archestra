@@ -353,8 +353,8 @@ fn install_downloaded(
     // manifest names a version, and the file it serves may be another one.
     // Only forward: an older program, or one that names no version, is not
     // installed.
-    match (install::probe_version(downloaded), version) {
-        (install::Probe::Named(theirs), Some(served)) if theirs >= served => {}
+    let installer = match (install::probe_version(downloaded), version) {
+        (install::Probe::Named(theirs), Some(served)) if theirs >= served => theirs,
         (install::Probe::Unknown, _) => {
             return Err(io::Error::other(
                 "the downloaded program did not say its version in time: try again",
@@ -365,7 +365,7 @@ fn install_downloaded(
                 "the downloaded program is not the version that the deployment names",
             ));
         }
-    }
+    };
     if !install::runs_in_the_background(home) {
         let target = layout::program_path(home);
         // Never in place of a program that is newer, or that may be (it
@@ -380,7 +380,7 @@ fn install_downloaded(
         .args(update::install_arguments())
         .stdin(std::process::Stdio::null());
     // This run holds the lock of the update for the install.
-    update::hand_the_lock(&mut command);
+    update::hand_the_lock(&mut command, Some(installer));
     crate::bridge::process_tree::share_console(&mut command);
     // At most the time an install may take: one that hangs is stopped, so
     // it never holds the lock of the update for good.

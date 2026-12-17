@@ -113,7 +113,7 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
             .stdin(Stdio::null());
         // The lock of the update is held for that install: by this run, by
         // the one that started it, or by this process.
-        update::hand_the_lock(&mut command);
+        update::hand_the_lock(&mut command, update::version_core(own_version));
         crate::bridge::process_tree::share_console(&mut command);
         let child = command.spawn()?;
         let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {

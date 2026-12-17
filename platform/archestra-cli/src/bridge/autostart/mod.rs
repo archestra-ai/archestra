@@ -198,6 +198,16 @@ fn run_tool<S: AsRef<OsStr>>(
     tool: &str,
     arguments: impl IntoIterator<Item = S>,
 ) -> io::Result<CommandOutput> {
+    run_tool_within(tool, arguments, TOOL_TIMEOUT)
+}
+
+/// [`run_tool`] within `limit`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_tool_within<S: AsRef<OsStr>>(
+    tool: &str,
+    arguments: impl IntoIterator<Item = S>,
+    limit: std::time::Duration,
+) -> io::Result<CommandOutput> {
     use std::process::{Command, Stdio};
 
     let mut child = Command::new(tool)
@@ -206,16 +216,20 @@ fn run_tool<S: AsRef<OsStr>>(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    let deadline = std::time::Instant::now() + limit;
     // Read on threads: a tool that writes much must not block on a full
-    // pipe while this waits for its end.
+    // pipe while this waits for its end. Its answer is collected within the
+    // same time: a process that the tool started may keep a pipe open.
     let read = |pipe: Option<Box<dyn io::Read + Send>>| {
+        let (sender, text) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut text = Vec::new();
+            let mut bytes = Vec::new();
             if let Some(mut pipe) = pipe {
-                let _ = io::Read::read_to_end(&mut pipe, &mut text);
+                let _ = io::Read::read_to_end(&mut pipe, &mut bytes);
             }
-            text
-        })
+            let _ = sender.send(bytes);
+        });
+        text
     };
     let stdout = read(
         child
@@ -231,17 +245,26 @@ fn run_tool<S: AsRef<OsStr>>(
     );
     // A system tool that hangs (launchctl, systemctl, systemd-run) never
     // holds a start, or the lock of an update, for good.
-    let Some(status) = crate::update::wait_at_most(child, TOOL_TIMEOUT) else {
+    let Some(status) = crate::update::wait_at_most(child, limit) else {
         return Err(io::Error::new(
             io::ErrorKind::TimedOut,
-            format!(
-                "{tool} did not answer in {} seconds",
-                TOOL_TIMEOUT.as_secs()
-            ),
+            format!("{tool} did not answer in {} seconds", limit.as_secs()),
         ));
     };
-    let stdout = stdout.join().unwrap_or_default();
-    let stderr = stderr.join().unwrap_or_default();
+    let collect = |text: std::sync::mpsc::Receiver<Vec<u8>>| {
+        text.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "{tool} did not close its output in {} seconds",
+                        limit.as_secs()
+                    ),
+                )
+            })
+    };
+    let stdout = collect(stdout)?;
+    let stderr = collect(stderr)?;
     Ok(CommandOutput {
         success: status.success(),
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
@@ -580,6 +603,21 @@ pub(crate) fn started_message() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A system tool that ends while a process it started keeps its output
+    /// open holds nothing past the time of a tool.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_tool_whose_output_another_process_keeps_ends_in_its_time() {
+        let started = std::time::Instant::now();
+        let ran = run_tool_within(
+            "/bin/sh",
+            ["-c", "sleep 30 &"],
+            std::time::Duration::from_secs(1),
+        );
+        assert!(ran.is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
 
     #[test]
     fn the_os_runs_archestra_in_the_background() {

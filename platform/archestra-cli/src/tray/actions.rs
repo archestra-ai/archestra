@@ -1955,6 +1955,15 @@ pub fn update_by_itself(seams: &Seams<'_>) -> After {
 fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     let home = seams.env.home();
     let product = product(home);
+    // The program in place before this run: only a run after which another
+    // one is there installed one. A program that differs from the one that
+    // runs from before (a start again that waits for its retry) is not this
+    // run's.
+    let before = program::file_sha256(&layout::program_path(home)).ok();
+    let installed_now = |seams: &Seams<'_>| {
+        installed_another(seams)
+            && program::file_sha256(&layout::program_path(seams.env.home())).ok() != before
+    };
     // The Archestra that the check asked, again now: the current context may
     // have changed since. The update downloads from it, by its address.
     let checked = seams
@@ -2020,7 +2029,7 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     }
     if !ran.succeeded() {
         let reason = update_failure(&tracked.status(), &ran);
-        if installed_another(seams) {
+        if installed_now(seams) {
             // The program is in place, and what came after it failed: the
             // tray icon starts again from it at the next check, once it is
             // ready (a window opened meanwhile holds it).
@@ -2037,7 +2046,7 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         // same failing update again at once.
         return After::Nothing;
     }
-    if installed_another(seams) {
+    if installed_now(seams) {
         // The status says that the tray icon starts again, until it does.
         // The start again is the one of an installed program
         // ([`super::instance::restart_for_installed`]): it waits until the
@@ -5691,6 +5700,36 @@ mod tests {
         assert_eq!(update_by_itself(&seams), After::Nothing);
         assert!(person.notices().is_empty());
         assert_eq!(last_window(&person).0, "Acme AI is updating");
+    }
+
+    /// A program in `~/.archestra/bin` that differs from the one that runs
+    /// from before (a start again that waits for its retry) is not what an
+    /// update that failed installed: the next check, at its time.
+    #[test]
+    fn a_failed_update_is_no_install_of_a_program_that_was_there_before() {
+        let home = home();
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
+        let program_file = layout::program_path(home.path());
+        std::fs::create_dir_all(program_file.parent().expect("bin")).expect("bin");
+        std::fs::write(&program_file, b"a program from before").expect("program");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                1,
+                &[
+                    &FOUND[..],
+                    &[
+                        r#"{"event":"step","step":"download","state":"failed","detail":"the download stopped"}"#,
+                        r#"{"event":"end","code":1}"#,
+                    ],
+                ]
+                .concat(),
+            )
+        });
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(update_by_itself(&seams), After::Nothing);
     }
 
     #[test]

@@ -347,6 +347,9 @@ function buildContextQuery<T extends SelectedFields>(
         modelId: model.modelId,
         contextLength: model.contextLength,
         customContextLength: model.customContextLength,
+        // Carries the model's default reasoning effort, so the proxy reads the
+        // whole row only for a model that has one.
+        configuredParameters: model.configuredParameters,
       },
       guardrails: getTableColumns(schema.guardrailsDeploymentTable),
       blockUnpricedModels: sql<boolean>`coalesce((

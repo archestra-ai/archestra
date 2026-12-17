@@ -28,7 +28,7 @@ Native model IDs cannot be used through the Unified Model API. For that endpoint
 
 ## Generation Parameters
 
-Under **Models**, edit a native model and set **Model parameters**, including `num_ctx`, `num_predict`, temperature, and thinking. Empty fields inherit Ollama's defaults. The OpenAI-compatible transport does not carry these Ollama-specific options.
+Under **Models**, edit a native model and set **Model parameters**, including `num_ctx`, `num_predict`, temperature, and thinking. Empty fields inherit Ollama's defaults. The OpenAI-compatible transport does not carry these Ollama-specific options, except thinking: on a model that reasons, set its [default reasoning effort](/docs/llm-proxy/providers#default-reasoning-effort).
 
 If you cap the server's context with `OLLAMA_CONTEXT_LENGTH`, also set `num_ctx` on the model. The server does not report that global cap to Archestra. Models marked **Limited for complex tasks** may be less reliable for agents that call tools.
 

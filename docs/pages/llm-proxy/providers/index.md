@@ -143,3 +143,9 @@ For an OpenAI connection to a gateway, model refreshes import its published outp
 A manual **Max output tokens** value can lower a connection's budget but cannot exceed its published limit. If no limit is available, set **Max output tokens** yourself.
 
 To change one, go to **Models**, edit the model, and open its **Pricing**, **Limits**, or **Modalities** tab. Your values stay through model refreshes. Clear a field to use the synced value again.
+
+### Default Reasoning Effort
+
+Clients don't always say how hard a model should think. Some never send a reasoning setting, so every request runs at the model's own default, which may be more (or less) reasoning than you want to pay for. To pick a depth for those requests, go to **Models**, edit the model, open **Parameters**, and set **Default reasoning effort**.
+
+Archestra sends that level on every request to the model that doesn't set a reasoning effort of its own, in the provider's format: OpenAI and OpenAI-compatible providers, OpenRouter, Anthropic, Gemini, Bedrock (both the Converse API and the OpenAI-compatible endpoint), vLLM, and Ollama. A request that sets one keeps it. The list offers only the levels the model takes. Requests through a model pool or auto routing don't get the default.

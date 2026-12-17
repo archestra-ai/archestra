@@ -699,3 +699,109 @@ describe("/v1/bedrock/openai/chat/completions — auth gate", () => {
     expect(createClientSpy).not.toHaveBeenCalled();
   });
 });
+
+describe("/v1/bedrock/openai/chat/completions — default reasoning effort", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const GPT_OSS = "openai.gpt-oss-120b-1:0";
+
+  async function sendChat(params: {
+    fixtures: {
+      makeAgent: (o: { name: string }) => Promise<{
+        id: string;
+        organizationId: string;
+      }>;
+      makeMember: (userId: string, organizationId: string) => Promise<unknown>;
+      makeUser: () => Promise<{ id: string }>;
+    };
+    defaultEffort: "low" | "high";
+    body: Record<string, unknown>;
+  }) {
+    const model = await ModelModel.create({
+      externalId: `bedrock/${GPT_OSS}`,
+      provider: "bedrock",
+      modelId: GPT_OSS,
+      inputModalities: ["text"],
+      outputModalities: ["text"],
+    });
+    await ModelModel.update(model.id, {
+      configuredParameters: { reasoning_effort: params.defaultEffort },
+    });
+
+    const captured: Record<string, unknown>[] = [];
+    vi.spyOn(bedrockAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          converse: async (_modelId: string, req: Record<string, unknown>) => {
+            captured.push(req);
+            return {
+              output: {
+                message: { role: "assistant", content: [{ text: "ok" }] },
+              },
+              stopReason: "end_turn",
+              usage: { inputTokens: 3, outputTokens: 1 },
+            };
+          },
+        }) as never,
+    );
+
+    const app = createFastifyApp();
+    await app.register(bedrockOpenaiProxyRoutes);
+    const { makeAgent, makeMember, makeUser } = params.fixtures;
+    const agent = await makeAgent({ name: "bedrock-default-effort-agent" });
+    const owner = await makeUser();
+    await makeMember(owner.id, agent.organizationId);
+    const passthroughKey = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/bedrock/openai/${agent.id}/chat/completions`,
+      headers: { ...HEADERS, "x-archestra-virtual-key": passthroughKey },
+      payload: {
+        model: GPT_OSS,
+        messages: [{ role: "user", content: "hi" }],
+        ...params.body,
+      },
+    });
+    await app.close();
+    return { response, captured };
+  }
+
+  test("sends the model's default when the client sets none", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const { response, captured } = await sendChat({
+      fixtures: { makeAgent, makeMember, makeUser },
+      defaultEffort: "high",
+      body: {},
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(captured).toHaveLength(1);
+    expect(captured[0].additionalModelRequestFields).toEqual({
+      reasoning_effort: "high",
+    });
+  });
+
+  test("keeps the client's reasoning_effort", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const { response, captured } = await sendChat({
+      fixtures: { makeAgent, makeMember, makeUser },
+      defaultEffort: "high",
+      body: { reasoning_effort: "low" },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(captured[0].additionalModelRequestFields).toEqual({
+      reasoning_effort: "low",
+    });
+  });
+});

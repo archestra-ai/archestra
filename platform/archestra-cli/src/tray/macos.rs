@@ -28,6 +28,7 @@
 
 mod banner;
 mod hosts_window;
+mod switch_line;
 mod upload_window;
 
 use std::cell::RefCell;
@@ -831,6 +832,10 @@ fn sync_entries(
         let line = match existing {
             Some(existing) if same_kind(&existing, entry) => {
                 copy_line(&fresh, &existing);
+                // A line with a view of its own draws the item again.
+                if let Some(view) = existing.view() {
+                    view.setNeedsDisplay(true);
+                }
                 existing
             }
             Some(_) => {
@@ -860,13 +865,31 @@ fn sync_entries(
 }
 
 /// The line is of the kind of the entry: a separator, a line that opens a
-/// submenu, or another line.
+/// submenu, a switch that leaves the menu open, or another line.
 fn same_kind(item: &NSMenuItem, entry: &Entry) -> bool {
     match entry {
         Entry::Separator => item.isSeparatorItem(),
         Entry::Submenu { .. } => item.hasSubmenu(),
-        _ => !item.isSeparatorItem() && !item.hasSubmenu(),
+        _ => {
+            !item.isSeparatorItem()
+                && !item.hasSubmenu()
+                && item.view().is_some() == stays_open(entry)
+        }
     }
+}
+
+/// A switch whose click leaves the menu open
+/// ([`Action::keeps_menu_open`]): its line has a view of its own
+/// ([`switch_line`]). It stays one while a run greys it.
+fn stays_open(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Item {
+            mark: Mark::Check(_),
+            action,
+            ..
+        } if action.as_ref().is_none_or(Action::keeps_menu_open)
+    )
 }
 
 /// Gives `to` what `from` shows and does. Its submenu stays.
@@ -933,6 +956,9 @@ fn line_of(
             }
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);
+            }
+            if stays_open(entry) {
+                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item)));
             }
             item
         }

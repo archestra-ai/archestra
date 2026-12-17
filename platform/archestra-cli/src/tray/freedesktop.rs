@@ -113,6 +113,15 @@ impl Node {
         }
         self.children.iter().find_map(|child| child.find(id))
     }
+
+    /// The id of the menu, or the submenu, that holds the item with this
+    /// id, in this tree.
+    pub fn parent_of(&self, id: i32) -> Option<i32> {
+        if self.children.iter().any(|child| child.id == id) {
+            return Some(self.id);
+        }
+        self.children.iter().find_map(|child| child.parent_of(id))
+    }
 }
 
 /// What changed from one tree of the menu to the next, as the desktop
@@ -925,6 +934,44 @@ mod tests {
     /// A host keeps its id when a run starts and ends and when it connects
     /// or disconnects, also when the name that its line shows is not the
     /// name of its context: the panel changes the line in place.
+    /// A switch of "Choose what to connect" is in its submenu, and "Start at
+    /// login" in the menu itself: the desktop is asked to open that one
+    /// again after the click.
+    #[test]
+    fn a_switch_names_the_menu_that_holds_it() {
+        // No run in work: the switches have their actions.
+        let state = State {
+            account: Account::SignedOut,
+            apps: Vec::new(),
+            ..state()
+        };
+        let tree = layout(&model::menu(&state), &mut Ids::default());
+        let id_of = |wanted: &Action| {
+            fn walk(node: &Node, wanted: &Action) -> Option<i32> {
+                if node.action.as_ref() == Some(wanted) {
+                    return Some(node.id);
+                }
+                node.children.iter().find_map(|child| walk(child, wanted))
+            }
+            walk(&tree, wanted).expect("the switch")
+        };
+        let at_login = id_of(&Action::AtLogin {
+            on: !state.at_login,
+        });
+        assert_eq!(tree.parent_of(at_login), Some(ROOT));
+        let skills = id_of(&Action::ChooseParts {
+            part: "skills",
+            on: false,
+        });
+        let choose = tree
+            .children
+            .iter()
+            .find(|node| node.label == model::CHOOSE)
+            .expect("Choose what to connect");
+        assert_eq!(tree.parent_of(skills), Some(choose.id));
+        assert_eq!(tree.parent_of(ROOT), None);
+    }
+
     #[test]
     fn a_host_keeps_its_id_through_a_run_and_a_switch() {
         let host = |connected: bool| ContextLine {

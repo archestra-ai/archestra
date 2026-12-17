@@ -574,7 +574,10 @@ unsafe extern "system" fn window_procedure(
             }
         }
         // The selection of the open menu moved: the tooltip follows it.
-        WM_MENUSELECT => menu_tip::selected(wparam, lparam),
+        WM_MENUSELECT => {
+            open_menu::selected(wparam, lparam);
+            menu_tip::selected(wparam, lparam);
+        }
         ICON_MESSAGE => {
             // The low word of `lparam` is the mouse message on the icon.
             let event = (lparam & 0xffff) as u32;
@@ -724,7 +727,8 @@ fn take_messages() {
 
 /// Builds the menu from the state, shows it at the pointer, and does what
 /// the person picked. A menu whose lines changed while it was open opens
-/// again at the same point.
+/// again at the same point, and so does one whose switch turned with a
+/// click that [`open_menu`] did not take ([`Action::keeps_menu_open`]).
 fn show_menu(window: HWND) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -733,7 +737,14 @@ fn show_menu(window: HWND) {
     let action = loop {
         let entries = menu_entries(&shared);
         match popup(window, entries, at) {
-            open_menu::Closed::Picked(action) => break action,
+            open_menu::Closed::Picked(action, point) if action.keeps_menu_open() => {
+                // The open menu shows the end of the run.
+                work(Arc::clone(&shared), move |seams| {
+                    actions::perform(&action, seams)
+                });
+                at = Some(point);
+            }
+            open_menu::Closed::Picked(action, _) => break action,
             open_menu::Closed::Reopen(point) => at = Some(point),
             open_menu::Closed::Nothing => return,
         }
@@ -743,6 +754,14 @@ fn show_menu(window: HWND) {
         Action::Quit => quit(),
         Action::ManageHosts => hosts_window::show(&shared),
         action => work(shared, move |seams| actions::perform(&action, seams)),
+    }
+}
+
+/// A switch of the open menu turned ([`open_menu`]): its run starts, and
+/// the menu stays open.
+fn turned(action: Action) {
+    if let Some(shared) = with_shared(Arc::clone) {
+        work(shared, move |seams| actions::perform(&action, seams));
     }
 }
 
@@ -848,7 +867,7 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
         return open_menu::Closed::Nothing;
     };
     menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
-    open_menu::opened(menu, point, entries, actions, icons);
+    open_menu::opened(menu, window, point, entries, actions, icons);
     // SAFETY: the menu and the window are valid. The window must be in the
     // foreground, or the menu does not close when the person clicks
     // elsewhere; the WM_NULL after it is the documented companion of that.

@@ -373,6 +373,15 @@ pub enum Action {
     Quit,
 }
 
+impl Action {
+    /// The click only turns a switch of the menu: it opens no window, no
+    /// page and no approval, and the menu shows what it did. The menu
+    /// stays open then, on a system whose menu can.
+    pub fn keeps_menu_open(&self) -> bool {
+        matches!(self, Self::ChooseParts { .. } | Self::AtLogin { .. })
+    }
+}
+
 /// How an item is marked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
@@ -1914,6 +1923,62 @@ mod tests {
                 ..disconnected.clone()
             };
             assert_eq!(bridge_lines(&state), [line]);
+        }
+    }
+
+    /// A click on a switch of the menu ("Start at login", a part of "Choose
+    /// what to connect") leaves the menu open; every other click opens a
+    /// window, a page or a run that the menu cannot show, or ends the tray
+    /// icon, and closes it. The lines with a check mark are those switches.
+    #[test]
+    fn only_the_switches_leave_the_menu_open() {
+        fn walk(entries: &[Entry], kept: &mut Vec<String>, checked: &mut Vec<String>) {
+            for entry in entries {
+                match entry {
+                    Entry::Item {
+                        label,
+                        action,
+                        mark,
+                        ..
+                    } => {
+                        if action.as_ref().is_some_and(Action::keeps_menu_open) {
+                            kept.push(label.clone());
+                        }
+                        if matches!(mark, Mark::Check(_)) {
+                            checked.push(label.clone());
+                        }
+                    }
+                    Entry::Submenu { entries, .. } => walk(entries, kept, checked),
+                    _ => {}
+                }
+            }
+        }
+        let state = State {
+            account: Account::SignedOut,
+            ..state()
+        };
+        let (mut kept, mut checked) = (Vec::new(), Vec::new());
+        walk(&menu(&state), &mut kept, &mut checked);
+        assert_eq!(
+            kept,
+            [
+                "LLM proxy",
+                "MCP gateway",
+                "Skills",
+                "Plugins",
+                "Start at login"
+            ]
+        );
+        assert_eq!(checked, kept);
+        for action in [
+            Action::ManageHosts,
+            Action::UploadSessions,
+            Action::CheckForUpdates,
+            Action::SignInAccount,
+            Action::OpenConnectPage,
+            Action::Quit,
+        ] {
+            assert!(!action.keeps_menu_open(), "{action:?}");
         }
     }
 

@@ -305,6 +305,92 @@ describe("buildCodexPlan", () => {
     expect(proxyOnly.needsGit).toBe(false);
   });
 
+  test("with a grant the program's helper signs Codex in to the gateway, and no sign-in runs", () => {
+    const helper = (platform: "macos" | "linux" | "windows") => {
+      const built = plan(context({ platform }), { appVersion: "0.152.0" });
+      expect(built.ending.signIn).toBeNull();
+      return step(built, "codex.mcp", "tomlSet").value as {
+        url: string;
+        required: boolean;
+        http_headers_helper: string;
+      };
+    };
+    const args = `token --url ${ORIGIN} --for mcp --resource ${MCP.url} --format headers`;
+    // Codex runs the line with `sh -c`, or with `cmd /C` on Windows.
+    for (const platform of ["macos", "linux"] as const) {
+      expect(helper(platform)).toMatchObject({
+        url: MCP.url,
+        required: true,
+        http_headers_helper: `"$HOME/.archestra/bin/archestra" ${args}`,
+      });
+    }
+    expect(helper("windows").http_headers_helper).toBe(
+      `"%USERPROFILE%\\.archestra\\bin\\archestra.exe" ${args}`,
+    );
+  });
+
+  test("with a grant Codex's own sign-in to the gateway is cleared, after the gateway is in config.toml", () => {
+    const built = plan(context(), { appVersion: "0.177.1" });
+    const ids = built.steps.map((s) => s.id);
+    expect(ids.indexOf("codex.mcp.own-sign-in")).toBe(
+      ids.indexOf("codex.mcp") + 1,
+    );
+    const cleared = step(built, "codex.mcp.own-sign-in", "command");
+    expect(cleared.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
+    expect(cleared.part).toBe("tools");
+    expect(cleared.undo).toEqual({});
+    expect(cleared.onFailure?.warn).toContain("codex mcp logout prod_gateway");
+    // Without a grant Codex's own sign-in is the one in use. On Linux,
+    // Codex cannot clear a sign-in where there is no keyring.
+    for (const other of [
+      plan(context()),
+      plan(context({ platform: "linux" }), { appVersion: "0.177.1" }),
+    ]) {
+      expect(other.steps.map((s) => s.id)).not.toContain(
+        "codex.mcp.own-sign-in",
+      );
+    }
+  });
+
+  test("with a grant a Codex before the helper keeps its own sign-in, and the run says why", () => {
+    for (const appVersion of ["0.151.9", null]) {
+      const built = plan(context(), { appVersion });
+      expect(step(built, "codex.mcp", "tomlSet").value).not.toHaveProperty(
+        "http_headers_helper",
+      );
+      expect(built.steps.map((s) => s.id)).not.toContain(
+        "codex.mcp.own-sign-in",
+      );
+      expect(built.ending.signIn?.argv).toEqual([
+        "codex",
+        "mcp",
+        "login",
+        "prod_gateway",
+      ]);
+      const note = step(built, "codex.mcp.too-old", "note");
+      expect(note.level).toBe("warn");
+      expect(note.text).toContain("Codex 0.152.0 or later");
+      expect(note.text.startsWith("This is Codex 0.151.9. ")).toBe(
+        appVersion !== null,
+      );
+    }
+    // A setup with no tools has nothing to sign in to.
+    const proxyOnly = plan(context({ mcp: null }), { appVersion: null });
+    expect(proxyOnly.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
+  });
+
+  test("with a grant an address that cmd cannot take as one word keeps Codex's own sign-in", () => {
+    const built = plan(
+      context({ mcp: { ...MCP, url: `${ORIGIN}/v1/mcp/prod%20gateway` } }),
+      { appVersion: "0.177.1" },
+    );
+    expect(step(built, "codex.mcp", "tomlSet").value).not.toHaveProperty(
+      "http_headers_helper",
+    );
+    expect(built.ending.signIn?.argv?.[2]).toBe("login");
+    expect(built.steps.map((s) => s.id)).not.toContain("codex.mcp.too-old");
+  });
+
   test("every file a step names is in Codex's footprint", () => {
     const footprint = CONNECT_APP_FOOTPRINT.codex ?? [];
     const inside = (ref: ConnectPathRef) =>
@@ -382,13 +468,16 @@ function context(
   };
 }
 
-function plan(ctx: SetupScriptContext): ConnectPlan {
+function plan(
+  ctx: SetupScriptContext,
+  grant: { appVersion: string | null } | null = null,
+): ConnectPlan {
   // Every plan is valid as the route returns it.
   return ConnectPlanSchema.parse(
     buildCodexPlan({
       setup: {} as never,
       context: ctx,
-      grant: null,
+      grant,
       plan: {
         format: 1,
         clientId: "codex",

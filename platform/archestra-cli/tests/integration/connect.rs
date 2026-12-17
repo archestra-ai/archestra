@@ -674,7 +674,11 @@ fn plugin_calls(plan: &Plan) -> (Vec<String>, Vec<String>) {
                         .join(" ")
                 };
                 connect.push(words(&step["argv"]));
-                undo.push(words(&step["undo"]["argv"]));
+                // A command with nothing to undo, such as the one that
+                // clears Codex's own sign-in, runs nothing at a disconnect.
+                if step["undo"]["argv"].is_array() {
+                    undo.push(words(&step["undo"]["argv"]));
+                }
             }
             _ => {}
         }

@@ -49,6 +49,7 @@ pub fn sign_badge(sign: Sign) -> Option<Badge> {
     let (colour, mark, hollow) = match sign {
         Sign::On => (GREEN, false, false),
         Sign::Off => (GREY, false, true),
+        Sign::Reached => (GREEN, false, true),
         Sign::Working => (BLUE, false, false),
         Sign::Needs => (AMBER, true, false),
         Sign::Failed => (RED, true, false),
@@ -374,16 +375,18 @@ mod tests {
         }
     }
 
-    const SIGNS: [Sign; 5] = [
+    const SIGNS: [Sign; 6] = [
         Sign::On,
         Sign::Off,
+        Sign::Reached,
         Sign::Working,
         Sign::Needs,
         Sign::Failed,
     ];
 
     /// The sign of a line with no logo: a dot of its colour in the middle
-    /// of a clear image, a ring for "off", and no two alike.
+    /// of a clear image, a ring for "off" and for "signed out", and no two
+    /// alike.
     #[test]
     fn a_sign_alone_is_a_dot_in_the_middle_of_a_clear_image() {
         for size in [16, 20, 24, 28, 32, 36, 40, 48] {

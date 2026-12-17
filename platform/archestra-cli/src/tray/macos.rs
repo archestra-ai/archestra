@@ -28,6 +28,7 @@
 
 mod banner;
 mod hosts_window;
+mod switch_line;
 mod upload_window;
 
 use std::cell::RefCell;
@@ -568,6 +569,9 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 });
             }
             *lock(&shared.check) = check;
+            // What an earlier version left of an old setup, and that keeps
+            // an app from starting, goes.
+            super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
             // it starts again from it, when no run or dialog is open.
             if super::instance::restart_for_installed(
@@ -823,6 +827,10 @@ fn sync_entries(
         let line = match existing {
             Some(existing) if same_kind(&existing, entry) => {
                 copy_line(&fresh, &existing);
+                // A line with a view of its own draws the item again.
+                if let Some(view) = existing.view() {
+                    view.setNeedsDisplay(true);
+                }
                 existing
             }
             Some(_) => {
@@ -852,13 +860,31 @@ fn sync_entries(
 }
 
 /// The line is of the kind of the entry: a separator, a line that opens a
-/// submenu, or another line.
+/// submenu, a switch that leaves the menu open, or another line.
 fn same_kind(item: &NSMenuItem, entry: &Entry) -> bool {
     match entry {
         Entry::Separator => item.isSeparatorItem(),
         Entry::Submenu { .. } => item.hasSubmenu(),
-        _ => !item.isSeparatorItem() && !item.hasSubmenu(),
+        _ => {
+            !item.isSeparatorItem()
+                && !item.hasSubmenu()
+                && item.view().is_some() == stays_open(entry)
+        }
     }
+}
+
+/// A switch whose click leaves the menu open
+/// ([`Action::keeps_menu_open`]): its line has a view of its own
+/// ([`switch_line`]). It stays one while a run greys it.
+fn stays_open(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Item {
+            mark: Mark::Check(_),
+            action,
+            ..
+        } if action.as_ref().is_none_or(Action::keeps_menu_open)
+    )
 }
 
 /// Gives `to` what `from` shows and does. Its submenu stays.
@@ -899,15 +925,19 @@ fn line_of(
             action,
             mark,
             icon,
+            help,
         } => {
             let item = titled(mtm, label);
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
             if let Some(picture) = icon.and_then(line_picture) {
                 item.setImage(Some(&picture));
             }
             match action {
                 Some(action) => {
-                    if let Some(help) = model::help(action) {
-                        item.setToolTip(Some(&NSString::from_str(&help)));
+                    if let Some(of_action) = model::help(action).filter(|_| help.is_none()) {
+                        item.setToolTip(Some(&NSString::from_str(&of_action)));
                     }
                     actions.push(action.clone());
                     item.setTag(actions.len() as isize);
@@ -921,10 +951,17 @@ fn line_of(
                     }
                     item.setEnabled(true);
                 }
-                None => item.setEnabled(false),
+                // A line with no action is disabled ("Log out" during a
+                // run), but not one with a sign (a host during a run): a
+                // disabled line has a faint picture, and the sign is its
+                // colour.
+                None => item.setEnabled(!model::draws_disabled(None, *icon)),
             }
             if *mark == Mark::Check(true) {
                 item.setState(objc2_app_kit::NSControlStateValueOn);
+            }
+            if stays_open(entry) {
+                item.setView(Some(&switch_line::SwitchLine::new(mtm, &item)));
             }
             item
         }
@@ -997,12 +1034,19 @@ fn line_of(
             item.setEnabled(true);
             item
         }
-        Entry::Stated { label, sign } => {
-            // Not disabled, which would make the sign faint: a line
-            // with no action, its text in the secondary colour.
+        Entry::Stated { label, icon, help } => {
+            // Not disabled, which would make the picture faint: a line
+            // with no action. A detail (a server of the MCP bridge) has
+            // its text in the secondary colour; the line of an app is a
+            // line of the menu as the others are.
             let item = titled(mtm, label);
-            item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
-            if let Some(picture) = line_picture(Icon::sign(*sign)) {
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
+            if icon.app.is_none() {
+                item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
+            }
+            if let Some(picture) = line_picture(*icon) {
                 item.setImage(Some(&picture));
             }
             item.setEnabled(true);

@@ -143,6 +143,7 @@ function getSourceIcon({
     "tool_search_text:generation": <Sparkles className="h-3 w-3 shrink-0" />,
     "dreamer:miner": <MoonStar className="h-3 w-3 shrink-0" />,
     "dreamer:run": <MoonStar className="h-3 w-3 shrink-0" />,
+    "dreamer:embed": <MoonStar className="h-3 w-3 shrink-0" />,
   };
 
   return sourceIcon[source];

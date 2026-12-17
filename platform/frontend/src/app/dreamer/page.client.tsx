@@ -44,20 +44,28 @@ export default function DreamerPage() {
   const tab = tabOf(searchParams.get("tab"));
   const owner = parseOwnerFilter(searchParams.get("owner"));
   const latestRunId = runs.data?.[0]?.id;
+  const pickedRunId = runs.data?.find(
+    (run) => run.id === searchParams.get("run"),
+  )?.id;
+  // Insights default to the newest run. Proposals default to what is up for
+  // review, which the server works out (the last finished run's, and those
+  // still unlabeled from before): no run is sent.
   const runId =
-    runs.data?.find((run) => run.id === searchParams.get("run"))?.id ??
-    latestRunId;
+    tab === "proposals" ? pickedRunId : (pickedRunId ?? latestRunId);
+  const runFilterDefault = tab === "proposals" ? RUN_FOR_REVIEW : latestRunId;
   const runActive = runs.data?.some(isRunActive) ?? false;
   const lastRun = runs.data?.[0];
   const runTab = tab === "proposals" || tab === "insights";
-  const hasActiveFilters = owner !== OWNER_ALL || runId !== latestRunId;
+  const hasActiveFilters =
+    owner !== OWNER_ALL ||
+    (tab === "proposals" ? pickedRunId !== undefined : runId !== latestRunId);
   const clearFilters = () => setFilters({ owner: null, run: null });
   // A person to pick is offered only to a dreamer admin; a record is never
-  // shared, so the records tab has no Shared.
+  // the team's, so the records tab has no Team.
   const ownerItems = [
     { value: OWNER_ALL, label: "All" },
     { value: "mine", label: "Mine" },
-    ...(tab === "records" ? [] : [{ value: "shared", label: "Shared" }]),
+    ...(tab === "records" ? [] : [{ value: "shared", label: "Team" }]),
     ...(admin
       ? (people.data?.people ?? [])
           .filter((person) => person.userId !== people.data?.userId)
@@ -139,18 +147,23 @@ export default function DreamerPage() {
         <CollectionFilters>
           <FilterBar leading>
             <FilterSelect
-              value={runId ?? ""}
-              inactiveValue={latestRunId ?? ""}
+              value={runId ?? runFilterDefault ?? ""}
+              inactiveValue={runFilterDefault ?? ""}
               onValueChange={(value) =>
-                setFilters({ run: value === latestRunId ? null : value })
+                setFilters({ run: value === runFilterDefault ? null : value })
               }
               placeholder="No runs yet"
               ariaLabel="Run"
               disabled={!runs.data?.length}
-              items={(runs.data ?? []).map((run) => ({
-                value: run.id,
-                label: runLabel(run),
-              }))}
+              items={[
+                ...(tab === "proposals" && runs.data?.length
+                  ? [{ value: RUN_FOR_REVIEW, label: "Up for review" }]
+                  : []),
+                ...(runs.data ?? []).map((run) => ({
+                  value: run.id,
+                  label: runLabel(run),
+                })),
+              ]}
               searchPlaceholder="Search runs…"
             />
             {ownerFilter}
@@ -195,6 +208,9 @@ export default function DreamerPage() {
 // === internal ===
 
 type TabId = "proposals" | "insights" | "records" | "settings";
+
+/** The proposals run filter's default: no run, what is up for review. */
+const RUN_FOR_REVIEW = "review";
 
 /** How many of each person's newest sessions a run can read. */
 const RUN_SESSIONS = [100, 300, 500];

@@ -59,10 +59,7 @@ class DreamerInsightModel {
     return insight ?? null;
   }
 
-  /**
-   * Insights of a lesson or proposal the viewer already may see: they come
-   * with it, whatever their own scope.
-   */
+  /** The insights of the organization with these ids. */
   static async findByIds(params: { organizationId: string; ids: string[] }) {
     if (params.ids.length === 0) return [];
     return db
@@ -81,35 +78,31 @@ class DreamerInsightModel {
   }
 
   /**
-   * What the insights list shows of each insight, as the viewer may see it:
-   * its tasks, problems and sessions among the entries the viewer may see
-   * (as on the insight's page), the proposals made from it that the viewer
-   * may see, the sessions the run that last changed it went through, and
-   * the people all its entries come from. An insight with a `repo` is a team insight.
+   * What the insights list shows of each insight: its tasks, problems and
+   * sessions (as on the insight's page), the proposals made from it, the
+   * sessions the run that last changed it went through, and the people its
+   * entries come from.
    */
   static async findCounts(params: {
     viewer: DreamerViewer;
-    insights: Array<{ id: string; team: boolean }>;
+    ids: string[];
   }): Promise<Map<string, InsightCounts>> {
-    const { viewer, insights } = params;
+    const { viewer, ids } = params;
     const counts = new Map<string, InsightCounts>(
-      insights.map((insight) => [
-        insight.id,
+      ids.map((id) => [
+        id,
         {
           taskCount: 0,
           problemCount: 0,
-          sessionsN: 0,
-          sessionsM: null,
+          sessions: 0,
+          pieces: 0,
+          corpusPieces: null,
           proposalCount: 0,
           peopleCount: 0,
         },
       ]),
     );
-    if (insights.length === 0) return counts;
-    const ids = insights.map((insight) => insight.id);
-    const teamIds = insights
-      .filter((insight) => insight.team)
-      .map((insight) => insight.id);
+    if (ids.length === 0) return counts;
 
     const entries = schema.dreamerInsightEntriesTable;
     const records = schema.dreamerRecordsTable;
@@ -121,6 +114,9 @@ class DreamerInsightModel {
     // name its entries differently, and the insight's page drops such refs.
     const isTask = sql`${records.tasks} @> jsonb_build_array(jsonb_build_object('id', ${entries.entryId}))`;
     const isProblem = sql`${records.problems} @> jsonb_build_array(jsonb_build_object('id', ${entries.entryId}))`;
+    // A piece's session, as the core's `evidence::base_session` reads it:
+    // one trailing `-c<digits>` (a cut at a compaction) left out.
+    const session = sql`(${records.userId}, regexp_replace(${records.sessionId}, '-c[0-9]+$', ''))`;
 
     const [entryRows, proposalRows, runRows, peopleRows] = await Promise.all([
       db
@@ -131,7 +127,11 @@ class DreamerInsightModel {
           ),
           problemCount:
             sql<number>`count(*) filter (where ${isProblem})`.mapWith(Number),
-          sessionsN:
+          sessions:
+            sql<number>`count(distinct ${session}) filter (where ${isTask} or ${isProblem})`.mapWith(
+              Number,
+            ),
+          pieces:
             sql<number>`count(distinct ${entries.recordId}) filter (where ${isTask} or ${isProblem})`.mapWith(
               Number,
             ),
@@ -142,12 +142,6 @@ class DreamerInsightModel {
           and(
             inArray(entries.insightId, ids),
             eq(records.organizationId, viewer.organizationId),
-            dreamerVisibility.entrySource(viewer, {
-              team:
-                teamIds.length === 0
-                  ? false
-                  : inArray(entries.insightId, teamIds),
-            }),
           ),
         )
         .groupBy(entries.insightId),
@@ -174,7 +168,7 @@ class DreamerInsightModel {
       db
         .select({
           insightId: insightsTable.id,
-          sessionsM: sql<number | null>`max(${proposals.sessionsM})`,
+          corpusPieces: sql<number | null>`max(${proposals.sessionsM})`,
         })
         .from(insightsTable)
         .innerJoin(proposals, eq(proposals.runId, insightsTable.updatedRunId))
@@ -194,7 +188,8 @@ class DreamerInsightModel {
       if (!item) continue;
       item.taskCount = row.taskCount;
       item.problemCount = row.problemCount;
-      item.sessionsN = row.sessionsN;
+      item.sessions = row.sessions;
+      item.pieces = row.pieces;
     }
     for (const row of proposalRows) {
       const item = counts.get(row.insightId);
@@ -203,7 +198,8 @@ class DreamerInsightModel {
     for (const row of runRows) {
       const item = counts.get(row.insightId);
       if (item)
-        item.sessionsM = row.sessionsM === null ? null : Number(row.sessionsM);
+        item.corpusPieces =
+          row.corpusPieces === null ? null : Number(row.corpusPieces);
     }
     for (const row of peopleRows) {
       const item = counts.get(row.insightId);
@@ -212,10 +208,7 @@ class DreamerInsightModel {
     return counts;
   }
 
-  /**
-   * The insight each entry of the record is in, among those the viewer may
-   * see: the oldest one when it is in several.
-   */
+  /** The insight each entry of the record is in: the oldest when several. */
   static async findForRecordEntries(params: {
     viewer: DreamerViewer;
     recordId: string;
@@ -266,7 +259,13 @@ class DreamerInsightModel {
   static async findForJob(organizationId: string) {
     const table = schema.dreamerInsightsTable;
     const insights = await db
-      .select({ id: table.id, what: table.what })
+      .select({
+        id: table.id,
+        what: table.what,
+        kind: table.kind,
+        description: table.description,
+        quotes: table.quotes,
+      })
       .from(table)
       .where(eq(table.organizationId, organizationId))
       .orderBy(asc(table.createdAt), asc(table.id));
@@ -289,8 +288,9 @@ export default DreamerInsightModel;
 type InsightCounts = {
   taskCount: number;
   problemCount: number;
-  sessionsN: number;
-  sessionsM: number | null;
+  sessions: number;
+  pieces: number;
+  corpusPieces: number | null;
   proposalCount: number;
   peopleCount: number;
 };
@@ -300,6 +300,9 @@ function insightColumns() {
   return {
     id: table.id,
     what: table.what,
+    kind: table.kind,
+    description: table.description,
+    quotes: table.quotes,
     /** The one repo its entries come from, if they all come from one. */
     repo: insightRepo(),
     team: insightTeam(),

@@ -195,12 +195,15 @@ struct Approval {
 
 impl Approval {
     /// The note of the approval in a menu, which has no body: the code to
-    /// compare. The address, when the browser did not open, is in the
-    /// notification: a menu line that long would be
-    /// as wide as the screen. Only a program that sends no code gets it.
+    /// compare, and the address when the browser did not open. The tray icon
+    /// shows no notification, so the menu is the one place that has the
+    /// address: a long line is better than none.
     fn menu_note(&self) -> Option<String> {
         match (&self.code, self.url.as_ref().filter(|_| self.by_hand)) {
-            (Some(code), _) => Some(format!("Check that the page shows the code {code}.")),
+            (Some(code), Some(url)) => Some(format!(
+                "Open {url} in the browser and check that the page shows the code {code}."
+            )),
+            (Some(code), None) => Some(format!("Check that the page shows the code {code}.")),
             (None, Some(url)) => Some(format!("Open {url} in the browser.")),
             (None, None) => None,
         }
@@ -213,6 +216,9 @@ struct UpdateSteps {
     check: StepState,
     /// What the check found. `None`: it did not end.
     found: Option<Found>,
+    /// The SHA-256 of the program that the check found, when the program
+    /// names it.
+    found_sha256: Option<String>,
     download: StepState,
     install: StepState,
     /// The tray icon starts again from the new program.
@@ -549,6 +555,39 @@ impl End {
         }
     }
 
+    /// An update that installed its program and failed after that, at the
+    /// start of `archestra` in the background: `reason`, as the run said it.
+    /// The program is updated, so the text does not say that the update did
+    /// not finish.
+    pub fn updated_with_failure(
+        product: &str,
+        version: Option<&str>,
+        reason: Option<String>,
+    ) -> Self {
+        let Self { title, .. } = Self::updated(product, version);
+        Self {
+            text: match &reason {
+                Some(reason) => format!("{title}. {reason}"),
+                None => format!("{title}."),
+            },
+            failed: true,
+            body: reason,
+            title,
+        }
+    }
+
+    /// Another update was in work, and installs the program: the tray icon
+    /// starts again from it at its next check.
+    pub fn updating_elsewhere(product: &str) -> Self {
+        let title = format!("{product} is updating");
+        Self {
+            text: format!("{title}."),
+            failed: false,
+            title,
+            body: None,
+        }
+    }
+
     /// An update that did not finish: `reason`, as the run said it.
     pub fn update_failed(reason: Option<String>) -> Self {
         let title = "The update did not finish".to_owned();
@@ -659,6 +698,8 @@ pub struct RunStatus {
     closing: Vec<String>,
     /// The steps of an update. `None`: the run is no update.
     update: Option<UpdateSteps>,
+    /// When the run ended. `None`: it runs.
+    ended_at: Option<std::time::SystemTime>,
 }
 
 /// One row of a status: a step and its state.
@@ -788,6 +829,7 @@ impl RunStatus {
             update: Some(UpdateSteps {
                 check: StepState::Waiting,
                 found: None,
+                found_sha256: None,
                 download: StepState::Waiting,
                 install: StepState::Waiting,
                 restart: StepState::Waiting,
@@ -858,6 +900,7 @@ impl RunStatus {
             cancelling: false,
             closing: Vec::new(),
             update: None,
+            ended_at: None,
         }
     }
 
@@ -865,6 +908,21 @@ impl RunStatus {
     /// or the run is no update.
     pub fn found(&self) -> Option<Found> {
         self.update.as_ref()?.found.clone()
+    }
+
+    /// The SHA-256 of the program that the update found, when it named it.
+    pub fn found_sha256(&self) -> Option<String> {
+        self.update.as_ref()?.found_sha256.clone()
+    }
+
+    /// The update got to its install: its download was right, and its
+    /// install step began. Only such a
+    /// run is a try of the program; a failed download, or one that never
+    /// started, is not.
+    pub fn reached_install(&self) -> bool {
+        self.update
+            .as_ref()
+            .is_some_and(|update| update.install != StepState::Waiting)
     }
 
     /// Why a step of the update failed, as the run said it.
@@ -1157,6 +1215,7 @@ impl RunStatus {
                         "available" => Found::Newer(field("version")),
                         _ => Found::Nothing,
                     });
+                    update.found_sha256 = field("sha256");
                 }
             }
             "line" => {
@@ -1368,7 +1427,13 @@ impl RunStatus {
     /// The end of the run, with the words of its notification. A step that was in work did not finish; an approval or a
     /// sign-in that never started was not a step of this run, unless the
     /// program said that the setup has it.
+    /// When the run ended. `None`: it runs.
+    pub fn ended_at(&self) -> Option<std::time::SystemTime> {
+        self.ended_at
+    }
+
     pub fn finish(&mut self, end: End, cancelled: bool) {
+        self.ended_at = Some(std::time::SystemTime::now());
         let stopped = || {
             if cancelled {
                 StepState::Cancelled
@@ -1608,6 +1673,16 @@ impl RunStatus {
             title: words.title,
             body: words.plain_body.unwrap_or_default(),
         })
+    }
+
+    /// The code to compare with the browser while the approval waits for
+    /// the person, as the run said it. `None`: no approval waits, or the
+    /// run did not say its code yet.
+    pub fn waiting_code(&self) -> Option<String> {
+        self.approval
+            .as_ref()
+            .filter(|approval| self.is_running() && approval.state == StepState::Working)
+            .and_then(|approval| approval.code.clone())
     }
 
     /// The app, or the apps of the run: "your apps" before they are known.
@@ -2634,10 +2709,13 @@ mod tests {
         );
         assert_eq!(rows(&view), ["Approval in the browser | Waiting for you"]);
         assert!(view.can_cancel && view.address.is_some());
-        // The menu has the code; the address is in the notification.
+        // The menu has the code and the address: no notification carries
+        // the address.
         assert_eq!(
             status.rows_of("claude-code")[0].note.as_deref(),
-            Some("Check that the page shows the code ABCD-1234.")
+            Some(
+                "Open https://acme.example.com/connection/approve?request=r1 in the browser and check that the page shows the code ABCD-1234."
+            )
         );
         assert_eq!(
             view.plain_body.as_deref(),

@@ -1,17 +1,43 @@
 // The backend reaches the addons through an ESM dynamic `import()` and a named
 // destructure. The CJS smoke (`require`) does not exercise that interop path,
-// so this mirrors it: the named exports must be exposed to ESM (via
-// cjs-module-lexer) and callable.
+// so this mirrors it: every named export must be exposed to ESM (via
+// cjs-module-lexer) and callable with the coded error body crossing over.
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 
-const { minerParts, grouperNextCall, curatorStart, pipelineVersion } = await import("./index.cjs");
+const mod = await import("./index.cjs");
+const cjsKeys = Object.keys(createRequire(import.meta.url)("./index.cjs")).sort();
+const esmKeys = Object.keys(mod)
+  .filter((k) => k !== "default" && k !== "module.exports")
+  .sort();
+assert.deepEqual(esmKeys, cjsKeys, "every CJS export is a named ESM export");
 
-assert.equal(typeof minerParts, "function");
-assert.equal(typeof curatorStart, "function");
-assert.match(pipelineVersion(), /^[0-9a-f]{12}$/);
-
-// The bindings are reachable via ESM interop and surface the coded error body.
-assert.throws(() => minerParts("{}"), { code: "ARCHESTRA_DREAMER_INVALID_INPUT" });
-assert.throws(() => grouperNextCall("[]"), { code: "ARCHESTRA_DREAMER_INVALID_INPUT" });
+// Invoke each one: infallible exports return a value, fallible ones taking
+// JSON refuse a non-JSON argument with the coded error.
+const infallible = {
+  defaultThresholds: [],
+  sinkLedgerNew: [],
+  pipelineVersion: [],
+  minerVersion: [],
+  curatorAgentSystemPrompt: ["repo"],
+  readClaudeCodeSession: ["s1", Buffer.from("")],
+  parseMinerAnswer: [
+    '{"tasks": []}',
+    JSON.stringify({ id: "s1", cwd: "", title: "", start: null, end: null, prompts: 0, events: [] }),
+    JSON.stringify({ from: 0, to: 0 }),
+  ],
+};
+for (const name of esmKeys) {
+  const fn = mod[name];
+  assert.equal(typeof fn, "function", name);
+  if (name in infallible) {
+    assert.notEqual(fn(...infallible[name]), undefined, name);
+    continue;
+  }
+  assert.throws(() => fn("not json", "not json", "not json"), (error) => {
+    assert.match(error.code, /^ARCHESTRA_DREAMER_/, name);
+    return true;
+  });
+}
 
 console.log("dreamer-rs esm smoke ok");

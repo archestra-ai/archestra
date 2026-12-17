@@ -223,6 +223,8 @@ pub(super) fn open(
     DIALOG.set(Some(dialog));
     CONTROLS.set(Some(Rc::clone(&controls)));
     CONFIRM.set(Some(confirm));
+    // Until it closes, it holds the start again of the tray for an update.
+    crate::tray::actions::UPLOAD_WINDOW_OPEN.store(true, std::sync::atomic::Ordering::SeqCst);
     if uploading {
         start_timer();
     } else if let Some(load) = load {
@@ -794,6 +796,7 @@ fn closed() {
     let Some(controls) = CONTROLS.take() else {
         return;
     };
+    crate::tray::actions::UPLOAD_WINDOW_OPEN.store(false, std::sync::atomic::Ordering::SeqCst);
     stop_timer(&controls);
     if let Some(confirm) = CONFIRM.take() {
         let _ = confirm.send(None);

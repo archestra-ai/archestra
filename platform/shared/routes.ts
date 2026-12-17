@@ -191,6 +191,8 @@ export const RouteId = {
   GetDreamerSettings: "getDreamerSettings",
   GetDreamerPeople: "getDreamerPeople",
   PutDreamerSettings: "putDreamerSettings",
+  GetDreamerRepoAccess: "getDreamerRepoAccess",
+  PutDreamerRepoAccess: "putDreamerRepoAccess",
 
   // Config Routes
   GetConfig: "getConfig",

@@ -14,6 +14,7 @@ import chatOpsConfigModel from "@/models/chatops-config";
 import CostExportModel from "@/models/cost-export";
 import DesktopDeviceModel from "@/models/desktop-device";
 import DevFeedbackConfigModel from "@/models/dev-feedback-config";
+import DreamerSettingsModel from "@/models/dreamer-settings";
 import EnvironmentModel from "@/models/environment";
 import EnvironmentDefaultUserLimitModel from "@/models/environment-default-user-limit";
 import EnvironmentResourceDefaultModel from "@/models/environment-resource-default";
@@ -121,6 +122,13 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     action: "openappaYell.updated",
     fetchById: (id, organizationId) =>
       OpenAppaYellModel.findByIdForAudit(id, organizationId),
+  },
+  // Who the Dreamer's GitHub App may read for: audited like an org setting.
+  "/api/dreamer/settings/repo-access": {
+    resourceType: "organization",
+    resourceIdSource: "organizationContext",
+    action: "organization.updated",
+    fetchById: (id) => DreamerSettingsModel.findRepoAccessForAudit(id),
   },
   "/api/guardrails-policy": {
     resourceType: "guardrailsPolicy",

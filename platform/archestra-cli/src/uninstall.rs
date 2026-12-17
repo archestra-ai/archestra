@@ -41,6 +41,9 @@ use crate::{layout, shell_path};
 pub enum UninstallError {
     #[error("cannot find the home folder")]
     NoHome,
+    /// An update of the program is in work: nothing was removed.
+    #[error("{0}: nothing was removed. Run `archestra uninstall` again when it ends.")]
+    Updating(String),
     #[error(
         "An app is still connected to Archestra (see above), and only this program can disconnect it.\nNothing else was removed. Run `archestra uninstall` again after that is solved."
     )]
@@ -62,6 +65,11 @@ pub enum UninstallError {
 /// Runs `archestra uninstall`. Nothing to remove is a success.
 pub fn run() -> Result<ExitCode, UninstallError> {
     let home = std::env::home_dir().ok_or(UninstallError::NoHome)?;
+    // An install that runs now would put the program or `archestra` in the
+    // background back after this removed them: this waits for it, and holds
+    // the lock until the end, so no update starts meanwhile.
+    let update_lock = crate::update::UpdateLock::for_install(&home, crate::update::INSTALL_TIMEOUT)
+        .map_err(UninstallError::Updating)?;
     if !disconnect_apps(&home) {
         return Err(UninstallError::Apps);
     }
@@ -124,6 +132,12 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             off_the_path
         )
     );
+    // The lock goes last. Its file is deleted while it is held: a process
+    // that waits for it and then locks the deleted file sees that the name
+    // is gone, and opens it again ([`crate::update::UpdateLock`]).
+    let _ = std::fs::remove_file(crate::update::lock_path(&home));
+    drop(update_lock);
+    let _ = std::fs::remove_dir(layout::archestra_dir(&home));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -231,6 +245,8 @@ enum ProgramRemoval {
 /// empty.
 fn remove_program(home: &Path) -> io::Result<ProgramRemoval> {
     let program = layout::program_path(home);
+    // What updates downloaded and left there goes with the program.
+    crate::update::remove_all_downloads(home);
     let folders = [layout::bin_dir(home), layout::archestra_dir(home)];
     #[cfg(windows)]
     if is_this_program(&program) {
@@ -417,6 +433,11 @@ mod tests {
         let home = tempfile::tempdir().expect("temp home");
         let program = layout::program_path(home.path());
         write(&program);
+        // A program that an update downloaded and left goes too.
+        write(&layout::bin_dir(home.path()).join(format!(
+            "archestra-update-4242{}",
+            std::env::consts::EXE_SUFFIX
+        )));
 
         assert_eq!(
             remove_program(home.path()).expect("remove"),

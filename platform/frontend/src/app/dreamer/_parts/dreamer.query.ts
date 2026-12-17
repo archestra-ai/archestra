@@ -1,4 +1,4 @@
-import { archestraApiClient } from "@archestra/shared";
+import { archestraApiClient, archestraApiSdk } from "@archestra/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { handleApiError, throwOnApiError, toApiError } from "@/lib/utils/api";
@@ -35,6 +35,14 @@ export type DreamerRun = {
 
 export type DreamerChangeKind = "rule" | "skill_edit" | "new_skill" | "setup";
 export type DreamerScope = "personal" | "team";
+/** A problem people keep hitting, or a chore they keep doing by hand. */
+export type DreamerInsightKind = "problem" | "chore";
+export type DreamerSkipReason =
+  | "already_covered"
+  | "no_matching_sink"
+  | "not_actionable"
+  | "insufficient_audience"
+  | "dismissed";
 export type DreamerLabelTarget = "insight" | "proposal";
 export type DreamerLabelValue = "good" | "bad";
 
@@ -70,6 +78,10 @@ export type DreamerEntry = {
 export type DreamerInsight = {
   id: string;
   what: string;
+  /** Null for an insight from before insights had kinds. */
+  kind: DreamerInsightKind | null;
+  /** The Grouper's account of it; empty for one from before descriptions. */
+  description: string;
   scope: DreamerScope;
   repo: string | null;
   createdRunId: string | null;
@@ -83,10 +95,12 @@ export type DreamerInsight = {
 export type DreamerInsightSummary = DreamerInsight & {
   taskCount: number;
   problemCount: number;
-  /** The sessions its entries come from. */
-  sessionsN: number;
-  /** The sessions the run that last changed it went through; null when that run made no proposal. */
-  sessionsM: number | null;
+  /** The sessions its entries come from: a session cut at its compactions is one. */
+  sessions: number;
+  /** The pieces (session records) its entries come from. */
+  pieces: number;
+  /** The pieces the run that last changed it went through; null when that run made no proposal. */
+  corpusPieces: number | null;
   /** The proposals made from it. */
   proposalCount: number;
   /** The people its entries come from: all of them, not only those the viewer may see. */
@@ -95,7 +109,11 @@ export type DreamerInsightSummary = DreamerInsight & {
 
 type DreamerInsightDetail = DreamerInsightSummary & {
   entries: DreamerEntry[];
+  /** Words of its entries the Grouper picked, of the entries the viewer may see. */
+  quotes: { recordId: string; entryId: string; text: string }[];
   proposals: DreamerProposal[];
+  /** Why the last run that curated it proposed no change; null when it proposed one, or none curated it yet. */
+  noChange: { reason: string; category: DreamerSkipReason | null } | null;
 };
 
 export type DreamerLesson = {
@@ -106,6 +124,8 @@ export type DreamerLesson = {
   skill: string | null;
   scope: DreamerScope;
   whyNone: string | null;
+  /** The curator's category of `whyNone`; null when it gave none. */
+  whyNoneCategory: DreamerSkipReason | null;
   entries: DreamerEntry[];
 };
 
@@ -119,8 +139,10 @@ export type DreamerProposal = {
   target: string;
   /** The change itself, as the curator wrote it; its fields depend on `changeKind`. */
   body: Record<string, unknown>;
-  sessionsN: number;
-  sessionsM: number;
+  /** The pieces (session records) its citations come from. */
+  supportPieces: number;
+  /** The pieces the run that made it went through. */
+  corpusPieces: number;
   /** The people its entries come from, through its lessons and their insights: all of them. */
   peopleCount: number;
   lessonIds: string[];
@@ -410,6 +432,10 @@ export type DreamerSettingsInput = {
   minerModelId: string | null;
   runLlmApiKeyId: string | null;
   runModelId: string | null;
+  /** One of the run's key's models; null for the run's model. */
+  grouperModelId: string | null;
+  /** Mine through OpenRouter's Batch API where the Miner's model allows it. */
+  minerBatch: boolean;
   thresholds: DreamerThresholds;
 };
 
@@ -472,6 +498,67 @@ export function useSaveDreamerSettings() {
   });
 }
 
+/**
+ * The GitHub App the Curator reads private repositories with, and the only
+ * repositories it reads (canonical `host/owner/repo`; null for any).
+ * Organization admins only.
+ */
+export type DreamerRepoAccess = {
+  githubAppConfigId: string | null;
+  repoAllowlist: string[] | null;
+};
+
+export function useDreamerRepoAccess(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: dreamerKeys.repoAccess,
+    queryFn: async () => {
+      const { data, error } = await archestraApiClient.get<{
+        200: DreamerRepoAccess;
+      }>({ url: "/api/dreamer/settings/repo-access" });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? null;
+    },
+  });
+}
+
+export function useSaveDreamerRepoAccess() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: DreamerRepoAccess) => {
+      const { data, error } = await archestraApiClient.put<{
+        200: DreamerRepoAccess;
+      }>({
+        url: "/api/dreamer/settings/repo-access",
+        body,
+        headers: { "Content-Type": "application/json" },
+      });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (data) => {
+      toast.success("Repository access saved");
+      queryClient.setQueryData(dreamerKeys.repoAccess, data);
+    },
+  });
+}
+
+/** The organization's GitHub Apps, for the Curator's repository access. */
+export function useGithubAppConfigs(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ["github-app-configs"] as const,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.listGithubAppConfigs();
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+  });
+}
+
 // === internal ===
 
 /** How often the runs are read again while one is queued or running. */
@@ -484,6 +571,7 @@ const dreamerKeys = {
   insights: ["dreamer", "insights"] as const,
   records: ["dreamer", "records"] as const,
   settings: ["dreamer", "settings"] as const,
+  repoAccess: ["dreamer", "settings", "repo-access"] as const,
   people: ["dreamer", "people"] as const,
 };
 

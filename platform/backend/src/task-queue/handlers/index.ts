@@ -171,7 +171,10 @@ export function registerTaskHandlers(taskQueueService: TaskQueueService): void {
     reconcileToolSearchTexts,
   );
   taskQueueService.registerHandler("llm_model_sync", handleLlmModelSync);
-  taskQueueService.registerHandler("dreamer_run", async (payload, context) =>
+  taskQueueService.registerHandler("dreamer_run", async (payload) =>
+    (await port("dreamerRun")).handleLegacyDreamerRun(payload),
+  );
+  taskQueueService.registerHandler("dreamer_run_v2", async (payload, context) =>
     (await port("dreamerRun")).handleDreamerRun(payload, context),
   );
   taskQueueService.registerHandler("auto_routing_dispatch", () =>

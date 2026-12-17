@@ -314,6 +314,8 @@ function extractCreatedResourceId(parsed: unknown): string | null {
 type AuditDenylistEntry = {
   kind: "prefix" | "exact" | "route";
   value: string;
+  /** Route patterns under a `prefix` entry that are audited after all. */
+  exceptRoutes?: readonly string[];
 };
 
 const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
@@ -404,8 +406,13 @@ const AUDIT_DENYLIST: readonly AuditDenylistEntry[] = [
   { kind: "route", value: "/api/rooms/:roomId/messages" },
   { kind: "route", value: "/api/rooms/:roomId/messages/:seq/close" },
   { kind: "route", value: "/api/rooms/:roomId/files" },
-  // Dreamer is not audited (audited:false in AUDIT_DECISIONS).
-  { kind: "prefix", value: "/api/dreamer/" },
+  // Dreamer is not audited (audited:false in AUDIT_DECISIONS), except the
+  // repository access: it decides whose repositories the GitHub App reads.
+  {
+    kind: "prefix",
+    value: "/api/dreamer/",
+    exceptRoutes: ["/api/dreamer/settings/repo-access"],
+  },
   { kind: "route", value: "/api/apps/:appId/diagnostics" },
   // Read-only: prices a recompute without changing anything.
   { kind: "route", value: "/api/llm-models/:id/cost-backfill/preview" },
@@ -424,7 +431,10 @@ function isDenylisted(url: string, routePattern: string | undefined): boolean {
       case "exact":
         return url === entry.value;
       case "prefix":
-        return url.startsWith(entry.value);
+        return (
+          url.startsWith(entry.value) &&
+          !(routePattern && entry.exceptRoutes?.includes(routePattern))
+        );
       case "route":
         return routePattern === entry.value;
       default:

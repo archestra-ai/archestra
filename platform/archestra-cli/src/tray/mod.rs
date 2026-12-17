@@ -180,8 +180,8 @@ pub fn offered() -> bool {
 
 /// Starts the tray icon in the background, from the program in
 /// `~/.archestra/bin` when it is there, and waits until it runs. A tray icon
-/// that runs already is left as it is; `after_setup` asks it for the
-/// notification of the setup. One of a program that a setup replaced since
+/// that runs already is left as it is; `after_setup` tells it of the
+/// setup ([`handover::Message::SetUp`]). One of a program that a setup replaced since
 /// it started ends, and the new one starts in its place. On macOS it starts
 /// as the app in `~/Applications`, through `open`, so that it is the app
 /// that macOS gives the links to.
@@ -285,8 +285,8 @@ pub fn start_in_background(home: &Path, after_setup: bool) -> bool {
 }
 
 /// The end of a run that has no terminal and no tray icon, in a dialog
-/// with OK. On Linux a dialog of the desktop's helper, else a
-/// notification. On macOS an alert.
+/// with OK. On Linux a dialog of the desktop's helper, else a line in the
+/// log. On macOS an alert.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub fn tell(home: &Path, text: &str) {
     // The text is the one of the commands: in the dialog it names the
@@ -816,10 +816,6 @@ mod tests {
                 let size = size as u32;
                 assert_eq!(icon_image(ICO, size).expect("an image").0, size, "{dpi}");
             }
-            // A notification asks for more and gets an image at least that
-            // large, which Windows makes smaller.
-            let notification = look::notification_icon_size(look::scaled(32, dpi)) as u32;
-            assert!(icon_image(ICO, notification).expect("an image").0 >= notification);
         }
     }
 

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -1626,6 +1626,23 @@ export function parseConnectorSyncMaxDuration(
   const seconds = Number.parseInt(value || String(DEFAULT), 10);
   if (Number.isNaN(seconds) || seconds <= 0) return undefined;
   return seconds;
+}
+
+/**
+ * How the Dreamer's curator agent is confined. `process`: an env-scrubbed
+ * child whose only way out is the relay socket. `sandbox`: the same inside
+ * bubblewrap (Linux), which must work or the run fails. A typo must not
+ * quietly weaken the confinement, so other values stop startup.
+ * @public — exported for testability
+ */
+export function parseDreamerCuratorIsolation(
+  value: string | undefined,
+): "process" | "sandbox" {
+  const normalized = value?.trim().toLowerCase() || "process";
+  if (normalized === "process" || normalized === "sandbox") return normalized;
+  throw new Error(
+    `ARCHESTRA_DREAMER_CURATOR_ISOLATION must be "process" or "sandbox", got "${value}"`,
+  );
 }
 
 /** @public — exported for testability */
@@ -4457,6 +4474,19 @@ const config = {
       .split(",")
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean),
+    curatorIsolation: parseDreamerCuratorIsolation(
+      process.env.ARCHESTRA_DREAMER_CURATOR_ISOLATION,
+    ),
+    /**
+     * Where the curator's read-only repository checkouts are cached, one per
+     * (repo, commit). Must be writable: the chart's /tmp emptyDir by default.
+     */
+    repoCacheDir: path.join(tmpdir(), "archestra-dreamer-repos"),
+    /**
+     * The most bytes the cached checkouts may hold. Past it, the least
+     * recently used checkouts no scope is reading are removed.
+     */
+    repoCacheMaxBytes: 5 * 1024 ** 3,
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

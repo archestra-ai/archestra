@@ -2236,6 +2236,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerSettings]: {},
   [RouteId.GetDreamerPeople]: {},
   [RouteId.PutDreamerSettings]: {},
+  // The Curator reads private repositories with an organization credential:
+  // organization admins decide which App and which repositories.
+  [RouteId.GetDreamerRepoAccess]: { organizationSettings: ["read"] },
+  [RouteId.PutDreamerRepoAccess]: { organizationSettings: ["update"] },
   // Config endpoint - any authenticated user can access
   [RouteId.GetConfig]: {},
   // Bundles the signed-in user's own startup reads; each part is self-scoped.

@@ -1083,6 +1083,15 @@ fn a_download_brings_the_first_context() {
         )]
     );
     assert!(world.receipt().is_some());
+    // A file beside the program is no consent to updates from it.
+    assert_eq!(saved_source(&world), None);
+}
+
+/// The address that updates trust (`~/.archestra/url`).
+fn saved_source(world: &World) -> Option<String> {
+    std::fs::read_to_string(archestra_cli::layout::archestra_url_path(&world.home()))
+        .ok()
+        .map(|saved| saved.trim().to_owned())
 }
 
 #[test]

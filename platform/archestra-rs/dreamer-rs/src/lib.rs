@@ -1,18 +1,32 @@
 //! Thin NAPI adapter over `dreamer_core`. JSON strings in and out keep the TS↔Rust contract on
-//! the core's serde types; the host keeps the Grouper's and the Curator's states between calls.
+//! the core's serde types; the host keeps the Grouper's state and the Curator's sink ledger
+//! between calls.
 //! Errors and panics cross the boundary as a `{ code, message }` JSON body.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use dreamer_core::checkout::TrackedFile;
+use dreamer_core::corpus::{Corpus, CorpusError, Day, PieceFacts, PieceKey, Scope, Window};
+use dreamer_core::eligibility::EligibilityInput;
+use dreamer_core::evidence::EvidenceInput;
+use dreamer_core::grouper::GrouperLaneOutput;
+use dreamer_core::lanes::{InsightFacts, LaneConfig, LaneError, LanePlan, UnseenEntry};
+use dreamer_core::partition::InsightId;
+use dreamer_core::sink::{
+    Abstain, BatchContext, Checkout, Grounding, ProposalDraft, Rejected, Resolved, Routed,
+    SinkLedger, TargetRef,
+};
+use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
-    ClaudeCode, CuratorInput, CuratorState, DreamerError, EntryOrigin, GrouperInput, GrouperState,
-    Part, Record, Session, SessionSource, Thresholds,
+    AgentScope, CanonicalRepo, ClaudeCode, DreamerError, EntryOrigin, GrouperLaneInput,
+    GrouperState, MinerCheckpoint, NextIds, Part, PromptLabels, Record, Session, SessionSource,
+    Thresholds,
 };
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 struct BoundaryError {
     code: &'static str,
@@ -37,6 +51,33 @@ impl From<DreamerError> for BoundaryError {
         };
         Self {
             code,
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<LaneError> for BoundaryError {
+    fn from(error: LaneError) -> Self {
+        Self {
+            code: "ARCHESTRA_DREAMER_LANES",
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<CorpusError> for BoundaryError {
+    fn from(error: CorpusError) -> Self {
+        Self {
+            code: "ARCHESTRA_DREAMER_INVALID_INPUT",
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<WeightError> for BoundaryError {
+    fn from(error: WeightError) -> Self {
+        Self {
+            code: "ARCHESTRA_DREAMER_INVALID_INPUT",
             message: error.to_string(),
         }
     }
@@ -84,17 +125,26 @@ pub fn session_pieces(session_json: String) -> napi::Result<String> {
     })
 }
 
-/// The `Part[]` JSON to review a `Session` JSON in; `[]` when the session is too short.
-/// `thresholds_json` is a `Thresholds` JSON; a field left out keeps its default.
+/// The `MinerPlan` JSON of a `Session` JSON (one piece) from its last `MinerCheckpoint` JSON:
+/// `up_to_date`, `too_short`, or `continue`/`fresh` with the `part` to review and the
+/// `checkpoint` to store with the record. `thresholds_json` is a `Thresholds` JSON; a field
+/// left out keeps its default.
 #[napi]
-pub fn miner_parts(session_json: String, thresholds_json: Option<String>) -> napi::Result<String> {
+pub fn miner_plan(
+    session_json: String,
+    thresholds_json: Option<String>,
+    checkpoint_json: Option<String>,
+) -> napi::Result<String> {
     guarded(|| {
         let session: Session = parse(&session_json, "session")?;
         let thresholds: Option<Thresholds> =
             parse_optional(thresholds_json.as_deref(), "thresholds")?;
-        to_json(&dreamer_core::parts_with(
+        let last: Option<MinerCheckpoint> =
+            parse_optional(checkpoint_json.as_deref(), "miner checkpoint")?;
+        to_json(&dreamer_core::plan_review(
             &session,
             &thresholds.unwrap_or_default(),
+            last.as_ref(),
         ))
     })
 }
@@ -105,8 +155,8 @@ pub fn default_thresholds() -> napi::Result<String> {
     guarded(|| to_json(&Thresholds::default()))
 }
 
-/// The Miner's prompt for one `Part` of a `Session`; `prev_record_json` is the `Record` of the
-/// last accepted review, if any.
+/// The Miner's `Prompt` JSON (`{ "system", "user" }`) for one `Part` of a `Session`;
+/// `prev_record_json` is the `Record` of the last accepted review, if any.
 #[napi]
 pub fn miner_prompt(
     session_json: String,
@@ -117,19 +167,32 @@ pub fn miner_prompt(
         let session: Session = parse(&session_json, "session")?;
         let part: Part = parse(&part_json, "part")?;
         let prev: Option<Record> = parse_optional(prev_record_json.as_deref(), "record")?;
-        Ok(dreamer_core::miner_prompt(&session, part, prev.as_ref()))
+        to_json(&dreamer_core::miner_prompt(&session, part, prev.as_ref()))
     })
 }
 
-/// The Miner's answer as `{ "record": Record }` or `{ "skip": reason }` JSON.
+/// The Miner's answer to the prompt of `part_json` of `session_json` as `{ "record": Record }`
+/// or `{ "skip": reason }` JSON. A fresh review of a piece that had a record passes that
+/// record's `next_ids` as `id_floor_json` (`{ "task", "problem" }`), so no id is given twice.
 #[napi]
 pub fn parse_miner_answer(
     answer: String,
+    session_json: String,
+    part_json: String,
     prev_record_json: Option<String>,
+    id_floor_json: Option<String>,
 ) -> napi::Result<String> {
     guarded(|| {
+        let session: Session = parse(&session_json, "session")?;
+        let part: Part = parse(&part_json, "part")?;
         let prev: Option<Record> = parse_optional(prev_record_json.as_deref(), "record")?;
-        to_json(&dreamer_core::parse_miner_answer(&answer, prev.as_ref())?)
+        let floor: Option<NextIds> = parse_optional(id_floor_json.as_deref(), "id floor")?;
+        to_json(&dreamer_core::parse_miner_answer(
+            &answer,
+            prev.as_ref(),
+            floor.unwrap_or_default(),
+            PromptLabels::of(&session, part),
+        )?)
     })
 }
 
@@ -143,11 +206,68 @@ pub fn record_entries(record_json: String, origin_json: String) -> napi::Result<
     })
 }
 
-/// A `GrouperState` JSON from a `GrouperInput` JSON.
+/// `{ plan: LanePlan }` of a run from `{ entries: UnseenEntry[], insights: InsightFacts[], now:
+/// "YYYY-MM-DD", config?: LaneConfig }`, or `{ embeddings_required: InsightId[] }` when a
+/// repository's insights exceed the budget and carry no vectors: those to embed.
+#[napi]
+pub fn lanes_plan(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Input {
+        entries: Vec<UnseenEntry>,
+        insights: Vec<InsightFacts>,
+        now: Day,
+        #[serde(default)]
+        config: LaneConfig,
+    }
+    guarded(|| {
+        #[derive(Serialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Outcome {
+            Plan(LanePlan),
+            EmbeddingsRequired(Vec<InsightId>),
+        }
+        let input: Input = parse(&input_json, "lanes input")?;
+        let outcome = match dreamer_core::lanes::plan_lanes(
+            input.entries,
+            input.insights,
+            input.now,
+            &input.config,
+        ) {
+            Ok(plan) => Outcome::Plan(plan),
+            Err(LaneError::EmbeddingsRequired(ids)) => Outcome::EmbeddingsRequired(ids),
+            Err(error) => return Err(error.into()),
+        };
+        to_json(&outcome)
+    })
+}
+
+/// The run's `GroupedInsight[]` JSON from the `LanePlan` JSON and every lane's
+/// `GrouperLaneOutput` (from `grouperFinish`): a problem stays in the first lane's insight by
+/// lane id. Insights of no lane are left out: they are unchanged.
+#[napi]
+pub fn lanes_reconcile(
+    plan_json: String,
+    outputs_json: String,
+    thresholds_json: Option<String>,
+) -> napi::Result<String> {
+    guarded(|| {
+        let plan: LanePlan = parse(&plan_json, "lane plan")?;
+        let outputs: Vec<GrouperLaneOutput> = parse(&outputs_json, "grouper lane outputs")?;
+        let thresholds: Option<Thresholds> =
+            parse_optional(thresholds_json.as_deref(), "thresholds")?;
+        to_json(&dreamer_core::grouper::merge(
+            &plan,
+            outputs,
+            &thresholds.unwrap_or_default(),
+        )?)
+    })
+}
+
+/// A `GrouperState` JSON for one lane from a `GrouperLaneInput` JSON.
 #[napi]
 pub fn grouper_start(input_json: String) -> napi::Result<String> {
     guarded(|| {
-        let input: GrouperInput = parse(&input_json, "grouper input")?;
+        let input: GrouperLaneInput = parse(&input_json, "grouper lane input")?;
         to_json(&GrouperState::new(input))
     })
 }
@@ -171,7 +291,7 @@ pub fn grouper_apply(state_json: String, call_id: String, answer: String) -> nap
     })
 }
 
-/// The `Insight[]` JSON of a Grouper that is done.
+/// The `GrouperLaneOutput` JSON of a lane that is done.
 #[napi]
 pub fn grouper_finish(state_json: String) -> napi::Result<String> {
     guarded(|| {
@@ -180,53 +300,232 @@ pub fn grouper_finish(state_json: String) -> napi::Result<String> {
     })
 }
 
-/// A `CuratorState` JSON from a `CuratorInput` JSON.
+/// The corpus of the window, queried per scope: `{ pieces: PieceFacts[], now: "YYYY-MM-DD",
+/// window?: { days }, queries: [{ scope, citations: PieceKey[] }] }` to one
+/// `{ stats, support, frictions, mean_friction }` per query, in order.
 #[napi]
-pub fn curator_start(input_json: String) -> napi::Result<String> {
+pub fn corpus_evaluate(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Query {
+        scope: Scope,
+        #[serde(default)]
+        citations: Vec<PieceKey>,
+    }
+    #[derive(Deserialize)]
+    struct Input {
+        pieces: Vec<PieceFacts>,
+        now: Day,
+        #[serde(default)]
+        window: Window,
+        queries: Vec<Query>,
+    }
     guarded(|| {
-        let input: CuratorInput = parse(&input_json, "curator input")?;
-        to_json(&CuratorState::new(input))
+        let input: Input = parse(&input_json, "corpus input")?;
+        let corpus = Corpus::build(input.pieces, input.now, input.window)?;
+        let answers: Vec<serde_json::Value> = input
+            .queries
+            .iter()
+            .map(|q| {
+                serde_json::json!({
+                    "stats": corpus.stats(&q.scope),
+                    "support": corpus.support(&q.scope, &q.citations),
+                    "frictions": corpus.frictions(&q.scope, &q.citations),
+                    "mean_friction": corpus.mean_friction(&q.scope, &q.citations),
+                })
+            })
+            .collect();
+        to_json(&answers)
     })
 }
 
-/// The `Call[]` JSON the Curator waits for; they can run at the same time. `[]` when it is done.
+/// `{ weight, budget }` JSON of a `WeightInputs` JSON: `w(I)` and its line budget `B`.
 #[napi]
-pub fn curator_next_calls(state_json: String) -> napi::Result<String> {
+pub fn weigh(inputs_json: String, config_json: Option<String>) -> napi::Result<String> {
     guarded(|| {
-        let state: CuratorState = parse(&state_json, "curator state")?;
-        to_json(&state.next_calls())
+        let inputs: WeightInputs = parse(&inputs_json, "weight inputs")?;
+        let config: Option<WeightConfig> = parse_optional(config_json.as_deref(), "weight config")?;
+        let config = config.unwrap_or_default();
+        config.validate()?;
+        let weight = dreamer_core::weight::weight(&inputs, &config)?;
+        to_json(&serde_json::json!({ "weight": weight, "budget": config.budget(weight) }))
     })
 }
 
-/// The `CuratorState` JSON after the answer to one call.
+/// The `Eligibility` JSON (`{ "eligible": audience }` or `{ "ineligible": reason }`) of an
+/// `EligibilityInput` JSON.
 #[napi]
-pub fn curator_apply(state_json: String, call_id: String, answer: String) -> napi::Result<String> {
+pub fn eligibility(input_json: String, config_json: Option<String>) -> napi::Result<String> {
     guarded(|| {
-        let mut state: CuratorState = parse(&state_json, "curator state")?;
-        state.apply(&call_id, &answer)?;
-        to_json(&state)
+        let input: EligibilityInput = parse(&input_json, "eligibility input")?;
+        let config: Option<WeightConfig> = parse_optional(config_json.as_deref(), "weight config")?;
+        let config = config.unwrap_or_default();
+        config.validate()?;
+        to_json(&dreamer_core::eligibility::eligibility(&input, &config))
     })
 }
 
-/// The `{ proposals, no_change }` JSON of a Curator that is done.
+/// An empty `SinkLedger` JSON, for the first draft of a batch.
 #[napi]
-pub fn curator_finish(state_json: String) -> napi::Result<String> {
+pub fn sink_ledger_new() -> napi::Result<String> {
+    guarded(|| to_json(&SinkLedger::default()))
+}
+
+/// `resolve_target`: `{ target, citations, ledger, context }` to `{ "resolved": Resolved }` or
+/// `{ "abstain": Abstain }`.
+#[napi]
+pub fn sink_resolve(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Input {
+        target: TargetRef,
+        citations: Vec<PieceKey>,
+        ledger: SinkLedger,
+        context: BatchContext,
+    }
+    #[derive(Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Outcome {
+        Resolved(Box<Resolved>),
+        Abstain(Abstain),
+    }
     guarded(|| {
-        let state: CuratorState = parse(&state_json, "curator state")?;
-        to_json(&state.finish()?)
+        let input: Input = parse(&input_json, "sink resolve input")?;
+        let outcome = match dreamer_core::sink::resolve(
+            &input.target,
+            &input.citations,
+            &input.ledger,
+            &input.context,
+        ) {
+            Ok(resolved) => Outcome::Resolved(Box::new(resolved)),
+            Err(abstain) => Outcome::Abstain(abstain),
+        };
+        to_json(&outcome)
     })
 }
 
-/// The system prompt of every model call.
+/// `submit_proposal`: `{ draft, resolved, ledger, context }` to `{ "routed": Routed, ledger }`
+/// with the ledger that now holds its edits, or `{ "rejected": Rejected, ledger }` with the
+/// ledger unchanged. Fingerprints are SHA-256.
 #[napi]
-pub fn system_prompt() -> String {
-    dreamer_core::SYSTEM.to_owned()
+pub fn sink_submit(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Input {
+        draft: ProposalDraft,
+        resolved: Resolved,
+        ledger: SinkLedger,
+        context: BatchContext,
+    }
+    #[derive(Serialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Outcome {
+        Routed(Box<Routed>),
+        Rejected(Rejected),
+    }
+    #[derive(Serialize)]
+    struct Answer {
+        #[serde(flatten)]
+        outcome: Outcome,
+        ledger: SinkLedger,
+    }
+    guarded(|| {
+        let mut input: Input = parse(&input_json, "sink submit input")?;
+        let outcome = match dreamer_core::sink::submit(
+            &input.draft,
+            &input.resolved,
+            &mut input.ledger,
+            &input.context,
+        ) {
+            Ok(routed) => Outcome::Routed(Box::new(routed)),
+            Err(rejected) => Outcome::Rejected(rejected),
+        };
+        to_json(&Answer {
+            outcome,
+            ledger: input.ledger,
+        })
+    })
+}
+
+/// The scope's checkout index from its tracked files: `{ repo, files: [{ path, link? }] }` (the
+/// `git ls-files -s` listing, `link` the target of a symlink) to `{ checkout, docs }`.
+#[napi]
+pub fn checkout_index(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Input {
+        repo: CanonicalRepo,
+        files: Vec<TrackedFile>,
+    }
+    guarded(|| {
+        let input: Input = parse(&input_json, "checkout index input")?;
+        to_json(&dreamer_core::checkout::index(input.repo, &input.files))
+    })
+}
+
+/// The tracked file a repo target's base is, for the host to freeze before `sinkResolve`:
+/// `{ checkout, target }` to its repo path, or `null`.
+#[napi]
+pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Input {
+        checkout: Checkout,
+        target: TargetRef,
+    }
+    guarded(|| {
+        let input: Input = parse(&input_json, "checkout base path input")?;
+        to_json(&dreamer_core::checkout::base_path(
+            &input.checkout,
+            &input.target,
+        ))
+    })
+}
+
+/// The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
+/// normalized as the sink compares them: `[{ value, pattern }]`, `pattern` for `git grep -E`.
+#[napi]
+pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let grounding: Vec<Grounding> = parse(&grounding_json, "grounding")?;
+        let lookups: Vec<dreamer_core::checkout::Lookup> =
+            dreamer_core::checkout::lookups(&grounding)
+                .into_iter()
+                .map(|value| dreamer_core::checkout::Lookup {
+                    pattern: dreamer_core::checkout::grep_pattern(&value),
+                    value,
+                })
+                .collect();
+        to_json(&lookups)
+    })
+}
+
+/// The Curator's evidence files and index: an `EvidenceInput` JSON (`{ insights, pieces }`) to
+/// `{ files: [{ path, text, lines }], index: InsightIndexFacts[] }`, `path` relative to the
+/// evidence root. Deterministic: the same input renders the same bytes.
+#[napi]
+pub fn evidence_files(input_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let input: EvidenceInput = parse(&input_json, "evidence input")?;
+        to_json(&dreamer_core::evidence::evidence(input))
+    })
+}
+
+/// The system prompt `dreamer-curator-agent` gets for a scope: `"repo"` or `"personal"`.
+#[napi]
+pub fn curator_agent_system_prompt(scope: String) -> napi::Result<String> {
+    guarded(|| {
+        let scope: AgentScope = parse(&serde_json::Value::String(scope).to_string(), "scope")?;
+        Ok(dreamer_core::curator_agent_system_prompt(scope))
+    })
 }
 
 /// A short hash of the prompts and the numbers of the pipeline.
 #[napi]
 pub fn pipeline_version() -> String {
     dreamer_core::PIPELINE_VERSION.to_owned()
+}
+
+/// The Miner's part of the pipeline version: records and checkpoints of another one are
+/// reviewed again from scratch.
+#[napi]
+pub fn miner_version() -> String {
+    dreamer_core::MINER_VERSION.to_owned()
 }
 
 fn guarded(f: impl FnOnce() -> Result<String, BoundaryError>) -> napi::Result<String> {

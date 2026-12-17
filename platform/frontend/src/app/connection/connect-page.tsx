@@ -28,7 +28,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useRouter, useSearchParams } from "@/lib/navigation";
-import { AgentsTable } from "./_parts/agents-table";
+import { AgentsTable, lastActiveColumn } from "./_parts/agents-table";
 import { AppHero } from "./_parts/app-hero";
 import { type Browse, BrowseDialog } from "./_parts/browse-dialog";
 import { DevicesTable } from "./_parts/devices-table";
@@ -105,7 +105,11 @@ export function ConnectPage() {
         <div className="mt-8 space-y-10">
           {/* The computers first: the app's sign-in on each is what the
               rest of the page comes from. */}
-          <DevicesTable reserve connecting={approved} />
+          <DevicesTable
+            reserve
+            connecting={approved}
+            lastColumn={lastActiveColumn(overview.guardrails !== null)}
+          />
           <ReadyTiles
             overview={overview}
             connected

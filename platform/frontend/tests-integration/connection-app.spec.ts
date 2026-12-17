@@ -463,8 +463,7 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
   await expect(row).toContainText("Now");
   await expect(devices.getByRole("columnheader")).toHaveText([
     "Device",
-    "Last active",
-    "Actions",
+    /Last active/,
   ]);
   // One device is the whole computer: no separate word of an MCP bridge.
   await expect(devices).not.toContainText(/bridge/i);

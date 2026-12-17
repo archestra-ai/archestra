@@ -84,7 +84,7 @@ describe("DevicesTable", () => {
       within(devices)
         .getAllByRole("columnheader")
         .map((header) => header.textContent),
-    ).toEqual(["Device", "Last active", "Actions"]);
+    ).toEqual(["Device", "Last activeActions"]);
     const laptop = within(devices).getByRole("row", { name: /work-laptop/ });
     expect(laptop).toHaveTextContent("macOS");
     expect(laptop).toHaveTextContent("Now");

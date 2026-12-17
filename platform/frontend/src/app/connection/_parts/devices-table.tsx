@@ -47,9 +47,16 @@ import type { ApprovedComputer } from "./sign-in-approval";
 export function DevicesTable({
   reserve = false,
   connecting = null,
+  lastColumn = "sm:w-60",
 }: {
   reserve?: boolean;
   connecting?: ApprovedComputer | null;
+  /**
+   * The width of the last column from a narrow page up: the one of the
+   * agents table under it ({@link lastActiveColumn}), so the two "Last
+   * active" stand in one line.
+   */
+  lastColumn?: string;
 }) {
   const appName = useAppName();
   const listed = useConnectedDevices().data;
@@ -105,14 +112,12 @@ export function DevicesTable({
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="h-12 w-3/5 pl-6 md:pl-6">
-                    Device
-                  </TableHead>
-                  <TableHead className="hidden h-12 sm:table-cell">
-                    Last active
-                  </TableHead>
-                  <TableHead className="h-12 pr-6 md:pr-6">
-                    <span className="sr-only">Actions</span>
+                  <TableHead className="h-12 pl-6 md:pl-6">Device</TableHead>
+                  {/* Revoke is in the same cell, at the right edge. On a
+                      phone the cell has the button alone. */}
+                  <TableHead className={cn("h-12 w-24", lastColumn)}>
+                    <span className="hidden sm:inline">Last active</span>
+                    <span className="sr-only sm:hidden">Actions</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -187,7 +192,7 @@ function ConnectingRow({ computer }: { computer: ApprovedComputer }) {
           </p>
         </div>
       </TableCell>
-      <TableCell colSpan={2} className="text-sm text-muted-foreground">
+      <TableCell className="text-sm text-muted-foreground">
         Connecting…
       </TableCell>
     </TableRow>
@@ -224,22 +229,27 @@ function DeviceRow({
           <p className="min-w-0 truncate font-semibold">{device.name}</p>
         </div>
       </TableCell>
-      <TableCell className="hidden text-sm text-muted-foreground sm:table-cell">
-        {device.online
-          ? "Now"
-          : device.lastActiveAt
-            ? formatRelativeTimeFromNow(device.lastActiveAt)
-            : "Not yet"}
-      </TableCell>
-      <TableCell className="pr-6 text-right md:pr-6">
-        <Button
-          variant="outline"
-          size="sm"
-          aria-label={`Revoke ${device.name}`}
-          onClick={onRevoke}
-        >
-          Revoke
-        </Button>
+      <TableCell className="pr-6 md:pr-6">
+        <div className="flex items-center justify-end gap-3 sm:justify-between">
+          <span className="hidden min-w-0 truncate text-sm text-muted-foreground sm:inline">
+            {device.online
+              ? "Now"
+              : device.lastActiveAt
+                ? formatRelativeTimeFromNow(device.lastActiveAt, {
+                    strict: true,
+                  })
+                : "Not yet"}
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="shrink-0"
+            aria-label={`Revoke ${device.name}`}
+            onClick={onRevoke}
+          >
+            Revoke
+          </Button>
+        </div>
       </TableCell>
     </TableRow>
   );

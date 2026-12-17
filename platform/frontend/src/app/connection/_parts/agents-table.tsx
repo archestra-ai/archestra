@@ -27,6 +27,19 @@ import { ClientIcon } from "../client-icon";
 import { SectionTitle } from "./ready-tiles";
 import type { ConnectedAgent, ConnectOverview } from "./use-connect-overview";
 
+/**
+ * The width of the "Last active" column, the last one, which the devices
+ * table over this one has too: both tables give it this width, so the two
+ * columns stand in one line. On a wide page it is what the column gets by
+ * itself (the first column is two fifths, the others share the rest: a
+ * fifth with the Guardrails column, three tenths without). On a narrower
+ * page that would not hold the time beside the Revoke of a device, so it
+ * has a width of its own.
+ */
+export function lastActiveColumn(guardrails: boolean): string {
+  return guardrails ? "sm:w-60 2xl:w-1/5" : "sm:w-60 xl:w-[30%]";
+}
+
 export function AgentsTable({
   overview,
   connecting = false,
@@ -63,7 +76,9 @@ export function AgentsTable({
                 {guardrails && (
                   <TableHead className="h-12">Guardrails</TableHead>
                 )}
-                <TableHead className="h-12">Last active</TableHead>
+                <TableHead className={cn("h-12", lastActiveColumn(guardrails))}>
+                  Last active
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

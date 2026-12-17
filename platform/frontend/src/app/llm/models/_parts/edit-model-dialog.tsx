@@ -66,6 +66,7 @@ import {
   isKnowledgeBaseEmbeddingModel,
   type OLLAMA_NATIVE_PARAM_RULES,
   parseCustomTokenLimit,
+  REASONING_EFFORT_LABELS,
   validateConfiguredParameter,
   validateCustomTokenLimit,
 } from "../models-page-utils";
@@ -300,6 +301,11 @@ export function EditModelDialog({
     }
   }, [open, model, form]);
 
+  // Native Ollama keeps its own on/off Thinking control below.
+  const takesReasoningEffort =
+    model.provider !== "ollama-native" &&
+    model.defaultReasoningEffortLevels.length > 0;
+
   const handleSubmit = async (values: EditModelFormValues) => {
     // Taken now: the range can still change while the update is in flight.
     const startBackfill = backfillStart.current;
@@ -350,12 +356,12 @@ export function EditModelDialog({
         : {
             outputModalities: values.outputModalities as ModelOutputModality[],
           }),
-      // Configured parameters are only applied by the native Ollama provider;
-      // for other providers leave the field untouched. Sent only when actually
-      // edited: the update replaces the object wholesale, so including it on an
-      // unrelated save (a price tweak) would rewrite parameters the form no
-      // longer renders — `seed` among them.
-      ...(model.provider === "ollama-native" &&
+      // Native Ollama takes every configured parameter, other providers only
+      // the default reasoning effort. Sent only when actually edited: the
+      // update replaces the object wholesale, so including it on an unrelated
+      // save (a price tweak) would rewrite parameters the form no longer
+      // renders — `seed` among them.
+      ...((model.provider === "ollama-native" || takesReasoningEffort) &&
       form.formState.dirtyFields.configuredParameters
         ? {
             configuredParameters: buildConfiguredParameters(
@@ -377,10 +383,12 @@ export function EditModelDialog({
     form.setValue("customPricePerMillionCacheWrite", "");
   };
 
-  // Parameters are Ollama-only: the native transport sends them, and the
-  // OpenAI-compatible one reports the defaults this page displays.
+  // Native Ollama takes its generation parameters, the OpenAI-compatible
+  // Ollama transport reports the defaults this page displays, and any model
+  // that takes a reasoning effort can have a default one.
   const showsParameters =
     model.provider === "ollama-native" ||
+    takesReasoningEffort ||
     (model.provider === "ollama" &&
       !!model.defaultParameters &&
       Object.keys(model.defaultParameters).length > 0);
@@ -926,6 +934,41 @@ export function EditModelDialog({
       </DialogSection>
 
       <DialogSection id="parameters" activeSection={activeSection}>
+        {takesReasoningEffort && (
+          <FormField
+            control={form.control}
+            name="configuredParameters.reasoning_effort"
+            render={({ field }) => (
+              <FormItem className="max-w-xs">
+                <FormLabel>Default reasoning effort</FormLabel>
+                <Select
+                  value={field.value || "default"}
+                  onValueChange={(value) =>
+                    field.onChange(value === "default" ? "" : value)
+                  }
+                >
+                  <FormControl>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value="default">Model default</SelectItem>
+                    {model.defaultReasoningEffortLevels.map((level) => (
+                      <SelectItem key={level} value={level}>
+                        {REASONING_EFFORT_LABELS[level]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Used when a request does not set a reasoning effort.
+                </p>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
         {model.provider === "ollama" &&
           model.defaultParameters &&
           Object.keys(model.defaultParameters).length > 0 && (

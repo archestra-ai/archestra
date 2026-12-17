@@ -109346,7 +109346,7 @@ export type GetModelsWithApiKeysResponses = {
             stop?: Array<string>;
             num_ctx?: number;
             num_predict?: number;
-            reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+            reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
         } | null;
         discoveredViaLlmProxy: boolean;
         lastSyncedAt: string;
@@ -109396,6 +109396,7 @@ export type GetModelsWithApiKeysResponses = {
         isFree: boolean;
         effectiveContextLength: number | null;
         embeddingClientImageCapable: boolean | null;
+        defaultReasoningEffortLevels: Array<'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
     }>;
 };
 
@@ -109799,7 +109800,7 @@ export type UpdateModelData = {
             stop?: Array<string>;
             num_ctx?: number;
             num_predict?: number;
-            reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+            reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
         } | null;
         teamIds?: unknown;
         labels?: Array<{
@@ -109940,7 +109941,7 @@ export type UpdateModelResponses = {
             stop?: Array<string>;
             num_ctx?: number;
             num_predict?: number;
-            reasoning_effort?: 'none' | 'low' | 'medium' | 'high';
+            reasoning_effort?: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
         } | null;
         discoveredViaLlmProxy: boolean;
         lastSyncedAt: string;

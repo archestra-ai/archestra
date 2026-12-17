@@ -3,6 +3,7 @@ import {
   compareModelsForDisplay,
   MAX_CONFIGURABLE_NUM_CTX,
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
+  type ReasoningEffortLevel,
   SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 
@@ -63,7 +64,8 @@ export interface ConfiguredParametersFormValues {
   repeat_penalty: string;
   temperature: string;
   stop: string;
-  reasoning_effort: "" | "none" | "low" | "medium" | "high";
+  /** The model's default reasoning effort; "" sends none. */
+  reasoning_effort: "" | ReasoningEffortLevel;
 }
 
 /** The subset of a model row these helpers read. */
@@ -236,6 +238,17 @@ export function buildConfiguredParameters(
 
   return Object.keys(result).length > 0 ? result : null;
 }
+
+/** How a reasoning effort level reads in the model dialog. */
+export const REASONING_EFFORT_LABELS: Record<ReasoningEffortLevel, string> = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
 
 /** The subset of a model row {@link resolveDisplayContextLength} reads. */
 type DisplayContextLengthModel = {

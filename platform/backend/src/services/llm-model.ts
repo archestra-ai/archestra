@@ -57,14 +57,30 @@ export async function updateLlmModel(params: {
   // the only permission check: model rows are global, but so are the pricing
   // and `ignored` fields an editor can already write, so singling out
   // generation parameters bought a 403 class without a matching guarantee.
+  //
+  // A default reasoning effort is the one parameter every provider takes, at
+  // the levels the model accepts.
+  const { reasoning_effort: reasoningEffort, ...ollamaOnlyParameters } =
+    body.configuredParameters ?? {};
   if (
-    body.configuredParameters !== undefined &&
-    existing.provider !== "ollama-native"
+    existing.provider !== "ollama-native" &&
+    Object.keys(ollamaOnlyParameters).length > 0
   ) {
     throw new ApiError(
       400,
-      `Generation parameters are only supported for Ollama (Native) models, not "${existing.provider}"`,
+      `Generation parameters other than reasoning_effort are only supported for Ollama (Native) models, not "${existing.provider}"`,
     );
+  }
+  if (reasoningEffort !== undefined) {
+    const levels = ModelModel.defaultReasoningEffortLevels(existing);
+    if (!levels.includes(reasoningEffort)) {
+      throw new ApiError(
+        400,
+        levels.length === 0
+          ? `"${existing.modelId}" takes no reasoning effort, so it cannot have a default one`
+          : `The default reasoning effort for "${existing.modelId}" must be one of: ${levels.join(", ")}`,
+      );
+    }
   }
 
   // Checked against the post-patch state, and on either field changing:

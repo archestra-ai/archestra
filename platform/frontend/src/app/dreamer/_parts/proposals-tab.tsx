@@ -140,7 +140,7 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
 function AppliedCell({ proposal }: { proposal: DreamerProposal }) {
   const { apply } = proposal;
   if (!apply) return <span className="text-muted-foreground">—</span>;
-  if (apply.state === "running") {
+  if (apply.state === "running" || apply.state === "undoing") {
     return (
       <span className="text-muted-foreground">
         {apply.sink === "archestra_cli"

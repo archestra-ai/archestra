@@ -53,6 +53,39 @@ class DreamerApplyModel {
     return row ?? null;
   }
 
+  /**
+   * Ask for the undo of a done apply on the person's computer. Null when the
+   * apply is not done there: none, still running, failed, or being undone.
+   */
+  static async requestUndo(params: {
+    organizationId: string;
+    proposalId: string;
+    sink: DreamerSinkId;
+  }): Promise<ApplyRow | null> {
+    const table = schema.dreamerAppliesTable;
+    const [row] = await db
+      .update(table)
+      .set({ state: "undoing", error: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(table.organizationId, params.organizationId),
+          eq(table.proposalId, params.proposalId),
+          eq(table.sink, params.sink),
+          eq(table.state, "done"),
+        ),
+      )
+      .returning();
+    return row ?? null;
+  }
+
+  /** The undo of the apply worked: the proposal is not applied anymore. */
+  static async removeUndone(id: string): Promise<void> {
+    const table = schema.dreamerAppliesTable;
+    await db
+      .delete(table)
+      .where(and(eq(table.id, id), eq(table.state, "undoing")));
+  }
+
   /** Save where the apply is, as its Sink said. */
   static async update(params: {
     id: string;

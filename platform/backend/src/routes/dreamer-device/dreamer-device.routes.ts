@@ -15,8 +15,9 @@ import { clientDisconnectSignal } from "@/utils/client-disconnect-signal";
  * The `archestra` program reads the person's personal Dreamer proposals here
  * and writes them to their own files (`archestra dreamer list` and
  * `apply`), then says how each apply went. Its tray icon keeps a long poll
- * open for the proposals whose Apply button was clicked, as the MCP bridge
- * does for its MCP messages, and applies each as soon as it comes. It signs each call with its
+ * open for the proposals whose Apply or Undo button was clicked, as the MCP
+ * bridge does for its MCP messages, and applies or undoes each as soon as it
+ * comes. It signs each call with its
  * device key (`Authorization: Bearer`), as the session uploads do, so these
  * routes are public in the auth middleware and check the key themselves.
  * They serve no page and get no built-in tool: their caller is a program.
@@ -99,6 +100,34 @@ const dreamerDeviceRoutes: FastifyPluginAsyncZod = async (fastify) => {
       );
       return reply.send(
         await dreamerService.saveDeviceApply({
+          caller: caller.owner,
+          id: request.params.id,
+          result: request.body,
+        }),
+      );
+    },
+  );
+
+  fastify.put(
+    "/api/dreamer-device/proposals/:id/undo",
+    {
+      schema: {
+        operationId: RouteId.PutDreamerDeviceUndo,
+        hide: true,
+        description:
+          "Keep how the archestra program's undo of one of the caller's personal proposals went: done, and then the proposal is not applied anymore (null), or failed and why, and then it stays applied.",
+        tags: ["Dreamer"],
+        params: z.object({ id: z.string().uuid() }),
+        body: PutDreamerDeviceApplyBodySchema,
+        response: constructResponseSchema(DreamerApplySchema.nullable()),
+      },
+    },
+    async (request, reply) => {
+      const caller = await sessionUploadService.caller(
+        request.headers.authorization,
+      );
+      return reply.send(
+        await dreamerService.saveDeviceUndo({
           caller: caller.owner,
           id: request.params.id,
           result: request.body,

@@ -413,7 +413,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.ApplyDreamerProposal,
         hide: true,
         description:
-          "Apply a proposal with the Sink that accepts it, such as a pull request with a shared change. A personal change to a file in the home folder waits for the archestra program on its person's computer, which applies it at its next check. While an apply is running or done, this returns it and applies nothing; a failed one is tried again.",
+          "Apply a proposal with the Sink that accepts it, such as a pull request with a shared change. A personal change to a file in the home folder waits for the archestra tray icon on its person's computer, which applies it as soon as it is asked. While an apply is running or done, this returns it and applies nothing; a failed one is tried again.",
         tags: ["Dreamer"],
         params: IdParamsSchema,
         response: constructResponseSchema(DreamerApplySchema),
@@ -422,6 +422,28 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await dreamerService.applyProposal({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.post(
+    "/api/dreamer/proposals/:id/undo",
+    {
+      schema: {
+        operationId: RouteId.UndoDreamerProposal,
+        hide: true,
+        description:
+          "Undo a personal change applied on its person's computer. The undo waits for the archestra tray icon there, as an apply does; once it is undone the proposal can be applied again. While it is being undone, this returns it and asks for nothing.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerApplySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.undoProposal({
           caller: callerOf(request),
           id: request.params.id,
         }),

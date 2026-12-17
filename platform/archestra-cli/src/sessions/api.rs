@@ -337,7 +337,25 @@ impl Api {
         id: &str,
         error: Option<&str>,
     ) -> Result<(), ApiError> {
-        let url = format!("{}/api/dreamer-device/proposals/{id}/apply", self.base_url);
+        self.put_dreamer_report(id, "apply", error).await
+    }
+
+    /// Says how the undo of a proposal went: done, or failed with why.
+    pub(crate) async fn put_dreamer_undo(
+        &self,
+        id: &str,
+        error: Option<&str>,
+    ) -> Result<(), ApiError> {
+        self.put_dreamer_report(id, "undo", error).await
+    }
+
+    async fn put_dreamer_report(
+        &self,
+        id: &str,
+        what: &str,
+        error: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/api/dreamer-device/proposals/{id}/{what}", self.base_url);
         let json = serde_json::to_vec(&serde_json::json!({
             "state": if error.is_some() { "failed" } else { "done" },
             "error": error,

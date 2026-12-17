@@ -37,6 +37,14 @@ impl Proposal {
             .as_ref()
             .is_some_and(|apply| apply.state == "running")
     }
+
+    /// Its Undo button on the page was clicked, and it waits for this
+    /// computer to undo it.
+    pub fn undo_waits(&self) -> bool {
+        self.apply
+            .as_ref()
+            .is_some_and(|apply| apply.state == "undoing")
+    }
 }
 
 /// One edit: `old` replaced with `new`; an empty `old` adds `new` at the end.

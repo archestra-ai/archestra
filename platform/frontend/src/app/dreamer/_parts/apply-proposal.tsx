@@ -7,6 +7,7 @@ import {
   GitPullRequest,
   Laptop,
   Loader2,
+  Undo2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,7 +15,11 @@ import {
   InlineNoticeBody,
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
-import { type DreamerProposal, useApplyDreamerProposal } from "./dreamer.query";
+import {
+  type DreamerProposal,
+  useApplyDreamerProposal,
+  useUndoDreamerProposal,
+} from "./dreamer.query";
 import { pullRequestLabel } from "./dreamer.utils";
 
 /**
@@ -40,11 +45,30 @@ export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
  * that asks the `archestra` tray icon on the person's computer to write it
  * there at once. While it waits, the page checks again every few seconds; then it
  * shows that it was applied, or why it failed, as the program said, with a
- * button to try again.
+ * button to try again. An applied change has a button that has the tray icon
+ * undo it; then it can be applied again.
  */
 function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
   const applyProposal = useApplyDreamerProposal();
+  const undoProposal = useUndoDreamerProposal();
   const { apply } = proposal;
+
+  const undoButton = (label: string) => (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={undoProposal.isPending}
+      onClick={() => undoProposal.mutate(proposal.id)}
+    >
+      {undoProposal.isPending ? (
+        <Loader2 className="size-4 animate-spin" />
+      ) : (
+        <Undo2 className="size-4" />
+      )}
+      <span>{label}</span>
+    </Button>
+  );
 
   const applyButton = (label: string, variant: "default" | "outline") => (
     <Button
@@ -63,11 +87,45 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
     </Button>
   );
 
+  if (apply?.state === "done" && apply.error && proposal.sink) {
+    return (
+      <InlineNotice variant="error">
+        <CircleAlert />
+        <InlineNoticeBody>
+          <span className="font-medium">
+            Applied on your computer, but couldn't undo it
+          </span>
+          <InlineNoticeText>{apply.error}</InlineNoticeText>
+        </InlineNoticeBody>
+        <div
+          data-slot="inline-notice-action"
+          className="ml-auto flex flex-wrap items-center gap-2"
+        >
+          {undoButton("Try again")}
+        </div>
+      </InlineNotice>
+    );
+  }
+
   if (apply?.state === "done") {
     return (
-      <p className="flex items-center gap-2 text-sm">
-        <CircleCheck className="size-4 text-green-600" />
-        <span>Applied on your computer.</span>
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="flex items-center gap-2 text-sm">
+          <CircleCheck className="size-4 text-green-600" />
+          <span>Applied on your computer.</span>
+        </p>
+        {proposal.sink ? undoButton("Undo") : null}
+      </div>
+    );
+  }
+
+  if (apply?.state === "undoing") {
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        <span>
+          Undoing. Waiting for the Archestra tray icon on your computer.
+        </span>
       </p>
     );
   }

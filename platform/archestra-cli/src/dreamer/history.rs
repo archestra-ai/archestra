@@ -10,6 +10,11 @@
 //!
 //! The history needs `git`. Without it, or when git fails, the proposal is
 //! still applied: the history only records it.
+//!
+//! An undo reverts the proposal's commit there and writes the files back
+//! ([`History::undo`]). It works only on the computer that applied the
+//! proposal, and stops, writing nothing, when the person changed the same
+//! lines since.
 
 use std::fs;
 use std::io;
@@ -20,6 +25,8 @@ use super::change::Write;
 
 /// The commit message of the edits made outside Dreamer.
 const YOUR_EDITS: &str = "Your edits";
+/// The start of the commit message of an undo.
+const UNDO: &str = "Undo ";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum HistoryError {
@@ -27,6 +34,18 @@ pub(crate) enum HistoryError {
     Git { args: String, reason: String },
     #[error("{path}: {reason}")]
     File { path: String, reason: String },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum UndoError {
+    #[error(
+        "This computer did not apply this change, so it cannot undo it: ~/.archestra/dreamer/history has no record of it."
+    )]
+    NotHere,
+    #[error("You changed {} since, where this change was. Undo it by hand.", .0.join(", "))]
+    Edited(Vec<String>),
+    #[error(transparent)]
+    History(#[from] HistoryError),
 }
 
 /// The history repository of a home folder.
@@ -66,13 +85,18 @@ impl History {
     /// what changed since the last commit as "Your edits". Call it before
     /// the files are written.
     pub(crate) fn keep_edits(&self, writes: &[Write]) -> Result<(), HistoryError> {
-        for write in writes {
-            let now = match fs::read_to_string(&write.path) {
+        let paths: Vec<PathBuf> = writes.iter().map(|write| write.path.clone()).collect();
+        self.keep_edits_of(&paths)
+    }
+
+    fn keep_edits_of(&self, paths: &[PathBuf]) -> Result<(), HistoryError> {
+        for path in paths {
+            let now = match fs::read_to_string(path) {
                 Ok(text) => Some(text),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(file_error(&write.path, &error)),
+                Err(error) => return Err(file_error(path, &error)),
             };
-            self.put(&write.path, now.as_deref())?;
+            self.put(path, now.as_deref())?;
         }
         if self.staged()? {
             self.git(&["commit", "-q", "-m", YOUR_EDITS])?;
@@ -99,6 +123,95 @@ impl History {
                 .trim()
                 .to_owned(),
         ))
+    }
+
+    /// Undoes the last apply of proposal `id` here: its commit is reverted,
+    /// committed with `message` (which starts with "Undo "), and the files
+    /// it changed are written back, a file it added removed. The person's
+    /// edits since are kept as "Your edits" first, and stay when they are on
+    /// other lines. Nothing to do when its last commit here is an undo.
+    pub(crate) fn undo(&self, id: &str, message: &str) -> Result<(), UndoError> {
+        let commits = self.git(&["log", "--format=%H %s", "--fixed-strings", "--grep", id])?;
+        let (commit, subject) = commits
+            .lines()
+            .next()
+            .and_then(|line| line.split_once(' '))
+            .ok_or(UndoError::NotHere)?;
+        if subject.starts_with(UNDO) {
+            return Ok(());
+        }
+        let copies: Vec<String> = self
+            .git(&["diff-tree", "--no-commit-id", "--name-only", "-r", commit])?
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        let reals: Vec<PathBuf> = copies.iter().map(|copy| self.real(copy)).collect();
+        self.keep_edits_of(&reals)?;
+        if let Err(error) = self.git(&["revert", "--no-commit", commit]) {
+            let edited = self
+                .git(&["diff", "--name-only", "--diff-filter=U"])
+                .unwrap_or_default();
+            let _ = self.git(&["revert", "--abort"]);
+            let edited: Vec<String> = edited.lines().map(|copy| self.shown(copy)).collect();
+            if edited.is_empty() {
+                return Err(error.into());
+            }
+            return Err(UndoError::Edited(edited));
+        }
+        if self.staged()? {
+            self.git(&["commit", "-q", "-m", message])?;
+        }
+        for (copy, real) in copies.iter().zip(&reals) {
+            match fs::read_to_string(self.repo.join(copy)) {
+                Ok(text) => super::change::write(&[Write {
+                    path: real.clone(),
+                    text,
+                }])
+                .map_err(|error| file_error(real, &error))?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => self.remove(real)?,
+                Err(error) => return Err(file_error(&self.repo.join(copy), &error).into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// The file of the home folder that a path in the repository copies.
+    fn real(&self, copy: &str) -> PathBuf {
+        let relative = copy.strip_prefix("files/").unwrap_or(copy);
+        self.home.join(relative)
+    }
+
+    /// A path in the repository as the person knows it: `~/.claude/CLAUDE.md`.
+    fn shown(&self, copy: &str) -> String {
+        format!("~/{}", copy.strip_prefix("files/").unwrap_or(copy))
+    }
+
+    /// Removes a file the undone change added, and the folders that it
+    /// leaves empty, such as a new skill's, but not `~/.claude/skills` or
+    /// `~/.claude`.
+    fn remove(&self, real: &Path) -> Result<(), HistoryError> {
+        match fs::remove_file(real) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(file_error(real, &error));
+            }
+            _ => {}
+        }
+        let mut dir = real.parent();
+        while let Some(folder) = dir {
+            let kept = [
+                self.home.clone(),
+                self.home.join(".claude"),
+                self.home.join(".claude/skills"),
+            ];
+            if kept.iter().any(|kept| folder == kept)
+                || !folder.starts_with(&self.home)
+                || fs::remove_dir(folder).is_err()
+            {
+                break;
+            }
+            dir = folder.parent();
+        }
+        Ok(())
     }
 
     /// The copy of a file of the home folder.
@@ -240,4 +353,87 @@ mod tests {
     }
 
     use super::super::change;
+
+    #[test]
+    fn an_undo_reverts_the_proposal_keeps_your_other_edits_and_stops_on_yours() {
+        let home = tempfile::tempdir().unwrap();
+        let history = History::open(home.path()).unwrap();
+        let apply = |id: &str, writes: &[Write]| {
+            history.keep_edits(writes).unwrap();
+            change::write(writes).unwrap();
+            history
+                .keep_change(writes, &format!("rule\n\nProposal: https://archestra/{id}"))
+                .unwrap();
+        };
+        let rules = home.path().join(".claude/CLAUDE.md");
+        let skill = home.path().join(".claude/skills/notes/SKILL.md");
+        let reference = home.path().join(".claude/skills/notes/references/form.md");
+
+        // A new skill with a reference: the undo removes its files and folder.
+        apply(
+            "skill-1",
+            &[
+                Write {
+                    path: skill.clone(),
+                    text: "Write notes.\n".into(),
+                },
+                Write {
+                    path: reference.clone(),
+                    text: "Form\n".into(),
+                },
+            ],
+        );
+        history.undo("skill-1", "Undo new skill").unwrap();
+        assert!(!home.path().join(".claude/skills/notes").exists());
+        assert!(home.path().join(".claude/skills").exists());
+        // Asked again: it is undone already.
+        history.undo("skill-1", "Undo new skill").unwrap();
+
+        // A rule, then the person adds a line of their own above it.
+        fs::create_dir_all(rules.parent().unwrap()).unwrap();
+        fs::write(&rules, "- Be brief.\n").unwrap();
+        apply(
+            "rule-1",
+            &[Write {
+                path: rules.clone(),
+                text: "- Be brief.\n- Ask before you push.\n".into(),
+            }],
+        );
+        fs::write(&rules, "- Be kind.\n- Be brief.\n- Ask before you push.\n").unwrap();
+        history.undo("rule-1", "Undo rule").unwrap();
+        assert_eq!(
+            fs::read_to_string(&rules).unwrap(),
+            "- Be kind.\n- Be brief.\n"
+        );
+        assert_eq!(
+            log(&history)[..2],
+            ["Undo rule".to_owned(), YOUR_EDITS.to_owned()]
+        );
+
+        // A rule whose line the person changed: nothing is written.
+        apply(
+            "rule-2",
+            &[Write {
+                path: rules.clone(),
+                text: "- Be kind.\n- Be brief.\n- Be plain.\n".into(),
+            }],
+        );
+        fs::write(&rules, "- Be kind.\n- Be brief.\n- Be very plain.\n").unwrap();
+        let error = history.undo("rule-2", "Undo rule").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "You changed ~/.claude/CLAUDE.md since, where this change was. Undo it by hand."
+        );
+        assert_eq!(
+            fs::read_to_string(&rules).unwrap(),
+            "- Be kind.\n- Be brief.\n- Be very plain.\n"
+        );
+        assert!(history.git(&["status", "--porcelain"]).unwrap().is_empty());
+
+        // A change this computer did not apply.
+        assert!(matches!(
+            history.undo("elsewhere", "Undo"),
+            Err(UndoError::NotHere)
+        ));
+    }
 }

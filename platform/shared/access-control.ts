@@ -677,6 +677,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerDeviceProposals]: {},
   [RouteId.GetDreamerDeviceWaitingProposals]: {},
   [RouteId.PutDreamerDeviceApply]: {},
+  [RouteId.PutDreamerDeviceUndo]: {},
   // Connect runs: any signed-in user makes and reads their own (the service
   // answers another user's as unknown); the program's take is public, as a
   // run id lets it name the page's click and nothing more.
@@ -2253,6 +2254,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerProposals]: {},
   [RouteId.GetDreamerProposal]: {},
   [RouteId.ApplyDreamerProposal]: {},
+  [RouteId.UndoDreamerProposal]: {},
   [RouteId.PutDreamerLabel]: {},
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.

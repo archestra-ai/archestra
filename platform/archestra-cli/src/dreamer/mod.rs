@@ -193,9 +193,10 @@ fn write_with_history(
 #[derive(Debug, Default)]
 pub(crate) struct Handled(HashMap<(String, String), Option<String>>);
 
-/// Applies the proposals that wait for this computer: their Apply button
-/// on the page was clicked. The tray icon runs this as soon as Archestra
-/// answers its long poll. False when a report did not reach Archestra.
+/// Applies or undoes the proposals that wait for this computer: their
+/// Apply or Undo button on the page was clicked. The tray icon runs this as
+/// soon as Archestra answers its long poll. False when a report did not
+/// reach Archestra.
 pub(crate) async fn apply_waiting(
     home: &Path,
     api: &Api,
@@ -203,42 +204,67 @@ pub(crate) async fn apply_waiting(
     handled: &mut Handled,
 ) -> bool {
     let mut reported = true;
-    for proposal in proposals.iter().filter(|proposal| proposal.waits()) {
+    for proposal in proposals {
+        let undo = proposal.undo_waits();
+        if !undo && !proposal.waits() {
+            continue;
+        }
         let click = proposal
             .apply
             .as_ref()
-            .map(|apply| apply.updated_at.clone())
+            .map(|apply| format!("{} {}", apply.state, apply.updated_at))
             .unwrap_or_default();
         let key = (proposal.id.clone(), click);
         let outcome = match handled.0.get(&key) {
             Some(outcome) => outcome.clone(),
             None => {
-                let outcome = change::plan(home, proposal)
-                    .and_then(|writes| write_with_history(home, proposal, &writes))
-                    .map(drop)
-                    .err()
-                    .map(|error| error.to_string());
+                let outcome = if undo {
+                    undo_with_history(home, proposal)
+                } else {
+                    change::plan(home, proposal)
+                        .and_then(|writes| write_with_history(home, proposal, &writes))
+                        .map(drop)
+                        .map_err(|error| error.to_string())
+                }
+                .err();
                 match &outcome {
                     None => {
-                        tracing::info!(id = %proposal.id, target = %proposal.target, "applied a Dreamer proposal")
+                        tracing::info!(id = %proposal.id, target = %proposal.target, undo, "changed the files for a Dreamer proposal")
                     }
                     Some(reason) => {
-                        tracing::warn!(id = %proposal.id, %reason, "a Dreamer proposal was not applied")
+                        tracing::warn!(id = %proposal.id, %reason, undo, "a Dreamer proposal was not changed")
                     }
                 }
                 handled.0.insert(key, outcome.clone());
                 outcome
             }
         };
-        if let Err(error) = api
-            .put_dreamer_apply(&proposal.id, outcome.as_deref())
-            .await
-        {
-            tracing::warn!(%error, id = %proposal.id, "archestra could not tell Archestra how the apply went");
+        let report = if undo {
+            api.put_dreamer_undo(&proposal.id, outcome.as_deref()).await
+        } else {
+            api.put_dreamer_apply(&proposal.id, outcome.as_deref())
+                .await
+        };
+        if let Err(error) = report {
+            tracing::warn!(%error, id = %proposal.id, "archestra could not tell Archestra how it went");
             reported = false;
         }
     }
     reported
+}
+
+/// Undoes the proposal's last apply here, from the Dreamer history.
+fn undo_with_history(home: &Path, proposal: &Proposal) -> Result<(), String> {
+    let message = format!(
+        "Undo {} to {}\n\nProposal: {}",
+        kind(proposal),
+        proposal.target,
+        proposal.url
+    );
+    history::History::open(home)
+        .map_err(|error| error.to_string())?
+        .undo(&proposal.id, &message)
+        .map_err(|error| error.to_string())
 }
 
 /// The proposal whose id is `id` or starts with it.
@@ -460,9 +486,20 @@ mod tests {
             axum::Json(serde_json::json!({}))
         }
 
+        async fn report_undo(
+            State(reports): State<Reports>,
+            UrlPath(id): UrlPath<String>,
+            body: axum::body::Bytes,
+        ) -> axum::Json<serde_json::Value> {
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            reports.lock().unwrap().push((format!("undo {id}"), body));
+            axum::Json(serde_json::Value::Null)
+        }
+
         let reports = Reports::default();
         let app = axum::Router::new()
             .route("/api/dreamer-device/proposals/{id}/apply", put(report))
+            .route("/api/dreamer-device/proposals/{id}/undo", put(report_undo))
             .with_state(reports.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -550,6 +587,44 @@ mod tests {
         assert_eq!(
             *reports.lock().unwrap(),
             vec![done.clone(), failed.clone(), done, failed]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_tray_undoes_what_it_applied_when_undo_is_clicked() {
+        let (home, api, reports) = signed_in_home().await;
+        let rules = home.path().join(".claude/CLAUDE.md");
+        std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
+        std::fs::write(&rules, "- Be brief.\n").unwrap();
+        let asked = |state: &str, at: &str| Proposal {
+            edits: vec![Edit {
+                old: String::new(),
+                new: "- Ask before you push.\n".into(),
+            }],
+            apply: Some(Apply {
+                state: state.into(),
+                error: None,
+                updated_at: at.into(),
+            }),
+            ..proposal("00000000-0000-4000-8000-000000000001")
+        };
+        let mut handled = Handled::default();
+
+        let apply = [asked("running", "2026-12-17T14:00:00.000Z")];
+        assert!(apply_waiting(home.path(), &api, &apply, &mut handled).await);
+        assert_eq!(
+            std::fs::read_to_string(&rules).unwrap(),
+            "- Be brief.\n- Ask before you push.\n"
+        );
+        let undo = [asked("undoing", "2026-12-17T14:05:00.000Z")];
+        assert!(apply_waiting(home.path(), &api, &undo, &mut handled).await);
+        assert_eq!(std::fs::read_to_string(&rules).unwrap(), "- Be brief.\n");
+        assert_eq!(
+            reports.lock().unwrap().last().unwrap(),
+            &(
+                format!("undo {}", undo[0].id),
+                serde_json::json!({"state": "done", "error": null})
+            )
         );
     }
 }

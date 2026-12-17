@@ -61,7 +61,17 @@ export type DreamerSinkId = z.infer<typeof DreamerSinkIdSchema>;
  * Where an apply is: `running` until its Sink finishes (a Sink that works in
  * the background stays here and is checked later), then `done` or `failed`.
  */
-export const DreamerApplyStateSchema = z.enum(["running", "done", "failed"]);
+/**
+ * `undoing`: the Undo button of a change applied on the person's computer was
+ * clicked, and the undo waits for that computer. A failed undo goes back to
+ * `done`, with why in `error`.
+ */
+export const DreamerApplyStateSchema = z.enum([
+  "running",
+  "done",
+  "failed",
+  "undoing",
+]);
 export type DreamerApplyState = z.infer<typeof DreamerApplyStateSchema>;
 
 // === Records, as the CLI sends them ===
@@ -478,7 +488,7 @@ export const DreamerApplySchema = z.object({
   state: DreamerApplyStateSchema,
   /** What the Sink made, such as the pull request; null until there is one. */
   url: z.string().nullable(),
-  /** Why it failed. */
+  /** Why it failed, or why the last undo of a done apply failed. */
   error: z.string().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),

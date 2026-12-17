@@ -498,6 +498,87 @@ class DreamerService {
   }
 
   /**
+   * Undo a personal change that the `archestra` program applied on the
+   * caller's computer: the undo waits for that computer, as an apply does,
+   * and the proposal can be applied again once it is undone. Only the person
+   * the proposal comes from can undo it. While it is being undone, this
+   * returns it and asks for nothing.
+   */
+  async undoProposal(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerApply> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(
+        400,
+        "Only the person this proposal comes from can undo it.",
+      );
+    }
+    const asked = await DreamerApplyModel.requestUndo({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+      sink: DEVICE_SINK,
+    });
+    if (asked) {
+      await deviceApplyNotifier.notify(deviceKeyOf(viewer));
+      return toDreamerApply(asked);
+    }
+    const current = await DreamerApplyModel.findForProposal({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+    });
+    if (current?.state === "undoing") return toDreamerApply(current);
+    throw new ApiError(
+      400,
+      "Only a change applied on your computer can be undone.",
+    );
+  }
+
+  /**
+   * Keep what the `archestra` program says of its undo of one of the
+   * caller's personal proposals: undone, and then the proposal is not
+   * applied anymore (null), or failed and why, and then it stays applied.
+   * An undo that is not asked for anymore is left as it is.
+   */
+  async saveDeviceUndo(params: {
+    caller: DreamerCaller;
+    id: string;
+    result: PutDreamerDeviceApplyBody;
+  }): Promise<DreamerApply | null> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(404, "No personal proposal of yours has this id.");
+    }
+    const current = await DreamerApplyModel.findForProposal({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+    });
+    if (current?.state !== "undoing") {
+      return current ? toDreamerApply(current) : null;
+    }
+    if (params.result.state === "done") {
+      await DreamerApplyModel.removeUndone(current.id);
+      return null;
+    }
+    return toDreamerApply(
+      await DreamerApplyModel.update({
+        id: current.id,
+        state: "done",
+        url: current.url,
+        error: params.result.error ?? "It could not be undone.",
+        ref: current.ref,
+      }),
+    );
+  }
+
+  /**
    * The caller's personal proposals that the `archestra` program on their
    * computer applies (`archestra dreamer list`): those of finished runs whose
    * entries are all theirs, not labeled bad, not superseded by a newer one,
@@ -507,12 +588,15 @@ class DreamerService {
     caller: DreamerCaller;
   }): Promise<DreamerDeviceProposal[]> {
     const proposals = await this.deviceProposals(params.caller);
-    return proposals.filter((proposal) => proposal.apply?.state !== "done");
+    return proposals.filter(
+      (proposal) =>
+        proposal.apply?.state !== "done" && proposal.apply?.state !== "undoing",
+    );
   }
 
   /**
-   * The caller's personal proposals whose Apply button was clicked and that
-   * wait for their computer, as soon as there is one, or none once
+   * The caller's personal proposals whose Apply or Undo button was clicked
+   * and that wait for their computer, as soon as there is one, or none once
    * `timeoutMs` (held at most the MCP bridge's poll wait, below the load
    * balancer's timeout) has passed. A click wakes the wait on any pod; a
    * lost wake-up is caught by the read after the wait.
@@ -528,7 +612,9 @@ class DreamerService {
     for (;;) {
       if (signal.aborted) return [];
       const waiting = (await this.deviceProposals(caller)).filter(
-        (proposal) => proposal.apply?.state === "running",
+        (proposal) =>
+          proposal.apply?.state === "running" ||
+          proposal.apply?.state === "undoing",
       );
       if (waiting.length > 0) return waiting;
       const left = deadline - Date.now();

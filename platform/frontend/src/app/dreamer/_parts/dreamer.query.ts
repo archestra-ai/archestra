@@ -139,10 +139,11 @@ export type DreamerSinkId = "pull_request" | "archestra_cli";
 /** A proposal's apply: which Sink took it, where it is, and its link. */
 export type DreamerApply = {
   sink: DreamerSinkId;
-  state: "running" | "done" | "failed";
+  /** `undoing`: its Undo button was clicked, and it waits for the computer. */
+  state: "running" | "done" | "failed" | "undoing";
   /** What the Sink made, such as the pull request; null until there is one. */
   url: string | null;
-  /** Why it failed. */
+  /** Why it failed, or why the last undo of a done apply failed. */
   error: string | null;
   createdAt: string;
   updatedAt: string;
@@ -290,7 +291,10 @@ export function useDreamerProposals(params: {
 const WAIT_CHECK_MS = 2_000;
 
 function waitsForComputer(apply: DreamerApply | null | undefined): boolean {
-  return apply?.sink === "archestra_cli" && apply.state === "running";
+  return (
+    apply?.sink === "archestra_cli" &&
+    (apply.state === "running" || apply.state === "undoing")
+  );
 }
 
 export function useDreamerProposal(id: string) {
@@ -405,6 +409,29 @@ export function useApplyDreamerProposal() {
       if (apply?.state === "done") toast.success("Pull request opened");
       queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
       queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
+    },
+  });
+}
+
+/**
+ * Undo a personal change applied on the person's computer: the tray icon
+ * there undoes it, and then the proposal can be applied again.
+ */
+export function useUndoDreamerProposal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerApply;
+      }>({ url: `/api/dreamer/proposals/${id}/undo` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
     },
   });
 }

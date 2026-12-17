@@ -383,22 +383,13 @@ pub fn take_download(
         return;
     };
     let current = contexts.current().cloned();
-    // The person downloaded the program from this Archestra and started it:
-    // once the deployment answers as the file names it, it is the one the
-    // program came from, which automatic updates trust
-    // ([`crate::update::trusted_source`]). A link never brings this file; a
-    // file that is refused changes nothing. This trusts the file no more
-    // than the setup does already: it makes the deployment the current
-    // one with no question, and a connect to it runs the program it serves
-    // when it needs a newer one. A check of the SHA-256 of this program
-    // would prove nothing more: any Archestra can serve this same program.
-    // The address of the context, which the file may name by another one of
-    // its addresses: the updates ask the context's own.
-    let came_from = |base_url: &str| {
-        if let Err(error) = crate::update::save_archestra_url(home, base_url) {
-            tracing::warn!(%error, "the address of the download is not saved");
-        }
-    };
+    if current
+        .as_ref()
+        .is_some_and(|current| same_address(&current.base_url, &file.base_url))
+    {
+        context_file::delete(&path);
+        return;
+    }
     let manifest = match Remote::new(&file.base_url) {
         Ok(remote) => runtime.block_on(verified_manifest(&remote, Some(&file))),
         Err(error) => Err(ContextError::Address(error.to_string())),
@@ -418,12 +409,7 @@ pub fn take_download(
                 .and_then(|id| contexts.by_deployment(id))
         })
         .map(|context| context.id.clone());
-    if let Some(id) = known.as_deref()
-        && known == contexts.current
-    {
-        if let Some(context) = contexts.by_id(id) {
-            came_from(&context.base_url);
-        }
+    if known.is_some() && known == contexts.current {
         context_file::delete(&path);
         return;
     }
@@ -444,12 +430,8 @@ pub fn take_download(
     {
         super::fill_from(&mut contexts, &id, &manifest);
     }
-    let source = contexts.by_id(&id).map(|context| context.base_url.clone());
     match switch(home, &mut contexts, &id, bridge, BridgeStart::Connect) {
         Ok(switched) => {
-            if let Some(source) = &source {
-                came_from(source);
-            }
             if current.is_none() {
                 terminal.say(&format!("Using the Archestra at `{host}`."));
                 for warning in &switched.warnings {

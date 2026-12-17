@@ -1,7 +1,7 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { Lightbulb } from "lucide-react";
+import { ExternalLink, Lightbulb } from "lucide-react";
 import { useMemo } from "react";
 import { QueryLoadError } from "@/components/query-load-error";
 import { DataTable } from "@/components/ui/data-table";
@@ -11,6 +11,7 @@ import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
 import {
   CHANGE_KIND_LABELS,
   proposalTitle,
+  pullRequestLabel,
   SCOPE_LABELS,
   ofLabel,
 } from "./dreamer.utils";
@@ -123,5 +124,36 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
     size: 110,
     cell: ({ row }) => <span>{row.original.peopleCount}</span>,
   },
+  {
+    id: "pullRequest",
+    header: "Pull request",
+    size: 200,
+    cell: ({ row }) => <PullRequestCell proposal={row.original} />,
+  },
   ratingColumn,
 ];
+
+/** The proposal's pull request: its link, or where opening it is. */
+function PullRequestCell({ proposal }: { proposal: DreamerProposal }) {
+  const { apply } = proposal;
+  if (!apply) return <span className="text-muted-foreground">—</span>;
+  if (apply.state === "running") {
+    return <span className="text-muted-foreground">Opening…</span>;
+  }
+  if (apply.state === "failed" || !apply.url) {
+    return <span className="text-destructive">Failed</span>;
+  }
+  return (
+    <a
+      href={apply.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      // The row opens the proposal on click; let the link open the pull request.
+      onClick={(event) => event.stopPropagation()}
+      className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline"
+    >
+      <span className="truncate">{pullRequestLabel(apply.url)}</span>
+      <ExternalLink className="size-3.5 shrink-0" />
+    </a>
+  );
+}

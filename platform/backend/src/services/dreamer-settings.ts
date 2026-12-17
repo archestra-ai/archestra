@@ -1,5 +1,9 @@
 import { defaultThresholds } from "@archestra/dreamer-rs";
-import { LlmProviderApiKeyModelLinkModel, OrganizationModel } from "@/models";
+import {
+  LlmProviderApiKeyModelLinkModel,
+  OrganizationModel,
+  RuntimeCredentialDefinitionModel,
+} from "@/models";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import GithubAppConfigModel from "@/models/github-app-config";
 import { CredentialAccess } from "@/services/credential-access";
@@ -18,7 +22,8 @@ import type {
  * the Miner, the same of the run (the Grouper and the Curator), the Grouper's
  * own model under the run's key, whether the Miner batches, and the
  * thresholds of the steps. A step with no key uses the organization's
- * default key and model. The repository access is apart: admins only.
+ * default key and model. The repository access is apart: admins only. The
+ * credential that opens pull requests with shared changes is apart from it.
  */
 export async function getDreamerSettings(
   organizationId: string,
@@ -33,6 +38,7 @@ export async function getDreamerSettings(
     grouperModelId: row?.grouperModelId ?? null,
     minerBatch: row?.minerBatch ?? false,
     thresholds: { ...defaults, ...row?.thresholds },
+    pullRequestCredentialId: row?.pullRequestCredentialId ?? null,
     defaultThresholds: defaults,
     updatedAt: row?.updatedAt ?? null,
   };
@@ -41,7 +47,9 @@ export async function getDreamerSettings(
 /**
  * A key must be one the caller may use, and the model one of that key's. The
  * Grouper's model must be one of the run's key, or of the organization's
- * default key when the run has none.
+ * default key when the run has none. A newly chosen credential for pull
+ * requests must give a GitHub token (a GitHub App, a GitHub sign-in or a
+ * token) and be one the caller may use.
  */
 export async function putDreamerSettings(params: {
   organizationId: string;
@@ -49,6 +57,32 @@ export async function putDreamerSettings(params: {
   body: PutDreamerSettingsBody;
 }): Promise<DreamerSettings> {
   const { organizationId, userId, body } = params;
+  const current = await DreamerSettingsModel.find(organizationId);
+  const pullRequestCredentialId =
+    body.pullRequestCredentialId === undefined
+      ? (current?.pullRequestCredentialId ?? null)
+      : body.pullRequestCredentialId;
+  if (
+    pullRequestCredentialId &&
+    pullRequestCredentialId !== current?.pullRequestCredentialId
+  ) {
+    const definition = await RuntimeCredentialDefinitionModel.findById({
+      id: pullRequestCredentialId,
+      organizationId,
+    });
+    if (!definition || !PULL_REQUEST_KINDS.has(definition.kind)) {
+      throw new ApiError(
+        400,
+        "Choose a GitHub App, a GitHub sign-in or a GitHub token.",
+      );
+    }
+    await CredentialAccess.requireUseOfKey({
+      organizationId,
+      userId,
+      key: definition.key,
+      message: `You don't have access to the "${definition.name}" credential, so you can't choose it. Ask an admin to share it with you.`,
+    });
+  }
   const available = await getAvailableLlmProviderApiKeys({
     query: {},
     userId,
@@ -82,7 +116,11 @@ export async function putDreamerSettings(params: {
       );
     }
   }
-  await DreamerSettingsModel.put({ organizationId, ...body });
+  await DreamerSettingsModel.put({
+    organizationId,
+    ...body,
+    pullRequestCredentialId,
+  });
   return getDreamerSettings(organizationId);
 }
 
@@ -206,3 +244,6 @@ function pipelineThresholds(): DreamerThresholds {
     teamPeople: t.team_people,
   };
 }
+
+/** The credential kinds that give a GitHub token. */
+const PULL_REQUEST_KINDS = new Set(["github_app", "github_app_user", "secret"]);

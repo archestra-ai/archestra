@@ -16,7 +16,8 @@ import runtimeCredentialDefinitionsTable from "./runtime-credential-definition";
  * Dreamer: the organization's settings of the pipeline. The LLM key and the
  * model of the Miner and of the run (a null key: the organization's default
  * key and model), and the thresholds of the steps (a threshold left out
- * keeps the pipeline's own number).
+ * keeps the pipeline's own number), and the GitHub credential that opens
+ * pull requests with shared changes.
  */
 const dreamerSettingsTable = pgTable("dreamer_settings", {
   organizationId: text("organization_id")
@@ -52,6 +53,11 @@ const dreamerSettingsTable = pgTable("dreamer_settings", {
   repoAllowlist: text("repo_allowlist").array(),
   /** Mine through OpenRouter's Batch API when the Miner's model allows it. */
   minerBatch: boolean("miner_batch").notNull().default(false),
+  /** The credential that opens pull requests with shared changes. */
+  pullRequestCredentialId: uuid("pull_request_credential_id").references(
+    () => runtimeCredentialDefinitionsTable.id,
+    { onDelete: "set null" },
+  ),
   thresholds: jsonb("thresholds")
     .$type<Partial<DreamerThresholds>>()
     .notNull()

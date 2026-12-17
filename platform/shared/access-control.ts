@@ -2247,6 +2247,7 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetDreamerInsight]: {},
   [RouteId.GetDreamerProposals]: {},
   [RouteId.GetDreamerProposal]: {},
+  [RouteId.ApplyDreamerProposal]: {},
   [RouteId.PutDreamerLabel]: {},
   [RouteId.DeleteDreamerLabel]: {},
   // Only the record's person may delete it; the service checks.

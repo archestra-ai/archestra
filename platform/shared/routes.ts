@@ -185,6 +185,7 @@ export const RouteId = {
   GetDreamerInsight: "getDreamerInsight",
   GetDreamerProposals: "getDreamerProposals",
   GetDreamerProposal: "getDreamerProposal",
+  ApplyDreamerProposal: "applyDreamerProposal",
   PutDreamerLabel: "putDreamerLabel",
   DeleteDreamerLabel: "deleteDreamerLabel",
   DeleteDreamerRecord: "deleteDreamerRecord",

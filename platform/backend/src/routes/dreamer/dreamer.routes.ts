@@ -16,6 +16,7 @@ import {
 } from "@/types";
 import {
   DreamerAgentSetupSchema,
+  DreamerApplySchema,
   DreamerInsightDetailSchema,
   DreamerInsightSummarySchema,
   DreamerPeopleSchema,
@@ -399,6 +400,28 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
     async (request, reply) =>
       reply.send(
         await dreamerService.getProposal({
+          caller: callerOf(request),
+          id: request.params.id,
+        }),
+      ),
+  );
+
+  fastify.post(
+    "/api/dreamer/proposals/:id/apply",
+    {
+      schema: {
+        operationId: RouteId.ApplyDreamerProposal,
+        hide: true,
+        description:
+          "Apply a proposal with the Sink that accepts it, such as a pull request with a shared change. While an apply is running or done, this returns it and applies nothing; a failed one is tried again.",
+        tags: ["Dreamer"],
+        params: IdParamsSchema,
+        response: constructResponseSchema(DreamerApplySchema),
+      },
+    },
+    async (request, reply) =>
+      reply.send(
+        await dreamerService.applyProposal({
           caller: callerOf(request),
           id: request.params.id,
         }),

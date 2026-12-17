@@ -129,6 +129,21 @@ export type DreamerLesson = {
   entries: DreamerEntry[];
 };
 
+/** A Sink applies a proposal; `pull_request` opens one with a shared change. */
+export type DreamerSinkId = "pull_request";
+
+/** A proposal's apply: which Sink took it, where it is, and its link. */
+export type DreamerApply = {
+  sink: DreamerSinkId;
+  state: "running" | "done" | "failed";
+  /** What the Sink made, such as the pull request; null until there is one. */
+  url: string | null;
+  /** Why it failed. */
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type DreamerProposal = {
   id: string;
   runId: string;
@@ -147,6 +162,13 @@ export type DreamerProposal = {
   peopleCount: number;
   lessonIds: string[];
   label: DreamerLabel | null;
+  /**
+   * The Sink that can apply it; null when none can, it is labeled bad, or a
+   * newer proposal supersedes it.
+   */
+  sink: DreamerSinkId | null;
+  /** Its last apply; null when nobody applied it. */
+  apply: DreamerApply | null;
 };
 
 export type DreamerProposalDetail = DreamerProposal & {
@@ -347,6 +369,31 @@ export function useDreamerRecord(id: string) {
   });
 }
 
+/**
+ * Apply a proposal with its Sink, such as opening its pull request. A
+ * running or done apply comes back as it is; a failed one is tried again.
+ */
+export function useApplyDreamerProposal() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await archestraApiClient.post<{
+        200: DreamerApply;
+      }>({ url: `/api/dreamer/proposals/${id}/apply` });
+      if (error) {
+        handleApiError(error);
+        throw toApiError(error);
+      }
+      return data;
+    },
+    onSuccess: (apply) => {
+      if (apply?.state === "done") toast.success("Pull request opened");
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.proposals });
+      queryClient.invalidateQueries({ queryKey: dreamerKeys.insights });
+    },
+  });
+}
+
 /** Mark an insight or proposal Good or Bad for everyone; Bad needs feedback. */
 export function useSetDreamerLabel() {
   const queryClient = useQueryClient();
@@ -437,6 +484,8 @@ export type DreamerSettingsInput = {
   /** Mine through OpenRouter's Batch API where the Miner's model allows it. */
   minerBatch: boolean;
   thresholds: DreamerThresholds;
+  /** The credential that opens pull requests with shared changes. */
+  pullRequestCredentialId: string | null;
 };
 
 export type DreamerSettings = DreamerSettingsInput & {

@@ -17,6 +17,7 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
+import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
 import {
   type DreamerRepoAccess,
   type DreamerSettings,
@@ -31,8 +32,9 @@ import {
 
 /**
  * The organization's dreamer settings: the LLM key and the model of the
- * Miner and of the run, the Grouper's model, the Miner's batching, and the
- * thresholds of the steps; for admins, the repository access too.
+ * Miner and of the run, the Grouper's model, the Miner's batching, the
+ * thresholds of the steps, and the credential that opens pull requests; for
+ * admins, the repository access too.
  */
 export function SettingsTab() {
   const settings = useDreamerSettings();
@@ -188,6 +190,13 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
           ))}
         </div>
       </section>
+
+      <PullRequestCredential
+        value={form.pullRequestCredentialId ?? null}
+        onChange={(pullRequestCredentialId) =>
+          setForm({ ...form, pullRequestCredentialId })
+        }
+      />
 
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={!valid || save.isPending}>
@@ -411,6 +420,56 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
 
 const NO_APP = "none";
 
+/**
+ * The credential that opens pull requests with shared changes: a GitHub App,
+ * a GitHub sign-in or a GitHub token. A personal one opens them as the person
+ * who clicks.
+ */
+function PullRequestCredential(props: {
+  value: string | null;
+  onChange: (value: string | null) => void;
+}) {
+  const credentials = useRuntimeCredentials();
+  const items = (credentials.data ?? [])
+    .filter((credential) => PULL_REQUEST_KINDS.has(credential.kind))
+    .map((credential) => ({
+      value: credential.id,
+      label: credential.name,
+      description: credential.allowPersonal
+        ? "Personal: opens it as the person who clicks"
+        : "Organization",
+    }));
+  return (
+    <section className="flex flex-col gap-4">
+      <h2 className="text-base font-semibold">Pull requests</h2>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="dreamer-pull-request-credential">Credential</Label>
+        <SearchableSelect
+          id="dreamer-pull-request-credential"
+          className="w-full sm:w-80"
+          value={props.value ?? NO_CREDENTIAL}
+          onValueChange={(value) =>
+            props.onChange(value === NO_CREDENTIAL ? null : value)
+          }
+          items={items}
+          pinnedItems={[{ value: NO_CREDENTIAL, label: "None" }]}
+          placeholder={credentials.isPending ? "Loading…" : "None"}
+        />
+        <p className="text-xs text-muted-foreground">
+          Opens the pull request of a shared change when you click Open pull
+          request on it. It needs write access to the repo's contents and pull
+          requests. A personal credential opens it as you, once you connect it.
+        </p>
+      </div>
+    </section>
+  );
+}
+
+const NO_CREDENTIAL = "none";
+
+/** The credential kinds that give a GitHub token. */
+const PULL_REQUEST_KINDS = new Set(["github_app", "github_app_user", "secret"]);
+
 function inputOf(settings: DreamerSettings): DreamerSettingsInput {
   return {
     minerLlmApiKeyId: settings.minerLlmApiKeyId,
@@ -420,5 +479,6 @@ function inputOf(settings: DreamerSettings): DreamerSettingsInput {
     grouperModelId: settings.grouperModelId,
     minerBatch: settings.minerBatch,
     thresholds: settings.thresholds,
+    pullRequestCredentialId: settings.pullRequestCredentialId,
   };
 }

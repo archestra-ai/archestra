@@ -1,0 +1,116 @@
+"use client";
+
+import {
+  CircleAlert,
+  ExternalLink,
+  GitPullRequest,
+  Loader2,
+} from "lucide-react";
+import Link from "@/components/link";
+import { useCredentialsPageHref } from "@/components/settings-link";
+import { Button } from "@/components/ui/button";
+import {
+  InlineNotice,
+  InlineNoticeBody,
+  InlineNoticeText,
+} from "@/components/ui/inline-notice";
+import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
+import {
+  type DreamerProposal,
+  useApplyDreamerProposal,
+  useDreamerSettings,
+} from "./dreamer.query";
+import { pullRequestLabel } from "./dreamer.utils";
+
+/**
+ * Under a shared change a Sink can apply: a button that opens its pull
+ * request, then the pull request's link. A failed try shows why, with a
+ * button to try again, and a link to the Credentials page while the viewer
+ * has not connected the personal credential that opens pull requests.
+ * Without a Sink (none applies it, it is labeled bad, or a newer proposal
+ * supersedes it) there is no button, only an apply made before.
+ */
+export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
+  const applyProposal = useApplyDreamerProposal();
+  const settings = useDreamerSettings();
+  const credentials = useRuntimeCredentials();
+  const credentialsHref = useCredentialsPageHref();
+  const credential = credentials.data?.find(
+    ({ id }) => id === settings.data?.pullRequestCredentialId,
+  );
+  const mustConnect =
+    credential?.allowPersonal === true && !credential.personalConfigured;
+  const { apply } = proposal;
+  if (!proposal.sink && !apply) return null;
+
+  const openButton = (label: string, variant: "default" | "outline") => (
+    <Button
+      type="button"
+      size="sm"
+      variant={variant}
+      disabled={applyProposal.isPending}
+      onClick={() => applyProposal.mutate(proposal.id)}
+    >
+      {applyProposal.isPending ? (
+        <Loader2 className="size-4 animate-spin" />
+      ) : (
+        <GitPullRequest className="size-4" />
+      )}
+      <span>{applyProposal.isPending ? "Opening pull request…" : label}</span>
+    </Button>
+  );
+
+  if (!apply) {
+    return <div>{openButton("Open pull request", "default")}</div>;
+  }
+
+  if (apply.state === "running") {
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        <span>Opening pull request…</span>
+      </p>
+    );
+  }
+
+  if (apply.state === "failed") {
+    return (
+      <InlineNotice variant="error">
+        <CircleAlert />
+        <InlineNoticeBody>
+          <span className="font-medium">Couldn't open the pull request</span>
+          <InlineNoticeText>{apply.error ?? "Unknown error"}</InlineNoticeText>
+        </InlineNoticeBody>
+        <div
+          data-slot="inline-notice-action"
+          className="ml-auto flex flex-wrap items-center gap-2"
+        >
+          {mustConnect ? (
+            <Button asChild size="sm" variant="outline">
+              <Link href={credentialsHref}>Open Credentials</Link>
+            </Button>
+          ) : null}
+          {proposal.sink ? openButton("Try again", "outline") : null}
+        </div>
+      </InlineNotice>
+    );
+  }
+
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-sm">
+      <GitPullRequest className="size-4 text-green-600" />
+      <span>Pull request opened:</span>
+      {apply.url ? (
+        <a
+          href={apply.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1 font-medium underline-offset-4 hover:underline"
+        >
+          <span>{pullRequestLabel(apply.url)}</span>
+          <ExternalLink className="size-3.5" />
+        </a>
+      ) : null}
+    </p>
+  );
+}

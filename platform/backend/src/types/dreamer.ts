@@ -49,21 +49,18 @@ export const DreamerLabelValueSchema = z.enum(["good", "bad"]);
 export type DreamerLabelValue = z.infer<typeof DreamerLabelValueSchema>;
 
 /**
- * What an insight is about: a problem (a trigger, the failure, the fix that
- * worked) or a chore (a recurring task, how it is done, what could be
- * automated). `dreamer_core::evidence::InsightKind`.
+ * A Sink applies a proposal somewhere. `pull_request` opens a pull request
+ * with a shared change in the repo it is for.
  */
-export const DreamerInsightKindSchema = z.enum(["problem", "chore"]);
-export type DreamerInsightKind = z.infer<typeof DreamerInsightKindSchema>;
+export const DreamerSinkIdSchema = z.enum(["pull_request"]);
+export type DreamerSinkId = z.infer<typeof DreamerSinkIdSchema>;
 
-/** A representative task or problem of an insight, verbatim as it was grouped. */
-export const DreamerInsightQuoteSchema = z.object({
-  recordId: z.string().uuid(),
-  /** `t0`, `p0`, ...: the entry's id in its record. */
-  entryId: z.string(),
-  text: z.string(),
-});
-export type DreamerInsightQuote = z.infer<typeof DreamerInsightQuoteSchema>;
+/**
+ * Where an apply is: `running` until its Sink finishes (a Sink that works in
+ * the background stays here and is checked later), then `done` or `failed`.
+ */
+export const DreamerApplyStateSchema = z.enum(["running", "done", "failed"]);
+export type DreamerApplyState = z.infer<typeof DreamerApplyStateSchema>;
 
 // === Records, as the CLI sends them ===
 
@@ -315,6 +312,12 @@ export const PutDreamerSettingsBodySchema = z
      */
     minerBatch: z.boolean(),
     thresholds: DreamerThresholdsSchema,
+    /**
+     * The credential that opens pull requests with shared changes: a GitHub
+     * App, a GitHub sign-in or a GitHub token. A personal one opens them as
+     * the person who clicks. Left out: unchanged.
+     */
+    pullRequestCredentialId: z.string().uuid().nullable().optional(),
   })
   .refine(
     (body) =>
@@ -334,6 +337,8 @@ export const DreamerSettingsSchema = z.object({
   grouperModelId: z.string().uuid().nullable(),
   minerBatch: z.boolean(),
   thresholds: DreamerThresholdsSchema,
+  /** The GitHub credential that opens pull requests with shared changes. */
+  pullRequestCredentialId: z.string().uuid().nullable(),
   /** The pipeline's own thresholds. */
   defaultThresholds: DreamerThresholdsSchema,
   updatedAt: z.date().nullable(),
@@ -415,10 +420,6 @@ export type DreamerEntry = z.infer<typeof DreamerEntrySchema>;
 export const DreamerInsightSchema = z.object({
   id: z.string().uuid(),
   what: z.string(),
-  /** Null for an insight grouped before kinds existed. */
-  kind: DreamerInsightKindSchema.nullable(),
-  /** What it is, self-standing; empty for an insight grouped before descriptions existed. */
-  description: z.string(),
   /** `team` when every entry comes from records of one repo. */
   scope: DreamerScopeSchema,
   /** That one repo, for a team insight. */
@@ -438,18 +439,13 @@ export type DreamerInsight = z.infer<typeof DreamerInsightSchema>;
 export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
   taskCount: z.number().int(),
   problemCount: z.number().int(),
+  /** The sessions its entries come from. */
+  sessionsN: z.number().int(),
   /**
-   * The sessions its entries come from: the pieces a session was cut into
-   * at its compactions count once.
+   * The sessions the run that last changed it went through: that run's
+   * proposals' `sessionsM`. Null when that run made no proposal.
    */
-  sessions: z.number().int(),
-  /** The pieces its entries come from: one record each. */
-  pieces: z.number().int(),
-  /**
-   * The pieces the run that last changed it looked at: that run's
-   * proposals' `corpusPieces`. Null when that run made no proposal.
-   */
-  corpusPieces: z.number().int().nullable(),
+  sessionsM: z.number().int().nullable(),
   /** The proposals made from it. */
   proposalCount: z.number().int(),
   /**
@@ -460,19 +456,6 @@ export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
 });
 export type DreamerInsightSummary = z.infer<typeof DreamerInsightSummarySchema>;
 
-/**
- * Why the curator made no change for an insight: what is already stated
- * stays apart from a real pattern no target can carry yet, and from noise.
- */
-export const DreamerSkipReasonSchema = z.enum([
-  "already_covered",
-  "no_matching_sink",
-  "not_actionable",
-  "insufficient_audience",
-  "dismissed",
-]);
-export type DreamerSkipReason = z.infer<typeof DreamerSkipReasonSchema>;
-
 /** A lesson, as a proposal shows it under each insight it came from. */
 export const DreamerLessonSchema = z.object({
   id: z.string().uuid(),
@@ -482,8 +465,6 @@ export const DreamerLessonSchema = z.object({
   skill: z.string().nullable(),
   scope: DreamerScopeSchema,
   whyNone: z.string().nullable(),
-  /** The curator's category of `whyNone`; null when the curator gave none. */
-  whyNoneCategory: DreamerSkipReasonSchema.nullable(),
   /** The lesson's own cases: the tasks and problems it cites. */
   entries: z.array(DreamerEntrySchema),
 });
@@ -492,6 +473,19 @@ export type DreamerLesson = z.infer<typeof DreamerLessonSchema>;
 /** The change itself; its fields depend on `changeKind`. */
 export const DreamerProposalBodySchema = z.record(z.string(), z.unknown());
 export type DreamerProposalBody = z.infer<typeof DreamerProposalBodySchema>;
+
+/** A proposal's apply: which Sink took it, where it is, and its link. */
+export const DreamerApplySchema = z.object({
+  sink: DreamerSinkIdSchema,
+  state: DreamerApplyStateSchema,
+  /** What the Sink made, such as the pull request; null until there is one. */
+  url: z.string().nullable(),
+  /** Why it failed. */
+  error: z.string().nullable(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+export type DreamerApply = z.infer<typeof DreamerApplySchema>;
 
 export const DreamerProposalSchema = z.object({
   id: z.string().uuid(),
@@ -502,10 +496,8 @@ export const DreamerProposalSchema = z.object({
   /** The file or skill the proposal changes. */
   target: z.string(),
   body: DreamerProposalBodySchema,
-  /** The pieces (a session's parts between compactions) that back it. */
-  supportPieces: z.number().int(),
-  /** The pieces the run looked at. */
-  corpusPieces: z.number().int(),
+  sessionsN: z.number().int(),
+  sessionsM: z.number().int(),
   /**
    * The people its entries come from, through its lessons and their
    * insights: all of them, not only those the viewer may see.
@@ -513,26 +505,17 @@ export const DreamerProposalSchema = z.object({
   peopleCount: z.number().int(),
   lessonIds: z.array(z.string().uuid()),
   label: DreamerLabelSchema.nullable(),
+  /** The Sink that can apply it; null when none can, it is labeled bad, or a newer proposal supersedes it. */
+  sink: DreamerSinkIdSchema.nullable(),
+  /** Its last apply; null when nobody applied it. */
+  apply: DreamerApplySchema.nullable(),
 });
 export type DreamerProposal = z.infer<typeof DreamerProposalSchema>;
 
 /** An insight with its entries and the proposals made from it. */
 export const DreamerInsightDetailSchema = DreamerInsightSummarySchema.extend({
   entries: z.array(DreamerEntrySchema),
-  /** A few of its entries, verbatim: those of `entries`, which the viewer may see. */
-  quotes: z.array(DreamerInsightQuoteSchema),
   proposals: z.array(DreamerProposalSchema),
-  /**
-   * Why the last run that curated it proposed no change; null when it
-   * proposed one, or no run curated it yet.
-   */
-  noChange: z
-    .object({
-      reason: z.string(),
-      /** The curator's category of `reason`; null when it gave none. */
-      category: DreamerSkipReasonSchema.nullable(),
-    })
-    .nullable(),
 });
 export type DreamerInsightDetail = z.infer<typeof DreamerInsightDetailSchema>;
 
@@ -612,12 +595,6 @@ export type DreamerPieceRef = {
  */
 export type DreamerPieceSnapshot = DreamerPieceRef & {
   promptHashes?: DreamerPromptHash[] | null;
-  /**
-   * The prompts the item's own entries of the piece come from: what tells
-   * two items of one long session apart (`sameIntent`). Null or absent when
-   * unknown.
-   */
-  intentPrompts?: DreamerPromptHash[] | null;
 };
 
 /**
@@ -635,17 +612,10 @@ export type DreamerCitation = DreamerPieceSnapshot & {
 
 /**
  * A task or problem as a record stores it: with the hash of its content, so
- * a link to it holds only while the entry still says the same, and the
- * hashes of the prompts it comes from when the Miner named them.
+ * a link to it holds only while the entry still says the same.
  */
-export type DreamerStoredTask = DreamerTask & {
-  contentHash?: string;
-  promptHashes?: DreamerPromptHash[];
-};
-export type DreamerStoredProblem = DreamerProblem & {
-  contentHash?: string;
-  promptHashes?: DreamerPromptHash[];
-};
+export type DreamerStoredTask = DreamerTask & { contentHash?: string };
+export type DreamerStoredProblem = DreamerProblem & { contentHash?: string };
 
 /**
  * The next free entry number of a record, per kind (`t`, `p`): an id once

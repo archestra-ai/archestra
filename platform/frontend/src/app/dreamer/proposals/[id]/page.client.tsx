@@ -5,6 +5,7 @@ import { LoadingState } from "@/components/loading";
 import { PageLayout } from "@/components/page-layout";
 import { QueryLoadError } from "@/components/query-load-error";
 import { notFound, useSearchParams } from "@/lib/navigation";
+import { ApplyProposal } from "../../_parts/apply-proposal";
 import { ChangeDiff } from "../../_parts/change-diff";
 import { DreamerCard, DreamerSection } from "../../_parts/dreamer-ui";
 import {
@@ -69,6 +70,7 @@ export function ProposalPage({ id }: { id: string }) {
       <div className="flex flex-col gap-6">
         <DreamerSection label="Change">
           <ChangeDiff proposal={data} />
+          <ApplyProposal proposal={data} />
         </DreamerSection>
         <DreamerSection label="Rating">
           <RatingCard

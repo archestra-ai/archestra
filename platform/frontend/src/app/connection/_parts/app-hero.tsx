@@ -104,19 +104,28 @@ export function AppHero({
   return (
     <section
       aria-labelledby="connect-hero-title"
-      className="grid items-center gap-8 rounded-2xl border bg-card p-6 shadow-xs md:p-10 lg:grid-cols-[minmax(0,1fr)_auto]"
+      className="rounded-2xl border bg-card p-6 shadow-xs md:p-10"
     >
+      {/* The tile lines up with the text beside it, in a row of their own:
+          what the actions under them show does not move it. */}
+      <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-primary">
+            One app, every agent
+          </p>
+          <h2
+            id="connect-hero-title"
+            className="mt-4 text-2xl font-semibold tracking-tight text-balance md:text-3xl"
+          >
+            {`Bring the agents on your computer into ${appName}`}
+          </h2>
+          <p className="mt-4 max-w-2xl text-base leading-relaxed text-foreground/80">
+            {`Install the ${PROGRAM_NAME} app. It connects your agents and keeps them up to date with your organization's MCP servers, skills and guardrails.`}
+          </p>
+        </div>
+        {apps.length > 0 && <AppMarks apps={apps} />}
+      </div>
       <div className="min-w-0">
-        <p className="text-sm font-medium text-primary">One app, every agent</p>
-        <h2
-          id="connect-hero-title"
-          className="mt-4 text-2xl font-semibold tracking-tight text-balance md:text-3xl"
-        >
-          {`Bring the agents on your computer into ${appName}`}
-        </h2>
-        <p className="mt-4 max-w-2xl text-base leading-relaxed text-foreground/80">
-          {`Install the ${PROGRAM_NAME} app. It connects your agents and keeps them up to date with your organization's MCP servers, skills and guardrails.`}
-        </p>
         {file && manifest ? (
           <>
             {cli ? (
@@ -177,7 +186,6 @@ export function AppHero({
           </InlineNotice>
         )}
       </div>
-      {apps.length > 0 && <AppMarks apps={apps} />}
       {dialog}
     </section>
   );
@@ -249,10 +257,8 @@ function CliInstall({
 /**
  * For a computer that has the app: the `archestra://` link has it add this
  * deployment, sign in with one approval in the browser, and connect the
- * agents it finds. A browser shows nothing at all for a link that no program
- * takes, so after a click a line says what to do when nothing opened. Where
- * the served app takes no links, the reader adds the deployment with its
- * profile.
+ * agents it finds. Where the served app takes no links, the reader adds the
+ * deployment with its profile.
  */
 function AlreadyHaveApp({
   manifest,
@@ -261,7 +267,6 @@ function AlreadyHaveApp({
   manifest: ConnectManifest;
   onOpen: () => void;
 }) {
-  const [opened, setOpened] = useState(false);
   const link = connectComputerLink(window.location.origin);
   return (
     <p className="mt-4 text-sm text-muted-foreground">
@@ -273,7 +278,6 @@ function AlreadyHaveApp({
           onClick={(event) => {
             event.preventDefault();
             openProgramLink(link);
-            setOpened(true);
             onOpen();
           }}
         >
@@ -290,9 +294,6 @@ function AlreadyHaveApp({
         </a>
       )}
       <span>.</span>
-      {opened && (
-        <span> Nothing opened? Start the app first, then try again.</span>
-      )}
     </p>
   );
 }

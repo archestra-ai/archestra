@@ -1,63 +1,34 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
+  deviceAgentsLabel,
   devicePlatformLabel,
   deviceProgramUpdateNotice,
-  deviceProgramVersionLabel,
   deviceServerRows,
   deviceServersLabel,
-  deviceStatusLabel,
 } from "./device-labels";
 
-describe("deviceStatusLabel", () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-11-12T12:00:00Z"));
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  it("gives no time for a device that is online", () => {
-    expect(
-      deviceStatusLabel({
-        online: true,
-        lastPolledAt: "2026-11-12T11:59:58Z",
-      }),
-    ).toEqual({ status: "Online", lastOnline: null });
-  });
-
-  it("says when an offline device was last online", () => {
-    expect(
-      deviceStatusLabel({
-        online: false,
-        lastPolledAt: "2026-11-12T09:00:00Z",
-      }),
-    ).toEqual({ status: "Offline", lastOnline: "Last online 3 hours ago" });
-  });
-
-  it("gives no time for a device that was never online", () => {
-    expect(deviceStatusLabel({ online: false, lastPolledAt: null })).toEqual({
-      status: "Offline",
-      lastOnline: null,
-    });
-  });
-});
-
 describe("devicePlatformLabel", () => {
-  it("names each system that the MCP bridge runs on", () => {
+  it("names each system that the app runs on", () => {
     expect(devicePlatformLabel("macos")).toBe("macOS");
     expect(devicePlatformLabel("windows")).toBe("Windows");
     expect(devicePlatformLabel("linux")).toBe("Linux");
   });
 });
 
-describe("deviceProgramVersionLabel", () => {
-  it("shows the version the MCP bridge reported", () => {
-    expect(deviceProgramVersionLabel("0.2.0")).toBe("0.2.0");
+describe("deviceAgentsLabel", () => {
+  it("names the agents the app connected on the device", () => {
+    expect(
+      deviceAgentsLabel({
+        agents: [
+          { clientId: "claude-code", name: "Claude Code" },
+          { clientId: "codex", name: "Codex" },
+        ],
+      }),
+    ).toBe("Claude Code, Codex");
   });
 
-  it("says so when the MCP bridge reported no version", () => {
-    expect(deviceProgramVersionLabel(null)).toBe("Not reported");
+  it("has nothing to say of a device with no agent", () => {
+    expect(deviceAgentsLabel({ agents: [] })).toBeNull();
   });
 });
 
@@ -81,14 +52,14 @@ describe("deviceProgramUpdateNotice", () => {
 
   it("names the new version when it is known", () => {
     expect(notice({})?.title).toBe(
-      "A new version of the MCP bridge (0.2.0) is available",
+      "A new version of the Archestra app (0.2.0) is available",
     );
     expect(notice({ programUpdate: { version: null } })?.title).toBe(
-      "A new version of the MCP bridge is available",
+      "A new version of the Archestra app is available",
     );
   });
 
-  it("says that a device whose MCP bridge updates by itself does so, and how to update now", () => {
+  it("says that a device whose app updates by itself does so, and how to update now", () => {
     expect(sentence({ programAutoUpdate: true })).toBe(
       "The device updates by itself when no tool call is running. To update now, run archestra update in a terminal on that device.",
     );

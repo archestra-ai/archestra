@@ -11,6 +11,7 @@ import {
   ApiError,
   type ConnectionSetupPlatform,
   type DesktopDevice,
+  type DesktopDeviceServerView,
   type DesktopMcpServerState,
 } from "@/types";
 import {
@@ -24,24 +25,6 @@ import {
   listDesktopDeviceServerConfigs,
 } from "./desktop-device-config";
 import { desktopTunnelService } from "./desktop-tunnel";
-
-export interface DesktopDeviceServerView {
-  catalogId: string;
-  name: string;
-  /** An emoji icon; an image icon is served from `iconUrl` instead. */
-  icon: string | null;
-  iconUrl: string | null;
-  /**
-   * The state of the MCP server. Null when it is not known: the device is
-   * offline, or its tunnel client did not report yet.
-   */
-  state: DesktopMcpServerState | null;
-  lastError: string | null;
-  command: string | null;
-  url: string | null;
-  enabled: boolean;
-  toolCount: number;
-}
 
 export interface DesktopDeviceView {
   id: string;
@@ -67,7 +50,7 @@ export interface DesktopDeviceView {
   servers: DesktopDeviceServerView[];
 }
 
-/** The devices of a user, as the Devices page shows them. */
+/** The devices of a user, with the state of their MCP servers. */
 export async function listDesktopDevicesForUser(params: {
   userId: string;
 }): Promise<DesktopDeviceView[]> {
@@ -111,8 +94,8 @@ export async function updateDesktopDeviceServer(params: {
 /**
  * Removes a device when its own tunnel client asks for that, with the device
  * key and no session. The audit hook covers only `/api/*` routes with a
- * session, so this writes the record the hook writes when the user removes
- * the device on the Devices page: `desktopDevice.deleted`, by the user who
+ * session, so this writes the record the hook writes when the user revokes
+ * the device on the Connect page: `desktopDevice.deleted`, by the user who
  * owns the device.
  */
 export async function removeDesktopDeviceForTunnelClient(params: {

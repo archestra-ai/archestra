@@ -58400,6 +58400,206 @@ export type GetConnectedClientsResponses = {
 
 export type GetConnectedClientsResponse = GetConnectedClientsResponses[keyof GetConnectedClientsResponses];
 
+export type GetConnectedDevicesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/connected-devices';
+};
+
+export type GetConnectedDevicesErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type GetConnectedDevicesError = GetConnectedDevicesErrors[keyof GetConnectedDevicesErrors];
+
+export type GetConnectedDevicesResponses = {
+    /**
+     * Default Response
+     */
+    200: Array<{
+        id: string;
+        name: string;
+        platform: 'macos' | 'linux' | 'windows';
+        signedInAt: string;
+        lastActiveAt: string | null;
+        online: boolean;
+        agents: Array<{
+            clientId: string;
+            name: string;
+        }>;
+        programVersion: string | null;
+        programUpdate: {
+            version: string | null;
+        } | null;
+        programAutoUpdate: boolean;
+        servers: Array<{
+            catalogId: string;
+            name: string;
+            icon: string | null;
+            iconUrl: string | null;
+            state: 'no_command' | 'starting' | 'running' | 'failed' | 'stopped';
+            lastError: string | null;
+            command: string | null;
+            url: string | null;
+            enabled: boolean;
+            toolCount: number;
+        }>;
+    }>;
+};
+
+export type GetConnectedDevicesResponse = GetConnectedDevicesResponses[keyof GetConnectedDevicesResponses];
+
+export type RevokeConnectedDeviceData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/connected-devices/{id}';
+};
+
+export type RevokeConnectedDeviceErrors = {
+    /**
+     * Default Response
+     */
+    400: {
+        error: {
+            message: string;
+            type: 'api_validation_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    401: {
+        error: {
+            message: string;
+            type: 'api_authentication_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    403: {
+        error: {
+            message: string;
+            type: 'api_authorization_error';
+            internal_code?: string;
+            details?: {
+                [key: string]: unknown;
+            };
+        };
+    };
+    /**
+     * Default Response
+     */
+    404: {
+        error: {
+            message: string;
+            type: 'api_not_found_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    409: {
+        error: {
+            message: string;
+            type: 'api_conflict_error';
+            internal_code?: string;
+        };
+    };
+    /**
+     * Default Response
+     */
+    500: {
+        error: {
+            message: string;
+            type: 'api_internal_server_error';
+            internal_code?: string;
+        };
+    };
+};
+
+export type RevokeConnectedDeviceError = RevokeConnectedDeviceErrors[keyof RevokeConnectedDeviceErrors];
+
+export type RevokeConnectedDeviceResponses = {
+    /**
+     * Default Response
+     */
+    200: {
+        success: boolean;
+    };
+};
+
+export type RevokeConnectedDeviceResponse = RevokeConnectedDeviceResponses[keyof RevokeConnectedDeviceResponses];
+
 export type RenderStartupGuardData = {
     body: {
         clientId: 'claude-code' | 'codex' | 'copilot-cli' | 'opencode' | 'kilo' | 'kimi-code';
@@ -60677,94 +60877,6 @@ export type GetDesktopDevicesResponses = {
 };
 
 export type GetDesktopDevicesResponse = GetDesktopDevicesResponses[keyof GetDesktopDevicesResponses];
-
-export type DeleteDesktopDeviceData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/desktop-devices/{id}';
-};
-
-export type DeleteDesktopDeviceErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type DeleteDesktopDeviceError = DeleteDesktopDeviceErrors[keyof DeleteDesktopDeviceErrors];
-
-export type DeleteDesktopDeviceResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        success: boolean;
-    };
-};
-
-export type DeleteDesktopDeviceResponse = DeleteDesktopDeviceResponses[keyof DeleteDesktopDeviceResponses];
 
 export type UpdateDesktopDeviceServerData = {
     body: {

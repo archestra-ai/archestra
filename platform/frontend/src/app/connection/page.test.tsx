@@ -36,6 +36,7 @@ import {
   type ConnectedClient,
   useConnectedClients,
 } from "@/lib/connected-client.query";
+import { useConnectedDevices } from "@/lib/connected-device.query";
 import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
@@ -101,6 +102,10 @@ vi.mock("@/lib/connected-client.query", () => ({
   useConnectedClients: vi.fn(),
   useRefreshConnectedClients: () => refreshConnectedMock,
 }));
+vi.mock("@/lib/connected-device.query", () => ({
+  useConnectedDevices: vi.fn(),
+  useRevokeConnectedDevice: () => ({ mutate: vi.fn(), isPending: false }),
+}));
 
 function render(ui: ReactElement) {
   const queryClient = new QueryClient({
@@ -129,6 +134,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   vi.mocked(useAppName).mockReturnValue("Example Platform");
+  mockDevices([]);
   vi.mocked(useHasPermissions).mockReturnValue({
     data: false,
   } as ReturnType<typeof useHasPermissions>);
@@ -176,6 +182,26 @@ function mockApp(params: { manifest: ConnectManifest | null }) {
 }
 
 /** What the reader connected. */
+/** The reader's devices: the computers the app is signed in on. */
+function mockDevices(names: string[]) {
+  vi.mocked(useConnectedDevices).mockReturnValue({
+    data: names.map((name) => ({
+      id: name,
+      name,
+      platform: "macos",
+      signedInAt: "2026-01-01T00:00:00.000Z",
+      lastActiveAt: "2026-01-02T00:00:00.000Z",
+      online: true,
+      agents: [{ clientId: "claude-code", name: "Claude Code" }],
+      programVersion: "0.4.0",
+      programUpdate: null,
+      programAutoUpdate: true,
+      servers: [],
+    })),
+    isLoadingError: false,
+  } as unknown as ReturnType<typeof useConnectedDevices>);
+}
+
 function mockConnected(data: {
   appSignedIn: boolean;
   clients: ConnectedClient[];
@@ -250,9 +276,7 @@ describe("ConnectPage (no connect request)", () => {
       ).getAllByRole("listitem"),
     ).toHaveLength(3);
     // A computer that has the app connects by a link with this address.
-    expect(
-      screen.getByRole("link", { name: "Connect this computer" }),
-    ).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
       "href",
       `archestra://connect?url=${encodeURIComponent(window.location.origin)}`,
     );
@@ -533,6 +557,8 @@ describe("ConnectPage (the app's sign-in request)", () => {
     } as ReturnType<typeof useSession>);
     mockOrganization({});
     mockApp({ manifest: appManifest() });
+    // Another computer of the reader is signed in already.
+    mockDevices(["home-desktop"]);
     api.use(
       http.get(`${origin}/api/client-connections/request-1`, () =>
         HttpResponse.json({
@@ -597,10 +623,11 @@ describe("ConnectPage (the app's sign-in request)", () => {
       within(approval).getByRole("button", { name: "Approve sign-in" }),
     );
 
-    // Approved: the page is the reader's agents from here on.
+    // Approved: the page is the reader's agents and devices from here on.
     expect(
       await screen.findByRole("region", { name: "Your local agents" }),
     ).toBeVisible();
+    expect(screen.getByRole("region", { name: "Your devices" })).toBeVisible();
     expect(
       screen.queryByRole("region", { name: "Approve the sign-in" }),
     ).not.toBeInTheDocument();
@@ -641,6 +668,9 @@ function expectNoSignedInState() {
   ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("region", { name: "What your agents get" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("region", { name: "Your devices" }),
   ).not.toBeInTheDocument();
   expect(screen.queryByText("Connected")).not.toBeInTheDocument();
   expect(screen.queryByText("Not connected")).not.toBeInTheDocument();

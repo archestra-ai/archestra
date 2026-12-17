@@ -514,6 +514,7 @@ export const handlers: HttpHandler[] = [
   ...postJson("/api/onboarding/seen-nav-items", { items: [] }),
   ...getJson("/api/organization/mcp-preset-entries", []),
   ...getJson("/api/connected-clients", { appSignedIn: false, clients: [] }),
+  ...getJson("/api/connected-devices", []),
   ...getJson("/api/chat/agents/:agentId/mcp-tools", []),
   ...getJson("/api/projects", paginated([], { limit: 20 })),
   ...getJson("/api/apps", {

@@ -705,7 +705,6 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateDesktopDeviceSetupCode]: {},
   [RouteId.GetDesktopDeviceSetupSignIn]: {},
   [RouteId.GetDesktopDevices]: {},
-  [RouteId.DeleteDesktopDevice]: {},
   [RouteId.UpdateDesktopDeviceServer]: {},
   [RouteId.RestartDesktopDeviceServer]: {},
   [RouteId.TestDesktopDeviceServer]: {},
@@ -727,6 +726,8 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.CreateConnectionPassthroughKey]: {},
   // A signed-in member lists only their own connected clients.
   [RouteId.GetConnectedClients]: {},
+  [RouteId.GetConnectedDevices]: {},
+  [RouteId.RevokeConnectedDevice]: {},
   /**
    * Existence check for a connected remote, used by the Claude Code startup
    * guard on machines with no session. Returns only ok/missing.

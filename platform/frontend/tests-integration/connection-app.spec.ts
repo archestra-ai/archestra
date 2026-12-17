@@ -44,6 +44,23 @@ const MANIFEST = {
   apps: [app("claude-code", "Claude Code"), app("codex", "Codex")],
 };
 
+/** One computer the app is signed in on, with what its app reports. */
+const DEVICES = [
+  {
+    id: "5b0f4c53-3a0c-4a4e-9a52-0d6f0c8d2b11",
+    name: "work-laptop",
+    platform: "macos",
+    signedInAt: "2026-01-01T00:00:00.000Z",
+    lastActiveAt: "2026-01-02T00:00:00.000Z",
+    online: true,
+    agents: [{ clientId: "claude-code", name: "Claude Code" }],
+    programVersion: "0.4.0",
+    programUpdate: null,
+    programAutoUpdate: true,
+    servers: [],
+  },
+];
+
 const SIGNED_IN = {
   appSignedIn: true,
   clients: [
@@ -110,6 +127,24 @@ test("the one action downloads the app for this system, with no dialog", async (
     "/api/archestra-cli/windows-x86_64",
   );
   await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // The download is taken: the same button signs the app in now, in the
+  // same place, and the line under it brings the download back.
+  const toCli = page.getByRole("button", { name: "CLI installation" });
+  const switchAt = await toCli.boundingBox();
+  const signIn = page.getByRole("button", { name: "Sign in" });
+  await expect(signIn).toBeVisible();
+  await expect(get).toHaveCount(0);
+  await expect(page.getByText("Already have the app?")).toHaveCount(0);
+  await testInfo.attach("after-the-download", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+  await page.getByRole("button", { name: "Download the app again" }).click();
+  await expect(get).toBeVisible();
+  await expect(signIn).toHaveCount(0);
+  await expect(page.getByText("Already have the app? Sign in.")).toBeVisible();
+  expect(await toCli.boundingBox()).toEqual(switchAt);
 });
 
 test("the card switches to the CLI install, and connects a computer that has the app", async ({
@@ -125,10 +160,12 @@ test("the card switches to the CLI install, and connects a computer that has the
 
   const get = page.getByRole("link", { name: GET_THE_APP });
 
-  // A computer that has the app connects by a link with this address.
-  await expect(
-    page.getByRole("link", { name: "Connect this computer" }),
-  ).toHaveAttribute("href", CONNECT_LINK);
+  // A computer that has the app signs in by a link with this address.
+  await expect(page.getByText("Already have the app? Sign in.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Sign in" })).toHaveAttribute(
+    "href",
+    CONNECT_LINK,
+  );
 
   // The CLI's one command takes the download's place in the card: no dialog.
   const toCli = page.getByRole("button", { name: "CLI installation" });
@@ -295,6 +332,7 @@ test("a page opened for a sign-in request says nothing of what is signed in alre
     },
     // Another computer of the reader is signed in, with an agent.
     { method: "get", url: "/api/connected-clients", body: SIGNED_IN },
+    { method: "get", url: "/api/connected-devices", body: DEVICES },
     // The request this page was opened for is gone.
     {
       method: "get",
@@ -315,6 +353,9 @@ test("a page opened for a sign-in request says nothing of what is signed in alre
   await expect(
     page.getByRole("region", { name: "What your agents get" }),
   ).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Your devices" })).toHaveCount(
+    0,
+  );
   const ready = page.getByRole("region", { name: "Ready for you now" });
   await expect(ready).toBeVisible();
   await expect(ready).not.toContainText("Connected");
@@ -323,4 +364,69 @@ test("a page opened for a sign-in request says nothing of what is signed in alre
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
+});
+
+test("the signed-in page starts with the reader's devices, and one Revoke ends a whole computer", async ({
+  page,
+  mswControl,
+}, testInfo) => {
+  await mswControl.registerMany([
+    {
+      method: "get",
+      url: "/api/archestra-cli/connect-manifest",
+      body: MANIFEST,
+    },
+    { method: "get", url: "/api/connected-clients", body: SIGNED_IN },
+    { method: "get", url: "/api/connected-devices", body: DEVICES },
+    {
+      method: "delete",
+      url: `/api/connected-devices/${DEVICES[0].id}`,
+      body: { success: true },
+    },
+  ]);
+  await page.goto("/connection");
+
+  // The devices come first, right under the heading of the page.
+  const sections = page.locator("section[aria-labelledby]");
+  await expect(sections.first()).toHaveAttribute(
+    "aria-labelledby",
+    "connect-devices-title",
+  );
+  const devices = page.getByRole("region", { name: "Your devices" });
+  const row = devices.getByRole("row", { name: /work-laptop/ });
+  await expect(row).toContainText("Online");
+  await expect(row).toContainText("Claude Code");
+  await expect(row).toContainText("0.4.0");
+  // One device is the whole computer: no separate word of an MCP bridge.
+  await expect(devices).not.toContainText(/bridge/i);
+  await testInfo.attach("devices", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+
+  await row.getByRole("button", { name: "Revoke work-laptop" }).click();
+  const dialog = page.getByRole("dialog", { name: "Revoke device" });
+  await expect(dialog).toContainText(
+    "Its agents, MCP servers and session uploads stop working",
+  );
+  // The computer is revoked: the page reads what is signed in again.
+  await mswControl.registerMany([
+    { method: "get", url: "/api/connected-devices", body: [] },
+    {
+      method: "get",
+      url: "/api/connected-clients",
+      body: { appSignedIn: false, clients: [] },
+    },
+  ]);
+  const revoked = page.waitForRequest(
+    (request) =>
+      request.method() === "DELETE" &&
+      request.url().endsWith(`/api/connected-devices/${DEVICES[0].id}`),
+  );
+  await dialog.getByRole("button", { name: "Revoke" }).click();
+  await revoked;
+
+  // Nothing is signed in any more: the page is the one that offers the app.
+  await expect(page.getByRole("link", { name: GET_THE_APP })).toBeVisible();
+  await expect(devices).toHaveCount(0);
 });

@@ -1264,7 +1264,6 @@ export const RouteId = {
   GetClientConnectionRun: "getClientConnectionRun",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
-  DeleteDesktopDevice: "deleteDesktopDevice",
   UpdateDesktopDeviceServer: "updateDesktopDeviceServer",
   RestartDesktopDeviceServer: "restartDesktopDeviceServer",
   TestDesktopDeviceServer: "testDesktopDeviceServer",
@@ -1313,6 +1312,8 @@ export const RouteId = {
   GetConnectionHealth: "getConnectionHealth",
   RenderStartupGuard: "renderStartupGuard",
   GetConnectedClients: "getConnectedClients",
+  GetConnectedDevices: "getConnectedDevices",
+  RevokeConnectedDevice: "revokeConnectedDevice",
 
   // MCP App Routes
   GetApps: "getApps",

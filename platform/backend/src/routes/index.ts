@@ -25,6 +25,7 @@ export { default as clientConnectionRoutes } from "./client-connection/client-co
 export { default as clientConnectionRunRoutes } from "./client-connection-run/client-connection-run.routes";
 export { default as configRoutes } from "./config";
 export { default as connectedClientRoutes } from "./connected-client/connected-client.routes";
+export { default as connectedDeviceRoutes } from "./connected-device/connected-device.routes";
 export { default as connectionSetupRoutes } from "./connection-setup/connection-setup.routes";
 export { default as costExportRoutes } from "./cost-export/cost-export.routes";
 export { default as defaultUserLimitRoutes } from "./default-user-limit";

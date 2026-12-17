@@ -6,7 +6,8 @@
 // and no per-agent setup.
 //
 // Before the app signs in: the card with that action, and what the
-// organization has ready for the agents. Once it is signed in: the same
+// organization has ready for the agents. Once it is signed in: first the
+// computers the app is signed in on, each with its Revoke, then the same
 // tiles, each with how its part is connected, and the person's agents. A
 // tile opens what it holds.
 //
@@ -29,6 +30,7 @@ import { useSearchParams } from "@/lib/navigation";
 import { AgentsTable } from "./_parts/agents-table";
 import { AppHero } from "./_parts/app-hero";
 import { type Browse, BrowseDialog } from "./_parts/browse-dialog";
+import { DevicesTable } from "./_parts/devices-table";
 import { ReadyTiles } from "./_parts/ready-tiles";
 import { useConnectOverview } from "./_parts/use-connect-overview";
 
@@ -80,6 +82,9 @@ export function ConnectPage() {
         <LoadingState />
       ) : signedIn ? (
         <div className="mt-8 space-y-10">
+          {/* The computers first: the app's sign-in on each is what the
+              rest of the page comes from. */}
+          <DevicesTable />
           <ReadyTiles
             overview={overview}
             connected
@@ -100,6 +105,9 @@ export function ConnectPage() {
             connected={false}
             onBrowse={(tab) => setBrowse({ tab, agent: null })}
           />
+          {/* A computer from before the app's own sign-in: the reader can
+              still revoke it. Never on the page of a sign-in request. */}
+          {!pendingRequest && <DevicesTable />}
         </div>
       )}
       <BrowseDialog browse={browse} onBrowse={setBrowse} overview={overview} />

@@ -420,14 +420,12 @@ class DreamerService {
       throw new ApiError(400, "This proposal is labeled bad.");
     }
     const proposal = toSinkProposal(row);
+    if (acceptsOnDevice(proposal)) {
+      return this.requestDeviceApply({ caller: viewer, id: row.id });
+    }
     const sink = sinkFor(proposal);
     if (!sink) {
-      throw new ApiError(
-        400,
-        acceptsOnDevice(proposal)
-          ? `Apply it on your computer: archestra dreamer apply ${row.id}`
-          : "This proposal can't be applied yet.",
-      );
+      throw new ApiError(400, "This proposal can't be applied yet.");
     }
     if ((await this.supersededIds(viewer)).has(row.id)) {
       throw new ApiError(400, "A newer proposal supersedes this one.");
@@ -458,10 +456,47 @@ class DreamerService {
   }
 
   /**
+   * Ask the `archestra` program on the caller's computer to apply one of
+   * their personal proposals: its apply waits there (running, with no link)
+   * until the tray icon applies it at its next check and says how it went.
+   * Asking again while it waits, or after it failed, asks once more; an
+   * applied one stays so. Only the person the proposal comes from asks.
+   */
+  private async requestDeviceApply(params: {
+    caller: DreamerCaller;
+    id: string;
+  }): Promise<DreamerApply> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(
+        400,
+        "Only the person this proposal comes from can apply it.",
+      );
+    }
+    const claimed = await DreamerApplyModel.claim({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+      sink: DEVICE_SINK,
+      userId: viewer.userId,
+      staleBefore: new Date(),
+    });
+    if (claimed) return toDreamerApply(claimed);
+    const current = await DreamerApplyModel.findForProposal({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+    });
+    if (!current) throw new Error(`No apply of proposal ${proposal.id}`);
+    return toDreamerApply(current);
+  }
+
+  /**
    * The caller's personal proposals that the `archestra` program on their
    * computer applies (`archestra dreamer list`): those of finished runs whose
    * entries are all theirs, not labeled bad, not superseded by a newer one,
-   * and not applied yet.
+   * and not applied yet. One whose apply is running waits for the tray icon.
    */
   async listDeviceProposals(params: {
     caller: DreamerCaller;

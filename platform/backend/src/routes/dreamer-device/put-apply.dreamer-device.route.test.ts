@@ -1,4 +1,5 @@
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
+import { dreamerService } from "@/services/dreamer";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 import {
@@ -131,19 +132,64 @@ describe("PUT /api/dreamer-device/proposals/:id/apply", () => {
     }
   });
 
-  test("the page's apply button tells to apply a personal change on the computer", async () => {
+  test("the page's apply button asks the computer: the apply waits on the list until the program says it is done", async () => {
     const id = await proposeTo(ctx, {
       user: ctx.alice,
       target: "~/.claude/CLAUDE.md",
     });
-    const response = await ctx.app.inject({
+    const click = () =>
+      ctx.app.inject({
+        method: "POST",
+        url: `/api/dreamer/proposals/${id}/apply`,
+        headers: ctx.as(ctx.alice),
+      });
+
+    const asked = await click();
+    expect(asked.statusCode, asked.body).toBe(200);
+    expect(asked.json()).toMatchObject({
+      sink: "archestra_cli",
+      state: "running",
+      url: null,
+    });
+    expect(await listed()).toEqual([
+      { id, apply: expect.objectContaining({ state: "running" }) },
+    ]);
+
+    // A failed apply is asked again.
+    await report(id, { state: "failed", error: "Gone" });
+    expect((await click()).json()).toMatchObject({
+      state: "running",
+      error: null,
+    });
+
+    await report(id, { state: "done" });
+    expect(await listed()).toEqual([]);
+    // An applied one stays so.
+    expect((await click()).json()).toMatchObject({ state: "done" });
+  });
+
+  test("only the person a proposal comes from asks for its apply, not a Dreamer admin", async () => {
+    const id = await proposeTo(ctx, {
+      user: ctx.alice,
+      target: "~/.claude/CLAUDE.md",
+    });
+    const bobs = await ctx.app.inject({
       method: "POST",
       url: `/api/dreamer/proposals/${id}/apply`,
-      headers: ctx.as(ctx.alice),
+      headers: ctx.as(ctx.bob),
     });
-    expect(response.statusCode).toBe(400);
-    expect(response.json().error.message).toBe(
-      `Apply it on your computer: archestra dreamer apply ${id}`,
-    );
+    expect(bobs.statusCode).toBe(404);
+
+    await expect(
+      dreamerService.applyProposal({
+        caller: {
+          userId: ctx.admin.id,
+          organizationId: ctx.organizationId,
+          admin: true,
+        },
+        id,
+      }),
+    ).rejects.toThrow("Only the person this proposal comes from can apply it.");
+    expect(await listed()).toEqual([{ id, apply: null }]);
   });
 });

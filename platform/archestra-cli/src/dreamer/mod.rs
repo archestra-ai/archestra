@@ -8,6 +8,7 @@
 //! do: a computer with none signs in first.
 
 pub(crate) mod change;
+mod history;
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -108,34 +109,106 @@ async fn sign_in(home: &Path, api: &Api) -> Result<(), DreamerError> {
 
 /// Writes the change to the files here, then tells Archestra how it went.
 async fn apply(home: &Path, api: &Api, proposal: &Proposal) -> Result<ExitCode, DreamerError> {
-    let written = change::plan(home, proposal).and_then(|writes| {
-        change::write(&writes).map_err(|error| ChangeError::Read {
-            path: proposal.target.clone(),
-            reason: error.to_string(),
-        })?;
-        Ok(writes)
-    });
-    match written {
-        Ok(writes) => {
+    match apply_and_report(home, api, proposal).await {
+        Ok(applied) => {
             println!("Applied the {} to {}.", kind(proposal), proposal.target);
-            for write in writes.iter().skip(1) {
+            for write in applied.writes.iter().skip(1) {
                 println!("Wrote {}.", crate::agent_files::tilde(home, &write.path));
             }
-            if let Err(error) = api.put_dreamer_apply(&proposal.id, None).await {
-                eprintln!("archestra could not tell Archestra that it is applied: {error}");
+            if let Some(commit) = applied.commit {
+                println!(
+                    "Kept as commit {commit} in {}.",
+                    crate::agent_files::tilde(home, &crate::layout::dreamer_history_dir(home))
+                );
             }
             Ok(ExitCode::SUCCESS)
         }
-        Err(error) => {
-            let reason = error.to_string();
-            if let Err(report) = api.put_dreamer_apply(&proposal.id, Some(&reason)).await {
-                eprintln!("archestra could not tell Archestra that it failed: {report}");
+        Err(reason) => Err(DreamerError::Change(format!(
+            "The proposal was not applied: {reason}"
+        ))),
+    }
+}
+
+/// What an apply wrote, and its commit in the history.
+struct Applied {
+    writes: Vec<change::Write>,
+    commit: Option<String>,
+}
+
+/// Writes the change to the files here, keeps it in the history, and tells
+/// Archestra how it went: the files written, or why nothing was. A history
+/// or a report that fails is logged: the files stay as they are.
+async fn apply_and_report(home: &Path, api: &Api, proposal: &Proposal) -> Result<Applied, String> {
+    let written = change::plan(home, proposal).and_then(|writes| {
+        let commit = write_with_history(home, proposal, &writes)?;
+        Ok(Applied { writes, commit })
+    });
+    let reason = written.as_ref().err().map(ToString::to_string);
+    if let Err(error) = api.put_dreamer_apply(&proposal.id, reason.as_deref()).await {
+        tracing::warn!(%error, id = %proposal.id, "archestra could not tell Archestra how the apply went");
+        eprintln!("archestra could not tell Archestra how the apply went: {error}");
+    }
+    written.map_err(|_| reason.unwrap_or_default())
+}
+
+/// Writes the files, between the two commits of the history: the person's
+/// own edits before, the proposal after. Returns the proposal's commit.
+fn write_with_history(
+    home: &Path,
+    proposal: &Proposal,
+    writes: &[change::Write],
+) -> Result<Option<String>, ChangeError> {
+    let history = history::History::open(home)
+        .and_then(|history| history.keep_edits(writes).map(|()| history))
+        .inspect_err(|error| tracing::warn!(%error, "the Dreamer history did not keep the files"))
+        .ok();
+    change::write(writes).map_err(|error| ChangeError::Read {
+        path: proposal.target.clone(),
+        reason: error.to_string(),
+    })?;
+    let message = format!(
+        "{} to {}\n\n{}\n\nProposal: {}",
+        kind(proposal),
+        proposal.target,
+        proposal.why,
+        proposal.url
+    );
+    Ok(history.and_then(|history| {
+        history
+            .keep_change(writes, &message)
+            .inspect_err(
+                |error| tracing::warn!(%error, "the Dreamer history did not keep the change"),
+            )
+            .ok()
+            .flatten()
+    }))
+}
+
+/// Applies the proposals that wait for this computer: their Apply button
+/// on the page was clicked. The tray icon runs this at each check. Returns
+/// the proposals that are still to apply.
+pub(crate) async fn apply_waiting(
+    home: &Path,
+    api: &Api,
+    proposals: Vec<Proposal>,
+) -> Vec<Proposal> {
+    let mut left = Vec::with_capacity(proposals.len());
+    for proposal in proposals {
+        if !proposal.waits() {
+            left.push(proposal);
+            continue;
+        }
+        match apply_and_report(home, api, &proposal).await {
+            Ok(_) => {
+                tracing::info!(id = %proposal.id, target = %proposal.target, "applied a Dreamer proposal")
             }
-            Err(DreamerError::Change(format!(
-                "The proposal was not applied: {reason}"
-            )))
+            Err(reason) => {
+                tracing::warn!(id = %proposal.id, %reason, "a Dreamer proposal was not applied");
+                left.push(proposal);
+            }
         }
     }
+    left
 }
 
 /// The proposal whose id is `id` or starts with it.
@@ -337,5 +410,111 @@ mod tests {
             find(&proposals, ""),
             Err(DreamerError::Unknown(_))
         ));
+    }
+
+    /// A home folder with a current context for `url`, signed in with a
+    /// device key, and an Archestra there that keeps each apply report.
+    async fn signed_in_home() -> (tempfile::TempDir, Api, Reports) {
+        use crate::bridge::config::{Config, ControlPlaneConfig};
+        use axum::extract::{Path as UrlPath, State};
+        use axum::routing::put;
+
+        async fn report(
+            State(reports): State<Reports>,
+            UrlPath(id): UrlPath<String>,
+            body: axum::body::Bytes,
+        ) -> axum::Json<serde_json::Value> {
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            reports.lock().unwrap().push((id, body));
+            axum::Json(serde_json::json!({}))
+        }
+
+        let reports = Reports::default();
+        let app = axum::Router::new()
+            .route("/api/dreamer-device/proposals/{id}/apply", put(report))
+            .with_state(reports.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut contexts = crate::contexts::Contexts::empty();
+        let id = contexts.add(&url, Some("test"));
+        contexts.current = Some(id.clone());
+        let context = contexts.by_id_mut(&id).unwrap();
+        context.bridge_config = Some(context.new_bridge_config());
+        crate::contexts::save(dir.path(), &contexts).unwrap();
+        let context = contexts.current().cloned().unwrap();
+        let config = Config::new(ControlPlaneConfig {
+            base_url: url,
+            tunnel_id: "tunnel_t0".to_owned(),
+            api_key: "key".to_owned(),
+        });
+        let path = context.bridge_config_path(dir.path()).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        config.save(&path).unwrap();
+        let api = Api::new(dir.path(), &context).unwrap();
+        assert!(api.is_signed_in());
+        (dir, api, reports)
+    }
+
+    type Reports = std::sync::Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>;
+
+    #[tokio::test]
+    async fn the_tray_applies_what_waits_says_how_it_went_and_leaves_the_rest() {
+        let (home, api, reports) = signed_in_home().await;
+        let waits = |id: &str, edits: Vec<Edit>| Proposal {
+            edits,
+            apply: Some(Apply {
+                state: "running".into(),
+                error: None,
+            }),
+            ..proposal(id)
+        };
+        let applied = waits(
+            "00000000-0000-4000-8000-000000000001",
+            vec![Edit {
+                old: String::new(),
+                new: "- Ask before you push.\n".into(),
+            }],
+        );
+        let gone = waits(
+            "00000000-0000-4000-8000-000000000002",
+            vec![Edit {
+                old: "- Be brief.".into(),
+                new: "- Be plain.".into(),
+            }],
+        );
+        let not_asked = proposal("00000000-0000-4000-8000-000000000003");
+
+        let left = apply_waiting(
+            home.path(),
+            &api,
+            vec![applied.clone(), gone.clone(), not_asked.clone()],
+        )
+        .await;
+
+        assert_eq!(left, vec![gone.clone(), not_asked]);
+        assert_eq!(
+            std::fs::read_to_string(home.path().join(".claude/CLAUDE.md")).unwrap(),
+            "- Ask before you push.\n"
+        );
+        let reports = reports.lock().unwrap().clone();
+        assert_eq!(
+            reports,
+            vec![
+                (
+                    applied.id,
+                    serde_json::json!({"state": "done", "error": null})
+                ),
+                (
+                    gone.id,
+                    serde_json::json!({
+                        "state": "failed",
+                        "error": "~/.claude/CLAUDE.md no longer has the text that edit 1 replaces: - Be brief."
+                    })
+                ),
+            ]
+        );
     }
 }

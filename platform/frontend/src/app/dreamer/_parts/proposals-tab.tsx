@@ -141,7 +141,13 @@ function AppliedCell({ proposal }: { proposal: DreamerProposal }) {
   const { apply } = proposal;
   if (!apply) return <span className="text-muted-foreground">—</span>;
   if (apply.state === "running") {
-    return <span className="text-muted-foreground">Opening…</span>;
+    return (
+      <span className="text-muted-foreground">
+        {apply.sink === "archestra_cli"
+          ? "Waiting for your computer"
+          : "Opening…"}
+      </span>
+    );
   }
   if (apply.sink === "archestra_cli") {
     return apply.state === "done" ? (

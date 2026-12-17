@@ -29,6 +29,16 @@ pub(crate) struct Proposal {
     pub apply: Option<Apply>,
 }
 
+impl Proposal {
+    /// Its Apply button on the page was clicked, and it waits for this
+    /// computer to apply it.
+    pub fn waits(&self) -> bool {
+        self.apply
+            .as_ref()
+            .is_some_and(|apply| apply.state == "running")
+    }
+}
+
 /// One edit: `old` replaced with `new`; an empty `old` adds `new` at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Edit {

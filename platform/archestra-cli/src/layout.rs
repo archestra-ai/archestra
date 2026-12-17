@@ -156,6 +156,12 @@ pub fn tray_program_path(home: &Path) -> PathBuf {
     tray_dir(home).join("tray.program")
 }
 
+/// The git repository of the files that Dreamer proposals changed here
+/// (`crate::dreamer::history`).
+pub fn dreamer_history_dir(home: &Path) -> PathBuf {
+    archestra_dir(home).join("dreamer").join("history")
+}
+
 /// The folder of all the files above. Other Archestra tools can keep files
 /// in it too, so `archestra uninstall` removes it only when it is empty.
 pub fn archestra_dir(home: &Path) -> PathBuf {

@@ -5,9 +5,9 @@ import {
   CircleCheck,
   ExternalLink,
   GitPullRequest,
+  Laptop,
   Loader2,
 } from "lucide-react";
-import { CopyButton } from "@/components/copy-button";
 import Link from "@/components/link";
 import { useCredentialsPageHref } from "@/components/settings-link";
 import { Button } from "@/components/ui/button";
@@ -31,8 +31,8 @@ import { pullRequestLabel } from "./dreamer.utils";
  * has not connected the personal credential that opens pull requests.
  * Without a Sink (none applies it, it is labeled bad, or a newer proposal
  * supersedes it) there is no button, only an apply made before. A personal
- * change to a file in the person's home folder: the command that applies it
- * on their computer.
+ * change to a file in the person's home folder: a button that has the
+ * person's computer apply it.
  */
 export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
   if (
@@ -45,20 +45,31 @@ export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
 }
 
 /**
- * Under a personal change to a file in the person's home folder: the
- * command that writes it there, then that it was applied, or why it
- * failed, as the `archestra` program said.
+ * Under a personal change to a file in the person's home folder: a button
+ * that asks the `archestra` tray icon on the person's computer to write it
+ * there. While it waits, the page checks again every few seconds; then it
+ * shows that it was applied, or why it failed, as the program said, with a
+ * button to try again.
  */
 function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
+  const applyProposal = useApplyDreamerProposal();
   const { apply } = proposal;
-  const command = `archestra dreamer apply ${proposal.id}`;
-  const commandLine = (
-    <span className="flex min-w-0 items-center gap-0.5">
-      <code className="min-w-0 break-all rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
-        {command}
-      </code>
-      <CopyButton text={command} />
-    </span>
+
+  const applyButton = (label: string, variant: "default" | "outline") => (
+    <Button
+      type="button"
+      size="sm"
+      variant={variant}
+      disabled={applyProposal.isPending}
+      onClick={() => applyProposal.mutate(proposal.id)}
+    >
+      {applyProposal.isPending ? (
+        <Loader2 className="size-4 animate-spin" />
+      ) : (
+        <Laptop className="size-4" />
+      )}
+      <span>{label}</span>
+    </Button>
   );
 
   if (apply?.state === "done") {
@@ -66,6 +77,18 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
       <p className="flex items-center gap-2 text-sm">
         <CircleCheck className="size-4 text-green-600" />
         <span>Applied on your computer.</span>
+      </p>
+    );
+  }
+
+  if (apply?.state === "running") {
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+        <span>
+          Waiting for your computer. The Archestra tray icon applies it within a
+          minute.
+        </span>
       </p>
     );
   }
@@ -79,19 +102,21 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
             Couldn't apply it on your computer
           </span>
           <InlineNoticeText>{apply.error ?? "Unknown error"}</InlineNoticeText>
-          {proposal.sink ? commandLine : null}
         </InlineNoticeBody>
+        {proposal.sink ? (
+          <div
+            data-slot="inline-notice-action"
+            className="ml-auto flex flex-wrap items-center gap-2"
+          >
+            {applyButton("Try again", "outline")}
+          </div>
+        ) : null}
       </InlineNotice>
     );
   }
 
   if (!proposal.sink) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
-      <span>Apply it on your computer:</span>
-      {commandLine}
-    </div>
-  );
+  return <div>{applyButton("Apply on my computer", "default")}</div>;
 }
 
 function OpenPullRequest({ proposal }: { proposal: DreamerProposal }) {

@@ -1132,6 +1132,61 @@ describe("ConnectPage (no connect request)", () => {
     );
   });
 
+  it("has Claude Desktop users add the gateway as a custom connector when the LLM proxy is off", async () => {
+    window.localStorage.clear();
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useLlmProxy).mockReturnValue({
+      data: { id: "proxy-1" },
+    } as unknown as ReturnType<typeof useLlmProxy>);
+    vi.mocked(useProfile).mockReturnValue({
+      data: { id: "gw-1", name: "Team gateway", slug: "team", tools: [] },
+      isPending: false,
+    } as unknown as ReturnType<typeof useProfile>);
+    mockOrganization({
+      data: {
+        connectionShownClientIds: ["claude-code", "claude-desktop"],
+        connectionDefaultMcpGatewayId: "gw-1",
+        connectionLlmProxyEnabled: true,
+      },
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("clientId=claude-desktop") as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    render(<ConnectionPage />);
+
+    // With the proxy, Desktop leaves Claude.ai and loads the gateway the
+    // installer registers: the user only connects it.
+    const band = screen.getByRole("region", { name: "Connect" });
+    expect(within(band).getAllByText(/connect the new/).length).toBeGreaterThan(
+      0,
+    );
+    expect(within(band).queryByText(/Add custom connector/)).toBeNull();
+
+    await userEvent.click(
+      within(
+        screen.getByRole("complementary", { name: "What Claude Desktop gets" }),
+      ).getByRole("button", { name: /Choose what to include/ }),
+    );
+    await userEvent.click(screen.getByRole("switch", { name: /LLM proxy/ }));
+    await userEvent.keyboard("{Escape}");
+
+    // Signed in to Claude.ai, Desktop ignores installer-added connectors, so
+    // the steps name the reason and the URL to add by hand.
+    expect(within(band).queryByText(/connect the new/)).toBeNull();
+    expect(
+      within(band).getAllByText(
+        /Without the LLM proxy, Desktop ignores connectors the installer adds/,
+      ).length,
+    ).toBeGreaterThan(0);
+    for (const url of within(band).getAllByText(/\/mcp\/team$/)) {
+      expect(url.tagName).toBe("CODE");
+    }
+  });
+
   it("keeps the conversation note to Claude Desktop", () => {
     window.localStorage.clear();
     vi.mocked(useHasPermissions).mockReturnValue({
@@ -1965,11 +2020,13 @@ describe("ConnectPage after copying the command", () => {
     expect(band).toHaveTextContent(
       "Open Claude Desktop Settings → Extensions and install the downloaded .MCPB file.",
     );
+    // No LLM proxy: Desktop stays on Claude.ai, so the gateway is added by
+    // hand.
     expect(band).toHaveTextContent(
-      "When it finishesIf Desktop doesn't restart after extension installation, quit it and open it again.Open Settings → Connectors in Desktop and connect the new team_gateway connector.",
+      "When it finishesIf Desktop doesn't restart after extension installation, quit it and open it again.Without the LLM proxy, Desktop ignores connectors the installer adds, so add it yourself: Settings → Connectors → Add custom connector, named team_gateway, with this URL:",
     );
     expect(band).toHaveTextContent(
-      "In a new conversation, open + → Connectors and turn on team_gateway if it is off.",
+      "Click Connect and approve in your browser. In a chat, turn it on under + → Connectors.",
     );
     expect(screen.queryByRole("region", { name: "Next steps" })).toBeNull();
     await userEvent.click(

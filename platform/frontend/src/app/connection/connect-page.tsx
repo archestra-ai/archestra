@@ -43,6 +43,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { CopyButton } from "@/components/copy-button";
 import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { Button } from "@/components/ui/button";
@@ -750,6 +751,13 @@ function ConnectArea({
           isPersonalGateway: data.gateway.isPersonalGateway,
         })
       : null;
+  const connectorUrl =
+    connector && data.gateway
+      ? `${data.baseUrl}/mcp/${data.gateway.slug}`
+      : null;
+  // Desktop leaves Claude.ai only when the LLM proxy routes its models.
+  const desktopProxied =
+    choices.proxy && !!data.partsFor(client).proxy && desktopRouted !== false;
   useConnectedSignal(phase === "waiting", () => setPhase("connected"));
 
   const copy = async () => {
@@ -878,7 +886,11 @@ function ConnectArea({
                   key={`${variant.terminal}-${variant.windows}`}
                   className="mt-1 list-decimal space-y-0.5 pl-4"
                 >
-                  {desktopNextSteps({ ...variant, connector }).map((line) => (
+                  {desktopNextSteps({
+                    ...variant,
+                    connector,
+                    connectorUrl: desktopProxied ? null : connectorUrl,
+                  }).map((line) => (
                     <li key={line.key}>{line.content}</li>
                   ))}
                 </ol>
@@ -1126,10 +1138,17 @@ function desktopNextSteps({
   terminal,
   windows,
   connector,
+  connectorUrl,
 }: {
   terminal: boolean;
   windows: boolean;
   connector: string | null;
+  /**
+   * Set when Desktop stays signed in to Claude.ai (no LLM proxy). That mode
+   * ignores connectors an installer registers, so the user adds the gateway
+   * as a custom connector.
+   */
+  connectorUrl: string | null;
 }): { key: string; content: ReactNode }[] {
   const steps: { key: string; content: ReactNode }[] = [];
   if (!terminal) {
@@ -1146,7 +1165,35 @@ function desktopNextSteps({
         "When the terminal asks, choose Exit from the Claude icon in the system tray. Setup then reopens Desktop.",
     });
   }
-  if (connector) {
+  if (connector && connectorUrl) {
+    steps.push(
+      {
+        key: "add",
+        content: (
+          <>
+            Without the LLM proxy, Desktop ignores connectors the installer
+            adds, so add it yourself: Settings → Connectors → Add custom
+            connector, named <strong>{connector}</strong>, with this URL:
+            <span className="mt-0.5 flex items-center gap-1">
+              <code className="truncate rounded bg-muted px-1">
+                {connectorUrl}
+              </code>
+              <CopyButton text={connectorUrl} size={12} />
+            </span>
+          </>
+        ),
+      },
+      {
+        key: "enable",
+        content: (
+          <>
+            Click Connect and approve in your browser. In a chat, turn it on
+            under + → Connectors.
+          </>
+        ),
+      },
+    );
+  } else if (connector) {
     steps.push(
       {
         key: "connect",

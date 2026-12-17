@@ -9,13 +9,19 @@ import { afterEach } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import DreamerRunModel from "@/models/dreamer-run";
+import { dreamerTransaction } from "@/models/dreamer-write";
 import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
 import type { User } from "@/types";
 import type {
   DreamerChangeKind,
+  DreamerCitation,
+  DreamerInsightKind,
+  DreamerInsightQuote,
   DreamerLessonChangeKind,
   DreamerRecordInput,
+  DreamerRunStatus,
   DreamerScope,
+  DreamerSkipReason,
 } from "@/types/dreamer";
 import { authenticatedRouteApp, USER_HEADER } from "./authenticated-route-app";
 import { overrideConfig } from "./config";
@@ -43,11 +49,17 @@ export interface DreamerTestApp {
   ): Promise<LightMyRequestResponse>;
   /** The id of the user's record of the session. */
   recordId(user: { id: string }, sessionId: string): Promise<string>;
-  /** What the dreamer job writes; there is no route for it yet. */
-  makeRun(): Promise<string>;
+  /**
+   * What the dreamer job writes; there is no route for it yet. A run is
+   * `done` unless told otherwise: only a finished run has proposals.
+   */
+  makeRun(status?: DreamerRunStatus): Promise<string>;
   makeInsight(params: {
     runId: string;
     what?: string;
+    kind?: DreamerInsightKind | null;
+    description?: string;
+    quotes?: DreamerInsightQuote[];
     entries: EntryRef[];
   }): Promise<string>;
   makeLesson(params: {
@@ -56,14 +68,27 @@ export interface DreamerTestApp {
     insightIds: string[];
     changeKind?: DreamerLessonChangeKind;
     entries?: EntryRef[];
+    /** Why a `none` lesson got no change, and its category. */
+    whyNone?: { reason: string; category: DreamerSkipReason | null };
   }): Promise<string>;
+  /**
+   * A proposal as the job writes it. Without `citations` it is one from
+   * before snapshots (null), whose citations are read from its links.
+   */
   makeProposal(params: {
     runId: string;
     scope: DreamerScope;
     lessonIds: string[];
     changeKind?: DreamerChangeKind;
+    citations?: DreamerCitation[];
+    target?: string;
+    intentKey?: string;
+    fingerprint?: string;
   }): Promise<string>;
 }
+
+/** The repo of the records below: a remote, which has a canonical repo. */
+export const DREAMER_TEST_REPO = "git@github.com:archestra-ai/archestra.git";
 
 /** A record as a CLI sends it; fields given replace these. */
 export function dreamerRecord(
@@ -71,7 +96,7 @@ export function dreamerRecord(
 ) {
   return {
     sessionId: "session-1",
-    repo: "archestra",
+    repo: DREAMER_TEST_REPO,
     project: "platform",
     day: "2026-12-01",
     title: "Fix the flaky build",
@@ -133,12 +158,16 @@ export function useDreamerTestApp(): DreamerTestApp {
       if (!record) throw new Error(`No record of ${sessionId}`);
       return record.id;
     },
-    async makeRun() {
+    async makeRun(status = "done") {
       const run = await DreamerRunModel.create({
         organizationId: ctx.organizationId,
         startedByUserId: ctx.admin.id,
         pipelineVersion: "4f2c9a1",
       });
+      await db
+        .update(schema.dreamerRunsTable)
+        .set({ status })
+        .where(eq(schema.dreamerRunsTable.id, run.id));
       return run.id;
     },
     async makeInsight(params) {
@@ -147,16 +176,21 @@ export function useDreamerTestApp(): DreamerTestApp {
         .values({
           organizationId: ctx.organizationId,
           what: params.what ?? "The build is flaky",
+          kind: params.kind ?? null,
+          description: params.description ?? "",
+          quotes: params.quotes ?? [],
           createdRunId: params.runId,
           updatedRunId: params.runId,
         })
         .returning({ id: schema.dreamerInsightsTable.id });
-      await db.insert(schema.dreamerInsightEntriesTable).values(
-        params.entries.map((entry) => ({
-          ...entry,
-          insightId: insight.id,
-          addedRunId: params.runId,
-        })),
+      await dreamerTransaction((tx) =>
+        tx.insert(schema.dreamerInsightEntriesTable).values(
+          params.entries.map((entry) => ({
+            ...entry,
+            insightId: insight.id,
+            addedRunId: params.runId,
+          })),
+        ),
       );
       return insight.id;
     },
@@ -169,6 +203,8 @@ export function useDreamerTestApp(): DreamerTestApp {
           text: "Check the runner image first",
           changeKind: params.changeKind ?? "rule",
           scope: params.scope,
+          whyNone: params.whyNone?.reason ?? null,
+          whyNoneCategory: params.whyNone?.category ?? null,
         })
         .returning({ id: schema.dreamerLessonsTable.id });
       if (params.insightIds.length > 0) {
@@ -180,11 +216,14 @@ export function useDreamerTestApp(): DreamerTestApp {
         );
       }
       if (params.entries?.length) {
-        await db
-          .insert(schema.dreamerLessonEntriesTable)
-          .values(
-            params.entries.map((entry) => ({ ...entry, lessonId: lesson.id })),
-          );
+        const entries = params.entries;
+        await dreamerTransaction((tx) =>
+          tx
+            .insert(schema.dreamerLessonEntriesTable)
+            .values(
+              entries.map((entry) => ({ ...entry, lessonId: lesson.id })),
+            ),
+        );
       }
       return lesson.id;
     },
@@ -196,11 +235,14 @@ export function useDreamerTestApp(): DreamerTestApp {
           runId: params.runId,
           changeKind: params.changeKind ?? "rule",
           scope: params.scope,
-          repo: params.scope === "team" ? "archestra" : null,
-          target: "CLAUDE.md",
+          repo: params.scope === "team" ? DREAMER_TEST_REPO : null,
+          target: params.target ?? "CLAUDE.md",
           body: { rule: "Check the runner image before rerunning CI." },
           sessionsN: 2,
           sessionsM: 5,
+          citations: params.citations,
+          intentKey: params.intentKey,
+          fingerprint: params.fingerprint,
         })
         .returning({ id: schema.dreamerProposalsTable.id });
       await db.insert(schema.dreamerProposalLessonsTable).values(

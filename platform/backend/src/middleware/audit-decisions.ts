@@ -196,6 +196,10 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "dreamer job runs; execution state, not configuration",
   },
+  dreamerMinerBatchesTable: {
+    audited: false,
+    reason: "dreamer job bookkeeping of OpenRouter batches still to delete",
+  },
   dreamerInsightsTable: {
     audited: false,
     reason: "dreamer job output; written by its runs, not by people",
@@ -224,6 +228,11 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "join: dreamer proposal × lesson; dreamer is not audited",
   },
+  dreamerTombstonesTable: {
+    audited: false,
+    reason:
+      "dreamer bookkeeping of retracted session pieces, written by deletes and runs, not by people",
+  },
   dreamerLabelsTable: {
     audited: false,
     reason:
@@ -232,7 +241,7 @@ export const AUDIT_DECISIONS = {
   dreamerSettingsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer",
+      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer; its repository-access columns are audited through the repo-access route",
   },
   dreamerSetupsTable: {
     audited: false,

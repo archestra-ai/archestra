@@ -1,0 +1,136 @@
+import { GithubAppConfigModel } from "@/models";
+import AuditLogModel from "@/models/audit-log";
+import DreamerSettingsModel from "@/models/dreamer-settings";
+import GithubPatModel from "@/models/github-pat";
+import { describe, expect, test, vi } from "@/test";
+import { useDreamerTestApp } from "@/test/dreamer-route-app";
+
+describe("PUT /api/dreamer/settings/repo-access", () => {
+  const ctx = useDreamerTestApp();
+
+  const put = (user: { id: string }, payload: Record<string, unknown>) =>
+    ctx.app.inject({
+      method: "PUT",
+      url: "/api/dreamer/settings/repo-access",
+      headers: ctx.as(user),
+      payload,
+    });
+
+  const read = async () => {
+    const row = await DreamerSettingsModel.find(ctx.organizationId);
+    return {
+      githubAppConfigId: row?.githubAppConfigId ?? null,
+      repoAllowlist: row?.repoAllowlist ?? null,
+    };
+  };
+
+  const makeApp = (organizationId: string, name = "Reader") =>
+    GithubAppConfigModel.create({
+      organizationId,
+      name,
+      appId: "1",
+      installationId: "2",
+    });
+
+  test("an admin sets the App and the allowlist, stored canonical", async () => {
+    const app = await makeApp(ctx.organizationId);
+
+    const response = await put(ctx.admin, {
+      githubAppConfigId: app.id,
+      repoAllowlist: [
+        "github.com/Acme/API",
+        "git@github.com:acme/api.git",
+        " https://github.com/acme/web ",
+      ],
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    const expected = {
+      githubAppConfigId: app.id,
+      repoAllowlist: ["github.com/acme/api", "github.com/acme/web"],
+    };
+    expect(response.json()).toEqual(expected);
+    expect(await read()).toEqual(expected);
+    await vi.waitFor(async () => {
+      const rows = await AuditLogModel.findPaginated({
+        organizationId: ctx.organizationId,
+        limit: 20,
+        offset: 0,
+      });
+      expect(
+        rows.data.some(
+          (row) =>
+            row.action === "organization.updated" &&
+            row.resourceId === ctx.organizationId &&
+            row.after?.githubAppConfigId === app.id,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  test("an empty allowlist is stored as none", async () => {
+    const app = await makeApp(ctx.organizationId);
+
+    const response = await put(ctx.admin, {
+      githubAppConfigId: app.id,
+      repoAllowlist: [],
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await read()).toEqual({
+      githubAppConfigId: app.id,
+      repoAllowlist: null,
+    });
+  });
+
+  test("members and editors may neither set nor clear it", async () => {
+    const app = await makeApp(ctx.organizationId);
+    await DreamerSettingsModel.putRepoAccess({
+      organizationId: ctx.organizationId,
+      githubAppConfigId: app.id,
+      repoAllowlist: ["github.com/acme/api"],
+    });
+
+    for (const user of [ctx.member, ctx.alice]) {
+      const clear = await put(user, {
+        githubAppConfigId: null,
+        repoAllowlist: null,
+      });
+      expect(clear.statusCode, clear.body).toBe(403);
+    }
+    expect(await read()).toEqual({
+      githubAppConfigId: app.id,
+      repoAllowlist: ["github.com/acme/api"],
+    });
+  });
+
+  test("refuses another organization's App, a personal access token, and a name that is no repository", async ({
+    makeOrganization,
+  }) => {
+    const elsewhere = await makeApp((await makeOrganization()).id);
+    const token = await GithubPatModel.create({
+      organizationId: ctx.organizationId,
+      name: "Token",
+    });
+
+    const responses = [
+      await put(ctx.admin, {
+        githubAppConfigId: elsewhere.id,
+        repoAllowlist: null,
+      }),
+      await put(ctx.admin, {
+        githubAppConfigId: token.id,
+        repoAllowlist: null,
+      }),
+      await put(ctx.admin, {
+        githubAppConfigId: null,
+        repoAllowlist: ["github.com/acme/api", "api"],
+      }),
+    ];
+
+    for (const response of responses) {
+      expect(response.statusCode, response.body).toBe(400);
+    }
+    expect(await DreamerSettingsModel.find(ctx.organizationId)).toBeNull();
+  });
+});

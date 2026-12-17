@@ -48,6 +48,23 @@ export type DreamerLabelTarget = z.infer<typeof DreamerLabelTargetSchema>;
 export const DreamerLabelValueSchema = z.enum(["good", "bad"]);
 export type DreamerLabelValue = z.infer<typeof DreamerLabelValueSchema>;
 
+/**
+ * What an insight is about: a problem (a trigger, the failure, the fix that
+ * worked) or a chore (a recurring task, how it is done, what could be
+ * automated). `dreamer_core::evidence::InsightKind`.
+ */
+export const DreamerInsightKindSchema = z.enum(["problem", "chore"]);
+export type DreamerInsightKind = z.infer<typeof DreamerInsightKindSchema>;
+
+/** A representative task or problem of an insight, verbatim as it was grouped. */
+export const DreamerInsightQuoteSchema = z.object({
+  recordId: z.string().uuid(),
+  /** `t0`, `p0`, ...: the entry's id in its record. */
+  entryId: z.string(),
+  text: z.string(),
+});
+export type DreamerInsightQuote = z.infer<typeof DreamerInsightQuoteSchema>;
+
 // === Records, as the CLI sends them ===
 
 /** Something the session did. Its id (`t0`, `t1`, ...) is stable in the record. */
@@ -287,6 +304,16 @@ export const PutDreamerSettingsBodySchema = z
     minerModelId: z.string().uuid().nullable(),
     runLlmApiKeyId: z.string().uuid().nullable(),
     runModelId: z.string().uuid().nullable(),
+    /**
+     * The Grouper's model, one of the run's key (the organization's default
+     * key when the run has none); null for the run's model.
+     */
+    grouperModelId: z.string().uuid().nullable(),
+    /**
+     * Mine through OpenRouter's Batch API, where the Miner's model is served
+     * by OpenRouter.
+     */
+    minerBatch: z.boolean(),
     thresholds: DreamerThresholdsSchema,
   })
   .refine(
@@ -304,12 +331,35 @@ export const DreamerSettingsSchema = z.object({
   minerModelId: z.string().uuid().nullable(),
   runLlmApiKeyId: z.string().uuid().nullable(),
   runModelId: z.string().uuid().nullable(),
+  grouperModelId: z.string().uuid().nullable(),
+  minerBatch: z.boolean(),
   thresholds: DreamerThresholdsSchema,
   /** The pipeline's own thresholds. */
   defaultThresholds: DreamerThresholdsSchema,
   updatedAt: z.date().nullable(),
 });
 export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
+
+/**
+ * What the Curator may read beyond public github.com repositories: the
+ * organization's GitHub App, and the repositories it may read with it. Only
+ * organization admins read or change it.
+ */
+export const DreamerRepoAccessSchema = z.object({
+  /** A GitHub App config of the organization; null reads public repos only. */
+  githubAppConfigId: z.string().uuid().nullable(),
+  /**
+   * The only repositories the App reads, as canonical `host/owner/repo`; a
+   * session can name any repo, so the App never reads one not listed. Null
+   * or empty (stored as null): public github.com repositories only,
+   * anonymously.
+   */
+  repoAllowlist: z
+    .array(z.string().min(1).max(NAME_MAX))
+    .max(ITEMS_MAX)
+    .nullable(),
+});
+export type DreamerRepoAccess = z.infer<typeof DreamerRepoAccessSchema>;
 
 // === Labels ===
 
@@ -365,6 +415,10 @@ export type DreamerEntry = z.infer<typeof DreamerEntrySchema>;
 export const DreamerInsightSchema = z.object({
   id: z.string().uuid(),
   what: z.string(),
+  /** Null for an insight grouped before kinds existed. */
+  kind: DreamerInsightKindSchema.nullable(),
+  /** What it is, self-standing; empty for an insight grouped before descriptions existed. */
+  description: z.string(),
   /** `team` when every entry comes from records of one repo. */
   scope: DreamerScopeSchema,
   /** That one repo, for a team insight. */
@@ -384,13 +438,18 @@ export type DreamerInsight = z.infer<typeof DreamerInsightSchema>;
 export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
   taskCount: z.number().int(),
   problemCount: z.number().int(),
-  /** The sessions its entries come from. */
-  sessionsN: z.number().int(),
   /**
-   * The sessions the run that last changed it went through: that run's
-   * proposals' `sessionsM`. Null when that run made no proposal.
+   * The sessions its entries come from: the pieces a session was cut into
+   * at its compactions count once.
    */
-  sessionsM: z.number().int().nullable(),
+  sessions: z.number().int(),
+  /** The pieces its entries come from: one record each. */
+  pieces: z.number().int(),
+  /**
+   * The pieces the run that last changed it looked at: that run's
+   * proposals' `corpusPieces`. Null when that run made no proposal.
+   */
+  corpusPieces: z.number().int().nullable(),
   /** The proposals made from it. */
   proposalCount: z.number().int(),
   /**
@@ -401,6 +460,19 @@ export const DreamerInsightSummarySchema = DreamerInsightSchema.extend({
 });
 export type DreamerInsightSummary = z.infer<typeof DreamerInsightSummarySchema>;
 
+/**
+ * Why the curator made no change for an insight: what is already stated
+ * stays apart from a real pattern no target can carry yet, and from noise.
+ */
+export const DreamerSkipReasonSchema = z.enum([
+  "already_covered",
+  "no_matching_sink",
+  "not_actionable",
+  "insufficient_audience",
+  "dismissed",
+]);
+export type DreamerSkipReason = z.infer<typeof DreamerSkipReasonSchema>;
+
 /** A lesson, as a proposal shows it under each insight it came from. */
 export const DreamerLessonSchema = z.object({
   id: z.string().uuid(),
@@ -410,6 +482,8 @@ export const DreamerLessonSchema = z.object({
   skill: z.string().nullable(),
   scope: DreamerScopeSchema,
   whyNone: z.string().nullable(),
+  /** The curator's category of `whyNone`; null when the curator gave none. */
+  whyNoneCategory: DreamerSkipReasonSchema.nullable(),
   /** The lesson's own cases: the tasks and problems it cites. */
   entries: z.array(DreamerEntrySchema),
 });
@@ -428,8 +502,10 @@ export const DreamerProposalSchema = z.object({
   /** The file or skill the proposal changes. */
   target: z.string(),
   body: DreamerProposalBodySchema,
-  sessionsN: z.number().int(),
-  sessionsM: z.number().int(),
+  /** The pieces (a session's parts between compactions) that back it. */
+  supportPieces: z.number().int(),
+  /** The pieces the run looked at. */
+  corpusPieces: z.number().int(),
   /**
    * The people its entries come from, through its lessons and their
    * insights: all of them, not only those the viewer may see.
@@ -443,7 +519,20 @@ export type DreamerProposal = z.infer<typeof DreamerProposalSchema>;
 /** An insight with its entries and the proposals made from it. */
 export const DreamerInsightDetailSchema = DreamerInsightSummarySchema.extend({
   entries: z.array(DreamerEntrySchema),
+  /** A few of its entries, verbatim: those of `entries`, which the viewer may see. */
+  quotes: z.array(DreamerInsightQuoteSchema),
   proposals: z.array(DreamerProposalSchema),
+  /**
+   * Why the last run that curated it proposed no change; null when it
+   * proposed one, or no run curated it yet.
+   */
+  noChange: z
+    .object({
+      reason: z.string(),
+      /** The curator's category of `reason`; null when it gave none. */
+      category: DreamerSkipReasonSchema.nullable(),
+    })
+    .nullable(),
 });
 export type DreamerInsightDetail = z.infer<typeof DreamerInsightDetailSchema>;
 
@@ -501,3 +590,82 @@ export const DreamerPeopleSchema = z.object({
   people: z.array(z.object({ userId: z.string(), name: z.string() })),
 });
 export type DreamerPeople = z.infer<typeof DreamerPeopleSchema>;
+
+// === Evidence ===
+
+/**
+ * A piece of evidence: a record's `sessionId` of one person. Two people may
+ * name a session alike, so a piece is never named by its key alone; its
+ * organization is that of the row that holds the reference.
+ */
+export type DreamerPieceRef = {
+  userId: string;
+  pieceKey: string;
+};
+
+/**
+ * A piece as a snapshot (a proposal's citation, a label's piece) keeps it:
+ * with the hashes of the prompts its record held, so a retraction of those
+ * prompts finds it after the record is gone or cut anew. Null or absent when
+ * unknown (a CLI's record, or a snapshot from before they were kept): any
+ * retraction of its session takes it.
+ */
+export type DreamerPieceSnapshot = DreamerPieceRef & {
+  promptHashes?: DreamerPromptHash[] | null;
+  /**
+   * The prompts the item's own entries of the piece come from: what tells
+   * two items of one long session apart (`sameIntent`). Null or absent when
+   * unknown.
+   */
+  intentPrompts?: DreamerPromptHash[] | null;
+};
+
+/**
+ * One piece a proposal rests on, as it stood when the proposal was written.
+ * A proposal's citations are null until snapshotted and `[]` once every
+ * piece is retracted.
+ */
+export type DreamerCitation = DreamerPieceSnapshot & {
+  /** The record's repo in canonical form; null when it has none or is unknown. */
+  canonicalRepo: string | null;
+  day: string;
+  /** The hash of the cited entries; null for legacy snapshots. */
+  contentHash: string | null;
+};
+
+/**
+ * A task or problem as a record stores it: with the hash of its content, so
+ * a link to it holds only while the entry still says the same, and the
+ * hashes of the prompts it comes from when the Miner named them.
+ */
+export type DreamerStoredTask = DreamerTask & {
+  contentHash?: string;
+  promptHashes?: DreamerPromptHash[];
+};
+export type DreamerStoredProblem = DreamerProblem & {
+  contentHash?: string;
+  promptHashes?: DreamerPromptHash[];
+};
+
+/**
+ * The next free entry number of a record, per kind (`t`, `p`): an id once
+ * given is never given to another entry of the record.
+ */
+export type DreamerEntryIdFloor = { t: number; p: number };
+
+/**
+ * A prompt of an uploaded session, wherever the session is cut
+ * (`dreamerPromptHash` in models/dreamer-evidence.ts): a prompt typed twice
+ * ("continue") hashes apart.
+ */
+export type DreamerPromptHash = string & {
+  readonly __brand: "DreamerPromptHash";
+};
+
+/** Why a piece may never be evidence again: its owner deleted it, or the Miner skipped it as private. */
+export type DreamerTombstoneReason = "deleted" | "skipped";
+
+/** The tokens a run spent per stage. */
+export type DreamerStageTokens = Partial<
+  Record<DreamerRunStage, { input: number; output: number }>
+>;

@@ -77,7 +77,7 @@ def archestra_cli(path):
     """
     if path == "platform/archestra-cli/release.lock.json":
         return False
-    return path.startswith(("platform/archestra-cli/",) + CI_INPUTS) or path == "platform/rust-toolchain.toml"
+    return path.startswith(("platform/archestra-cli/", "platform/archestra-rs/dreamer-core/") + CI_INPUTS) or path == "platform/rust-toolchain.toml"
 
 
 FAMILIES = {

@@ -3,17 +3,29 @@ import logger from "@/logging";
 import { port } from "@/models/ports";
 import TaskModel from "@/models/task";
 import * as metrics from "@/observability/metrics";
-import type { InsertTask, Task, TaskHandler, TaskLane } from "@/types";
+import type {
+  ClaimedTask,
+  InsertTask,
+  TaskClaim,
+  TaskHandler,
+  TaskLane,
+} from "@/types";
 import { TASK_LANES } from "@/types";
 import { withDrainScope } from "@/utils/drain-scope";
 import PERIODIC_TASK_DEFINITIONS from "./periodic-tasks";
 import { TaskInterruptedByShutdownError } from "./task-interrupted-error";
+import { TaskReschedule } from "./task-reschedule";
 
 export class TaskQueueService {
   private handlers = new Map<string, TaskHandler>();
   private pollIntervalId: ReturnType<typeof setInterval> | null = null;
-  // Global in-flight set (used for shutdown drain, lane-agnostic).
-  private activeTaskIds = new Set<string>();
+  // In-flight claims (shutdown drain, heartbeats), keyed per claim rather than
+  // per task: a row this worker re-armed can be claimed again before the
+  // previous attempt's bookkeeping has unwound.
+  private activeClaims = new Map<
+    string,
+    { claim: TaskClaim; lane: TaskLane }
+  >();
   // Per-lane accounting so each lane's concurrency cap is independent — a
   // saturated content lane cannot consume permission-lane slots, or vice-versa.
   private laneCounts: Record<TaskLane, number> = {
@@ -21,7 +33,6 @@ export class TaskQueueService {
     permission: 0,
     system: 0,
   };
-  private taskLane = new Map<string, TaskLane>();
   private stopping = false;
   private pollInFlight: Promise<void> | null = null;
   private lastStuckSweepAt = 0;
@@ -174,12 +185,14 @@ export class TaskQueueService {
       );
     }
 
-    if (this.activeTaskIds.size === 0) {
+    if (this.activeClaims.size === 0) {
       logger.info("[TaskQueue] Worker stopped (no in-flight tasks)");
       return;
     }
 
-    const taskIds = [...this.activeTaskIds];
+    const taskIds = [...this.activeClaims.values()].map(
+      ({ claim }) => claim.id,
+    );
     logger.info(
       { taskIds, timeoutMs },
       "[TaskQueue] Draining in-flight tasks...",
@@ -200,20 +213,22 @@ export class TaskQueueService {
     }
 
     if (result === "timeout") {
-      const remainingIds = [...this.activeTaskIds];
-      // Fully untrack (not just clear the id set): the abandoned tasks'
+      const remaining = [...this.activeClaims.values()].map(
+        ({ claim }) => claim,
+      );
+      // Fully untrack (not just clear the claim map): the abandoned tasks'
       // processTask callbacks never run their untrack, so their lane slots
       // would stay occupied forever and starve the lanes after a restart.
-      for (const id of remainingIds) {
-        this.untrackTask(id);
+      for (const claim of remaining) {
+        this.untrackTask(claim);
       }
       logger.warn(
-        { taskIds: remainingIds },
+        { taskIds: remaining.map((claim) => claim.id) },
         "[TaskQueue] Drain timed out, releasing tasks back to queue",
       );
-      const released = await TaskModel.releaseToQueue(remainingIds);
+      const released = await TaskModel.releaseToQueue(remaining);
       logger.info(
-        { released, total: remainingIds.length },
+        { released, total: remaining.length },
         "[TaskQueue] Released tasks back to pending",
       );
     } else {
@@ -242,7 +257,9 @@ export class TaskQueueService {
 
     // Renew this worker's in-flight heartbeats BEFORE the stuck sweep so its
     // own healthy tasks can never look stale to its own sweep.
-    await TaskModel.renewHeartbeats([...this.activeTaskIds]);
+    await TaskModel.renewHeartbeats(
+      [...this.activeClaims.values()].map(({ claim }) => claim),
+    );
 
     if (Date.now() - this.lastStuckSweepAt >= STUCK_SWEEP_INTERVAL_MS) {
       this.lastStuckSweepAt = Date.now();
@@ -274,15 +291,15 @@ export class TaskQueueService {
         if (!task) break; // lane empty — move on to the next lane
 
         // Track immediately so a concurrent stopWorker sees this task.
-        this.trackTask(task.id, lane);
+        this.trackTask(task.claim, lane);
 
         if (this.stopping) {
           // stopWorker may have snapshotted an empty set while the dequeue
           // was in flight; hand the task back instead of processing it
           // outside the drain. Release before untracking so shutdown cannot
           // proceed past the drain while the row is still marked processing.
-          await TaskModel.releaseToQueue([task.id]);
-          this.untrackTask(task.id);
+          await TaskModel.releaseToQueue([task.claim]);
+          this.untrackTask(task.claim);
           return;
         }
 
@@ -297,7 +314,7 @@ export class TaskQueueService {
             );
           })
           .finally(() => {
-            this.untrackTask(task.id);
+            this.untrackTask(task.claim);
           });
       }
     }
@@ -314,9 +331,8 @@ export class TaskQueueService {
     }
   }
 
-  private trackTask(taskId: string, lane: TaskLane): void {
-    this.activeTaskIds.add(taskId);
-    this.taskLane.set(taskId, lane);
+  private trackTask(claim: TaskClaim, lane: TaskLane): void {
+    this.activeClaims.set(claimKey(claim), { claim, lane });
     this.laneCounts[lane] += 1;
   }
 
@@ -338,27 +354,30 @@ export class TaskQueueService {
     }
   }
 
-  private untrackTask(taskId: string): void {
-    this.activeTaskIds.delete(taskId);
-    const lane = this.taskLane.get(taskId);
-    if (lane) {
-      this.taskLane.delete(taskId);
-      this.laneCounts[lane] = Math.max(this.laneCounts[lane] - 1, 0);
+  private untrackTask(claim: TaskClaim): void {
+    const key = claimKey(claim);
+    const tracked = this.activeClaims.get(key);
+    if (tracked) {
+      this.activeClaims.delete(key);
+      this.laneCounts[tracked.lane] = Math.max(
+        this.laneCounts[tracked.lane] - 1,
+        0,
+      );
     }
-    if (this.activeTaskIds.size === 0 && this.drainResolve) {
+    if (this.activeClaims.size === 0 && this.drainResolve) {
       this.drainResolve();
       this.drainResolve = null;
     }
   }
 
   private waitForDrain(): Promise<void> {
-    if (this.activeTaskIds.size === 0) return Promise.resolve();
+    if (this.activeClaims.size === 0) return Promise.resolve();
     return new Promise<void>((resolve) => {
       this.drainResolve = resolve;
     });
   }
 
-  private async processTask(task: Task): Promise<void> {
+  private async processTask(task: ClaimedTask): Promise<void> {
     const handler = this.handlers.get(task.taskType);
     if (!handler) {
       logger.error(
@@ -366,7 +385,7 @@ export class TaskQueueService {
         "[TaskQueue] No handler registered for task type",
       );
       await TaskModel.fail({
-        id: task.id,
+        claim: task.claim,
         error: `No handler registered for task type: ${task.taskType}`,
         attempt: task.attempt,
         maxAttempts: task.maxAttempts,
@@ -384,10 +403,14 @@ export class TaskQueueService {
       await withDrainScope(() =>
         handler(task.payload as Record<string, unknown>, {
           taskId: task.id,
+          claim: task.claim,
           shutdownSignal: this.shutdownAbort.signal,
         }),
       );
-      await TaskModel.complete(task.id);
+      if (!(await TaskModel.complete(task.claim))) {
+        logLostClaim(task, "complete");
+        return;
+      }
       const durationSeconds = (Date.now() - startTime) / 1000;
       metrics.taskQueue.reportTaskCompleted(task.taskType, durationSeconds);
       logger.debug(
@@ -396,6 +419,19 @@ export class TaskQueueService {
       );
       await this.rescheduleIfPeriodic(task.taskType);
     } catch (error) {
+      if (error instanceof TaskReschedule) {
+        const rescheduled = await TaskModel.reschedule(task.claim, error.at);
+        if (rescheduled) {
+          logger.debug(
+            { taskId: task.id, taskType: task.taskType, at: error.at },
+            "[TaskQueue] Task rescheduled",
+          );
+        } else {
+          logLostClaim(task, "reschedule");
+        }
+        return;
+      }
+
       if (error instanceof TaskInterruptedByShutdownError) {
         logger.info(
           { taskId: task.id, taskType: task.taskType },
@@ -403,8 +439,8 @@ export class TaskQueueService {
         );
         // Untracked means stopWorker already released it after its deadline;
         // releasing again could reset a row another replica has since claimed.
-        if (this.activeTaskIds.has(task.id)) {
-          await TaskModel.releaseToQueue([task.id]);
+        if (this.activeClaims.has(claimKey(task.claim))) {
+          await TaskModel.releaseToQueue([task.claim]);
         }
         return;
       }
@@ -467,13 +503,15 @@ export class TaskQueueService {
       }
 
       const result = await TaskModel.fail({
-        id: task.id,
+        claim: task.claim,
         error: errorMessage,
         attempt: task.attempt,
         maxAttempts: task.maxAttempts,
       });
 
-      if (result?.status === "dead") {
+      if (!result) {
+        logLostClaim(task, "fail");
+      } else if (result.status === "dead") {
         metrics.taskQueue.reportTaskDead(task.taskType);
         // Reschedule periodic tasks that are dead
         await this.rescheduleIfPeriodic(task.taskType);
@@ -540,6 +578,22 @@ const SYSTEM_LANE_MAX_CONCURRENT = 4;
 // inside the cleanup time the server reserves beyond the worker timeout.
 const SHUTDOWN_ABORT_SETTLE_MS = 5_000;
 const LANES = Object.keys(TASK_LANES) as TaskLane[];
+
+function claimKey(claim: TaskClaim): string {
+  return `${claim.id}@${claim.generation}`;
+}
+
+// The row was swept and reclaimed (or released) while this attempt ran; its
+// current owner decides the outcome, so this attempt's result is dropped.
+function logLostClaim(
+  task: ClaimedTask,
+  outcome: "complete" | "fail" | "reschedule",
+): void {
+  logger.info(
+    { taskId: task.id, taskType: task.taskType, outcome },
+    "[TaskQueue] Task claim lost before its outcome was recorded; dropping it",
+  );
+}
 
 function isUniqueViolation(error: unknown): boolean {
   return (

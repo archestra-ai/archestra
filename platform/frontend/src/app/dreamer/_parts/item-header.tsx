@@ -9,12 +9,7 @@ import {
   SourceChips,
 } from "./dreamer-ui";
 import type { DreamerRun, DreamerScope } from "./dreamer.query";
-import {
-  formatDay,
-  SCOPE_LABELS,
-  sessionsLabel,
-  shortSha,
-} from "./dreamer.utils";
+import { formatDay, SCOPE_LABELS, ofLabel, shortSha } from "./dreamer.utils";
 import { ItemStepper } from "./item-stepper";
 
 /**
@@ -31,8 +26,12 @@ export function itemHeader(params: {
   run: DreamerRun | undefined;
   /** What the run did to this item, for the Run hint. */
   runHint: string;
-  sessionsN: number;
-  sessionsM: number | null;
+  /** The sessions it comes from; null where only its pieces are counted. */
+  sessions: number | null;
+  /** The pieces (session records) it comes from. */
+  pieces: number;
+  /** The pieces the run went through; null when not known. */
+  corpusPieces: number | null;
   /** The list the item was opened from, for previous/next. */
   ids: string[];
   currentId: string;
@@ -43,7 +42,7 @@ export function itemHeader(params: {
     title: (
       <HeaderFact
         label="Type"
-        hint="Shared: for the whole team. Personal: for one person."
+        hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
       >
         {SCOPE_LABELS[params.scope]} {params.kind}
       </HeaderFact>
@@ -65,15 +64,23 @@ export function itemHeader(params: {
               ? `#${run.seq} · ${formatDay(run.startedAt)} · ${shortSha(run.pipelineVersion)}`
               : "—"}
           </Fact>
+          {params.sessions === null ? null : (
+            <Fact
+              label="Sessions"
+              hint="The sessions it comes from. A session cut at its compactions is one session of several pieces."
+            >
+              {params.sessions}
+            </Fact>
+          )}
           <Fact
-            label="Sessions"
+            label="Pieces"
             hint={
-              params.sessionsM === null
-                ? `It comes from ${params.sessionsN} sessions.`
-                : `It comes from ${params.sessionsN} of the ${params.sessionsM} sessions the run looked at.`
+              params.corpusPieces === null
+                ? `It comes from ${params.pieces} pieces: session records, one per stretch of a session between compactions.`
+                : `It comes from ${params.pieces} of the ${params.corpusPieces} pieces the run looked at: session records, one per stretch of a session between compactions.`
             }
           >
-            {sessionsLabel(params.sessionsN, params.sessionsM)}
+            {ofLabel(params.pieces, params.corpusPieces)}
           </Fact>
         </FactList>
       </div>

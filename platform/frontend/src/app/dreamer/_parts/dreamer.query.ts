@@ -284,6 +284,12 @@ export function useDreamerProposals(params: {
       return data ?? [];
     },
     enabled: params.enabled,
+    // A row's apply or undo that waits for the computer ends as soon as its
+    // tray icon is done: look again until it is.
+    refetchInterval: (query) =>
+      query.state.data?.some((proposal) => waitsForComputer(proposal.apply))
+        ? WAIT_CHECK_MS
+        : false,
   });
 }
 

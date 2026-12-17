@@ -1,13 +1,23 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { ExternalLink, Lightbulb } from "lucide-react";
-import { useMemo } from "react";
+import { ExternalLink, Lightbulb, Loader2 } from "lucide-react";
+import { useMemo, useState } from "react";
+import Link from "@/components/link";
 import { QueryLoadError } from "@/components/query-load-error";
+import { StandardDialog } from "@/components/standard-dialog";
+import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
+import { Textarea } from "@/components/ui/textarea";
 import { useRouter } from "@/lib/navigation";
 import { MonoChip, RatingCell, TitleCell } from "./dreamer-ui";
-import { type DreamerProposal, useDreamerProposals } from "./dreamer.query";
+import {
+  type DreamerProposal,
+  useApplyDreamerProposal,
+  useDreamerProposals,
+  useSetDreamerLabel,
+  useUndoDreamerProposal,
+} from "./dreamer.query";
 import {
   CHANGE_KIND_LABELS,
   proposalTitle,
@@ -16,6 +26,7 @@ import {
   ofLabel,
 } from "./dreamer.utils";
 import { listQuery } from "./item-stepper";
+import { SetupHandoff } from "./setup-handoff";
 
 export function ProposalsTab({
   runId,
@@ -127,19 +138,113 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
   {
     id: "applied",
     header: "Status",
-    size: 200,
-    cell: ({ row }) => <AppliedCell proposal={row.original} />,
+    size: 280,
+    cell: ({ row }) => <StatusCell proposal={row.original} query={query} />,
   },
   ratingColumn,
 ];
 
 /**
- * Where the proposal was applied: its pull request's link, or the person's
- * computer for a personal one.
+ * What can be done with the proposal, as on a psylocibin card. Not applied:
+ * Apply (a personal change on the person's computer, a shared one as a pull
+ * request, a setup change through a coding agent), Dismiss (labels it Bad,
+ * with why) and Open. Applied: where, with Undo for a change on the
+ * person's computer. A click here does not open the row.
  */
-function AppliedCell({ proposal }: { proposal: DreamerProposal }) {
+function StatusCell({
+  proposal,
+  query,
+}: {
+  proposal: DreamerProposal;
+  query: string;
+}) {
+  const applyProposal = useApplyDreamerProposal();
+  const undoProposal = useUndoDreamerProposal();
+  const [dismissing, setDismissing] = useState(false);
   const { apply } = proposal;
-  if (!apply) return <span className="text-muted-foreground">—</span>;
+  const busy = applyProposal.isPending || undoProposal.isPending;
+
+  const open = (
+    <Button asChild size="sm" variant="ghost">
+      <Link href={`/dreamer/proposals/${proposal.id}${query}`}>Open</Link>
+    </Button>
+  );
+
+  return (
+    // Only keeps a click on a button or in a dialog from opening the row.
+    <fieldset
+      aria-label="Actions"
+      className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 border-0 p-0"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {apply ? (
+        <>
+          <AppliedStatus proposal={proposal} />
+          {apply.sink === "archestra_cli" &&
+          apply.state === "done" &&
+          proposal.sink ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => undoProposal.mutate(proposal.id)}
+            >
+              Undo
+            </Button>
+          ) : null}
+          {apply.state === "failed" && proposal.sink ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => applyProposal.mutate(proposal.id)}
+            >
+              Try again
+            </Button>
+          ) : null}
+        </>
+      ) : (
+        <>
+          {proposal.changeKind === "setup" ? (
+            <SetupHandoff proposal={proposal} label="Apply" />
+          ) : proposal.sink ? (
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => applyProposal.mutate(proposal.id)}
+            >
+              {applyProposal.isPending ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : null}
+              <span>Apply</span>
+            </Button>
+          ) : null}
+          {proposal.label?.label !== "bad" ? (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setDismissing(true)}
+            >
+              Dismiss
+            </Button>
+          ) : null}
+        </>
+      )}
+      {open}
+      <DismissDialog
+        proposalId={proposal.id}
+        open={dismissing}
+        onOpenChange={setDismissing}
+      />
+    </fieldset>
+  );
+}
+
+/** Where an apply is: waiting, on the computer, its pull request, or failed. */
+function AppliedStatus({ proposal }: { proposal: DreamerProposal }) {
+  const { apply } = proposal;
+  if (!apply) return null;
   if (apply.state === "running" || apply.state === "undoing") {
     return (
       <span className="text-muted-foreground">
@@ -164,12 +269,69 @@ function AppliedCell({ proposal }: { proposal: DreamerProposal }) {
       href={apply.url}
       target="_blank"
       rel="noopener noreferrer"
-      // The row opens the proposal on click; let the link open the pull request.
-      onClick={(event) => event.stopPropagation()}
       className="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline"
     >
       <span className="truncate">{pullRequestLabel(apply.url)}</span>
       <ExternalLink className="size-3.5 shrink-0" />
     </a>
+  );
+}
+
+/**
+ * Dismiss: the proposal is labeled Bad for everyone, which needs why. Then
+ * it can no longer be applied.
+ */
+function DismissDialog({
+  proposalId,
+  open,
+  onOpenChange,
+}: {
+  proposalId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const setLabel = useSetDreamerLabel();
+  const [feedback, setFeedback] = useState("");
+  const close = (next: boolean) => {
+    if (!next) setFeedback("");
+    onOpenChange(next);
+  };
+  return (
+    <StandardDialog
+      open={open}
+      onOpenChange={close}
+      title="Dismiss this proposal"
+      description="It is labeled Bad for everyone and can no longer be applied."
+      footer={
+        <>
+          <Button variant="outline" onClick={() => close(false)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={feedback.trim() === "" || setLabel.isPending}
+            onClick={() =>
+              setLabel.mutate(
+                {
+                  targetType: "proposal",
+                  targetId: proposalId,
+                  label: "bad",
+                  feedback: feedback.trim(),
+                },
+                { onSuccess: () => close(false) },
+              )
+            }
+          >
+            Dismiss
+          </Button>
+        </>
+      }
+    >
+      <Textarea
+        aria-label="Why not?"
+        placeholder="Why not? Dreamer learns from it."
+        value={feedback}
+        onChange={(event) => setFeedback(event.target.value)}
+      />
+    </StandardDialog>
   );
 }

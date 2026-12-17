@@ -21,7 +21,13 @@ import { setupHandoffPrompt } from "./dreamer.utils";
  * hidden until they ask to see it, as the prompts that seat a session in a
  * room do; they copy it and paste it into Claude Code or Codex.
  */
-export function SetupHandoff({ proposal }: { proposal: DreamerProposal }) {
+export function SetupHandoff({
+  proposal,
+  label = "Fix with a coding agent",
+}: {
+  proposal: DreamerProposal;
+  label?: string;
+}) {
   const appName = useAppName();
   const [open, setOpen] = useState(false);
   const [shown, setShown] = useState(false);
@@ -35,7 +41,7 @@ export function SetupHandoff({ proposal }: { proposal: DreamerProposal }) {
     <div>
       <Button type="button" size="sm" onClick={() => setOpen(true)}>
         <Bot className="size-4" />
-        <span>Fix with a coding agent</span>
+        <span>{label}</span>
       </Button>
       <StandardDialog
         open={open}

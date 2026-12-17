@@ -50,9 +50,11 @@ export type DreamerLabelValue = z.infer<typeof DreamerLabelValueSchema>;
 
 /**
  * A Sink applies a proposal somewhere. `pull_request` opens a pull request
- * with a shared change in the repo it is for.
+ * with a shared change in the repo it is for. `archestra_cli` is the
+ * `archestra` program on the person's computer: it writes a personal change
+ * to their own files (`archestra dreamer apply`) and says how it went.
  */
-export const DreamerSinkIdSchema = z.enum(["pull_request"]);
+export const DreamerSinkIdSchema = z.enum(["pull_request", "archestra_cli"]);
 export type DreamerSinkId = z.infer<typeof DreamerSinkIdSchema>;
 
 /**
@@ -486,6 +488,43 @@ export const DreamerApplySchema = z.object({
   updatedAt: z.date(),
 });
 export type DreamerApply = z.infer<typeof DreamerApplySchema>;
+
+/**
+ * A personal proposal as the `archestra` program reads it, to show it and
+ * write it to the person's own files: `target` is a path in their home
+ * folder, such as `~/.claude/CLAUDE.md`.
+ */
+export const DreamerDeviceProposalSchema = z.object({
+  id: z.string().uuid(),
+  changeKind: DreamerChangeKindSchema,
+  target: z.string(),
+  /** Why: the Curator's rationale. */
+  why: z.string(),
+  /**
+   * Each `old` text replaced with its `new` one, in order; an empty `old`
+   * adds `new` at the end of the file. A new skill's file starts empty.
+   */
+  edits: z.array(z.object({ old: z.string(), new: z.string() })),
+  /** A new skill's files in `references/` beside its SKILL.md. */
+  references: z.array(z.object({ file: z.string(), text: z.string() })),
+  sessionsN: z.number().int(),
+  sessionsM: z.number().int(),
+  /** The proposal's page. */
+  url: z.string(),
+  /** Its last apply; null when it was never applied. */
+  apply: DreamerApplySchema.nullable(),
+});
+export type DreamerDeviceProposal = z.infer<typeof DreamerDeviceProposalSchema>;
+
+/** What the `archestra` program says of its apply of a personal proposal. */
+export const PutDreamerDeviceApplyBodySchema = z.object({
+  state: z.enum(["done", "failed"]),
+  /** Why it failed, in words for the person. */
+  error: z.string().max(2000).nullable().default(null),
+});
+export type PutDreamerDeviceApplyBody = z.infer<
+  typeof PutDreamerDeviceApplyBodySchema
+>;
 
 export const DreamerProposalSchema = z.object({
   id: z.string().uuid(),

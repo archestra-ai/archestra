@@ -11,8 +11,8 @@
 //! for its dialog, a child process with [`UPLOAD_ARGS`] for the upload, and
 //! [`current_progress`] for how far it is.
 
-mod api;
-mod device;
+pub(crate) mod api;
+pub(crate) mod device;
 mod progress;
 mod scan;
 pub mod skip;

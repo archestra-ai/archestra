@@ -672,6 +672,10 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.PutCodingSession]: {},
   [RouteId.PutCodingSessionFile]: {},
   [RouteId.PutAgentSetup]: {},
+  // The personal Dreamer proposals the `archestra` program applies,
+  // authenticated by its device key in the route.
+  [RouteId.GetDreamerDeviceProposals]: {},
+  [RouteId.PutDreamerDeviceApply]: {},
   // Connect runs: any signed-in user makes and reads their own (the service
   // answers another user's as unknown); the program's take is public, as a
   // run id lets it name the page's click and nothing more.

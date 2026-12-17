@@ -19,8 +19,8 @@ use archestra_cli::connect::terminal::{StdProgress, StdTerminal, Terminal};
 use archestra_cli::connect::{self, Environment, Line, Options, Progress, SystemRunner};
 use archestra_cli::windowless::{End, WindowlessTerminal};
 use archestra_cli::{
-    background, bridge, contexts, install, links, rooms, sessions, startup_check, tray, uninstall,
-    update,
+    background, bridge, contexts, dreamer, install, links, rooms, sessions, startup_check, tray,
+    uninstall, update,
 };
 use cli::{Command, Enabled, Invocation};
 use tracing::error;
@@ -272,6 +272,13 @@ fn main() -> ExitCode {
         }
         Command::Rooms(args) => match rooms::run(args) {
             Err(rooms::RoomsError::Context(error)) => {
+                eprintln!("{error}");
+                ExitCode::from(error.exit().code())
+            }
+            result => or_report(result),
+        },
+        Command::Dreamer(command) => match dreamer::run(&command) {
+            Err(dreamer::DreamerError::Context(error)) => {
                 eprintln!("{error}");
                 ExitCode::from(error.exit().code())
             }

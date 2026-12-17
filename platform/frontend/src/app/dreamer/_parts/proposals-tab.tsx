@@ -140,6 +140,13 @@ function PullRequestCell({ proposal }: { proposal: DreamerProposal }) {
   if (apply.state === "running") {
     return <span className="text-muted-foreground">Opening…</span>;
   }
+  if (apply.sink === "archestra_cli") {
+    return apply.state === "done" ? (
+      <span>Applied on computer</span>
+    ) : (
+      <span className="text-destructive">Failed</span>
+    );
+  }
   if (apply.state === "failed" || !apply.url) {
     return <span className="text-destructive">Failed</span>;
   }

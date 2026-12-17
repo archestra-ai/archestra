@@ -295,6 +295,42 @@ impl Api {
         Ok(self.read::<Missing>(&bytes)?.missing)
     }
 
+    /// The person's personal Dreamer proposals that this program applies
+    /// to their own files and that are not applied yet:
+    /// `GET /api/dreamer-device/proposals`.
+    pub(crate) async fn dreamer_proposals(
+        &self,
+    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
+        let url = format!("{}/api/dreamer-device/proposals", self.base_url);
+        let bytes = self
+            .call(|http, token| http.get(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
+            .await?;
+        self.read(&bytes)
+    }
+
+    /// Says how the apply of a proposal went: done, or failed with why.
+    pub(crate) async fn put_dreamer_apply(
+        &self,
+        id: &str,
+        error: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/api/dreamer-device/proposals/{id}/apply", self.base_url);
+        let json = serde_json::to_vec(&serde_json::json!({
+            "state": if error.is_some() { "failed" } else { "done" },
+            "error": error,
+        }))
+        .map_err(|error| ApiError::Client(error.to_string()))?;
+        self.call(|http, token| {
+            http.put(&url)
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(json.clone())
+                .timeout(CALL_TIMEOUT)
+        })
+        .await?;
+        Ok(())
+    }
+
     /// One call with the device key. A 401 reads the key again: a sign-in
     /// of the MCP bridge since can have changed it, tried once.
     async fn call(

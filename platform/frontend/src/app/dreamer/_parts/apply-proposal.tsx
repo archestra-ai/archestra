@@ -2,10 +2,12 @@
 
 import {
   CircleAlert,
+  CircleCheck,
   ExternalLink,
   GitPullRequest,
   Loader2,
 } from "lucide-react";
+import { CopyButton } from "@/components/copy-button";
 import Link from "@/components/link";
 import { useCredentialsPageHref } from "@/components/settings-link";
 import { Button } from "@/components/ui/button";
@@ -23,14 +25,76 @@ import {
 import { pullRequestLabel } from "./dreamer.utils";
 
 /**
- * Under a shared change a Sink can apply: a button that opens its pull
+ * Under a change a Sink can apply. A shared one: a button that opens its pull
  * request, then the pull request's link. A failed try shows why, with a
  * button to try again, and a link to the Credentials page while the viewer
  * has not connected the personal credential that opens pull requests.
  * Without a Sink (none applies it, it is labeled bad, or a newer proposal
- * supersedes it) there is no button, only an apply made before.
+ * supersedes it) there is no button, only an apply made before. A personal
+ * change to a file in the person's home folder: the command that applies it
+ * on their computer.
  */
 export function ApplyProposal({ proposal }: { proposal: DreamerProposal }) {
+  if (
+    proposal.sink === "archestra_cli" ||
+    proposal.apply?.sink === "archestra_cli"
+  ) {
+    return <ApplyOnComputer proposal={proposal} />;
+  }
+  return <OpenPullRequest proposal={proposal} />;
+}
+
+/**
+ * Under a personal change to a file in the person's home folder: the
+ * command that writes it there, then that it was applied, or why it
+ * failed, as the `archestra` program said.
+ */
+function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
+  const { apply } = proposal;
+  const command = `archestra dreamer apply ${proposal.id}`;
+  const commandLine = (
+    <span className="flex min-w-0 items-center gap-0.5">
+      <code className="min-w-0 break-all rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
+        {command}
+      </code>
+      <CopyButton text={command} />
+    </span>
+  );
+
+  if (apply?.state === "done") {
+    return (
+      <p className="flex items-center gap-2 text-sm">
+        <CircleCheck className="size-4 text-green-600" />
+        <span>Applied on your computer.</span>
+      </p>
+    );
+  }
+
+  if (apply?.state === "failed") {
+    return (
+      <InlineNotice variant="error">
+        <CircleAlert />
+        <InlineNoticeBody>
+          <span className="font-medium">
+            Couldn't apply it on your computer
+          </span>
+          <InlineNoticeText>{apply.error ?? "Unknown error"}</InlineNoticeText>
+          {proposal.sink ? commandLine : null}
+        </InlineNoticeBody>
+      </InlineNotice>
+    );
+  }
+
+  if (!proposal.sink) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm text-muted-foreground">
+      <span>Apply it on your computer:</span>
+      {commandLine}
+    </div>
+  );
+}
+
+function OpenPullRequest({ proposal }: { proposal: DreamerProposal }) {
   const applyProposal = useApplyDreamerProposal();
   const settings = useDreamerSettings();
   const credentials = useRuntimeCredentials();

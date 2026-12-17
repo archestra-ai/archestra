@@ -241,6 +241,9 @@ export class Authnz {
       // which the routes check.
       ((isGetOrHead || method === "PUT") &&
         url.startsWith("/api/session-uploads/")) ||
+      // So do its reads and reports of personal Dreamer proposals.
+      ((isGetOrHead || method === "PUT") &&
+        url.startsWith("/api/dreamer-device/")) ||
       // Tunnel client of a desktop device: the tunnel endpoints check the
       // device key in-route, and sign-in start and poll carry a polling proof.
       url.startsWith(`${DESKTOP_TUNNEL_PREFIX}/`) ||

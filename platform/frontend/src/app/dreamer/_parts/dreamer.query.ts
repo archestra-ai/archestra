@@ -129,8 +129,12 @@ export type DreamerLesson = {
   entries: DreamerEntry[];
 };
 
-/** A Sink applies a proposal; `pull_request` opens one with a shared change. */
-export type DreamerSinkId = "pull_request";
+/**
+ * A Sink applies a proposal; `pull_request` opens one with a shared change,
+ * and `archestra_cli` is the `archestra` program, which writes a personal
+ * change to the person's own files.
+ */
+export type DreamerSinkId = "pull_request" | "archestra_cli";
 
 /** A proposal's apply: which Sink took it, where it is, and its link. */
 export type DreamerApply = {

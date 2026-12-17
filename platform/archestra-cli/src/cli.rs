@@ -24,6 +24,7 @@ use archestra_cli::connect::commands::{
 };
 use archestra_cli::connect::plan::Part;
 use archestra_cli::contexts::commands::ContextCommand;
+use archestra_cli::dreamer::DreamerCommand;
 use archestra_cli::install::InstallArgs;
 use archestra_cli::rooms::{Harness, RoomsArgs, RoomsCommand};
 use archestra_cli::sessions::SessionsCommand;
@@ -616,6 +617,36 @@ const MAIN_HELP_SESSIONS: &str =
     "  sessions <action> Upload your new Claude Code sessions to Archestra.
                     Run `archestra sessions --help`.";
 
+/// The line of the main help for `archestra dreamer`.
+const MAIN_HELP_DREAMER: &str =
+    "  dreamer <action>  Your personal Dreamer proposals: list them, show one,
+                    or apply one to your files here.
+                    Run `archestra dreamer --help`.";
+
+const DREAMER_HELP: &str = "\
+Usage: archestra dreamer <action>
+
+Dreamer in Archestra reads your Claude Code sessions and proposes changes
+to your setup. A personal proposal changes your own files in the home
+folder: ~/.claude/CLAUDE.md, or a skill in ~/.claude/skills. These actions
+read your personal proposals that are not applied yet. A shared proposal
+goes to its repo as a pull request, from its page in Archestra.
+
+Actions:
+  list              Show each proposal: its id, the file it changes, why,
+                    and its page.
+  show <id>         Show one change in full: the lines it takes out and
+                    puts in.
+  apply <id>        Write the change to your files here, and mark the
+                    proposal applied in Archestra. It stops, and changes
+                    nothing, when your file no longer has the text the
+                    change replaces.
+
+An id may be its first characters, as `list` shows them: 3f2a9c1e.
+
+Options:
+  -h, --help        Show this text.";
+
 const SESSIONS_HELP: &str = "\
 Usage: archestra sessions <action>
 
@@ -703,6 +734,7 @@ pub enum Command {
     },
     Rooms(RoomsArgs),
     Sessions(SessionsCommand),
+    Dreamer(DreamerCommand),
     /// `archestra dev apply-plan <plan.json>`.
     #[cfg(feature = "dev-commands")]
     DevApplyPlan(PathBuf),
@@ -739,6 +771,7 @@ pub enum Help {
     Setup,
     Rooms,
     Sessions,
+    Dreamer,
     #[cfg(feature = "dev-commands")]
     Dev,
 }
@@ -766,6 +799,7 @@ impl Help {
             Self::Setup => SETUP_HELP,
             Self::Rooms => ROOMS_HELP,
             Self::Sessions => SESSIONS_HELP,
+            Self::Dreamer => DREAMER_HELP,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV_HELP,
         }
@@ -790,6 +824,7 @@ impl Help {
             lines += &format!("{MAIN_HELP_ROOMS}\n");
         }
         lines += &format!("{MAIN_HELP_SESSIONS}\n");
+        lines += &format!("{MAIN_HELP_DREAMER}\n");
         let mut text = MAIN_HELP.to_owned();
         if archestra_cli::tray::offered() {
             text = text.replacen("  setup ", &format!("{}\n  setup ", main_help_tray()), 1);
@@ -819,6 +854,8 @@ pub enum CliError {
     Apps { command: Help, text: String },
     #[error("{0}")]
     Sessions(String),
+    #[error("{0}")]
+    Dreamer(String),
     #[error("unknown argument of `archestra {command}`: {argument}")]
     UnknownArgument { command: Help, argument: String },
 }
@@ -834,6 +871,7 @@ impl CliError {
             Self::MissingValueOf { command, .. } => *command,
             Self::Rooms(_) => Help::Rooms,
             Self::Sessions(_) => Help::Sessions,
+            Self::Dreamer(_) => Help::Dreamer,
             Self::Apps { command, .. } | Self::UnknownArgument { command, .. } => *command,
         }
     }
@@ -863,6 +901,7 @@ impl std::fmt::Display for Help {
             Self::Setup => SETUP,
             Self::Rooms => ROOMS,
             Self::Sessions => SESSIONS,
+            Self::Dreamer => DREAMER,
             #[cfg(feature = "dev-commands")]
             Self::Dev => DEV,
         })
@@ -888,6 +927,7 @@ const SETUP: &str = "setup";
 const LINK: &str = "link";
 const ROOMS: &str = "rooms";
 const SESSIONS: &str = "sessions";
+const DREAMER: &str = "dreamer";
 #[cfg(feature = "dev-commands")]
 const DEV: &str = "dev";
 
@@ -927,6 +967,7 @@ pub fn parse(
         LINK => parse_link(arguments),
         ROOMS if enabled.rooms => parse_rooms(arguments),
         SESSIONS => parse_sessions(arguments),
+        DREAMER => parse_dreamer(arguments),
         #[cfg(feature = "dev-commands")]
         DEV => parse_dev(arguments),
         _ => Err(CliError::UnknownCommand(command)),
@@ -963,6 +1004,41 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
         _ => return error(format!("unknown action of `archestra sessions`: {action}")),
     };
     Ok(Invocation::Run(Command::Sessions(command)))
+}
+
+/// `archestra dreamer list|show <id>|apply <id>`.
+fn parse_dreamer(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
+    let error = |text: String| Err(CliError::Dreamer(text));
+    let Some(action) = arguments.next() else {
+        return error(
+            "`archestra dreamer` needs an action, for example `archestra dreamer list`".to_owned(),
+        );
+    };
+    let rest: Vec<String> = arguments.collect();
+    if matches!(action.as_str(), "-h" | "--help")
+        || rest
+            .iter()
+            .any(|argument| argument == "-h" || argument == "--help")
+    {
+        return Ok(Invocation::Help(Help::Dreamer));
+    }
+    let command = match (action.as_str(), rest.as_slice()) {
+        ("list", []) => DreamerCommand::List,
+        ("show", [id]) => DreamerCommand::Show { id: id.clone() },
+        ("apply", [id]) => DreamerCommand::Apply { id: id.clone() },
+        ("show" | "apply", []) => {
+            return error(format!(
+                "`archestra dreamer {action}` needs the id of a proposal, as `archestra dreamer list` shows it"
+            ));
+        }
+        ("list" | "show" | "apply", [.., argument]) => {
+            return error(format!(
+                "`archestra dreamer {action}` does not take {argument}"
+            ));
+        }
+        _ => return error(format!("unknown action of `archestra dreamer`: {action}")),
+    };
+    Ok(Invocation::Run(Command::Dreamer(command)))
 }
 
 fn parse_bridge(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
@@ -3528,6 +3604,46 @@ mod tests {
             let error = parse_strs(wrong).expect_err("not a command");
             assert!(matches!(error, CliError::Sessions(_)), "{wrong:?}");
             assert_eq!(error.help(), Help::Sessions);
+        }
+    }
+
+    #[test]
+    fn dreamer_actions_parse_and_take_only_their_own_arguments() {
+        let dreamer = |command| Ok(Invocation::Run(Command::Dreamer(command)));
+        assert_eq!(
+            parse_strs(&["dreamer", "list"]),
+            dreamer(DreamerCommand::List)
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "show", "3f2a9c1e"]),
+            dreamer(DreamerCommand::Show {
+                id: "3f2a9c1e".into()
+            })
+        );
+        assert_eq!(
+            parse_strs(&["dreamer", "apply", "3f2a9c1e"]),
+            dreamer(DreamerCommand::Apply {
+                id: "3f2a9c1e".into()
+            })
+        );
+        for help in [&["dreamer", "--help"][..], &["dreamer", "apply", "-h"]] {
+            assert_eq!(parse_strs(help), Ok(Invocation::Help(Help::Dreamer)));
+        }
+        assert!(
+            Help::Main
+                .shown(Enabled::default())
+                .contains("dreamer <action>")
+        );
+        for wrong in [
+            &["dreamer"][..],
+            &["dreamer", "run"],
+            &["dreamer", "apply"],
+            &["dreamer", "list", "--all"],
+            &["dreamer", "show", "a", "b"],
+        ] {
+            let error = parse_strs(wrong).expect_err("not a command");
+            assert!(matches!(error, CliError::Dreamer(_)), "{wrong:?}");
+            assert_eq!(error.help(), Help::Dreamer);
         }
     }
 }

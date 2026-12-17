@@ -22,6 +22,7 @@ import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
+import { acceptsOnDevice } from "@/services/dreamer-device-change";
 import { dreamerPullRequestSink } from "@/services/dreamer-pull-request-sink";
 import {
   type DreamerSink,
@@ -35,6 +36,7 @@ import { ApiError } from "@/types";
 import type {
   DreamerAgentSetup,
   DreamerApply,
+  DreamerDeviceProposal,
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
@@ -49,6 +51,8 @@ import type {
   DreamerRecord,
   DreamerRecordInput,
   DreamerRun,
+  DreamerSinkId,
+  PutDreamerDeviceApplyBody,
 } from "@/types/dreamer";
 
 /** Who is calling: every dreamer operation is scoped to both. */
@@ -418,7 +422,12 @@ class DreamerService {
     const proposal = toSinkProposal(row);
     const sink = sinkFor(proposal);
     if (!sink) {
-      throw new ApiError(400, "This proposal can't be applied yet.");
+      throw new ApiError(
+        400,
+        acceptsOnDevice(proposal)
+          ? `Apply it on your computer: archestra dreamer apply ${row.id}`
+          : "This proposal can't be applied yet.",
+      );
     }
     if ((await this.supersededIds(viewer)).has(row.id)) {
       throw new ApiError(400, "A newer proposal supersedes this one.");
@@ -446,6 +455,66 @@ class DreamerService {
       }),
     );
     return toDreamerApply(await saveResult(claimed.id, result));
+  }
+
+  /**
+   * The caller's personal proposals that the `archestra` program on their
+   * computer applies (`archestra dreamer list`): those of finished runs whose
+   * entries are all theirs, not labeled bad, not superseded by a newer one,
+   * and not applied yet.
+   */
+  async listDeviceProposals(params: {
+    caller: DreamerCaller;
+  }): Promise<DreamerDeviceProposal[]> {
+    const proposals = await this.deviceProposals(params.caller);
+    return proposals.filter((proposal) => proposal.apply?.state !== "done");
+  }
+
+  /**
+   * Keep what the `archestra` program says of its apply of one of the
+   * caller's personal proposals: done, or failed and why. A proposal already
+   * applied stays so, and its apply is returned.
+   */
+  async saveDeviceApply(params: {
+    caller: DreamerCaller;
+    id: string;
+    result: PutDreamerDeviceApplyBody;
+  }): Promise<DreamerApply> {
+    const viewer = params.caller;
+    const proposal = (await this.deviceProposals(viewer)).find(
+      (item) => item.id === params.id,
+    );
+    if (!proposal) {
+      throw new ApiError(
+        404,
+        "No personal proposal of yours to apply has this id.",
+      );
+    }
+    const claimed = await DreamerApplyModel.claim({
+      organizationId: viewer.organizationId,
+      proposalId: proposal.id,
+      sink: DEVICE_SINK,
+      userId: viewer.userId,
+      staleBefore: new Date(),
+    });
+    if (!claimed) {
+      const current = await DreamerApplyModel.findForProposal({
+        organizationId: viewer.organizationId,
+        proposalId: proposal.id,
+      });
+      if (!current) throw new Error(`No apply of proposal ${proposal.id}`);
+      return toDreamerApply(current);
+    }
+    return toDreamerApply(
+      await saveResult(claimed.id, {
+        state: params.result.state,
+        url: null,
+        error:
+          params.result.state === "failed"
+            ? (params.result.error ?? "It could not be applied.")
+            : null,
+      }),
+    );
   }
 
   /**
@@ -506,7 +575,7 @@ class DreamerService {
     const sinks = labelled.map((proposal) =>
       proposal.label?.label === "bad"
         ? null
-        : (sinkFor(toSinkProposal(proposal))?.id ?? null),
+        : sinkIdFor(toSinkProposal(proposal)),
     );
     const replaced =
       superseded ??
@@ -519,6 +588,38 @@ class DreamerService {
         apply: apply ? toDreamerApply(apply) : null,
       };
     });
+  }
+
+  /**
+   * The viewer's personal proposals of finished runs the `archestra` program
+   * applies, with their applies: their entries are all the viewer's, and
+   * none is labeled bad or superseded.
+   */
+  private async deviceProposals(
+    viewer: DreamerViewer,
+  ): Promise<DreamerDeviceProposal[]> {
+    const candidates = await DreamerProposalModel.findOfFinishedRuns({
+      viewer,
+      owner: "mine",
+    });
+    const superseded = supersededAmong(
+      candidates.map((candidate) => candidate.identity),
+    );
+    const proposals = await this.proposalsOf(
+      viewer,
+      candidates.map((candidate) => candidate.proposal),
+      new Set(
+        candidates.flatMap((candidate, index) =>
+          superseded(index) ? [candidate.proposal.id] : [],
+        ),
+      ),
+    );
+    return proposals
+      .filter(
+        (proposal, index) =>
+          candidates[index].ownerKept && proposal.sink === DEVICE_SINK,
+      )
+      .map(toDeviceProposal);
   }
 
   /** The proposals of finished runs the viewer sees that a newer one supersedes. */
@@ -683,11 +784,43 @@ export async function enqueueDreamerRun(runId: string): Promise<void> {
  */
 const DREAMER_SINKS: DreamerSink[] = [dreamerPullRequestSink];
 
+/**
+ * The Sink of a personal change: the `archestra` program applies it on the
+ * person's computer and says how it went, so it is not in `DREAMER_SINKS`.
+ */
+const DEVICE_SINK = "archestra_cli" satisfies DreamerSinkId;
+
 /** An apply still running with no link after this long stopped inside its Sink. */
 const APPLY_STALE_AFTER_MS = 10 * 60_000;
 
 function sinkFor(proposal: DreamerSinkProposal): DreamerSink | null {
   return DREAMER_SINKS.find((sink) => sink.accepts(proposal)) ?? null;
+}
+
+/** The Sink that applies the proposal: one of `DREAMER_SINKS`, or the person's computer. */
+function sinkIdFor(proposal: DreamerSinkProposal): DreamerSinkId | null {
+  const sink = sinkFor(proposal);
+  if (sink) return sink.id;
+  return acceptsOnDevice(proposal) ? DEVICE_SINK : null;
+}
+
+function toDeviceProposal(proposal: DreamerProposal): DreamerDeviceProposal {
+  const change = DreamerProposalChangeSchema.parse(proposal.body);
+  return {
+    id: proposal.id,
+    changeKind: proposal.changeKind,
+    target: proposal.target,
+    why: change.lesson,
+    edits: change.edits,
+    references: change.new_skill?.references ?? [],
+    sessionsN: proposal.sessionsN,
+    sessionsM: proposal.sessionsM,
+    url: new URL(
+      `/dreamer/proposals/${proposal.id}`,
+      config.frontendBaseUrl,
+    ).toString(),
+    apply: proposal.apply,
+  };
 }
 
 function toSinkProposal(row: {

@@ -8,28 +8,19 @@ import {
   Laptop,
   Loader2,
 } from "lucide-react";
-import Link from "@/components/link";
-import { useCredentialsPageHref } from "@/components/settings-link";
 import { Button } from "@/components/ui/button";
 import {
   InlineNotice,
   InlineNoticeBody,
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
-import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
-import {
-  type DreamerProposal,
-  useApplyDreamerProposal,
-  useDreamerSettings,
-} from "./dreamer.query";
+import { type DreamerProposal, useApplyDreamerProposal } from "./dreamer.query";
 import { pullRequestLabel } from "./dreamer.utils";
 
 /**
  * Under a change a Sink can apply. A shared one: a button that opens its pull
  * request, then the pull request's link. A failed try shows why, with a
- * button to try again, and a link to the Credentials page while the viewer
- * has not connected the personal credential that opens pull requests.
- * Without a Sink (none applies it, it is labeled bad, or a newer proposal
+ * button to try again. Without a Sink (none applies it, it is labeled bad, or a newer proposal
  * supersedes it) there is no button, only an apply made before. A personal
  * change to a file in the person's home folder: a button that has the
  * person's computer apply it.
@@ -121,14 +112,6 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
 
 function OpenPullRequest({ proposal }: { proposal: DreamerProposal }) {
   const applyProposal = useApplyDreamerProposal();
-  const settings = useDreamerSettings();
-  const credentials = useRuntimeCredentials();
-  const credentialsHref = useCredentialsPageHref();
-  const credential = credentials.data?.find(
-    ({ id }) => id === settings.data?.pullRequestCredentialId,
-  );
-  const mustConnect =
-    credential?.allowPersonal === true && !credential.personalConfigured;
   const { apply } = proposal;
   if (!proposal.sink && !apply) return null;
 
@@ -174,11 +157,6 @@ function OpenPullRequest({ proposal }: { proposal: DreamerProposal }) {
           data-slot="inline-notice-action"
           className="ml-auto flex flex-wrap items-center gap-2"
         >
-          {mustConnect ? (
-            <Button asChild size="sm" variant="outline">
-              <Link href={credentialsHref}>Open Credentials</Link>
-            </Button>
-          ) : null}
           {proposal.sink ? openButton("Try again", "outline") : null}
         </div>
       </InlineNotice>

@@ -93,33 +93,28 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     });
   }
 
-  /** Save the Dreamer settings as `user`, with this credential for pull requests. */
-  async function chooseCredential(user: { id: string }, credentialId: string) {
-    const {
-      pullRequestCredentialId: _,
-      defaultThresholds: __,
-      updatedAt: ___,
-      ...body
-    } = (
-      await ctx.app.inject({
-        method: "GET",
-        url: "/api/dreamer/settings",
-        headers: ctx.as(user),
-      })
-    ).json();
+  /**
+   * Save the repository access as `user`: this GitHub App or token, and the
+   * repositories it reads and opens pull requests in.
+   */
+  function chooseCredential(
+    user: { id: string },
+    credentialId: string,
+    repoAllowlist: string[] | null = [REPO],
+  ) {
     return ctx.app.inject({
       method: "PUT",
-      url: "/api/dreamer/settings",
+      url: "/api/dreamer/settings/repo-access",
       headers: ctx.as(user),
-      payload: { ...body, pullRequestCredentialId: credentialId },
+      payload: { githubAppConfigId: credentialId, repoAllowlist },
     });
   }
 
-  /** An organization GitHub App for pull requests, Alice's, chosen by her. */
+  /** An organization GitHub App for the archestra repo, chosen by an admin. */
   async function chooseGithubApp() {
     const definition = await createRuntimeCredentialDefinition({
       organizationId: ctx.organizationId,
-      userId: ctx.alice.id,
+      userId: ctx.admin.id,
       definition: {
         description: "",
         icon: null,
@@ -141,14 +136,14 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       scope: "organization",
       value: privateKey.export({ type: "pkcs1", format: "pem" }).toString(),
     });
-    const unknown = await chooseCredential(ctx.alice, crypto.randomUUID());
+    const unknown = await chooseCredential(ctx.admin, crypto.randomUUID());
     expect(unknown.statusCode).toBe(400);
-    // Choosing a credential takes access to it: Max has none to this one.
-    const noAccess = await chooseCredential(ctx.member, definition.id);
-    expect(noAccess.statusCode).toBe(403);
-    const saved = await chooseCredential(ctx.alice, definition.id);
+    // Only who changes the organization's settings chooses it.
+    const member = await chooseCredential(ctx.member, definition.id);
+    expect(member.statusCode).toBe(403);
+    const saved = await chooseCredential(ctx.admin, definition.id);
     expect(saved.statusCode, saved.body).toBe(200);
-    expect(saved.json().pullRequestCredentialId).toBe(definition.id);
+    expect(saved.json().githubAppConfigId).toBe(definition.id);
   }
 
   test("a new skill is written where the Curator put it, with its references; a second click opens nothing more", async () => {
@@ -290,42 +285,48 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     expect(github.pulls).toHaveLength(0);
   });
 
-  test("a personal credential opens the pull request as the person who clicks; who has not connected it is told to", async () => {
+  test("a GitHub token opens the pull request, only in a listed repository", async () => {
     const token = await createRuntimeCredentialDefinition({
       organizationId: ctx.organizationId,
-      userId: ctx.member.id,
+      userId: ctx.admin.id,
       definition: {
         description: "",
         icon: null,
         key: "pr-token",
         name: "PR token",
         kind: "secret",
-        allowPersonal: true,
-        allowOrganization: false,
+        allowPersonal: false,
+        allowOrganization: true,
       },
     });
     await RuntimeCredentialConnectionModel.upsert({
       organizationId: ctx.organizationId,
-      userId: ctx.member.id,
+      userId: null,
       credentialId: "pr-token",
-      scope: "personal",
-      value: "ghp_max",
+      scope: "organization",
+      value: "ghp_org",
     });
-    expect((await chooseCredential(ctx.member, token.id)).statusCode).toBe(200);
     const id = await propose({
       target: "AGENTS.md",
       edits: [{ old: "", new: "- Ask before pushing.\n" }],
     });
 
-    expect((await apply(ctx.alice, id)).json()).toMatchObject({
+    const other = await chooseCredential(ctx.admin, token.id, [
+      "github.com/archestra-ai/other",
+    ]);
+    expect(other.statusCode, other.body).toBe(200);
+    expect((await apply(ctx.member, id)).json()).toMatchObject({
       state: "failed",
-      error: "Connect PR token on the Credentials page, then try again.",
+      error: `Add ${REPO} to the repositories under Repository access in the Dreamer settings, then try again.`,
     });
+    expect(github.pulls).toHaveLength(0);
+
+    expect((await chooseCredential(ctx.admin, token.id)).statusCode).toBe(200);
     expect((await apply(ctx.member, id)).json()).toMatchObject({
       state: "done",
       error: null,
     });
-    expect(github.pullAuthorizations).toEqual(["Bearer ghp_max"]);
+    expect(github.pullAuthorizations).toEqual(["Bearer ghp_org"]);
   });
 
   test("a failure is kept with its reason and tried again on the next click", async () => {
@@ -338,7 +339,7 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     expect(failed.json()).toMatchObject({
       state: "failed",
       url: null,
-      error: expect.stringContaining("No credential is chosen"),
+      error: expect.stringContaining("No GitHub App or GitHub token is chosen"),
     });
 
     await chooseGithubApp();

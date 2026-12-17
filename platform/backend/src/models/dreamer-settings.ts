@@ -26,8 +26,6 @@ class DreamerSettingsModel {
     grouperModelId: string | null;
     minerBatch: boolean;
     thresholds: DreamerThresholds;
-    /** Left out: unchanged. */
-    pullRequestCredentialId?: string | null;
   }) {
     const table = schema.dreamerSettingsTable;
     const { organizationId, ...fields } = params;

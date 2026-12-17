@@ -17,7 +17,6 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useLlmModels } from "@/lib/llm-models.query";
 import { useAvailableLlmProviderApiKeys } from "@/lib/llm-provider-api-keys.query";
 import { useOrganization } from "@/lib/organization.query";
-import { useRuntimeCredentials } from "@/lib/runtime-credentials.query";
 import {
   type DreamerRepoAccess,
   type DreamerSettings,
@@ -26,15 +25,15 @@ import {
   useDreamerRepoAccess,
   useDreamerSettings,
   useGithubAppConfigs,
+  useGithubPats,
   useSaveDreamerRepoAccess,
   useSaveDreamerSettings,
 } from "./dreamer.query";
 
 /**
  * The organization's dreamer settings: the LLM key and the model of the
- * Miner and of the run, the Grouper's model, the Miner's batching, the
- * thresholds of the steps, and the credential that opens pull requests; for
- * admins, the repository access too.
+ * Miner and of the run, the Grouper's model, the Miner's batching, and the
+ * thresholds of the steps; for admins, the repository access too.
  */
 export function SettingsTab() {
   const settings = useDreamerSettings();
@@ -191,13 +190,6 @@ function SettingsForm({ settings }: { settings: DreamerSettings }) {
         </div>
       </section>
 
-      <PullRequestCredential
-        value={form.pullRequestCredentialId ?? null}
-        onChange={(pullRequestCredentialId) =>
-          setForm({ ...form, pullRequestCredentialId })
-        }
-      />
-
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={!valid || save.isPending}>
           Save
@@ -328,8 +320,9 @@ function useKeyModelOptions(keyId: string | null) {
 }
 
 /**
- * Admins only: the GitHub App the Curator reads private repositories with,
- * and the only repositories it reads. Saved apart from the settings above.
+ * Admins only: the GitHub App or GitHub token that the Curator reads the
+ * listed repositories with and that opens pull requests in them, and those
+ * repositories. Saved apart from the settings above.
  */
 function RepoAccessSection() {
   const access = useDreamerRepoAccess(true);
@@ -348,6 +341,7 @@ function RepoAccessSection() {
 function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
   const save = useSaveDreamerRepoAccess();
   const apps = useGithubAppConfigs(true);
+  const tokens = useGithubPats(true);
   const [appId, setAppId] = useState(access.githubAppConfigId);
   const [allowlist, setAllowlist] = useState(
     (access.repoAllowlist ?? []).join("\n"),
@@ -374,24 +368,38 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
     >
       <h2 className="text-base font-semibold">Repository access</h2>
       <p className="text-sm text-muted-foreground">
-        The Curator reads a repository to check its proposals. Only the
-        repositories listed below are read with the GitHub App. Anyone in the
-        organization whose sessions mention a listed repository can see
-        proposals derived from it. With no list, the Curator reads public
-        github.com repositories only, anonymously.
+        The Curator reads a repository to check its proposals, and Open pull
+        request opens the pull request of a shared change in it. Both use the
+        GitHub App or GitHub token below, and only in the repositories listed
+        below. Anyone in the organization whose sessions mention a listed
+        repository can see proposals derived from it. With no list, the Curator
+        reads public github.com repositories only, anonymously, and no pull
+        request opens.
       </p>
       <div className="flex flex-col gap-1.5">
-        <Label htmlFor="dreamer-github-app">GitHub App</Label>
+        <Label htmlFor="dreamer-github-app">GitHub App or token</Label>
         <SearchableSelect
           id="dreamer-github-app"
           value={appId ?? NO_APP}
           onValueChange={(value) => setAppId(value === NO_APP ? null : value)}
-          items={(apps.data ?? []).map((app) => ({
-            value: app.id,
-            label: app.name,
-          }))}
+          items={[
+            ...(apps.data ?? []).map((app) => ({
+              value: app.id,
+              label: app.name,
+              description: "GitHub App",
+            })),
+            ...(tokens.data ?? []).map((token) => ({
+              value: token.id,
+              label: token.name,
+              description: "GitHub token",
+            })),
+          ]}
           pinnedItems={[{ value: NO_APP, label: "None" }]}
-          placeholder={apps.isPending ? "Loading..." : "Select a GitHub App"}
+          placeholder={
+            apps.isPending || tokens.isPending
+              ? "Loading..."
+              : "Select a GitHub App or token"
+          }
           className="w-full sm:w-80"
         />
       </div>
@@ -406,7 +414,8 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
         />
         <p className="text-xs text-muted-foreground">
           One per line, as host/owner/repo. Empty: no repository is read with
-          the App.
+          the App or token. To open pull requests, it needs write access to
+          their contents and pull requests.
         </p>
       </div>
       <div className="flex gap-2">
@@ -420,56 +429,6 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
 
 const NO_APP = "none";
 
-/**
- * The credential that opens pull requests with shared changes: a GitHub App,
- * a GitHub sign-in or a GitHub token. A personal one opens them as the person
- * who clicks.
- */
-function PullRequestCredential(props: {
-  value: string | null;
-  onChange: (value: string | null) => void;
-}) {
-  const credentials = useRuntimeCredentials();
-  const items = (credentials.data ?? [])
-    .filter((credential) => PULL_REQUEST_KINDS.has(credential.kind))
-    .map((credential) => ({
-      value: credential.id,
-      label: credential.name,
-      description: credential.allowPersonal
-        ? "Personal: opens it as the person who clicks"
-        : "Organization",
-    }));
-  return (
-    <section className="flex flex-col gap-4">
-      <h2 className="text-base font-semibold">Pull requests</h2>
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="dreamer-pull-request-credential">Credential</Label>
-        <SearchableSelect
-          id="dreamer-pull-request-credential"
-          className="w-full sm:w-80"
-          value={props.value ?? NO_CREDENTIAL}
-          onValueChange={(value) =>
-            props.onChange(value === NO_CREDENTIAL ? null : value)
-          }
-          items={items}
-          pinnedItems={[{ value: NO_CREDENTIAL, label: "None" }]}
-          placeholder={credentials.isPending ? "Loading…" : "None"}
-        />
-        <p className="text-xs text-muted-foreground">
-          Opens the pull request of a shared change when you click Open pull
-          request on it. It needs write access to the repo's contents and pull
-          requests. A personal credential opens it as you, once you connect it.
-        </p>
-      </div>
-    </section>
-  );
-}
-
-const NO_CREDENTIAL = "none";
-
-/** The credential kinds that give a GitHub token. */
-const PULL_REQUEST_KINDS = new Set(["github_app", "github_app_user", "secret"]);
-
 function inputOf(settings: DreamerSettings): DreamerSettingsInput {
   return {
     minerLlmApiKeyId: settings.minerLlmApiKeyId,
@@ -479,6 +438,5 @@ function inputOf(settings: DreamerSettings): DreamerSettingsInput {
     grouperModelId: settings.grouperModelId,
     minerBatch: settings.minerBatch,
     thresholds: settings.thresholds,
-    pullRequestCredentialId: settings.pullRequestCredentialId,
   };
 }

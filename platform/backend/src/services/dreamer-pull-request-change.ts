@@ -146,7 +146,8 @@ export function pullRequestText(params: {
  * The repo as `host/owner/repo`: the Curator stores it so; a git remote
  * (a proposal from before) is read the same way.
  */
-function canonicalOf(repo: string | null): string | null {
+/** The canonical `host/owner/repo` of a proposal's repo, or null. */
+export function canonicalOf(repo: string | null): string | null {
   if (repo === null) return null;
   return (
     canonicalRepoOf(repo) ??

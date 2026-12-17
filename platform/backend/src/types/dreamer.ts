@@ -314,12 +314,6 @@ export const PutDreamerSettingsBodySchema = z
      */
     minerBatch: z.boolean(),
     thresholds: DreamerThresholdsSchema,
-    /**
-     * The credential that opens pull requests with shared changes: a GitHub
-     * App, a GitHub sign-in or a GitHub token. A personal one opens them as
-     * the person who clicks. Left out: unchanged.
-     */
-    pullRequestCredentialId: z.string().uuid().nullable().optional(),
   })
   .refine(
     (body) =>
@@ -339,8 +333,6 @@ export const DreamerSettingsSchema = z.object({
   grouperModelId: z.string().uuid().nullable(),
   minerBatch: z.boolean(),
   thresholds: DreamerThresholdsSchema,
-  /** The GitHub credential that opens pull requests with shared changes. */
-  pullRequestCredentialId: z.string().uuid().nullable(),
   /** The pipeline's own thresholds. */
   defaultThresholds: DreamerThresholdsSchema,
   updatedAt: z.date().nullable(),
@@ -353,7 +345,11 @@ export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
  * organization admins read or change it.
  */
 export const DreamerRepoAccessSchema = z.object({
-  /** A GitHub App config of the organization; null reads public repos only. */
+  /**
+   * A GitHub App or a GitHub token of the organization: it reads the listed
+   * repositories and opens the pull requests of shared changes in them. Null
+   * reads public repos only, and opens no pull request.
+   */
   githubAppConfigId: z.string().uuid().nullable(),
   /**
    * The only repositories the App reads, as canonical `host/owner/repo`; a

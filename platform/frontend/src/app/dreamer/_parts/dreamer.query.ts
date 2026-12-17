@@ -499,8 +499,6 @@ export type DreamerSettingsInput = {
   /** Mine through OpenRouter's Batch API where the Miner's model allows it. */
   minerBatch: boolean;
   thresholds: DreamerThresholds;
-  /** The credential that opens pull requests with shared changes. */
-  pullRequestCredentialId: string | null;
 };
 
 export type DreamerSettings = DreamerSettingsInput & {
@@ -610,7 +608,20 @@ export function useSaveDreamerRepoAccess() {
   });
 }
 
-/** The organization's GitHub Apps, for the Curator's repository access. */
+/** The organization's GitHub tokens, for the repository access. */
+export function useGithubPats(enabled: boolean) {
+  return useQuery({
+    enabled,
+    queryKey: ["github-pats"] as const,
+    queryFn: async () => {
+      const { data, error } = await archestraApiSdk.listGithubPats();
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+  });
+}
+
+/** The organization's GitHub Apps, for the repository access. */
 export function useGithubAppConfigs(enabled: boolean) {
   return useQuery({
     enabled,

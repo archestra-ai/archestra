@@ -13621,12 +13621,6 @@
           "notNull": true,
           "default": false
         },
-        "pull_request_credential_id": {
-          "name": "pull_request_credential_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "thresholds": {
           "name": "thresholds",
           "type": "jsonb",
@@ -13728,19 +13722,6 @@
           "tableTo": "credential_definitions",
           "columnsFrom": [
             "github_app_config_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "dreamer_settings_pull_request_credential_id_credential_definitions_id_fk": {
-          "name": "dreamer_settings_pull_request_credential_id_credential_definitions_id_fk",
-          "tableFrom": "dreamer_settings",
-          "tableTo": "credential_definitions",
-          "columnsFrom": [
-            "pull_request_credential_id"
           ],
           "columnsTo": [
             "id"

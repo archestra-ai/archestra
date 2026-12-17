@@ -5,6 +5,7 @@ import DreamerSettingsModel from "@/models/dreamer-settings";
 import {
   acceptsPullRequest,
   applyEdits,
+  canonicalOf,
   hostRepoOf,
   pullRequestText,
   referencePath,
@@ -19,34 +20,39 @@ import {
 
 /**
  * The pull request Sink: one pull request per shared change, in the repo and
- * the file the Curator chose, with the credential the Dreamer settings name:
- * an organization one (a GitHub App or a token), or a personal one, which
- * opens it as the person who clicks, with their own connection. The edits
- * are applied to the file on the default branch (an edit whose text is no
- * longer there adds its new text at the end, named in the description). It
- * finishes once the pull request is open: reviewing and merging it is the
- * repo's.
+ * the file the Curator chose, with the GitHub App or GitHub token the
+ * Dreamer settings name for repository access, and only in a repo they
+ * list: a repo name comes from sessions, so an unlisted one never gets the
+ * credential. The edits are applied to the file on the default branch (an
+ * edit whose text is no longer there adds its new text at the end, named in
+ * the description). It finishes once the pull request is open: reviewing
+ * and merging it is the repo's.
  */
 export const dreamerPullRequestSink: DreamerSink = {
   id: "pull_request",
 
   accepts: acceptsPullRequest,
 
-  async apply({ organizationId, userId, proposal }) {
+  async apply({ organizationId, proposal }) {
     const settings = await DreamerSettingsModel.find(organizationId);
-    if (!settings?.pullRequestCredentialId) {
+    if (!settings?.githubAppConfigId) {
       throw new DreamerSinkError(
-        "No credential is chosen for pull requests. Choose one in the Dreamer settings.",
+        "No GitHub App or GitHub token is chosen. Choose one under Repository access in the Dreamer settings.",
+      );
+    }
+    const repo = canonicalOf(proposal.repo);
+    if (!repo || !settings.repoAllowlist?.includes(repo)) {
+      throw new DreamerSinkError(
+        `Add ${repo ?? "the repository"} to the repositories under Repository access in the Dreamer settings, then try again.`,
       );
     }
     const access = await resolveGitCredentialAccess({
       organizationId,
-      credentialId: settings.pullRequestCredentialId,
-      userId,
+      credentialId: settings.githubAppConfigId,
     });
     if (access.host.provider !== "github") {
       throw new DreamerSinkError(
-        "The credential for pull requests is not a GitHub one.",
+        "The credential under Repository access is not a GitHub one.",
       );
     }
     return openPullRequest({

@@ -14,6 +14,7 @@ import {
   type BatteryChanges,
   type BatteryTableRow,
   batteryChanges,
+  batteryRow,
   launchBattery,
   useBatteryData,
 } from "@/app/openappa/_parts/batteries-panel";
@@ -144,12 +145,9 @@ export default function NextGuardrailsBatteriesPage() {
       ? (catalog.data.find((entry) => entry.id === catalogId)?.name ??
         "Removed server")
       : "";
-  const rows: BatteryTableRow[] = batteries.data.map((summary) => ({
-    name: summary.name,
-    summary,
-    included:
-      policy.batteries.find((entry) => entry.name === summary.name) ?? null,
-  }));
+  const rows: BatteryTableRow[] = batteries.data.map((summary) =>
+    batteryRow(summary, policy),
+  );
   const query = search.trim().toLowerCase();
   const filteredRows = rows.filter(
     (row) =>

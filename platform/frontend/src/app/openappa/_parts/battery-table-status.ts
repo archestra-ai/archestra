@@ -1,5 +1,10 @@
+import { isBuiltInCatalogId } from "@archestra/shared";
 import type { PolicyBattery } from "@/lib/openappa-batteries.query";
-import type { BatteryTableStatus } from "./battery-status";
+import { batteryDisplayName } from "./battery-display-name";
+import type {
+  BatteryEnvironmentStatus,
+  BatteryTableStatus,
+} from "./battery-status";
 
 /**
  * A battery's table status, from the status the current policy text gives it.
@@ -24,6 +29,89 @@ export function batteryTableStatus(
     case "refused":
       return "configured";
   }
+}
+
+/**
+ * The servers of one named environment a battery rules. A server names its
+ * environment where servers of one name are told apart; one that names none
+ * is placed by its catalog entry.
+ */
+export function batteryServersIn(params: {
+  battery: Pick<PolicyBattery, "servers"> | null;
+  /** The environment's id. */
+  environment: string;
+  /** The id of the environment a catalog entry is in, when that is known. */
+  environmentOf: (catalogId: string) => string | null | undefined;
+}): PolicyBattery["servers"] {
+  const { battery, environment, environmentOf } = params;
+  return (battery?.servers ?? []).filter((server) =>
+    server.environment === null
+      ? server.catalogId !== null &&
+        environmentOf(server.catalogId) === environment
+      : server.environment === environment,
+  );
+}
+
+/**
+ * A battery's table status for one named environment: its own connection
+ * where its policy includes the battery, ready or not, and otherwise the
+ * organization's, which it follows where that one rules a server of it.
+ */
+export function batteryEnvironmentStatus(params: {
+  battery: PolicyBattery | null;
+  /** The environment's id. */
+  environment: string;
+  environmentOf: (catalogId: string) => string | null | undefined;
+}): BatteryEnvironmentStatus {
+  const { battery, environment } = params;
+  if (!battery) return "not_connected";
+  const connection = battery.connections.find(
+    (candidate) => candidate.environment === environment,
+  );
+  if (connection) return connection.ready ? "own" : "credential";
+  if (!battery.organization) return "not_connected";
+  // A battery that rules the organization rules every environment's calls,
+  // and so does one bound to a built-in server, which serves them all.
+  return battery.scope === "organization" ||
+    battery.servers.some(
+      (server) =>
+        server.catalogId !== null && isBuiltInCatalogId(server.catalogId),
+    ) ||
+    batteryServersIn(params).length > 0
+    ? "follows"
+    : "not_connected";
+}
+
+/** How an environment's status reads in the table. */
+export function batteryEnvironmentStatusLabel(params: {
+  status: BatteryEnvironmentStatus;
+  /** The built-in environment's name. */
+  builtInName: string;
+}): string {
+  switch (params.status) {
+    case "own":
+      return "Own connection";
+    case "credential":
+      return "Needs a credential";
+    case "follows":
+      return `Follows ${params.builtInName}`;
+    case "not_connected":
+      return "Not connected";
+  }
+}
+
+/** What an environment's problem status means and what to do; null for the rest. */
+export function batteryEnvironmentStatusHint(params: {
+  status: BatteryEnvironmentStatus;
+  /** The battery's name. */
+  battery: string;
+  /** The environment's name. */
+  environment: string;
+}): string | null {
+  const { status, battery, environment } = params;
+  return status === "credential"
+    ? `Choose a credential for ${environment}. Until then, ${batteryDisplayName(battery)} in ${environment} works as it did before.`
+    : null;
 }
 
 const ADD_VALUE = "Add the value in Settings › Credentials.";

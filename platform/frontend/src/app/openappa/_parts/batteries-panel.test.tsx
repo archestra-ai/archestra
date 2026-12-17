@@ -25,7 +25,10 @@ import {
   test,
   vi,
 } from "vitest";
-import { useHasPermissions } from "@/lib/auth/auth.query";
+import {
+  useHasPermissions,
+  useScopedCapabilities,
+} from "@/lib/auth/auth.query";
 import { usePathname, useRouter, useSearchParams } from "@/lib/navigation";
 import {
   type OpenAppaBatteryChange,
@@ -128,6 +131,8 @@ const declaredGithub = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
       },
     ],
     helpers: ["github_read_repo"],
+    organization: true,
+    connections: [],
     ...fields,
   });
 /** A declared battery the enforced composition holds as it is declared, unless `served` says otherwise. */
@@ -153,6 +158,7 @@ const emptyDeclarations = (
   composition: CURRENT,
   managedInGithub: false,
   credentialBindings: [],
+  environmentCredentialBindings: [],
   ...fields,
 });
 const credential = {
@@ -173,6 +179,67 @@ const credential = {
   personalConfigured: false,
   organizationConfigured: true,
 };
+
+type PolicyEnvironment =
+  archestraApiTypes.GetGuardrailsPolicyEnvironmentsResponses["200"][number];
+/** One environment as the policy lists it; `default` is the built-in one. */
+const listedEnvironment = (
+  id: string,
+  name: string,
+  fields: Partial<PolicyEnvironment> = {},
+): PolicyEnvironment => ({
+  id,
+  name,
+  isDefault: id === "default",
+  newServersDefault: id === "default",
+  hasOverrides: false,
+  revision: 0,
+  servers: 1,
+  canUpdate: true,
+  ...fields,
+});
+/** A named environment, beside the built-in one. */
+const production = "2f1e0d9c-8b7a-4f6e-9d5c-4b3a2f1e0d9c";
+const GITHUB_TOKEN = "APPA_PROVIDER_GITHUB_TOKEN";
+type Connection = PolicyBattery["connections"][number];
+/** Production's own connection of a battery, ready unless a field says otherwise. */
+const productionConnection = (
+  fields: Partial<Connection> = {},
+): Connection => ({
+  environment: production,
+  status: "active",
+  ready: true,
+  credentials: [{ variable: GITHUB_TOKEN, key: "github-token" }],
+  servers: [
+    { target: "docs", environment: production, catalogId: otherCatalogId },
+  ],
+  ...fields,
+});
+/**
+ * Default and Production: Code is in the built-in environment, Docs and
+ * Fresh are in Production. The page opens on Production unless told not to.
+ */
+function withProduction(
+  options: { open?: boolean; fields?: Partial<PolicyEnvironment> } = {},
+) {
+  if (options.open !== false)
+    url = new URLSearchParams({ environment: production });
+  server.use(
+    http.get(`${baseUrl}/api/guardrails-policy/environments`, () =>
+      HttpResponse.json([
+        listedEnvironment("default", "Default"),
+        listedEnvironment(production, "Production", options.fields),
+      ]),
+    ),
+    http.get(`${baseUrl}/api/internal_mcp_catalog`, () =>
+      HttpResponse.json([
+        { id: catalogId, name: "Code", environmentId: null },
+        { id: otherCatalogId, name: "Docs", environmentId: production },
+        { id: freshCatalogId, name: "Fresh", environmentId: production },
+      ]),
+    ),
+  );
+}
 
 /** Every permission the panel asks about is held. */
 function grantEverything() {
@@ -296,6 +363,10 @@ beforeEach(() => {
     http.get(`${baseUrl}/api/credentials`, () =>
       HttpResponse.json([credential]),
     ),
+    // The built-in environment alone, unless a test adds another.
+    http.get(`${baseUrl}/api/guardrails-policy/environments`, () =>
+      HttpResponse.json([listedEnvironment("default", "Default")]),
+    ),
     http.get(`${baseUrl}/api/agents/chat-roster`, () =>
       HttpResponse.json([keeper]),
     ),
@@ -327,7 +398,7 @@ function show() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <BatteriesPanel />
     </QueryClientProvider>,
@@ -743,6 +814,8 @@ const declaredJev = (fields: Partial<PolicyBattery> = {}): PolicyBattery =>
       },
     ],
     helpers: ["jev-annotator.py"],
+    organization: true,
+    connections: [],
     ...fields,
   });
 
@@ -2082,4 +2155,573 @@ test("pagination shows the next page and search returns to the first", async () 
   expect(
     screen.getAllByRole("button", { name: "Go to previous page" })[0],
   ).toBeDisabled();
+});
+
+test("one environment leaves nothing to choose", async () => {
+  show();
+  await tableRow("github");
+  expect(
+    screen.queryByRole("combobox", { name: "Environment" }),
+  ).not.toBeInTheDocument();
+});
+
+test("choosing an environment keeps it in the URL and shows each battery as that environment has it", async () => {
+  const named = (name: string) => ({ ...githubBattery(), name });
+  batteries = [
+    githubBattery(),
+    named("linear"),
+    named("notion"),
+    named("sentry"),
+  ];
+  declarations = emptyDeclarations({
+    batteries: [
+      // Production connects it for itself, with every credential.
+      declaredGithub({ connections: [productionConnection()] }),
+      // Only Production connects it, and it has no credential yet.
+      declaredGithub({
+        name: "linear",
+        entry: "batteries/linear/appa.toml",
+        organization: false,
+        servers: [],
+        connections: [
+          productionConnection({
+            ready: false,
+            status: "missing_credentials",
+            credentials: [{ variable: GITHUB_TOKEN, key: null }],
+            servers: [],
+          }),
+        ],
+      }),
+      // The organization's connection rules a server of Production.
+      declaredGithub({
+        name: "notion",
+        entry: "batteries/notion/appa.toml",
+        status: "active",
+        servers: [
+          {
+            target: "docs",
+            environment: production,
+            catalogId: otherCatalogId,
+          },
+        ],
+      }),
+    ],
+  });
+  withProduction({ open: false });
+  show();
+
+  // The built-in environment reads the organization's policy: a battery
+  // only another environment connects is not included there.
+  expect(await tableRow("linear")).toHaveTextContent("Not configured");
+  expect(await tableRow("github")).toHaveTextContent(
+    "Credential not configured",
+  );
+
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole("combobox", { name: "Environment" }),
+  );
+  await user.click(screen.getByRole("option", { name: /^Production/ }));
+  expect(url.get("environment")).toBe(production);
+
+  await waitFor(async () =>
+    expect(await tableRow("github")).toHaveTextContent("Own connection"),
+  );
+  expect(await tableRow("notion")).toHaveTextContent("Follows Default");
+  expect(await tableRow("sentry")).toHaveTextContent("Not connected");
+  const waiting = within(await tableRow("linear")).getByText(
+    "Needs a credential",
+  );
+  await user.hover(waiting);
+  expect(
+    (
+      await screen.findAllByText(
+        "Choose a credential for Production. Until then, linear in Production works as it did before.",
+      )
+    )[0],
+  ).toBeInTheDocument();
+  // Removing a battery from the organization's policy is not offered here.
+  expect(
+    screen.queryByRole("button", { name: "Remove from policy github" }),
+  ).not.toBeInTheDocument();
+
+  // The status filter reads the environment's status too.
+  await user.click(screen.getByRole("combobox", { name: "Filter by status" }));
+  await user.click(screen.getByRole("option", { name: "Needs attention" }));
+  await waitFor(() =>
+    expect(screen.queryByText("notion")).not.toBeInTheDocument(),
+  );
+  expect(await tableRow("linear")).toBeVisible();
+});
+
+test("the organization's view of a battery names the environments with their own connection and the keys they read", async () => {
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        connections: [
+          productionConnection({
+            credentials: [{ variable: GITHUB_TOKEN, key: "production-token" }],
+          }),
+        ],
+      }),
+    ],
+  });
+  withProduction({ open: false });
+  show();
+  const dialog = await entry("github");
+  const section = await within(dialog).findByRole("region", {
+    name: "Environments with their own connection",
+  });
+  expect(await within(section).findByText("Production")).toBeVisible();
+  expect(within(section).getByText("production-token")).toBeVisible();
+  // The organization's connection has no card to choose between.
+  expect(
+    within(dialog).queryByRole("region", { name: "Connection" }),
+  ).not.toBeInTheDocument();
+});
+
+test("an environment that follows the organization shows its credential unchanged and attaches its own servers through the organization's policy", async () => {
+  let body: unknown;
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        status: "active",
+        servers: [{ target: "code", environment: "default", catalogId }],
+        credentials: [
+          {
+            variable: GITHUB_TOKEN,
+            key: "github-token",
+            source: "binding",
+            readers: ["github"],
+          },
+        ],
+      }),
+    ],
+  });
+  withProduction();
+  server.use(
+    http.post(
+      `${baseUrl}/api/openappa/battery-installs`,
+      async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(declarations.batteries[0]);
+      },
+    ),
+  );
+  show();
+  const dialog = await entry("github");
+  const follow = await within(dialog).findByRole("radio", {
+    name: "Follow Default",
+  });
+  expect(follow).toBeChecked();
+  expect(follow).toHaveAccessibleDescription(
+    "Lookups use the organization's credential, github-token. Nothing to set up.",
+  );
+  expect(
+    within(dialog).getByRole("radio", { name: "Production's own" }),
+  ).toHaveAccessibleDescription(
+    "Lookups use a credential you choose. Only servers in Production use it.",
+  );
+  // The organization's key is read here, and changed where it is chosen.
+  expect(
+    within(dialog).getByRole("combobox", { name: GITHUB_TOKEN }),
+  ).toBeDisabled();
+  expect(dialog).toHaveTextContent(
+    "These are the organization's credentials. Switch to Default to change them.",
+  );
+  // Only Production's servers are listed and offered.
+  expect(dialog).toHaveTextContent(
+    "Not attached to a server in Production yet.",
+  );
+  const user = userEvent.setup();
+  await user.click(
+    within(dialog).getByRole("combobox", { name: "MCP server" }),
+  );
+  expect(screen.queryByRole("option", { name: "Code" })).toBeNull();
+  await user.click(screen.getByRole("option", { name: "Docs" }));
+  await user.click(await screen.findByRole("button", { name: "Attach" }));
+  await waitFor(() =>
+    expect(body).toEqual({ batteryName: "github", catalogId: otherCatalogId }),
+  );
+});
+
+test("an environment's own connection binds its credential for that environment and attaches its servers in its own policy", async () => {
+  let body: unknown;
+  let bound: unknown;
+  let organizationBound = false;
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        status: "active",
+        servers: [{ target: "code", environment: "default", catalogId }],
+      }),
+    ],
+  });
+  withProduction();
+  server.use(
+    http.put(`${baseUrl}/api/openappa/credential-bindings/:variable`, () => {
+      organizationBound = true;
+      return HttpResponse.json(declarations);
+    }),
+    http.put(
+      `${baseUrl}/api/openappa/environments/:environment/credential-bindings/:variable`,
+      async ({ request, params }) => {
+        bound = { ...params, body: await request.json() };
+        declarations = {
+          ...declarations,
+          environmentCredentialBindings: [
+            {
+              environment: production,
+              variable: GITHUB_TOKEN,
+              key: "github-token",
+            },
+          ],
+        };
+        return HttpResponse.json(declarations);
+      },
+    ),
+    http.post(
+      `${baseUrl}/api/openappa/battery-installs`,
+      async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(declarations.batteries[0]);
+      },
+    ),
+  );
+  show();
+  const dialog = await entry("github");
+  const user = userEvent.setup();
+  await user.click(
+    await within(dialog).findByRole("radio", { name: "Production's own" }),
+  );
+  await user.click(
+    await within(dialog).findByRole("combobox", { name: GITHUB_TOKEN }),
+  );
+  await user.click(screen.getByRole("option", { name: "GitHub token" }));
+  await waitFor(() =>
+    expect(bound).toEqual({
+      environment: production,
+      variable: GITHUB_TOKEN,
+      body: { key: "github-token" },
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("combobox", { name: GITHUB_TOKEN }),
+    ).toHaveTextContent("GitHub token"),
+  );
+  // A key chosen on the way to a server is not said to be left behind.
+  expect(dialog).not.toHaveTextContent("is not in use");
+
+  await user.click(
+    within(dialog).getByRole("combobox", { name: "MCP server" }),
+  );
+  await user.click(screen.getByRole("option", { name: "Docs" }));
+  await user.click(await screen.findByRole("button", { name: "Attach" }));
+  await waitFor(() =>
+    expect(body).toEqual({
+      batteryName: "github",
+      catalogId: otherCatalogId,
+      connection: "own",
+    }),
+  );
+  expect(organizationBound).toBe(false);
+});
+
+test("whoever may change an environment's connection chooses its credential among the ones they may use, without use of every credential", async () => {
+  let bound: unknown;
+  // Everything but use of every credential: they may use one credential alone.
+  vi.mocked(useHasPermissions).mockImplementation(
+    (query) =>
+      ({
+        data: !(
+          "credential" in query &&
+          (query.credential as string[]).includes("use")
+        ),
+      }) as ReturnType<typeof useHasPermissions>,
+  );
+  vi.mocked(useScopedCapabilities).mockReturnValue({
+    data: [{ resource: "credential", action: "use", scope: "cred-1" }],
+  } as ReturnType<typeof useScopedCapabilities>);
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        status: "active",
+        servers: [{ target: "code", environment: "default", catalogId }],
+      }),
+    ],
+  });
+  withProduction();
+  server.use(
+    http.get(`${baseUrl}/api/credentials`, () =>
+      HttpResponse.json([
+        credential,
+        {
+          ...credential,
+          id: "cred-2",
+          key: "github-other",
+          name: "Other token",
+        },
+      ]),
+    ),
+    http.put(
+      `${baseUrl}/api/openappa/environments/:environment/credential-bindings/:variable`,
+      async ({ request, params }) => {
+        bound = { ...params, body: await request.json() };
+        return HttpResponse.json(declarations);
+      },
+    ),
+  );
+  show();
+  const dialog = await entry("github");
+  const user = userEvent.setup();
+  await user.click(
+    await within(dialog).findByRole("radio", { name: "Production's own" }),
+  );
+  const select = await within(dialog).findByRole("combobox", {
+    name: GITHUB_TOKEN,
+  });
+  expect(select).toBeEnabled();
+  await user.click(select);
+  // The credential they may not use is listed, and cannot be picked.
+  expect(screen.getByRole("option", { name: /Other token/ })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(
+    screen.getByText(
+      "You can't use this credential · ask its owner to share it with you",
+    ),
+  ).toBeVisible();
+  await user.click(screen.getByRole("option", { name: /GitHub token/ }));
+  await waitFor(() =>
+    expect(bound).toEqual({
+      environment: production,
+      variable: GITHUB_TOKEN,
+      body: { key: "github-token" },
+    }),
+  );
+});
+
+test("an environment with servers on its own connection follows the organization again only once they are detached, and a credential left behind can be removed", async () => {
+  let deleted: string | null = null;
+  let unbound: unknown;
+  const saved = [
+    { environment: production, variable: GITHUB_TOKEN, key: "github-token" },
+  ];
+  batteries = [
+    githubBattery([
+      install(),
+      install({ id: "install-2", catalogId: otherCatalogId }),
+    ]),
+  ];
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        status: "active",
+        servers: [
+          { target: "code", environment: "default", catalogId },
+          {
+            target: "docs",
+            environment: production,
+            catalogId: otherCatalogId,
+          },
+        ],
+        connections: [productionConnection()],
+      }),
+    ],
+    environmentCredentialBindings: saved,
+  });
+  withProduction();
+  server.use(
+    http.delete(
+      `${baseUrl}/api/openappa/battery-installs/:id`,
+      ({ params }) => {
+        deleted = String(params.id);
+        // The battery's entry leaves Production's policy with its last server.
+        batteries = [githubBattery([install()])];
+        declarations = emptyDeclarations({
+          batteries: [
+            declaredGithub({
+              status: "active",
+              servers: [{ target: "code", environment: "default", catalogId }],
+            }),
+          ],
+          environmentCredentialBindings: saved,
+        });
+        return HttpResponse.json({ success: true });
+      },
+    ),
+    http.put(
+      `${baseUrl}/api/openappa/environments/:environment/credential-bindings/:variable`,
+      async ({ request, params }) => {
+        unbound = { ...params, body: await request.json() };
+        declarations = { ...declarations, environmentCredentialBindings: [] };
+        return HttpResponse.json(declarations);
+      },
+    ),
+  );
+  show();
+  const dialog = await entry("github");
+  expect(
+    await within(dialog).findByRole("radio", { name: "Production's own" }),
+  ).toBeChecked();
+  const follow = within(dialog).getByRole("radio", { name: "Follow Default" });
+  expect(follow).toBeDisabled();
+  expect(follow).toHaveAccessibleDescription(
+    "Detach Production's servers first to follow Default again.",
+  );
+  // Production's own key, and its own server alone.
+  expect(
+    await within(dialog).findByRole("combobox", { name: GITHUB_TOKEN }),
+  ).toHaveTextContent("GitHub token");
+  expect(
+    within(dialog).queryByRole("button", { name: "Detach github from Code" }),
+  ).not.toBeInTheDocument();
+
+  const user = userEvent.setup();
+  await user.click(
+    within(dialog).getByRole("button", { name: "Detach github from Docs" }),
+  );
+  await waitFor(() => expect(deleted).toBe("install-2"));
+  expect(
+    await within(dialog).findByText(
+      "GitHub no longer rules any server in Production. Its credential stays saved for Production and is not in use.",
+    ),
+  ).toBeVisible();
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("radio", { name: "Follow Default" }),
+    ).toBeChecked(),
+  );
+
+  await user.click(
+    within(dialog).getByRole("button", {
+      name: "Remove the credential saved for Production",
+    }),
+  );
+  await waitFor(() =>
+    expect(unbound).toEqual({
+      environment: production,
+      variable: GITHUB_TOKEN,
+      body: { key: null },
+    }),
+  );
+  await waitFor(() => expect(dialog).not.toHaveTextContent("is not in use"));
+});
+
+test("an environment cannot follow a battery the organization does not include, and without the right to change its policy the connection is read-only", async () => {
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        organization: false,
+        servers: [],
+        connections: [
+          {
+            ...productionConnection({ servers: [] }),
+            environment: "another-environment",
+          },
+        ],
+      }),
+    ],
+  });
+  withProduction();
+  const view = show();
+  let dialog = await entry("github");
+  const follow = await within(dialog).findByRole("radio", {
+    name: "Follow Default",
+  });
+  expect(follow).toBeDisabled();
+  expect(follow).toHaveAccessibleDescription(
+    "Default does not include this battery.",
+  );
+  // Its own connection is the one way to have it, so it is the one offered.
+  expect(
+    within(dialog).getByRole("radio", { name: "Production's own" }),
+  ).toBeChecked();
+  expect(
+    await within(dialog).findByRole("combobox", { name: "MCP server" }),
+  ).toBeEnabled();
+  view.unmount();
+
+  // Someone who may not change Production's policy reads it alone.
+  withProduction({ fields: { canUpdate: false } });
+  show();
+  dialog = await entry("github");
+  const own = await within(dialog).findByRole("radio", {
+    name: "Production's own",
+  });
+  expect(own).toBeDisabled();
+  expect(own).not.toBeChecked();
+  expect(dialog).toHaveTextContent(
+    "Changing Production's connection takes permission to update its Guardrails policy.",
+  );
+  // Nothing is followed, so no credential is shown as read.
+  expect(
+    within(dialog).queryByRole("combobox", { name: GITHUB_TOKEN }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(dialog).queryByRole("combobox", { name: "MCP server" }),
+  ).not.toBeInTheDocument();
+});
+
+test("under Git sync an attach under an environment's own connection asks the configuration agent to write it in that environment's own policy", async () => {
+  const writes: string[] = [];
+  declarations = emptyDeclarations({
+    batteries: [
+      declaredGithub({
+        entry: "batteries/github/appa.toml",
+        status: "active",
+        servers: [{ target: "code", environment: "default", catalogId }],
+      }),
+    ],
+    managedInGithub: true,
+  });
+  withProduction();
+  server.use(
+    githubSyncSource(),
+    http.post(`${baseUrl}/api/openappa/battery-installs`, ({ request }) => {
+      writes.push(`${request.method} ${request.url}`);
+      return HttpResponse.json({});
+    }),
+  );
+  show();
+  const dialog = await entry("github");
+  const user = userEvent.setup();
+  await user.click(
+    await within(dialog).findByRole("radio", { name: "Production's own" }),
+  );
+  await user.click(
+    within(dialog).getByRole("combobox", { name: "MCP server" }),
+  );
+  await user.click(screen.getByRole("option", { name: "Docs" }));
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole("button", { name: "Attach" }),
+    ).toBeEnabled(),
+  );
+  await user.click(within(dialog).getByRole("button", { name: "Attach" }));
+  expect(within(dialog).getByText("Attached when you save")).toBeVisible();
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(vi.mocked(useRouter)().push).toHaveBeenCalledWith(
+      `/chat?${new URLSearchParams({
+        agentId: keeper.id,
+        user_prompt:
+          resolveOpenAppaBatteryChangesPrompt([
+            {
+              promptKey: "attachBattery",
+              battery: {
+                name: "github",
+                entry: "batteries/github/appa.toml",
+                namespaces: ["github"],
+              },
+              server: { id: otherCatalogId, name: "Docs" },
+              environment: { id: production, name: "Production" },
+            },
+          ]) ?? "",
+      })}`,
+    ),
+  );
+  expect(writes).toEqual([]);
 });

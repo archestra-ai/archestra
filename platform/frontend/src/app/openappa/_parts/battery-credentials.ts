@@ -46,3 +46,54 @@ export function batteryCredentials(params: {
     };
   });
 }
+
+/**
+ * The credential rows of one named environment's own connection of a
+ * battery: each variable with the key bound for that environment, whether or
+ * not its policy includes the battery yet. A variable's readers are the
+ * batteries that environment connects for itself, which share its binding.
+ */
+export function environmentBatteryCredentials(params: {
+  declarations: Pick<
+    PolicyDeclarations,
+    "batteries" | "environmentCredentialBindings"
+  >;
+  name: string;
+  /** The environment's id. */
+  environment: string;
+  /** The variables the battery's manifest reads. */
+  variables: readonly string[];
+}): BatteryCredential[] {
+  const { declarations, name, environment, variables } = params;
+  const connected = declarations.batteries.flatMap((battery) => {
+    const connection = battery.connections.find(
+      (candidate) => candidate.environment === environment,
+    );
+    return connection ? [{ name: battery.name, connection }] : [];
+  });
+  const own = connected.find((battery) => battery.name === name)?.connection;
+  const stored = new Map(
+    declarations.environmentCredentialBindings
+      .filter((binding) => binding.environment === environment)
+      .map((binding) => [binding.variable, binding.key] as const),
+  );
+  return variables.map((variable) => {
+    const key =
+      own?.credentials.find((credential) => credential.variable === variable)
+        ?.key ??
+      stored.get(variable) ??
+      null;
+    return {
+      variable,
+      key,
+      source: key === null ? null : "binding",
+      readers: connected
+        .filter(({ connection }) =>
+          connection.credentials.some(
+            (credential) => credential.variable === variable,
+          ),
+        )
+        .map((battery) => battery.name),
+    };
+  });
+}

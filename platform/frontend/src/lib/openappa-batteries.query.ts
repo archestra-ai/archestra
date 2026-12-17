@@ -28,7 +28,11 @@ export type BatteryPolicySource =
 /** What an attach names: the battery, and the catalog unless it governs the organization. */
 type CreateInstallParams = Pick<
   archestraApiTypes.CreateOpenappaBatteryInstallData["body"],
-  "batteryName" | "catalogId"
+  /**
+   * `connection: "own"` includes the battery in the own policy of the named
+   * environment the server is in, and leaves the organization's as it is.
+   */
+  "batteryName" | "catalogId" | "connection"
 >;
 
 /** Why a catalog cannot take a battery yet, for the surfaces that offer one. */
@@ -172,6 +176,27 @@ export function useSetCredentialBinding() {
       settled(
         await archestraApiSdk.setOpenappaCredentialBinding({
           path: { variable: params.variable },
+          body: { key: params.key },
+        }),
+      ),
+  );
+}
+
+/**
+ * Bind a helper variable for one named environment's own connections, or
+ * unbind it with a null key. The organization's binding is not changed.
+ */
+export function useSetEnvironmentCredentialBinding() {
+  return useBatteryMutation(
+    async (params: {
+      /** The environment's id. */
+      environment: string;
+      variable: string;
+      key: string | null;
+    }) =>
+      settled(
+        await archestraApiSdk.setOpenappaEnvironmentCredentialBinding({
+          path: { environment: params.environment, variable: params.variable },
           body: { key: params.key },
         }),
       ),

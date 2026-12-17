@@ -129,4 +129,83 @@ test("the changes a dialog saves together are asked for as one: a single change 
       { serverEditor: true },
     ),
   ).toMatch(/I may edit these servers .* the servers' batteries\.$/);
+  // For an environment's own connection, the editor names it as one.
+  expect(
+    resolveOpenAppaBatteryChangesPrompt(
+      [
+        {
+          ...detach,
+          environment: { id: "env-production", name: "Production" },
+        },
+      ],
+      { serverEditor: true },
+    ),
+  ).toMatch(
+    /Propose it as a change to the server's batteries, with the battery's `connection` set to `own`\.$/,
+  );
+});
+
+const production = { id: "env-production", name: "Production" };
+
+test("a change for a named environment's own connection names that environment's own policy and its id, and leaves the organization's alone", () => {
+  const attach = resolveOpenAppaBatteryPrompt({
+    promptKey: "attachBattery",
+    battery: github,
+    server: { id: "catalog-1", name: "GitHub" },
+    environment: production,
+  });
+  expect(attach).toContain(
+    'as an own connection of the environment "Production": in that environment\'s own policy',
+  );
+  expect(attach).toContain(
+    "Leave the organization's policy and its credential bindings as they are.",
+  );
+  expect(attach).toContain(
+    "Connection: own\nEnvironment: Production\nEnvironment ID: env-production",
+  );
+  const detach = resolveOpenAppaBatteryPrompt({
+    promptKey: "detachBattery",
+    battery: github,
+    server: { id: "catalog-1", name: "GitHub", toolPrefix: "github" },
+    environment: production,
+  });
+  expect(detach).toContain(
+    'in the own connection of the environment "Production"',
+  );
+  expect(detach).toContain("Environment ID: env-production");
+  // The organization's connection is asked for as before.
+  expect(
+    resolveOpenAppaBatteryPrompt({
+      promptKey: "attachBattery",
+      battery: github,
+      server: { id: "catalog-1", name: "GitHub" },
+    }),
+  ).not.toContain("Environment");
+});
+
+test("several changes for one environment's own connection are one change to that environment's own policy", () => {
+  const prompt = resolveOpenAppaBatteryChangesPrompt([
+    {
+      promptKey: "attachBattery",
+      battery: github,
+      server: { id: "catalog-1", name: "GitHub" },
+      environment: production,
+    },
+    {
+      promptKey: "detachBattery",
+      battery: github,
+      server: { id: "catalog-2", name: "Mirror", toolPrefix: "mirror" },
+      environment: production,
+    },
+  ]);
+  expect(prompt).toMatch(
+    /^Make these changes to the battery "github" in the own connection of the environment "Production", as one change to that environment's own policy in one pull request:/,
+  );
+  expect(prompt).toContain(
+    "Connection: own\nEnvironment: Production\nEnvironment ID: env-production",
+  );
+  expect(prompt).toContain("Change: attach\nServer: GitHub");
+  expect(prompt).toContain(
+    "Change: detach\nServer: Mirror\nTarget type: mcp_server\nTarget ID: catalog-2\nTool prefix: mirror",
+  );
 });

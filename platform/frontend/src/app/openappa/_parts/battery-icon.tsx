@@ -26,6 +26,8 @@ export type CatalogEntry = {
   icon?: string | null;
   serverUrl?: string | null;
   localConfig?: { dockerImage?: string } | null;
+  /** The environment the server is in; null or absent for the built-in one. */
+  environmentId?: string | null;
 };
 
 /**

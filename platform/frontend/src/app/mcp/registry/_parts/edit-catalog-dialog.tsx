@@ -435,10 +435,14 @@ export function EditCatalogContent({
           asking.current += 1;
           setMove(null);
         }}
-        onConfirm={(choice?: GuardrailsMoveChoice) => {
+        onConfirm={(choice?: GuardrailsMoveChoice, batteries?: "bring") => {
           if (move)
             save(
-              choice ? { ...move.data, guardrailsOnMove: choice } : move.data,
+              {
+                ...move.data,
+                ...(choice ? { guardrailsOnMove: choice } : {}),
+                ...(batteries ? { batteriesOnMove: batteries } : {}),
+              },
               move.form,
               true,
               move.moveAfter !== undefined,

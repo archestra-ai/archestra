@@ -83,6 +83,25 @@ export const BATTERY_TABLE_STATUS = {
   { label: string; group: BatteryStatusGroup }
 >;
 
+/**
+ * What the Batteries table says about one battery for a named environment:
+ * a connection of its own, ready or still missing a credential, the
+ * organization's, which it follows, or none.
+ */
+export type BatteryEnvironmentStatus =
+  | "own"
+  | "credential"
+  | "follows"
+  | "not_connected";
+
+/** The status filter's group each of them falls in. */
+export const BATTERY_ENVIRONMENT_STATUS_GROUP = {
+  own: "configured",
+  credential: "attention",
+  follows: "configured",
+  not_connected: "not_configured",
+} as const satisfies Record<BatteryEnvironmentStatus, BatteryStatusGroup>;
+
 /** The status filter's options; Needs attention covers every problem status. */
 export const BATTERY_STATUS_GROUPS = [
   { value: "configured", label: "Configured" },

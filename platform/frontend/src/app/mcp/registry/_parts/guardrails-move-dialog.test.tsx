@@ -451,3 +451,153 @@ describe("GuardrailsMoveDialog", () => {
     expect(screen.getByRole("button", { name: "Move server" })).toBeDisabled();
   });
 });
+
+describe("GuardrailsMoveDialog: batteries the environment it leaves connects for itself", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    progress(null);
+  });
+
+  const moving = (batteries: NonNullable<Preview["batteries"]>): Preview => ({
+    from: "Explore",
+    to: "Launch",
+    delivery: "policy",
+    outcome: "none",
+    rulesStay: false,
+    batteries,
+  });
+
+  it("says nothing of batteries for a move that takes none along", () => {
+    found(moving([]));
+    show();
+    expect(screen.queryByRole("region", { name: "Batteries" })).toBeNull();
+  });
+
+  it("says the environment it goes to has its own credential, which is not replaced, and offers no choice", async () => {
+    found(
+      moving([
+        {
+          battery: "github",
+          credentials: ["explore-token"],
+          target: "own",
+          targetCredentials: ["launch-token"],
+          canBring: false,
+        },
+      ]),
+    );
+    const { onConfirm } = show();
+    const block = screen.getByRole("region", { name: "Batteries" });
+    expect(block).toHaveTextContent(
+      "Launch connects GitHub with its own credential, launch-token. notes will use it. The credential from Explore is not copied.",
+    );
+    expect(within(block).queryByRole("radio")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Move server" }));
+    expect(onConfirm).toHaveBeenCalledWith();
+  });
+
+  it("moves without a credential unless the mover chooses to use the same one where the server goes", async () => {
+    found(
+      moving([
+        {
+          battery: "github",
+          credentials: ["explore-token"],
+          target: "none",
+          targetCredentials: [],
+          canBring: true,
+        },
+      ]),
+    );
+    const { onConfirm } = show();
+    const block = screen.getByRole("region", { name: "Batteries" });
+    expect(block).toHaveTextContent("Launch does not connect GitHub yet.");
+    const leave = within(block).getByRole("radio", {
+      name: "Move without a credential",
+    });
+    expect(leave).toBeChecked();
+    expect(leave).toHaveAccessibleDescription(
+      "GitHub's basic rules apply in Launch. Lookups stop until someone chooses a credential.",
+    );
+    const bring = within(block).getByRole("radio", {
+      name: "Use explore-token in Launch",
+    });
+    expect(bring).toHaveAccessibleDescription(
+      "The same credential as in Explore. Every server in Launch that uses GitHub will use it.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Move server" }));
+    expect(onConfirm).toHaveBeenLastCalledWith();
+
+    await userEvent.click(bring);
+    await userEvent.click(screen.getByRole("button", { name: "Move server" }));
+    expect(onConfirm).toHaveBeenLastCalledWith(undefined, "bring");
+  });
+
+  it("says the server uses the organization's credential where the environment follows it, and still offers its own", () => {
+    found(
+      moving([
+        {
+          battery: "github",
+          credentials: ["explore-token"],
+          target: "organization",
+          targetCredentials: ["org-token"],
+          canBring: true,
+        },
+      ]),
+    );
+    show();
+    const block = screen.getByRole("region", { name: "Batteries" });
+    expect(block).toHaveTextContent(
+      "In Launch, GitHub uses the organization's credential, org-token. notes will use it.",
+    );
+    expect(
+      within(block).getByRole("radio", { name: "Move without a credential" }),
+    ).toHaveAccessibleDescription(
+      "notes uses the organization's credential in Launch.",
+    );
+  });
+
+  it("says lookups stop where nobody may bring the credential along", () => {
+    found(
+      moving([
+        {
+          battery: "github",
+          credentials: ["explore-token"],
+          target: "none",
+          targetCredentials: [],
+          canBring: false,
+        },
+      ]),
+    );
+    show();
+    const block = screen.getByRole("region", { name: "Batteries" });
+    expect(block).toHaveTextContent(
+      "Launch does not connect GitHub yet. GitHub's basic rules apply in Launch. Lookups stop until someone chooses a credential for Launch.",
+    );
+    expect(within(block).queryByRole("radio")).toBeNull();
+  });
+
+  it("sends the choice of rules and the choice of credential together", async () => {
+    found({
+      ...moving([
+        {
+          battery: "github",
+          credentials: ["explore-token"],
+          target: "none",
+          targetCredentials: [],
+          canBring: true,
+        },
+      ]),
+      outcome: "choice",
+      reason: "Launch already has rules for notes",
+      choices: { replace: [ARRIVES], keep: [LEAVES] },
+    });
+    const { onConfirm } = show();
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Keep Launch's rules" }),
+    );
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Use explore-token in Launch" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Move server" }));
+    expect(onConfirm).toHaveBeenCalledWith("keep", "bring");
+  });
+});

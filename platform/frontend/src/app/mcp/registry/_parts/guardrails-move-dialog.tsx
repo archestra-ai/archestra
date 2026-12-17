@@ -5,19 +5,16 @@ import { AlertTriangle, ExternalLink, LoaderCircle } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { PolicyDocument } from "@/components/chat/openappa-policy-change";
 import { ProgressRow } from "@/components/progress-row";
+import { RadioCard } from "@/components/radio-card";
 import { StandardFormDialog } from "@/components/standard-dialog";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import {
-  RadioGroup,
-  RadioGroupItem,
-  radioCardClass,
-} from "@/components/ui/radio-group";
+import { RadioGroup } from "@/components/ui/radio-group";
 import {
   useServerRulesMovePreview,
   useServerRulesMoveProgress,
 } from "@/lib/openappa-github-sync.query";
-import { cn } from "@/lib/utils/tailwind";
+import { type BatteriesMoveChoice, MovedBatteries } from "./moved-batteries";
 
 /** Which rules a moved server follows where the policy already had some for its name. */
 export type GuardrailsMoveChoice = "replace" | "keep";
@@ -103,12 +100,19 @@ export function GuardrailsMoveDialog({
   next?: { to: string; onNext: () => void };
   run: GuardrailsMoveRun;
   onCancel: () => void;
-  onConfirm: (choice?: GuardrailsMoveChoice) => void;
+  /**
+   * `batteries` is `bring` when the mover chose to use the credentials of
+   * the environment the server leaves in the one it goes to.
+   */
+  onConfirm: (choice?: GuardrailsMoveChoice, batteries?: "bring") => void;
   /** Closed once the server has moved or been renamed. */
   onDone: () => void;
 }) {
   const baseId = useId();
   const [choice, setChoice] = useState<GuardrailsMoveChoice | null>(null);
+  // No credential goes along unless the mover chooses it.
+  const [batteriesChoice, setBatteriesChoice] =
+    useState<BatteriesMoveChoice>("leave");
   const started = run.state !== "idle";
   const preview = useServerRulesMovePreview({
     catalogId,
@@ -128,6 +132,7 @@ export function GuardrailsMoveDialog({
     if (open) {
       setAsked(checked ?? null);
       setChoice(null);
+      setBatteriesChoice("leave");
     }
   }
   // What the form read after the dialog opened.
@@ -243,9 +248,18 @@ export function GuardrailsMoveDialog({
       onSubmit={(event) => {
         event.preventDefault();
         if (started || !found || refused) return;
-        if (found.outcome === "choice") {
-          if (choice) onConfirm(choice);
-        } else onConfirm();
+        // Asked for only where the mover may bring a credential and chose to.
+        const bring =
+          batteriesChoice === "bring" &&
+          (found.batteries ?? []).some((battery) => battery.canBring)
+            ? ("bring" as const)
+            : undefined;
+        if (found.outcome === "choice" && !choice) return;
+        const rules =
+          found.outcome === "choice" ? (choice ?? undefined) : undefined;
+        if (bring) onConfirm(rules, bring);
+        else if (rules) onConfirm(rules);
+        else onConfirm();
       }}
       footer={
         started && next ? (
@@ -334,7 +348,16 @@ export function GuardrailsMoveDialog({
             {deleting?.details}
             {found.outcome === "refused" ? (
               <p className="text-sm">{found.reason}</p>
-            ) : null}
+            ) : (
+              <MovedBatteries
+                batteries={found.batteries ?? []}
+                server={server}
+                from={found.from}
+                to={found.to}
+                value={batteriesChoice}
+                onChange={setBatteriesChoice}
+              />
+            )}
             {deleting && found.outcome === "none" ? (
               <p className="text-sm">
                 {`${server} has no Guardrails rules of its own, so the policy does not change.`}
@@ -375,41 +398,15 @@ export function GuardrailsMoveDialog({
                 }
                 className="grid gap-2"
               >
-                {choiceOptions(found.to).map((option) => {
-                  const id = `${baseId}-${option.value}`;
-                  return (
-                    <label
-                      key={option.value}
-                      htmlFor={id}
-                      className={cn(
-                        radioCardClass(),
-                        "flex cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2.5",
-                      )}
-                    >
-                      <RadioGroupItem
-                        id={id}
-                        value={option.value}
-                        aria-labelledby={`${id}-title`}
-                        aria-describedby={`${id}-detail`}
-                        className="mt-0.5"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span
-                          id={`${id}-title`}
-                          className="block text-sm font-medium"
-                        >
-                          {option.title}
-                        </span>
-                        <span
-                          id={`${id}-detail`}
-                          className="mt-0.5 block text-xs text-muted-foreground"
-                        >
-                          {option.detail}
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
+                {choiceOptions(found.to).map((option) => (
+                  <RadioCard
+                    key={option.value}
+                    id={`${baseId}-${option.value}`}
+                    value={option.value}
+                    title={option.title}
+                    detail={option.detail}
+                  />
+                ))}
               </RadioGroup>
             ) : null}
             {found.outcome === "choice" && choice ? (

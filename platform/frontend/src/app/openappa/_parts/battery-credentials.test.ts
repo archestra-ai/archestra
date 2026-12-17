@@ -1,7 +1,10 @@
 // @vitest-environment node
 import { expect, test } from "vitest";
 import type { PolicyBattery } from "@/lib/openappa-batteries.query";
-import { batteryCredentials } from "./battery-credentials";
+import {
+  batteryCredentials,
+  environmentBatteryCredentials,
+} from "./battery-credentials";
 
 const GITHUB_TOKEN = "APPA_PROVIDER_GITHUB_TOKEN";
 const JEV_KEY = "APPA_PROVIDER_JEV_API_KEY";
@@ -21,6 +24,8 @@ const included = (
   servers: [],
   credentials,
   helpers: [],
+  organization: true,
+  connections: [],
   served: { status: "active", composed: true },
 });
 
@@ -71,5 +76,68 @@ test("a battery not included yet takes another reader's key, then a stored bindi
       source: null,
       readers: [],
     },
+  ]);
+});
+
+const PRODUCTION = "env-production";
+
+test("an environment's own connection shows the keys bound for that environment, not the organization's", () => {
+  const github = {
+    ...included("github", [
+      {
+        variable: GITHUB_TOKEN,
+        key: "organization-token",
+        source: "binding",
+        readers: ["github"],
+      },
+    ]),
+    connections: [
+      {
+        environment: PRODUCTION,
+        status: "active" as const,
+        ready: true,
+        credentials: [{ variable: GITHUB_TOKEN, key: "production-token" }],
+        servers: [],
+      },
+    ],
+  };
+  expect(
+    environmentBatteryCredentials({
+      declarations: { batteries: [github], environmentCredentialBindings: [] },
+      name: "github",
+      environment: PRODUCTION,
+      variables: [GITHUB_TOKEN],
+    }),
+  ).toEqual([
+    {
+      variable: GITHUB_TOKEN,
+      key: "production-token",
+      source: "binding",
+      readers: ["github"],
+    },
+  ]);
+});
+
+test("an environment that does not connect the battery yet shows what is saved for it, and nothing of another environment's", () => {
+  const rows = environmentBatteryCredentials({
+    declarations: {
+      batteries: [],
+      environmentCredentialBindings: [
+        { environment: PRODUCTION, variable: GITHUB_TOKEN, key: "saved-token" },
+        { environment: "env-staging", variable: JEV_KEY, key: "staging-key" },
+      ],
+    },
+    name: "github",
+    environment: PRODUCTION,
+    variables: [GITHUB_TOKEN, JEV_KEY],
+  });
+  expect(rows).toEqual([
+    {
+      variable: GITHUB_TOKEN,
+      key: "saved-token",
+      source: "binding",
+      readers: [],
+    },
+    { variable: JEV_KEY, key: null, source: null, readers: [] },
   ]);
 });

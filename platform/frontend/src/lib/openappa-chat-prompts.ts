@@ -59,11 +59,15 @@ const BATTERY_LAUNCH_PROMPTS: {
   removeBattery: ({ battery }) =>
     `Remove the battery "${battery.name}" from my OpenAPPA policy: take its entry out of \`include\`, with the \`[aliases.mcp]\` lines that point its namespaces at MCP servers.`,
   /** The dialog's Attach to a server. */
-  attachBattery: ({ battery, server }) =>
-    `Attach the battery "${battery.name}" to ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: point its namespaces at the server's tools in \`[aliases.mcp]\`, and add its entry to \`include\` if it is not there.`,
+  attachBattery: ({ battery, server, environment }) =>
+    environment
+      ? `Attach the battery "${battery.name}" to ${describeOpenAppaPolicyTarget("mcp_server", server.name)} as an own connection of the environment "${environment.name}": in that environment's own policy, add its entry to \`include\` if it is not there and point its namespaces at the server's tools in \`[aliases.mcp]\`. ${OWN_CONNECTION_NOTE}`
+      : `Attach the battery "${battery.name}" to ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: point its namespaces at the server's tools in \`[aliases.mcp]\`, and add its entry to \`include\` if it is not there.`,
   /** A server's Detach in the dialog. */
-  detachBattery: ({ battery, server }) =>
-    `Detach the battery "${battery.name}" from ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: remove the server from its namespaces in \`[aliases.mcp]\`. If no server is left, take its entry out of \`include\` too.`,
+  detachBattery: ({ battery, server, environment }) =>
+    environment
+      ? `Detach the battery "${battery.name}" from ${describeOpenAppaPolicyTarget("mcp_server", server.name)} in the own connection of the environment "${environment.name}": in that environment's own policy, remove the server from its namespaces in \`[aliases.mcp]\`. If no server of that environment is left, take its entry out of that policy's \`include\` too. Leave the organization's policy as it is.`
+      : `Detach the battery "${battery.name}" from ${describeOpenAppaPolicyTarget("mcp_server", server.name)}: remove the server from its namespaces in \`[aliases.mcp]\`. If no server is left, take its entry out of \`include\` too.`,
   /** A credential the policy text sets, so the dialog cannot choose it. */
   removeCredentialLine: ({ battery, variable }) =>
     `Remove the \`[credentials]\` line that sets ${variable} from my OpenAPPA policy, so the battery "${battery.name}" reads a credential chosen on the Batteries page.`,
@@ -110,7 +114,9 @@ export function resolveOpenAppaBatteryPrompt(
   return `${request}\n\nBattery: ${battery.name}\nInclude entry: ${
     battery.entry
   }\nNamespaces: ${battery.namespaces.join(", ") || "none"}${
-    "server" in change ? serverLines(change.server) : ""
+    "server" in change
+      ? `${serverLines(change.server)}${environmentLines(change.environment)}`
+      : ""
   }${"variable" in change ? `\nCredential variable: ${change.variable}` : ""}`;
 }
 
@@ -137,12 +143,42 @@ export function resolveOpenAppaBatteryChangesPrompt(
         ]
       : [],
   );
+  // A server's editor proposes an environment's own connection through the
+  // server's batteries too, named as that connection.
+  const ownConnection = changes.some(
+    (change) => "server" in change && change.environment,
+  );
   const editor = options.serverEditor
-    ? `\n\nI may edit ${servers.length > 1 ? "these servers" : "this server"} in the MCP registry, but I may not update the Guardrails policy. Propose it as a change to the ${servers.length > 1 ? "servers'" : "server's"} batteries.`
+    ? `\n\nI may edit ${servers.length > 1 ? "these servers" : "this server"} in the MCP registry, but I may not update the Guardrails policy. Propose it as a change to the ${servers.length > 1 ? "servers'" : "server's"} batteries${ownConnection ? ", with the battery's `connection` set to `own`" : ""}.`
     : "";
   if (changes.length === 1)
     return `${resolveOpenAppaBatteryPrompt(first)}${editor}`;
   const { battery } = first;
+  // A dialog saves for one environment's own connection, or for the
+  // organization's: every server change of it names the same one.
+  const environment = changes.every(
+    (change) => "server" in change && change.environment,
+  )
+    ? "server" in first
+      ? first.environment
+      : undefined
+    : undefined;
+  if (environment)
+    return `Make these changes to the battery "${battery.name}" in the own connection of the environment "${environment.name}", as one change to that environment's own policy in one pull request:\n${servers
+      .map(
+        ({ attach, server }) =>
+          `- ${attach ? "Attach it to" : "Detach it from"} ${describeOpenAppaPolicyTarget("mcp_server", server.name)}.`,
+      )
+      .join(
+        "\n",
+      )}\nIn that environment's own policy, point its namespaces at each attached server's tools in \`[aliases.mcp]\`, and remove each detached server from them. Add its entry to that policy's \`include\` if it is not there; if no server of that environment is left, take the entry out. ${OWN_CONNECTION_NOTE}\n\nBattery: ${battery.name}\nInclude entry: ${battery.entry}\nNamespaces: ${battery.namespaces.join(", ") || "none"}${environmentLines(environment)}${servers
+      .map(
+        ({ attach, server }) =>
+          `\n\nChange: ${attach ? "attach" : "detach"}\nServer: ${server.name}\nTarget type: mcp_server\nTarget ID: ${server.id}${
+            server.toolPrefix ? `\nTool prefix: ${server.toolPrefix}` : ""
+          }`,
+      )
+      .join("")}${editor}`;
   const steps = servers.map(
     ({ attach, server }) =>
       `- ${attach ? "Attach it to" : "Detach it from"} ${describeOpenAppaPolicyTarget("mcp_server", server.name)}.`,
@@ -214,7 +250,25 @@ type ServerChangeOf = BatteryChangeOf & {
    * already points the battery at, when it does.
    */
   server: { id: string; name: string; toolPrefix?: string };
+  /**
+   * The named environment whose own connection the change is for: the
+   * battery's entry and alias line are in that environment's own policy, and
+   * its credentials are bound with its id. Left out for the organization's.
+   */
+  environment?: { id: string; name: string };
 };
+
+/** What an own connection leaves alone, and where its credentials are bound. */
+const OWN_CONNECTION_NOTE =
+  "Leave the organization's policy and its credential bindings as they are. Credentials for this connection are bound with that environment's id.";
+
+function environmentLines(
+  environment: { id: string; name: string } | undefined,
+): string {
+  return environment
+    ? `\nConnection: own\nEnvironment: ${environment.name}\nEnvironment ID: ${environment.id}`
+    : "";
+}
 
 function targetLines(target: OpenAppaLaunchTarget): string {
   return `\n\nTarget type: ${target.kind}\nTarget ID: ${target.id}${

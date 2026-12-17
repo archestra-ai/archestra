@@ -64,7 +64,10 @@ import {
 import { DialogCancelButton } from "@/components/unsaved-changes-guard";
 import { DEFAULT_FILTER_ALL } from "@/consts";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { useGuardrailsPolicyEnvironments } from "@/lib/guardrails-policy.query";
+import {
+  type PolicyEnvironment,
+  useGuardrailsPolicyEnvironments,
+} from "@/lib/guardrails-policy.query";
 import { useDataTableQueryParams } from "@/lib/hooks/use-data-table-query-params";
 import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useMcpRegistryIssueIndex } from "@/lib/mcp/mcp-registry.query";
@@ -78,6 +81,7 @@ import {
   type BatterySummary,
   batteryMatchesQueryKey,
   type PolicyBattery,
+  type PolicyDeclarations,
   useBatteries,
   useBatteryMatches,
   useCreateBatteryInstall,
@@ -85,6 +89,7 @@ import {
   usePolicyDeclarations,
   useRemoveBatteryInclude,
   useSetCredentialBinding,
+  useSetEnvironmentCredentialBinding,
 } from "@/lib/openappa-batteries.query";
 import type { OpenAppaBatteryChange } from "@/lib/openappa-chat-prompts";
 import {
@@ -93,22 +98,38 @@ import {
 } from "@/lib/openappa-github-sync.query";
 import {
   type RuntimeCredentialDefinition,
+  useCanAttachCredential,
   useCanUseEveryCredential,
   useRuntimeCredentials,
 } from "@/lib/runtime-credentials.query";
 import { cn } from "@/lib/utils/tailwind";
 import {
+  type BatteryConnectionMode,
+  BatteryConnectionSection,
+} from "./battery-connection-section";
+import {
   type BatteryCredential,
   batteryCredentials,
+  environmentBatteryCredentials,
 } from "./battery-credentials";
+import { batteryDisplayName } from "./battery-display-name";
 import { BatteryIcon, type CatalogEntry } from "./battery-icon";
 import { BatterySourceDialog } from "./battery-source-dialog";
 import {
+  BATTERY_ENVIRONMENT_STATUS_GROUP,
   BATTERY_STATUS_GROUPS,
   BATTERY_TABLE_STATUS,
+  type BatteryEnvironmentStatus,
   type EnforcedStatus,
 } from "./battery-status";
-import { batteryStatusHint, batteryTableStatus } from "./battery-table-status";
+import {
+  batteryEnvironmentStatus,
+  batteryEnvironmentStatusHint,
+  batteryEnvironmentStatusLabel,
+  batteryServersIn,
+  batteryStatusHint,
+  batteryTableStatus,
+} from "./battery-table-status";
 import { enforcedStatus } from "./composition-view";
 import { DialogSection } from "./dialog-section";
 import {
@@ -120,6 +141,7 @@ import {
   useOpenAppaChatLaunch,
 } from "./openappa-chat-button";
 import { batteryStatusBadge } from "./policy-decorations";
+import { PolicyEnvironmentSelect } from "./policy-environment-select";
 import { policyLineHref } from "./policy-line-href";
 
 const STATUS_OPTIONS = [
@@ -166,11 +188,14 @@ export function BatteryEditDialog({
   const policy = declarations.data;
   const summary = batteries.data?.find((battery) => battery.name === name);
   if (!policy || !summary) return null;
-  const included =
-    policy.batteries.find((entry) => entry.name === name) ?? null;
+  const row = batteryRow(summary, policy);
+  const { included } = row;
   return (
     <BatteryDialog
-      row={{ name, summary, included }}
+      row={row}
+      declarations={policy}
+      // The page that names a battery reads the organization's policy.
+      environment={null}
       catalog={catalog.data ?? []}
       installedCatalogIds={
         servers.data
@@ -281,6 +306,9 @@ export function BatteriesPanel() {
     selfService,
     editable,
   } = useBatteryData();
+  // The environments whose batteries the reader may open, the built-in one
+  // first: its connections are the organization's, which the others follow.
+  const environments = useGuardrailsPolicyEnvironments();
   // Filters and page live in the URL, so a reload or a shared link keeps them.
   const {
     searchParams,
@@ -327,8 +355,26 @@ export function BatteriesPanel() {
       ? "One alias in the policy names a battery it does not include"
       : `${unusedAliases.length} aliases in the policy name batteries it does not include`
   }: ${unusedAliases.map((alias) => alias.namespace).join(", ")}.`;
-  const included = policy.batteries;
   const statusOf = (entry: PolicyBattery) => enforcedStatus(policy, entry);
+  const builtIn =
+    environments.data?.find((environment) => environment.isDefault) ?? null;
+  const builtInName = builtIn?.name ?? "the organization's policy";
+  // The page opens on the built-in environment, unless the URL names another
+  // the reader may open. Null while the built-in one is read.
+  const named =
+    environments.data?.find(
+      (environment) =>
+        !environment.isDefault &&
+        environment.id === searchParams.get("environment"),
+    ) ?? null;
+  const environmentOf = (catalogId: string) =>
+    catalog.data?.find((entry) => entry.id === catalogId)?.environmentId;
+  const environmentStatusOf = (row: BatteryTableRow) =>
+    batteryEnvironmentStatus({
+      battery: row.declared,
+      environment: named?.id ?? "",
+      environmentOf,
+    });
   // The repository owns the text while it syncs: an edit here would be undone
   // by the next pull, so each change goes to the configuration agent, which
   // opens a pull request. Bindings live beside the text, so they stay open.
@@ -345,11 +391,9 @@ export function BatteriesPanel() {
     : null;
   // One row per battery that exists. An entry naming no battery is an error in
   // the policy text, which the Policy page marks on its line.
-  const rows: BatteryTableRow[] = batteries.data.map((summary) => ({
-    name: summary.name,
-    summary,
-    included: included.find((entry) => entry.name === summary.name) ?? null,
-  }));
+  const rows: BatteryTableRow[] = batteries.data.map((summary) =>
+    batteryRow(summary, policy),
+  );
   // Read from the rows each render, so the open dialog follows every write.
   const editingRow = rows.find((row) => row.name === editing) ?? null;
   const query = search.trim().toLowerCase();
@@ -362,7 +406,9 @@ export function BatteriesPanel() {
           ...(row.summary?.namespaces ?? []),
         ].some((value) => value.toLowerCase().includes(query))) &&
       (statusFilter === DEFAULT_FILTER_ALL ||
-        BATTERY_TABLE_STATUS[batteryTableStatus(row.included)].group ===
+        (named
+          ? BATTERY_ENVIRONMENT_STATUS_GROUP[environmentStatusOf(row)]
+          : BATTERY_TABLE_STATUS[batteryTableStatus(row.included)].group) ===
           statusFilter)
     );
   });
@@ -385,12 +431,20 @@ export function BatteriesPanel() {
       id: "status",
       header: "Status",
       size: 220,
-      cell: ({ row }) => (
-        <BatteryStatusCell
-          battery={row.original.included}
-          catalogName={catalogName}
-        />
-      ),
+      cell: ({ row }) =>
+        named ? (
+          <BatteryEnvironmentStatusCell
+            status={environmentStatusOf(row.original)}
+            battery={row.original.name}
+            environment={named.name}
+            builtInName={builtInName}
+          />
+        ) : (
+          <BatteryStatusCell
+            battery={row.original.included}
+            catalogName={catalogName}
+          />
+        ),
     },
     // A read-only reader opens a battery by clicking its row: no action is left.
     ...(changes === "direct" || changes === "agent"
@@ -403,6 +457,9 @@ export function BatteriesPanel() {
               <BatteryRowActions
                 row={row.original}
                 changes={changes}
+                // Taking a battery out of the organization's policy is done
+                // where that policy is read.
+                removable={named === null}
                 onEdit={() => setEditing(row.original.name)}
                 onRemove={() => setRemoving(row.original.name)}
               />
@@ -428,7 +485,21 @@ export function BatteriesPanel() {
         )}
       <CollectionFilters>
         {/* What the page has to say beside its filters stays on their row. */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* One environment leaves nothing to choose. */}
+          {(environments.data?.length ?? 0) > 1 && (
+            <PolicyEnvironmentSelect
+              environments={environments.data ?? []}
+              value={named?.id ?? builtIn?.id ?? ""}
+              onChange={(id) =>
+                // The URL leaves the built-in environment out.
+                updateQueryParams({
+                  environment: id === builtIn?.id ? null : id,
+                  page: "1",
+                })
+              }
+            />
+          )}
           <div className="min-w-0 flex-1">
             <FilterBar
               onClearFilters={hasActiveFilters ? clearFilters : undefined}
@@ -494,6 +565,32 @@ export function BatteriesPanel() {
       {editingRow && (
         <BatteryDialog
           row={editingRow}
+          declarations={policy}
+          environment={
+            // A battery that rules the organization is the organization's
+            // policy's to include, whichever environment is read.
+            named &&
+            (editingRow.declared?.scope ?? editingRow.summary?.scope) !==
+              "organization"
+              ? {
+                  id: named.id,
+                  name: named.name,
+                  builtInName,
+                  // Who may update guardrails changes the environment's
+                  // connection with the right to change its policy. With
+                  // MCP Guardrails Self-Service, so does the editor of a
+                  // server in that environment, for the servers they edit.
+                  canConnect:
+                    (canManage === true && named.canUpdate) ||
+                    (changes === "owner" &&
+                      (catalog.data ?? []).some(
+                        (entry) =>
+                          editable.has(entry.id) &&
+                          entry.environmentId?.toLowerCase() === named.id,
+                      )),
+                }
+              : null
+          }
           catalog={catalog.data ?? []}
           installedCatalogIds={installedCatalogIds}
           credentials={batteryCredentials({
@@ -527,8 +624,90 @@ export function BatteriesPanel() {
 export type BatteryTableRow = {
   name: string;
   summary: BatterySummary | null;
+  /**
+   * The battery as the policy text declares it, where the organization's
+   * policy or a named environment's own includes it.
+   */
+  declared: PolicyBattery | null;
+  /**
+   * The same, where the organization's policy includes it: a battery only
+   * named environments connect is theirs, and reads as not included here.
+   */
   included: PolicyBattery | null;
 };
+
+/** One table row: the battery, and how the policies include it. */
+export function batteryRow(
+  summary: BatterySummary,
+  policy: PolicyDeclarations,
+): BatteryTableRow {
+  const declared =
+    policy.batteries.find((entry) => entry.name === summary.name) ?? null;
+  return {
+    name: summary.name,
+    summary,
+    declared,
+    included: declared?.organization ? declared : null,
+  };
+}
+
+/** The named environment a battery's dialog is read for. */
+type DialogEnvironment = Pick<PolicyEnvironment, "id" | "name"> & {
+  /** The built-in environment's name, which stands for the organization. */
+  builtInName: string;
+  /** Whether the reader may change this environment's own connection. */
+  canConnect: boolean;
+};
+
+/** How a named environment's status reads as a badge; null for none. */
+function environmentStatusBadge(params: {
+  status: BatteryEnvironmentStatus;
+  builtInName: string;
+}): { label: string; variant: "secondary" | "outline" | "destructive" } | null {
+  const { status } = params;
+  if (status === "not_connected") return null;
+  return {
+    label: batteryEnvironmentStatusLabel(params),
+    variant:
+      status === "own"
+        ? "secondary"
+        : status === "credential"
+          ? "destructive"
+          : "outline",
+  };
+}
+
+/** A row's status for a named environment; a problem says on hover what to do. */
+function BatteryEnvironmentStatusCell({
+  status,
+  battery,
+  environment,
+  builtInName,
+}: {
+  status: BatteryEnvironmentStatus;
+  /** The battery's name. */
+  battery: string;
+  /** The environment's name. */
+  environment: string;
+  builtInName: string;
+}) {
+  const shown = environmentStatusBadge({ status, builtInName });
+  if (!shown)
+    return (
+      <span className="text-muted-foreground">
+        {batteryEnvironmentStatusLabel({ status, builtInName })}
+      </span>
+    );
+  const badge = <Badge variant={shown.variant}>{shown.label}</Badge>;
+  const hint = batteryEnvironmentStatusHint({ status, battery, environment });
+  if (!hint) return badge;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{badge}</TooltipTrigger>
+      <TooltipContent className="max-w-72">{hint}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 /** A row's status badge; a problem status says on hover what it means. */
 function BatteryStatusCell({
@@ -587,18 +766,28 @@ function RowBatteryIcon({
  */
 function BatteryDialog({
   row,
+  declarations,
+  environment,
   catalog,
   installedCatalogIds,
   credentials,
   catalogName,
   status,
-  changes,
+  changes: allowed,
   editable,
   bindable,
   managedInGithub,
   onClose,
 }: {
   row: BatteryTableRow;
+  /** The policy's declarations, which hold every environment's bindings. */
+  declarations: PolicyDeclarations;
+  /**
+   * The named environment the dialog is read for: its servers, and the
+   * connection they read. Null for the built-in one, whose connection is the
+   * organization's.
+   */
+  environment: DialogEnvironment | null;
   catalog: CatalogEntry[];
   installedCatalogIds: Set<string> | null;
   credentials: BatteryCredential[];
@@ -612,14 +801,107 @@ function BatteryDialog({
   managedInGithub: boolean;
   onClose: () => void;
 }) {
-  const { summary, included } = row;
+  const { summary, declared } = row;
   const router = useRouter();
   const create = useCreateBatteryInstall();
   const bind = useSetCredentialBinding();
+  const bindOwn = useSetEnvironmentCredentialBinding();
   const detach = useDeleteBatteryInstall();
   const remove = useRemoveBatteryInclude();
   const pending =
-    create.isPending || bind.isPending || detach.isPending || remove.isPending;
+    create.isPending ||
+    bind.isPending ||
+    bindOwn.isPending ||
+    detach.isPending ||
+    remove.isPending;
+  // The named environment's own connection: its policy includes the battery.
+  const connection = environment
+    ? (declared?.connections.find(
+        (candidate) => candidate.environment === environment.id,
+      ) ?? null)
+    : null;
+  const organization = declared?.organization === true;
+  // What rules the environment read for: the organization's policy alone for
+  // the built-in one, and for a named one its own connection as well.
+  const included = environment
+    ? organization || connection
+      ? declared
+      : null
+    : row.included;
+  const servers = environment
+    ? batteryServersIn({
+        battery: included,
+        environment: environment.id,
+        environmentOf: (catalogId) =>
+          catalog.find((entry) => entry.id === catalogId)?.environmentId,
+      })
+    : (included?.servers ?? []);
+  // An environment that connects the battery reads its own credentials for
+  // every server of it the battery rules.
+  const ownAttached = connection !== null && servers.length > 0;
+  // An environment connects a bundled battery alone: an uploaded package
+  // stays the organization's policy's to include.
+  const connectable =
+    environment !== null && (declared?.source ?? summary?.source) === "bundled";
+  const canConnect = connectable && environment?.canConnect === true;
+  // An environment's own credential is chosen by who may bind any, or, with
+  // MCP Guardrails Self-Service, by a server's editor there: the server then
+  // checks they may use the credential they pick.
+  // An environment's own credential is chosen by whoever may change that
+  // environment's connection: the server checks they may use the credential
+  // they pick, and the list below marks the ones they may not.
+  const bindableOwn = bindable || canConnect || allowed === "owner";
+  // The card picked here, before any server is attached under it.
+  const [picked, setPicked] = useState<BatteryConnectionMode | null>(null);
+  const mode: BatteryConnectionMode = !connectable
+    ? "follow"
+    : ownAttached
+      ? "own"
+      : (picked ??
+        (connection || (!organization && canConnect) ? "own" : "follow"));
+  const own = mode === "own";
+  // An own connection is the environment's policy's to change; following
+  // the organization's is a change to the organization's policy, as it is
+  // for the built-in environment. Where the organization's policy does not
+  // include the battery there is nothing to follow, and including it there
+  // is done where that policy is read.
+  const changes: BatteryChanges = own
+    ? canConnect
+      ? allowed
+      : "none"
+    : environment && !organization
+      ? "none"
+      : allowed;
+  const environmentStatus = environment
+    ? batteryEnvironmentStatus({
+        battery: declared,
+        environment: environment.id,
+        environmentOf: (catalogId) =>
+          catalog.find((entry) => entry.id === catalogId)?.environmentId,
+      })
+    : null;
+  const ownCredentials = environment
+    ? environmentBatteryCredentials({
+        declarations,
+        name: row.name,
+        environment: environment.id,
+        variables:
+          summary?.credentials ??
+          declared?.credentials.map(({ variable }) => variable) ??
+          [],
+      })
+    : [];
+  // Keys saved for the environment that no server of it reads: this
+  // battery rules none there, and no other battery it connects reads them.
+  const unusedKeys = ownAttached
+    ? []
+    : ownCredentials.filter(
+        (credential) =>
+          credential.key !== null &&
+          credential.readers.every((reader) => reader === row.name),
+      );
+  // A key chosen in this dialog is on its way to a server, not left behind.
+  const [boundHere, setBoundHere] = useState(false);
   const writable = changes === "direct";
   const battery = launchBattery(row);
   const organizationWide =
@@ -636,7 +918,12 @@ function BatteryDialog({
       editable.size > 0 &&
       (included?.source ?? summary?.source) !== "upload");
   const [staged, setStaged] = useState<StagedChanges>(NOTHING_STAGED);
-  const stagedChanges = stagedBatteryChanges(staged, battery);
+  const stagedChanges = stagedBatteryChanges(staged, battery, {
+    // An attach goes where the chosen card says; a detach is from the
+    // connection the server reads today.
+    attach: own && environment ? environment : null,
+    detach: connection && environment ? environment : null,
+  });
   // A server's editor saves through one tool call, which changes a bounded
   // number of servers: past it, nothing more is staged until Save.
   const stagingFull =
@@ -675,14 +962,25 @@ function BatteryDialog({
     }
     router.push(href);
   };
-  const badge = status ? batteryStatusBadge(status) : null;
+  const badge = environment
+    ? environmentStatus &&
+      environmentStatusBadge({
+        status: environmentStatus,
+        builtInName: environment.builtInName,
+      })
+    : status
+      ? batteryStatusBadge(status)
+      : null;
   const installs = summary?.installs ?? [];
-  const servers = included?.servers ?? [];
+  // The named environments that connect the battery for themselves, said
+  // where the organization's connection is read.
+  const ownConnections = environment ? [] : (declared?.connections ?? []);
   // Where environments tell their servers apart, a server names the one it is
   // in. The name is read from the environments the reader may open; a server
   // in any other shows none.
   const environments = useGuardrailsPolicyEnvironments(
-    servers.some((server) => server.environment !== null),
+    servers.some((server) => server.environment !== null) ||
+      ownConnections.length > 0,
   );
   const environmentName = (id: string | null) =>
     id === null
@@ -749,6 +1047,33 @@ function BatteryDialog({
       }
     >
       {summary && !included && <BatteryPreviewSection summary={summary} />}
+      {environment && connectable && (
+        <BatteryConnectionSection
+          environment={environment.name}
+          builtInName={environment.builtInName}
+          // Neither, where it has no connection and none to follow.
+          value={
+            !connection && !organization && picked === null && !canConnect
+              ? null
+              : mode
+          }
+          onChange={(next) => {
+            setPicked(next);
+            // What was staged was staged for the other connection.
+            setStaged(NOTHING_STAGED);
+          }}
+          organizationKeys={credentials.flatMap(({ key }) => key ?? [])}
+          followUnavailable={
+            !organization
+              ? `${environment.builtInName} does not include this battery.`
+              : ownAttached
+                ? `Detach ${environment.name}'s servers first to follow ${environment.builtInName} again.`
+                : null
+          }
+          readOnly={!canConnect}
+          disabled={pending || saving}
+        />
+      )}
       {organizationWide ? (
         <DialogSection title="Scope" action={viewSource}>
           <div className="flex items-center justify-between gap-4 rounded-md border px-3 py-3">
@@ -811,15 +1136,19 @@ function BatteryDialog({
         <DialogSection
           title="Servers"
           description={
-            writable && servers.length === 1
-              ? "Its rules check tool calls on these servers. Detaching the last one also removes the battery from the policy."
-              : "Its rules check tool calls on these servers."
+            environment
+              ? `Its rules check tool calls on these servers in ${environment.name}.`
+              : writable && servers.length === 1
+                ? "Its rules check tool calls on these servers. Detaching the last one also removes the battery from the policy."
+                : "Its rules check tool calls on these servers."
           }
           action={viewSource}
         >
           {servers.length === 0 && staged.attach.length === 0 ? (
             <p className="rounded-md border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
-              Not attached to a server yet.
+              {environment
+                ? `Not attached to a server in ${environment.name} yet.`
+                : "Not attached to a server yet."}
             </p>
           ) : (
             <ul className="divide-y rounded-md border">
@@ -846,7 +1175,10 @@ function BatteryDialog({
                       null
                     }
                     name={name}
-                    environment={environmentName(server.environment)}
+                    // Every server listed for a named environment is in it.
+                    environment={
+                      environment ? null : environmentName(server.environment)
+                    }
                     detail={
                       detaching
                         ? "Detached when you save"
@@ -951,12 +1283,14 @@ function BatteryDialog({
           {summary && (writable || staging) && (
             <AttachServerPicker
               batteryName={summary.name}
-              // A server's editor attaches to the servers they may edit.
-              catalog={
-                changes === "owner"
-                  ? catalog.filter((entry) => editable.has(entry.id))
-                  : catalog
-              }
+              // A server's editor attaches to the servers they may edit, and
+              // a named environment's battery to that environment's servers.
+              catalog={catalog.filter(
+                (entry) =>
+                  (changes !== "owner" || editable.has(entry.id)) &&
+                  (!environment || entry.environmentId === environment.id),
+              )}
+              environment={environment?.name ?? null}
               installedCatalogIds={installedCatalogIds}
               taken={
                 new Set([
@@ -971,7 +1305,13 @@ function BatteryDialog({
                       kind: "direct",
                       onAttach: (catalogId, onSuccess) =>
                         create.mutate(
-                          { batteryName: row.name, catalogId },
+                          {
+                            batteryName: row.name,
+                            catalogId,
+                            // In the environment's own policy; the
+                            // organization's is left as it is.
+                            ...(own ? { connection: "own" as const } : {}),
+                          },
                           { onSuccess },
                         ),
                     }
@@ -988,18 +1328,100 @@ function BatteryDialog({
           )}
         </DialogSection>
       )}
-      {credentials.length > 0 && (
-        <CredentialsSection
-          batteryName={row.name}
-          credentials={credentials}
-          onChange={(variable, key) =>
-            bind.mutate({ variable, key: key === UNBOUND ? null : key })
-          }
-          bindable={bindable}
-          managedInGithub={managedInGithub}
-          agentBattery={changes === "agent" ? battery : null}
-          pending={pending}
-        />
+      {environment &&
+        unusedKeys.length > 0 &&
+        // Not while its own connection is being set up here.
+        !boundHere &&
+        picked !== "own" && (
+          <InlineNotice
+            variant="neutral"
+            action={
+              bindableOwn && canConnect ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  disabled={pending}
+                  aria-label={`Remove the credential saved for ${environment.name}`}
+                  onClick={() => {
+                    for (const { variable } of unusedKeys)
+                      bindOwn.mutate({
+                        environment: environment.id,
+                        variable,
+                        key: null,
+                      });
+                  }}
+                >
+                  Remove
+                </Button>
+              ) : undefined
+            }
+          >
+            <KeyRound />
+            <InlineNoticeText>
+              {servers.length === 0
+                ? `${batteryDisplayName(row.name)} no longer rules any server in ${environment.name}. Its credential stays saved for ${environment.name} and is not in use.`
+                : `${environment.name} follows ${environment.builtInName} for ${batteryDisplayName(row.name)}. Its own credential stays saved for ${environment.name} and is not in use.`}
+            </InlineNoticeText>
+          </InlineNotice>
+        )}
+      {(own ? ownCredentials : credentials).length > 0 &&
+        // An environment with no connection, and none to follow, reads none.
+        (!environment || own || organization) && (
+          <CredentialsSection
+            batteryName={row.name}
+            credentials={own ? ownCredentials : credentials}
+            onChange={(variable, selected) => {
+              const key = selected === UNBOUND ? null : selected;
+              if (own && environment) {
+                setBoundHere(true);
+                bindOwn.mutate({ environment: environment.id, variable, key });
+              } else bind.mutate({ variable, key });
+            }}
+            // The organization's keys are chosen where its policy is read.
+            bindable={environment ? own && bindableOwn && canConnect : bindable}
+            description={
+              environment && !own
+                ? `These are the organization's credentials. Switch to ${environment.builtInName} to change them.`
+                : environment &&
+                    environmentStatus === "credential" &&
+                    bindableOwn &&
+                    canConnect
+                  ? batteryEnvironmentStatusHint({
+                      status: environmentStatus,
+                      battery: row.name,
+                      environment: environment.name,
+                    })
+                  : null
+            }
+            followed={environment !== null && !own}
+            managedInGithub={managedInGithub}
+            agentBattery={changes === "agent" ? battery : null}
+            pending={pending}
+          />
+        )}
+      {ownConnections.length > 0 && (
+        <DialogSection title="Environments with their own connection">
+          <ul className="divide-y rounded-md border text-sm">
+            {ownConnections.map((entry) => {
+              const keys = entry.credentials.flatMap(({ key }) => key ?? []);
+              return (
+                <li
+                  key={entry.environment}
+                  className="flex items-center justify-between gap-3 px-3 py-2"
+                >
+                  <span className="truncate font-medium">
+                    {environmentName(entry.environment) ??
+                      "Another environment"}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {keys.length > 0 ? keys.join(", ") : "No credential chosen"}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </DialogSection>
       )}
     </StandardDialog>
   );
@@ -1076,7 +1498,7 @@ export function launchBattery(row: BatteryTableRow) {
   return {
     name: row.name,
     entry:
-      row.included?.entry ??
+      row.declared?.entry ??
       (hash
         ? `batteries/${row.name}@sha256-${hash}/appa.toml`
         : `batteries/${row.name}/appa.toml`),
@@ -1151,6 +1573,7 @@ function ServerRow({
 function AttachServerPicker({
   batteryName,
   catalog,
+  environment,
   installedCatalogIds,
   taken,
   pending,
@@ -1158,6 +1581,8 @@ function AttachServerPicker({
 }: {
   batteryName: string;
   catalog: CatalogEntry[];
+  /** The named environment whose servers are offered, by name; null for all. */
+  environment: string | null;
   installedCatalogIds: Set<string> | null;
   taken: Set<string>;
   pending: boolean;
@@ -1199,7 +1624,15 @@ function AttachServerPicker({
   if (options.length === 0)
     return (
       <p className="text-sm text-muted-foreground">
-        Every installed server already has this battery.
+        {environment === null
+          ? "Every installed server already has this battery."
+          : catalog.some(
+                (entry) =>
+                  installedCatalogIds === null ||
+                  installedCatalogIds.has(entry.id),
+              )
+            ? `Every installed server in ${environment} already has this battery.`
+            : `No MCP server is installed in ${environment} yet.`}
       </p>
     );
   const id = `battery-server-${batteryName}`;
@@ -1355,6 +1788,8 @@ function CredentialsSection({
   credentials,
   onChange,
   bindable,
+  description = null,
+  followed = false,
   managedInGithub,
   agentBattery,
   pending,
@@ -1363,6 +1798,13 @@ function CredentialsSection({
   credentials: BatteryCredential[];
   onChange: (variable: string, key: string) => void;
   bindable: boolean;
+  /** Said in place of the section's own words, when there is more to say. */
+  description?: string | null;
+  /**
+   * The keys are the organization's, shown for a named environment that
+   * follows them: read here, and changed where the organization's are.
+   */
+  followed?: boolean;
   managedInGithub: boolean;
   /** The battery, when a policy line's removal goes to the configuration agent. */
   agentBattery: OpenAppaBatteryChange["battery"] | null;
@@ -1384,11 +1826,13 @@ function CredentialsSection({
     <DialogSection
       title="Credentials"
       description={
-        bindable
-          ? credentials.length === 1
-            ? "This battery needs an API token. Choose a saved credential for it."
-            : "This battery needs API tokens. Choose a saved credential for each one."
-          : "Changing a key takes permission to update guardrails and credentials."
+        description !== null
+          ? description
+          : bindable
+            ? credentials.length === 1
+              ? "This battery needs an API token. Choose a saved credential for it."
+              : "This battery needs API tokens. Choose a saved credential for each one."
+            : "Changing a key takes permission to update guardrails and credentials."
       }
       action={
         canSeeSettings ? (
@@ -1419,6 +1863,7 @@ function CredentialsSection({
             value={credential.key ?? UNBOUND}
             options={options}
             listed={available.isSuccess}
+            followed={followed}
             managedInGithub={managedInGithub}
             agentBattery={agentBattery}
             disabled={!bindable || pending || credential.source === "policy"}
@@ -1436,6 +1881,7 @@ function CredentialRow({
   value,
   options,
   listed,
+  followed,
   managedInGithub,
   agentBattery,
   disabled,
@@ -1447,12 +1893,19 @@ function CredentialRow({
   options: RuntimeCredentialDefinition[];
   /** The organization's credentials loaded, so a key missing from them is gone. */
   listed: boolean;
+  /** Read for an environment that follows it: where it is set is said elsewhere. */
+  followed: boolean;
   managedInGithub: boolean;
   agentBattery: OpenAppaBatteryChange["battery"] | null;
   disabled: boolean;
   onChange: (key: string) => void;
 }) {
   const [kept, setKept] = useState(false);
+  // Binding hands the credential's value to the battery's helpers, which
+  // takes use access to it.
+  const { data: usesEvery } = useCanUseEveryCredential();
+  const canAttach = useCanAttachCredential();
+  const usable = (id: string) => usesEvery === true || canAttach(id);
   const others = credential.readers.filter((reader) => reader !== batteryName);
   // The policy can name a key the list does not offer — deleted, never
   // created, or a list this reader cannot load — and the binding still has
@@ -1503,15 +1956,17 @@ function CredentialRow({
               value={entry.key}
               // The helper runs for the whole organization, so a personal-only
               // credential cannot be bound; it is listed as such rather than hidden.
-              disabled={!entry.allowOrganization}
+              disabled={!entry.allowOrganization || !usable(entry.id)}
               description={
                 <span className="line-clamp-2 whitespace-normal">
                   <span>
                     {!entry.allowOrganization
                       ? "Personal credential · batteries need an organization credential"
-                      : entry.organizationConfigured
-                        ? "Organization credential"
-                        : "Organization credential · no organization value yet"}
+                      : !usable(entry.id)
+                        ? "You can't use this credential · ask its owner to share it with you"
+                        : entry.organizationConfigured
+                          ? "Organization credential"
+                          : "Organization credential · no organization value yet"}
                   </span>
                   {entry.description && (
                     <span>{` · ${entry.description}`}</span>
@@ -1528,6 +1983,7 @@ function CredentialRow({
         </SelectContent>
       </Select>
       {credential.source === "policy" &&
+        !followed &&
         (managedInGithub ? (
           <p className="text-xs text-muted-foreground">
             <span>
@@ -1561,7 +2017,7 @@ function CredentialRow({
             configuration agent to remove it to manage it here.
           </p>
         ))}
-      {others.length > 0 && (
+      {others.length > 0 && !followed && (
         <p className="text-xs text-muted-foreground">
           Also read by: {others.join(", ")}
         </p>
@@ -1623,11 +2079,14 @@ function CredentialOptionLabel({
 function BatteryRowActions({
   row,
   changes,
+  removable,
   onEdit,
   onRemove,
 }: {
   row: BatteryTableRow;
   changes: BatteryChanges;
+  /** Whether Remove from policy is offered: the organization's policy is read. */
+  removable: boolean;
   onEdit: () => void;
   onRemove: () => void;
 }) {
@@ -1637,7 +2096,7 @@ function BatteryRowActions({
       change: { promptKey: "removeBattery", battery: launchBattery(row) },
     },
     permissions: { guardrailsPolicy: ["update"] },
-    enabled: changes === "agent" && row.included !== null,
+    enabled: changes === "agent" && removable && row.included !== null,
   });
   const remove =
     changes === "agent"
@@ -1667,7 +2126,7 @@ function BatteryRowActions({
           },
           // One more action stays in the row: a menu holding one item hides
           // it and saves no width.
-          ...(row.included ? [remove] : []),
+          ...(removable && row.included ? [remove] : []),
         ]}
       />
     </RowClickShield>
@@ -1792,7 +2251,18 @@ const MAX_SERVER_EDITOR_CHANGES = 21;
 function stagedBatteryChanges(
   staged: StagedChanges,
   battery: OpenAppaBatteryChange["battery"],
+  /**
+   * The named environment whose own connection a server is attached under,
+   * and the one whose own connection a server is detached from; null for the
+   * organization's.
+   */
+  environment: {
+    attach: Pick<PolicyEnvironment, "id" | "name"> | null;
+    detach: Pick<PolicyEnvironment, "id" | "name"> | null;
+  } = { attach: null, detach: null },
 ): OpenAppaBatteryChange[] {
+  const named = (own: Pick<PolicyEnvironment, "id" | "name"> | null) =>
+    own ? { environment: { id: own.id, name: own.name } } : {};
   return [
     ...(staged.include === null
       ? []
@@ -1806,11 +2276,13 @@ function stagedBatteryChanges(
       promptKey: "attachBattery" as const,
       battery,
       server: { id: entry.id, name: entry.name },
+      ...named(environment.attach),
     })),
     ...staged.detach.map((server) => ({
       promptKey: "detachBattery" as const,
       battery,
       server,
+      ...named(environment.detach),
     })),
   ];
 }

@@ -22,6 +22,7 @@ function declarations(
     },
     managedInGithub: false,
     credentialBindings: [],
+    environmentCredentialBindings: [],
     ...overrides,
   };
 }
@@ -41,6 +42,8 @@ function battery(
     servers: [],
     credentials: [],
     helpers: [],
+    organization: true,
+    connections: [],
     served: {
       status: overrides.status ?? "active",
       composed: overrides.composed ?? true,

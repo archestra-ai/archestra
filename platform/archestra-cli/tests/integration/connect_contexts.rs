@@ -1085,6 +1085,31 @@ fn a_download_brings_the_first_context() {
         )]
     );
     assert!(world.receipt().is_some());
+    // The program came from it: updates trust it.
+    assert_eq!(saved_source(&world), Some(world.mock.base_url.clone()));
+}
+
+/// The address that updates trust (`~/.archestra/url`).
+fn saved_source(world: &World) -> Option<String> {
+    std::fs::read_to_string(archestra_cli::layout::archestra_url_path(&world.home()))
+        .ok()
+        .map(|saved| saved.trim().to_owned())
+}
+
+/// A file that names the current deployment by another of its addresses:
+/// updates trust the address of the context, which they ask.
+#[test]
+fn a_download_of_the_current_archestra_by_another_address_trusts_its_own() {
+    let world = World::new().connected();
+    let download = Download::new();
+    let alias = world.mock.base_url.replace("127.0.0.1", "localhost");
+    assert_ne!(alias, world.mock.base_url);
+    let file = download.naming(&alias, "deployment-1");
+    let mut person = Person::away();
+    let exit = world.context(ContextCommand::Show, &mut person, &download.machine());
+    assert_eq!(exit, Exit::Done);
+    assert!(!file.exists());
+    assert_eq!(saved_source(&world), Some(world.mock.base_url.clone()));
 }
 
 #[test]

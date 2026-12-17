@@ -349,6 +349,23 @@ fn install_downloaded(
     downloaded: &Path,
     version: Option<(u64, u64, u64)>,
 ) -> io::Result<()> {
+    // The download says its own version before it goes anywhere: the
+    // manifest names a version, and the file it serves may be another one.
+    // Only forward: an older program, or one that names no version, is not
+    // installed.
+    match (install::probe_version(downloaded), version) {
+        (install::Probe::Named(theirs), Some(served)) if theirs >= served => {}
+        (install::Probe::Unknown, _) => {
+            return Err(io::Error::other(
+                "the downloaded program did not say its version in time: try again",
+            ));
+        }
+        _ => {
+            return Err(io::Error::other(
+                "the downloaded program is not the version that the deployment names",
+            ));
+        }
+    }
     if !install::runs_in_the_background(home) {
         let target = layout::program_path(home);
         // Never in place of a program that is newer, or that may be (it
@@ -474,6 +491,32 @@ mod tests {
             {
                 return;
             }
+        }
+    }
+
+    /// A download that names an older version than the deployment says, or
+    /// none, replaces nothing: only forward.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_older_than_the_manifest_says_is_not_installed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().expect("home");
+        let target = layout::program_path(home.path());
+        std::fs::create_dir_all(target.parent().expect("bin")).expect("bin");
+        std::fs::write(&target, "#!/bin/sh\necho 'archestra 1.5.0'\n").expect("installed");
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let downloaded = home.path().join("downloaded");
+        for script in ["#!/bin/sh\necho 'archestra 1.0.0'\n", "#!/bin/sh\nexit 0\n"] {
+            std::fs::write(&downloaded, script).expect("download");
+            std::fs::set_permissions(&downloaded, std::fs::Permissions::from_mode(0o755))
+                .expect("mode");
+            assert!(install_downloaded(home.path(), &downloaded, Some((2, 0, 0))).is_err());
+            assert_eq!(
+                install::program_version(&target),
+                Some((1, 5, 0)),
+                "the installed program stays"
+            );
         }
     }
 

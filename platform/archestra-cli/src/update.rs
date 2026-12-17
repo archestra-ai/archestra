@@ -560,6 +560,12 @@ fn lock_holder() -> Option<u32> {
 /// the lock over and holds it until it ends, or, when another process took
 /// it first, stops at once, so two installs never overlap.
 fn follow_the_holder(home: PathBuf, holder: u32) {
+    // One watcher for the process: a second one would take the lock of the
+    // first for another update's, and stop the install.
+    static FOLLOWING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if FOLLOWING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     std::thread::spawn(move || {
         while crate::connect::files::is_running(holder) {
             std::thread::sleep(Duration::from_millis(50));

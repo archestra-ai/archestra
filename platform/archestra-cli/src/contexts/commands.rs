@@ -392,8 +392,10 @@ pub fn take_download(
     // one with no question, and a connect to it runs the program it serves
     // when it needs a newer one. A check of the SHA-256 of this program
     // would prove nothing more: any Archestra can serve this same program.
-    let came_from = || {
-        if let Err(error) = crate::update::save_archestra_url(home, &file.base_url) {
+    // The address of the context, which the file may name by another one of
+    // its addresses: the updates ask the context's own.
+    let came_from = |base_url: &str| {
+        if let Err(error) = crate::update::save_archestra_url(home, base_url) {
             tracing::warn!(%error, "the address of the download is not saved");
         }
     };
@@ -416,8 +418,12 @@ pub fn take_download(
                 .and_then(|id| contexts.by_deployment(id))
         })
         .map(|context| context.id.clone());
-    if known.is_some() && known == contexts.current {
-        came_from();
+    if let Some(id) = known.as_deref()
+        && known == contexts.current
+    {
+        if let Some(context) = contexts.by_id(id) {
+            came_from(&context.base_url);
+        }
         context_file::delete(&path);
         return;
     }
@@ -431,7 +437,6 @@ pub fn take_download(
         terminal.warn(&line::refusal(&host, &update, &newer));
         return;
     }
-    came_from();
     let id = known.unwrap_or_else(|| contexts.add(&file.base_url, None));
     if contexts
         .by_id(&id)
@@ -439,8 +444,12 @@ pub fn take_download(
     {
         super::fill_from(&mut contexts, &id, &manifest);
     }
+    let source = contexts.by_id(&id).map(|context| context.base_url.clone());
     match switch(home, &mut contexts, &id, bridge, BridgeStart::Connect) {
         Ok(switched) => {
+            if let Some(source) = &source {
+                came_from(source);
+            }
             if current.is_none() {
                 terminal.say(&format!("Using the Archestra at `{host}`."));
                 for warning in &switched.warnings {

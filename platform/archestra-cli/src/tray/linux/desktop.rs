@@ -43,6 +43,10 @@ pub(super) struct Screen {
     /// With no tray icon: what a dialog of the helper last showed for each
     /// run, by its key, so each text shows once.
     shown: Mutex<HashMap<String, String>>,
+    /// With no tray icon: the open dialog of the step that waits for the
+    /// person, for each run. It closes when the run goes on, so an old code
+    /// never stays beside the next step.
+    prompts: Mutex<HashMap<String, std::process::Child>>,
 }
 
 impl Screen {
@@ -53,6 +57,7 @@ impl Screen {
             helper: find_helper(),
             on_change: Some(on_change),
             shown: Mutex::default(),
+            prompts: Mutex::default(),
         }
     }
 
@@ -63,6 +68,7 @@ impl Screen {
             helper: find_helper(),
             on_change: None,
             shown: Mutex::default(),
+            prompts: Mutex::default(),
         }
     }
 
@@ -97,6 +103,7 @@ impl Screen {
             return;
         };
         let status = tracked.status();
+        let waits = status.prompt().is_some();
         let text = match status.prompt() {
             Some(prompt) => format!("{}\n{}", prompt.title, prompt.body),
             None => {
@@ -122,17 +129,28 @@ impl Screen {
         // has an empty key ([`NO_APP`]), others start with "(".
         let app = Some(tracked.key()).filter(|key| !key.is_empty() && !key.starts_with('('));
         let text = without_tray(&text, &title, app);
+        let mut prompts = self.prompts.lock().unwrap_or_else(PoisonError::into_inner);
+        // The step it showed is over: its dialog closes.
+        if let Some(mut before) = prompts.remove(tracked.key()) {
+            let _ = before.kill();
+            let _ = before.wait();
+        }
         // Started now, not on a thread: the run of a link ends the process
         // right after its last step, and the dialog must open before that.
-        // Its process lives on alone; nothing waits for the person.
+        // Nothing waits for the person: the dialog of the end lives on
+        // alone, the one of a waiting step until the run goes on.
         let started = helper_command(helper)
             .args(helper.message(&title, &text))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn();
-        if let Err(error) = started {
-            warn!(%error, helper = helper.program(), "the dialog did not open");
+        match started {
+            Ok(child) if waits => {
+                prompts.insert(tracked.key().to_owned(), child);
+            }
+            Ok(_) => {}
+            Err(error) => warn!(%error, helper = helper.program(), "the dialog did not open"),
         }
     }
 }

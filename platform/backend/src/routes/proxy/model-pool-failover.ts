@@ -446,10 +446,7 @@ export async function openThroughModelPool<T>(params: {
     try {
       await params.prepareAttempt?.(member);
     } catch (error) {
-      if (
-        !(error instanceof ApiError) ||
-        error.internalCode !== "model_hidden"
-      ) {
+      if (!isPassedOverMember(error)) {
         await recordPreviousFailure("failed_over");
         throw error;
       }
@@ -486,7 +483,7 @@ export async function openThroughModelPool<T>(params: {
       attempt.attemptOutcome = "answered";
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.internalCode === "model_hidden") {
+      if (isPassedOverMember(error)) {
         hiddenError = error;
         selection.skip(member);
         attempted--;
@@ -990,4 +987,16 @@ function random(seed: string | undefined, draw: number): number {
   if (seed === undefined) return randomInt(0x100000000) / 0x100000000;
   const digest = createHash("sha256").update(`${seed}:${draw}`).digest();
   return digest.readUInt32BE(0) / 2 ** 32;
+}
+
+/**
+ * A member the pool passes over instead of failing on: its model is hidden,
+ * or unpriced while the organization blocks unpriced models.
+ */
+function isPassedOverMember(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    (error.internalCode === "model_hidden" ||
+      error.internalCode === "model_unpriced")
+  );
 }

@@ -46616,6 +46616,7 @@ export type GetBootstrapResponses = {
             allowChatFileUploads: boolean;
             allowUnauthenticatedLlmProxyRequests: boolean;
             keepMediaInLogs: boolean;
+            blockUnpricedModels: boolean;
             allowToolAutoAssignment: boolean;
             embeddingModel: string | null;
             embeddingDimensions: EmbeddingDimensions | null;
@@ -135188,6 +135189,7 @@ export type GetOrganizationResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -135682,6 +135684,7 @@ export type UpdateAppearanceSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -135836,6 +135839,10 @@ export type UpdateSecuritySettingsData = {
         allowChatFileUploads?: boolean;
         allowUnauthenticatedLlmProxyRequests?: boolean;
         keepMediaInLogs?: boolean;
+        /**
+         * Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.
+         */
+        blockUnpricedModels?: boolean;
         newAppsDisabledByDefault?: boolean;
         newAppsLockedByDefault?: boolean;
         allowToolAutoAssignment?: boolean;
@@ -135940,6 +135947,7 @@ export type UpdateSecuritySettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -136194,6 +136202,7 @@ export type UpdateMcpSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -136447,6 +136456,7 @@ export type UpdateSkillsSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -137124,6 +137134,7 @@ export type UpdateAgentSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -137405,6 +137416,7 @@ export type UpdateConnectionSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -137722,6 +137734,7 @@ export type UpdateIntegrationSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -137985,6 +137998,7 @@ export type UpdateDefaultEnvironmentResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -138248,6 +138262,7 @@ export type UpdateAuthSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -138508,6 +138523,7 @@ export type UpdateKnowledgeSettingsResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -138758,6 +138774,7 @@ export type DropEmbeddingConfigResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;
@@ -139370,6 +139387,7 @@ export type CompleteOnboardingResponses = {
         allowChatFileUploads: boolean;
         allowUnauthenticatedLlmProxyRequests: boolean;
         keepMediaInLogs: boolean;
+        blockUnpricedModels: boolean;
         allowToolAutoAssignment: boolean;
         embeddingModel: string | null;
         embeddingDimensions: EmbeddingDimensions | null;

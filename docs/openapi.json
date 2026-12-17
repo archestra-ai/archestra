@@ -174022,6 +174022,9 @@
                         "keepMediaInLogs": {
                           "type": "boolean"
                         },
+                        "blockUnpricedModels": {
+                          "type": "boolean"
+                        },
                         "allowToolAutoAssignment": {
                           "type": "boolean"
                         },
@@ -174748,6 +174751,7 @@
                         "allowChatFileUploads",
                         "allowUnauthenticatedLlmProxyRequests",
                         "keepMediaInLogs",
+                        "blockUnpricedModels",
                         "allowToolAutoAssignment",
                         "embeddingModel",
                         "embeddingDimensions",
@@ -525414,6 +525418,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -526140,6 +526147,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -527274,6 +527282,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -528000,6 +528011,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -528726,6 +528738,10 @@
                   "keepMediaInLogs": {
                     "type": "boolean"
                   },
+                  "blockUnpricedModels": {
+                    "description": "Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.",
+                    "type": "boolean"
+                  },
                   "newAppsDisabledByDefault": {
                     "type": "boolean"
                   },
@@ -528856,6 +528872,9 @@
                       "type": "boolean"
                     },
                     "keepMediaInLogs": {
+                      "type": "boolean"
+                    },
+                    "blockUnpricedModels": {
                       "type": "boolean"
                     },
                     "allowToolAutoAssignment": {
@@ -529584,6 +529603,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -530050,6 +530070,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -530776,6 +530799,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -531239,6 +531263,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -531965,6 +531992,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -533912,6 +533940,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -534638,6 +534669,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -535240,6 +535272,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -535966,6 +536001,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -536638,6 +536674,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -537364,6 +537403,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -537896,6 +537936,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -538622,6 +538665,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -539122,6 +539166,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -539848,6 +539895,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -540356,6 +540404,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -541082,6 +541133,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -541527,6 +541579,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -542253,6 +542308,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -543902,6 +543958,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -544628,6 +544687,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",

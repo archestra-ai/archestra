@@ -1005,7 +1005,11 @@ fn clients_entries(state: &State) -> Vec<Entry> {
             };
             let mut lines = vec![line];
             for step in &app.run {
-                lines.push(Entry::Note(format!("{} · {}", step.label, step.state)));
+                lines.push(Entry::Note(if step.state.is_empty() {
+                    step.label.clone()
+                } else {
+                    format!("{} · {}", step.label, step.state)
+                }));
                 if let Some(note) = &step.note {
                     lines.push(Entry::Note(note.clone()));
                 }

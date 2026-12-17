@@ -37,6 +37,16 @@ fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Resu
     let Some(sha256) = manifest.program_sha256.as_deref() else {
         return Err("it serves no program for this computer".to_owned());
     };
+    // One update at a time: the tray icon or `archestra` in the background
+    // may be updating now. This waits for it, then looks again: the program
+    // it installed may be new enough.
+    let _lock = wait_for_update_lock(home)?;
+    let served_version = update::version_core(served);
+    if let install::Probe::Named(installed) = install::probe_version(&layout::program_path(home))
+        && served_version.is_some_and(|served| installed >= served)
+    {
+        return Ok(());
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -55,9 +65,30 @@ fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Resu
             home,
         ))
         .map_err(|error| error.to_string())?;
-    let installed = install_downloaded(home, &downloaded);
+    let installed = install_downloaded(home, &downloaded, served_version);
     update::remove_downloaded_program(home);
     installed.map_err(|error| error.to_string())
+}
+
+/// The lock of the update, once no other update holds it: at most the time
+/// an install may take ([`update::INSTALL_TIMEOUT`]).
+fn wait_for_update_lock(home: &Path) -> Result<update::UpdateLock, String> {
+    let deadline = std::time::Instant::now() + update::INSTALL_TIMEOUT;
+    loop {
+        match update::UpdateLock::try_acquire(home) {
+            Ok(Some(lock)) => return Ok(lock),
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Ok(None) => {
+                return Err(
+                    "another update of the program is still in work: try again when it ends"
+                        .to_owned(),
+                );
+            }
+            Err(error) => return Err(format!("cannot take the lock of the update: {error}")),
+        }
+    }
 }
 
 pub struct ThisComputer;
@@ -287,13 +318,25 @@ fn folder_of_download(program: &Path, home: &Path) -> Option<PathBuf> {
 /// Puts a downloaded program into `~/.archestra/bin`. With `archestra` in
 /// the background, the program does it itself and starts `archestra` again
 /// on it, as `archestra update` does.
-fn install_downloaded(home: &Path, downloaded: &Path) -> io::Result<()> {
+fn install_downloaded(
+    home: &Path,
+    downloaded: &Path,
+    version: Option<(u64, u64, u64)>,
+) -> io::Result<()> {
     if !install::runs_in_the_background(home) {
-        return install::replace_program(downloaded, &layout::program_path(home));
+        let target = layout::program_path(home);
+        // Never in place of a program that is newer, or that may be (it
+        // did not say its version in time).
+        if target.is_file() && install::keeps_installed(install::probe_version(&target), version) {
+            return Ok(());
+        }
+        return install::replace_program(downloaded, &target);
     }
     let mut command = Command::new(downloaded);
     command
         .args(update::install_arguments())
+        // This run holds the lock of the update for the install.
+        .env(update::LOCK_HELD_VAR, "1")
         .stdin(std::process::Stdio::null());
     crate::bridge::process_tree::share_console(&mut command);
     let status = command.status()?;

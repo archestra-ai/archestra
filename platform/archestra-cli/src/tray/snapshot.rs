@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::actions::Runs;
 use super::model::{
     Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup,
-    State, Step,
+    Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::Update;
@@ -566,7 +566,7 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
 fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
     let board = runs.statuses();
     let Some(tracked) = board.running(app).or_else(|| board.running(NO_APP)) else {
-        return Vec::new();
+        return failed_end(runs, app);
     };
     tracked
         .status()
@@ -580,6 +580,27 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
             part: row.part,
         })
         .collect()
+}
+
+/// The end of the last run of `app` when it failed, until the next run of
+/// the app: the tray icon shows no notification, so the menu is the one
+/// place that says why (a denied approval, a connect that failed).
+fn failed_end(runs: &Runs, app: &str) -> Vec<Step> {
+    let Some(tracked) = runs.statuses().get(app) else {
+        return Vec::new();
+    };
+    let status = tracked.status();
+    if !status.failed() {
+        return Vec::new();
+    }
+    let view = status.view();
+    vec![Step {
+        label: view.title,
+        state: String::new(),
+        sign: Sign::Failed,
+        note: view.plain_body.or(view.body),
+        part: None,
+    }]
 }
 
 /// The MCP bridge of the current context, as `archestra bridge status`
@@ -629,6 +650,40 @@ mod tests {
 
     use super::*;
     use crate::bridge::autostart::Status;
+
+    /// A run of a client that failed leaves its end under the client in the
+    /// menu, until the next run: no notification says why any more.
+    #[test]
+    fn a_failed_run_leaves_its_end_under_its_client() {
+        let runs = Runs::default();
+        assert!(run_steps(&runs, "claude-code").is_empty());
+        let tracked = runs.statuses().put(
+            "claude-code",
+            super::super::status::RunStatus::connect(
+                Some(("claude-code", "Claude Code")),
+                "Acme AI",
+            ),
+        );
+        tracked.update(|status| {
+            status.finish(
+                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        let steps = run_steps(&runs, "claude-code");
+        assert_eq!(steps.len(), 1, "{steps:?}");
+        assert_eq!(steps[0].sign, Sign::Failed);
+        assert_eq!(steps[0].label, "The update did not finish");
+        // A run that went well leaves nothing: the line of the client says
+        // its state.
+        tracked.update(|status| {
+            status.finish(
+                super::super::status::End::up_to_date("Acme AI", "1.0.0"),
+                false,
+            );
+        });
+        assert!(run_steps(&runs, "claude-code").is_empty());
+    }
     use crate::connect::command::{CommandEnv, CommandOutput};
     use crate::connect::paths::Paths;
     use crate::connect::plan::PROGRAM_VERSION;

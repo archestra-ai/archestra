@@ -654,7 +654,14 @@ impl Runs {
         for (job, cancel) in self.lock().iter() {
             // The key of the run's status.
             let key = match *job {
-                Job::Connect(None) | Job::Switch | Job::Clients => NO_APP,
+                // A run of no app of its own stops with the Cancel of any
+                // client, not with the one of the MCP bridge or of the
+                // upload of the sessions.
+                Job::Connect(None) | Job::Switch | Job::Clients
+                    if id != model::BRIDGE_KEY && id != sessions::SESSIONS_KEY =>
+                {
+                    NO_APP
+                }
                 Job::Sessions if id == sessions::SESSIONS_KEY => sessions::SESSIONS_KEY,
                 Job::BridgeStart if id == model::BRIDGE_KEY => model::BRIDGE_KEY,
                 Job::Connect(Some(app))
@@ -1792,6 +1799,16 @@ pub fn update_due(
     if !running.installed || !runs.quiet() {
         return false;
     }
+    // Only from an Archestra that the person chose: a link can add a
+    // deployment and make it the current one before anyone approved it.
+    if !trusted_source(
+        home,
+        check
+            .map(|check| check.base_url.as_str())
+            .unwrap_or_default(),
+    ) {
+        return false;
+    }
     // Free now: the run of `archestra update` takes it for itself.
     if !matches!(crate::update::UpdateLock::try_acquire(home), Ok(Some(_))) {
         return false;
@@ -1803,6 +1820,28 @@ pub fn update_due(
         return false;
     }
     runs.try_of_update(&update.sha256, Instant::now())
+}
+
+/// The tray icon installs a program by itself only from an Archestra that
+/// the person chose: the one this program was installed from
+/// (`~/.archestra/url`, which `archestra install` and the MCP bridge of a
+/// connected deployment write, and a link never does), or the connected
+/// deployment of a computer linked to it (its sign-in was approved in the
+/// browser). `archestra update` downloads from the current context, which
+/// is the Archestra checked here.
+fn trusted_source(home: &Path, base_url: &str) -> bool {
+    let same = |url: &str| {
+        crate::bridge::config::normalize_base_url(url)
+            == crate::bridge::config::normalize_base_url(base_url)
+    };
+    let installed_from = std::fs::read_to_string(crate::layout::archestra_url_path(home))
+        .is_ok_and(|saved| !saved.trim().is_empty() && same(saved.trim()));
+    installed_from
+        || contexts::load(home)
+            .ready()
+            .ok()
+            .and_then(|contexts| contexts.connected().cloned())
+            .is_some_and(|context| context.is_linked(home) && same(&context.base_url))
 }
 
 /// `archestra` in the background runs and updates by itself.
@@ -5458,6 +5497,11 @@ mod tests {
             .expect("free");
         assert!(!update_due(home.path(), Some(&found), &installed, &runs));
         drop(lock);
+        // Not from an Archestra that nobody chose: a link can make one the
+        // current deployment. The one this program came from is chosen.
+        assert!(!update_due(home.path(), Some(&found), &installed, &runs));
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
         // Then the program: one that did not install is not tried again at
         // each check, but on the schedule of the retries.
         assert!(update_due(home.path(), Some(&found), &installed, &runs));
@@ -5494,6 +5538,21 @@ mod tests {
         assert!(runs.try_of_update("bb", at(141)));
         // Another program starts its own schedule.
         assert!(runs.try_of_update("cc", at(141)));
+    }
+
+    /// The Cancel of the MCP bridge stops its start, and no connect that
+    /// runs beside it.
+    #[test]
+    fn the_cancel_of_the_bridge_stops_only_its_start() {
+        let runs = Runs::default();
+        let (connect, bridge) = (Cancel::default(), Cancel::default());
+        let _connect = runs
+            .begin(Job::Connect(None), connect.clone())
+            .expect("free");
+        let _bridge = runs.begin(Job::BridgeStart, bridge.clone()).expect("free");
+        runs.cancel(model::BRIDGE_KEY);
+        assert!(bridge.asked());
+        assert!(!connect.asked());
     }
 
     /// Each thing that the person may be using holds the start again after

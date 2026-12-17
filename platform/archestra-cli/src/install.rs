@@ -48,8 +48,25 @@ pub enum InstallError {
 }
 
 /// Runs `archestra install`.
+/// How long an install waits for the lock of the update: `archestra` in
+/// the background that started it lets go of it right after.
+const INSTALL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
     let home = std::env::home_dir().ok_or(InstallError::NoHome)?;
+    // One update at a time: this install holds the lock of the update until
+    // it ends, also when `archestra` in the background started it and is
+    // stopped by it. `archestra update` and a connect that started it hold
+    // the lock for it already. An install that hangs ends after the time an
+    // install may take, so it never holds the lock for good.
+    let lock = update::UpdateLock::for_install(&home, INSTALL_LOCK_WAIT);
+    if lock.is_some() {
+        std::thread::spawn(|| {
+            std::thread::sleep(update::INSTALL_TIMEOUT);
+            tracing::warn!("the install did not end in time: it stops");
+            std::process::exit(1);
+        });
+    }
     let named = args.url.is_some();
     let url = match args.url {
         Some(url) => {

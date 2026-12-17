@@ -260,7 +260,7 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
     crate::bridge::process_tree::share_console(&mut command);
     let mut child = match command.spawn() {
         Ok(child) => child,
-        Err(error) if not_a_program(&error) => return Probe::Broken,
+        Err(error) if not_a_program(program, &error) => return Probe::Broken,
         // Busy, out of handles, held by a scan: it may be any program.
         Err(_) => return Probe::Unknown,
     };
@@ -299,16 +299,31 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
     version_line(&String::from_utf8_lossy(&output.stdout)).map_or(Probe::Unnamed, Probe::Named)
 }
 
-/// The file cannot run as a program at all: missing, not executable, or
-/// not a program of this system. Any other failure to start says nothing
-/// of its version.
-fn not_a_program(error: &io::Error) -> bool {
+/// The file cannot run as a program at all: missing, not a program of this
+/// system, or (on Unix) with no right to run for anyone. Any other failure
+/// to start says nothing of its version: a program that a policy of the
+/// system does not let run (an executable file refused all the same) may be
+/// a newer one.
+fn not_a_program(program: &Path, error: &io::Error) -> bool {
     // ENOEXEC on Unix, ERROR_BAD_EXE_FORMAT on Windows.
     let bad_format = if cfg!(windows) { 193 } else { 8 };
-    matches!(
-        error.kind(),
-        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-    ) || error.raw_os_error() == Some(bad_format)
+    error.kind() == io::ErrorKind::NotFound
+        || error.raw_os_error() == Some(bad_format)
+        || (error.kind() == io::ErrorKind::PermissionDenied && !executable(program))
+}
+
+/// The file has a right to run for someone. Windows has no such right.
+fn executable(program: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(program).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = program;
+        true
+    }
 }
 
 /// The version a program file names for `--version`. None: it named none,
@@ -415,9 +430,12 @@ mod tests {
             probe_version_within(&slow, Duration::from_millis(300)),
             Probe::Unknown
         );
-        let not_a_program = dir.path().join("not-a-program");
-        std::fs::write(&not_a_program, "plain text").expect("file");
-        assert_eq!(answered(&not_a_program), Probe::Broken);
+        // A file that is not there cannot run at all: broken.
+        assert_eq!(answered(&dir.path().join("missing")), Probe::Broken);
+        // A file that no one may run is no program: broken.
+        let not_allowed = dir.path().join("not-allowed");
+        std::fs::write(&not_allowed, "#!/bin/sh\necho 'archestra 9.9.9'\n").expect("file");
+        assert_eq!(answered(&not_allowed), Probe::Broken);
     }
 
     /// A setup keeps an installed program that is newer, or that could not

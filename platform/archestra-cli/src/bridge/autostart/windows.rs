@@ -100,10 +100,6 @@ pub(super) fn remove(home: &Path) -> Result<Removal, AutostartError> {
 /// the `Run` value when `add_to_login` says so, and brings a value that is
 /// there up to date. Returns whether the MCP bridge is in the start at
 /// login.
-/// How long an install waits for the lock of the update, which the stopped
-/// `archestra` in the background lets go of as it ends.
-const INSTALL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
 fn install_and_start(
     options: &super::Options<'_>,
     add_to_login: bool,
@@ -112,10 +108,6 @@ fn install_and_start(
 ) -> Result<bool, AutostartError> {
     // First: the copy cannot replace the program of a running MCP bridge.
     background.stop().map_err(AutostartError::StopRunning)?;
-    // The `archestra` in the background held the lock of the update that
-    // started this install: it is free now, so this install takes it until
-    // it ends, and no other update downloads over the program it runs.
-    let _update_lock = crate::update::UpdateLock::for_install(options.home, INSTALL_LOCK_WAIT);
     let program = install_program(options.home, options.current_program)?;
     let arguments = background_arguments(options.config_path);
     let at_login = add_to_login

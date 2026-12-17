@@ -118,8 +118,9 @@ impl Screen {
             shown.insert(tracked.key().to_owned(), text.clone());
         }
         let title = status.product().to_owned();
-        // The key of a run of one app is its id; others start with "(".
-        let app = Some(tracked.key()).filter(|key| !key.starts_with('('));
+        // The key of a run of one app is its id. A run of no app of its own
+        // has an empty key ([`NO_APP`]), others start with "(".
+        let app = Some(tracked.key()).filter(|key| !key.is_empty() && !key.starts_with('('));
         let text = without_tray(&text, &title, app);
         // Started now, not on a thread: the run of a link ends the process
         // right after its last step, and the dialog must open before that.

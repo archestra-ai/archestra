@@ -593,9 +593,6 @@ pub struct AutoUpdate {
     /// The waits before the next try of a program that did not install:
     /// [`RETRY_WAITS`]; tests use short ones.
     pub retry_waits: &'static [Duration],
-    /// How long the lock of an install stays when the install did not end
-    /// this process: [`INSTALL_TIMEOUT`]; tests use a short one.
-    pub install_wait: Duration,
 }
 
 /// A wait of about `wait`: from 75% to 125% of it, by `chance` (from 0 to
@@ -617,9 +614,6 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
         return std::future::pending().await;
     };
     let home = auto_update.home.as_path();
-    // The lock of the update whose program installs itself now, which ends
-    // this process: held until then, so no other update starts meanwhile.
-    let mut installing: Option<(UpdateLock, std::time::Instant)> = None;
     loop {
         match check(home).await {
             Ok(Some(update)) => {
@@ -637,7 +631,10 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                         Ok(Some(lock)) => match download(home, &update).await {
                             Ok(downloaded) => match install(auto_update, &update, &downloaded) {
                                 Ok(()) => {
-                                    installing = Some((lock, std::time::Instant::now()));
+                                    // The install takes the lock over
+                                    // (`archestra install` holds it until
+                                    // it ends): let go of it now.
+                                    drop(lock);
                                     info!(
                                         version = update.version.as_deref().unwrap_or("unknown"),
                                         "the new program installs itself; this archestra ends soon"
@@ -656,16 +653,6 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
             Err(error) => warn!(%error, "cannot ask Archestra for its program"),
         }
         tokio::time::sleep(jittered(auto_update.interval, fastrand::f64())).await;
-        // An install takes seconds, and ends this process. One that did not
-        // end it within the time an install may take ([`INSTALL_TIMEOUT`])
-        // failed: it no longer holds back the next update. Until then the
-        // lock stays, so no other update overlaps a slow install.
-        if installing
-            .as_ref()
-            .is_some_and(|(_, at)| at.elapsed() >= auto_update.install_wait)
-        {
-            drop(installing.take());
-        }
     }
 }
 
@@ -800,8 +787,11 @@ pub fn run(args: &UpdateArgs) -> Result<ExitCode, UpdateCommandError> {
     if let Err(error) = &ran {
         report.failed(error);
     }
+    // The same code as the exit of the process: [`BUSY_EXIT_CODE`] when
+    // another update is in work.
     report.end(match &ran {
         Ok(_) => 0,
+        Err(UpdateCommandError::Busy) => BUSY_EXIT_CODE,
         Err(_) => 1,
     });
     ran

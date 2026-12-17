@@ -6,8 +6,8 @@
 //! worker), so the menu never waits: a worker asks its questions in alerts
 //! that the main thread shows for it ([`dispatch2::run_on_main`]), and
 //! waits for the answer. The alerts and the menu are AppKit's own, in the
-//! person's appearance, light or dark. A run shows its steps in the submenu
-//! of its app, and the step that waits for the person is a notification.
+//! person's appearance, light or dark. A run shows on the line of its app,
+//! and the step that waits for the person is a notification.
 //!
 //! The tray icon is the app `~/Applications/Archestra.app`
 //! ([`super::launcher`]): macOS gives it the `archestra://` links as Apple

@@ -404,8 +404,8 @@ pub const MENU_ICON_SIZE: u32 = 32;
 
 /// Whether the menu of the desktop that `XDG_CURRENT_DESKTOP` names shows
 /// the logos. The AppIndicator extension of GNOME draws no image on a line
-/// that opens a submenu, and the line of each client opens one. So a menu
-/// on GNOME has none.
+/// that opens a submenu, such as the MCP bridge's. So a menu on GNOME has
+/// none, and every line keeps its state in words.
 pub fn shows_logos(current_desktop: Option<&str>) -> bool {
     !current_desktop.is_some_and(|desktops| {
         desktops

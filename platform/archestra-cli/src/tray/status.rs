@@ -3,9 +3,9 @@
 //!
 //! A connect, a disconnect or a sign-in from the tray icon runs the program
 //! with `--events` (`connect::events` has the names and the states): each
-//! line that the run prints goes to [`RunStatus::apply`]: the submenu of
-//! the app shows [`RunStatus::rows_of`], and a notification the step that
-//! waits for the person ([`RunStatus::prompt`]) and the end. The rows come
+//! line that the run prints goes to [`RunStatus::apply`]: the line of the
+//! app shows that it is in work, and a notification the step that waits
+//! for the person ([`RunStatus::prompt`]) and the end. The rows come
 //! only from the events and the receipts: the tray icon has no connect logic of its own.
 //!
 //! The words follow one rule: each fact once. The title says what the

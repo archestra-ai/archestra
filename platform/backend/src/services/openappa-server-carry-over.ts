@@ -1220,8 +1220,14 @@ type RulesLeaving = {
   number: number;
 };
 
-/** How long an environment remembers the pull requests that carry rules out of its folder. */
-const RULES_LEAVING_TTL = 30 * 24 * 60 * 60 * 1000;
+/**
+ * An environment's list is kept until each pull request on it has landed or
+ * its server is back: a pull request can wait longer than any set time.
+ */
+const RULES_LEAVING_KEPT = 0;
+
+/** How often a note that could not be written is tried again. */
+const RULES_LEAVING_TRIES = 3;
 
 /** Where the servers whose rules are leaving an environment's folder are listed. */
 function rulesLeavingKey(
@@ -1231,30 +1237,49 @@ function rulesLeavingKey(
   return `${CacheKey.OpenAppaPolicyCheck}-rules-leaving-${organizationId}-${environmentKey(environmentId)}`;
 }
 
-async function noteRulesLeaving(params: {
+/**
+ * List a server whose rules a pull request carries out of an environment's
+ * folder. Written under the list's lock, so that two moves noted at once
+ * both stay listed.
+ *
+ * @public — exported for testability
+ */
+export async function noteRulesLeaving(params: {
   organizationId: string;
   environmentId: string;
   leaving: RulesLeaving;
 }) {
   const key = rulesLeavingKey(params.organizationId, params.environmentId);
-  try {
-    const listed = (await cacheManager.get<RulesLeaving[]>(key)) ?? [];
-    await cacheManager.set(
-      key,
-      [
-        ...listed.filter(
-          (entry) => entry.catalogId !== params.leaving.catalogId,
-        ),
-        params.leaving,
-      ],
-      RULES_LEAVING_TTL,
-    );
-  } catch (error) {
-    logger.warn(
-      { organizationId: params.organizationId, error },
-      "OpenAPPA could not note a pull request that carries rules out of an environment's folder",
-    );
-  }
+  for (let tried = 1; ; tried++)
+    try {
+      await cacheManager.withLock(key, async (cache) => {
+        const listed = (await cache.get<RulesLeaving[]>(key)) ?? [];
+        await cache.set(
+          key,
+          [
+            ...listed.filter(
+              (entry) => entry.catalogId !== params.leaving.catalogId,
+            ),
+            params.leaving,
+          ],
+          RULES_LEAVING_KEPT,
+        );
+      });
+      return;
+    } catch (error) {
+      if (tried < RULES_LEAVING_TRIES) continue;
+      // The move stands and its pull request is open: nothing here can
+      // take either back.
+      logger.error(
+        {
+          organizationId: params.organizationId,
+          pullRequest: params.leaving.number,
+          error,
+        },
+        "OpenAPPA could not note a pull request that carries rules out of an environment's folder",
+      );
+      return;
+    }
 }
 
 /**
@@ -1262,7 +1287,8 @@ async function noteRulesLeaving(params: {
  * still carries a moved server's Guardrails rules out of its folder, which
  * goes with the environment. Null once each has merged, or its server is
  * back, or the folder holds none of its rules any more. Each pull request is
- * checked, merged and pulled now, as a form that follows it would.
+ * checked, merged and pulled now, as a form that follows it would. A list
+ * that cannot be read refuses the delete: it may name one.
  */
 export async function environmentRulesLeaving(params: {
   organizationId: string;
@@ -1270,54 +1296,88 @@ export async function environmentRulesLeaving(params: {
 }): Promise<string | null> {
   if (!enterpriseTier.isOpenappaActive()) return null;
   const { organizationId, environmentId } = params;
-  const key = rulesLeavingKey(organizationId, environmentId);
-  const listed = await cacheManager
-    .get<RulesLeaving[]>(key)
-    .catch(() => undefined);
-  if (!listed?.length) return null;
+  // Without Git sync no folder goes with the environment.
   const source = await OpenAppaGithubSyncModel.find(organizationId);
   const repo = source?.interval ? source.repo : null;
+  if (!source || !repo) return null;
+  const key = rulesLeavingKey(organizationId, environmentId);
+  let listed: RulesLeaving[];
+  try {
+    listed =
+      (await cacheManager.readMany<RulesLeaving[]>([key])).get(key) ?? [];
+  } catch (error) {
+    logger.warn(
+      { organizationId, error },
+      "OpenAPPA could not read the pull requests that carry rules out of an environment's folder",
+    );
+    throw new ApiError(
+      409,
+      "Could not check whether a pull request still carries Guardrails rules out of this environment's folder. Try again in a moment.",
+    );
+  }
+  if (listed.length === 0) return null;
   let reason: string | null = null;
-  const waiting: RulesLeaving[] = [];
-  if (source && repo)
-    for (const entry of listed) {
-      const catalog = await InternalMcpCatalogModel.findById(entry.catalogId, {
-        expandSecrets: false,
-      });
-      // Deleted, or back in this environment, it takes nothing out of it.
-      if (
-        !catalog ||
-        environmentKey(catalog.environmentId) === environmentKey(environmentId)
-      )
-        continue;
-      const landed = await landCarryOver({
-        organizationId,
-        source: { ...source, repo },
-        number: entry.number,
-        wait: 0,
-      }).catch(() => null);
-      if (landed?.state === "merged" || landed?.state === "applied") continue;
-      if (
-        landed?.state === "closed" &&
+  const settled: RulesLeaving[] = [];
+  for (const entry of listed) {
+    const catalog = await InternalMcpCatalogModel.findById(entry.catalogId, {
+      expandSecrets: false,
+    });
+    // Deleted, or back in this environment, it takes nothing out of it.
+    if (
+      !catalog ||
+      environmentKey(catalog.environmentId) === environmentKey(environmentId)
+    ) {
+      settled.push(entry);
+      continue;
+    }
+    const landed = await landCarryOver({
+      organizationId,
+      source: { ...source, repo },
+      number: entry.number,
+      wait: 0,
+    }).catch(() => null);
+    if (
+      landed?.state === "merged" ||
+      landed?.state === "applied" ||
+      (landed?.state === "closed" &&
         !(await environmentHolds({
           organizationId,
           source,
           environmentId,
           prefix: entry.prefix,
-        }).catch(() => true))
-      )
-        continue;
-      waiting.push(entry);
-      reason ??=
-        landed?.state === "closed"
-          ? `Pull request #${entry.number}, which carried ${entry.name}'s Guardrails rules out of this environment's folder, was closed without merging, so they are still there. Move ${entry.name} back to this environment, or move its rules in the policy repository, then delete the environment.`
-          : `Pull request #${entry.number} carries ${entry.name}'s Guardrails rules out of this environment's folder, which goes with the environment. Delete the environment once it has merged.`;
+        }).catch(() => true)))
+    ) {
+      settled.push(entry);
+      continue;
     }
-  await (
-    waiting.length > 0
-      ? cacheManager.set(key, waiting, RULES_LEAVING_TTL)
-      : cacheManager.delete(key)
-  ).catch(() => undefined);
+    reason ??=
+      landed?.state === "closed"
+        ? `Pull request #${entry.number}, which carried ${entry.name}'s Guardrails rules out of this environment's folder, was closed without merging, so they are still there. Move ${entry.name} back to this environment, or move its rules in the policy repository, then delete the environment.`
+        : `Pull request #${entry.number} carries ${entry.name}'s Guardrails rules out of this environment's folder, which goes with the environment. Delete the environment once it has merged.`;
+  }
+  // Only what was looked at leaves the list, under its lock: a move noted
+  // meanwhile stays on it.
+  if (settled.length > 0)
+    await cacheManager
+      .withLock(key, async (cache) => {
+        const now = (await cache.get<RulesLeaving[]>(key)) ?? [];
+        const left = now.filter(
+          (entry) =>
+            !settled.some(
+              (done) =>
+                done.catalogId === entry.catalogId &&
+                done.number === entry.number,
+            ),
+        );
+        if (left.length > 0) await cache.set(key, left, RULES_LEAVING_KEPT);
+        else await cache.delete(key);
+      })
+      .catch((error: unknown) => {
+        logger.warn(
+          { organizationId, error },
+          "OpenAPPA could not clear the pull requests that carried rules out of an environment's folder",
+        );
+      });
   return reason;
 }
 

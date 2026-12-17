@@ -42,6 +42,7 @@ import {
   deleteServerGuardrails,
   followServerGuardrailsMove,
   moveServerGuardrails,
+  noteRulesLeaving,
   previewServerGuardrailsMove,
   serverRemovalBy,
 } from "@/services/openappa-server-carry-over";
@@ -2670,6 +2671,93 @@ test("an environment deleted while the pull request that carries a moved server'
   await remove();
   expect(await EnvironmentModel.findById(explore.id)).toBeNull();
 }, 60_000);
+
+test("servers moved out of an environment at once are each remembered: the delete waits for every pull request that carries rules out of its folder, not only the one noted last", async ({
+  makeOrganization,
+  makeAdmin,
+  makeMember,
+}) => {
+  const organizationId = (await makeOrganization()).id;
+  const admin = await makeAdmin();
+  await makeMember(admin.id, organizationId, { role: "admin" });
+  const { repo, pulls, launch, explore } = await connected({
+    organizationId,
+    servers: ["explore"],
+    files: {
+      "mcp/payments_api.toml": null,
+      "environments/explore/mcp/payments_api.toml": EXPLORE_FILE,
+    },
+  });
+  server.use(
+    http.put(`${POLICY_REPOSITORY_API}/pulls/:number/merge`, () =>
+      HttpResponse.json(
+        { message: "Pull Request is not mergeable" },
+        { status: 405 },
+      ),
+    ),
+  );
+  const remove = () =>
+    deleteEnvironmentAndReassign({
+      id: explore.id,
+      organizationId,
+      userId: admin.id,
+      targetEnvironmentId: launch.id,
+      reportStatus: () => {},
+    });
+  // payments_api moves, and its pull request stays open.
+  await remove().catch(() => undefined);
+  const [carried] = pulls.pulls.filter((pull) =>
+    pull.title.startsWith("Guardrails for "),
+  );
+  // Seven more servers left Explore at the same moment, each with a pull
+  // request of its own that is still open.
+  const others = await Promise.all(
+    Array.from({ length: 7 }, async (_, index) => {
+      const catalog = await InternalMcpCatalogModel.create(
+        {
+          name: `crm_${index}`,
+          serverType: "remote",
+          serverUrl: "https://server.example.com/mcp",
+          scope: "org",
+          environmentId: launch.id,
+        },
+        { organizationId },
+      );
+      const pull = pulls.open({
+        ref: `archestra/openappa-carry-over-crm_${index}-0000000${index}`,
+        files: { [`environments/launch/mcp/crm_${index}.toml`]: EXPLORE_FILE },
+      });
+      return { catalog, pull };
+    }),
+  );
+  await Promise.all(
+    others.map(({ catalog, pull }) =>
+      noteRulesLeaving({
+        organizationId,
+        environmentId: explore.id,
+        leaving: {
+          catalogId: catalog.id,
+          name: catalog.name,
+          prefix: catalog.name,
+          number: pull.number,
+        },
+      }),
+    ),
+  );
+
+  // payments_api's pull request merges: the others still hold the folder.
+  mergeByHand(repo, carried as ServedPull);
+  for (const { catalog, pull } of others) {
+    await expect(remove()).rejects.toMatchObject({
+      statusCode: 409,
+      message: `Pull request #${pull.number} carries ${catalog.name}'s Guardrails rules out of this environment's folder, which goes with the environment. Delete the environment once it has merged.`,
+    });
+    expect(await EnvironmentModel.findById(explore.id)).not.toBeNull();
+    mergeByHand(repo, pull);
+  }
+  await remove();
+  expect(await EnvironmentModel.findById(explore.id)).toBeNull();
+}, 120_000);
 
 test("a deleted server in a named environment takes its rules out of that environment's folder: its file there whole, and its rules in the environment's own policy, in one pull request the check accepts and the App merges; a server of its name in another environment keeps its own, and before it is deleted the form shows the same files", async ({
   makeOrganization,

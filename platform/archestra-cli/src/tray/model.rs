@@ -429,8 +429,8 @@ pub enum Entry {
         label: String,
         /// A second line under the label, in a smaller, secondary text:
         /// macOS draws it under the label (the subtitle of the item); a menu
-        /// with no such line shows it as a line of its own under the item
-        /// ([`subtitle_lines`]).
+        /// with no such line (Windows, Linux) shows it as a line of its own
+        /// under the item.
         subtitle: Option<String>,
         /// `None`: the click does nothing (a host while a run is in work). Such a line is drawn disabled, but for
         /// one whose picture is a sign ([`draws_disabled`]).
@@ -901,22 +901,6 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
             _ => words.to_owned(),
         }),
     }
-}
-
-/// `entries` for a menu that draws no second line under an item: the
-/// subtitle of each item is a line of its own under it, with no action.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub fn subtitle_lines(entries: &[Entry]) -> Vec<Entry> {
-    entries
-        .iter()
-        .flat_map(|entry| match entry {
-            Entry::Item {
-                subtitle: Some(line),
-                ..
-            } => vec![entry.clone(), Entry::Note(line.clone())],
-            _ => vec![entry.clone()],
-        })
-        .collect()
 }
 
 /// The line that opens the approval page of a connect that waits for it
@@ -1758,18 +1742,21 @@ mod tests {
     fn the_credential_has_no_line_and_the_host_line_says_it() {
         let with = |account: Account| State { account, ..state() };
         // Nothing between the line of the hosts and the clients.
-        for account in [
-            Account::NotOffered,
-            Account::SignedOut,
-            Account::SignedIn("ada@example.com".to_owned()),
-            Account::LoggingIn { code: None },
+        for (case, account) in [
+            ("no credential offered", Account::NotOffered),
+            ("no credential", Account::SignedOut),
+            (
+                "a credential",
+                Account::SignedIn("ada@example.com".to_owned()),
+            ),
+            ("a connect in work", Account::LoggingIn { code: None }),
         ] {
-            let lines = drawn(&menu(&with(account.clone())));
+            let lines = drawn(&menu(&with(account)));
             let top = lines.iter().position(|line| line == "---").unwrap();
             let next = &lines[top + 1];
             assert!(
                 next.starts_with("Connect all") || next.starts_with("[claude-code]"),
-                "{account:?}: {lines:?}"
+                "{case}: {next}"
             );
         }
         let host = |state: &State| drawn(&menu(state))[0].clone();

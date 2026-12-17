@@ -22,7 +22,7 @@ use zbus::{Connection, OwnedVariant, Structure};
 
 use super::super::actions::sessions::{Confirmed, UploadDialog};
 use super::super::actions::{
-    self, AtLogin, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
+    self, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
 };
 use super::super::brand;
 use super::super::child::ChildProgram;
@@ -602,19 +602,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// No start at login: a run with no tray icon has none to change.
-struct NoLogin;
-
-impl AtLogin for NoLogin {
-    fn is_on(&self) -> bool {
-        false
-    }
-
-    fn set(&self, _on: bool) -> Result<(), String> {
-        Err("there is no tray icon".to_owned())
-    }
-}
-
 /// A link on a desktop with no tray: this run follows it as the tray icon
 /// would, with its choices in dialogs of the helper, and the steps and the
 /// end in notifications. `false`: nothing on this desktop can show the run.
@@ -639,7 +626,6 @@ pub(in crate::tray) fn follow_here(home: &Path, link: &str) -> bool {
         runner: &SystemRunner,
         program: &program,
         desktop: &screen,
-        at_login: &NoLogin,
         runs: &runs,
     };
     actions::follow_link(link, &seams);

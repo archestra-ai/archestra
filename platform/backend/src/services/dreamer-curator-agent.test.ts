@@ -91,7 +91,7 @@ describe("runCuratorAgent", () => {
       output: { skipped: [{ insight_id: "i-1", reason: "no target" }] },
     });
     expect(hostTools.resolveCalls).toEqual([
-      { args: resolveArgs, call: { toolCallId: "call-3" } },
+      { args: resolveArgs, call: { toolCallId: "call-3", turn: 1 } },
     ]);
     // The repo tools ran in the checkout, and their results reached the model.
     const toolResults = provider.bodies[1].messages.filter(

@@ -1,10 +1,5 @@
 import { randomUUID } from "node:crypto";
 import {
-  corpusEvaluate,
-  curatorApply,
-  curatorFinish,
-  curatorNextCalls,
-  curatorStart,
   grouperApply,
   grouperFinish,
   grouperNextCall,
@@ -28,9 +23,14 @@ import {
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
-import DreamerSetupModel from "@/models/dreamer-setup";
 import { enqueueDreamerRun } from "@/services/dreamer";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
+import {
+  type CuratorProgress,
+  curatorPublication,
+  runCuratorStage,
+} from "@/services/dreamer-curator";
+import type { CuratorChatParams } from "@/services/dreamer-curator-agent";
 import { dreamerChatTurn } from "@/services/dreamer-llm";
 import {
   coreThresholds,
@@ -44,12 +44,7 @@ import {
 } from "@/services/session-upload-dreamer";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import type { TaskHandlerContext } from "@/types";
-import {
-  type DreamerAgentSetup,
-  DreamerChangeKindSchema,
-  type DreamerRunStage,
-  type DreamerScope,
-} from "@/types/dreamer";
+import type { DreamerRunStage } from "@/types/dreamer";
 import {
   defaultMaxOutputTokens,
   resolveModelOutputBudget,
@@ -70,11 +65,12 @@ import {
  *    when they exceed the prompt budget. Lanes run side by side, each one
  *    call at a time; `lanesReconcile` merges them. Earlier insights keep
  *    their ids; a new one gets its id from the job.
- * 2. The Curator finds the lessons of the insights and writes a proposal for
- *    each change, up to four calls at a time.
+ * 2. The Curator: an agent per scope (a repository at a pinned commit, or a
+ *    person's own setup) proposes changes through the core's sink, which
+ *    grounds, budgets and routes each one (`dreamer-curator.ts`).
  * 3. Insights, lessons and proposals are stored in one transaction, each
  *    proposal with its support measured against every eligible piece of the
- *    window, not only the run's sessions.
+ *    window and the citations it was made from.
  *
  * The run is the worker's while it holds its claim: every write of the job
  * checks it, and a worker that lost it stops without a word. The core's
@@ -170,6 +166,14 @@ class DreamerJob {
       if (!saved) throw new RunScrubbedError();
     };
     let state: JobState | null = isJobState(params.saved) ? params.saved : null;
+    // The pure Curator of an older job kept its own state as a string: the
+    // Curator's stage starts over, on the insights the Grouper left.
+    if (
+      state?.stage === "curator" &&
+      typeof (state as { curator?: unknown }).curator === "string"
+    ) {
+      state = { ...state, curator: undefined };
+    }
     if (!state) {
       // A run saved by the job before lanes restarts its Grouper: its
       // sessions were mined already.
@@ -190,7 +194,15 @@ class DreamerJob {
       state.stage === "grouper"
         ? await this.group({ scope, state, checkpoint, signal })
         : state;
-    await runCuratorStage({ scope, state: curating, checkpoint, signal });
+    if (curating.insights.length > 0) {
+      await runCuratorStage({
+        run: scope,
+        state: curating,
+        chat: await resolveChat(scope.organizationId, "run"),
+        checkpoint: () => checkpoint(curating),
+        signal,
+      });
+    }
     await this.save({ scope, state: curating });
   }
 
@@ -449,7 +461,7 @@ class DreamerJob {
 
   /**
    * The Grouper's lanes, up to GROUPER_CONCURRENCY at a time, each one call
-   * after the other; then their reconciliation and the Curator's start.
+   * after the other; then their reconciliation, which the Curator starts from.
    */
   private async group(params: {
     scope: RunScope;
@@ -530,14 +542,6 @@ class DreamerJob {
         added: insight.added,
       });
     }
-    const labelled = [...insights.values()].map((insight, k) => ({
-      ...insight,
-      label: `I${String(k + 1).padStart(3, "0")}`,
-    }));
-    const setups = await DreamerSetupModel.findForUsers({
-      organizationId: scope.organizationId,
-      userIds: state.people,
-    });
     const next: CuratorStage = {
       version: state.version,
       stage: "curator",
@@ -548,20 +552,7 @@ class DreamerJob {
       sampled: state.sampled,
       totalSessions: state.totalSessions,
       people: state.people,
-      insights: labelled,
-      curator: curatorStart(
-        JSON.stringify({
-          insights: labelled.map(({ label, what, entries }) => ({
-            id: label,
-            what,
-            entries,
-          })),
-          entries: state.entries,
-          total_sessions: state.totalSessions,
-          setup: toCoreSetup(setups.map(({ setup }) => setup)),
-          thresholds: await coreThresholds(scope.organizationId),
-        }),
-      ),
+      insights: [...insights.values()],
     };
     await checkpoint(next);
     return next;
@@ -573,75 +564,12 @@ class DreamerJob {
     state: CuratorStage;
   }): Promise<void> {
     const { scope, state } = params;
-    const output = JSON.parse(curatorFinish(state.curator)) as CuratorOutput;
-    const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
     const refsOf = (ids: string[]) =>
       [...new Set(ids)].flatMap((id) => {
         const ref = state.refs[id];
         return ref ? [{ recordId: ref.recordId, entryId: ref.entryId }] : [];
       });
-    const peopleOf = (ids: string[]) =>
-      new Set(ids.flatMap((id) => byId.get(id)?.person ?? []));
-
-    const lessons: Parameters<typeof DreamerRunModel.saveOutput>[0]["lessons"] =
-      [];
-    const addLesson = (lesson: CoreLesson, scope: DreamerScope) => {
-      if (lessons.some((saved) => saved.key === lesson.id)) return;
-      const none = lesson.change === "none";
-      lessons.push({
-        key: lesson.id,
-        text: lesson.lesson,
-        changeKind: lesson.change,
-        skill: lesson.skill || null,
-        scope,
-        whyNone: none ? lesson.why : null,
-        insightKeys: lesson.insights,
-        entries: refsOf(lesson.cases),
-      });
-    };
-    const kept = output.proposals.flatMap((proposal) => {
-      const changeKind = DreamerChangeKindSchema.safeParse(proposal.change);
-      return changeKind.success
-        ? [{ proposal, changeKind: changeKind.data }]
-        : [];
-    });
-    const support = await supportOf({
-      scope,
-      proposals: kept.map(({ proposal }) => {
-        const cited = proposal.cases.flatMap((id) => byId.get(id) ?? []);
-        return { scope: proposal.to.scope, cited };
-      }),
-    });
-    const proposals = kept.map(({ proposal, changeKind }, k) => {
-      for (const lesson of proposal.lessons) {
-        addLesson(lesson, proposal.to.scope);
-      }
-      const repos = new Set(
-        proposal.cases.flatMap((id) => byId.get(id)?.repo || []),
-      );
-      // The lessons are rows of their own.
-      const body: Record<string, unknown> = { ...proposal };
-      delete body.lessons;
-      return {
-        changeKind,
-        scope: proposal.to.scope,
-        repo: repos.size === 1 ? [...repos][0] : null,
-        target: targetOf(proposal),
-        body,
-        sessionsN: support[k].supporting,
-        sessionsM: support[k].eligible,
-        lessonKeys: proposal.lessons.map((lesson) => lesson.id),
-      };
-    });
-    const { team_people: teamPeople } = await coreThresholds(
-      scope.organizationId,
-    );
-    for (const lesson of output.no_change) {
-      addLesson(
-        lesson,
-        peopleOf(lesson.cases).size >= teamPeople ? "team" : "personal",
-      );
-    }
+    const { lessons, proposals } = curatorPublication(state);
 
     const lastDone = await DreamerRunModel.findLastDoneState(
       scope.organizationId,
@@ -653,7 +581,7 @@ class DreamerJob {
       evidence: state.evidence,
       // An earlier insight gets only the entries this run added to it.
       insights: state.insights.map((insight) => ({
-        key: insight.label,
+        key: insight.id,
         id: insight.id,
         existing: insight.existing,
         what: insight.what,
@@ -673,53 +601,6 @@ class DreamerJob {
       } satisfies DoneState,
     });
     if (!saved) throw new RunScrubbedError();
-  }
-}
-
-/**
- * The Curator's calls, up to CURATOR_CONCURRENCY at a time, on the insights
- * the Grouper left: the pure Curator of the core, which writes each change
- * as a proposal.
- */
-async function runCuratorStage(params: {
-  scope: RunScope;
-  state: CuratorStage;
-  checkpoint: (state: JobState) => Promise<void>;
-  signal: AbortSignal;
-}): Promise<void> {
-  const { scope, state, checkpoint } = params;
-  if ((JSON.parse(curatorNextCalls(state.curator)) as Call[]).length === 0) {
-    return;
-  }
-  const calls = new Calls({
-    scope,
-    stage: "curator",
-    ask: await resolveModel(scope.organizationId, "run"),
-  });
-  const save = serialized(() => checkpoint(state));
-  for (;;) {
-    const waiting = JSON.parse(curatorNextCalls(state.curator)) as Call[];
-    if (waiting.length === 0) break;
-    // A failed call stops the others: the run fails anyway.
-    const stop = new AbortController();
-    const signal = AbortSignal.any([params.signal, stop.signal]);
-    await inParallel({
-      items: waiting,
-      limit: CURATOR_CONCURRENCY,
-      onError: () => stop.abort(),
-      fn: async (call) => {
-        // Applied to the state as it is when the answer comes, so answers
-        // that come at once all stay.
-        await calls.answer({
-          call,
-          signal,
-          apply: (answer) => {
-            state.curator = curatorApply(state.curator, call.id, answer);
-          },
-        });
-        await save();
-      },
-    });
   }
 }
 
@@ -765,15 +646,12 @@ const dreamerJob = new DreamerJob();
 const STATE_VERSION = 2;
 /** Starts over after a retraction scrubbed the run, before it gives up. */
 const MAX_RESTARTS = 3;
-const CURATOR_CONCURRENCY = 4;
 /** Lanes of the Grouper that call the model at once. */
 const GROUPER_CONCURRENCY = 4;
 /** Sessions the Miner goes through at once. */
 const MINER_CONCURRENCY = 4;
 /** One call; the prototype allowed 900 s for one `claude -p`. */
 const CALL_TIMEOUT_MS = 15 * 60_000;
-/** The days of the window that support is measured in. */
-const WINDOW_DAYS = 90;
 /**
  * Characters per token of the Grouper's listing of an insight, and the
  * characters of its line beside `what`: `- G<k> (<n> entries, <m> sessions): `.
@@ -842,34 +720,10 @@ type CoreGroupedInsight = {
   added: string[];
 };
 
-/** The core's `Lesson`. */
-type CoreLesson = {
-  id: string;
-  insights: string[];
-  lesson: string;
-  change: "rule" | "skill_edit" | "new_skill" | "setup" | "none";
-  cases: string[];
-  skill: string;
-  why: string;
-};
-
-/** The core's `Proposal`, with the fields the job reads. */
-type CoreProposal = Record<string, unknown> & {
-  change: CoreLesson["change"];
-  skill: string;
-  lessons: CoreLesson[];
-  cases: string[];
-  new_skill: { name: string } | null;
-  to: { scope: DreamerScope; path: string; note: string };
-  count: { sessions: number };
-};
-
-type CuratorOutput = { proposals: CoreProposal[]; no_change: CoreLesson[] };
-
 /** An active insight of an earlier run, by the run's entry ids. */
 type StoredInsight = { what: string; entries: string[] };
 
-/** An insight the Curator reads, under its label `I<k>` in the prompts. */
+/** An insight the Curator reads. */
 type RunInsight = {
   id: string;
   existing: boolean;
@@ -906,8 +760,9 @@ type GrouperStage = JobBase & {
 };
 type CuratorStage = JobBase & {
   stage: "curator";
-  insights: Array<RunInsight & { label: string }>;
-  curator: string;
+  insights: RunInsight[];
+  /** The Curator's progress, from its first checkpoint on. */
+  curator?: CuratorProgress;
 };
 type JobState = GrouperStage | CuratorStage;
 /**
@@ -1074,77 +929,36 @@ async function planLanes(params: {
 }
 
 /**
- * `N` of `M` of each proposal: its distinct cited pieces, out of every
- * eligible piece of the window in its scope (the pieces of one repository,
- * of its one person for a personal proposal, else the whole window), whether
- * or not the run took their sessions.
- */
-async function supportOf(params: {
-  scope: RunScope;
-  proposals: Array<{ scope: DreamerScope; cited: CoreEntry[] }>;
-}): Promise<Array<{ supporting: number; eligible: number }>> {
-  const { scope, proposals } = params;
-  if (proposals.length === 0) return [];
-  const since = new Date(`${scope.now}T00:00:00Z`);
-  since.setUTCDate(since.getUTCDate() - WINDOW_DAYS);
-  const pieces = await DreamerRecordModel.findCorpusWindow({
-    organizationId: scope.organizationId,
-    since: since.toISOString().slice(0, 10),
-  });
-  const keys = new Set<string>();
-  const answers = JSON.parse(
-    corpusEvaluate(
-      JSON.stringify({
-        // A piece key names one piece of one person; a second person's
-        // piece of the same name is left out rather than fail the run.
-        pieces: pieces
-          .filter(
-            (piece) => !keys.has(piece.pieceKey) && keys.add(piece.pieceKey),
-          )
-          .map((piece) => ({
-            key: piece.pieceKey,
-            owner: piece.userId,
-            day: piece.day,
-            canonical_repo: piece.canonicalRepo,
-            skipped: piece.skipped,
-            task_only: piece.taskOnly,
-            // The friction is kept as its value: all of it as tool errors.
-            friction: { tool_errors: piece.friction, user_interruptions: 0 },
-            failures: [],
-            recovered: 0,
-          })),
-        now: scope.now,
-        window: { days: WINDOW_DAYS },
-        queries: proposals.map(({ scope: audience, cited }) => ({
-          scope: corpusScope(audience, cited),
-          citations: [...new Set(cited.map((entry) => entry.session))],
-        })),
-      }),
-    ),
-  ) as Array<{ support: { supporting: number; eligible: number } }>;
-  return answers.map(({ support }) => support);
-}
-
-/** The core's corpus `Scope` of a proposal. */
-function corpusScope(audience: DreamerScope, cited: CoreEntry[]) {
-  const people = new Set(cited.map((entry) => entry.person));
-  if (audience === "personal" && people.size === 1) {
-    return { personal: [...people][0] };
-  }
-  const repos = new Set(cited.map((entry) => entry.canonical_repo ?? null));
-  const [repo] = [...repos];
-  return repos.size === 1 && repo ? { repo } : "cross_repo";
-}
-
-/**
- * A model call with the LLM key and the model of the step (`run` for the
- * Curator, `grouper` for the Grouper, whose own model falls back to the
- * run's) of the dreamer settings, else the organization's defaults.
+ * A model call with the LLM key and the model of the step (`grouper`, whose
+ * own model falls back to the run's) of the dreamer settings, else the
+ * organization's defaults.
  */
 async function resolveModel(
   organizationId: string,
-  step: "run" | "grouper",
+  step: "grouper",
 ): Promise<Ask> {
+  const chat = await resolveChat(organizationId, step);
+  const system = systemPrompt();
+  // No temperature: the prototype ran `claude -p` with the model's default.
+  return async ({ prompt, signal }) => {
+    const turn = await dreamerChatTurn({
+      ...chat,
+      system,
+      messages: [{ role: "user", content: prompt }],
+      abortSignal: AbortSignal.any([
+        signal,
+        AbortSignal.timeout(CALL_TIMEOUT_MS),
+      ]),
+    });
+    return { text: turn.content, usage: turn.usage };
+  };
+}
+
+/** The model of the step (`run` for the Curator) and how to call it. */
+async function resolveChat(
+  organizationId: string,
+  step: "run" | "grouper",
+): Promise<CuratorChatParams> {
   const chosen = await resolveDreamerModel(organizationId, step);
   if (!chosen) throw new DreamerRunError(NO_MODEL);
   const { keyId, model } = chosen;
@@ -1173,57 +987,13 @@ async function resolveModel(
       chatApiKeyId: keyId,
     }),
   );
-  const system = systemPrompt();
-  // No temperature: the prototype ran `claude -p` with the model's default.
-  return async ({ prompt, signal }) => {
-    const turn = await dreamerChatTurn({
-      source: "dreamer:run",
-      provider: resolved.provider,
-      model: llm,
-      modelName: model.modelId,
-      system,
-      messages: [{ role: "user", content: prompt }],
-      maxOutputTokens,
-      abortSignal: AbortSignal.any([
-        signal,
-        AbortSignal.timeout(CALL_TIMEOUT_MS),
-      ]),
-    });
-    return { text: turn.content, usage: turn.usage };
+  return {
+    source: "dreamer:run",
+    provider: resolved.provider,
+    model: llm,
+    modelName: model.modelId,
+    maxOutputTokens,
   };
-}
-
-/** The camelCase setups as one core `AgentSetup`. */
-function toCoreSetup(setups: DreamerAgentSetup[]) {
-  const ruleFiles: Array<{ label: string; text: string }> = [];
-  const skills: Array<Record<string, unknown>> = [];
-  const repoRoots: Record<string, string> = {};
-  for (const setup of setups) {
-    for (const file of setup.ruleFiles) {
-      const known = ruleFiles.some(
-        (have) => have.label === file.label && have.text === file.text,
-      );
-      if (!known) ruleFiles.push({ label: file.label, text: file.text });
-    }
-    for (const skill of setup.skills) {
-      if (!skills.some((have) => have.name === skill.name)) {
-        skills.push({ ...skill });
-      }
-    }
-    for (const [name, root] of Object.entries(setup.repoRoots)) {
-      repoRoots[name] ??= root;
-    }
-  }
-  return { rule_files: ruleFiles, skills, repo_roots: repoRoots };
-}
-
-/** The file or skill a proposal changes. */
-function targetOf(proposal: CoreProposal): string {
-  if (proposal.change === "skill_edit") return proposal.skill;
-  if (proposal.change === "new_skill") {
-    return proposal.new_skill?.name || proposal.to.path;
-  }
-  return proposal.to.path;
 }
 
 /**

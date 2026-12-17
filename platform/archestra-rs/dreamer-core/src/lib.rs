@@ -7,11 +7,10 @@
 //! 2. Grouper: `lanes::plan_lanes` splits the run into lanes; a `GrouperState` per lane puts the
 //!    unseen `Entry`s into insights, one call at a time; `grouper::merge` reconciles the lanes.
 //! 3. Curator: an agent per scope (`curator_agent_system_prompt`) whose proposals go through
-//!    `sink`. The older `CuratorState` turns insights into `Proposal`s in phases of calls.
+//!    `sink`; `checkout` indexes the scope's repository for it.
 //!
 //! The states serialize to JSON, so the host can keep them between calls.
 
-mod curator;
 mod entry;
 mod hash;
 mod miner;
@@ -22,6 +21,7 @@ mod search;
 mod session;
 mod text;
 
+pub mod checkout;
 pub mod corpus;
 pub mod eligibility;
 pub mod fit;
@@ -31,11 +31,7 @@ pub mod partition;
 pub mod sink;
 pub mod weight;
 
-pub use curator::{
-    AgentSetup, Audience, Change, CuratorInput, CuratorOutput, CuratorState, Destination, Lesson,
-    NewSkill, Proposal, ProposalCount, RuleFile, Skill, SkillEditPart, SkillScope,
-};
-pub use entry::{Entry, EntryKind, EntryOrigin, Insight, InsightCount, Share, project};
+pub use entry::{Entry, EntryKind, EntryOrigin, project};
 pub use grouper::{GrouperLaneInput, GrouperState};
 pub use hash::sha256_hex;
 pub use miner::{
@@ -48,6 +44,36 @@ pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
 pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
 
 use serde::{Deserialize, Serialize};
+
+/// Who a proposal is for: its one person, or the team of its repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    Personal,
+    Team,
+}
+
+/// Whose a skill is, as a person's setup upload says it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillScope {
+    /// The person's own, for every repo.
+    Personal,
+    /// Shared in the repo of this name.
+    Repo(String),
+    /// The person's, in this folder.
+    Folder(String),
+}
+
+// Thresholds of a change, counted over the sessions of its cases. Kept in `Thresholds` for the
+// settings that store them; the agent curator's sink weighs evidence instead.
+const RULE_SESSIONS: usize = 3;
+const EDIT_SESSIONS: usize = 2;
+const SKILL_SESSIONS: usize = 3;
+const SKILL_DAYS: usize = 3;
+const SETUP_SESSIONS: usize = 2;
+/// A change is for the team when its cases come from this many people.
+const TEAM_PEOPLE: usize = 2;
 
 /// The thresholds of the steps: how much a session, an insight and each kind of change need.
 /// A field the host leaves out keeps its default, the numbers of the pipeline.
@@ -80,19 +106,19 @@ impl Default for Thresholds {
             min_prompts: miner::MIN_PROMPTS,
             min_minutes: miner::MIN_MINUTES,
             insight_sessions: grouper::INSIGHT_SESSIONS,
-            rule_sessions: curator::RULE_SESSIONS,
-            edit_sessions: curator::EDIT_SESSIONS,
-            setup_sessions: curator::SETUP_SESSIONS,
-            skill_sessions: curator::SKILL_SESSIONS,
-            skill_days: curator::SKILL_DAYS,
-            team_people: curator::TEAM_PEOPLE,
+            rule_sessions: RULE_SESSIONS,
+            edit_sessions: EDIT_SESSIONS,
+            setup_sessions: SETUP_SESSIONS,
+            skill_sessions: SKILL_SESSIONS,
+            skill_days: SKILL_DAYS,
+            team_people: TEAM_PEOPLE,
         }
     }
 }
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "8ff29f03d53d";
+pub const PIPELINE_VERSION: &str = "cdd6586e0571";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
@@ -128,15 +154,10 @@ impl DreamerError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::curator::{
-        BATCH_CHARS, EDIT_LINES, EDIT_SESSIONS, LINE_CHARS, LINE_CHARS_MAX, RULE_SESSIONS,
-        SETUP_SESSIONS, SKILL_DAYS, SKILL_SESSIONS,
-    };
     use crate::grouper::{CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL};
     use crate::miner::{MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{
-        CURATOR, CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, EDIT_SKILL, GROUPER,
-        MERGE, MINER, NEW_SKILL, RULE,
+        CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, MINER,
     };
     use crate::render::RENDERER_VERSION;
 
@@ -178,15 +199,7 @@ mod tests {
             ("CLOSEST", CLOSEST),
             ("EARLIER_MAX", EARLIER_MAX),
             ("NEEDED_CHARS", NEEDED_CHARS),
-            ("RULE_SESSIONS", RULE_SESSIONS),
-            ("EDIT_SESSIONS", EDIT_SESSIONS),
-            ("EDIT_LINES", EDIT_LINES),
-            ("LINE_CHARS", LINE_CHARS),
-            ("LINE_CHARS_MAX", LINE_CHARS_MAX),
-            ("SKILL_SESSIONS", SKILL_SESSIONS),
-            ("SKILL_DAYS", SKILL_DAYS),
-            ("SETUP_SESSIONS", SETUP_SESSIONS),
-            ("BATCH_CHARS", BATCH_CHARS),
+            ("TEAM_PEOPLE", TEAM_PEOPLE),
             ("RENDERER_VERSION", RENDERER_VERSION),
         ];
         fnv12(
@@ -194,11 +207,6 @@ mod tests {
                 SYSTEM,
                 MINER,
                 GROUPER,
-                CURATOR,
-                MERGE,
-                RULE,
-                EDIT_SKILL,
-                NEW_SKILL,
                 CURATOR_AGENT,
                 CURATOR_AGENT_REPO,
                 CURATOR_AGENT_PERSONAL,

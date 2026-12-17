@@ -414,6 +414,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           changeKind: null,
           target: "Preview stacks are rebuilt by hand",
           feedback: "Not a pattern",
+          pieceKeys: ["b2", "s2"],
           labeledAt: expect.any(Date),
         },
         {
@@ -422,6 +423,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           changeKind: "rule",
           target: "CLAUDE.md",
           feedback: "Says nothing the README does not",
+          pieceKeys: ["b1", "s1"],
           labeledAt: expect.any(Date),
         },
       ]);

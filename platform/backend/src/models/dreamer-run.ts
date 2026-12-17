@@ -12,6 +12,7 @@ import {
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import type {
   DreamerChangeKind,
+  DreamerCitation,
   DreamerLessonChangeKind,
   DreamerProposalBody,
   DreamerRunStage,
@@ -19,9 +20,7 @@ import type {
 } from "@/types/dreamer";
 import {
   type DreamerEvidenceVersion,
-  deleteUncitedProposals,
   evidenceVersionOf,
-  snapshotCitations,
 } from "./dreamer-evidence";
 
 /** Runs are the organization's: anyone who reads dreamer sees them all. */
@@ -377,6 +376,10 @@ class DreamerRunModel {
       body: DreamerProposalBody;
       sessionsN: number;
       sessionsM: number;
+      fingerprint: string;
+      intentKey: string;
+      /** Each with the record it reads: one no longer standing is dropped. */
+      citations: Array<DreamerCitation & { recordId: string }>;
       lessonKeys: string[];
     }>;
     state: Record<string, unknown>;
@@ -403,11 +406,14 @@ class DreamerRunModel {
       const standing = await standingRecords(tx, {
         organizationId,
         recordIds: [
-          ...new Set(
-            [...params.insights, ...params.lessons].flatMap((item) =>
+          ...new Set([
+            ...[...params.insights, ...params.lessons].flatMap((item) =>
               item.entries.map((entry) => entry.recordId),
             ),
-          ),
+            ...params.proposals.flatMap((proposal) =>
+              proposal.citations.map((citation) => citation.recordId),
+            ),
+          ]),
         ],
         evidence: params.evidence,
       });
@@ -497,12 +503,18 @@ class DreamerRunModel {
 
       for (const [
         k,
-        { lessonKeys, ...proposal },
+        { lessonKeys, citations, ...proposal },
       ] of params.proposals.entries()) {
+        const cited = citations.flatMap(({ recordId, ...citation }) =>
+          standing.has(recordId) ? [citation] : [],
+        );
+        // Evidence withdrawn since the proposal was made takes it along.
+        if (cited.length === 0) continue;
         const [row] = await tx
           .insert(schema.dreamerProposalsTable)
           .values({
             ...proposal,
+            citations: cited,
             organizationId,
             runId,
             createdAt: new Date(base + k),
@@ -519,10 +531,6 @@ class DreamerRunModel {
             .onConflictDoNothing();
         }
       }
-      const ofRun = sql`p.run_id = ${runId}`;
-      await snapshotCitations(tx, ofRun);
-      await deleteUncitedProposals(tx, ofRun);
-
       await tx
         .update(runs)
         .set({

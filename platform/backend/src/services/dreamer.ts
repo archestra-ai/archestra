@@ -154,9 +154,11 @@ class DreamerService {
     try {
       await enqueueDreamerRun(run.id);
     } catch (error) {
+      // Only while no worker took it.
       await DreamerRunModel.markFailed({
         id: run.id,
         error: "The run could not be queued",
+        claim: null,
       });
       throw error;
     }

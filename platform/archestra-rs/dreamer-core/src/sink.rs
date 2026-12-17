@@ -81,15 +81,15 @@ impl RepoPath {
         &self.0
     }
 
-    fn join(&self, tail: &str) -> Option<Self> {
+    pub(crate) fn join(&self, tail: &str) -> Option<Self> {
         Self::parse(&format!("{}/{tail}", self.0))
     }
 
-    fn parent(&self) -> Option<Self> {
+    pub(crate) fn parent(&self) -> Option<Self> {
         self.0.rsplit_once('/').map(|(dir, _)| Self(dir.to_owned()))
     }
 
-    fn file_name(&self) -> &str {
+    pub(crate) fn file_name(&self) -> &str {
         self.0.rsplit('/').next().unwrap_or_default()
     }
 }
@@ -891,7 +891,7 @@ fn repo_checkout<'a>(
 }
 
 /// Follow symlinked aliases to the physical file, so aliases share one ledger and intent.
-fn physical(checkout: &Checkout, path: RepoPath) -> RepoPath {
+pub(crate) fn physical(checkout: &Checkout, path: RepoPath) -> RepoPath {
     let mut path = path;
     for _ in 0..MAX_ALIAS_HOPS {
         match checkout.symlinks.get(&path) {
@@ -1206,7 +1206,7 @@ fn verify_grounding(
     }
 }
 
-fn normalize_fact(raw: &str) -> String {
+pub(crate) fn normalize_fact(raw: &str) -> String {
     raw.trim()
         .trim_matches(['`', '"', '\''])
         .split_whitespace()

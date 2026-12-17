@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use dreamer_core::checkout::{self, CheckoutIndex, TrackedFile};
 use dreamer_core::corpus::Day;
 use dreamer_core::sink::{
     self, ContentHash, Destination, FrozenTarget, OwnerId, PersonalInventory, PersonalPath,
@@ -275,8 +276,6 @@ pub struct Snapshot {
     _dir: tempfile::TempDir,
 }
 
-const RULE_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
-
 impl Snapshot {
     pub fn take(repo: &LocalRepo) -> Result<Self, InputError> {
         let commit = git(&repo.path, &["rev-parse", "HEAD"])?.trim().to_owned();
@@ -302,74 +301,30 @@ impl Snapshot {
         git(&root, &["checkout", "--quiet", "--detach", &commit])?;
         let root = root.canonicalize().map_err(io_error(&root))?;
 
-        let mut files = BTreeSet::new();
-        let mut symlinks = BTreeMap::new();
+        let mut tracked = Vec::new();
         for line in git(&root, &["ls-files", "-s", "-z"])?.split('\0') {
             // `<mode> <object> <stage>\t<path>`
             let Some((meta, path)) = line.split_once('\t') else {
                 continue;
             };
-            let Some(path) = RepoPath::parse(path) else {
-                continue;
+            let link = match meta.starts_with("120000") {
+                true => match std::fs::read_link(root.join(path)) {
+                    Ok(target) => Some(target.to_string_lossy().into_owned()),
+                    Err(_) => continue,
+                },
+                false => None,
             };
-            match meta.starts_with("120000") {
-                true => {
-                    let target = std::fs::read_link(root.join(path.as_str()))
-                        .ok()
-                        .and_then(|t| resolve_link(&path, &t));
-                    if let Some(target) = target {
-                        symlinks.insert(path, target);
-                    }
-                }
-                false => {
-                    files.insert(path);
-                }
-            }
+            tracked.push(TrackedFile {
+                path: path.to_owned(),
+                link,
+            });
         }
-        let file_name = |p: &RepoPath| p.as_str().rsplit('/').next().unwrap_or("").to_owned();
-        let rule_files: BTreeSet<RepoPath> = files
-            .iter()
-            .filter(|p| RULE_FILES.contains(&file_name(p).as_str()))
-            .cloned()
-            .collect();
-        let skills: BTreeSet<RepoPath> = files
-            .iter()
-            .filter(|p| file_name(p) == "SKILL.md")
-            .cloned()
-            .collect();
-        let skill_roots: BTreeSet<RepoPath> =
-            skills.iter().filter_map(|s| parent(&parent(s)?)).collect();
-        let doc_paths = files
-            .iter()
-            .filter(|p| {
-                let name = file_name(p);
-                let markdown = name.ends_with(".md") || name.ends_with(".mdx");
-                markdown
-                    && (name.to_ascii_lowercase().starts_with("readme")
-                        || p.as_str().starts_with("docs/")
-                        || p.as_str().contains("/docs/")
-                        || skills.iter().any(|s| {
-                            parent(s).is_some_and(|f| {
-                                p.as_str().starts_with(&format!("{}/", f.as_str()))
-                            })
-                        })
-                        || rule_files.contains(p))
-            })
-            .cloned()
-            .collect();
+        let CheckoutIndex { checkout, docs } = checkout::index(repo.canonical.clone(), &tracked);
         Ok(Self {
-            index: sink::Checkout {
-                repo: repo.canonical.clone(),
-                files,
-                symlinks,
-                rule_files,
-                skills,
-                skill_roots,
-                facts: BTreeSet::new(),
-            },
+            index: checkout,
             root,
             commit,
-            doc_paths,
+            doc_paths: docs,
             _dir: dir,
         })
     }
@@ -392,26 +347,6 @@ impl Snapshot {
         let in_docs = in_repo && docs.chunks(500).any(found);
         (in_repo, in_docs)
     }
-}
-
-fn parent(path: &RepoPath) -> Option<RepoPath> {
-    RepoPath::parse(path.as_str().rsplit_once('/')?.0)
-}
-
-/// A symlink's target as a repo path, resolved against the link's folder.
-fn resolve_link(link: &RepoPath, target: &Path) -> Option<RepoPath> {
-    let mut parts: Vec<&str> = link.as_str().split('/').collect();
-    parts.pop();
-    for part in target.to_str()?.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    RepoPath::parse(&parts.join("/"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -487,23 +422,5 @@ mod tests {
         assert_eq!(day_of_epoch_days(0).to_string(), "1970-01-01");
         assert_eq!(day_of_epoch_days(20_438).to_string(), "2025-12-16");
         assert_eq!(day_of_epoch_days(11_016).to_string(), "2000-02-29");
-    }
-
-    #[test]
-    fn links_resolve_inside_the_repo() {
-        let link = RepoPath::parse("a/CLAUDE.md").unwrap();
-        assert_eq!(
-            resolve_link(&link, Path::new("AGENTS.md"))
-                .unwrap()
-                .as_str(),
-            "a/AGENTS.md"
-        );
-        assert_eq!(
-            resolve_link(&link, Path::new("../AGENTS.md"))
-                .unwrap()
-                .as_str(),
-            "AGENTS.md"
-        );
-        assert!(resolve_link(&link, Path::new("../../x")).is_none());
     }
 }

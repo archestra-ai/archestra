@@ -98,11 +98,13 @@ export async function dreamerChatTurn(
   }
 }
 
+// ===== Internal helpers =====
+
 /**
  * Write the redacted row of one attempt, keyed by its id: a write retried
  * after an unacknowledged commit finds its own row and adds none.
  */
-export async function storeAttempt(
+async function storeAttempt(
   attemptId: string,
   params: Pick<DreamerModelParams, "source" | "provider" | "modelName">,
   outcome: AttemptOutcome,
@@ -122,8 +124,6 @@ export async function storeAttempt(
     }
   }
 }
-
-// ===== Internal helpers =====
 
 type ProviderResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
 

@@ -285,6 +285,15 @@ pub struct Grounding {
     pub value: String,
 }
 
+/// One `references/<file>` of a new skill: detail its compact `SKILL.md` routes to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SkillReference {
+    /// `<name>.md`, placed in the new skill's `references/` folder.
+    pub file: String,
+    pub text: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitProposalArgs {
@@ -292,6 +301,9 @@ pub struct SubmitProposalArgs {
     pub change: Change,
     pub target: TargetRef,
     pub edits: Vec<EditPart>,
+    /// Only for a new skill; the host caps each file like the entry point.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<SkillReference>,
     pub citations: Vec<PieceKey>,
     pub grounding: Vec<Grounding>,
     pub rationale: String,
@@ -403,6 +415,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn submit_args_take_optional_skill_references() {
+        let base = json!({
+            "insight_ids": ["i-1"],
+            "change": "new_skill",
+            "target": {"kind": "repo_skill", "skill_path": ".agents/skills/deploy"},
+            "edits": [{"old": "", "new": "# Deploy\n"}],
+            "citations": ["p1"],
+            "grounding": [{"kind": "command", "value": "make deploy"}],
+            "rationale": "r",
+        });
+        let without: SubmitProposalArgs = serde_json::from_value(base.clone()).unwrap();
+        assert!(without.references.is_empty());
+        let mut with = base;
+        with["references"] = json!([{"file": "rollback.md", "text": "Roll back with make undo."}]);
+        let args: SubmitProposalArgs = serde_json::from_value(with.clone()).unwrap();
+        assert_eq!(args.references[0].file, "rollback.md");
+        with["references"][0]["path"] = json!("x");
+        assert!(serde_json::from_value::<SubmitProposalArgs>(with).is_err());
     }
 
     #[test]

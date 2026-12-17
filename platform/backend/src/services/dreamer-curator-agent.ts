@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
@@ -23,6 +23,8 @@ import {
   type CuratorOutput,
   CuratorOutputSchema,
   type CuratorScopeInput,
+  type CuratorTurnRecord,
+  type CuratorTurnStore,
   HostToolRequestSchema,
   type ProviderMeta,
   ResolveTargetArgsSchema,
@@ -42,6 +44,8 @@ export type CuratorRunFailure =
   | { kind: "protocol"; detail: string }
   | { kind: "model_failed"; cause: unknown }
   | { kind: "host_tool_failed"; tool: string; cause: unknown }
+  /** The turn store did not keep an answered turn. */
+  | { kind: "store_failed"; cause: unknown }
   | { kind: "timed_out" }
   | { kind: "aborted" }
   | {
@@ -69,6 +73,7 @@ export type CuratorChatParams = Omit<
  * to {@link dreamerChatTurn} and its host-tool calls to `hostTools`; the child
  * gets no environment beyond what git needs, and its whole process group dies
  * at the wall-clock limit, on `abortSignal`, or on the first relay failure.
+ * With `turns`, a turn the store already holds is answered from it.
  */
 export async function runCuratorAgent(params: {
   binaryPath: string;
@@ -76,6 +81,7 @@ export async function runCuratorAgent(params: {
   input: CuratorScopeInput;
   chat: CuratorChatParams;
   hostTools: CuratorHostTools;
+  turns?: CuratorTurnStore;
   abortSignal?: AbortSignal;
 }): Promise<CuratorRunResult> {
   const { binaryPath, isolation, input } = params;
@@ -89,6 +95,7 @@ export async function runCuratorAgent(params: {
   const relay = await startCuratorRelay({
     chat: params.chat,
     hostTools: params.hostTools,
+    turns: params.turns,
     abortSignal: runController.signal,
   });
   try {
@@ -118,7 +125,7 @@ export async function runCuratorAgent(params: {
           ]
         : [binaryPath, []];
     const stdin = JSON.stringify({
-      ...input,
+      ...sortedKeys(input),
       socket_path: relay.socketPath,
       token: relay.token,
     });
@@ -233,6 +240,7 @@ function bwrapArgs(params: {
 export async function startCuratorRelay(params: {
   chat: CuratorChatParams;
   hostTools: CuratorHostTools;
+  turns?: CuratorTurnStore;
   abortSignal: AbortSignal;
 }) {
   const dir = await mkdtemp(path.join(tmpdir(), "dreamer-"));
@@ -248,6 +256,8 @@ export async function startCuratorRelay(params: {
   let failure: CuratorRunFailure | undefined;
   const failedController = new AbortController();
   const inFlight = new Set<Promise<void>>();
+  // The turn whose answer the agent acts on: its host-tool calls belong to it.
+  let lastTurn = -1;
 
   const fail = (reason: CuratorRunFailure) => {
     // Once the run is ending, a call cut short is a consequence, not a cause.
@@ -279,8 +289,24 @@ export async function startCuratorRelay(params: {
       fail({ kind: "protocol", detail: "invalid model turn frame" });
       return errorReply("invalid model turn frame");
     }
+    const request = parsed.data;
+    const slot = request.messages.filter(
+      (message) => message.role === "assistant",
+    ).length;
+    const hash = params.turns ? requestHash(request) : "";
+    const earlier = request.providerMeta?.turns ?? [];
+    const kept = params.turns?.replay(slot, hash);
+    if (kept) {
+      if (earlier.length !== slot) {
+        fail({ kind: "protocol", detail: "providerMeta does not match" });
+        return errorReply("providerMeta does not match");
+      }
+      lastTurn = slot;
+      return sortedReply(replyOf(kept, earlier));
+    }
+    let reply: ChatTurnReply;
     try {
-      return await relayChatTurn(parsed.data, params.chat, params.abortSignal);
+      reply = await relayChatTurn(request, params.chat, params.abortSignal);
     } catch (error) {
       if (error instanceof ProtocolError) {
         fail({ kind: "protocol", detail: error.message });
@@ -289,6 +315,19 @@ export async function startCuratorRelay(params: {
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
+    try {
+      await params.turns?.record(slot, hash, {
+        content: reply.content,
+        toolCalls: reply.toolCalls,
+        usage: reply.usage,
+        providerTurn: reply.providerMeta.turns.at(-1) ?? [],
+      });
+    } catch (error) {
+      fail({ kind: "store_failed", cause: error });
+      return errorReply("the turn was not kept");
+    }
+    lastTurn = slot;
+    return sortedReply(reply);
   };
 
   const handleHostTool = async (frame: unknown): Promise<unknown> => {
@@ -298,21 +337,25 @@ export async function startCuratorRelay(params: {
       return errorReply("invalid host tool frame");
     }
     const { hostTool, args, toolCallId } = parsed.data;
-    const call = { toolCallId };
+    const call = { toolCallId, turn: lastTurn };
     try {
       switch (hostTool) {
         case "resolve_target": {
           const typed = ResolveTargetArgsSchema.safeParse(args);
           if (!typed.success) break;
           return {
-            result: await params.hostTools.resolveTarget(typed.data, call),
+            result: sortedKeys(
+              await params.hostTools.resolveTarget(typed.data, call),
+            ),
           };
         }
         case "submit_proposal": {
           const typed = SubmitProposalArgsSchema.safeParse(args);
           if (!typed.success) break;
           return {
-            result: await params.hostTools.submitProposal(typed.data, call),
+            result: sortedKeys(
+              await params.hostTools.submitProposal(typed.data, call),
+            ),
           };
         }
       }
@@ -387,6 +430,56 @@ function failed(failure: CuratorRunFailure): CuratorRunResult {
 
 function errorReply(message: string) {
   return { error: message };
+}
+
+/** The conversation of a turn as the store keys it. */
+function requestHash(request: ChatTurnRequest): string {
+  const { messages, tools, toolChoice } = request;
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        sortedKeys({ messages, tools, toolChoice: toolChoice ?? null }),
+      ),
+    )
+    .digest("hex");
+}
+
+/**
+ * What the agent reads (its input, answers and tool results) is sent with
+ * sorted keys: a store that does not keep key order (jsonb) then gives a
+ * resumed agent the same text, so its conversation hashes the same.
+ */
+function sortedKeys<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(sortedKeys) as T;
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, sortedKeys((value as Record<string, unknown>)[key])]),
+  ) as T;
+}
+
+/** The reply with each tool call's arguments in sorted key order. */
+function sortedReply(reply: ChatTurnReply): ChatTurnReply {
+  return {
+    ...reply,
+    toolCalls: reply.toolCalls.map((call) => ({
+      ...call,
+      arguments: sortedKeys(call.arguments),
+    })),
+  };
+}
+
+function replyOf(
+  turn: CuratorTurnRecord,
+  earlier: ProviderMeta["turns"],
+): ChatTurnReply {
+  return {
+    content: turn.content,
+    toolCalls: turn.toolCalls,
+    usage: turn.usage,
+    providerMeta: { turns: [...earlier, turn.providerTurn] },
+  };
 }
 
 function hasToken(frame: unknown, expected: Buffer): boolean {

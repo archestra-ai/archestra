@@ -1,22 +1,24 @@
 //! Thin NAPI adapter over `dreamer_core`. JSON strings in and out keep the TS↔Rust contract on
-//! the core's serde types; the host keeps the Grouper's and the Curator's states between calls.
+//! the core's serde types; the host keeps the Grouper's state and the Curator's sink ledger
+//! between calls.
 //! Errors and panics cross the boundary as a `{ code, message }` JSON body.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use dreamer_core::checkout::TrackedFile;
 use dreamer_core::corpus::{Corpus, CorpusError, Day, PieceFacts, PieceKey, Scope, Window};
 use dreamer_core::eligibility::EligibilityInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{InsightFacts, LaneConfig, LaneError, LanePlan, UnseenEntry};
 use dreamer_core::sink::{
-    Abstain, BatchContext, ProposalDraft, Rejected, Resolved, Routed, SinkLedger, TargetRef,
+    Abstain, BatchContext, Checkout, Grounding, ProposalDraft, Rejected, Resolved, Routed,
+    SinkLedger, TargetRef,
 };
 use dreamer_core::weight::{WeightConfig, WeightError, WeightInputs};
 use dreamer_core::{
-    AgentScope, ClaudeCode, CuratorInput, CuratorState, DreamerError, EntryOrigin,
-    GrouperLaneInput, GrouperState, MinerCheckpoint, NextIds, Part, Record, Session, SessionSource,
-    Thresholds,
+    AgentScope, CanonicalRepo, ClaudeCode, DreamerError, EntryOrigin, GrouperLaneInput,
+    GrouperState, MinerCheckpoint, NextIds, Part, Record, Session, SessionSource, Thresholds,
 };
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
@@ -283,43 +285,6 @@ pub fn grouper_finish(state_json: String) -> napi::Result<String> {
     })
 }
 
-/// A `CuratorState` JSON from a `CuratorInput` JSON.
-#[napi]
-pub fn curator_start(input_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let input: CuratorInput = parse(&input_json, "curator input")?;
-        to_json(&CuratorState::new(input))
-    })
-}
-
-/// The `Call[]` JSON the Curator waits for; they can run at the same time. `[]` when it is done.
-#[napi]
-pub fn curator_next_calls(state_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let state: CuratorState = parse(&state_json, "curator state")?;
-        to_json(&state.next_calls())
-    })
-}
-
-/// The `CuratorState` JSON after the answer to one call.
-#[napi]
-pub fn curator_apply(state_json: String, call_id: String, answer: String) -> napi::Result<String> {
-    guarded(|| {
-        let mut state: CuratorState = parse(&state_json, "curator state")?;
-        state.apply(&call_id, &answer)?;
-        to_json(&state)
-    })
-}
-
-/// The `{ proposals, no_change }` JSON of a Curator that is done.
-#[napi]
-pub fn curator_finish(state_json: String) -> napi::Result<String> {
-    guarded(|| {
-        let state: CuratorState = parse(&state_json, "curator state")?;
-        to_json(&state.finish()?)
-    })
-}
-
 /// The corpus of the window, queried per scope: `{ pieces: PieceFacts[], now: "YYYY-MM-DD",
 /// window?: { days }, queries: [{ scope, citations: PieceKey[] }] }` to one
 /// `{ stats, support, frictions, mean_friction }` per query, in order.
@@ -462,6 +427,49 @@ pub fn sink_submit(input_json: String) -> napi::Result<String> {
             outcome,
             ledger: input.ledger,
         })
+    })
+}
+
+/// The scope's checkout index from its tracked files: `{ repo, files: [{ path, link? }] }` (the
+/// `git ls-files -s` listing, `link` the target of a symlink) to `{ checkout, docs }`.
+#[napi]
+pub fn checkout_index(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Input {
+        repo: CanonicalRepo,
+        files: Vec<TrackedFile>,
+    }
+    guarded(|| {
+        let input: Input = parse(&input_json, "checkout index input")?;
+        to_json(&dreamer_core::checkout::index(input.repo, &input.files))
+    })
+}
+
+/// The tracked file a repo target's base is, for the host to freeze before `sinkResolve`:
+/// `{ checkout, target }` to its repo path, or `null`.
+#[napi]
+pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
+    #[derive(Deserialize)]
+    struct Input {
+        checkout: Checkout,
+        target: TargetRef,
+    }
+    guarded(|| {
+        let input: Input = parse(&input_json, "checkout base path input")?;
+        to_json(&dreamer_core::checkout::base_path(
+            &input.checkout,
+            &input.target,
+        ))
+    })
+}
+
+/// The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
+/// normalized as the sink compares them.
+#[napi]
+pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
+    guarded(|| {
+        let grounding: Vec<Grounding> = parse(&grounding_json, "grounding")?;
+        to_json(&dreamer_core::checkout::lookups(&grounding))
     })
 }
 

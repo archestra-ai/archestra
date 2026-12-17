@@ -112,27 +112,6 @@ assert.throws(() => dreamer.grouperNextCall(legacyGrouper), {
   code: "ARCHESTRA_DREAMER_INVALID_INPUT",
 });
 
-// --- Curator (v1 phases): a state persisted before this change still reads.
-const legacyCurator =
-  '{"entries":{"aaaa1111:t0":{"id":"aaaa1111:t0","kind":"task","session":"aaaa1111-2222","day":"2026-01-01","repo":"","project":"no repo","person":"dev","text":"released","quote":"","needed":"","skill":""}},"setup":{"rule_files":[],"skills":[],"repo_roots":{}},"batches":[],"phase":{"write":{"no_change":[],"changes":[],"written":[]}},"thresholds":{"min_prompts":2,"min_minutes":1,"insight_sessions":2,"rule_sessions":3,"edit_sessions":2,"setup_sessions":2,"skill_sessions":3,"skill_days":3,"team_people":2}}';
-assert.deepEqual(JSON.parse(dreamer.curatorNextCalls(legacyCurator)), []);
-assert.deepEqual(JSON.parse(dreamer.curatorFinish(legacyCurator)), {
-  proposals: [],
-  no_change: [],
-});
-const curator = dreamer.curatorStart(
-  JSON.stringify({
-    insights: [],
-    entries,
-    total_sessions: 1,
-    setup: { rule_files: [], skills: [] },
-  }),
-);
-assert.deepEqual(JSON.parse(dreamer.curatorNextCalls(curator)), []);
-assert.throws(() => dreamer.curatorApply(curator, "curator-find-0", "{}"), {
-  code: "ARCHESTRA_DREAMER_UNKNOWN_CALL",
-});
-
 // --- Corpus, weight, eligibility
 const REPO = "github.com/archestra-ai/archestra";
 const friction = { tool_errors: 1, user_interruptions: 1 };
@@ -271,6 +250,47 @@ assert.equal(
   JSON.parse(dreamer.sinkResolve(JSON.stringify({ target, citations: [], ledger, context })))
     .abstain.code,
   "no_citations",
+);
+
+// --- Checkout index, base path and grounding lookups
+const index = JSON.parse(
+  dreamer.checkoutIndex(
+    JSON.stringify({
+      repo: REPO,
+      files: [
+        { path: "AGENTS.md" },
+        { path: "CLAUDE.md", link: "AGENTS.md" },
+        { path: "README.md" },
+        { path: SKILL },
+      ],
+    }),
+  ),
+);
+assert.deepEqual(index.checkout.rule_files, ["AGENTS.md"]);
+assert.deepEqual(index.checkout.symlinks, { "CLAUDE.md": "AGENTS.md" });
+assert.deepEqual(index.checkout.skill_roots, [".agents/skills"]);
+assert.deepEqual(index.docs, [SKILL, "AGENTS.md", "README.md"]);
+assert.equal(
+  JSON.parse(
+    dreamer.checkoutBasePath(
+      JSON.stringify({
+        checkout: index.checkout,
+        target: { kind: "repo_file", repo: REPO, rel_path: "CLAUDE.md" },
+      }),
+    ),
+  ),
+  "AGENTS.md",
+);
+assert.deepEqual(
+  JSON.parse(
+    dreamer.groundingLookups(
+      JSON.stringify([
+        { kind: "command", value: "`pnpm enqueue`" },
+        { kind: "path", value: "AGENTS.md" },
+      ]),
+    ),
+  ),
+  ["pnpm enqueue"],
 );
 
 // --- Prompts and versions

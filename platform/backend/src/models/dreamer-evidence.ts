@@ -341,7 +341,7 @@ export function proposalRecordIds(proposalId: SQL): SQL {
  * `where` keeps, from the records their links reach now; `[]` when none is
  * left. Returns how many it wrote.
  */
-export async function snapshotCitations(
+async function snapshotCitations(
   executor: Transaction | typeof db,
   where: SQL,
 ): Promise<number> {
@@ -364,7 +364,7 @@ export async function snapshotCitations(
 }
 
 /** Proposals left with no citation after a run dropped pieces: deleted with their labels. */
-export async function deleteUncitedProposals(
+async function deleteUncitedProposals(
   executor: Transaction | typeof db,
   where: SQL,
 ): Promise<void> {

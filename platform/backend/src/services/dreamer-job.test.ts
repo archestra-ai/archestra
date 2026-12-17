@@ -1,24 +1,30 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
+import config from "@/config";
 import db, { schema } from "@/database";
 import {
   LlmProviderApiKeyModelLinkModel,
   ModelModel,
   OrganizationModel,
 } from "@/models";
+import AgentSetupItemModel from "@/models/agent-setup-item";
 import CodingSessionModel from "@/models/coding-session";
 import { dreamerEvidence } from "@/models/dreamer-evidence";
+import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
-import DreamerSetupModel from "@/models/dreamer-setup";
 import {
   sha256,
   signedInDevice,
 } from "@/routes/session-upload/session-upload.test-helpers";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
-import { describe, expect, test } from "@/test";
+import { afterAll, beforeAll, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { dreamerService } from "./dreamer";
 import { handleDreamerRun, handleLegacyDreamerRun } from "./dreamer-job";
@@ -29,100 +35,224 @@ const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
 const MINER_MODEL = "dreamer-miner-model";
 const GROUPER_MODEL = "dreamer-grouper-model";
-const REPO = "git@example.com:org/demo.git";
-const OTHER_REPO = "git@example.com:org/other.git";
+/** The repository of the sessions, cloned from a local fixture (see beforeAll). */
+const REPO = "https://github.com/acme/app.git";
+const CANONICAL = "github.com/acme/app";
+/** A repository with no fixture: its clone fails. */
+const OTHER_REPO = "https://github.com/acme/other.git";
 
 const server = useMswServer();
 
 /**
- * The model, answering each prompt of the core by its kind: the Grouper
- * groups every entry it is shown, the Curator finds one lesson for a rule and
- * one for no change, and the rule writer writes the rule. `before` sees each
- * prompt first and may answer it instead.
+ * github.com, as git reaches it in these tests: `HOME`'s git config rewrites
+ * its URLs to local bare repositories, so the job clones as it does in
+ * production, offline. The checkouts go to a cache of their own.
+ */
+let gitWorld: { dir: string; home: string | undefined; cache: string };
+
+beforeAll(async () => {
+  const dir = await mkdtemp(join(tmpdir(), "dreamer-job-test-"));
+  const remotes = join(dir, "remotes");
+  await fixtureRepo(join(remotes, "acme", "app.git"), {
+    "AGENTS.md": "# Agents\n\nRun the tests with `make test`.\n",
+    "CLAUDE.md": { link: "AGENTS.md" },
+    "README.md": "# App\n\nA small app.\n",
+    ".agents/skills/deploy/SKILL.md":
+      "---\nname: deploy\n---\n# Deploy\n\nRun `make deploy`.\n",
+    Makefile: "deploy:\n\tscripts/deploy.sh\n",
+    "scripts/release.sh": "#!/bin/sh\nmake deploy-login\nmake deploy\n",
+  });
+  await writeFile(
+    join(dir, ".gitconfig"),
+    `[url "file://${remotes}/"]\n\tinsteadOf = https://github.com/\n`,
+  );
+  gitWorld = {
+    dir,
+    home: process.env.HOME,
+    cache: config.dreamer.repoCacheDir,
+  };
+  process.env.HOME = dir;
+  config.dreamer.repoCacheDir = join(dir, "cache");
+});
+
+afterAll(async () => {
+  process.env.HOME = gitWorld.home;
+  config.dreamer.repoCacheDir = gitWorld.cache;
+  // The checkouts are read-only; give write back so they can go.
+  execFileSync("chmod", ["-R", "u+w", gitWorld.dir]);
+  await rm(gitWorld.dir, { recursive: true, force: true });
+});
+
+/** A bare repository at `bare` of one commit with `files` (a link by its target). */
+async function fixtureRepo(
+  bare: string,
+  files: Record<string, string | { link: string }>,
+) {
+  const work = `${bare}.work`;
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { cwd, env: gitFreeEnv(), encoding: "utf8" },
+    );
+  await mkdir(work, { recursive: true });
+  git(work, "init", "--quiet", "--initial-branch=main");
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(dirname(join(work, file)), { recursive: true });
+    if (typeof content === "string") {
+      await writeFile(join(work, file), content);
+    } else {
+      await symlink(content.link, join(work, file));
+    }
+  }
+  git(work, "add", "-A");
+  git(work, "commit", "--quiet", "-m", "fixture");
+  git(dirname(bare), "clone", "--quiet", "--bare", work, bare);
+}
+
+function gitFreeEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+  );
+}
+
+/**
+ * The model, answering each request by its model: the Miner with a record,
+ * the Grouper groups every entry it is shown, and the Curator's agent goes
+ * by `agent` (by default {@link proposeRule}). `before` sees each request
+ * first and may answer it with text instead.
  */
 function serveModel(
   before?: (prompt: string, model: string) => string | undefined,
+  agent: AgentScript = proposeRule,
 ) {
   const prompts: string[] = [];
   const models: string[] = [];
+  const turns: AgentTurn[] = [];
   server.use(
     http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
-      const body = (await request.json()) as {
-        model: string;
-        messages: Array<{ role: string; content: string }>;
-      };
+      const body = (await request.json()) as ProviderRequest;
       const prompt =
         body.messages.find(({ role }) => role === "user")?.content ?? "";
       prompts.push(prompt);
       models.push(body.model);
-      return HttpResponse.json({
-        id: "chatcmpl-test",
-        object: "chat.completion",
-        created: 0,
-        model: MODEL,
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: "assistant",
-              content:
-                before?.(prompt, body.model) ?? scripted(prompt, body.model),
-            },
-            finish_reason: "stop",
-          },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-      });
+      const text = before?.(prompt, body.model);
+      if (text !== undefined) return completion(text);
+      if (body.model === GROUPER_MODEL) return completion(GROUPED);
+      if (body.model === MODEL) {
+        const turn = agentTurn(body);
+        turns.push(turn);
+        return toolCalls(turn.n, agent(turn));
+      }
+      throw new Error(`No scripted answer for ${body.model}`);
     }),
   );
   return {
     prompts,
-    /** The model each prompt went to, in order. */
+    /** The model each request went to, in order. */
     models,
     grouper: () => prompts.filter((_, k) => models[k] === GROUPER_MODEL),
+    /** The Curator agent's turns, as the provider got them. */
+    turns,
   };
 }
 
-function scripted(prompt: string, model: string): string {
-  if (model === GROUPER_MODEL) return GROUPED;
-  if (prompt.startsWith("You decide what to change")) {
-    const insights = prompt.slice(prompt.indexOf("\nINSIGHTS:\n\n"));
-    const insight = /### (I\d+)/.exec(insights)?.[1];
-    const cases = entryIds(insights);
-    return JSON.stringify({
-      lessons: [
-        {
-          insight,
-          lesson: "Renew the deploy login before a release",
-          cases,
-          change: "rule",
-          skill: "",
-          fix: "",
-          about: "every repo",
-          why: "It came back in every release",
-        },
-        {
-          insight,
-          lesson: "Logins expire",
-          cases: cases.slice(0, 1),
-          change: "none",
-          skill: "",
-          fix: "",
-          about: "every repo",
-          why: "Nothing in the setup prevents it",
-        },
-      ],
-    });
-  }
-  if (prompt.startsWith("You write one rule")) {
-    return JSON.stringify({
-      text: "Renew the deploy login before you start a release.",
-      why: "The login expired in each release",
-      none: "",
-    });
-  }
-  throw new Error(`No scripted answer for: ${prompt.slice(0, 60)}`);
+type ProviderRequest = {
+  model: string;
+  messages: Array<{
+    role: string;
+    content: string;
+    tool_calls?: Array<{ function: { name: string } }>;
+  }>;
+};
+
+/** What the agent was told, from its first user message. */
+type AgentBrief = {
+  canonical_repo: string | null;
+  insights: Array<{ insight_id: string; evidence: Array<{ piece: string }> }>;
+};
+
+/** One request of the Curator's agent: its turn, brief and tool results so far. */
+type AgentTurn = {
+  n: number;
+  brief: AgentBrief;
+  /** Each host tool's result, in order: `{ status, ... }`. */
+  results: Array<Record<string, unknown> & { status: string }>;
+};
+
+type AgentCall = { name: string; args: Record<string, unknown> };
+type AgentScript = (turn: AgentTurn) => AgentCall[];
+
+function agentTurn(body: ProviderRequest): AgentTurn {
+  const user = body.messages.find(({ role }) => role === "user");
+  // The agent sends its brief as a fenced JSON block.
+  const fenced = /```json\n([\s\S]*)\n```/.exec(user?.content ?? "");
+  const results = body.messages.flatMap((message) => {
+    if (message.role !== "tool") return [];
+    const parsed = JSON.parse(message.content) as Record<string, unknown>;
+    return typeof parsed.status === "string"
+      ? [parsed as AgentTurn["results"][number]]
+      : [];
+  });
+  return {
+    n: body.messages.filter(({ role }) => role === "assistant").length,
+    brief: JSON.parse(fenced?.[1] ?? "{}") as AgentBrief,
+    results,
+  };
 }
+
+/** Every piece the brief's insights cite. */
+function piecesOf(brief: AgentBrief): string[] {
+  return [
+    ...new Set(
+      brief.insights.flatMap(({ evidence }) => evidence.map((e) => e.piece)),
+    ),
+  ];
+}
+
+const RULE_TARGET = { kind: "repo_file", rel_path: "AGENTS.md" };
+const RULE_LINE =
+  "Renew the deploy login with `make deploy-login` before a release.\n";
+
+/** A submission of `RULE_LINE` to the repo's rule file, from the brief. */
+function ruleProposal(
+  brief: AgentBrief,
+  grounding = "make deploy-login",
+): AgentCall {
+  return {
+    name: "submit_proposal",
+    args: {
+      insight_ids: brief.insights.map(({ insight_id }) => insight_id),
+      change: "rule",
+      target: RULE_TARGET,
+      edits: [{ old: "", new: RULE_LINE }],
+      citations: piecesOf(brief),
+      grounding: [{ kind: "command", value: grounding }],
+      rationale: "Renew the deploy login before a release",
+    },
+  };
+}
+
+function resolve(brief: AgentBrief, target: object = RULE_TARGET): AgentCall {
+  return {
+    name: "resolve_target",
+    args: { target, citations: piecesOf(brief) },
+  };
+}
+
+const FINISH: AgentCall = { name: "finish_curation", args: { skipped: [] } };
+
+/** The default agent: resolves the rule file, proposes one rule, finishes. */
+const proposeRule: AgentScript = ({ n, brief }) => {
+  switch (n) {
+    case 0:
+      return [resolve(brief)];
+    case 1:
+      return [ruleProposal(brief)];
+    default:
+      return [FINISH];
+  }
+};
 
 /** A chat completion of the model with `content`. */
 function completion(content: string) {
@@ -142,12 +272,36 @@ function completion(content: string) {
   });
 }
 
-/** The user prompt of a chat completion request. */
-async function promptOf(request: Request): Promise<string> {
-  const body = (await request.clone().json()) as {
-    messages: Array<{ role: string; content: string }>;
-  };
-  return body.messages.find(({ role }) => role === "user")?.content ?? "";
+/** A chat completion of the model calling `calls` in turn `n`. */
+function toolCalls(n: number, calls: AgentCall[]) {
+  return HttpResponse.json({
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    created: 0,
+    model: MODEL,
+    choices: [
+      {
+        index: 0,
+        message: {
+          role: "assistant",
+          content: null,
+          tool_calls: calls.map((call, k) => ({
+            id: `call-${n}-${k}`,
+            type: "function",
+            function: { name: call.name, arguments: JSON.stringify(call.args) },
+          })),
+        },
+        finish_reason: "tool_calls",
+      },
+    ],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  });
+}
+
+/** The model a chat completion request is for. */
+async function modelOf(request: Request): Promise<string> {
+  const body = (await request.clone().json()) as { model: string };
+  return body.model;
 }
 
 /** A Miner's record of one problem, whatever the session. */
@@ -183,11 +337,6 @@ const GROUPED = JSON.stringify({
   into: ENTRIES.map((id) => ({ id, insight: "G1" })),
   new: [{ what: "The deploy login expires", ids: ENTRIES }],
 });
-
-/** The entry ids of the lines `- <id> | ...` of a part of a prompt. */
-function entryIds(text: string): string[] {
-  return [...text.matchAll(/^- (\S+) \| /gm)].map((match) => match[1]);
-}
 
 type Fixtures = {
   makeOrganization: () => Promise<{ id: string }>;
@@ -258,17 +407,6 @@ async function setup(fixtures: Fixtures, options?: { model?: boolean }) {
       thresholds: (await getDreamerSettings(organization.id)).defaultThresholds,
     });
   }
-  await DreamerSetupModel.replace({
-    organizationId: organization.id,
-    userId: alice.id,
-    setup: {
-      ruleFiles: [
-        { label: "~/.claude/CLAUDE.md (personal, every repo)", text: "" },
-      ],
-      skills: [],
-      repoRoots: { demo: "~/code/demo" },
-    },
-  });
 
   const devices = new Map<string, string>();
   /**
@@ -477,7 +615,7 @@ describe("handleDreamerRun", () => {
     );
 
     // The rule: from three sessions of two people in one repo, so the team's,
-    // in the repo's CLAUDE.md.
+    // in the repo's rule file, cited piece by piece at the evidence it read.
     const [proposal] = await db
       .select()
       .from(schema.dreamerProposalsTable)
@@ -485,25 +623,50 @@ describe("handleDreamerRun", () => {
     expect(proposal).toMatchObject({
       changeKind: "rule",
       scope: "team",
-      repo: REPO,
-      target: "~/code/demo/CLAUDE.md",
+      repo: CANONICAL,
+      target: "AGENTS.md",
       sessionsN: 3,
       sessionsM: 3,
+      fingerprint: expect.any(String),
+      intentKey: expect.any(String),
       body: expect.objectContaining({
-        text: "Renew the deploy login before you start a release.",
+        to: expect.objectContaining({ path: "AGENTS.md" }),
+        edits: [{ old: "", new: RULE_LINE }],
       }),
     });
+    expect(
+      proposal.citations?.map(({ pieceKey, userId, canonicalRepo }) => [
+        pieceKey,
+        userId,
+        canonicalRepo,
+      ]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["aaaa1111-0001", world.alice.id, CANONICAL],
+        ["bbbb2222-0002", world.alice.id, CANONICAL],
+        ["cccc3333-0003", world.bob.id, CANONICAL],
+      ]),
+    );
+    for (const citation of proposal.citations ?? []) {
+      // The evidence version of the record it cites.
+      expect(citation.contentHash).toMatch(
+        new RegExp(`^${recordIds.get(citation.pieceKey)}:`),
+      );
+    }
     const [link] = await db
       .select()
       .from(schema.dreamerProposalLessonsTable)
       .where(eq(schema.dreamerProposalLessonsTable.proposalId, proposal.id));
     const lessons = await db.select().from(schema.dreamerLessonsTable);
-    expect(lessons.find(({ id }) => id === link.lessonId)).toMatchObject({
-      text: "Renew the deploy login before a release",
-      changeKind: "rule",
-      scope: "team",
-      whyNone: null,
-    });
+    expect(lessons).toEqual([
+      expect.objectContaining({
+        id: link.lessonId,
+        text: "Renew the deploy login before a release",
+        changeKind: "rule",
+        scope: "team",
+        whyNone: null,
+      }),
+    ]);
     expect(
       await db
         .select({ insightId: schema.dreamerLessonInsightsTable.insightId })
@@ -516,12 +679,6 @@ describe("handleDreamerRun", () => {
         .from(schema.dreamerLessonEntriesTable)
         .where(eq(schema.dreamerLessonEntriesTable.lessonId, link.lessonId)),
     ).toHaveLength(3);
-    // The lesson that gets no change is kept, with why.
-    expect(lessons.find(({ id }) => id !== link.lessonId)).toMatchObject({
-      text: "Logins expire",
-      changeKind: "none",
-      whyNone: "Nothing in the setup prevents it",
-    });
 
     // A fourth session. The second run replays only it; its first answer
     // holds no JSON and is asked again.
@@ -557,11 +714,21 @@ describe("handleDreamerRun", () => {
       .from(schema.dreamerInsightEntriesTable)
       .where(eq(schema.dreamerInsightEntriesTable.addedRunId, second));
     expect(added).toMatchObject({ insightId: insight.id, entryId: "p0" });
-    const [secondProposal] = await db
-      .select()
-      .from(schema.dreamerProposalsTable)
-      .where(eq(schema.dreamerProposalsTable.runId, second));
-    expect(secondProposal).toMatchObject({ sessionsN: 4, sessionsM: 4 });
+    // The same edit again is held back: the organization has it already.
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([]);
+    const repeat = model.turns.at(-1)?.results.at(-1);
+    expect(repeat).toMatchObject({ status: "rejected" });
+    expect(
+      await db
+        .select({ whyNone: schema.dreamerLessonsTable.whyNone })
+        .from(schema.dreamerLessonsTable)
+        .where(eq(schema.dreamerLessonsTable.runId, second)),
+    ).toEqual([{ whyNone: expect.any(String) }]);
   });
 
   test("a run takes each person's newest sessions, mines them first, reads only their records, and measures support against the whole window", async ({
@@ -668,7 +835,7 @@ describe("handleDreamerRun", () => {
     expect(await db.select().from(schema.dreamerInsightsTable)).toEqual([]);
   });
 
-  test("a run stopped by a shutdown resumes where it was", async ({
+  test("a run stopped by a shutdown mid-scope resumes where it was: no answered turn is asked again, no proposal is stored twice", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -683,8 +850,10 @@ describe("handleDreamerRun", () => {
     const world = await setup(fixtures);
     await threeSessions(world);
     const shutdown = new AbortController();
-    const model = serveModel((prompt) => {
-      if (prompt.startsWith("You decide what to change")) shutdown.abort();
+    // The worker stops while the agent waits for its third turn: the
+    // proposal of its second is committed by then.
+    const model = serveModel((_, used) => {
+      if (used === MODEL && model.turns.length === 2) shutdown.abort();
       return undefined;
     });
 
@@ -704,14 +873,22 @@ describe("handleDreamerRun", () => {
       state: expect.objectContaining({ stage: "curator" }),
     });
     const grouperCalls = model.grouper().length;
+    // The third turn's answer came after the stop: nothing kept it.
+    expect(model.turns.map(({ n }) => n)).toEqual([0, 1, 2]);
 
     await handleDreamerRun({ runId: id }, { taskId: "task" });
 
-    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "done" });
     expect(model.grouper()).toHaveLength(grouperCalls);
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
+    // Only the cut-off turn is asked again; the first two come from the run.
+    expect(model.turns.map(({ n }) => n)).toEqual([0, 1, 2, 2]);
+    expect(row.stageTokens).toMatchObject({
+      curator: { input: 30, output: 15 },
+    });
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ target: "AGENTS.md", sessionsN: 3 });
   });
 
   test("a run whose piece is retracted while it curates starts again without it, and ends done", async ({
@@ -747,19 +924,14 @@ describe("handleDreamerRun", () => {
       });
     };
     let curatorCalls = 0;
-    serveModel((prompt) => {
-      if (prompt.startsWith("You decide what to change")) curatorCalls++;
+    serveModel((_, model) => {
+      if (model === MODEL) curatorCalls++;
       return undefined;
     });
     // Bob deletes his session while the Curator answers the first time.
     server.use(
       http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
-        const body = (await request.clone().json()) as {
-          messages: Array<{ role: string; content: string }>;
-        };
-        const prompt =
-          body.messages.find(({ role }) => role === "user")?.content ?? "";
-        if (!retracted && prompt.startsWith("You decide what to change")) {
+        if (!retracted && (await modelOf(request)) === MODEL) {
           await retractBobs();
         }
         return undefined;
@@ -772,7 +944,8 @@ describe("handleDreamerRun", () => {
       status: "done",
       claimToken: null,
     });
-    expect(curatorCalls).toBe(2);
+    // The first turn of the scrubbed attempt, then the three of the next.
+    expect(curatorCalls).toBe(4);
     const proposals = await db.select().from(schema.dreamerProposalsTable);
     expect(proposals.length).toBeGreaterThan(0);
     for (const { citations } of proposals) {
@@ -811,12 +984,7 @@ describe("handleDreamerRun", () => {
     // Another worker claims the run while the Curator answers.
     server.use(
       http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
-        const body = (await request.clone().json()) as {
-          messages: Array<{ role: string; content: string }>;
-        };
-        const prompt =
-          body.messages.find(({ role }) => role === "user")?.content ?? "";
-        if (!prompt.startsWith("You decide what to change")) return undefined;
+        if ((await modelOf(request)) !== MODEL) return undefined;
         if (other === null) {
           const claimed = await DreamerRunModel.claim(id);
           other = claimed?.claim ?? null;
@@ -871,7 +1039,7 @@ describe("handleDreamerRun", () => {
       {
         pieceKey: sessionId,
         userId: world.alice.id,
-        canonicalRepo: "example.com/org/demo",
+        canonicalRepo: CANONICAL,
         day: "2026-12-01",
         contentHash: null,
       },
@@ -1070,8 +1238,8 @@ describe("handleDreamerRun", () => {
     };
     expect(stopped.stage).toBe("grouper");
     expect(stopped.plan.lanes.map((lane) => lane.id)).toEqual([
-      "example.com/org/demo#e",
-      "example.com/org/other#e",
+      `${CANONICAL}#e`,
+      "github.com/acme/other#e",
     ]);
     const lanes = Object.values(stopped.lanes);
     expect(lanes.filter((lane) => "output" in lane)).toHaveLength(1);
@@ -1159,8 +1327,7 @@ describe("handleDreamerRun", () => {
     // While the Curator answers, a new start finds the run stale.
     server.use(
       http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
-        const prompt = await promptOf(request);
-        if (swept === null && prompt.startsWith("You decide what to change")) {
+        if (swept === null && (await modelOf(request)) === MODEL) {
           await DreamerRunModel.createIfIdle({
             organizationId: world.organization.id,
             startedByUserId: null,
@@ -1241,5 +1408,502 @@ describe("handleDreamerRun", () => {
       status: "failed",
       error: expect.stringContaining("default LLM API key and default model"),
     });
+  });
+});
+
+describe("the Curator stage", () => {
+  test("a repo scope routes a grounded skill edit, stored with its skill", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0
+        ? [resolve(brief, skill)]
+        : n === 1
+          ? [
+              submit(brief, {
+                change: "skill_edit",
+                target: skill,
+                edits: [
+                  {
+                    old: "Run `make deploy`.",
+                    new: "Run `make deploy-login`, then `make deploy`.",
+                  },
+                ],
+              }),
+            ]
+          : [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.turns.at(-1)?.results).toEqual([
+      expect.objectContaining({
+        status: "resolved",
+        destination: `repo:${CANONICAL}:.agents/skills/deploy/SKILL.md`,
+      }),
+      expect.objectContaining({ status: "accepted" }),
+    ]);
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposal).toMatchObject({
+      changeKind: "skill_edit",
+      scope: "team",
+      repo: CANONICAL,
+      target: ".agents/skills/deploy/SKILL.md",
+      sessionsN: 3,
+      sessionsM: 3,
+    });
+    expect(proposal.citations).toHaveLength(3);
+    expect(await db.select().from(schema.dreamerLessonsTable)).toEqual([
+      expect.objectContaining({ changeKind: "skill_edit", skill: "deploy" }),
+    ]);
+  });
+
+  test("an ungrounded draft is rejected, and the agent's grounded one in a later turn is stored", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief)],
+          [ruleProposal(brief, "kubectl rollout restart")],
+          [ruleProposal(brief)],
+        ][n] ?? [FINISH],
+    );
+
+    await world.run();
+
+    const [rejected, accepted] = model.turns.at(-1)?.results.slice(1) ?? [];
+    expect(rejected).toMatchObject({ status: "rejected" });
+    expect(String(rejected.reason)).toMatch(/^unverified_grounding\b/);
+    expect(accepted).toMatchObject({ status: "accepted" });
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([
+      expect.objectContaining({ changeKind: "rule", target: "AGENTS.md" }),
+    ]);
+  });
+
+  test("a proposal for a target the agent did not resolve writes nothing", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0 ? [ruleProposal(brief)] : [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.turns.at(-1)?.results).toEqual([
+      expect.objectContaining({ status: "rejected" }),
+    ]);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+  });
+
+  test("a dismissed proposal's intent is held back in a later run", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    serveModel();
+    await world.run();
+    const [first] = await db.select().from(schema.dreamerProposalsTable);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: first.id,
+      label: "bad",
+      feedback: "Not how we release",
+      userId: world.alice.id,
+    });
+    await world.record({
+      user: world.bob,
+      sessionId: "dddd4444-0004",
+      day: daysAgo(13),
+      what: "The deploy login expired on Friday",
+    });
+    const model = serveModel();
+
+    const second = await world.run();
+
+    expect(await runRow(second)).toMatchObject({ status: "done" });
+    const [resolved] = model.turns.at(-1)?.results ?? [];
+    expect(resolved).toMatchObject({ status: "abstain" });
+    expect(String(resolved.reason)).toMatch(/^ineligible\b.*dismissed/);
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.runId, second)),
+    ).toEqual([]);
+  });
+
+  test("a repository the organization does not allow is not cloned: its scope abstains", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await DreamerSettingsModel.putRepoAccess({
+      organizationId: world.organization.id,
+      githubAppConfigId: null,
+      repoAllowlist: ["github.com/acme/other"],
+    });
+    await threeSessions(world);
+    const model = serveModel();
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.turns).toEqual([]);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+    expect(await db.select().from(schema.dreamerLessonsTable)).toEqual([
+      expect.objectContaining({
+        changeKind: "none",
+        whyNone: expect.any(String),
+      }),
+    ]);
+  });
+
+  test("one person's habit outside any repository goes to their own skill", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const text = "# Deploy\n\nRun deploy.sh.\n";
+    await AgentSetupItemModel.replace({
+      owner: { organizationId: world.organization.id, userId: world.alice.id },
+      items: [
+        {
+          kind: "skill",
+          path: "~/.claude/skills/deploy/SKILL.md",
+          label: "deploy",
+          name: "deploy",
+          scope: "personal",
+          description: "",
+          sha256: sha256(text),
+          text,
+        },
+      ],
+    });
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo: "",
+      });
+    }
+    const target = { kind: "personal_skill", name: "deploy" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0
+        ? [resolve(brief, target)]
+        : n === 1
+          ? [
+              submit(brief, {
+                change: "skill_edit",
+                target,
+                edits: [
+                  {
+                    old: "Run deploy.sh.",
+                    new: "Run login.sh, then deploy.sh.",
+                  },
+                ],
+                grounding: [{ kind: "script", value: "deploy.sh" }],
+              }),
+            ]
+          : [FINISH],
+    );
+
+    await world.run();
+
+    expect(model.turns[0]?.brief.canonical_repo).toBeNull();
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposal).toMatchObject({
+      changeKind: "skill_edit",
+      scope: "personal",
+      repo: null,
+      target: "~/.claude/skills/deploy/SKILL.md",
+    });
+    expect(proposal.citations?.map(({ userId }) => userId)).toEqual([
+      world.alice.id,
+      world.alice.id,
+    ]);
+  });
+
+  test("a new skill's reference files keep to the budget", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const target = { kind: "repo_skill", skill_path: ".agents/skills/release" };
+    const entry =
+      "---\nname: release\ndescription: Cut a release.\n---\n# Release\n\nRun `make deploy-login` first; see references/steps.md.\n";
+    const newSkill = (brief: AgentBrief, lines: number) =>
+      submit(brief, {
+        change: "new_skill",
+        target,
+        edits: [{ old: "", new: entry }],
+        references: [{ file: "steps.md", text: "- a step\n".repeat(lines) }],
+      });
+    const model = serveModel(undefined, ({ n, brief, results }) => {
+      const budget = Number(results[0]?.remaining_budget_lines ?? 0);
+      return (
+        [
+          [resolve(brief, target)],
+          [newSkill(brief, budget + 5)],
+          [newSkill(brief, 3)],
+        ][n] ?? [FINISH]
+      );
+    });
+
+    await world.run();
+
+    const [over, within] = model.turns.at(-1)?.results.slice(1) ?? [];
+    expect(over).toMatchObject({ status: "rejected" });
+    expect(String(over.reason)).toMatch(/^fit_reference\b/);
+    expect(within).toMatchObject({ status: "accepted" });
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposal).toMatchObject({
+      changeKind: "new_skill",
+      target: ".agents/skills/release/SKILL.md",
+      body: expect.objectContaining({
+        new_skill: {
+          name: "release",
+          text: entry,
+          references: [{ file: "steps.md", text: "- a step\n".repeat(3) }],
+        },
+      }),
+    });
+  });
+
+  test("two valid edits of one file over the batch's budget: the second is rejected", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
+    const lines = (k: number, word: string) =>
+      Array.from({ length: k }, (_, i) => `- ${word} ${i}\n`).join("");
+    const model = serveModel(undefined, ({ n, brief, results }) => {
+      // Each edit alone fits; together they exceed the budget.
+      const each = Number(results[0]?.remaining_budget_lines ?? 0) - 2;
+      return (
+        [
+          [resolve(brief, skill)],
+          [
+            submit(brief, {
+              change: "skill_edit",
+              target: skill,
+              edits: [
+                { old: "# Deploy\n", new: `# Deploy\n${lines(each, "check")}` },
+              ],
+            }),
+          ],
+          [
+            submit(brief, {
+              change: "skill_edit",
+              target: skill,
+              edits: [{ old: "", new: lines(each, "then") }],
+            }),
+          ],
+        ][n] ?? [FINISH]
+      );
+    });
+
+    await world.run();
+
+    const [first, second] = model.turns.at(-1)?.results.slice(1) ?? [];
+    expect(first).toMatchObject({ status: "accepted" });
+    expect(second).toMatchObject({ status: "rejected" });
+    expect(String(second.reason)).toMatch(/^fit\b.*batch_/);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
+      1,
+    );
+  });
+});
+
+/** A submission from the brief's insights and pieces, grounded on `make deploy-login`. */
+function submit(
+  brief: AgentBrief,
+  draft: {
+    change: string;
+    target: object;
+    edits: Array<{ old: string; new: string }>;
+    references?: Array<{ file: string; text: string }>;
+    grounding?: Array<{ kind: string; value: string }>;
+  },
+): AgentCall {
+  return {
+    name: "submit_proposal",
+    args: {
+      insight_ids: brief.insights.map(({ insight_id }) => insight_id),
+      citations: piecesOf(brief),
+      grounding: [{ kind: "command", value: "make deploy-login" }],
+      rationale: "Renew the deploy login before a release",
+      ...draft,
+    },
+  };
+}
+
+describe("the Curator stage, resumed", () => {
+  test("a run stopped between resolving a target and proposing for it proposes against the same base", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL && model.turns.length === 1) shutdown.abort();
+      return undefined;
+    });
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.turns.map(({ n }) => n)).toEqual([0, 1, 1, 2]);
+    expect(model.turns.at(-1)?.results).toEqual([
+      expect.objectContaining({ status: "resolved" }),
+      expect.objectContaining({ status: "accepted" }),
+    ]);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
+      1,
+    );
+  });
+
+  test("a run an older job stopped while its pure Curator ran starts the Curator over and ends done", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    // The state as the older job left it: the core's Curator state, a string.
+    const { state } = await runRow(id);
+    await db
+      .update(schema.dreamerRunsTable)
+      .set({ state: { ...(state as object), curator: "{}" } })
+      .where(eq(schema.dreamerRunsTable.id, id));
+    const grouperCalls = model.grouper().length;
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.grouper()).toHaveLength(grouperCalls);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
+      1,
+    );
   });
 });

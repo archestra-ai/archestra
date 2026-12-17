@@ -1,0 +1,1524 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  checkoutBasePath,
+  checkoutIndex,
+  corpusEvaluate,
+  curatorAgentSystemPrompt,
+  eligibility,
+  groundingLookups,
+  sinkLedgerNew,
+  sinkResolve,
+  sinkSubmit,
+  weigh,
+} from "@archestra/dreamer-rs";
+import config from "@/config";
+import logger from "@/logging";
+import AgentSetupItemModel from "@/models/agent-setup-item";
+import {
+  type DreamerCuratorFeedback,
+  dreamerFeedback,
+  sameIntentByPieces,
+} from "@/models/dreamer-feedback";
+import DreamerRecordModel from "@/models/dreamer-record";
+import DreamerRunModel from "@/models/dreamer-run";
+import type {
+  DreamerChangeKind,
+  DreamerCitation,
+  DreamerLessonChangeKind,
+  DreamerProposalBody,
+  DreamerScope,
+} from "@/types/dreamer";
+import type { CanonicalRepo } from "./dreamer-canonical-repo";
+import {
+  type CuratorChatParams,
+  resolveCuratorAgentBinary,
+  runCuratorAgent,
+} from "./dreamer-curator-agent";
+import type {
+  CuratorHostTools,
+  CuratorTurnRecord,
+  CuratorTurnStore,
+  HostToolCall,
+  ResolveTargetArgs,
+  ResolveTargetResult,
+  SubmitProposalArgs,
+  SubmitProposalResult,
+} from "./dreamer-curator-ipc";
+import { materializeRepoCheckout } from "./dreamer-repo-checkout";
+import { coreThresholds, getDreamerRepoAccess } from "./dreamer-settings";
+
+/**
+ * The curator stage: an agent per scope (each canonical repository, read at
+ * a pinned commit, and each person's own setup), whose proposals go through
+ * the core's sink. The host only builds each scope's context, relays the
+ * agent's turns and tool calls, and keeps every answered turn and tool
+ * result in the run's state, so a run that stops resumes each scope where it
+ * was and never asks the provider a turn it has.
+ */
+export async function runCuratorStage(params: {
+  run: CuratorRun;
+  state: CuratorStageState;
+  chat: CuratorChatParams;
+  checkpoint: () => Promise<void>;
+  signal: AbortSignal;
+}): Promise<void> {
+  const { run, state, checkpoint } = params;
+  if (!state.curator) {
+    state.curator = await planScopes({ run, state });
+    await checkpoint();
+  }
+  const progress = state.curator;
+  const save = serialized(checkpoint);
+  // The first scope that fails the attempt stops the others.
+  const stop = new AbortController();
+  const signal = AbortSignal.any([params.signal, stop.signal]);
+  let lost: { error: unknown } | undefined;
+  const work = progress.scopes
+    .filter((scope) => !scope.outcome)
+    .map((scope) => async () => {
+      if (lost) return;
+      try {
+        await curateScope({ ...params, scope, save, signal });
+      } catch (error) {
+        lost ??= { error };
+        stop.abort();
+      }
+    });
+  await inBatches(work, SCOPE_CONCURRENCY);
+  if (lost) throw lost.error;
+}
+
+/**
+ * What the run publishes from the curator's state: one lesson per routed
+ * proposal (the proposal's own reasoning, linked to its insights and cited
+ * entries), one lesson with no change per insight that got none, and the
+ * proposals with their citations.
+ */
+export function curatorPublication(state: CuratorStageState): {
+  lessons: PublishedLesson[];
+  proposals: PublishedProposal[];
+} {
+  const progress = state.curator;
+  if (!progress) return { lessons: [], proposals: [] };
+  const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
+  const insightEntries = new Map(
+    state.insights.map((insight) => [insight.id, insight.entries]),
+  );
+  const recordOf = recordsByPiece(state);
+  const lessons: PublishedLesson[] = [];
+  const proposals: PublishedProposal[] = [];
+  const proposed = new Set<string>();
+
+  for (const scope of progress.scopes) {
+    let n = 0;
+    for (const receipt of scope.receipts) {
+      if (receipt.tool !== "submit_proposal" || !receipt.routed) continue;
+      const routed = receipt.routed;
+      const key = `${scope.key}#${n++}`;
+      const insights = routed.insight_ids.filter((id) =>
+        insightEntries.has(id),
+      );
+      const cited = new Set(routed.citations.map((c) => c.piece_key));
+      const candidates =
+        insights.length > 0
+          ? insights.flatMap((id) => insightEntries.get(id) ?? [])
+          : state.entries.map((entry) => entry.id);
+      const entries = [...new Set(candidates)].flatMap((id) => {
+        const entry = byId.get(id);
+        const ref = state.refs[id];
+        return entry && ref && cited.has(entry.session)
+          ? [{ recordId: ref.recordId, entryId: ref.entryId }]
+          : [];
+      });
+      for (const id of insights) proposed.add(id);
+      lessons.push({
+        key,
+        text: routed.rationale,
+        changeKind: routed.change,
+        skill: skillOf(routed),
+        scope: routed.audience,
+        whyNone: null,
+        insightKeys: insights,
+        entries,
+      });
+      proposals.push({
+        changeKind: routed.change,
+        scope: routed.audience,
+        repo: routed.canonical_repo,
+        target: routed.destination.path,
+        body: bodyOf(routed),
+        sessionsN: routed.support.supporting,
+        sessionsM: routed.support.eligible,
+        fingerprint: routed.fingerprint,
+        intentKey: routed.intent_key,
+        citations: routed.citations.flatMap((c) => {
+          const recordId = recordOf.get(c.piece_key);
+          return recordId
+            ? [
+                {
+                  pieceKey: c.piece_key,
+                  userId: c.owner,
+                  canonicalRepo: c.canonical_repo,
+                  day: c.day,
+                  contentHash: c.content_hash,
+                  recordId,
+                },
+              ]
+            : [];
+        }),
+        lessonKeys: [key],
+      });
+    }
+  }
+
+  // Every insight a scope curated without an accepted proposal says why.
+  for (const insight of state.insights) {
+    const plan = progress.insights[insight.id];
+    if (!plan || proposed.has(insight.id)) continue;
+    const scope = progress.scopes.find((s) => s.key === plan.scope);
+    const why = scope && whyNoChange(scope, insight.id);
+    if (!why) continue;
+    lessons.push({
+      key: `${insight.id}#none`,
+      text: insight.what,
+      changeKind: "none",
+      skill: null,
+      scope: plan.audience,
+      whyNone: why,
+      insightKeys: [insight.id],
+      entries: insight.entries.flatMap((id) => {
+        const ref = state.refs[id];
+        return ref ? [{ recordId: ref.recordId, entryId: ref.entryId }] : [];
+      }),
+    });
+  }
+  return { lessons, proposals };
+}
+
+/** The run, as the stage needs it. */
+export type CuratorRun = {
+  runId: string;
+  claim: string;
+  organizationId: string;
+  /** The UTC day the run started, `YYYY-MM-DD`. */
+  now: string;
+};
+
+/** The parts of the run's state the curator stage reads, and its own. */
+export type CuratorStageState = {
+  refs: Record<string, { recordId: string; entryId: string }>;
+  entries: CuratorEntry[];
+  evidence: Record<string, string>;
+  insights: Array<{ id: string; what: string; entries: string[] }>;
+  curator?: CuratorProgress;
+};
+
+/** The curator's progress in the run's state; scrubbed with it. */
+export type CuratorProgress = {
+  insights: Record<string, InsightPlan>;
+  scopes: ScopeProgress[];
+};
+
+// === internal ===
+
+const SCOPE_CONCURRENCY = 2;
+const WINDOW_DAYS = 90;
+const AGENT_MAX_TURNS = 20;
+const AGENT_TIMEOUT_SECS = 300;
+const PERSONAL_SKILL_ROOT = "~/.claude/skills";
+const CHANGE_KINDS = ["rule", "skill_edit", "new_skill", "setup"] as const;
+const GIT_TIMEOUT_MS = 60_000;
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+/** Pathspecs per `git grep`, so a long doc list stays within argv. */
+const PATHSPEC_CHUNK = 500;
+
+/** The core's `Entry`, as the run keeps it. */
+type CuratorEntry = {
+  id: string;
+  kind: "task" | "problem";
+  session: string;
+  day: string;
+  repo: string;
+  canonical_repo?: string;
+  person: string;
+  text: string;
+  quote: string;
+  needed: string;
+  skill: string;
+};
+
+type Audience = "team" | "personal";
+
+type InsightPlan = {
+  weight: number;
+  budget: number;
+  /** Who a no-change lesson of it is for. */
+  audience: Audience;
+  /** The scope it went to; null when it is not eligible anywhere. */
+  scope: string | null;
+};
+
+type ScopeProgress = {
+  /** `repo:<host/owner/repo>` or `personal:<user id>`. */
+  key: string;
+  repo: string | null;
+  owner: string | null;
+  insights: string[];
+  /** The commit the scope reads, pinned on its first attempt. */
+  checkout: { commitSha: string } | null;
+  /** The sink's `BatchContext` without the checkout, pinned at planning. */
+  context: SinkContext;
+  /** What the agent is told, pinned at planning. */
+  input: PinnedInput;
+  turns: Array<{ hash: string; turn: CuratorTurnRecord }>;
+  receipts: Receipt[];
+  outcome: ScopeOutcome | null;
+};
+
+type ScopeOutcome =
+  | { kind: "done"; skipped: Array<{ insight_id: string; reason: string }> }
+  | { kind: "abstained"; reason: string }
+  | { kind: "failed"; reason: string };
+
+type Receipt =
+  | {
+      tool: "resolve_target";
+      turn: number;
+      callId: string;
+      target: string;
+      result: ResolveTargetResult;
+      resolved: unknown | null;
+    }
+  | {
+      tool: "submit_proposal";
+      turn: number;
+      callId: string;
+      result: SubmitProposalResult;
+      routed: Routed | null;
+      /** The sink's ledger after this receipt; null when it did not change. */
+      ledger: unknown | null;
+    };
+
+type PinnedInput = {
+  corpus_stats: Record<string, unknown>;
+  insights: Array<{ insight_id: string } & Record<string, unknown>>;
+  budgets: Record<string, unknown>;
+  rejected_feedback: unknown[];
+  dismissed_insight_keys: string[];
+};
+
+/** The core's `BatchContext`, the checkout left for the host to add. */
+type SinkContext = {
+  org: string;
+  run_day: string;
+  citations: Record<string, LivePiece>;
+  corpus: { eligible_pieces: number; uploaders: number };
+  weight: Record<string, never>;
+  team_people: number;
+  batch_budget: number;
+  dismissals: DismissedIntent[];
+  dismissed_fingerprints: string[];
+  checkout: null;
+  personal: Record<string, PersonalInventory>;
+  documented: string[];
+  frozen: FrozenTarget[];
+};
+
+type LivePiece = {
+  owner: string;
+  day: string;
+  repo: string;
+  canonical_repo?: string;
+  content_hash: string;
+  friction: { tool_errors: number; user_interruptions: number };
+  severities: string[];
+};
+
+type DismissedIntent = {
+  canonical_repo: string | null;
+  kind: DreamerChangeKind;
+  destination: null;
+  pieces: string[];
+};
+
+type PersonalInventory = {
+  rule: string | null;
+  settings: string[];
+  skills: Record<string, string>;
+  skill_root: string | null;
+};
+
+type Destination =
+  | { kind: "repo"; repo: string; path: string }
+  | { kind: "personal"; owner: string; path: string };
+
+type FrozenTarget = { destination: Destination; text: string; hash: string };
+
+type CoreCheckout = {
+  repo: string;
+  files: string[];
+  symlinks: Record<string, string>;
+  rule_files: string[];
+  skills: string[];
+  skill_roots: string[];
+  facts: string[];
+};
+
+type CoreTarget =
+  | { kind: "repo_file"; repo: string; rel_path: string }
+  | { kind: "repo_skill"; repo: string; skill_path: string }
+  | { kind: "personal_settings"; owner: string; path: string }
+  | { kind: "personal_skill"; owner: string; name: string }
+  | { kind: "personal_rule"; owner: string };
+
+type CoreEdit =
+  | { replace: { anchor: string; with: string } }
+  | { append: { text: string } };
+
+/** The core's `Routed`, with the fields the host reads. */
+type Routed = {
+  change: DreamerChangeKind;
+  destination: Destination;
+  audience: Audience;
+  canonical_repo: string | null;
+  weight: number;
+  budget: number;
+  support: { supporting: number; eligible: number };
+  fit: unknown;
+  edits: CoreEdit[];
+  references: Array<{ file: string; text: string }>;
+  grounding: Array<{ kind: string; value: string }>;
+  citations: Array<{
+    piece_key: string;
+    owner: string;
+    canonical_repo: string | null;
+    day: string;
+    content_hash: string;
+  }>;
+  insight_ids: string[];
+  rationale: string;
+  fingerprint: string;
+  intent_key: string;
+};
+
+type CorpusScope = { repo: string } | { personal: string } | "cross_repo";
+
+type PublishedLesson = {
+  key: string;
+  text: string;
+  changeKind: DreamerLessonChangeKind;
+  skill: string | null;
+  scope: DreamerScope;
+  whyNone: string | null;
+  insightKeys: string[];
+  entries: Array<{ recordId: string; entryId: string }>;
+};
+
+type PublishedProposal = {
+  changeKind: DreamerChangeKind;
+  scope: DreamerScope;
+  repo: string | null;
+  target: string;
+  body: DreamerProposalBody;
+  sessionsN: number;
+  sessionsM: number;
+  fingerprint: string;
+  intentKey: string;
+  citations: Array<DreamerCitation & { recordId: string }>;
+  lessonKeys: string[];
+};
+
+/** An insight's evidence, piece by piece. */
+type InsightEvidence = {
+  id: string;
+  what: string;
+  entries: CuratorEntry[];
+  pieces: string[];
+  owners: string[];
+  days: string[];
+  repo: string | null;
+};
+
+/**
+ * Weigh each insight against the window's corpus, decide with the core's
+ * eligibility which scope it goes to (its repository when that evidence is
+ * eligible there, else its one person's own setup), and pin each scope's
+ * sink context and agent input.
+ */
+async function planScopes(params: {
+  run: CuratorRun;
+  state: CuratorStageState;
+}): Promise<CuratorProgress> {
+  const { run, state } = params;
+  const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
+  const evidence: InsightEvidence[] = state.insights.map((insight) => {
+    const entries = insight.entries.flatMap((id) => byId.get(id) ?? []);
+    const repos = new Set(entries.map((e) => e.canonical_repo ?? null));
+    const [repo] = [...repos];
+    return {
+      id: insight.id,
+      what: insight.what,
+      entries,
+      pieces: unique(entries.map((e) => e.session)),
+      owners: unique(entries.map((e) => e.person)),
+      days: unique(entries.map((e) => e.day)).sort(),
+      repo: repos.size === 1 && repo ? repo : null,
+    };
+  });
+
+  const since = new Date(`${run.now}T00:00:00Z`);
+  since.setUTCDate(since.getUTCDate() - WINDOW_DAYS);
+  const window = await DreamerRecordModel.findCorpusWindow({
+    organizationId: run.organizationId,
+    since: since.toISOString().slice(0, 10),
+  });
+  const keys = new Set<string>();
+  // A piece key names one piece of one person; a second person's piece of
+  // the same name is left out rather than fail the run.
+  const pieces = window.filter(
+    (piece) => !keys.has(piece.pieceKey) && keys.add(piece.pieceKey),
+  );
+  const frictionOf = new Map(
+    pieces.map((piece) => [piece.pieceKey, piece.friction ?? 0]),
+  );
+  const ownerOf = new Map(
+    pieces.map((piece) => [piece.pieceKey, piece.userId]),
+  );
+
+  const queries = evidence.flatMap((insight) => [
+    ...(insight.repo
+      ? [{ scope: { repo: insight.repo }, citations: insight.pieces }]
+      : []),
+    ...(insight.owners.length === 1
+      ? [{ scope: { personal: insight.owners[0] }, citations: insight.pieces }]
+      : []),
+  ]);
+  const answers = JSON.parse(
+    corpusEvaluate(
+      JSON.stringify({
+        pieces: pieces.map((piece) => ({
+          key: piece.pieceKey,
+          owner: piece.userId,
+          day: piece.day,
+          canonical_repo: piece.canonicalRepo,
+          skipped: piece.skipped,
+          task_only: piece.taskOnly,
+          // The friction is kept as its value: all of it as tool errors.
+          friction: { tool_errors: piece.friction ?? 0, user_interruptions: 0 },
+          failures: [],
+          recovered: 0,
+        })),
+        now: run.now,
+        window: { days: WINDOW_DAYS },
+        queries,
+      }),
+    ),
+  ) as CorpusAnswer[];
+  const answerOf = new Map(
+    queries.map((query, k) => [
+      `${query.citations.join(",")}|${JSON.stringify(query.scope)}`,
+      answers[k],
+    ]),
+  );
+  const ask = (insight: InsightEvidence, scope: CorpusScope) => {
+    const answer = answerOf.get(
+      `${insight.pieces.join(",")}|${JSON.stringify(scope)}`,
+    );
+    if (!answer) throw new Error("The corpus was not asked for this scope");
+    return answer;
+  };
+  const statsOf = new Map<string, CorpusAnswer["stats"]>();
+
+  const teamPeople = await teamPeopleOf(run.organizationId);
+  const feedback = new FeedbackCache(run.organizationId);
+  const plans: Record<string, InsightPlan> = {};
+  const scopes = new Map<
+    string,
+    { repo: string | null; owner: string | null; insights: InsightEvidence[] }
+  >();
+
+  for (const insight of evidence) {
+    const candidates: Array<{
+      key: string;
+      repo: string | null;
+      owner: string | null;
+      scope: CorpusScope;
+      workflow: "repo_scoped" | "personal_only";
+      feedback: Array<[DreamerScope, string | null]>;
+    }> = [];
+    if (insight.repo) {
+      candidates.push({
+        key: `repo:${insight.repo}`,
+        repo: insight.repo,
+        owner: null,
+        scope: { repo: insight.repo },
+        workflow: "repo_scoped",
+        feedback: [
+          ["team", insight.repo],
+          ["personal", insight.repo],
+        ],
+      });
+    }
+    if (insight.owners.length === 1) {
+      candidates.push({
+        key: `personal:${insight.owners[0]}`,
+        repo: null,
+        owner: insight.owners[0],
+        scope: { personal: insight.owners[0] },
+        workflow: "personal_only",
+        feedback: [["personal", insight.repo]],
+      });
+    }
+    let plan: InsightPlan | null = null;
+    for (const candidate of candidates) {
+      const answer = ask(insight, candidate.scope);
+      statsOf.set(candidate.key, answer.stats);
+      const newest = insight.days.at(-1) ?? run.now;
+      const weighed = JSON.parse(
+        weigh(
+          JSON.stringify({
+            support: answer.support,
+            distinct_users: insight.owners.length,
+            distinct_days: insight.days.length,
+            age_days: daysBetween(newest, run.now),
+            frictions: answer.frictions,
+            severities: [],
+          }),
+        ),
+      ) as { weight: number; budget: number };
+      // A dismissed proposal leaves other changes of the insight open: the
+      // sink holds that intent back at resolve_target.
+      const dismissed = (
+        await Promise.all(
+          candidate.feedback.map(([scope, repo]) => feedback.get(scope, repo)),
+        )
+      ).some((f) =>
+        f.dismissed.some(
+          (d) =>
+            d.targetType === "insight" &&
+            sameIntentByPieces(d.pieceKeys, insight.pieces),
+        ),
+      );
+      const verdict = JSON.parse(
+        eligibility(
+          JSON.stringify({
+            repo: insight.repo
+              ? { bound: { uploaders: answer.stats.users } }
+              : "unbound",
+            workflow: candidate.workflow,
+            distinct_users: insight.owners.length,
+            distinct_days: insight.days.length,
+            weight: weighed.weight,
+            dismissal: dismissed ? "dismissed" : "active",
+            team_people: teamPeople,
+          }),
+        ),
+      ) as { eligible: Audience } | { ineligible: string };
+      if ("eligible" in verdict) {
+        plan = {
+          weight: weighed.weight,
+          budget: weighed.budget,
+          audience: verdict.eligible,
+          scope: candidate.key,
+        };
+        const scope = scopes.get(candidate.key) ?? {
+          repo: candidate.repo,
+          owner: candidate.owner,
+          insights: [],
+        };
+        scope.insights.push(insight);
+        scopes.set(candidate.key, scope);
+        break;
+      }
+      plan ??= {
+        weight: weighed.weight,
+        budget: weighed.budget,
+        audience: insight.owners.length >= teamPeople ? "team" : "personal",
+        scope: null,
+      };
+    }
+    // Evidence of several people across repositories has no scope.
+    plans[insight.id] = plan ?? {
+      weight: 0,
+      budget: 0,
+      audience: "team",
+      scope: null,
+    };
+  }
+
+  const progress: ScopeProgress[] = [];
+  for (const [key, scope] of [...scopes.entries()].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const stats = statsOf.get(key) ?? { eligible_pieces: 0, users: 0 };
+    const fed = await scopeFeedback({
+      feedback,
+      repo: scope.repo,
+      owner: scope.owner,
+      insights: scope.insights,
+      ownerOf,
+    });
+    const citations: Record<string, LivePiece> = {};
+    for (const insight of scope.insights) {
+      for (const entry of insight.entries) {
+        if (entry.session in citations) continue;
+        const ref = state.refs[entry.id];
+        const version = ref ? state.evidence[ref.recordId] : undefined;
+        if (!version) continue;
+        citations[entry.session] = {
+          owner: entry.person,
+          day: entry.day,
+          repo: entry.repo,
+          ...(entry.canonical_repo
+            ? { canonical_repo: entry.canonical_repo }
+            : {}),
+          content_hash: version,
+          friction: {
+            tool_errors: frictionOf.get(entry.session) ?? 0,
+            user_interruptions: 0,
+          },
+          severities: [],
+        };
+      }
+    }
+    const personal = scope.owner
+      ? await personalSetup({
+          organizationId: run.organizationId,
+          owner: scope.owner,
+        })
+      : null;
+    const budget = Math.max(
+      0,
+      ...scope.insights.map((insight) => plans[insight.id].budget),
+    );
+    progress.push({
+      key,
+      repo: scope.repo,
+      owner: scope.owner,
+      insights: scope.insights.map((insight) => insight.id),
+      checkout: null,
+      context: {
+        org: run.organizationId,
+        run_day: run.now,
+        citations,
+        corpus: {
+          eligible_pieces: stats.eligible_pieces,
+          uploaders: stats.users,
+        },
+        weight: {},
+        team_people: teamPeople,
+        batch_budget: budget,
+        dismissals: fed.dismissals,
+        dismissed_fingerprints: [],
+        checkout: null,
+        personal:
+          personal && scope.owner ? { [scope.owner]: personal.inventory } : {},
+        documented: [],
+        frozen: personal?.frozen ?? [],
+      },
+      input: {
+        corpus_stats: {
+          eligible_pieces: stats.eligible_pieces,
+          uploaders: stats.users,
+        },
+        insights: scope.insights.map((insight) => ({
+          insight_id: insight.id,
+          what: insight.what,
+          weight: plans[insight.id].weight,
+          budget_lines: plans[insight.id].budget,
+          sessions: insight.pieces.length,
+          days: insight.days.length,
+          evidence: insight.entries.map((entry) => ({
+            piece: entry.session,
+            kind: entry.kind,
+            text: entry.text,
+            quote: entry.quote,
+            needed: entry.needed,
+            skill: entry.skill,
+            day: entry.day,
+          })),
+        })),
+        budgets: { batch_lines: budget },
+        rejected_feedback: fed.rejected,
+        dismissed_insight_keys: fed.dismissedInsights,
+      },
+      turns: [],
+      receipts: [],
+      outcome: null,
+    });
+  }
+  return { insights: plans, scopes: progress };
+}
+
+type CorpusAnswer = {
+  stats: { eligible_pieces: number; users: number };
+  support: { supporting: number; eligible: number };
+  frictions: Array<{ tool_errors: number; user_interruptions: number }>;
+};
+
+/** The labels of the organization, fetched once per (scope, repo). */
+class FeedbackCache {
+  private readonly cache = new Map<string, Promise<DreamerCuratorFeedback>>();
+  constructor(private readonly organizationId: string) {}
+
+  get(scope: DreamerScope, repo: string | null) {
+    const key = `${scope}|${repo ?? ""}`;
+    let found = this.cache.get(key);
+    if (!found) {
+      found = dreamerFeedback.forCuratorScope({
+        organizationId: this.organizationId,
+        scope,
+        canonicalRepo: repo,
+      });
+      this.cache.set(key, found);
+    }
+    return found;
+  }
+}
+
+/**
+ * The scope's dismissals for the sink and its rejected edits for the agent.
+ * A repository scope reads the team's feedback on the repository; a person's
+ * scope only feedback on items that cite that person's pieces alone, so no
+ * one's personal findings reach another person's curator.
+ */
+async function scopeFeedback(params: {
+  feedback: FeedbackCache;
+  repo: string | null;
+  owner: string | null;
+  insights: InsightEvidence[];
+  ownerOf: Map<string, string>;
+}) {
+  const { feedback, repo, owner, insights, ownerOf } = params;
+  const sources: Array<[DreamerScope, string | null]> = repo
+    ? [
+        ["team", repo],
+        ["personal", repo],
+      ]
+    : unique(insights.map((insight) => insight.repo ?? "")).map((r) => [
+        "personal",
+        r || null,
+      ]);
+  const ownedByOwner = (pieceKeys: string[]) =>
+    owner !== null &&
+    pieceKeys.some((key) => ownerOf.get(key) === owner) &&
+    pieceKeys.every((key) => (ownerOf.get(key) ?? owner) === owner);
+
+  const dismissals: DismissedIntent[] = [];
+  const rejected: unknown[] = [];
+  const dismissedInsights: string[] = [];
+  for (const [scope, sourceRepo] of sources) {
+    const found = await feedback.get(scope, sourceRepo);
+    for (const item of found.dismissed) {
+      if (owner !== null && !ownedByOwner(item.pieceKeys)) continue;
+      // A dismissed insight stands for every kind of change.
+      const kinds = item.changeKind ? [item.changeKind] : [...CHANGE_KINDS];
+      for (const kind of kinds) {
+        dismissals.push({
+          canonical_repo: sourceRepo,
+          kind,
+          destination: null,
+          pieces: item.pieceKeys,
+        });
+      }
+      if (item.targetType === "insight") dismissedInsights.push(item.targetId);
+    }
+    // The model reads only the team's reasons in a repository, and only the
+    // owner's own in a person's scope.
+    if (owner === null && scope !== "team") continue;
+    for (const item of found.rejected) {
+      if (owner !== null && !ownedByOwner(item.pieceKeys)) continue;
+      rejected.push({
+        change: item.changeKind,
+        target: item.target,
+        feedback: item.feedback,
+      });
+    }
+  }
+  return {
+    dismissals,
+    rejected,
+    dismissedInsights: unique(dismissedInsights),
+  };
+}
+
+/**
+ * A person's own setup as their `archestra` program uploaded it: the
+ * personal rule file and skills, with their texts as frozen bases. Settings
+ * files are never uploaded (they hold tokens), so none can be a target.
+ */
+async function personalSetup(params: {
+  organizationId: string;
+  owner: string;
+}): Promise<{ inventory: PersonalInventory; frozen: FrozenTarget[] }> {
+  const items = (
+    await AgentSetupItemModel.findForUser({
+      organizationId: params.organizationId,
+      userId: params.owner,
+    })
+  ).filter((item) => item.scope === "personal" && item.path.startsWith("~/"));
+  const frozen: FrozenTarget[] = [];
+  const freeze = (itemPath: string, text: string) =>
+    frozen.push({
+      destination: { kind: "personal", owner: params.owner, path: itemPath },
+      text,
+      hash: sha256(text),
+    });
+  const rule = items.find((item) => item.kind === "rule") ?? null;
+  if (rule) freeze(rule.path, rule.text);
+  const skills: Record<string, string> = {};
+  for (const item of items) {
+    if (item.kind !== "skill" || !item.name || item.name in skills) continue;
+    skills[item.name] = item.path;
+    freeze(item.path, item.text);
+  }
+  return {
+    inventory: {
+      rule: rule?.path ?? null,
+      settings: [],
+      skills,
+      skill_root: PERSONAL_SKILL_ROOT,
+    },
+    frozen,
+  };
+}
+
+/**
+ * One scope: its checkout (a repository scope that cannot be read abstains
+ * with the reason), then the agent, whose host tools are this scope's sink.
+ */
+async function curateScope(params: {
+  run: CuratorRun;
+  state: CuratorStageState;
+  scope: ScopeProgress;
+  chat: CuratorChatParams;
+  save: () => Promise<void>;
+  signal: AbortSignal;
+}): Promise<void> {
+  const { run, state, scope, save } = params;
+  let repo: {
+    root: string;
+    commitSha: string;
+    index: CheckoutIndexJson;
+  } | null = null;
+  if (scope.repo) {
+    const checkout = await materializeRepoCheckout({
+      organizationId: run.organizationId,
+      // The entries' canonical repo, as the core keyed the scope.
+      repo: scope.repo as CanonicalRepo,
+      settings: await getDreamerRepoAccess(run.organizationId),
+      commitSha: scope.checkout?.commitSha,
+    });
+    if (checkout.kind === "abstain") {
+      scope.outcome = { kind: "abstained", reason: checkout.reason };
+      logger.info(
+        { runId: run.runId, scope: scope.key, reason: checkout.reason },
+        "[dreamer] The curator abstains on a repository it cannot read",
+      );
+      await save();
+      return;
+    }
+    if (scope.checkout?.commitSha !== checkout.commitSha) {
+      scope.checkout = { commitSha: checkout.commitSha };
+      await save();
+    }
+    repo = {
+      root: checkout.repoRoot,
+      commitSha: checkout.commitSha,
+      index: await indexCheckout(scope.repo, checkout.repoRoot),
+    };
+  }
+
+  const host = new ScopeHost({ run, state, scope, repo, save });
+  const result = await runCuratorAgent({
+    binaryPath: resolveCuratorAgentBinary(),
+    isolation: config.dreamer.curatorIsolation,
+    input: {
+      ...scope.input,
+      canonical_repo: scope.repo,
+      commit_sha: repo?.commitSha ?? null,
+      repo_root: repo?.root ?? null,
+      system_prompt: curatorAgentSystemPrompt(repo ? "repo" : "personal"),
+      model: params.chat.modelName,
+      max_turns: AGENT_MAX_TURNS,
+      timeout_secs: AGENT_TIMEOUT_SECS,
+    },
+    chat: params.chat,
+    hostTools: host,
+    turns: host,
+    abortSignal: params.signal,
+  });
+  // A write the run lost its claim for ends the attempt, not the scope.
+  if (host.lost) throw host.lost;
+  if (result.ok) {
+    scope.outcome = { kind: "done", skipped: result.output.skipped };
+  } else {
+    if (params.signal.aborted) throw params.signal.reason;
+    // The deployment's binary or sandbox is broken: no scope would run.
+    if (result.failure.kind === "spawn_failed") {
+      throw new Error("The curator agent could not start");
+    }
+    scope.outcome = { kind: "failed", reason: result.failure.kind };
+  }
+  logger.info(
+    {
+      runId: run.runId,
+      scope: scope.key,
+      outcome: scope.outcome.kind,
+      routed: scope.receipts.filter(
+        (r) => r.tool === "submit_proposal" && r.routed,
+      ).length,
+    },
+    "[dreamer] The curator finished a scope",
+  );
+  await save();
+}
+
+type CheckoutIndexJson = { checkout: CoreCheckout; docs: string[] };
+
+/** The tracked files of the checkout, symlinks with their targets, as the core indexes them. */
+async function indexCheckout(
+  repo: string,
+  root: string,
+): Promise<CheckoutIndexJson> {
+  const listing = await git(root, ["ls-files", "-s", "-z"]);
+  const files: Array<{ path: string; link?: string }> = [];
+  for (const line of listing.split("\0")) {
+    const tab = line.indexOf("\t");
+    if (tab === -1) continue;
+    const filePath = line.slice(tab + 1);
+    if (!line.startsWith("120000")) {
+      files.push({ path: filePath });
+      continue;
+    }
+    // A link's target is its blob: the checkout holds it as a symlink.
+    const object = line.slice(7, tab).split(" ")[0];
+    const target = await git(root, ["cat-file", "blob", object]).catch(
+      () => null,
+    );
+    if (target !== null) files.push({ path: filePath, link: target });
+  }
+  return JSON.parse(checkoutIndex(JSON.stringify({ repo, files })));
+}
+
+/**
+ * The host tools and the turn store of one scope. Every answer the agent
+ * gets is in the run's state first: a turn the store has is not asked
+ * again, and a tool call the scope has a receipt for gets that receipt.
+ */
+class ScopeHost implements CuratorHostTools, CuratorTurnStore {
+  /** The write that failed for a lost claim; it ends the attempt. */
+  lost: unknown = undefined;
+  private readonly facts = new Set<string>();
+  private readonly documented = new Set<string>();
+  private readonly frozen: FrozenTarget[] = [];
+  private readonly looked = new Set<string>();
+
+  constructor(
+    private readonly params: {
+      run: CuratorRun;
+      state: CuratorStageState;
+      scope: ScopeProgress;
+      repo: {
+        root: string;
+        commitSha: string;
+        index: CheckoutIndexJson;
+      } | null;
+      save: () => Promise<void>;
+    },
+  ) {}
+
+  replay(slot: number, request: string): CuratorTurnRecord | undefined {
+    const { scope } = this.params;
+    const kept = scope.turns[slot];
+    if (kept?.hash === request) return kept.turn;
+    if (kept) {
+      // The conversation went another way from here: what came after it is
+      // not this conversation's.
+      scope.turns.length = slot;
+      scope.receipts = scope.receipts.filter((r) => r.turn < slot);
+    }
+    return undefined;
+  }
+
+  async record(
+    slot: number,
+    request: string,
+    turn: CuratorTurnRecord,
+  ): Promise<void> {
+    const { run, scope } = this.params;
+    scope.turns.length = slot;
+    scope.turns.push({ hash: request, turn });
+    const held = { id: run.runId, claim: run.claim };
+    await DreamerRunModel.addTokens({
+      ...held,
+      stage: "curator",
+      usage: turn.usage,
+    });
+    await DreamerRunModel.addCall(held);
+    await this.persist();
+  }
+
+  async resolveTarget(
+    args: ResolveTargetArgs,
+    call: HostToolCall,
+  ): Promise<ResolveTargetResult> {
+    const target = this.sinkTarget(args.target);
+    // A target is frozen in memory only: a resumed run reads it again at
+    // the pinned commit, so a later submission checks against its base.
+    if (typeof target !== "string") await this.freeze(target);
+    const kept = this.receipt("resolve_target", call);
+    if (kept) return kept.result as ResolveTargetResult;
+    let result: ResolveTargetResult;
+    let resolved: unknown | null = null;
+    if (typeof target === "string") {
+      result = { status: "abstain", reason: target };
+    } else {
+      const outcome = JSON.parse(
+        sinkResolve(
+          JSON.stringify({
+            target,
+            citations: args.citations,
+            ledger: this.ledger(),
+            context: this.context(),
+          }),
+        ),
+      ) as { resolved: CoreResolved } | { abstain: Record<string, unknown> };
+      if ("resolved" in outcome) {
+        resolved = outcome.resolved;
+        const base = outcome.resolved.base;
+        result = {
+          status: "resolved",
+          destination: destinationName(outcome.resolved.destination),
+          base_text: base.state === "existing" ? base.text : "",
+          base_hash: base.state === "existing" ? base.hash : "",
+          remaining_budget_lines: outcome.resolved.remaining_budget,
+        };
+      } else {
+        result = { status: "abstain", reason: describe(outcome.abstain) };
+      }
+    }
+    this.params.scope.receipts.push({
+      tool: "resolve_target",
+      turn: call.turn,
+      callId: call.toolCallId,
+      target: JSON.stringify(target),
+      result,
+      resolved,
+    });
+    await this.persist();
+    return result;
+  }
+
+  async submitProposal(
+    args: SubmitProposalArgs,
+    call: HostToolCall,
+  ): Promise<SubmitProposalResult> {
+    const kept = this.receipt("submit_proposal", call);
+    if (kept) return kept.result as SubmitProposalResult;
+    const finish = async (
+      result: SubmitProposalResult,
+      routed: Routed | null,
+      ledger: unknown | null,
+    ) => {
+      this.params.scope.receipts.push({
+        tool: "submit_proposal",
+        turn: call.turn,
+        callId: call.toolCallId,
+        result,
+        routed,
+        ledger,
+      });
+      await this.persist();
+      return result;
+    };
+    const reject = (reason: string) =>
+      finish({ status: "rejected", reason }, null, null);
+
+    const target = this.sinkTarget(args.target);
+    if (typeof target === "string") return reject(target);
+    const resolved = this.resolved(JSON.stringify(target));
+    if (!resolved) return reject("call resolve_target for this target first");
+    const draft = {
+      change: args.change,
+      target,
+      edits: args.edits.map((edit): CoreEdit =>
+        edit.old === ""
+          ? { append: { text: edit.new } }
+          : { replace: { anchor: edit.old, with: edit.new } },
+      ),
+      references: args.references ?? [],
+      citations: args.citations,
+      grounding: args.grounding,
+      insight_ids: args.insight_ids,
+      rationale: args.rationale,
+    };
+    await this.lookUp(draft.grounding);
+    const outcome = JSON.parse(
+      sinkSubmit(
+        JSON.stringify({
+          draft,
+          resolved,
+          ledger: this.ledger(),
+          context: this.context(),
+        }),
+      ),
+    ) as
+      | { routed: Routed; ledger: unknown }
+      | { rejected: Record<string, unknown>; ledger: unknown };
+    if ("rejected" in outcome) return reject(describe(outcome.rejected));
+
+    const { routed } = outcome;
+    if (await this.proposedBefore(routed)) {
+      return reject(
+        "exactly this change was proposed before: propose something else or nothing",
+      );
+    }
+    return finish(
+      { status: "accepted", proposal_ref: routed.fingerprint.slice(0, 12) },
+      routed,
+      outcome.ledger,
+    );
+  }
+
+  // === private ===
+
+  private async persist(): Promise<void> {
+    try {
+      await this.params.save();
+    } catch (error) {
+      this.lost ??= error;
+      throw error;
+    }
+  }
+
+  private receipt(tool: Receipt["tool"], call: HostToolCall) {
+    return this.params.scope.receipts.find(
+      (r) =>
+        r.tool === tool && r.turn === call.turn && r.callId === call.toolCallId,
+    );
+  }
+
+  /** The agent names a target; the scope says whose repository or home it is in. */
+  private sinkTarget(target: ResolveTargetArgs["target"]): CoreTarget | string {
+    const { scope, repo } = this.params;
+    const inRepo = scope.repo && repo ? scope.repo : null;
+    switch (target.kind) {
+      case "repo_file":
+        return inRepo
+          ? { kind: "repo_file", repo: inRepo, rel_path: target.rel_path }
+          : "no_checkout: this scope has no repository";
+      case "repo_skill":
+        return inRepo
+          ? { kind: "repo_skill", repo: inRepo, skill_path: target.skill_path }
+          : "no_checkout: this scope has no repository";
+      case "personal_settings":
+        return scope.owner
+          ? { kind: "personal_settings", owner: scope.owner, path: target.path }
+          : "no_personal_inventory: personal targets belong to a person's own scope";
+      case "personal_skill":
+        return scope.owner
+          ? { kind: "personal_skill", owner: scope.owner, name: target.name }
+          : "no_personal_inventory: personal targets belong to a person's own scope";
+      case "personal_rule":
+        return scope.owner
+          ? { kind: "personal_rule", owner: scope.owner }
+          : "no_personal_inventory: personal targets belong to a person's own scope";
+    }
+  }
+
+  /** The text of a repo target's file at the pinned commit, the first time it is named. */
+  private async freeze(target: CoreTarget): Promise<void> {
+    const { repo } = this.params;
+    if (!repo) return;
+    const found = JSON.parse(
+      checkoutBasePath(
+        JSON.stringify({ checkout: repo.index.checkout, target }),
+      ),
+    ) as string | null;
+    if (found === null) return;
+    const known = this.frozen.some(
+      (f) => f.destination.kind === "repo" && f.destination.path === found,
+    );
+    if (known) return;
+    let text: string;
+    try {
+      text = await readFile(path.join(repo.root, found), "utf8");
+    } catch {
+      return;
+    }
+    this.frozen.push({
+      destination: {
+        kind: "repo",
+        repo: repo.index.checkout.repo,
+        path: found,
+      },
+      text,
+      hash: sha256(text),
+    });
+  }
+
+  /**
+   * Each new grounding value of a draft: a fact when a tracked file has it,
+   * documented when a README, doc, skill or rule file has it (D41).
+   */
+  private async lookUp(grounding: SubmitProposalArgs["grounding"]) {
+    const { repo } = this.params;
+    if (!repo) return;
+    const values = JSON.parse(
+      groundingLookups(JSON.stringify(grounding)),
+    ) as string[];
+    for (const value of values) {
+      if (this.looked.has(value)) continue;
+      this.looked.add(value);
+      if (!(await grepFound(repo.root, value, []))) continue;
+      this.facts.add(value);
+      for (let k = 0; k < repo.index.docs.length; k += PATHSPEC_CHUNK) {
+        const docs = repo.index.docs.slice(k, k + PATHSPEC_CHUNK);
+        if (await grepFound(repo.root, value, docs)) {
+          this.documented.add(value);
+          break;
+        }
+      }
+    }
+  }
+
+  private context() {
+    const { scope, repo } = this.params;
+    return {
+      ...scope.context,
+      checkout: repo
+        ? { ...repo.index.checkout, facts: [...this.facts] }
+        : null,
+      documented: unique([...scope.context.documented, ...this.documented]),
+      frozen: [...scope.context.frozen, ...this.frozen],
+    };
+  }
+
+  private ledger(): unknown {
+    let ledger: unknown = null;
+    for (const r of this.params.scope.receipts) {
+      if (r.tool === "submit_proposal" && r.ledger !== null) ledger = r.ledger;
+    }
+    return ledger ?? JSON.parse(sinkLedgerNew());
+  }
+
+  private resolved(target: string): unknown | null {
+    let resolved: unknown | null = null;
+    for (const r of this.params.scope.receipts) {
+      if (r.tool === "resolve_target" && r.target === target && r.resolved) {
+        resolved = r.resolved;
+      }
+    }
+    return resolved;
+  }
+
+  /** The same edit, by its fingerprint: in this run, or any proposal the organization has. */
+  private async proposedBefore(routed: Routed): Promise<boolean> {
+    const { run, state } = this.params;
+    const inRun = (state.curator?.scopes ?? []).some((scope) =>
+      scope.receipts.some(
+        (r) =>
+          r.tool === "submit_proposal" &&
+          r.routed?.fingerprint === routed.fingerprint,
+      ),
+    );
+    return (
+      inRun ||
+      (await dreamerFeedback.hasFingerprint({
+        organizationId: run.organizationId,
+        scope: routed.audience,
+        fingerprint: routed.fingerprint,
+      }))
+    );
+  }
+}
+
+/** The core's `Resolved`, with the fields the host reads. */
+type CoreResolved = {
+  destination: Destination;
+  base:
+    | { state: "existing"; text: string; hash: string }
+    | { state: "new" }
+    | { state: "unread" };
+  remaining_budget: number;
+};
+
+/** Why an insight of the scope got no change, or nothing when it got one. */
+function whyNoChange(
+  scope: ScopeProgress,
+  insightId: string,
+): string | undefined {
+  switch (scope.outcome?.kind) {
+    case undefined:
+      return undefined;
+    case "abstained":
+      return `The repository could not be read (${scope.outcome.reason.replaceAll("_", " ")}), so no change was proposed`;
+    case "failed":
+      return `The curator stopped before proposing a change (${scope.outcome.reason.replaceAll("_", " ")})`;
+    case "done":
+      return (
+        scope.outcome.skipped.find((s) => s.insight_id === insightId)?.reason ??
+        "The curator proposed no change for it"
+      );
+  }
+}
+
+/** The body the proposals UI reads: `lesson`, `to.path`, and the change by its kind. */
+function bodyOf(routed: Routed): DreamerProposalBody {
+  const added = routed.edits.map((edit) =>
+    "append" in edit ? edit.append.text : edit.replace.with,
+  );
+  return {
+    lesson: routed.rationale,
+    to: {
+      scope: routed.audience,
+      path: routed.destination.path,
+      destination: destinationName(routed.destination),
+    },
+    edits: routed.edits.map((edit) =>
+      "append" in edit
+        ? { old: "", new: edit.append.text }
+        : { old: edit.replace.anchor, new: edit.replace.with },
+    ),
+    text: added.join("\n"),
+    new_skill:
+      routed.change === "new_skill"
+        ? {
+            name: skillOf(routed),
+            text: added.join("\n"),
+            references: routed.references,
+          }
+        : null,
+    grounding: routed.grounding,
+    weight: routed.weight,
+    budget: routed.budget,
+    fit: routed.fit,
+  };
+}
+
+/** The skill of a skill change: the folder of its `SKILL.md`. */
+function skillOf(routed: Routed): string | null {
+  if (routed.change !== "skill_edit" && routed.change !== "new_skill") {
+    return null;
+  }
+  const parts = routed.destination.path.split("/");
+  return parts.at(-2) ?? null;
+}
+
+function destinationName(destination: Destination): string {
+  return destination.kind === "repo"
+    ? `repo:${destination.repo}:${destination.path}`
+    : `personal:${destination.owner}:${destination.path}`;
+}
+
+/** A sink error as the agent reads it: its code, then its details. */
+function describe(error: Record<string, unknown>): string {
+  const { code, ...details } = error;
+  return Object.keys(details).length > 0
+    ? `${String(code)}: ${JSON.stringify(details)}`
+    : String(code);
+}
+
+/** The record of each cited piece, from the run's entries. */
+function recordsByPiece(state: CuratorStageState): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const entry of state.entries) {
+    const ref = state.refs[entry.id];
+    if (ref && !found.has(entry.session))
+      found.set(entry.session, ref.recordId);
+  }
+  return found;
+}
+
+async function teamPeopleOf(organizationId: string): Promise<number> {
+  return (await coreThresholds(organizationId)).team_people;
+}
+
+function daysBetween(from: string, to: string): number {
+  const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
+  return Math.max(0, Math.round(ms / 86_400_000));
+}
+
+function unique<T>(items: T[]): T[] {
+  return [...new Set(items)];
+}
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** Run the jobs, at most `limit` at a time. */
+async function inBatches(
+  jobs: Array<() => Promise<void>>,
+  limit: number,
+): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) await jobs[next++]();
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, jobs.length) }, worker),
+  );
+}
+
+/** Saves one after the other, each with the state as it is then. */
+function serialized(save: () => Promise<void>): () => Promise<void> {
+  let saving: Promise<void> = Promise.resolve();
+  return () => {
+    saving = saving.catch(() => {}).then(save);
+    return saving;
+  };
+}
+
+/** Whether `value` occurs verbatim in a tracked text file (of `pathspecs`, when given). */
+async function grepFound(
+  root: string,
+  value: string,
+  pathspecs: string[],
+): Promise<boolean> {
+  try {
+    await git(root, [
+      "grep",
+      "-q",
+      "-F",
+      "-I",
+      "-e",
+      value,
+      "--",
+      ...pathspecs,
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Local git in a read-only checkout, with none of the host's GIT_* settings. */
+function git(root: string, args: string[]): Promise<string> {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("GIT_")) env[key] = value;
+  }
+  Object.assign(env, {
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    LC_ALL: "C",
+  });
+  return new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      ["-C", root, ...args],
+      {
+        env,
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: GIT_MAX_BUFFER,
+        encoding: "utf8",
+      },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+  });
+}

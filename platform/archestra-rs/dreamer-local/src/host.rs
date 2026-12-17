@@ -5,10 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use dreamer_core::checkout;
 use dreamer_core::fit::Edit;
 use dreamer_core::sink::{
     self, BatchContext, ChangeKind, ContentHash, Destination, FrozenTarget, GroundingKind, OwnerId,
-    PieceKey, ProposalDraft, RepoPath, Resolved, Routed, SinkLedger, TargetRef,
+    PieceKey, ProposalDraft, Resolved, Routed, SinkLedger, TargetRef,
 };
 use dreamer_core::{CanonicalRepo, sha256_hex};
 use dreamer_curator_agent::ipc::{
@@ -25,8 +26,6 @@ use crate::local::Snapshot;
 
 /// A frame larger than this is not read: a model turn with the whole history stays far below.
 const MAX_FRAME: u64 = 64 << 20;
-/// Grounding shorter than this matches almost any file, so it verifies nothing.
-const MIN_FACT_CHARS: usize = 3;
 
 /// A draft the sink turned away, or a target it abstained on.
 #[derive(Clone, Debug, Serialize)]
@@ -100,29 +99,14 @@ impl ScopeHost {
         let (Some(snapshot), Some(checkout)) = (&self.snapshot, &self.ctx.checkout) else {
             return;
         };
-        let raw = match target {
-            TargetRef::RepoFile { rel_path, .. } => rel_path.clone(),
-            TargetRef::RepoSkill { skill_path, .. } => match skill_path.ends_with("SKILL.md") {
-                true => skill_path.clone(),
-                false => format!("{}/SKILL.md", skill_path.trim_end_matches('/')),
-            },
-            _ => return,
-        };
-        let Some(mut path) = RepoPath::parse(&raw) else {
+        let Some(path) = checkout::base_path(checkout, target) else {
             return;
         };
-        for _ in 0..8 {
-            match checkout.symlinks.get(&path) {
-                Some(next) => path = next.clone(),
-                None => break,
-            }
-        }
         let destination = Destination::Repo {
             repo: checkout.repo.clone(),
             path: path.clone(),
         };
-        let known = self.ctx.frozen.iter().any(|f| f.destination == destination);
-        if known || !checkout.files.contains(&path) {
+        if self.ctx.frozen.iter().any(|f| f.destination == destination) {
             return;
         }
         if let Some(text) = snapshot.text(&path) {
@@ -141,13 +125,8 @@ impl ScopeHost {
         let Some(snapshot) = self.snapshot.clone() else {
             return;
         };
-        for g in &draft.grounding {
-            let value = normalize_fact(&g.value);
-            let path_like = matches!(g.kind, GroundingKind::Path | GroundingKind::Skill);
-            if path_like
-                || value.chars().count() < MIN_FACT_CHARS
-                || !self.looked_up.insert(value.clone())
-            {
+        for value in checkout::lookups(&draft.grounding) {
+            if !self.looked_up.insert(value.clone()) {
                 continue;
             }
             let (in_repo, in_docs) = snapshot.occurrences(&value);
@@ -249,8 +228,14 @@ fn draft_of(args: SubmitProposalArgs, target: TargetRef) -> ProposalDraft {
                 },
             })
             .collect(),
-        // The agent's frame has no reference files yet (task 21).
-        references: Vec::new(),
+        references: args
+            .references
+            .into_iter()
+            .map(|r| sink::SkillReference {
+                file: r.file,
+                text: r.text,
+            })
+            .collect(),
         citations: piece_keys(&args.citations),
         grounding: args
             .grounding
@@ -292,15 +277,6 @@ fn code_of(error: &impl Serialize) -> String {
         .ok()
         .and_then(|v| v.get("code").and_then(Value::as_str).map(str::to_owned))
         .unwrap_or_else(|| "unknown".into())
-}
-
-/// The sink's own normalization of a grounding value, so the index holds what it looks up.
-fn normalize_fact(raw: &str) -> String {
-    raw.trim()
-        .trim_matches(['`', '"', '\''])
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 // ---------------------------------------------------------------------------------------------

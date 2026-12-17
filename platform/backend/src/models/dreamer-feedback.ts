@@ -82,6 +82,7 @@ export const dreamerFeedback = {
           changeKind: row.changeKind,
           target: row.proposalTarget ?? row.insightWhat,
           feedback: row.feedback,
+          pieceKeys: row.pieceKeys ?? [],
           labeledAt: row.labeledAt,
         })),
     };
@@ -130,6 +131,8 @@ export type DreamerRejectedEdit = {
   /** The proposal's target, or the insight's text; null once the item is gone. */
   target: string | null;
   feedback: string;
+  /** The pieces the item cited when it was labeled; none for a legacy label. */
+  pieceKeys: string[];
   labeledAt: Date;
 };
 

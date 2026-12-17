@@ -20,10 +20,6 @@ pub(crate) fn head(s: &str, n: usize) -> &str {
     }
 }
 
-pub(crate) fn chars(s: &str) -> usize {
-    s.chars().count()
-}
-
 /// Python's `str.isspace` for one character.
 pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
@@ -40,40 +36,6 @@ pub(crate) fn flat(s: &str) -> String {
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Python's `str.splitlines()`.
-pub(crate) fn splitlines(s: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut it = s.char_indices().peekable();
-    while let Some((at, c)) = it.next() {
-        let breaks = matches!(
-            c,
-            '\n' | '\r'
-                | '\u{0b}'
-                | '\u{0c}'
-                | '\u{1c}'
-                | '\u{1d}'
-                | '\u{1e}'
-                | '\u{85}'
-                | '\u{2028}'
-                | '\u{2029}'
-        );
-        if !breaks {
-            continue;
-        }
-        out.push(&s[start..at]);
-        start = at + c.len_utf8();
-        if c == '\r' && it.peek().map(|&(_, n)| n) == Some('\n') {
-            it.next();
-            start += 1;
-        }
-    }
-    if start < s.len() {
-        out.push(&s[start..]);
-    }
-    out
 }
 
 /// The text between the first `a` and the next `b`; the rest when there is no `b`, "" when no `a`.

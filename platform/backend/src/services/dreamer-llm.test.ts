@@ -4,8 +4,9 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, test } from "vitest";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
+import { InteractionModel } from "@/models";
 import { useMswServer } from "@/test/msw";
-import { dreamerChatTurn, storeAttempt } from "./dreamer-llm";
+import { dreamerChatTurn } from "./dreamer-llm";
 
 const BASE_URL = "https://llm.test/v1";
 const MODEL = "dreamer-model";
@@ -111,10 +112,8 @@ describe("dreamerChatTurn", () => {
     ).rejects.toMatchObject({ statusCode: 400 });
     const [row] = await dreamerRows();
 
-    await storeAttempt(row.id, turnParams([]), {
-      ok: false,
-      error: new Error("bad"),
-    });
+    // The write of a commit that was not acknowledged, sent again.
+    await InteractionModel.record(row);
 
     expect(provider.bodies).toHaveLength(1);
     const rows = await dreamerRows();

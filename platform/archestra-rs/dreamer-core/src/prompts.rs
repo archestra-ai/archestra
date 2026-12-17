@@ -68,99 +68,6 @@ Same topic is still not enough: "the agent edited files it was not asked to touc
 RESPOND WITH ONLY A VALID JSON OBJECT:
 {"into": [{"id": "id of a new entry", "insight": "G12"}], "new": [{"what": "one sentence that generalizes the entries: what repeats and in which situation", "ids": ["ids of new and earlier entries"]}]}"##;
 
-/// The Curator, step 1: the lessons of a batch of insights. Has `%(name)d` slots.
-pub(crate) const CURATOR: &str = r##"You decide what to change in the setup of coding agents, for one person or one team. The setup is the rule files, which the agent reads at the start of every session; the skills, files of instructions the agent loads for one kind of work; and the tooling: scripts, hooks, configs and the settings of the harness, such as its permissions and its auto mode. Every line of a rule file costs attention in every session, so a weak change does harm. In doubt, change nothing.
-
-Below are INSIGHTS. An insight holds tasks and problems from different sessions that an earlier step put together because they repeat. An insight can hold several lessons, and entries that belong to none. There are %(waiting)d insights in all, and this batch holds %(batch)d. An insight is a theme: a large one holds many lessons. Most lessons deserve no change.
-
-Then the RULE FILES and the SKILLS as they are now.
-
-For each insight:
-1. Find its lessons. A lesson is what one rule of one or two sentences could say, or what one skill could hold: the same mistake in the same kind of situation, the same wish of the person, the same procedure done again. A shared topic is not a lesson: "the agent adds too much" is a topic, "do not add backward compatibility nobody asked for" is a lesson. List for each lesson the entries that show it, as "cases". An entry is a case of one lesson at most.
-   Read every entry of the insight, and do not stop at the first lesson: return each lesson that two or more entries of the batch show, the small ones too. One entry is enough when the person says in it how they want the agent to work from now on, or what it must never do. An entry with no other like it, and with no such words, stays out.
-   A problem with no words of the person, where they only interrupted the agent or rejected a call, shows no lesson by itself: they may only have changed their mind.
-   Not a lesson: what the person decided about the product they are building, such as what a feature does or how their tool behaves. It says nothing about how the agent should work, also when they said it several times.
-2. For each lesson pick one change:
-   - "setup": the problems come from the tooling, the environment or the harness, and a change there removes them for good: a script that sets what it needs itself, a fixed config, a hook, a missing permission or login, a tool that is not installed, a setting of the harness. A harness that blocks a form of command (a fixed sleep, inline quoting, a command with no cd) is fixed in its settings or auto-mode rules, not by a rule. When a skill keeps being corrected because the tooling it drives is wrong, fix the tooling. An instruction would only teach the agent to work around it each time. Say in "fix" the one change to make, the smallest that removes the problem: name the script, the config or the setting, and what to put there. One fix, no list of alternatives. A coding agent makes this fix; nothing is written to a rule file or a skill.
-   - "skill_edit": the lesson is about a kind of work that one skill of the list is for. Its problems name the skill in "skill", or the skill's description covers the situation, also when the sessions did not load the skill. The skill's description does not show that it holds the lesson already. Put the skill's name in "skill". When a skill is for the work, the lesson goes to that skill and not to a rule file. When the person named a skill for this work in their own words, that is the skill.
-   - "rule": the lesson is about how the agent works whatever the kind of work, or no skill is for that work. The agent could have avoided the problems by acting differently, and no rule file and no skill says it already. The lesson holds in many situations: not for the quirk of one tool, one machine or one private setup of the person. A rule must not make the agent stop, ask or check more where it could act on its own.
-   - "new_skill": the cases show one procedure of several steps, done again and likely to be asked for again, and no skill covers it. The cases also show that the agent had trouble with it: it had to work the steps out, it got them wrong, or the person had to tell or correct them. Work that went well each time needs no skill. One sentence of instruction is a rule, not a skill.
-   - "none": anything else. One-off events. Blocks from outside that no change prevents (an expired login, a failed CI run). A lesson about one tool, one script or one setup that will rarely come back. A rule file or a skill says it already: the same instruction for the same situation, in any words. A rule on a nearby subject does not count, and a general rule that the lesson makes concrete does not count. Cases too different to tell what the person wants.
-3. Say in "about" where the lesson holds. Give the name of one repo, as the cases show it, when the lesson holds only for the work on that repo or product: its tools, its checks, its environment, its team's process. This is so also when some of its sessions ran in another folder. Give "every repo" when the lesson holds for the person's work anywhere. How the person wants to be talked to, asked and written for is personal: it is about "every repo", and it is a rule, never an edit of a skill that a repo shares with a team.
-Do not count sessions, and do not drop a lesson because its cases are few: another insight can hold more cases of the same lesson. The lessons of all insights are joined after this step, and code then counts: a rule needs cases from %(rule)d sessions, a skill edit and a fix in the tooling from %(edit)d, a new skill from %(skill)d sessions on %(days)d different days.
-A lesson that deserves no change is returned with "change": "none" and the reason in "why". An insight with no lesson gets one entry with "change": "none".
-
-Two insights of the batch can show the same lesson: return it once, with the cases of both, under the insight that has more of them.
-
-RESPOND WITH ONLY A VALID JSON OBJECT:
-{"lessons": [{"insight": "I012", "lesson": "one sentence: what repeats, and in which situation", "cases": ["id"], "change": "rule | skill_edit | new_skill | setup | none", "skill": "for skill_edit: the name of the skill, else \"\"", "fix": "for setup: what to change in the tooling, else \"\"", "about": "every repo, or the name of one repo", "why": "one sentence: why this change, or why none"}]}"##;
-
-/// The Curator, step 2: the same lesson found twice, and lessons in the wrong place.
-pub(crate) const MERGE: &str = r##"Below are LESSONS that an earlier step found in the sessions of one person, each with the change it picked: a rule for a rule file, an edit of a skill, or a new skill. The step read the sessions' records batch by batch, and the batches did not see each other. So the same lesson can come more than once, and a lesson can sit in the wrong place. Then the SKILLS that exist.
-
-1. Find the lessons that are the same: applied, their changes would make the agent do the same thing in the same situation, so one change covers them all. The kind of change may differ. The same topic with a different instruction is not the same lesson. Return each group in "same", and put first the lesson to keep: the one that says it best and sits in the right place.
-2. Find the lessons in the wrong place.
-   - A "rule" lesson about a kind of work that one skill of the list is for becomes a "skill_edit" of that skill: a lesson about writing docs goes to the docs skill, a lesson about mockups to the mockup skill.
-   - A "skill_edit" lesson for a skill whose description does not cover the lesson moves to the skill that does, or becomes a "rule" when none does.
-   Return them in "move". Leave a lesson where it is when you are not sure.
-
-RESPOND WITH ONLY A VALID JSON OBJECT:
-{"same": [["L3", "L41"]], "move": [{"id": "L7", "change": "rule | skill_edit", "skill": "for skill_edit: the name of the skill, else \"\"", "why": "one short sentence"}]}"##;
-
-/// The Curator, step 3: one rule.
-pub(crate) const RULE: &str = r##"You write one rule for the rule file of a coding agent. The agent reads the file at the start of every session, so every sentence costs attention.
-
-Below are the LESSON that an earlier step found in one person's sessions, the CASES that show it, and the RULE FILES as they are. When the same lesson was found more than once, the other wordings of it are under ALSO SAID AS. You do not see the sessions. A problem case says what went wrong, often with the person's own words. A task case says what was done.
-
-Write the rule, or nothing.
-- One or two sentences, as an instruction to the agent: what to do, and in which situation. Someone who reads a session can tell whether the agent followed it. The other rules of the file are this short: match them.
-- A wording under ALSO SAID AS can ask for something concrete that the lesson's sentence does not: a step, a check, a situation. The rule says it too when cases show it. Never write a more general rule to cover all the wordings.
-- One instruction. Say what the cases show the person wants, and no more. When they objected to one thing, the rule is about that thing, not about everything near it.
-- Every part of the rule is shown by cases from several sessions. What only one case asks for stays out, also when the person said it loudly.
-- A reader who did not see the sessions understands what to do. Use plain words. When the rule needs a command, a file or a setting, say in a few words what it is for.
-- When the instruction is abstract, add one short example made from the cases, in a few words. A rule that is clear without an example gets none.
-- Every clause changes what the agent does. No general advice, and no reasons the agent does not need.
-- No names, versions or values of one case, and no list of every detail the cases mention: keep what matters next time.
-- When a rule file says it already, even in other words, there is no rule: an instruction the agent did not follow is not fixed by saying it twice.
-
-RESPOND WITH ONLY A VALID JSON OBJECT:
-{"text": "the rule", "why": "one sentence: what in the cases the rule answers", "none": "when there is no rule: one sentence on why, else \"\""}"##;
-
-/// The Curator, step 3: one edit of a skill. Has `%(name)d` and `%(scope)s` slots.
-pub(crate) const EDIT_SKILL: &str = r##"You improve one skill of a coding agent. A skill is a file of instructions the agent loads for one kind of work.
-
-Below are the LESSONS that an earlier step found in one person's sessions for this skill, each with the CASES that show it, the lesson with the most sessions first. When the same lesson was found more than once, the other wordings of it are under ALSO SAID AS: its line says what each wording asks, when cases show it. Then the skill's text. You do not see the sessions.
-
-Write one edit that makes the skill say the lessons, or nothing.
-- The whole edit changes at most %(lines)d lines of the skill, all its parts together. When the lessons do not all fit, keep the ones with the most sessions and leave the others out.
-- One lesson, one line: one instruction in one or two sentences, at most %(chars)d characters with its example. Never pack several lessons into one long line to save lines.
-- A part replaces or extends the line of the skill that its lesson belongs to. Add a new line only when no line is about it. Never rewrite the skill.
-- A part that replaces a line keeps every command, name, path and value of that line, unless a lesson says that it is wrong. The new line is never more general than the old one.
-- Say it in the skill's own voice and level of detail, for the next use of the skill. %(scope)s
-- Say what the cases show the person wants, and no more.
-- When the instruction is abstract, add one short example of the wrong and the right thing, made from the cases.
-- Every clause changes what the agent does. No general advice. No names, versions or values of one case, and no list of every file or detail the cases mention: keep what matters next time.
-- When the skill has a line about a lesson already and the cases show that the agent still got it wrong with the skill in use, that line is too weak: replace it with a sharper one, and do not add a second line beside it. Leave a lesson out only when the skill says it so plainly that a sharper line would change nothing.
-
-RESPOND WITH ONLY A VALID JSON OBJECT:
-{"edits": [{"old": "text of the skill to replace, verbatim, or \"\" to add at the end", "new": "the new text", "lessons": ["L1"]}], "left_out": [{"lesson": "L2", "why": "one short sentence"}], "why": "one sentence", "none": "when there is no edit: one sentence on why, else \"\""}"##;
-
-/// The Curator, step 3: one new skill.
-pub(crate) const NEW_SKILL: &str = r##"You write one skill for a coding agent. A skill is a file of instructions the agent loads when it starts one kind of work, so it does the work right without being told again.
-
-Below are the LESSONS that an earlier step found in one person's sessions about one kind of work, and the CASES that show each: tasks with what was done and how ("steps"), and problems. A case can hold other work too: only what the lessons say matters. You do not see the sessions. When the same lesson was found more than once, the other wordings of it are under ALSO SAID AS: the skill says what each wording asks, when cases show it. Then the skills that exist.
-
-Write the skill, or nothing: when a skill of the list covers it, or when the cases do not hold enough to say what to do.
-- "name": lowercase words joined by hyphens.
-- "description": starts with "Use when", and says when the agent should load it, in the words the person uses to ask for this work. One kind of work only.
-- "text": what the agent must do, in the order it comes up: the steps as numbered steps with the exact commands, files and checks the cases show, and the rules as short lines. What the person corrected is written as the thing done right.
-- Only what the cases share. A step that one case did once, such as a backup, a cleanup or a workaround, stays out.
-- General for the next time: no version, ticket or name of one case. Only what the cases show; do not fill gaps with guesses.
-- Short: the fewest lines that let the agent do the work right the first time.
-
-RESPOND WITH ONLY A VALID JSON OBJECT:
-{"name": "", "description": "", "text": "", "why": "one sentence", "none": "when there is no skill: one sentence on why, else \"\""}"##;
-
 /// The agent Curator of one scope: the parts every scope shares. `curator_agent_system_prompt`
 /// puts the scope's part in `%(scope)s`.
 pub(crate) const CURATOR_AGENT: &str = r##"You improve the setup of coding agents from what repeated in their sessions. The setup is the always-on rule files, the skills (instructions loaded for one kind of work), and the tooling: scripts, hooks, configs, harness settings. The input lists INSIGHTS: what repeated, with the cited evidence as piece keys, the corpus stats, the line budgets, proposals reviewers rejected with their reasons, and dismissed insights. Most insights deserve no change. A weak change costs attention in every session; no change costs nothing.
@@ -172,6 +79,7 @@ WHAT TO PROPOSE
 - No generic advice. These are rejected, and so is anything like them: "read the code before answering", "do only what was asked", "write short plain text", "run the tests before pushing".
 - Every proposal rests on concrete facts you verified: a path, command, script, env var, flag, skill, table or route. List each in `grounding` exactly as it appears in the source.
 - Keep known-good procedures: add a missing step or fix a wrong one, never delete one that works.
+- A new skill keeps its SKILL.md a short router within the budget; deep or branching detail goes into `references` files, each within the budget too.
 - Do not repeat an approach the rejected proposals show was turned down. Skip dismissed insights.
 
 HOW

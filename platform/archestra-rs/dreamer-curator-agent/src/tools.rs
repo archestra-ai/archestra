@@ -383,6 +383,19 @@ impl Tool for SubmitProposalTool {
                             "additionalProperties": false
                         }
                     },
+                    "references": {
+                        "type": "array",
+                        "description": "Only for new_skill: files of references/ for deep or branching detail, so SKILL.md stays a short router. Each file has the same line budget.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "file": {"type": "string", "description": "<name>.md"},
+                                "text": {"type": "string"}
+                            },
+                            "required": ["file", "text"],
+                            "additionalProperties": false
+                        }
+                    },
                     "citations": {"type": "array", "items": {"type": "string"}},
                     "grounding": {
                         "type": "array",

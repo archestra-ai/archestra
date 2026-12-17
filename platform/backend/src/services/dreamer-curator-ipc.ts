@@ -137,6 +137,10 @@ export const SubmitProposalArgsSchema = z.strictObject({
   change: z.enum(["rule", "skill_edit", "new_skill", "setup"]),
   target: TargetRefSchema,
   edits: z.array(z.strictObject({ old: z.string(), new: z.string() })),
+  /** Only for a new skill: its `references/<file>`; absent when it has none. */
+  references: z
+    .array(z.strictObject({ file: z.string(), text: z.string() }))
+    .optional(),
   citations: z.array(z.string()),
   grounding: z.array(
     z.strictObject({
@@ -168,9 +172,35 @@ export const HostToolRequestSchema = z.strictObject({
   toolCallId: z.string().min(1),
 });
 
-/** The model's call a host tool answers; receipts are keyed on its id. */
+/**
+ * The model's call a host tool answers; receipts are keyed on the turn that
+ * made it and its id, since a provider may reuse ids across turns.
+ */
 export interface HostToolCall {
   toolCallId: string;
+  /** The model turn (0-based) whose answer made the call. */
+  turn: number;
+}
+
+/** One model turn as the relay answered it, without the earlier turns. */
+export interface CuratorTurnRecord {
+  content: string;
+  toolCalls: ChatTurnReply["toolCalls"];
+  usage: ChatTurnReply["usage"];
+  /** This turn's own entry of `providerMeta.turns`. */
+  providerTurn: ProviderMeta["turns"][number];
+}
+
+/**
+ * Where the relay keeps the scope's model turns, so an agent started again
+ * after a crash gets each answered turn back instead of a new provider call.
+ * `request` hashes the turn's whole conversation: a different conversation
+ * at a slot is not answered from the store.
+ */
+export interface CuratorTurnStore {
+  replay(slot: number, request: string): CuratorTurnRecord | undefined;
+  /** Resolves once the turn is kept; the agent gets it only then. */
+  record(slot: number, request: string, turn: CuratorTurnRecord): Promise<void>;
 }
 
 /** The host side of `resolve_target` and `submit_proposal` for one scope. */

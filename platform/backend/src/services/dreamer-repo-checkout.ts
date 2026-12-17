@@ -68,13 +68,15 @@ const HISTORY_DEPTH = 50;
  * with a token narrowed to that repository and read-only contents, or a
  * repository on github.com anonymously. No other host is ever contacted,
  * so a repo name from a session cannot point the backend at an internal
- * service.
+ * service. Without `commitSha`, the default branch's commit is checked out;
+ * a run that resumes passes the commit it pinned.
  */
 export async function materializeRepoCheckout(
   params: {
     organizationId: string;
     repo: CanonicalRepo;
     settings: RepoAccessSettings;
+    commitSha?: string;
   },
   options: {
     cacheDir?: string;
@@ -126,11 +128,14 @@ export async function materializeRepoCheckout(
   const git = gitRunner(token);
   let commitSha: string;
   try {
-    commitSha = parseHeadSha(
-      await git(["ls-remote", "--symref", "--", url, "HEAD"], {
-        timeoutMs: LS_REMOTE_TIMEOUT_MS,
-      }),
-    );
+    commitSha =
+      params.commitSha !== undefined && COMMIT_SHA.test(params.commitSha)
+        ? params.commitSha
+        : parseHeadSha(
+            await git(["ls-remote", "--symref", "--", url, "HEAD"], {
+              timeoutMs: LS_REMOTE_TIMEOUT_MS,
+            }),
+          );
   } catch (error) {
     // Anonymous GitHub answers a private or missing repository alike: it
     // asks for credentials.

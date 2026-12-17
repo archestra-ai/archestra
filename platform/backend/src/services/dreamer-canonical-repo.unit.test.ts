@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { canonicalRepoOf } from "./dreamer-canonical-repo";
-import { canonicalRepoCases } from "./dreamer-canonical-repo.cases";
+import { canonicalRepoCases } from "./dreamer-canonical-repo.test-cases";
 
 describe("canonicalRepoOf", () => {
   test.each(canonicalRepoCases)("$raw", ({ raw, expected }) => {

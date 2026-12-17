@@ -56063,20 +56063,6 @@ export type RefreshChatOpsChannelDiscoveryResponses = {
 
 export type RefreshChatOpsChannelDiscoveryResponse = RefreshChatOpsChannelDiscoveryResponses[keyof RefreshChatOpsChannelDiscoveryResponses];
 
-export type GetClientConnectionInstallerData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/client-connections/installer';
-};
-
-export type GetClientConnectionInstallerResponses = {
-    /**
-     * Default Response
-     */
-    200: unknown;
-};
-
 export type StartClientConnectionData = {
     body: {
         clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
@@ -56095,7 +56081,6 @@ export type StartClientConnectionData = {
         platform: 'macos' | 'linux' | 'windows';
         deviceName?: string;
         programVersion?: string;
-        run?: string;
         signIn?: boolean;
     };
     path?: never;
@@ -56182,7 +56167,6 @@ export type StartClientConnectionResponses = {
         verificationPath: string;
         expiresAt: string;
         interval: number;
-        fromPage?: boolean;
     };
 };
 
@@ -56770,7 +56754,6 @@ export type RefreshClientConnectionPlanData = {
     body: {
         token: string;
         setupId?: string;
-        run?: string;
         programVersion?: string;
         appVersion?: string;
     };
@@ -57057,7 +57040,6 @@ export type RefreshClientConnectionPlanResponses = {
             };
             revokeToken: string;
         };
-        fromPage: boolean;
     };
 };
 
@@ -57074,7 +57056,6 @@ export type PrepareClientConnectionSetupsData = {
         }>;
         platform: 'macos' | 'linux' | 'windows';
         deviceName?: string;
-        run?: string;
         programVersion?: string;
     };
     path?: never;
@@ -57549,11 +57530,6 @@ export type GetClientConnectionResponses = {
                 skillIds: Array<string> | null;
                 pluginIds: Array<string> | null;
             } | null;
-            fromPage: {
-                exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
-                gateway: string | null;
-                plugins: Array<string> | null;
-            } | null;
             fromProgram?: {
                 exclude: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
             };
@@ -57669,302 +57645,6 @@ export type DecideClientConnectionResponses = {
 };
 
 export type DecideClientConnectionResponse = DecideClientConnectionResponses[keyof DecideClientConnectionResponses];
-
-export type StartClientConnectionRunData = {
-    body: {
-        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-        platform: 'macos' | 'linux' | 'windows';
-        gateway?: string;
-        plugins?: Array<string>;
-        exclude?: Array<'tools' | 'skills' | 'proxy' | 'plugins'>;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/client-connections/runs';
-};
-
-export type StartClientConnectionRunErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type StartClientConnectionRunError = StartClientConnectionRunErrors[keyof StartClientConnectionRunErrors];
-
-export type StartClientConnectionRunResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        id: string;
-        expiresAt: string;
-    };
-};
-
-export type StartClientConnectionRunResponse = StartClientConnectionRunResponses[keyof StartClientConnectionRunResponses];
-
-export type TakeClientConnectionRunData = {
-    body: {
-        run: string;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/client-connections/runs/take';
-};
-
-export type TakeClientConnectionRunErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type TakeClientConnectionRunError = TakeClientConnectionRunErrors[keyof TakeClientConnectionRunErrors];
-
-export type TakeClientConnectionRunResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-    };
-};
-
-export type TakeClientConnectionRunResponse = TakeClientConnectionRunResponses[keyof TakeClientConnectionRunResponses];
-
-export type GetClientConnectionRunData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/client-connections/runs/{id}';
-};
-
-export type GetClientConnectionRunErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetClientConnectionRunError = GetClientConnectionRunErrors[keyof GetClientConnectionRunErrors];
-
-export type GetClientConnectionRunResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        state: 'waiting' | 'taken' | 'approval' | 'working' | 'done' | 'failed' | 'declined' | 'expired';
-        clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-        expiresAt: string;
-        approval?: {
-            expiresAt: string;
-        };
-        approvedByAnotherAccount?: true;
-        reconnect?: true;
-        plan?: {
-            signIn: {
-                howTo: string;
-            } | null;
-        };
-        result?: {
-            parts?: Array<{
-                part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
-                label: string;
-                state: 'done' | 'needs_step';
-                detail?: string;
-            }>;
-            signIn?: {
-                state: 'done' | 'needed' | 'failed';
-                at?: string;
-            };
-            clientId: 'claude-code' | 'cursor' | 'codex' | 'chatgpt' | 'claude-desktop' | 'copilot-cli' | 'opencode' | 'kilo' | 'pi' | 'kimi-code' | 'grok-build';
-            outcome: 'applied' | 'failed';
-            reportedAt: string;
-        };
-    };
-};
-
-export type GetClientConnectionRunResponse = GetClientConnectionRunResponses[keyof GetClientConnectionRunResponses];
 
 export type CohereChatWithDefaultAgentData = {
     body: CohereChatRequestInput;
@@ -59205,188 +58885,6 @@ export type CreateConnectionSetupResponses = {
 };
 
 export type CreateConnectionSetupResponse = CreateConnectionSetupResponses[keyof CreateConnectionSetupResponses];
-
-export type CreateConnectionVirtualKeyData = {
-    body: {
-        provider: 'openai' | 'gemini' | 'anthropic' | 'bedrock' | 'cohere' | 'cerebras' | 'mistral' | 'perplexity' | 'groq' | 'xai' | 'openrouter' | 'vllm' | 'ollama' | 'ollama-native' | 'zhipuai' | 'deepseek' | 'minimax' | 'kimi' | 'kimi-code' | 'azure' | 'github-copilot' | 'microsoft-365-copilot' | 'archestra' | 'voyage' | 'jev';
-    };
-    path?: never;
-    query?: never;
-    url: '/api/connection-setups/virtual-key';
-};
-
-export type CreateConnectionVirtualKeyErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type CreateConnectionVirtualKeyError = CreateConnectionVirtualKeyErrors[keyof CreateConnectionVirtualKeyErrors];
-
-export type CreateConnectionVirtualKeyResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        value: string;
-        name: string;
-        creditWarning?: {
-            kind: 'insufficient_balance' | 'unverified';
-            keyName: string;
-        };
-    };
-};
-
-export type CreateConnectionVirtualKeyResponse = CreateConnectionVirtualKeyResponses[keyof CreateConnectionVirtualKeyResponses];
-
-export type CreateConnectionPassthroughKeyData = {
-    body: {
-        llmProxyId: string;
-    };
-    path?: never;
-    query?: never;
-    url: '/api/connection-setups/passthrough-key';
-};
-
-export type CreateConnectionPassthroughKeyErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type CreateConnectionPassthroughKeyError = CreateConnectionPassthroughKeyErrors[keyof CreateConnectionPassthroughKeyErrors];
-
-export type CreateConnectionPassthroughKeyResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        value: string;
-        name: string;
-    };
-};
-
-export type CreateConnectionPassthroughKeyResponse = CreateConnectionPassthroughKeyResponses[keyof CreateConnectionPassthroughKeyResponses];
 
 export type GetConnectionSetupScriptData = {
     body?: never;

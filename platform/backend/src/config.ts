@@ -277,6 +277,9 @@ export const getDatabaseUrl = (): string => {
   return databaseUrl;
 };
 
+/** The port the server listens on when ARCHESTRA_PORT is not set. */
+const DEFAULT_LISTEN_PORT = 3000;
+
 /**
  * The ports the server listens on.
  *
@@ -295,7 +298,7 @@ export function parseListenPorts(env: {
   deprecatedApiPort: string | undefined;
   internalApiBaseUrl: string | undefined;
 }): { port: number; deprecatedPorts: number[] } {
-  const port = parsePort("ARCHESTRA_PORT", env.port) ?? 3000;
+  const port = parsePort("ARCHESTRA_PORT", env.port) ?? DEFAULT_LISTEN_PORT;
   const candidates = [
     parsePort("ARCHESTRA_DEPRECATED_API_PORT", env.deprecatedApiPort),
     portOfUrl(env.internalApiBaseUrl),
@@ -309,6 +312,33 @@ export function parseListenPorts(env: {
     ),
   ];
   return { port, deprecatedPorts };
+}
+
+/**
+ * The prefix of the auth cookie names (`<prefix>.session_token` etc.).
+ *
+ * Browsers scope a cookie to its host and ignore the port. Two servers on one
+ * host that use the same cookie names therefore end each other's sessions:
+ * a sign-in to one replaces the cookie of the other.
+ *
+ * ARCHESTRA_AUTH_COOKIE_PREFIX always wins. Without it, a development run
+ * that listens on a port other than the default one gets a prefix with its
+ * port, so that local stacks side by side never share a cookie name. A
+ * production run keeps the default prefix on every port: a new name would
+ * sign every person out once at the upgrade.
+ * @public — exported for testability
+ */
+export function resolveAuthCookiePrefix(params: {
+  configured: string | undefined;
+  port: number;
+  production: boolean;
+}): string {
+  const configured = params.configured?.trim();
+  if (configured) return configured;
+  if (params.production || params.port === DEFAULT_LISTEN_PORT) {
+    return DEFAULT_AUTH_COOKIE_PREFIX;
+  }
+  return `${DEFAULT_AUTH_COOKIE_PREFIX}_${params.port}`;
 }
 
 function parsePort(name: string, rawValue: string | undefined) {
@@ -2961,14 +2991,14 @@ const config = {
       process.env.ARCHESTRA_AUTH_SERVICE_ACCOUNT_BOOTSTRAP,
     ),
     /**
-     * Prefix for auth cookie names (`<prefix>.session_token` etc.). Browsers
-     * scope cookies to the host without the port, so parallel local instances
-     * on different localhost ports clobber each other's sessions unless each
-     * uses a distinct prefix.
+     * Prefix for auth cookie names (`<prefix>.session_token` etc.): see
+     * `resolveAuthCookiePrefix`.
      */
-    cookiePrefix:
-      process.env.ARCHESTRA_AUTH_COOKIE_PREFIX?.trim() ||
-      DEFAULT_AUTH_COOKIE_PREFIX,
+    cookiePrefix: resolveAuthCookiePrefix({
+      configured: process.env.ARCHESTRA_AUTH_COOKIE_PREFIX,
+      port: listenPorts.port,
+      production: isProduction,
+    }),
     disableBasicAuth: process.env.ARCHESTRA_AUTH_DISABLE_BASIC_AUTH === "true",
     disableInvitations:
       process.env.ARCHESTRA_AUTH_DISABLE_INVITATIONS === "true",

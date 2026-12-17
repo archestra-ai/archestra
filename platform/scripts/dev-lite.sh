@@ -644,10 +644,14 @@ start_backend() {
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
   fi
-  # The lite stack runs no Kubernetes workloads, unless a kubeconfig is given
-  # for it. The process environment wins over .env, which the checkout's Tilt
-  # stack shares: the flag never goes there.
-  if on_shared_machine || [ -z "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
+  # The lite stack runs no Kubernetes workloads unless its kubeconfig is a
+  # file: one given now with ARCHESTRA_DEV_LITE_KUBECONFIG, or the one an
+  # earlier `up` wrote to .env (reload and resume read it there). A path that
+  # does not exist would make the backend wait for it. The process
+  # environment wins over .env, which the checkout's Tilt stack shares: the
+  # flag never goes there.
+  local kubeconfig="${ARCHESTRA_DEV_LITE_KUBECONFIG:-$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)}"
+  if on_shared_machine || [ ! -f "$kubeconfig" ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
   fi
   if [ "$(frontend_mode)" = lazy ]; then

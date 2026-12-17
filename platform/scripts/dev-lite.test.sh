@@ -221,7 +221,14 @@ check "and is given the command that starts it" grep -q "ARCHESTRA_FRONTEND_DEV_
 check "in dev mode it is given no such command" fails grep -q "DEV_SERVER_START_COMMAND" <<<"$(backend_start dev)"
 check "a lazy frontend is served once the backend runs" test "$(ALIVE=backend; echo lazy > "$FRONTEND_MODE_FILE"; echo dev > "$BACKEND_SERVES_FILE"; frontend_alive && echo yes)" = yes
 check "without a cluster the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
-check "with a kubeconfig given the orchestrator setting is left to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$(ARCHESTRA_DEV_LITE_KUBECONFIG=/given/kubeconfig backend_start lazy)"
+given_kubeconfig="$ARCHESTRA_DEV_LITE_STATE_DIR/given.kubeconfig"
+: > "$given_kubeconfig"
+check "with a kubeconfig given the orchestrator setting is left to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$(ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" backend_start lazy)"
+check "a given kubeconfig that does not exist turns it off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(ARCHESTRA_DEV_LITE_KUBECONFIG=/no/such/kubeconfig backend_start lazy)"
+# reload and resume start the backend with no ARCHESTRA_DEV_LITE_KUBECONFIG:
+# the kubeconfig that `up` wrote to .env decides.
+kubeconfig_in_env() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/kube.env"; printf 'ARCHESTRA_ORCHESTRATOR_KUBECONFIG=%s\n' "$given_kubeconfig" > "$ENV_FILE"; unset ARCHESTRA_DEV_LITE_KUBECONFIG; backend_start lazy); }
+check "a reload keeps the kubeconfig that up wrote to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$(kubeconfig_in_env)"
 check "in the dev VM the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(shared backend_start lazy)"
 # What the backend's start command runs, and what the idle watcher runs.
 lazy_frontend() {

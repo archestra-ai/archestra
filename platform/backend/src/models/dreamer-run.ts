@@ -448,7 +448,11 @@ class DreamerRunModel {
         .returning({ id: tasks.id });
       if (woken.length === 0) {
         await TaskModel.create(
-          { taskType: "dreamer_run_v2", payload: { runId: id }, maxAttempts: 3 },
+          {
+            taskType: "dreamer_run_v2",
+            payload: { runId: id },
+            maxAttempts: 3,
+          },
           tx,
         );
       }

@@ -1,8 +1,8 @@
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import DreamerRunModel from "@/models/dreamer-run";
-import TaskModel from "@/models/task";
 import { DreamerLostClaim } from "@/models/dreamer-write";
+import TaskModel from "@/models/task";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 
@@ -67,7 +67,10 @@ describe("POST /api/dreamer/runs/:id/stop", () => {
 
     const tasks = await runTasks();
     expect(tasks).toHaveLength(1);
-    expect(tasks[0]).toMatchObject({ payload: { runId: id }, status: "pending" });
+    expect(tasks[0]).toMatchObject({
+      payload: { runId: id },
+      status: "pending",
+    });
   });
 
   test("a run that ended is not stopped", async () => {

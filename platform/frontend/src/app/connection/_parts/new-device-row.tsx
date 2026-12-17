@@ -30,7 +30,7 @@ export function NewDeviceRow({ overview }: { overview: ConnectOverview }) {
   const label = (
     <>
       {/* Where a device has its logo. */}
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] border border-dashed text-muted-foreground">
+      <span className="flex size-10 shrink-0 items-center justify-center text-muted-foreground">
         <Plus aria-hidden className="size-5" />
       </span>
       <span className="font-semibold">Connect new device</span>
@@ -42,16 +42,16 @@ export function NewDeviceRow({ overview }: { overview: ConnectOverview }) {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           {connectLink ? (
             // The row's own action: it connects this computer, which has
-            // the app. Its box shows only under the pointer, and it is as
-            // large as the row's content, which stays where a device's is.
+            // the app. Its box shows only under the pointer: as tall as the
+            // logo of a device, and from that logo's left edge.
             <UnstyledButton
               onClick={connect}
-              className="-m-2 flex items-center gap-3 rounded-xl border border-transparent p-2 pr-4 text-left transition-colors hover:border-border hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              className="flex h-10 items-center gap-3 rounded-[10px] border border-transparent pr-4 text-left transition-colors hover:border-border hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               {label}
             </UnstyledButton>
           ) : (
-            <div className="flex items-center gap-3">{label}</div>
+            <div className="flex h-10 items-center gap-3">{label}</div>
           )}
           <div className="ml-auto flex flex-wrap items-center gap-1">
             {file && (

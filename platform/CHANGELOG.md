@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.5](https://github.com/archestra-ai/archestra/compare/platform-v1.5.4...platform-v1.5.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **llm-proxy:** let a virtual key use several keys of an endpoint provider (backport release/1.5) ([#12511](https://github.com/archestra-ai/archestra/issues/12511)) ([64d46eb](https://github.com/archestra-ai/archestra/commit/64d46ebffc4501a0bf1e17a2ae356748703a49fe))
+
 ## [1.5.4](https://github.com/archestra-ai/archestra/compare/platform-v1.5.3...platform-v1.5.4) (2026-12-17)
 
 

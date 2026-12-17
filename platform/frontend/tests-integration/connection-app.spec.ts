@@ -313,7 +313,9 @@ test("the app's sign-in is approved in the main card, with no setup options", as
     contentType: "image/png",
   });
 
-  const approve = approval.getByRole("button", { name: "Approve sign-in" });
+  const approve = approval.getByRole("button", {
+    name: "Connect this computer",
+  });
   await expect(approve).toBeDisabled();
   await approval.getByRole("checkbox").check();
   await approve.click();

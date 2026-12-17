@@ -19,7 +19,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useSession } from "@/lib/auth/auth.query";
 import {
   useClientConnection,
   useDecideClientConnection,
@@ -60,9 +59,7 @@ export function SignInApproval({
 }) {
   const request = useClientConnection(requestId);
   const decision = useDecideClientConnection(requestId);
-  const { data: session } = useSession();
   const [confirmed, setConfirmed] = useState(false);
-  const email = session?.user?.email;
   const computer = request.data?.deviceName ?? "that computer";
 
   const blockedReason = !request.data
@@ -88,35 +85,30 @@ export function SignInApproval({
         <div className="mt-3 h-5" />
       </div>
       <div className="min-w-0 [grid-area:1/1]">
-        {/* The code to check: where it comes from, the code, who signs in. */}
+        {/* The code to check, then the computer it connects. */}
         <div className="min-w-0">
           <h2 id="connect-hero-title" className="sr-only">
             Approve the sign-in
           </h2>
-          <p className="text-sm text-muted-foreground">
-            <span>Sign-in code</span>
-            {request.data?.deviceName && (
-              <span>
-                {" from "}
-                <span className="font-medium text-foreground">
-                  {request.data.deviceName}
-                </span>
-              </span>
-            )}
-          </p>
           {request.data ? (
-            <p className="mt-1 font-mono text-2xl font-semibold tracking-wider break-all md:text-3xl">
+            <p className="font-mono text-2xl font-semibold tracking-wider break-all md:text-3xl">
               {request.data.userCode}
             </p>
           ) : (
-            <div className="mt-1 flex h-8 items-center md:h-9">
+            <div className="flex h-8 items-center md:h-9">
               <Skeleton className="h-7 w-44" />
             </div>
           )}
           <p className="mt-1 text-sm text-muted-foreground">
-            {email
-              ? `The app signs in as ${email}.`
-              : "The app signs in as you."}
+            <span>Connect </span>
+            {request.data?.deviceName ? (
+              <span className="font-medium text-foreground">
+                {request.data.deviceName}
+              </span>
+            ) : (
+              <span>this computer</span>
+            )}
+            <span>.</span>
           </p>
         </div>
         {/* The answer: the check of the code, then the buttons. */}
@@ -164,7 +156,7 @@ export function SignInApproval({
                     ) : (
                       <Check aria-hidden />
                     )}
-                    <span>Approve sign-in</span>
+                    <span>Connect this computer</span>
                   </Button>
                 </span>
               </TooltipTrigger>

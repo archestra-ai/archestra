@@ -622,7 +622,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
 
     await userEvent.click(within(approval).getByRole("checkbox"));
     await userEvent.click(
-      within(approval).getByRole("button", { name: "Approve sign-in" }),
+      within(approval).getByRole("button", { name: "Connect this computer" }),
     );
 
     // Approved: the page is the reader's agents and devices from here on.
@@ -640,7 +640,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
     render(<ConnectionPage />);
 
     expect(
-      await screen.findByRole("button", { name: "Approve sign-in" }),
+      await screen.findByRole("button", { name: "Connect this computer" }),
     ).toBeVisible();
     expectNoSignedInState();
   });

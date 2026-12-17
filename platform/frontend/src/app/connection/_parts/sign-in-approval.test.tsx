@@ -107,12 +107,14 @@ function show() {
 test("shows the sign-in alone, with no app, and approves it once the code is confirmed", async () => {
   show();
   await screen.findByText("ABCD-1234");
-  expect(
-    screen.getByText("The app signs in as ada@example.com."),
-  ).toBeInTheDocument();
-  expect(screen.getByText("work-laptop")).toBeInTheDocument();
+  // One line under the code: the computer it connects.
+  expect(screen.getByText("work-laptop").closest("p")).toHaveTextContent(
+    "Connect work-laptop.",
+  );
+  expect(screen.queryByText(/signs in as/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Sign-in code/)).not.toBeInTheDocument();
   expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
-  const approve = screen.getByRole("button", { name: "Approve sign-in" });
+  const approve = screen.getByRole("button", { name: "Connect this computer" });
   expect(approve).toBeDisabled();
 
   fireEvent.click(screen.getByRole("checkbox"));

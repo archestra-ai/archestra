@@ -56,6 +56,7 @@ import {
   ApiError,
   type ConnectorConfig,
   ConnectorConfigSchema,
+  type ConnectorCredentials,
   ConnectorCredentialsSchema,
   KnowledgeSourceVisibilitySchema,
   LabelWithDetailsSchema,
@@ -119,6 +120,29 @@ export const CreateConnectorBodySchema = z
   // silently dropped. Access is set with initialGrants, permission
   // sync with syncPermissionsFromSource.
   .strict();
+
+/**
+ * The Web Crawler's optional HTTP Basic credentials, stored in the shared
+ * credential fields: the username in `email`, the password in `apiToken`.
+ * Only those two fields are kept.
+ */
+function webCrawlerBasicAuthCredentials(credentials: {
+  email?: string;
+  apiToken?: string;
+}): ConnectorCredentials {
+  const username = credentials.email?.trim() ?? "";
+  if (!username) {
+    throw new ApiError(400, "Basic authentication requires a username");
+  }
+  // RFC 7617: the first colon separates the user-id from the password.
+  if (username.includes(":")) {
+    throw new ApiError(
+      400,
+      "The basic authentication username cannot contain ':'",
+    );
+  }
+  return { email: username, apiToken: credentials.apiToken ?? "" };
+}
 
 /**
  * Create a connector as POST /api/connectors does: environment, licence, type
@@ -263,14 +287,21 @@ export async function createConnector(params: {
     body.config.type === "gdrive" && body.config.authMode === "oauth";
 
   let secretId: string | null = null;
-  if (usesGithubAppConfig || !requiresCredentials) {
+  if (usesGithubAppConfig) {
     if (body.credentials) {
       throw new ApiError(
         400,
-        usesGithubAppConfig
-          ? "GitHub App connectors must not include inline credentials"
-          : "Web Crawler connectors must not include inline credentials",
+        "GitHub App connectors must not include inline credentials",
       );
+    }
+  } else if (!requiresCredentials) {
+    // Web Crawler: credentials are optional HTTP Basic auth for the site.
+    if (body.credentials) {
+      const secret = await secretManager().createSecret(
+        webCrawlerBasicAuthCredentials(body.credentials),
+        `connector-${body.name}`,
+      );
+      secretId = secret.id;
     }
   } else if (awaitsGoogleDriveOAuth) {
     if (body.credentials) {
@@ -537,9 +568,13 @@ export const UpdateConnectorBodySchema = z.object({
   // fields the admin re-entered, and they merge over the stored
   // secret — so an admin API key can be added without retyping the
   // API token.
+  // `null` removes the stored credentials; only Web Crawler connectors,
+  // whose basic auth is optional, accept it.
   credentials: ConnectorCredentialsSchema.partial({
     apiToken: true,
-  }).optional(),
+  })
+    .nullable()
+    .optional(),
   schedule: z.string().optional(),
   ftsLanguage: TextSearchLanguageSchema.optional(),
   permissionSyncIntervalSeconds: PermissionSyncIntervalSchema.optional(),
@@ -708,10 +743,10 @@ export async function updateConnector(params: {
       "GitHub App connectors must not include inline credentials",
     );
   }
-  if (!requiresCredentials && body.credentials) {
+  if (body.credentials === null && requiresCredentials) {
     throw new ApiError(
       400,
-      "Web Crawler connectors must not include inline credentials",
+      "Only Web Crawler connectors can remove their credentials",
     );
   }
   const wasGithubApp =
@@ -733,12 +768,35 @@ export async function updateConnector(params: {
 
   let nextSecretId = connector.secretId;
   let secretToDeleteAfterUpdate: string | null = null;
-  if (usesGithubAppConfig || !requiresCredentials) {
+  if (
+    usesGithubAppConfig ||
+    (!requiresCredentials && body.credentials === null)
+  ) {
     // defer dropping the connector's own inline secret until the update has
     // been persisted, so a later failure can't orphan the connector
     if (connector.secretId) {
       secretToDeleteAfterUpdate = connector.secretId;
       nextSecretId = null;
+    }
+  } else if (!requiresCredentials && body.credentials) {
+    // Web Crawler basic auth: merge the re-entered fields over the stored
+    // ones, so changing only the password keeps the username.
+    const stored = connector.secretId
+      ? (((await secretManager().getSecret(connector.secretId))?.secret ??
+          {}) as Partial<ConnectorCredentials>)
+      : {};
+    const next = webCrawlerBasicAuthCredentials({
+      email: body.credentials.email ?? stored.email,
+      apiToken: body.credentials.apiToken ?? stored.apiToken,
+    });
+    if (connector.secretId) {
+      await secretManager().updateSecret(connector.secretId, next);
+    } else {
+      const secret = await secretManager().createSecret(
+        next,
+        `connector-${body.name ?? connector.name}`,
+      );
+      nextSecretId = secret.id;
     }
   } else if (body.credentials) {
     if (connector.secretId) {

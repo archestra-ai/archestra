@@ -166,6 +166,7 @@ const oauthClientsRoutes: FastifyPluginAsyncZod = async (fastify) => {
         authorId: user.id,
         initialGrants: body.initialGrants,
         billingTeamId: body.billingTeamId,
+        a2aTraceMode: body.a2aTraceMode,
       });
       if (body.labels?.length) {
         await OauthClientLabelModel.syncLabels(

@@ -317,14 +317,28 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 sign,
                 on,
                 action,
+                enabled,
             } => {
                 // By its action's app and part: the id stays when the part
-                // turns on or off.
-                let mut node = Node::new(ids.of(key(format!("{parent}/{}", action_key(action)))));
+                // turns on or off, and while a run works on it. With no
+                // action, by its label without the state after a tab, which
+                // can change.
+                let name = action.as_ref().map_or_else(
+                    || {
+                        let named = label
+                            .split_once('\t')
+                            .map_or(label.as_str(), |(name, _)| name);
+                        format!("switch {named}")
+                    },
+                    action_key,
+                );
+                let mut node = Node::new(ids.of(key(format!("{parent}/{name}"))));
                 node.label = label_text(label);
                 node.icon = Some(Icon::sign(*sign));
-                node.action = Some(action.clone());
+                // A line that waits for a run sends nothing.
+                node.action = action.clone().filter(|_| *enabled);
                 node.toggle = Some(Toggle::Check(*on));
+                node.enabled = *enabled;
                 node
             }
             Entry::Act {
@@ -577,30 +591,6 @@ impl Helper {
         }
     }
 
-    /// A question with two buttons. Exit code 0: the first.
-    pub fn question(self, title: &str, text: &str, yes: &str, no: &str) -> Vec<String> {
-        match self {
-            Self::Zenity => vec![
-                "--question".to_owned(),
-                format!("--title={title}"),
-                format!("--text={text}"),
-                format!("--ok-label={yes}"),
-                format!("--cancel-label={no}"),
-                "--no-markup".to_owned(),
-            ],
-            Self::Kdialog => vec![
-                "--title".to_owned(),
-                title.to_owned(),
-                "--yes-label".to_owned(),
-                yes.to_owned(),
-                "--no-label".to_owned(),
-                no.to_owned(),
-                "--yesno".to_owned(),
-                text.to_owned(),
-            ],
-        }
-    }
-
     /// A text with an OK button.
     pub fn message(self, title: &str, text: &str) -> Vec<String> {
         match self {
@@ -615,28 +605,6 @@ impl Helper {
                 title.to_owned(),
                 "--msgbox".to_owned(),
                 text.to_owned(),
-            ],
-        }
-    }
-
-    /// The text of a file in a box that the person can select and copy
-    /// from: the details of a run.
-    pub fn text_file(self, title: &str, file: &Path) -> Vec<String> {
-        match self {
-            Self::Zenity => vec![
-                "--text-info".to_owned(),
-                format!("--title={title}"),
-                format!("--filename={}", file.display()),
-                "--width=640".to_owned(),
-                "--height=420".to_owned(),
-            ],
-            Self::Kdialog => vec![
-                "--title".to_owned(),
-                title.to_owned(),
-                "--textbox".to_owned(),
-                file.display().to_string(),
-                "640".to_owned(),
-                "420".to_owned(),
             ],
         }
     }
@@ -848,7 +816,7 @@ pub fn autostart_entry(program: &Path, name: &str) -> Option<String> {
     ))
 }
 
-/// The terminals a link opens where nothing else can show a question, in
+/// The terminals a link opens where nothing else can show the run, in
 /// the order they are tried, with the words before the command.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const TERMINALS: &[(&str, &[&str])] = &[
@@ -868,7 +836,8 @@ mod tests {
     use super::*;
     use crate::connect::apps::listed_ids;
     use crate::tray::model::{
-        self, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, Sign, State, Step,
+        self, Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, PRODUCT, Sign, State,
+        Step,
     };
 
     fn state() -> State {
@@ -888,22 +857,22 @@ mod tests {
                     label: "Claude Code",
                     status: AppStatus::Connecting,
                     setup: None,
-                    failed_run: true,
                     run: vec![Step {
                         label: "Approval in the browser".to_owned(),
-                        state: "Working…".to_owned(),
+                        state: "Working".to_owned(),
                         sign: Sign::Working,
                         note: Some("Check that the page shows the code ABCD-1234.".to_owned()),
                         part: None,
                     }],
+                    part_run: None,
                 },
                 AppLine {
                     id: "codex",
                     label: "Codex",
                     status: AppStatus::NotConnected,
                     setup: None,
-                    failed_run: false,
                     run: Vec::new(),
+                    part_run: None,
                 },
             ],
             bridge: Bridge::Stopped,
@@ -913,8 +882,9 @@ mod tests {
             switching: false,
             busy: false,
             at_login: true,
-            keeps_setups: false,
             upload: false,
+            account: Account::NotOffered,
+            chosen_off: Vec::new(),
             signs: false,
         }
     }
@@ -987,6 +957,65 @@ mod tests {
         assert_eq!((during, after), (off, off));
     }
 
+    /// A switch with no action (the MCP gateway of a signed-in app) is a
+    /// checked toggle that sends nothing on a click. Its id is its own in
+    /// each app, apart from the parts, and stays when its state words change.
+    #[test]
+    fn a_switch_with_no_action_is_checked_and_keeps_its_id() {
+        let app = |label: &str, app: &'static str, gateway: &str| Entry::Submenu {
+            label: label.to_owned(),
+            detail: None,
+            icon: None,
+            entries: vec![
+                Entry::Switch {
+                    label: "Tools".to_owned(),
+                    sign: Sign::On,
+                    on: true,
+                    action: Some(Action::TogglePart {
+                        app,
+                        part: "tools",
+                        on: false,
+                    }),
+                    enabled: true,
+                },
+                Entry::Switch {
+                    label: gateway.to_owned(),
+                    sign: Sign::On,
+                    on: true,
+                    action: None,
+                    enabled: true,
+                },
+            ],
+        };
+        let menu = |gateway: &str| {
+            vec![
+                app("Claude Code", "claude-code", gateway),
+                app("Codex", "codex", gateway),
+            ]
+        };
+        let mut ids = Ids::default();
+        let gateways = |tree: &Node| -> Vec<(i32, i32)> {
+            tree.children
+                .iter()
+                .map(|app| (app.children[0].id, app.children[1].id))
+                .collect()
+        };
+
+        let tree = layout(&menu("MCP gateway\tSigned in"), &mut ids);
+        let gateway = &tree.children[0].children[1];
+        assert_eq!(gateway.action, None);
+        assert_eq!(gateway.toggle, Some(Toggle::Check(true)));
+        let first = gateways(&tree);
+        let mut every: Vec<i32> = first.iter().flat_map(|(a, b)| [*a, *b]).collect();
+        every.sort_unstable();
+        every.dedup();
+        assert_eq!(every.len(), 4, "each line has an id of its own: {first:?}");
+
+        // Other state words after the tab: the same ids.
+        let again = layout(&menu("MCP gateway\tConnected"), &mut ids);
+        assert_eq!(gateways(&again), first);
+    }
+
     /// The menu of the model goes to the desktop as it is: the same lines,
     /// the submenus with their detail after a tab, the notes greyed, the
     /// check marks, and the logo of its app on the line of each app and on
@@ -1003,36 +1032,25 @@ mod tests {
                 "0  [children-display=submenu]",
                 "  1 prod · Connected [enabled=false]",
                 "  2 my__staging · Disconnected [enabled=false]",
-                "  3 Manage hosts… []",
+                "  3 Manage hosts []",
                 "  4  [type=separator]",
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
-                "  7 Clients · Working… [children-display=submenu]",
-                "    8 Claude Code\tConnecting… [icon-data=claude-code children-display=submenu]",
-                "      9 Approval in the browser\tWorking… [enabled=false]",
-                "      10 Check that the page shows the code ABCD-1234. [enabled=false]",
-                "      11  [type=separator]",
-                "      12 Cancel []",
-                "    13 Codex\tNot connected [icon-data=codex children-display=submenu]",
-                "      14 Connect []",
-                "    15  [type=separator]",
-                "    16 More clients… []",
-                "  17 Local MCP bridge [children-display=submenu]",
-                "    18 Stopped [enabled=false]",
-                "    19 Start []",
-                "  20  [type=separator]",
-                "  21 Check for updates []",
-                "  22 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  23 Quit []",
+                "  7 Clients · Working [children-display=submenu]",
+                "    8 Claude Code · Connecting [enabled=false icon-data=claude-code]",
+                "    9 Codex · Not connected [enabled=false icon-data=codex]",
+                "  10 Local MCP bridge [children-display=submenu]",
+                "    11 Stopped [enabled=false]",
+                "    12 Start []",
+                "  13  [type=separator]",
+                "  14 Check for updates []",
+                "  15 Start at login [toggle-type=checkmark toggle-state=1]",
+                "  16 Quit []",
             ]
         );
-        assert_eq!(
-            tree.find(14).and_then(|node| node.action.clone()),
-            Some(Action::Connect { app: "codex" })
-        );
-        // While a run is in work, the hosts do nothing, nor do the notes;
-        // the hosts window opens all the same.
-        for id in [1, 2, 5, 18] {
+        // While a run is in work, the hosts do nothing, nor do the notes
+        // and the lines of the apps; the hosts window opens all the same.
+        for id in [1, 2, 5, 8, 9, 11] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
@@ -1079,7 +1097,7 @@ mod tests {
             [
                 "prod · Connected",
                 "my__staging · Disconnected",
-                "Manage hosts…",
+                "Manage hosts",
                 "",
                 "Connect all",
                 "",
@@ -1100,7 +1118,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(13).expect("the line of Codex");
+        let codex = before.find(9).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1116,7 +1134,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(13).expect("the same line").icon,
+            after.find(9).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1157,7 +1175,7 @@ mod tests {
         }
         let mut found = Vec::new();
         with_icon(&before, &mut found);
-        assert_eq!(found, ["Claude Code\tConnecting…", "Codex\tNot connected"]);
+        assert_eq!(found, ["Claude Code · Connecting", "Codex · Not connected"]);
     }
 
     /// With signs, each line with a state has the picture of it and no
@@ -1172,7 +1190,7 @@ mod tests {
             ..state
         };
         let mut running = signed(state());
-        running.apps[0].run = vec![Step::of("Tools", "Connecting…", Sign::Working)];
+        running.apps[0].run = vec![Step::of("Tools", "Connecting", Sign::Working)];
         let mut ids = Ids::default();
         let before = layout(&model::menu(&running), &mut ids);
 
@@ -1207,42 +1225,12 @@ mod tests {
             [
                 ("prod", Icon::sign(Sign::On), false),
                 ("my__staging", Icon::sign(Sign::Off), false),
-                ("Clients", Icon::sign(Sign::Working), true),
-                ("Claude Code", working, true),
-                ("Tools", Icon::sign(Sign::Working), true),
-                ("Codex", off, true),
+                // An app's line says its state only: nothing to click.
+                ("Claude Code", working, false),
+                ("Codex", off, false),
                 ("Local MCP bridge", Icon::sign(Sign::Off), true),
             ]
         );
-
-        assert_eq!(
-            labelled(&before, "Tools").and_then(|step| step.action.clone()),
-            None
-        );
-        // The step is done: the same line, with another picture.
-        fn labelled<'n>(node: &'n Node, label: &str) -> Option<&'n Node> {
-            if node.label == label {
-                return Some(node);
-            }
-            node.children
-                .iter()
-                .find_map(|child| labelled(child, label))
-        }
-        let step = labelled(&before, "Tools").expect("the line of the step").id;
-        running.apps[0].run = vec![Step::of("Tools", "Connected", Sign::On)];
-        let after = layout(&model::menu(&running), &mut ids);
-        let done = after.find(step).expect("the same line");
-        assert_eq!(
-            (done.label.as_str(), done.icon),
-            ("Tools", Some(Icon::sign(Sign::On)))
-        );
-        let Changes { changed, lost, .. } = changes(&before, &after);
-        assert_eq!(lost, Vec::new());
-        assert!(changed.iter().any(|(id, properties)| *id == step
-            && properties.contains(&(
-                "icon-data",
-                Property::Bytes(menu_icon(Icon::sign(Sign::On)).expect("a picture"))
-            ))));
 
         // Each sign is a PNG file of the size of a menu, and not the file
         // of another sign.
@@ -1405,13 +1393,13 @@ mod tests {
     fn an_item_keeps_its_id_while_the_menu_changes() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let connect_codex = before
-            .find(14)
+        let start_bridge = before
+            .find(12)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 23;
+        let quit = 16;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1426,17 +1414,17 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&connect_codex), Some(14));
+        assert_eq!(find(&start_bridge), Some(12));
         assert_eq!(find(&Action::Quit), Some(quit));
-        // The Cancel of Claude Code is gone, and its id is no other item.
-        assert!(after.find(12).is_none());
+        // The line of Claude Code is gone, and its id is no other item.
+        assert!(after.find(8).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
 
         // A switch keeps its id when it turns off.
         changed.at_login = false;
         let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(22).expect("the start at login");
+        let switch = after.find(15).expect("the start at login");
         assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
         assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
@@ -1466,12 +1454,12 @@ mod tests {
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(22, vec![("toggle-state", Property::Number(0))])));
+        assert!(new.contains(&(15, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
-        // The app has the steps of its run now: its submenu is read again.
-        assert_eq!(parents, [app.id]);
+        // The line of an app has no submenu: nothing to read again.
+        assert_eq!(parents, Vec::<i32>::new());
         assert_eq!(changes(&before, &before), Changes::default());
     }
 
@@ -1486,14 +1474,13 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [7, 17]);
+        assert_eq!(submenus, [7, 10]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
-        // The apps are one level down, behind the line of the clients. The
-        // hosts are lines of the top, with nothing behind them.
-        assert_eq!(unread_submenus(&tree, 2), [8, 13]);
-        assert_eq!(unread_submenus(&tree, 3), Vec::<i32>::new());
+        // The apps are lines of the clients, with nothing behind them, as
+        // the hosts are lines of the top.
+        assert_eq!(unread_submenus(&tree, 2), Vec::<i32>::new());
     }
 
     #[test]
@@ -1530,43 +1517,20 @@ mod tests {
         assert_eq!(helpers(Some("KDE")), [Helper::Kdialog, Helper::Zenity]);
         assert_eq!(helpers(None), [Helper::Zenity, Helper::Kdialog]);
         assert_eq!(
-            Helper::Zenity.question("Archestra", "Disconnect <Codex>?", "Disconnect", "Cancel"),
+            Helper::Zenity.message("Archestra", "Open the <Connect> page."),
             [
-                "--question",
+                "--info",
                 "--title=Archestra",
-                "--text=Disconnect <Codex>?",
-                "--ok-label=Disconnect",
-                "--cancel-label=Cancel",
+                "--text=Open the <Connect> page.",
                 "--no-markup",
-            ]
-        );
-        assert_eq!(
-            Helper::Kdialog.question("Archestra", "Disconnect Codex?", "Disconnect", "Cancel"),
-            [
-                "--title",
-                "Archestra",
-                "--yes-label",
-                "Disconnect",
-                "--no-label",
-                "Cancel",
-                "--yesno",
-                "Disconnect Codex?",
             ]
         );
         assert_eq!(
             Helper::Kdialog.message("Archestra", "Open the Connect page."),
             ["--title", "Archestra", "--msgbox", "Open the Connect page."]
         );
-        assert!(
-            Helper::Zenity
-                .text_file("Archestra", Path::new("/tmp/details.txt"))
-                .contains(&"--filename=/tmp/details.txt".to_owned())
-        );
         // A list: each line with its place, which the helper prints.
-        let rows = [
-            "prod · Connected".to_owned(),
-            "Add from profile…".to_owned(),
-        ];
+        let rows = ["prod · Connected".to_owned(), "Add from profile".to_owned()];
         let zenity = Helper::Zenity.list("Hosts", "Choose a host.", &rows, "Choose", "Close");
         // A name may have `&`: the text is plain, as in the other dialogs.
         assert!(zenity.starts_with(&[
@@ -1580,7 +1544,7 @@ mod tests {
             "0".to_owned(),
             "prod · Connected".to_owned(),
             "1".to_owned(),
-            "Add from profile…".to_owned(),
+            "Add from profile".to_owned(),
         ]));
         assert_eq!(
             Helper::Kdialog.list("Hosts", "Choose a host.", &rows, "Choose", "Close"),
@@ -1596,7 +1560,7 @@ mod tests {
                 "0",
                 "prod · Connected",
                 "1",
-                "Add from profile…",
+                "Add from profile",
             ]
         );
     }

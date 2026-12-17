@@ -40,13 +40,14 @@ impl Look {
                 content: Paint::Window,
                 text: Paint::WindowText,
                 secondary: Paint::GrayText,
-                details: Paint::Window,
-                details_text: Paint::WindowText,
+                panel: Paint::Window,
+                panel_text: Paint::WindowText,
                 footer: Paint::ButtonFace,
                 field: Paint::Window,
                 field_active: Paint::Window,
                 field_border: Paint::Rgb(0xe0, 0xe0, 0xe0),
                 field_line: Paint::Rgb(0x86, 0x86, 0x86),
+                error: Paint::Rgb(0xc4, 0x2b, 0x1c),
             },
             // The grey text of the system is the text of a control that is
             // off there: the second text has the colour of the text.
@@ -54,14 +55,15 @@ impl Look {
                 secondary: Paint::WindowText,
                 field_border: Paint::WindowText,
                 field_line: Paint::WindowText,
+                error: Paint::WindowText,
                 ..Self::Light.palette()
             },
             Self::Dark => Palette {
                 content: Paint::Rgb(0x2b, 0x2b, 0x2b),
                 text: Paint::Rgb(0xff, 0xff, 0xff),
                 secondary: Paint::Rgb(0xc5, 0xc5, 0xc5),
-                details: Paint::Rgb(0x1e, 0x1e, 0x1e),
-                details_text: Paint::Rgb(0xff, 0xff, 0xff),
+                panel: Paint::Rgb(0x1e, 0x1e, 0x1e),
+                panel_text: Paint::Rgb(0xff, 0xff, 0xff),
                 footer: Paint::Rgb(0x20, 0x20, 0x20),
                 // A text field of Windows 11 in dark: a little lighter than
                 // the window, and darker while the person types in it.
@@ -69,6 +71,7 @@ impl Look {
                 field_active: Paint::Rgb(0x22, 0x22, 0x22),
                 field_border: Paint::Rgb(0x45, 0x45, 0x45),
                 field_line: Paint::Rgb(0x9a, 0x9a, 0x9a),
+                error: Paint::Rgb(0xff, 0x99, 0xa4),
             },
         }
     }
@@ -90,17 +93,17 @@ pub enum Paint {
     Rgb(u8, u8, u8),
 }
 
-/// The colours of a dialog: the area of the text and the details, and the
-/// strip with the buttons under it.
+/// The colours of a dialog: the area of the text, and the strip with the
+/// buttons under it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
     pub content: Paint,
     pub text: Paint,
     /// The second text of a window: the lines under the main ones.
     pub secondary: Paint,
-    /// The box with the lines of a run.
-    pub details: Paint,
-    pub details_text: Paint,
+    /// The grey panel of the upload window of the sessions: the prompt.
+    pub panel: Paint,
+    pub panel_text: Paint,
     pub footer: Paint,
     /// The field of a dialog that asks for a text, and the same while the
     /// person types in it.
@@ -111,6 +114,8 @@ pub struct Palette {
     /// ([`accent`]).
     pub field_border: Paint,
     pub field_line: Paint,
+    /// A text that says what is wrong: the red of Windows 11.
+    pub error: Paint,
 }
 
 /// The accent colour of the person for a line or a text on the background
@@ -193,15 +198,14 @@ pub struct Area {
 }
 
 /// Where everything of a dialog goes, as a Windows 11 message dialog has
-/// it: the text (and the box of the details) on the background of the
-/// window, then a strip with the buttons on the right.
+/// it: the text on the background of the window, then a strip with the
+/// buttons on the right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DialogLayout {
     /// The size of the client area.
     pub width: i32,
     pub height: i32,
     pub text: Area,
-    pub details: Option<Area>,
     /// The field of a dialog that asks for a text: its frame, and the text
     /// in it.
     pub field: Option<Area>,
@@ -219,12 +223,11 @@ pub struct DialogLayout {
 /// wider.
 pub fn dialog_layout(
     dpi: u32,
-    details: bool,
     buttons: &[i32],
     text_height: impl FnOnce(i32) -> i32,
 ) -> DialogLayout {
     let px = |value: i32| scaled(value, dpi);
-    let width = px(if details { 560 } else { 420 });
+    let width = px(420);
     let padding = px(24);
     let text_top = px(22);
     let text_height = text_height(width - 2 * padding).max(px(20));
@@ -234,20 +237,12 @@ pub fn dialog_layout(
         right: width - padding,
         bottom: text_top + text_height,
     };
-    let details = details.then(|| Area {
-        left: padding,
-        top: text.bottom + px(14),
-        right: width - padding,
-        bottom: text.bottom + px(14) + px(200),
-    });
-    let content_bottom = details.map_or(text.bottom, |area| area.bottom);
-    let footer_top = content_bottom + px(22);
+    let footer_top = text.bottom + px(22);
     let (buttons, height) = footer(dpi, width, footer_top, buttons, px(12));
     DialogLayout {
         width,
         height,
         text,
-        details,
         field: None,
         field_text: None,
         note: None,
@@ -321,7 +316,6 @@ pub fn field_layout(
         width,
         height,
         text,
-        details: None,
         field: Some(field),
         field_text: Some(field_text),
         note,
@@ -383,43 +377,6 @@ fn footer(dpi: u32, width: i32, footer_top: i32, texts: &[i32], inset: i32) -> (
     (buttons, footer_top + strip + button_height + strip)
 }
 
-/// The style of the title of a window.
-#[cfg(windows)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextStyle {
-    /// What the person does now, or what happened: one per window.
-    Title,
-}
-
-/// A font of the window, made from the message font of the system.
-#[cfg(windows)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FontSpec {
-    /// The size of the message font times `numerator / denominator`.
-    pub numerator: i32,
-    pub denominator: i32,
-    pub semibold: bool,
-    /// The faces of fixed pitch to take, the first that the system has.
-    /// Empty: the face of the message font.
-    pub fixed_faces: &'static [&'static str],
-}
-
-#[cfg(windows)]
-impl TextStyle {
-    pub fn font(self) -> FontSpec {
-        match self {
-            Self::Title => FontSpec {
-                numerator: 4,
-                denominator: 3,
-                semibold: true,
-                fixed_faces: &[],
-            },
-        }
-    }
-}
-
-/// The space between the title of a window and the text under it, at 100%.
-const BODY_GAP: i32 = 8;
 /// The room on each side of a window, at the top, and above the strip
 /// with the buttons.
 const PADDING: i32 = 24;
@@ -436,7 +393,7 @@ pub struct HostRowLayout {
 
 /// Where everything of the hosts window goes: a text over the rows when
 /// there is one, a row for each host, then a strip with "Add from
-/// profile…" on the left and "Close" on the right.
+/// profile" on the left and "Close" on the right.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostsLayout {
     pub width: i32,
@@ -557,280 +514,239 @@ pub fn hosts_layout(
     }
 }
 
-/// The size of the review window of the sessions at 100%, when it opens,
-/// and the smallest size the person can make it.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const REVIEW_SIZE: (i32, i32) = (900, 720);
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const REVIEW_MIN_SIZE: (i32, i32) = (560, 380);
-
-/// A text of the review window of the sessions, to measure. A text with
-/// nothing to say measures 0 and takes no room.
+/// A text of the upload dialog of the sessions, to measure. A text that is
+/// not there measures 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewPiece {
+pub enum UploadPiece {
     Heading,
-    /// What the step is, or what the window waits for.
-    Text,
-    /// Under the bar of the upload: how far it is.
+    /// Under the skip list: where it is kept.
+    Note,
+    /// Why the skip list is not valid.
+    Error,
+    /// Under the bar: how far the upload is.
     Status,
-    /// What goes: the totals, and the rule files and skills.
-    Totals,
 }
 
-/// The rows of controls of a step of the review window, between its text
-/// and its list.
+/// What the upload dialog shows under its heading.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ReviewRows {
-    /// The search field, with the state of the search after it.
-    pub search: bool,
-    /// The choice of the limit: `Some` with the width of its label.
-    pub limit: Option<i32>,
-    /// The bar of the upload, and its status under it.
+pub struct UploadParts {
+    /// The check box "Leave some sessions out".
+    pub choice: bool,
+    /// The prompt and the skip list under it.
+    pub skip_list: bool,
+    /// The bar of the upload and its line.
     pub progress: bool,
-    /// Under the list: what the session that is selected holds.
-    pub preview: bool,
 }
 
-/// Where everything of the review window of the sessions goes: the heading
-/// and the text at the top, the rows of the step, the list in the room that
-/// is left (with the preview of the selected session under it, when the
-/// step has it), the line of what goes, then the strip with buttons on the
-/// left and on the right. A row the step has not is an empty area.
+/// Where everything of the upload dialog goes: the heading, the parts
+/// that it shows one under the other, then the strip with the buttons. A
+/// part that it does not show is `None`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewLayout {
+pub struct UploadLayout {
+    pub width: i32,
+    pub height: i32,
     pub heading: Area,
-    pub text: Area,
-    pub search: Area,
-    pub search_state: Area,
-    pub limit_label: Area,
-    pub limit: Area,
-    pub progress: Area,
-    pub status: Area,
-    pub list: Area,
-    pub preview: Area,
-    pub totals: Area,
+    pub leave_out: Option<Area>,
+    /// "Ask Claude in any session", with Copy at the right of its row.
+    pub ask: Option<Area>,
+    pub copy: Option<Area>,
+    pub prompt: Option<Area>,
+    pub skip_label: Option<Area>,
+    /// The frame of the skip list, as the field of a dialog has it.
+    pub skip_list: Option<Area>,
+    pub note: Option<Area>,
+    pub error: Option<Area>,
+    pub bar: Option<Area>,
+    pub status: Option<Area>,
     pub footer_top: i32,
-    /// The buttons on the left of the strip, then those on the right.
     pub buttons: Vec<Area>,
 }
 
-/// The layout of the review window in a client area of `size` at `dpi`.
-/// `left` and `right`: the width of the text of each button on each side
-/// of the strip, in pixels. `measure` gives the height of a text at a
-/// width.
-pub fn review_layout(
+/// The height of the prompt and of the skip list at 100%: a few lines
+/// each, and they scroll.
+const PROMPT_HEIGHT: i32 = 104;
+const SKIP_LIST_HEIGHT: i32 = 136;
+
+/// The layout of the upload dialog at `dpi`. `line`: the height of a line
+/// of the font. `copy`: the width of the text of Copy; `buttons`: of the
+/// texts of the buttons of the strip. `measure` gives the height of a
+/// text at a width.
+pub fn upload_layout(
     dpi: u32,
-    size: (i32, i32),
-    rows: ReviewRows,
-    left: &[i32],
-    right: &[i32],
-    measure: impl Fn(ReviewPiece, i32) -> i32,
-) -> ReviewLayout {
+    parts: UploadParts,
+    line: i32,
+    (copy, buttons): (i32, &[i32]),
+    measure: impl Fn(UploadPiece, i32) -> i32,
+) -> UploadLayout {
     let px = |value: i32| scaled(value, dpi);
-    let (width, height) = size;
+    let width = px(560);
     let padding = px(PADDING);
-    let inner = (width - 2 * padding).max(1);
-    let line = |top: i32, bottom: i32| Area {
-        left: padding,
-        top,
-        right: padding + inner,
-        bottom,
-    };
-    let none = |top: i32| line(top, top);
-    let heading = line(padding, padding + measure(ReviewPiece::Heading, inner));
-    let text_top = heading.bottom + px(BODY_GAP);
-    let text = line(text_top, text_top + measure(ReviewPiece::Text, inner));
-    let mut at = text.bottom + px(16);
-
-    let field_height = px(24);
-    let (mut search, mut search_state) = (none(at), none(at));
-    if rows.search {
-        // A text field as the dialogs have it: its frame. The text goes
-        // inside it, `FIELD_TEXT_INSET` from its sides.
-        let frame_height = px(FIELD_HEIGHT);
-        let field = (inner * 45 / 100).clamp(px(200).min(inner), px(360).max(1));
-        search = Area {
-            right: padding + field,
-            ..line(at, at + frame_height)
+    let inner = width - 2 * padding;
+    let mut bottom = px(22);
+    // The next part: `gap` under the one before, as wide as the text.
+    let mut next = |gap: i32, height: i32| {
+        let area = Area {
+            left: padding,
+            top: bottom + px(gap),
+            right: width - padding,
+            bottom: bottom + px(gap) + height,
         };
-        // The state of the search: one line, its middle on the field's.
-        let state_top = at + (frame_height - px(16)) / 2;
-        search_state = Area {
-            left: search.right + px(12),
-            ..line(state_top, state_top + px(16))
-        };
-        at = search.bottom + px(BODY_GAP);
-    }
-    let (mut limit_label, mut limit) = (none(at), none(at));
-    if let Some(label) = rows.limit {
-        let label_top = at + (field_height - px(16)) / 2;
-        limit_label = Area {
-            right: padding + label,
-            ..line(label_top, label_top + px(16))
-        };
-        limit = Area {
-            left: limit_label.right + px(8),
-            right: (limit_label.right + px(8) + px(200)).min(padding + inner),
-            ..line(at, at + field_height)
-        };
-        at = limit.bottom + px(BODY_GAP);
-    }
-    let (mut progress, mut status) = (none(at), none(at));
-    if rows.progress {
-        progress = line(at, at + px(16));
-        let status_top = progress.bottom + px(BODY_GAP);
-        status = line(status_top, status_top + measure(ReviewPiece::Status, inner));
-        at = status.bottom + px(BODY_GAP);
-    }
-    let list_top = at + px(8);
-
-    // The strip ends the window; the room left above it is the list's.
-    let button_height = px(26);
-    let strip = px(12);
-    let footer_top = height - (strip + button_height + strip);
-    let mut bottom = footer_top - px(16);
-    let mut under = |piece: ReviewPiece| {
-        let tall = measure(piece, inner);
-        let area = line(bottom - tall, bottom);
-        if tall > 0 {
-            bottom = area.top - px(BODY_GAP);
-        }
+        bottom = area.bottom;
         area
     };
-    let totals = under(ReviewPiece::Totals);
-    let bottom = bottom.max(list_top);
-    let (list, preview) = if rows.preview {
-        // The list keeps 40% of the room, and room for a few rows; the
-        // preview has the rest, to read.
-        let room = bottom - list_top;
-        let gap = px(BODY_GAP);
-        let list_height = (room * 40 / 100).max(px(110)).min(room);
-        let list = line(list_top, list_top + list_height);
-        let preview_top = (list.bottom + gap).min(bottom);
-        (list, line(preview_top, bottom))
-    } else {
-        (line(list_top, bottom), none(bottom))
-    };
-
-    let (mut buttons, _) = footer(dpi, width, footer_top, right, padding);
-    let mut at = padding;
-    let mut on_left: Vec<Area> = left
-        .iter()
-        .map(|text| {
-            let width = px(BUTTON_WIDTH).max(text + 2 * px(BUTTON_TEXT_INSET));
-            let area = Area {
-                left: at,
-                top: footer_top + strip,
-                right: at + width,
-                bottom: footer_top + strip + button_height,
-            };
-            at = area.right + px(8);
-            area
-        })
-        .collect();
-    on_left.append(&mut buttons);
-    ReviewLayout {
+    let heading = next(0, measure(UploadPiece::Heading, inner).max(line));
+    let leave_out = parts.choice.then(|| next(16, line.max(px(20))));
+    let mut layout = UploadLayout {
+        width,
+        height: 0,
         heading,
-        text,
-        search,
-        search_state,
-        limit_label,
-        limit,
-        progress,
-        status,
-        list,
-        preview,
-        totals,
-        footer_top,
-        buttons: on_left,
+        leave_out,
+        ask: None,
+        copy: None,
+        prompt: None,
+        skip_label: None,
+        skip_list: None,
+        note: None,
+        error: None,
+        bar: None,
+        status: None,
+        footer_top: 0,
+        buttons: Vec::new(),
+    };
+    if parts.choice && parts.skip_list {
+        let button_height = px(26);
+        let row = next(16, button_height);
+        let copy_width = px(BUTTON_WIDTH).max(copy + 2 * px(BUTTON_TEXT_INSET));
+        let label_top = row.top + (button_height - line) / 2;
+        layout.copy = Some(Area {
+            left: row.right - copy_width,
+            ..row
+        });
+        layout.ask = Some(Area {
+            top: label_top,
+            right: row.right - copy_width - px(8),
+            bottom: label_top + line,
+            ..row
+        });
+        layout.prompt = Some(next(8, px(PROMPT_HEIGHT)));
+        layout.skip_label = Some(next(16, line));
+        layout.skip_list = Some(next(8, px(SKIP_LIST_HEIGHT)));
+        layout.note = Some(next(8, measure(UploadPiece::Note, inner).max(line)));
+        let error = measure(UploadPiece::Error, inner);
+        layout.error = (error > 0).then(|| next(6, error));
     }
+    if parts.progress {
+        layout.bar = Some(next(16, px(16)));
+        // Two lines: the sign-in of this computer has its address.
+        layout.status = Some(next(8, measure(UploadPiece::Status, inner).max(2 * line)));
+    }
+    layout.footer_top = bottom + padding;
+    (layout.buttons, layout.height) = footer(dpi, width, layout.footer_top, buttons, padding);
+    layout
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The upload dialog: the heading and the check box; checked, the
+    /// prompt with Copy at the right of its label and the skip list grow
+    /// it; the upload has the bar and its line. At 200% everything is
+    /// twice as large.
     #[test]
-    fn the_review_list_takes_the_room_between_the_rows_and_the_lines_under_it() {
-        let measure = |piece, _| match piece {
-            ReviewPiece::Heading => 24,
-            ReviewPiece::Text => 40,
-            ReviewPiece::Status => 16,
-            ReviewPiece::Totals => 16,
-        };
-        let rows = ReviewRows {
-            search: true,
-            limit: Some(60),
-            progress: false,
-            preview: false,
-        };
-        let layout = review_layout(96, (820, 560), rows, &[60, 70], &[120, 40], measure);
-        assert_eq!(
-            layout.heading,
-            Area {
-                left: 24,
-                top: 24,
-                right: 796,
-                bottom: 48
+    fn the_upload_dialog_grows_with_the_skip_list() {
+        let measure = |piece, width| {
+            assert_eq!(width, 512);
+            match piece {
+                UploadPiece::Heading => 40,
+                UploadPiece::Note => 16,
+                UploadPiece::Error | UploadPiece::Status => 0,
             }
+        };
+        let choice = UploadParts {
+            choice: true,
+            ..UploadParts::default()
+        };
+        let small = upload_layout(96, choice, 16, (40, &[0, 0]), measure);
+        assert_eq!(small.width, 560);
+        assert_eq!((small.heading.top, small.heading.bottom), (22, 62));
+        let check = small.leave_out.expect("the check box");
+        assert_eq!((check.top, check.bottom), (78, 98));
+        assert_eq!(
+            (small.prompt, small.skip_list, small.bar),
+            (None, None, None)
         );
-        assert_eq!(layout.text.top, 56);
-        // The search field takes 45% of the width, its state the rest.
-        assert_eq!((layout.search.top, layout.search.bottom), (112, 140));
-        assert_eq!(layout.search.right - layout.search.left, 347);
-        assert_eq!(layout.search_state.left, layout.search.right + 12);
-        assert_eq!(layout.search_state.right, 796);
-        assert_eq!((layout.limit.top, layout.limit_label.right), (148, 84));
-        assert_eq!(layout.limit.left, 92);
-        assert_eq!(layout.list.top, layout.limit.bottom + 16);
-        // No progress and no preview on this step.
-        assert_eq!(layout.progress.top, layout.progress.bottom);
-        assert_eq!(layout.preview.top, layout.preview.bottom);
-        // The strip: 12 + 26 + 12 at the bottom.
-        assert_eq!(layout.footer_top, 510);
-        assert_eq!(layout.totals.bottom, 494);
-        assert_eq!(layout.list.bottom, layout.totals.top - 8);
-        // Two on the left from the padding, two on the right to it.
-        assert_eq!(layout.buttons.len(), 4);
-        assert_eq!(layout.buttons[0].left, 24);
-        assert_eq!(layout.buttons[1].left, layout.buttons[0].right + 8);
-        assert_eq!(layout.buttons[3].right, 820 - 24);
-        assert!(layout.buttons[2].right < layout.buttons[3].left);
-        // A short text keeps the smallest width of a button.
-        assert_eq!(layout.buttons[3].right - layout.buttons[3].left, 88);
+        assert_eq!(small.footer_top, 98 + 24);
+        assert_eq!(small.height, small.footer_top + 50);
+        assert_eq!(small.buttons[1].right, 560 - 24);
 
-        // The upload: the bar and its status above the list of its lines.
-        let upload = ReviewRows {
-            progress: true,
-            ..ReviewRows::default()
-        };
-        let layout = review_layout(96, (820, 560), upload, &[], &[60], measure);
-        assert_eq!(layout.search.top, layout.search.bottom);
-        assert_eq!((layout.progress.top, layout.progress.bottom), (112, 128));
-        assert_eq!((layout.status.top, layout.status.bottom), (136, 152));
-        assert_eq!(layout.list.top, 168);
+        let grown = upload_layout(
+            96,
+            UploadParts {
+                skip_list: true,
+                ..choice
+            },
+            16,
+            (40, &[0, 0]),
+            measure,
+        );
+        assert_eq!(
+            (grown.heading, grown.leave_out),
+            (small.heading, small.leave_out)
+        );
+        let copy = grown.copy.expect("Copy");
+        let ask = grown.ask.expect("the label of the prompt");
+        assert_eq!((copy.left, copy.right, copy.top), (560 - 24 - 88, 536, 114));
+        assert_eq!((ask.top, ask.bottom), (119, 135), "in the middle of Copy");
+        assert_eq!(ask.right, copy.left - 8);
+        let prompt = grown.prompt.expect("the prompt");
+        assert_eq!((prompt.top, prompt.bottom), (148, 148 + PROMPT_HEIGHT));
+        let label = grown.skip_label.expect("the label of the skip list");
+        let list = grown.skip_list.expect("the skip list");
+        let note = grown.note.expect("the note");
+        assert!(prompt.bottom < label.top && label.bottom < list.top && list.bottom < note.top);
+        assert_eq!(grown.error, None);
+        assert_eq!(grown.footer_top, note.bottom + 24);
 
-        // The sessions: the preview under the list, which keeps 40%.
-        let sessions = ReviewRows {
-            search: true,
-            preview: true,
-            ..ReviewRows::default()
-        };
-        let layout = review_layout(96, (820, 560), sessions, &[60], &[60], measure);
-        let room = layout.totals.top - 8 - layout.list.top;
-        assert_eq!(layout.list.bottom - layout.list.top, room * 40 / 100);
-        assert_eq!(layout.preview.top, layout.list.bottom + 8);
-        assert_eq!(layout.preview.bottom, layout.totals.top - 8);
-    }
+        // An error goes under the note, and the strip moves down.
+        let wrong = upload_layout(
+            96,
+            UploadParts {
+                skip_list: true,
+                ..choice
+            },
+            16,
+            (40, &[0, 0]),
+            |piece, _| if piece == UploadPiece::Error { 32 } else { 16 },
+        );
+        let error = wrong.error.expect("the error");
+        assert_eq!(error.bottom - error.top, 32);
+        assert_eq!(wrong.footer_top, error.bottom + 24);
 
-    #[test]
-    fn a_review_window_too_small_for_its_texts_keeps_an_empty_list_in_place() {
-        let rows = ReviewRows {
-            search: true,
-            ..ReviewRows::default()
-        };
-        let layout = review_layout(96, (560, 120), rows, &[], &[80], |_, _| 30);
-        assert_eq!(layout.list.bottom, layout.list.top);
+        // The upload: no check box, and two lines under the bar.
+        let upload = upload_layout(
+            96,
+            UploadParts {
+                progress: true,
+                ..UploadParts::default()
+            },
+            16,
+            (40, &[0]),
+            measure,
+        );
+        assert_eq!(upload.leave_out, None);
+        let bar = upload.bar.expect("the bar");
+        let status = upload.status.expect("the line under the bar");
+        assert_eq!((bar.top, status.top, status.bottom), (78, 102, 134));
+        assert_eq!(upload.buttons.len(), 1);
+
+        let double = upload_layout(192, choice, 32, (80, &[0, 0]), |piece, _| {
+            2 * measure(piece, 512)
+        });
+        assert_eq!(
+            (double.width, double.height),
+            (2 * small.width, 2 * small.height)
+        );
     }
 
     #[test]
@@ -846,7 +762,7 @@ mod tests {
 
     /// The hosts window: the rows one under the other, each with its
     /// buttons in the same columns at the right edge and its state left of
-    /// them; the strip with "Add from profile…" on the left and "Close" on
+    /// them; the strip with "Add from profile" on the left and "Close" on
     /// the right. At 200% everything is twice as large.
     #[test]
     fn the_hosts_window_has_its_buttons_in_columns() {
@@ -893,8 +809,8 @@ mod tests {
                 palette.content,
                 palette.text,
                 palette.secondary,
-                palette.details,
-                palette.details_text,
+                palette.panel,
+                palette.panel_text,
                 palette.footer,
             ]
             .iter()
@@ -912,7 +828,7 @@ mod tests {
         // High contrast: no grey of ours, the text of the theme.
         assert_eq!(Look::HighContrast.palette().secondary, Paint::WindowText);
         assert_eq!(Look::Light.palette().secondary, Paint::GrayText);
-        assert!(light_on_dark(dark.details_text, dark.details));
+        assert!(light_on_dark(dark.panel_text, dark.panel));
         assert_ne!(dark.content, dark.footer, "the strip of the buttons shows");
     }
 
@@ -940,7 +856,7 @@ mod tests {
     fn a_long_label_makes_its_button_of_a_dialog_wider() {
         // "Choose sessions" is about 100 px wide at 100%: wider than the
         // smallest button.
-        let layout = dialog_layout(96, false, &[100, 30], |_| 20);
+        let layout = dialog_layout(96, &[100, 30], |_| 20);
         let widths: Vec<i32> = layout
             .buttons
             .iter()
@@ -957,7 +873,7 @@ mod tests {
     #[test]
     fn a_dialog_at_150_percent_is_the_one_at_100_percent_made_larger() {
         let at = |dpi: u32| {
-            dialog_layout(dpi, false, &[0, 0], |width| {
+            dialog_layout(dpi, &[0, 0], |width| {
                 assert_eq!(width, scaled(420 - 48, dpi));
                 // Two lines of the message font.
                 scaled(32, dpi)
@@ -1001,19 +917,11 @@ mod tests {
     }
 
     #[test]
-    fn the_details_go_between_the_text_and_the_buttons() {
-        let layout = dialog_layout(96, true, &[0, 0], |_| 20);
-        let details = layout.details.expect("the box of the details");
-        assert_eq!(layout.width, 560);
-        assert_eq!(
-            (details.top, details.bottom),
-            (22 + 20 + 14, 22 + 20 + 14 + 200)
-        );
-        assert_eq!((details.left, details.right), (24, 536));
-        assert_eq!(layout.footer_top, details.bottom + 22);
+    fn a_text_of_no_height_still_gets_one_line() {
+        let layout = dialog_layout(96, &[0], |_| 0);
+        assert_eq!(layout.text.bottom, 22 + 20);
+        assert_eq!(layout.footer_top, layout.text.bottom + 22);
         assert_eq!(layout.height, layout.footer_top + 50);
-        // A text of no height still gets one line.
-        assert_eq!(dialog_layout(96, false, &[0], |_| 0).text.bottom, 22 + 20);
     }
 
     #[test]
@@ -1030,7 +938,7 @@ mod tests {
         let text = layout.field_text.expect("the text of the field");
         assert_eq!((text.left, text.right), (34, 386));
         assert_eq!((text.top, text.bottom), (45, 60));
-        assert_eq!((layout.details, layout.note), (None, None));
+        assert_eq!(layout.note, None);
         assert_eq!(layout.footer_top, 67 + 24);
         assert_eq!((layout.width, layout.height), (420, 91 + 50));
         // The buttons end where the field ends.
@@ -1058,7 +966,7 @@ mod tests {
         assert_eq!(field_frame(96, true), (8, 2));
         assert_eq!(field_frame(144, false), (12, 1));
         assert_eq!(field_frame(144, true), (12, 3));
-        assert_eq!(dialog_layout(96, false, &[0, 0], |_| 16).field, None);
+        assert_eq!(dialog_layout(96, &[0, 0], |_| 16).field, None);
     }
 
     #[test]

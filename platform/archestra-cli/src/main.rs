@@ -200,6 +200,28 @@ fn main() -> ExitCode {
             }
             code
         }
+        Command::Logout(args) => {
+            for_the_apps_with(Shown::Terminal, |host| commands::logout(&args, host))
+        }
+        Command::Parts(args) => {
+            for_the_apps_with(Shown::Terminal, |host| commands::parts(&args, host))
+        }
+        Command::Token(args) => {
+            let Some(home) = std::env::home_dir() else {
+                eprintln!("archestra: cannot find the home folder");
+                return ExitCode::FAILURE;
+            };
+            let exit =
+                commands::token(&args, &home, &mut std::io::stdout(), &mut std::io::stderr());
+            ExitCode::from(exit.code())
+        }
+        Command::RunApp(args) => match commands::run_without_llm_proxy(&args) {
+            Ok(code) => ExitCode::from(code),
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Disconnect(args) => for_the_apps(
             Shown::events(args.events),
             cancel_of_the_tray(args.cancel_on_stdin),
@@ -329,7 +351,7 @@ fn run_startup_check(words: impl Iterator<Item = String>) -> ExitCode {
     };
     startup_check::main(
         words,
-        &startup_check::Context::from_env(&home),
+        |app| startup_check::Context::from_env(&home, app),
         |app| startup_check::connection::open(&home, app),
         &mut startup_check::screen::TerminalScreen,
     )
@@ -423,7 +445,7 @@ fn for_the_apps(
 /// The end of a run with no terminal that no tray icon took: a dialog.
 fn show_end(home: &std::path::Path, end: &End) {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
-    tray::tell(home, &end.text, &end.details);
+    tray::tell(home, &end.text);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     let _ = (home, end);
 }

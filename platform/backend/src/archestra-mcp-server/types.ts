@@ -94,6 +94,8 @@ export interface ArchestraContext {
   mcpGatewayCall?: true;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container. */
   runId?: string;
+  /** The A2A run a delegated subagent's usage is recorded under; see A2AExecuteParams. */
+  usageRunId?: string;
   /** Explicit runtime tier of the calling instance, when available. */
   agentRuntimeTier?: string;
   /** Optional cancellation signal from parent chat/tool execution */

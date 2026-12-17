@@ -92,6 +92,8 @@ const groupLabel = new Map<ArchestraToolGroupId, string>(
  * with no entry has no requirement beyond its RBAC permission.
  */
 const toolAccessNotes: Partial<Record<ArchestraToolShortName, string>> = {
+  list_llm_sessions:
+    "Requires a user or service account token. Without [`log:read`](/docs/reference/permissions#log:read), lists only the caller's own sessions with previews and titles set to null.",
   get_team_statistics:
     "Requires a user or service account token. Reading every team requires [`usage:read`](/docs/reference/permissions#usage:read). Without it, a team admin reads the teams they administer and their sub-teams.",
   get_llm_usage:

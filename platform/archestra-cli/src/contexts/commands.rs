@@ -350,10 +350,8 @@ fn say_removed(removed: &Removed, terminal: &mut dyn Terminal) {
 ///
 /// - no current context: it becomes the current one;
 /// - the current context: nothing to say;
-/// - another context: commands use it from now on, with no question;
-/// - an Archestra that is no context, while another one is current: the
-///   person is asked, and a yes switches to it. With no person to ask, a
-///   line says how to switch.
+/// - another context, or an Archestra that is no context while another one
+///   is current: commands use it from now on, with no question.
 ///
 /// A file that cannot be used is one warning, and the run goes on as if it
 /// were not there. Once its address is a context, the file goes.
@@ -415,26 +413,9 @@ pub fn take_download(
         context_file::delete(&path);
         return;
     }
+    // The person downloaded the program from this Archestra a moment ago:
+    // it is used from now on, with no question.
     let host = host_of(&file.base_url);
-    // An Archestra that is a context already is used with no question: the
-    // person downloaded the program from it a moment ago.
-    if let Some(current) = current.as_ref().filter(|_| known.is_none()) {
-        if !terminal.is_interactive() {
-            terminal.say(&format!(
-                "`archestra context add {} --use` switches to the Archestra at `{host}`.",
-                crate::connect::commands::shell_word(&path.to_string_lossy())
-            ));
-            return;
-        }
-        let question = format!(
-            "This download is from the Archestra at `{host}`. Commands now use `{}` (`{}`). Use `{host}` from now on?",
-            current.name,
-            host_of(&current.base_url)
-        );
-        if !terminal.confirm(&question, true) {
-            return;
-        }
-    }
     // A deployment of a newer release line than this program's is not
     // switched to. The file stays, for the program that can.
     if let Err(newer) = line::admit(&mut contexts, &manifest) {

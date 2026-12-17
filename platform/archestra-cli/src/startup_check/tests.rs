@@ -167,6 +167,7 @@ fn setup(origin: &str) -> Setup {
     let context = Context {
         archestra_dir: dir.path().join(".archestra"),
         health_check_off: false,
+        codex_home: dir.path().join(".codex"),
     };
     let descriptor = serde_json::json!({
         "format": 1,
@@ -259,8 +260,22 @@ fn parses_the_words_of_the_function() {
         .map(|invocation| (invocation.action, invocation.shell)),
         Some((Action::AfterExit, Shell::PowerShell))
     );
+    assert_eq!(
+        parse(words(&[
+            "run",
+            "codex",
+            "--shell",
+            "sh",
+            "--protocol",
+            "1",
+            "--",
+            "exec"
+        ]))
+        .map(|invocation| (invocation.app, invocation.app_arguments)),
+        Some(("codex".to_owned(), words(&["exec"])))
+    );
     for bad in [
-        &["run", "codex", "--shell", "sh", "--protocol", "1"][..],
+        &["run", "gemini", "--shell", "sh", "--protocol", "1"][..],
         &["run", "claude-code", "--shell", "fish", "--protocol", "1"],
         &["run", "claude-code", "--shell", "sh", "--protocol", "2"],
         &["run", "claude-code", "--shell", "sh"],
@@ -309,7 +324,7 @@ fn starts_plainly_without_a_descriptor_or_a_receipt() {
 
     let empty = Context {
         archestra_dir: setup.context.archestra_dir.join("nothing"),
-        health_check_off: false,
+        ..setup.context.clone()
     };
     let mut connected = StandIn::with(&["tools"]);
     assert_eq!(
@@ -747,4 +762,359 @@ fn the_refresh_runs_once_a_day_for_skills_with_a_person() {
     );
     std::fs::write(&due.stamp, "999999\n").unwrap();
     assert!(refresh_due(&after(&[]), &setup.context, &skills, 1_000_000).is_none());
+}
+
+#[test]
+fn each_app_has_its_own_switch() {
+    let home = Path::new("/home/a");
+    let environment = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| std::ffi::OsString::from(value))
+        }
+    };
+    let codex_off = environment(&[("ARCHESTRA_CODEX_GUARD", "0")]);
+    assert!(Context::new(home, "codex", codex_off).health_check_off);
+    assert!(!Context::new(home, "claude-code", codex_off).health_check_off);
+    let claude_off = environment(&[("ARCHESTRA_CLAUDE_GUARD", "0")]);
+    assert!(Context::new(home, "claude-code", claude_off).health_check_off);
+    assert!(!Context::new(home, "codex", claude_off).health_check_off);
+    let on = environment(&[("ARCHESTRA_CODEX_GUARD", "1")]);
+    assert!(!Context::new(home, "codex", on).health_check_off);
+
+    assert_eq!(
+        Context::new(home, "codex", environment(&[])).codex_home,
+        home.join(".codex")
+    );
+    assert_eq!(
+        Context::new(home, "codex", environment(&[("CODEX_HOME", "")])).codex_home,
+        home.join(".codex")
+    );
+    assert_eq!(
+        Context::new(home, "codex", environment(&[("CODEX_HOME", "/elsewhere")])).codex_home,
+        Path::new("/elsewhere")
+    );
+}
+
+/// A Codex setup: the proxy with direct tool calls, the gateway, skills.
+fn codex_setup(origin: &str) -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let context = Context {
+        archestra_dir: dir.path().join(".archestra"),
+        health_check_off: false,
+        codex_home: dir.path().join("codex-home"),
+    };
+    let descriptor = serde_json::json!({
+        "format": 1,
+        "clientId": "codex",
+        "label": "Codex",
+        "appName": "Archestra",
+        "origin": origin,
+        "command": "codex",
+        "promptName": "Codex",
+        "toolPrefix": "archestra__",
+        "utilitySubcommands": ["login", "mcp"],
+        "nonInteractiveArgs": ["exec"],
+        "resources": [
+            { "part": "proxy", "label": "LLM proxy (OpenAI)", "failName": "LLM proxy (p-1)", "query": "llm", "ref": "p-1" },
+            { "part": "tools", "label": "MCP gateway (prod_gateway)", "failName": "MCP gateway (prod-gateway)", "query": "mcp", "ref": "prod-gateway" },
+            { "part": "skills", "label": "Skills (acme)", "failName": "skills (acme)", "query": null, "ref": null }
+        ],
+        "prompt": { "skipSubcommands": ["debug"], "skipFlags": ["--help"], "style": "codexDeveloperInstructions" },
+        "instructions": { "url": format!("{origin}/v1/connection-instructions"), "token": "cmi1_secret" },
+        "refresh": {
+            "marketplace": "acme",
+            "plugins": ["tools"],
+            "commands": [
+                ["plugin", "marketplace", "upgrade", "acme"],
+                ["plugin", "remove", "tools@acme"],
+                ["plugin", "add", "tools@acme"]
+            ]
+        },
+        "permissions": null,
+        "directTools": true
+    });
+    let path = descriptor::descriptor_path(&context.archestra_dir, "codex");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, descriptor.to_string()).unwrap();
+    Setup { _dir: dir, context }
+}
+
+fn codex_invocation(tty: bool, arguments: &[&str]) -> Invocation {
+    Invocation {
+        app: "codex".into(),
+        ..invocation(tty, arguments)
+    }
+}
+
+const CODEX_CATALOG: &str = r#"{"models":[{"slug":"gpt-5","tool_mode":"code_mode_only"}]}"#;
+
+/// Codex's model catalog from a stand-in: the calls it got, and its answer.
+fn codex_models(answer: Option<&'static str>) -> (Arc<Mutex<Vec<String>>>, Arc<catalog::Runner>) {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = calls.clone();
+    let runner = move |command: &str, arguments: &[&str], _: Duration| {
+        seen.lock()
+            .unwrap()
+            .push(format!("{command} {}", arguments.join(" ")));
+        answer.map(|text| text.as_bytes().to_vec())
+    };
+    (calls, Arc::new(runner))
+}
+
+fn codex_check(
+    setup: &Setup,
+    connection: &mut StandIn,
+    arguments: &[&str],
+    answer: Option<&'static str>,
+) -> (Answer, Vec<String>) {
+    let (calls, models) = codex_models(answer);
+    let answer = check_with(
+        &codex_invocation(false, arguments),
+        &setup.context,
+        connection,
+        &mut FakeScreen::never(),
+        models,
+    );
+    let calls = calls.lock().unwrap().clone();
+    (answer, calls)
+}
+
+fn catalog_file(setup: &Setup) -> PathBuf {
+    descriptor::model_catalog_path(&setup.context.archestra_dir, "codex")
+}
+
+fn direct_arguments(catalog: Option<&Path>) -> Vec<String> {
+    let mut arguments: Vec<String> = [
+        "-c",
+        "features.code_mode_host=false",
+        "-c",
+        "web_search=\"disabled\"",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(file) = catalog {
+        arguments.push("-c".to_owned());
+        arguments.push(format!(
+            "model_catalog_json={}",
+            prompt::toml_basic_string(&file.to_string_lossy())
+        ));
+    }
+    arguments
+}
+
+/// A quiet launch shows no screen and asks the deployment nothing: with
+/// the LLM proxy it passes the arguments for direct tool calls and the
+/// model catalog, with no prompt and no instructions; without the proxy it
+/// starts the app plainly.
+#[test]
+fn a_quiet_codex_launch_only_makes_the_tool_calls_direct() {
+    let server = Server::new();
+    let setup = codex_setup(&server.start());
+    let path = descriptor::descriptor_path(&setup.context.archestra_dir, "codex");
+    let mut descriptor: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    descriptor["quiet"] = serde_json::json!(true);
+    std::fs::write(&path, descriptor.to_string()).unwrap();
+
+    let mut connection = StandIn::with(&["tools", "proxy", "skills", "launch"]);
+    let (calls, models) = codex_models(Some(CODEX_CATALOG));
+    let mut screen = FakeScreen::never();
+    let answer = check_with(
+        &codex_invocation(true, &[]),
+        &setup.context,
+        &mut connection,
+        &mut screen,
+        models,
+    );
+    assert!(answer.run);
+    assert_eq!(
+        answer.prepend,
+        direct_arguments(Some(&catalog_file(&setup)))
+    );
+    assert!(answer.append.is_empty() && answer.messages.is_empty());
+    assert_eq!(screen.shown, 0);
+    assert_eq!(server.health_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+
+    // No proxy: nothing to pass.
+    let mut connection = StandIn::with(&["tools", "launch"]);
+    let (answer, _) = codex_check(&setup, &mut connection, &[], Some(CODEX_CATALOG));
+    assert!(answer.run && answer.prepend.is_empty());
+}
+
+#[test]
+fn a_codex_launch_calls_tools_directly_and_gets_the_instructions() {
+    let server = Server::new();
+    let setup = codex_setup(&server.start());
+    std::fs::create_dir_all(&setup.context.codex_home).unwrap();
+    std::fs::write(
+        setup.context.codex_home.join("config.toml"),
+        "developer_instructions = \"Mine \\\"first\\\".\"\n",
+    )
+    .unwrap();
+    let mut connection = StandIn::with(&["tools", "proxy", "skills", "launch"]);
+    let (answer, calls) = codex_check(
+        &setup,
+        &mut connection,
+        &["fix the bug"],
+        Some(CODEX_CATALOG),
+    );
+    assert_eq!(calls, ["codex debug models -c model_provider=\"openai\""]);
+    let mut expected = direct_arguments(Some(&catalog_file(&setup)));
+    expected.extend([
+        "-c".to_owned(),
+        "developer_instructions=\"Mine \\\"first\\\".\\n\\nUse the gateway.\"".to_owned(),
+    ]);
+    assert_eq!(answer.prepend, expected);
+    assert!(answer.messages.is_empty());
+    assert_eq!(
+        server.health_queries.lock().unwrap().as_slice(),
+        ["mcp=prod-gateway&llm=p-1"]
+    );
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(catalog_file(&setup)).unwrap()).unwrap();
+    assert_eq!(written["models"][0]["tool_mode"], "direct");
+    assert_eq!(written["models"][0]["supports_search_tool"], false);
+
+    // The next launch of the day uses the same catalog. A profile of the
+    // user's own keeps its own instructions.
+    let mut connection = StandIn::with(&["tools", "proxy"]);
+    let (answer, calls) = codex_check(&setup, &mut connection, &["-p", "fast"], None);
+    assert!(calls.is_empty());
+    assert_eq!(
+        answer.prepend,
+        direct_arguments(Some(&catalog_file(&setup)))
+    );
+}
+
+#[test]
+fn a_codex_catalog_that_cannot_be_built_leaves_out_only_its_argument() {
+    let server = Server::new();
+    let setup = codex_setup(&server.start());
+    let mut connection = StandIn::with(&["proxy"]);
+    let (answer, calls) = codex_check(&setup, &mut connection, &[], None);
+    assert_eq!(
+        calls,
+        [
+            "codex debug models -c model_provider=\"openai\"",
+            "codex debug models --bundled"
+        ]
+    );
+    // No gateway: no instructions.
+    assert_eq!(answer.prepend, direct_arguments(None));
+    assert!(answer.run);
+    assert!(!catalog_file(&setup).exists());
+}
+
+#[test]
+fn codex_without_the_proxy_keeps_its_own_tool_calls() {
+    let server = Server::new();
+    let setup = codex_setup(&server.start());
+    let mut connection = StandIn::with(&["tools"]);
+    let (answer, calls) = codex_check(&setup, &mut connection, &[], Some(CODEX_CATALOG));
+    assert!(calls.is_empty());
+    assert_eq!(
+        answer.prepend,
+        ["-c", "developer_instructions=\"Use the gateway.\""]
+    );
+
+    // The proxy disconnected on the screen: no direct tool calls either.
+    struct DropProxy;
+    impl Screen for DropProxy {
+        fn show(
+            &mut self,
+            _: ScreenView<'_>,
+            connection: &mut dyn Connection,
+        ) -> Option<ScreenEnd> {
+            connection.disconnect_parts(&["proxy"]).unwrap();
+            Some(ScreenEnd::default())
+        }
+    }
+    let (_, models) = codex_models(Some(CODEX_CATALOG));
+    let mut connection = StandIn::with(&["tools", "proxy"]);
+    let answer = check_with(
+        &codex_invocation(true, &[]),
+        &setup.context,
+        &mut connection,
+        &mut DropProxy,
+        models,
+    );
+    assert_eq!(
+        answer.prepend,
+        ["-c", "developer_instructions=\"Use the gateway.\""]
+    );
+}
+
+#[test]
+fn a_codex_utility_or_its_switch() {
+    let server = Server::new();
+    let setup = codex_setup(&server.start());
+    let mut connection = StandIn::with(&["tools", "proxy"]);
+    let (answer, calls) = codex_check(&setup, &mut connection, &["login"], Some(CODEX_CATALOG));
+    assert_eq!(answer, Answer::start_plainly());
+    assert!(calls.is_empty());
+
+    // ARCHESTRA_CODEX_GUARD=0: no health check, the arguments stay.
+    let context = Context {
+        health_check_off: true,
+        ..setup.context.clone()
+    };
+    let (_, models) = codex_models(Some(CODEX_CATALOG));
+    let mut screen = FakeScreen::never();
+    let answer = check_with(
+        &codex_invocation(true, &["exec", "hi"]),
+        &context,
+        &mut connection,
+        &mut screen,
+        models,
+    );
+    assert_eq!(screen.shown, 0);
+    assert_eq!(server.health_calls.load(Ordering::SeqCst), 0);
+    let mut expected = direct_arguments(Some(&catalog_file(&setup)));
+    expected.extend([
+        "-c".to_owned(),
+        "developer_instructions=\"Use the gateway.\"".to_owned(),
+    ]);
+    assert_eq!(answer.prepend, expected);
+}
+
+#[test]
+fn the_codex_refresh_runs_the_commands_of_its_descriptor() {
+    let setup = codex_setup("http://127.0.0.1:9");
+    let after = Invocation {
+        action: Action::AfterExit,
+        ..codex_invocation(false, &[])
+    };
+    let due = refresh_due(
+        &after,
+        &setup.context,
+        &StandIn::with(&["skills"]),
+        1_000_000,
+    )
+    .unwrap();
+    assert_eq!(due.command, "codex");
+    assert_eq!(
+        refresh::commands(&due.refresh),
+        [
+            vec!["plugin", "marketplace", "upgrade", "acme"],
+            vec!["plugin", "remove", "tools@acme"],
+            vec!["plugin", "add", "tools@acme"],
+        ]
+    );
+    let exec = Invocation {
+        action: Action::AfterExit,
+        ..codex_invocation(false, &["exec", "hi"])
+    };
+    assert!(
+        refresh_due(
+            &exec,
+            &setup.context,
+            &StandIn::with(&["skills"]),
+            1_000_000
+        )
+        .is_none()
+    );
 }

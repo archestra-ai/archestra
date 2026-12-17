@@ -71,3 +71,51 @@ for (const [customer, diagnostics] of [
     }
   });
 }
+
+test("a link to a caller's span neither decides nor loses the sampling of a session span", async () => {
+  const exported = new InMemorySpanExporter();
+  const provider = new BasicTracerProvider({
+    sampler: new PipelineSampler(
+      new ParentBasedSampler({ root: new AlwaysOnSampler() }),
+      new ParentBasedSampler({ root: new AlwaysOffSampler() }),
+      false,
+    ),
+    spanProcessors: [
+      new PipelineSpanProcessor(new SimpleSpanProcessor(exported), "otlp"),
+    ],
+  });
+  try {
+    // The caller did not sample its span; the session span is a root of its
+    // own trace, so the root decision applies and the link is kept.
+    const caller = {
+      traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+      spanId: "00f067aa0ba902b7",
+      traceFlags: 0,
+      isRemote: true,
+    };
+    provider
+      .getTracer("test")
+      .startSpan(
+        "chat agent",
+        {
+          attributes: { "route.category": "a2a" },
+          links: [
+            {
+              context: caller,
+              attributes: { "archestra.link.kind": "caller" },
+            },
+          ],
+        },
+        ROOT_CONTEXT,
+      )
+      .end();
+    await provider.forceFlush();
+    const [span] = exported.getFinishedSpans();
+    expect(span.spanContext().traceId).not.toBe(caller.traceId);
+    expect(span.links).toMatchObject([
+      { context: caller, attributes: { "archestra.link.kind": "caller" } },
+    ]);
+  } finally {
+    await provider.shutdown();
+  }
+});

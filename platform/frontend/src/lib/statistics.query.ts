@@ -12,6 +12,7 @@ import { throwOnApiError } from "@/lib/utils/api";
 const {
   getTeamStatistics,
   getAgentStatistics,
+  getModelStatistics,
   getMyStatistics,
   getMyUsageBreakdown,
   getCostSavingsStatistics,
@@ -48,6 +49,28 @@ export function useProxyCostStatistics({
     },
     enabled,
     staleTime: 60_000,
+  });
+}
+
+/** Requests, tokens and cost per model across the organization. */
+export function useModelStatistics({
+  timeframe,
+  enabled = true,
+}: {
+  timeframe: StatisticsTimeFrame;
+  enabled?: boolean;
+}) {
+  return useQuery({
+    queryKey: ["statistics", "models", timeframe],
+    queryFn: async () => {
+      const { data, error } = await getModelStatistics({
+        query: { timeframe },
+      });
+      throwOnApiError(error, { toastOnError: false });
+      return data ?? [];
+    },
+    enabled,
+    ...statisticsRefresh(timeframe),
   });
 }
 

@@ -13,7 +13,13 @@ import {
   type SubagentModelTier,
   type SupportedProvider,
 } from "@archestra/shared";
-import type { ModelMessage, UIMessage, UIMessageChunk, UserContent } from "ai";
+import type {
+  ModelMessage,
+  OnToolCallFinishEvent,
+  UIMessage,
+  UIMessageChunk,
+  UserContent,
+} from "ai";
 import {
   consumeStream as consumeReadableStream,
   convertToModelMessages,
@@ -63,6 +69,7 @@ import {
   ModelModel,
 } from "@/models";
 import type { SubagentBinding } from "@/openappa/subagent-binding";
+import { errorMessage } from "@/routes/chat/error-message";
 import {
   formatUnavailableToolErrorDetails,
   getUnavailableToolErrorDetails,
@@ -74,7 +81,10 @@ import { usesStepPromptCache } from "@/routes/chat/normalization/apply-prompt-ca
 import { chatAttachmentInlineByteLimit } from "@/routes/chat/normalization/enforce-request-size-limit";
 import { prepareMessagesForProvider } from "@/routes/chat/normalization/prepare-for-provider";
 import { buildOllamaNativeProviderOptions } from "@/routes/chat/ollama-native-params";
-import { createToolCallRepair } from "@/routes/chat/tool-call-repair";
+import {
+  createInvalidToolInputTracker,
+  createToolCallRepair,
+} from "@/routes/chat/tool-call-repair";
 import {
   type A2AOAuthExecution,
   authorizeA2AOAuthExecution,
@@ -193,6 +203,13 @@ interface A2AExecuteParamsBase {
   scheduleTriggerRunId?: string;
   /** The calling agent run's task ID or run ID, when dispatched from a runtime container or chat. */
   runId?: string;
+  /**
+   * The A2A run this execution's LLM calls and tool executions are recorded
+   * under (`run_id` on both log tables), so usage can be read back per run.
+   * Set by the A2A protocol surface and inherited by delegated subagents;
+   * unlike `runId` it may name a send that has no task.
+   */
+  usageRunId?: string;
 
   /**
    * History of UI messages needed for persistance at new UIMessage generation
@@ -428,6 +445,7 @@ export async function executeA2AMessage(
       abortSignal,
       scheduleTriggerRunId,
       runId: params.runId,
+      usageRunId: params.usageRunId,
       generatedImages,
       // Forward the same bridge so a nested delegation's tool calls surface too,
       // attributed to the nested delegation call (recursion through the chain).
@@ -485,6 +503,7 @@ export async function executeA2AMessage(
       model: selectedModel,
       provider,
       sessionId,
+      runId: params.usageRunId,
       source,
       externalAgentId: delegationChain,
       agentLlmApiKeyId: llmApiKeyId,
@@ -638,6 +657,7 @@ export async function executeA2AMessage(
         model: selectedModel,
         provider,
         sessionId,
+        runId: params.usageRunId,
         source: "a2a:compaction",
         externalAgentId: delegationChain,
         agentLlmApiKeyId: llmApiKeyId,
@@ -682,9 +702,21 @@ export async function executeA2AMessage(
       provider === "gemini" && isGeminiImageGenerationModel(selectedModel)
         ? { google: { responseModalities: ["TEXT", "IMAGE"] } }
         : undefined;
+    const invalidToolInput = createInvalidToolInputTracker();
+    // Errors thrown by a tool's execute (an MCP timeout, an upstream 5xx)
+    // reach toUIMessageStream's onError like stream errors do; tracking them
+    // lets that handler return them as tool-level errors, as chat does,
+    // instead of failing the run.
+    const toolExecutionErrors = new Set<unknown>();
     const baseConfig = {
       model,
       system: systemPrompt,
+      experimental_transform: invalidToolInput.transform,
+      experimental_onToolCallFinish: (event: OnToolCallFinishEvent) => {
+        if (!event.success) {
+          toolExecutionErrors.add(event.error);
+        }
+      },
       // Omit tools for a model that can't take them (Gemini's image models),
       // as chat does, instead of letting the provider reject the turn. An
       // unknown capability is assumed supported.
@@ -693,11 +725,15 @@ export async function executeA2AMessage(
         stepCountIs(MAX_AGENT_STEPS),
         repeatCeilingStopCondition(repeatTracker),
       ],
-      // Feeds the repeat ceiling above the one call shape it cannot otherwise
-      // see: a tool that is not in the tool list never reaches an execute
-      // wrapper, so nothing fingerprints it.
-      onStepFinish: (step: StepResult<ToolSet>) =>
-        recordUnavailableToolCallStep(repeatTracker, step),
+      // Feeds the repeat ceiling the call shapes it cannot otherwise see: a
+      // tool that is not in the tool list, and arguments that stay invalid
+      // after repair, never reach an execute wrapper, so nothing fingerprints
+      // them. Without this a model resending the same bad arguments loops
+      // until the step limit.
+      onStepFinish: (step: StepResult<ToolSet>) => {
+        recordUnavailableToolCallStep(repeatTracker, step);
+        repeatTracker.recordInvalidInputStep(step.toolCalls);
+      },
       abortSignal,
       // A malformed tool call is a model mistake, not a caller mistake, so it
       // must not end the run. Headless surfaces (ChatOps, scheduled runs,
@@ -720,6 +756,7 @@ export async function executeA2AMessage(
                 model: selectedModel,
                 provider,
                 sessionId,
+                runId: params.usageRunId,
                 source: "a2a:tool_call_repair",
                 externalAgentId: delegationChain,
                 agentLlmApiKeyId: llmApiKeyId,
@@ -852,6 +889,16 @@ export async function executeA2AMessage(
               responseUiMessage = responseMessage;
             },
             onError: (error) => {
+              // Arguments no repair could fix: the SDK already reports them to
+              // the model as a tool error and continues, so this must not end
+              // the run. Headless runs have no one to retry by hand.
+              if (invalidToolInput.isInvalidToolInput(error)) {
+                logger.info(
+                  { agentId: agent.id, error: errorMessage(error) },
+                  "Returning invalid tool input as tool-level error in A2A execution",
+                );
+                return errorMessage(error);
+              }
               // a nonexistent-tool call is recoverable: the SDK already feeds the
               // tool-error back to the model and continues the loop, so return the
               // recovery text as the part's errorText instead of killing the run
@@ -863,6 +910,20 @@ export async function executeA2AMessage(
                   "Returning unavailable tool error as tool-level error in A2A execution",
                 );
                 return formatUnavailableToolErrorDetails(unavailableToolError);
+              }
+              // A tool's execute threw: the SDK already gave the model a
+              // tool-error result and continues, so the run must go on. A
+              // ProviderError (a subagent's model failed) is rethrown by the
+              // delegation tool to fail this run, so it stays fatal.
+              if (
+                toolExecutionErrors.has(error) &&
+                !(error instanceof ProviderError)
+              ) {
+                logger.info(
+                  { agentId: agent.id, error: errorMessage(error) },
+                  "Returning tool execution error as tool-level error in A2A execution",
+                );
+                return errorMessage(error);
               }
               logger.error(
                 { agentId: agent.id, error },
@@ -1119,6 +1180,18 @@ export function createLiveSubagentToolCallEmitter(params: {
   const calls = new Map<string, { toolName: string; input: unknown }>();
   return (chunk) => {
     switch (chunk.type) {
+      case "tool-input-error": {
+        const call = { toolName: chunk.toolName, input: chunk.input };
+        calls.set(chunk.toolCallId, call);
+        bridge.emit({
+          parentToolCallId,
+          toolCallId: chunk.toolCallId,
+          ...call,
+          state: "output-error",
+          errorText: chunk.errorText,
+        });
+        return;
+      }
       case "tool-input-available": {
         const call = { toolName: chunk.toolName, input: chunk.input };
         calls.set(chunk.toolCallId, call);

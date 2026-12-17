@@ -47,13 +47,25 @@ export const A2ATaskFailureSchema = z.object({
 });
 export type A2ATaskFailure = z.infer<typeof A2ATaskFailureSchema>;
 
+/**
+ * W3C trace context of the request that started a task, kept for a caller
+ * whose spans continue its own trace (an OAuth client's `a2aTraceMode`).
+ */
+export const A2ATaskTraceContextSchema = z.object({
+  traceparent: z.string(),
+  tracestate: z.string().optional(),
+});
+export type A2ATaskTraceContext = z.infer<typeof A2ATaskTraceContextSchema>;
+
 export const SelectA2ATaskSchema = createSelectSchema(schema.a2aTasksTable, {
   state: A2ATaskStateSchema,
   failure: A2ATaskFailureSchema.nullable(),
+  traceContext: A2ATaskTraceContextSchema.nullable(),
 });
 export const InsertA2ATaskSchema = createInsertSchema(schema.a2aTasksTable, {
   state: A2ATaskStateSchema,
   failure: A2ATaskFailureSchema.nullable().optional(),
+  traceContext: A2ATaskTraceContextSchema.nullable().optional(),
 }).omit({
   id: true,
   createdAt: true,

@@ -1,14 +1,15 @@
-//! The Claude Code sessions in the tray icon: "Dreamer upload" in the menu
-//! opens their window. Its wizard chooses the sessions, its last step runs
-//! the upload as `archestra sessions upload` and shows how it goes, and the
-//! window shows an upload that runs when it opens. What goes and what stays
+//! The Claude Code sessions in the tray icon: "Upload sessions" in the menu
+//! opens their dialog ([`crate::tray::upload_dialog`]). It counts the new
+//! sessions, lets the person leave some out with the skip list, runs the
+//! upload as `archestra sessions upload --now` and shows how it goes. The
+//! dialog shows an upload that runs when it opens. What goes and what stays
 //! is the work of [`crate::sessions`]; the tray icon only shows it.
 
-use super::{
-    Cancel, Job, Notice, Question, Ran, Seams, current, end, no_current, plain, product, product_of,
-};
-use crate::sessions::{self, Outcome, Progress, Review, SessionState, UPLOAD_ARGS};
-use crate::tray::model::DREAMER_UPLOAD;
+use std::path::PathBuf;
+
+use super::{Cancel, Job, Ran, Seams, current, end, no_current, plain, product, product_of};
+use crate::sessions::{self, Outcome, Pending, Progress, UPLOAD_ARGS};
+use crate::tray::model::UPLOAD_SESSIONS;
 use crate::tray::status::{End, RunStatus};
 
 /// The key of the status window of the upload among the windows of the
@@ -19,91 +20,71 @@ pub const SESSIONS_KEY: &str = "claude-code-sessions";
 /// (`archestra sessions upload`): its window shows the last one.
 const UPLOADING: &str = "Uploading ";
 
-/// What the review window of the sessions needs: a wizard in three steps,
-/// the projects, the sessions of those selected, and the upload.
-pub struct ReviewWindow {
-    /// The title of the window: the product.
+/// What the dialog of the upload needs.
+pub struct UploadDialog {
+    /// The title of the dialog: the product.
     pub title: String,
     /// The Archestra the sessions go to: the product.
     pub target: String,
-    /// Reads the sessions. The window calls it off its own thread, once:
-    /// the first read hashes every file of the sessions. `Err`: why it
-    /// could not, for a person.
-    pub load: Box<dyn FnOnce() -> Result<Review, String> + Send>,
-    /// How far the upload is now ([`sessions::current_progress`]), for its
-    /// step.
+    /// The home folder, where the skip list is.
+    pub home: PathBuf,
+    /// Reads the sessions that would go. The dialog calls it off its own
+    /// thread, once: the first read hashes every file of the sessions.
+    /// `Err`: why it could not, for a person.
+    pub load: Box<dyn FnOnce() -> Result<Pending, String> + Send>,
+    /// How far the upload is now ([`sessions::current_progress`]).
     pub progress: Box<dyn Fn() -> Option<Progress> + Send>,
 }
 
-/// The review as the person confirmed it, and the window, whose last step
-/// shows the upload.
+/// Upload was pressed: the dialog, which shows the upload from now on.
 pub struct Confirmed {
-    pub review: Review,
     pub view: Box<dyn UploadView>,
 }
 
-/// The last step of the review window: the upload, as it goes.
+/// The dialog as it shows the upload.
 pub trait UploadView: Send {
-    /// The Stop button of the window stops the upload with this.
+    /// The Stop button of the dialog stops the upload with this.
     fn watch(&self, cancel: &Cancel);
     /// A line that the upload printed.
     fn line(&self, text: &str);
     /// The upload ended, or did not start.
     fn ended(&self, end: &End);
-    /// The person has not closed the window.
+    /// The person has not closed the dialog.
     fn is_open(&self) -> bool;
 }
 
-/// "Dreamer upload": the window of the sessions. What the person confirms in its
-/// wizard is kept, and the sessions that it approved go at once, in its
-/// last step. The window itself shows an upload that runs when it opens,
-/// and comes to the front when it is open already.
-pub fn review(seams: &Seams<'_>) {
+/// "Upload sessions": the dialog. When the person presses Upload, the
+/// sessions go at once and the dialog shows how. The dialog itself shows
+/// an upload that runs when it opens, and comes to the front when it is
+/// open already.
+pub fn upload(seams: &Seams<'_>) {
     let home = seams.env.home();
     let Some(context) = current(home) else {
         return seams.desktop.notify(no_current(home));
     };
     let product = product_of(&context);
     let read_home = home.to_owned();
-    let window = ReviewWindow {
+    let dialog = UploadDialog {
         title: product.clone(),
         target: product.clone(),
+        home: home.to_owned(),
         load: Box::new(move || {
-            sessions::load_review(&read_home).map_err(|error| plain(&error.to_string()))
+            sessions::pending(&read_home).map_err(|error| plain(&error.to_string()))
         }),
         progress: {
             let home = home.to_owned();
             Box::new(move || sessions::current_progress(&home))
         },
     };
-    let Some(Confirmed { review, view }) = seams.desktop.review_sessions(window) else {
+    let Some(Confirmed { view }) = seams.desktop.upload_sessions(dialog) else {
         return;
     };
-    let view = view.as_ref();
-    if let Err(error) = sessions::apply_review(home, &review) {
-        let end = End::operation_failed(
-            "Your choice was not kept".to_owned(),
-            Some(plain(&error.to_string())),
-        );
-        return show_end(seams, view, &end);
-    }
-    if review.to_upload() == 0 {
-        let title = "Your choice is kept".to_owned();
-        let body = "No session waits for the upload.".to_owned();
-        let end = End {
-            text: format!("{title}. {body}"),
-            failed: false,
-            title,
-            body: Some(body),
-        };
-        return show_end(seams, view, &end);
-    }
-    upload_in(seams, view);
+    upload_in(seams, view.as_ref());
 }
 
-/// The upload, in the last step of the window: Stop ends it where it is,
-/// what went stays, and the next upload sends the rest. With the window
-/// closed, a notification tells the end.
+/// The upload, in the dialog: Stop ends it where it is, what went stays,
+/// and the next upload sends the rest. With the dialog closed, a
+/// notification tells the end.
 fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
     let home = seams.env.home();
     let cancel = Cancel::default();
@@ -112,7 +93,7 @@ fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
         return view.ended(&End::operation_failed(
             "Another upload runs".to_owned(),
             Some(format!(
-                "Close this window and choose {DREAMER_UPLOAD} again to see how far it is."
+                "Close this dialog and choose {UPLOAD_SESSIONS} again to see how far it is."
             )),
         ));
     };
@@ -143,18 +124,6 @@ fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
         seams.desktop.status_changed(&tracked);
     } else {
         end(seams, &tracked, outcome, ran.cancelled);
-    }
-}
-
-/// The end in the review window, or in a notification when it is closed.
-fn show_end(seams: &Seams<'_>, view: &dyn UploadView, end: &End) {
-    view.ended(end);
-    if !view.is_open() {
-        seams.desktop.notify(Notice {
-            text: end.text.clone(),
-            details: Vec::new(),
-            failed: end.failed,
-        });
     }
 }
 
@@ -226,29 +195,6 @@ pub fn watched_end(progress: Option<&Progress>, product: &str) -> End {
     End::operation(title, body, &RunStatus::operation("", product))
 }
 
-/// What the sessions of the review are now, and how the last upload
-/// ended: the first lines of the window.
-pub fn state_line(review: &Review, progress: Option<&Progress>) -> String {
-    let (mut uploaded, mut waiting, mut to_review, mut left_out) = (0, 0, 0, 0);
-    for row in &review.rows {
-        match row.state {
-            SessionState::New | SessionState::Changed => to_review += 1,
-            SessionState::Waiting | SessionState::Uploading => waiting += 1,
-            SessionState::Uploaded => uploaded += 1,
-            SessionState::Excluded => left_out += 1,
-            SessionState::Later => {}
-        }
-    }
-    let mut text = format!(
-        "Now: {uploaded} uploaded, {waiting} waiting for the upload, {to_review} to review, {left_out} left out."
-    );
-    if let Some(progress) = progress.filter(|progress| !progress.is_running()) {
-        text.push(' ');
-        text.push_str(&progress.line());
-    }
-    text
-}
-
 /// "1 session", "3 sessions".
 fn sessions_word(count: usize) -> String {
     match count {
@@ -258,26 +204,11 @@ fn sessions_word(count: usize) -> String {
 }
 
 /// At the first start of the tray icon with a context, and once for each
-/// context: the question whether to choose
-/// the sessions to upload now ([`sessions::take_offer`] says when).
+/// context: the upload dialog opens, with no question first
+/// ([`sessions::take_offer`] says when). Nothing goes before the person
+/// presses Upload.
 pub fn offer(seams: &Seams<'_>) {
-    if seams
-        .desktop
-        .ask(&offer_question(&product(seams.env.home())))
-    {
-        review(seams);
-    }
-}
-
-/// The question of [`offer`].
-pub fn offer_question(product: &str) -> Question {
-    Question {
-        text: format!(
-            "{product} can learn from your Claude Code sessions. Choose the ones to upload?"
-        ),
-        yes: "Choose sessions".to_owned(),
-        no: "Later".to_owned(),
-    }
+    upload(seams);
 }
 
 #[cfg(test)]
@@ -372,20 +303,6 @@ mod tests {
         assert_eq!(
             view.body.as_deref(),
             Some("Uploading 2 of 5: Fix the login")
-        );
-    }
-
-    #[test]
-    fn the_window_says_what_the_sessions_are_and_how_the_last_upload_ended() {
-        let review = crate::sessions::sample_review();
-        assert_eq!(
-            state_line(&review, None),
-            "Now: 1 uploaded, 0 waiting for the upload, 3 to review, 1 left out."
-        );
-        let text = state_line(&review, Some(&progress(1, Some(Outcome::Done))));
-        assert!(
-            text.ends_with("left out. The last upload sent 1 session at 2026-12-15 10:00."),
-            "{text}"
         );
     }
 

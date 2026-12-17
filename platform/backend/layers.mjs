@@ -275,6 +275,7 @@ const layerTable = [
       "src/services/azure-model-capabilities.ts",
       "src/services/billable-usage.ts",
       "src/services/fireworks-model.ts",
+      "src/services/github-copilot-model.ts",
       "src/routes/proxy/utils/cost-optimization.ts",
       "src/routes/chat/normalization/apply-prompt-cache.ts",
     ],
@@ -317,6 +318,9 @@ const layerTable = [
       "src/knowledge-base/embedding-clients/voyage-models.ts",
       "src/knowledge-base/connectors/pdf-utils.ts",
 
+      // The ask_user argument schema: the proxy checks a question against it
+      // before handing it to a client's own question tool.
+      "src/archestra-mcp-server/ask-user-schema.ts",
       "src/archestra-mcp-server/run-tool-target.ts",
       "src/archestra-mcp-server/search-text.ts",
       "src/archestra-mcp-server/tool-attestation.ts",
@@ -523,6 +527,7 @@ const layerTable = [
       "src/knowledge-base/connectors/servicenow/servicenow-connector.ts",
       "src/knowledge-base/connectors/sharepoint/sharepoint-connector.ts",
       "src/knowledge-base/connectors/web-crawler/web-crawler-connector.ts",
+      "src/knowledge-base/connectors/zendesk/zendesk-connector.ts",
     ],
     project: "tsconfig.kb-connectors.json",
   },
@@ -687,6 +692,14 @@ const layerTable = [
     // Business operations that do not invoke MCP execution or route handlers.
     name: "services-support",
     files: [
+      // The CLI grant and the connection setups it builds, which the client
+      // connection service and the refresh shield use.
+      "src/services/archestra-cli-grant.ts",
+      "src/services/connection-base-urls.ts",
+      "src/services/connection-setup-access.ts",
+      "src/services/connection-setup-create.ts",
+      "src/services/connection-setup-defaults.ts",
+      "src/services/connection-setup-revocation.ts",
       "src/hooks/hook-run-parts.ts",
       "src/openappa/runtime-tool-proof.ts",
       "src/plugins/delivery-budget.ts",
@@ -705,6 +718,8 @@ const layerTable = [
       "src/services/active-chat-run.ts",
       "src/services/agent-connection-setup/plans/index.ts",
       "src/services/agent-connection-setup/plans/claude-code.ts",
+      "src/services/agent-connection-setup/plans/codex.ts",
+      "src/services/agent-connection-setup/plans/startup-descriptor.ts",
       "src/services/agent-credential-readiness.ts",
       "src/services/agent-export.ts",
       "src/services/agent-knowledge-source-exclusions.ts",

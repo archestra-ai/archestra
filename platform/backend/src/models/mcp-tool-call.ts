@@ -802,6 +802,51 @@ class McpToolCallModel {
   // SPDX-SnippetEnd
 
   /**
+   * Outcomes of the `tools/call` rows linked to a session (see the class
+   * doc), optionally only those of one run, read from the plaintext
+   * `is_error` column so they survive Metadata only logging. `unknown` counts
+   * rows logged before outcomes were recorded.
+   */
+  static async countToolOutcomes(params: {
+    organizationId: string;
+    sessionId: string;
+    runId?: string;
+    ownUserId?: string;
+    ownServiceAccountId?: string;
+  }): Promise<{ succeeded: number; failed: number; unknown: number }> {
+    const t = schema.mcpToolCallsTable;
+    const [row] = await db
+      .select({
+        succeeded: sql<number>`COUNT(*) FILTER (WHERE ${t.isError} = false)`,
+        failed: sql<number>`COUNT(*) FILTER (WHERE ${t.isError} = true)`,
+        unknown: sql<number>`COUNT(*) FILTER (WHERE ${t.isError} IS NULL)`,
+      })
+      .from(t)
+      .where(
+        and(
+          mcpToolCallBelongsToOrganization(params.organizationId),
+          eq(t.method, "tools/call"),
+          await McpToolCallModel.linkedToSessionCondition({
+            sessionId: params.sessionId,
+            organizationId: params.organizationId,
+            ownUserId: params.ownUserId,
+            ownServiceAccountId: params.ownServiceAccountId,
+          }),
+          params.runId ? eq(t.runId, params.runId) : undefined,
+          params.ownUserId ? eq(t.userId, params.ownUserId) : undefined,
+          params.ownServiceAccountId
+            ? eq(t.serviceAccountId, params.ownServiceAccountId)
+            : undefined,
+        ),
+      );
+    return {
+      succeeded: Number(row?.succeeded ?? 0),
+      failed: Number(row?.failed ?? 0),
+      unknown: Number(row?.unknown ?? 0),
+    };
+  }
+
+  /**
    * Fills in `sessionId` for rows linked only by run id (see the class doc),
    * resolving every such row of the page in one grouped query.
    */
@@ -840,6 +885,7 @@ class McpToolCallModel {
     sessionId: string;
     organizationId?: string;
     ownUserId?: string;
+    ownServiceAccountId?: string;
   }): Promise<SQL> {
     const { sessionId, ...scope } = params;
     const sessionRuns = db
@@ -881,6 +927,7 @@ class McpToolCallModel {
     runCondition: SQL;
     organizationId?: string;
     ownUserId?: string;
+    ownServiceAccountId?: string;
   }): Promise<Map<string, string>> {
     const { runCondition, ...scope } = params;
     const rows = await db
@@ -944,6 +991,7 @@ function isRunLinkable(row: McpToolCall): boolean {
 function interactionScopeConditions(scope: {
   organizationId?: string;
   ownUserId?: string;
+  ownServiceAccountId?: string;
 }): SQL[] {
   return [
     ...(scope.organizationId
@@ -951,6 +999,14 @@ function interactionScopeConditions(scope: {
       : []),
     ...(scope.ownUserId
       ? [eq(schema.interactionsTable.userId, scope.ownUserId)]
+      : []),
+    ...(scope.ownServiceAccountId
+      ? [
+          eq(
+            schema.interactionsTable.serviceAccountId,
+            scope.ownServiceAccountId,
+          ),
+        ]
       : []),
   ];
 }

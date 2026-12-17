@@ -30,6 +30,7 @@ import {
   requiresOpenAiResponsesApi,
   requiresPerplexityAgentApi,
   requiresResponsesApi,
+  RUN_ID_HEADER,
   SESSION_ID_HEADER,
   SOURCE_HEADER,
   SUBSCRIPTION_CREDENTIALS,
@@ -68,7 +69,11 @@ import {
   getBedrockRegion,
   isBedrockIamAuthEnabled,
 } from "@/clients/bedrock-credentials";
-import { resolveVertexLocation } from "@/clients/gemini-client";
+import {
+  getVertexGoogleAuthOptions,
+  getVertexProject,
+  resolveVertexLocation,
+} from "@/clients/gemini-client";
 import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import {
   guardrailCallHeader,
@@ -83,6 +88,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import ModelModel from "@/models/model";
 import UserTokenModel from "@/models/user-token";
+import { callerTraceLoopbackHeader } from "@/observability/tracing/caller-trace";
 import { APPA_SUBAGENT_BINDING_HEADER } from "@/openappa/subagent-binding";
 import {
   type AzureModelCapabilities,
@@ -93,7 +99,7 @@ import {
   isFireworksEndpoint,
   resolveFireworksModel,
 } from "@/services/fireworks-model";
-import { ApiError } from "@/types";
+import { ApiError, type VertexAiSettings } from "@/types";
 import { resolveProviderApiKey } from "@/utils/llm-api-key-resolution";
 import { LlmProviderAuthRequiredError } from "@/utils/llm-provider-auth-error";
 import {
@@ -157,12 +163,15 @@ export function createDirectLLMModel({
   modelName,
   baseUrl,
   chatApiKeyId,
+  vertexAiSettings,
 }: {
   provider: SupportedProvider;
   apiKey: string | undefined;
   modelName: string;
   baseUrl: string | null;
   chatApiKeyId?: string;
+  /** Gemini on Vertex AI only: the connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
 }): LLMModel {
   const cfg = providerModelConfigs[provider];
   if (!cfg) {
@@ -217,6 +226,7 @@ export function createDirectLLMModel({
       // body here; the wrapper no-ops for non-healable requests.
       fetch: availableFetch,
       direct: true,
+      vertexAiSettings,
     }),
     { provider, modelName, chatApiKeyId },
   );
@@ -234,6 +244,8 @@ export function createLLMModel(params: {
   userId?: string;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the call is recorded under (`interactions.run_id`); see RUN_ID_HEADER. */
+  runId?: string;
   appaParentId?: string;
   /** Signed binding of an in-process subagent run to its child trajectory. */
   appaSubagentToken?: string;
@@ -299,6 +311,9 @@ export function createLLMModel(params: {
     // but must not become a turn of that chat's OpenAPPA trajectory.
     if (enterpriseTier.isOpenappaActive() && !params.internalCall)
       clientHeaders[APPA_SESSION_HEADER] = sessionId;
+  }
+  if (params.runId) {
+    clientHeaders[RUN_ID_HEADER] = params.runId;
   }
   if (enterpriseTier.isOpenappaActive() && params.appaParentId)
     clientHeaders[APPA_PARENT_HEADER] = params.appaParentId;
@@ -377,6 +392,8 @@ export async function createLLMModelForAgent(params: {
   conversationId?: string | null;
   externalAgentId?: string;
   sessionId?: string;
+  /** Run the calls are recorded under; see `createLLMModel`. */
+  runId?: string;
   source?: InteractionSource;
   agentLlmApiKeyId?: string | null;
   /** Explicit current selection, checked against the acting user's usable keys. */
@@ -540,6 +557,7 @@ export async function createLLMModelForAgent(params: {
     userId,
     externalAgentId,
     sessionId,
+    runId: params.runId,
     source,
     baseUrl,
     chatApiKeyId,
@@ -601,6 +619,8 @@ type ProviderModelConfig = {
      */
     supportedEndpoints?: SupportedProviderEndpoint[] | null;
     azureCapabilities?: AzureModelEvidence;
+    /** Gemini on Vertex AI, direct calls only: the connection's own project, location and identity. */
+    vertexAiSettings?: VertexAiSettings | null;
   }) => LLMModel;
   /** Default base URL for direct calls (falls back to provider's built-in default when undefined) */
   defaultBaseUrl: string | undefined;
@@ -1241,7 +1261,15 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
   // --- Special providers ---
 
   gemini: {
-    createModel: ({ apiKey, modelName, baseURL, headers, fetch, direct }) => {
+    createModel: ({
+      apiKey,
+      modelName,
+      baseURL,
+      headers,
+      fetch,
+      direct,
+      vertexAiSettings,
+    }) => {
       // Proxy calls always use the Google wire, even when the server uses Vertex.
       if (!direct) {
         return createGoogleGenerativeAI({
@@ -1253,17 +1281,11 @@ const providerModelConfigs: Record<SupportedProvider, ProviderModelConfig> = {
       }
       // Direct path: use Vertex AI if enabled
       if (isVertexAiEnabled()) {
-        const { vertexAi } = config.llm.gemini;
         return createVertex({
           fetch,
-          project: vertexAi.project,
-          location: resolveVertexLocation(modelName),
-          googleAuthOptions: {
-            projectId: vertexAi.project,
-            ...(vertexAi.credentialsFile && {
-              keyFilename: vertexAi.credentialsFile,
-            }),
-          },
+          project: getVertexProject(vertexAiSettings) ?? "",
+          location: resolveVertexLocation(modelName, vertexAiSettings),
+          googleAuthOptions: getVertexGoogleAuthOptions(vertexAiSettings),
         })(modelName);
       }
       // Direct path without Vertex AI — key is required
@@ -1342,6 +1364,8 @@ function createTracedFetch(): typeof globalThis.fetch {
     // then copies the injected headers into the actual Headers instance.
     const carrier: Record<string, string> = {};
     propagation.inject(context.active(), carrier);
+    // A run that continues its caller's trace tells the proxy so itself.
+    Object.assign(carrier, callerTraceLoopbackHeader());
     for (const [key, value] of Object.entries(carrier)) {
       headers.set(key, value);
     }

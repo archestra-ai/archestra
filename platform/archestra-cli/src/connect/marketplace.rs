@@ -684,7 +684,7 @@ fn percent_decode(text: &str) -> String {
 
 /// The texts that are replaced when output is printed: the URL, its
 /// password and its credentials, plain and as a Basic header.
-fn secrets_of(clone_url: &str) -> Vec<String> {
+pub(crate) fn secrets_of(clone_url: &str) -> Vec<String> {
     let mut secrets = vec![clone_url.to_owned()];
     if let Ok(parsed) = reqwest::Url::parse(clone_url) {
         secrets.push(parsed.to_string());

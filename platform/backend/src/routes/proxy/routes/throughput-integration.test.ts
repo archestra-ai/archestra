@@ -301,6 +301,14 @@ describe("native proxy throughput", () => {
           ? "archestra_quota_storage_unavailable"
           : "token_cost_limit_exceeded",
       );
+      if (!storageFailure) {
+        // A spend limit reports dollars, never tokens.
+        const { message } = denied.json().error;
+        expect(message).toContain("organization-level spend limit");
+        expect(message).toMatch(/Current usage: \$1\.\d\d/);
+        expect(message).toContain("Limit: $1.00");
+        expect(message).not.toContain("tokens");
+      }
     });
   }
 
@@ -811,6 +819,10 @@ describe("native proxy throughput", () => {
         quota: { entityType: "organization" },
       },
     });
+    expect(denied.json().error.message).toContain(
+      "organization-level request limit has been reached",
+    );
+    expect(denied.json().error.message).toContain("Limit: 1 request");
     expect(upstreamCalls).toBe(1);
     const usage = await LlmThroughputModel.usage([rpm, tpm]);
     expectUsage(usage.get(rpm.id)?.currentUsage, 1, rpm.limitValue);

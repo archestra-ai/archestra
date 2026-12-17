@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { CONNECTION_SETUP_REVISION } from "@archestra/shared/connect";
 import { INSTALLER_CLIENT_IDS } from "@archestra/shared/connection-setup";
 import { and, eq } from "drizzle-orm";
 import { vi } from "vitest";
@@ -11,12 +12,15 @@ import {
 } from "@/fastify-instance";
 import { registerAuditLogHook } from "@/middleware/audit-log-hook";
 import ConnectionSetupModel from "@/models/connection-setup";
+import OAuthClientModel from "@/models/oauth-client";
 import OrganizationModel from "@/models/organization";
 import SkillShareLinkModel from "@/models/skill-share-link";
 import {
   CONNECT_PLAN_BUILDERS,
   type ConnectPlanBuilder,
 } from "@/services/agent-connection-setup/plans";
+import { issueArchestraCliGrantForSetups } from "@/services/archestra-cli-grant";
+import { clientConnectionRunService } from "@/services/client-connection-run";
 import { connectTicket } from "@/services/connect-tickets";
 import { marketplaceMaterializer } from "@/skills/marketplace";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
@@ -35,13 +39,18 @@ describe("archestra connect: one approval for several apps", () => {
   let app: FastifyInstanceWithZod;
   // The tests stand in their own builder; the real one comes back after each.
   const claudeCodeBuilder = CONNECT_PLAN_BUILDERS["claude-code"];
+  const codexBuilder = CONNECT_PLAN_BUILDERS.codex;
   let user: User;
   let viewer: User;
   let organizationId: string;
+  let connectToken: string;
+  const setupIdByToken = new Map<string, string>();
   beforeEach(async ({ makeUser, makeOrganization, makeMember }) => {
     user = await makeUser();
     viewer = user;
     organizationId = (await makeOrganization()).id;
+    connectToken = "";
+    setupIdByToken.clear();
     await makeMember(user.id, organizationId);
     vi.mocked(userHasPermission).mockResolvedValue(true);
     CONNECT_PLAN_BUILDERS["claude-code"] = testBuilder;
@@ -56,7 +65,7 @@ describe("archestra connect: one approval for several apps", () => {
   });
   afterEach(async () => {
     CONNECT_PLAN_BUILDERS["claude-code"] = claudeCodeBuilder;
-    delete CONNECT_PLAN_BUILDERS.codex;
+    CONNECT_PLAN_BUILDERS.codex = codexBuilder;
     await app.close();
   });
 
@@ -91,6 +100,7 @@ describe("archestra connect: one approval for several apps", () => {
       skillIds?: string[];
       skillsDefault?: boolean;
       includeSkills?: boolean;
+      mcpGatewayId?: string;
     } = {},
   ) {
     return ConnectionSetupModel.create({
@@ -125,12 +135,23 @@ describe("archestra connect: one approval for several apps", () => {
       clients?: Array<{ clientId: string; expiresAt: string }>;
     }>();
   }
-  function plan(ticket: string) {
+  function plan(ticket: string, token = connectToken) {
     return app.inject({
       method: "POST",
       url: "/api/client-connections/plan",
-      payload: { ticket, programVersion: "0.2.0" },
+      payload: { ticket, token, programVersion: "0.2.0" },
     });
+  }
+  async function redeemGrant(deviceCode: string) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/client-connections/grant",
+      payload: { deviceCode },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    connectToken = response.json<{ access_token: string }>().access_token;
+    expect(connectToken).toMatch(/^cli_at_/);
+    return response.json();
   }
   function review(id: string) {
     return app.inject({ url: `/api/client-connections/${id}` });
@@ -414,6 +435,7 @@ describe("archestra connect: one approval for several apps", () => {
         expect(answer.clients?.map((client) => client.clientId)).toEqual([
           ...INSTALLER_CLIENT_IDS,
         ]);
+        await redeemGrant(pending.deviceCode);
 
         const tokens = new Set<string>();
         for (const { clientId, setupId } of setups) {
@@ -427,7 +449,7 @@ describe("archestra connect: one approval for several apps", () => {
           expect(redeemedPlan.json().plan).toMatchObject({ clientId, setupId });
           tokens.add(redeemedPlan.json().plan.revokeToken);
         }
-        expect(tokens.size).toBe(INSTALLER_CLIENT_IDS.length);
+        expect(tokens.size).toBe(1);
       } finally {
         for (const clientId of INSTALLER_CLIENT_IDS) {
           if (before[clientId])
@@ -588,6 +610,424 @@ describe("archestra connect: one approval for several apps", () => {
     });
   });
 
+  describe("sign-in", () => {
+    function approveSignIn(id: string) {
+      return app.inject({
+        method: "POST",
+        url: `/api/client-connections/${id}/decision`,
+        headers: { origin: "http://localhost:3000" },
+        payload: { decision: "approve", signIn: true },
+      });
+    }
+
+    test("approves the sign-in alone and builds each app's setup from the Connect page defaults", async ({
+      makeSkill,
+    }) => {
+      vi.stubEnv("ARCHESTRA_API_BASE_URL", "");
+      const skill = await makeSkill(organizationId, { authorId: user.id });
+      const pending = await started({ signIn: true });
+      expect((await review(pending.id)).json()).toMatchObject({
+        kind: "batch",
+        signIn: true,
+      });
+
+      const approved = await approveSignIn(pending.id);
+      expect(approved.statusCode, approved.body).toBe(200);
+      expect(approved.json()).toMatchObject({
+        status: "approved",
+        clientIds: ["claude-code", "codex"],
+      });
+      const polled = await poll(pending.deviceCode);
+      expect(polled.status).toBe("approved");
+      expect(polled.clients?.map((client) => client.clientId)).toEqual([
+        "claude-code",
+        "codex",
+      ]);
+
+      await redeemGrant(pending.deviceCode);
+      const ticket = connectTicket({
+        deviceCode: pending.deviceCode,
+        clientId: "claude-code",
+      });
+      const redeemedPlan = await plan(ticket);
+      expect(redeemedPlan.statusCode, redeemedPlan.body).toBe(200);
+      const setupId = redeemedPlan.json<{ plan: { setupId: string } }>().plan
+        .setupId;
+      const row = await ConnectionSetupModel.findById(setupId);
+      expect(row).toMatchObject({
+        userId: user.id,
+        organizationId,
+        clientId: "claude-code",
+        platform: "linux",
+        deviceName: "work-laptop",
+        baseUrl: "http://localhost:3000/v1",
+        provider: "anthropic",
+        proxyAuth: "provider-key",
+        includeSkills: true,
+        skillsDefault: true,
+      });
+      expect(row?.mcpGatewayId).not.toBeNull();
+      expect(row?.llmProxyId).not.toBeNull();
+      expect(
+        await ConnectionSetupModel.getSkillIds({ connectionSetupId: setupId }),
+      ).toEqual([skill.id]);
+      vi.unstubAllEnvs();
+    });
+
+    test("starts an app from its earlier setup on that computer", async ({
+      makeAgent,
+    }) => {
+      const gateway = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+      });
+      const earlier = await redeemed({
+        clientId: "claude-code",
+        includeSkills: false,
+        mcpGatewayId: gateway.id,
+      });
+      const pending = await started({
+        signIn: true,
+        clients: [
+          {
+            clientId: "claude-code",
+            mode: "update",
+            previousSetupId: earlier.id,
+          },
+        ],
+      });
+      const approved = await approveSignIn(pending.id);
+      expect(approved.statusCode, approved.body).toBe(200);
+      await redeemGrant(pending.deviceCode);
+      const redeemedPlan = await plan(
+        connectTicket({
+          deviceCode: pending.deviceCode,
+          clientId: "claude-code",
+        }),
+      );
+      expect(redeemedPlan.statusCode, redeemedPlan.body).toBe(200);
+      const row = await ConnectionSetupModel.findById(
+        redeemedPlan.json<{ plan: { setupId: string } }>().plan.setupId,
+      );
+      expect(row).toMatchObject({
+        baseUrl: earlier.baseUrl,
+        mcpGatewayId: gateway.id,
+        provider: null,
+        includeSkills: false,
+      });
+    });
+
+    test("a sign-in takes only a sign-in approval, an app request only its setups, and a refusal keeps the request", async () => {
+      const signIn = await started({ signIn: true });
+      const withSetups = await approve(signIn.id, [
+        { clientId: "claude-code", setupId: (await setup()).setup.id },
+      ]);
+      expect(withSetups.statusCode).toBe(400);
+      expect(withSetups.json().error.message).toBe(
+        "This request is a sign-in. Approve the sign-in.",
+      );
+      expect((await approveSignIn(signIn.id)).statusCode).toBe(200);
+
+      const apps = await started();
+      const refused = await approveSignIn(apps.id);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.message).toBe(
+        "This request is for apps. Approve the setup of each app.",
+      );
+      expect((await review(apps.id)).json()).toMatchObject({ signIn: false });
+
+      const denied = await started({ signIn: true });
+      const answer = await app.inject({
+        method: "POST",
+        url: `/api/client-connections/${denied.id}/decision`,
+        payload: { decision: "deny" },
+      });
+      expect(answer.json()).toMatchObject({ status: "denied" });
+      expect((await poll(denied.deviceCode)).status).toBe("denied");
+    });
+
+    test("with nothing offered, the sign-in is refused and stays open", async () => {
+      await OrganizationModel.patch(organizationId, {
+        connectionSkillsEnabled: false,
+        connectionLlmProxyEnabled: false,
+        connectionPluginsEnabled: false,
+      });
+      vi.mocked(userHasPermission).mockImplementation(
+        async (_user, _org, resource) => resource !== "mcpGateway",
+      );
+      const pending = await started({ signIn: true });
+      const refused = await approveSignIn(pending.id);
+      expect(refused.statusCode).toBe(400);
+      expect(refused.json().error.message).toMatch(/nothing to set up/);
+      expect((await review(pending.id)).statusCode).toBe(200);
+      expect((await poll(pending.deviceCode)).status).toBe("pending");
+    });
+  });
+
+  describe("signed in: no approval", () => {
+    /** A sign-in of one app, as `archestra login` makes it. */
+    async function signedIn() {
+      const pending = await started({
+        signIn: true,
+        clients: [{ clientId: "claude-code", mode: "new" }],
+      });
+      const approved = await app.inject({
+        method: "POST",
+        url: `/api/client-connections/${pending.id}/decision`,
+        headers: { origin: "http://localhost:3000" },
+        payload: { decision: "approve", signIn: true },
+      });
+      expect(approved.statusCode, approved.body).toBe(200);
+      await redeemGrant(pending.deviceCode);
+    }
+    function prepare(payload: Record<string, unknown>) {
+      return app.inject({
+        method: "POST",
+        url: "/api/client-connections/setups",
+        payload: {
+          token: connectToken,
+          platform: "linux",
+          deviceName: "work-laptop",
+          ...payload,
+        },
+      });
+    }
+    function refresh(setupId: string, run?: string) {
+      return app.inject({
+        method: "POST",
+        url: "/api/client-connections/refresh",
+        payload: { token: connectToken, setupId, ...(run ? { run } : {}) },
+      });
+    }
+
+    test("builds an app's setup for the sign-in, kept as redeemed on that computer, and its plan follows", async () => {
+      await signedIn();
+      const response = await prepare({
+        clients: [{ clientId: "codex", mode: "new" }],
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const { setups, refused } = response.json<{
+        setups: Array<{ clientId: string; setupId: string }>;
+        refused: unknown[];
+      }>();
+      expect(refused).toEqual([]);
+      expect(setups).toEqual([
+        { clientId: "codex", setupId: expect.any(String) },
+      ]);
+      const row = await ConnectionSetupModel.findById(setups[0].setupId);
+      expect(row).toMatchObject({
+        clientId: "codex",
+        deviceName: "work-laptop",
+        provider: "openai",
+      });
+      expect(row?.consumedAt).not.toBeNull();
+      expect(row?.oauthGrantId).not.toBeNull();
+      expect(row?.mcpGatewayId).not.toBeNull();
+
+      const fresh = await refresh(setups[0].setupId);
+      expect(fresh.statusCode, fresh.body).toBe(200);
+      expect(fresh.json().plan).toMatchObject({
+        clientId: "codex",
+        setupId: setups[0].setupId,
+      });
+    });
+
+    test("a part the program asks for comes from the page's defaults when the earlier setup lacks it", async () => {
+      await signedIn();
+      const first = await prepare({
+        clients: [
+          {
+            clientId: "codex",
+            mode: "new",
+            exclude: ["proxy", "skills", "plugins"],
+          },
+        ],
+      });
+      expect(first.statusCode, first.body).toBe(200);
+      const [without] = first.json<{
+        setups: Array<{ setupId: string }>;
+      }>().setups;
+      const before = await ConnectionSetupModel.findById(without.setupId);
+      expect(before?.provider).toBeNull();
+      expect(before?.mcpGatewayId).not.toBeNull();
+
+      // `archestra parts on proxy`: the earlier setup has no proxy, and the
+      // program asks for one.
+      const again = await prepare({
+        clients: [
+          {
+            clientId: "codex",
+            mode: "current",
+            previousSetupId: without.setupId,
+            exclude: ["skills", "plugins"],
+          },
+        ],
+      });
+      expect(again.statusCode, again.body).toBe(200);
+      const [withProxy] = again.json<{
+        setups: Array<{ setupId: string }>;
+      }>().setups;
+      const after = await ConnectionSetupModel.findById(withProxy.setupId);
+      expect(after?.provider).toBe("openai");
+      // The rest follows the earlier setup.
+      expect(after?.mcpGatewayId).toBe(before?.mcpGatewayId);
+    });
+
+    test("the Connect page's run makes the setup of its app from the page's choices, and follows it with no approval", async ({
+      makeAgent,
+    }) => {
+      await signedIn();
+      const gateway = await makeAgent({
+        organizationId,
+        agentType: "mcp_gateway",
+      });
+      const run = await clientConnectionRunService.start({
+        clientId: "claude-code",
+        platform: "linux",
+        gateway: gateway.id,
+        exclude: ["proxy", "skills"],
+        userId: user.id,
+        organizationId,
+      });
+      await clientConnectionRunService.take(run.id);
+      const response = await prepare({
+        clients: [{ clientId: "claude-code", mode: "new" }],
+        run: run.id,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const [prepared] = response.json<{
+        setups: Array<{ setupId: string }>;
+      }>().setups;
+      const row = await ConnectionSetupModel.findById(prepared.setupId);
+      expect(row).toMatchObject({
+        mcpGatewayId: gateway.id,
+        provider: null,
+        includeSkills: false,
+      });
+
+      const fresh = await refresh(prepared.setupId, run.id);
+      expect(fresh.statusCode, fresh.body).toBe(200);
+      expect(
+        await clientConnectionRunService.get({ id: run.id, userId: user.id }),
+      ).toMatchObject({ state: "working", reconnect: true });
+    });
+
+    test("another account's run gives its choices to no one: the defaults make the setup", async ({
+      makeUser,
+      makeMember,
+    }) => {
+      await signedIn();
+      const other = await makeUser();
+      await makeMember(other.id, organizationId);
+      const run = await clientConnectionRunService.start({
+        clientId: "claude-code",
+        platform: "linux",
+        exclude: ["tools"],
+        userId: other.id,
+        organizationId,
+      });
+      await clientConnectionRunService.take(run.id);
+      const response = await prepare({
+        clients: [{ clientId: "claude-code", mode: "new" }],
+        run: run.id,
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const [prepared] = response.json<{
+        setups: Array<{ setupId: string }>;
+      }>().setups;
+      const row = await ConnectionSetupModel.findById(prepared.setupId);
+      expect(row?.mcpGatewayId).not.toBeNull();
+    });
+
+    test("refuses a token that is not a sign-in's", async () => {
+      connectToken = `cli_at_${"A".repeat(43)}`;
+      const response = await prepare({
+        clients: [{ clientId: "codex", mode: "new" }],
+      });
+      expect(response.statusCode).toBe(401);
+    });
+  });
+
+  describe("grant", () => {
+    test("redeems one approval for one shared CLI grant, exactly once", async () => {
+      const pending = await started();
+      const claude = await setup();
+      const codex = await setup({ clientId: "codex" });
+      await approve(pending.id, [
+        { clientId: "claude-code", setupId: claude.setup.id },
+        { clientId: "codex", setupId: codex.setup.id },
+      ]);
+
+      const grant = await redeemGrant(pending.deviceCode);
+      expect(grant).toMatchObject({
+        token_type: "Bearer",
+        expires_in: 900,
+        scope: "connect mcp llm:proxy offline_access",
+      });
+      expect(grant.refresh_token).toMatch(/^cli_rt_/);
+      expect(grant.account).toEqual({
+        email: user.email,
+        name: user.name,
+        organizationName: expect.any(String),
+      });
+      const client = await OAuthClientModel.findByClientId("archestra-cli");
+      expect(client).toMatchObject({
+        public: true,
+        clientSecret: null,
+        disabled: false,
+      });
+      const first = await ConnectionSetupModel.findById(claude.setup.id);
+      const second = await ConnectionSetupModel.findById(codex.setup.id);
+      expect(first?.oauthGrantId).not.toBeNull();
+      expect(second?.oauthGrantId).toBe(first?.oauthGrantId);
+
+      const again = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/grant",
+        payload: { deviceCode: pending.deviceCode },
+      });
+      expect(again.statusCode).toBe(410);
+    });
+
+    test("a later approval joins the grant the program holds", async () => {
+      const first = await started();
+      const claude = await setup();
+      await approve(first.id, [
+        { clientId: "claude-code", setupId: claude.setup.id },
+      ]);
+      await redeemGrant(first.deviceCode);
+      const held = connectToken;
+
+      const later = await started({
+        clients: [{ clientId: "codex", mode: "new" }],
+      });
+      const codex = await setup({ clientId: "codex" });
+      await approve(later.id, [{ clientId: "codex", setupId: codex.setup.id }]);
+      const joined = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/grant",
+        payload: { deviceCode: later.deviceCode, token: held },
+      });
+      expect(joined.statusCode, joined.body).toBe(200);
+      expect(joined.json().refresh_token).toBeUndefined();
+      expect(
+        (await ConnectionSetupModel.findById(codex.setup.id))?.oauthGrantId,
+      ).toBe(
+        (await ConnectionSetupModel.findById(claude.setup.id))?.oauthGrantId,
+      );
+    });
+
+    test("does not redeem a grant before approval", async () => {
+      const pending = await started();
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/grant",
+        payload: { deviceCode: pending.deviceCode },
+      });
+      expect(response.statusCode).toBe(409);
+    });
+  });
+
   describe("plan", () => {
     test("redeems one app's ticket once, for the plan of its builder", async () => {
       const ticket = await boundTicket();
@@ -601,21 +1041,55 @@ describe("archestra connect: one approval for several apps", () => {
         format: 1,
         clientId: "claude-code",
         setupId: ticket.setupId,
-        revision: 1,
+        revision: CONNECTION_SETUP_REVISION["claude-code"],
         needsGit: false,
         steps: [{ id: "note", type: "note", level: "ok", text: "Connected." }],
       });
       // The origin the program redeemed on, without /v1.
       expect(body.plan.baseUrl).toMatch(/^http:\/\/localhost(:80)?$/);
-      expect(body.plan.revokeToken).toMatch(
-        /^archestra_cst_[A-Za-z0-9_-]{43}$/,
-      );
+      expect(body.plan.revokeToken).toMatch(/^cli_at_[A-Za-z0-9_-]{43}$/);
       const row = await ConnectionSetupModel.findById(ticket.setupId);
-      expect(row?.revokeTokenHash).toBe(
-        createHash("sha256").update(body.plan.revokeToken).digest("hex"),
-      );
+      expect(row?.revokeTokenHash).toBeNull();
+      expect(row?.oauthGrantId).not.toBeNull();
       expect(row?.consumedAt).not.toBeNull();
       expect((await plan(ticket.value)).statusCode).toBe(410);
+    });
+
+    test("a program from before the grant redeems without a token and gets a cst token", async () => {
+      const pending = await started({
+        clients: [{ clientId: "claude-code", mode: "new" }],
+      });
+      const { setup: row } = await setup();
+      const approved = await approve(pending.id, [
+        { clientId: "claude-code", setupId: row.id },
+      ]);
+      expect(approved.statusCode, approved.body).toBe(200);
+      const ticket = connectTicket({
+        deviceCode: pending.deviceCode,
+        clientId: "claude-code",
+      });
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/plan",
+        payload: { ticket, programVersion: "0.2.1" },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      const token = response.json().plan.revokeToken;
+      expect(token).toMatch(/^archestra_cst_/);
+      const stored = await ConnectionSetupModel.findById(row.id);
+      expect(stored?.revokeTokenHash).not.toBeNull();
+      expect(stored?.oauthGrantId).toBeNull();
+    });
+
+    test("a setup of a CLI grant needs that grant's token", async () => {
+      const ticket = await boundTicket();
+      const withoutToken = await app.inject({
+        method: "POST",
+        url: "/api/client-connections/plan",
+        payload: { ticket: ticket.value },
+      });
+      expect(withoutToken.statusCode).toBe(404);
+      expect((await plan(ticket.value)).statusCode).toBe(200);
     });
 
     test("a builder failure leaves the ticket unused", async () => {
@@ -633,6 +1107,8 @@ describe("archestra connect: one approval for several apps", () => {
 
     test("an app without a builder is refused before the claim; an unknown ticket is not found", async () => {
       const cursor = await setup({ clientId: "cursor" });
+      connectToken = (await issueArchestraCliGrantForSetups([cursor.setup]))
+        .access_token;
       const refused = await plan(cursor.rawToken);
       expect(refused.statusCode).toBe(409);
       expect(refused.json().error.message).toBe(
@@ -737,7 +1213,12 @@ describe("archestra connect: one approval for several apps", () => {
       const reported = await app.inject({
         method: "POST",
         url: "/api/client-connections/result",
-        payload: { token: applied.revokeToken, outcome: "applied", ...details },
+        payload: {
+          token: applied.revokeToken,
+          setupId: applied.setupId,
+          outcome: "applied",
+          ...details,
+        },
       });
       expect(reported.statusCode, reported.body).toBe(204);
       expect(await storedResult(applied.setupId)).toEqual({
@@ -750,6 +1231,7 @@ describe("archestra connect: one approval for several apps", () => {
         url: "/api/client-connections/result",
         payload: {
           token: applied.revokeToken,
+          setupId: applied.setupId,
           outcome: "applied",
           signIn: { state: "done", at: "2026-12-12T10:00:00Z" },
         },
@@ -888,9 +1370,11 @@ describe("archestra connect: one approval for several apps", () => {
             { token: "x".repeat(40), outcome: "applied" },
           ],
           ["/api/client-connections/revoke", { token: "x".repeat(40) }],
+          ["/api/client-connections/whoami", { token: "x".repeat(40) }],
         ] as const) {
           const response = await open.inject({ method: "POST", url, payload });
-          expect([404, 410]).toContain(response.statusCode);
+          // Revoke answers 204 for an unknown token, as RFC 7009 asks.
+          expect([204, 400, 401, 404, 410]).toContain(response.statusCode);
         }
         expect(
           (
@@ -916,7 +1400,13 @@ describe("archestra connect: one approval for several apps", () => {
     return app.inject({
       method: "POST",
       url: "/api/client-connections/result",
-      payload: { token, outcome },
+      payload: {
+        token,
+        outcome,
+        ...(token.startsWith("archestra_cst_")
+          ? {}
+          : { setupId: setupIdByToken.get(token) }),
+      },
     });
   }
   function revoke(token: string) {
@@ -930,8 +1420,9 @@ describe("archestra connect: one approval for several apps", () => {
   async function boundTicket(
     overrides: Partial<Parameters<typeof ConnectionSetupModel.create>[0]> = {},
   ) {
+    const clientId = overrides.clientId ?? "claude-code";
     const pending = await started({
-      clients: [{ clientId: "claude-code", mode: "new" }],
+      clients: [{ clientId, mode: "new" }],
     });
     const { setup: row } = await ConnectionSetupModel.create({
       organizationId,
@@ -942,14 +1433,13 @@ describe("archestra connect: one approval for several apps", () => {
       expiresAt: new Date(Date.now() + 900_000),
       ...overrides,
     });
-    const approved = await approve(pending.id, [
-      { clientId: "claude-code", setupId: row.id },
-    ]);
+    const approved = await approve(pending.id, [{ clientId, setupId: row.id }]);
     expect(approved.statusCode, approved.body).toBe(200);
+    await redeemGrant(pending.deviceCode);
     return {
       value: connectTicket({
         deviceCode: pending.deviceCode,
-        clientId: "claude-code",
+        clientId,
       }),
       deviceCode: pending.deviceCode,
       setupId: row.id,
@@ -961,10 +1451,12 @@ describe("archestra connect: one approval for several apps", () => {
     const ticket = await boundTicket(overrides);
     const response = await plan(ticket.value);
     expect(response.statusCode, response.body).toBe(200);
+    const revokeToken = response.json<{ plan: { revokeToken: string } }>().plan
+      .revokeToken;
+    setupIdByToken.set(revokeToken, ticket.setupId);
     return {
       setupId: ticket.setupId,
-      revokeToken: response.json<{ plan: { revokeToken: string } }>().plan
-        .revokeToken,
+      revokeToken,
     };
   }
   async function storedResult(setupId: string) {

@@ -99,6 +99,8 @@ pub(crate) fn set_key(
                 created_file: snapshot.bytes.is_none(),
                 created_dirs: created.to_vec(),
                 blank: blank_of(document, snapshot),
+                app_keys: Vec::new(),
+                app_own: Vec::new(),
             };
             let entry = match inherited {
                 Some(old) => JsonKey {
@@ -217,6 +219,8 @@ pub(super) fn remove(
                                 created_file: false,
                                 created_dirs: Vec::new(),
                                 blank: None,
+                                app_keys: Vec::new(),
+                                app_own: Vec::new(),
                             })),
                             None,
                         )
@@ -511,6 +515,8 @@ pub(super) fn string_lines(
                 created_file: snapshot.bytes.is_none(),
                 created_dirs: created.to_vec(),
                 blank: blank_of(document, snapshot),
+                app_keys: Vec::new(),
+                app_own: Vec::new(),
             };
             // The text from before the first setup: an earlier setup's
             // when the value is still the one it wrote, else what is there
@@ -618,6 +624,14 @@ pub(super) fn holds(step: &Step, _entries: &[JournalEntry], cx: &StepCx<'_>) -> 
             read(cx, &set.file).is_some_and(|(_, document)| match document.get(&set.at) {
                 Some(value) => set.if_absent || value_hash(value) == value_hash(&set.value),
                 None => false,
+            })
+        }
+        Action::JsonSetProgramCommand(set) => {
+            let line = set.value(super::program_command_line(cx, &set.args));
+            read(cx, &set.file).is_some_and(|(_, document)| {
+                document
+                    .get(&set.at)
+                    .is_some_and(|value| value_hash(value) == value_hash(&line))
             })
         }
         Action::JsonListAdd(list) => read(cx, &list.file).is_some_and(|(_, document)| {

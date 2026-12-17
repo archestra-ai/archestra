@@ -34,6 +34,7 @@ import {
   InlineNoticeText,
 } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { SecretInput, SecretTextarea } from "@/components/ui/secret-input";
 import {
   Select,
@@ -85,6 +86,8 @@ type ConnectorItem = Pick<
   | "environmentId"
 > & {
   labels?: archestraApiTypes.GetConnectorsResponses["200"]["data"][number]["labels"];
+  /** Set when the connector has stored credentials. */
+  secretId?: string | null;
 };
 
 type EditConnectorFormValues = {
@@ -151,6 +154,8 @@ export function EditConnectorDialog({
     [],
   );
   const [permissionsDirty, setPermissionsDirty] = useState(false);
+  // Web Crawler basic auth is optional, so it can be removed outright.
+  const [removeBasicAuth, setRemoveBasicAuth] = useState(false);
 
   const form = useForm<EditConnectorFormValues>({
     defaultValues: {
@@ -171,6 +176,7 @@ export function EditConnectorDialog({
   useEffect(() => {
     if (open) {
       setActiveSection("general");
+      setRemoveBasicAuth(false);
       setAutoSyncPermissions(connector.syncPermissionsFromSource);
       setLabels(connector.labels ?? []);
       form.reset({
@@ -198,6 +204,8 @@ export function EditConnectorDialog({
     return null;
   }
 
+  const canRemoveBasicAuth =
+    connectorType === "web_crawler" && Boolean(connector.secretId);
   const salesforceLegacyAvailable =
     connectorType === "salesforce" &&
     (connector.config as Record<string, unknown>).authMethod !==
@@ -228,9 +236,9 @@ export function EditConnectorDialog({
   ) : undefined;
   // Sources whose credential is minted inside the customer's own workspace
   // link to that workspace, taken from the URL field above.
-  const connectorInstanceUrl = form.watch("config.outlineUrl") as
-    | string
-    | undefined;
+  const connectorInstanceUrl = form.watch(
+    connectorType === "zendesk" ? "config.zendeskUrl" : "config.outlineUrl",
+  ) as string | undefined;
   const requirementSlot = autoSyncRequirementSlot({
     type: connectorType,
     authMethod,
@@ -311,6 +319,7 @@ export function EditConnectorDialog({
             ...(values.adminApiKey && { adminApiKey: values.adminApiKey }),
           },
         }),
+        ...(canRemoveBasicAuth && removeBasicAuth && { credentials: null }),
         labels: finalLabels,
       },
     });
@@ -637,6 +646,24 @@ export function EditConnectorDialog({
               </FormItem>
             )}
           />
+        )}
+        {canRemoveBasicAuth && (
+          <div className="flex items-center justify-between rounded-lg border p-3">
+            <div className="space-y-0.5">
+              <Label htmlFor="remove-basic-auth">
+                Remove basic authentication
+              </Label>
+              <p className="text-sm text-muted-foreground">
+                Delete the stored username and password. The crawler then
+                fetches pages without credentials.
+              </p>
+            </div>
+            <Switch
+              id="remove-basic-auth"
+              checked={removeBasicAuth}
+              onCheckedChange={setRemoveBasicAuth}
+            />
+          </div>
         )}
         <ResourceAccessSection
           resource="knowledgeConnector"

@@ -2040,6 +2040,28 @@ describe("OpenAPPA tool execution", () => {
         expect(
           await peekHitlDecision({ session: child, offerId: "offer-hitl" }),
         ).toEqual({ ruling: "none", closure: "unavailable" });
+        // A retry under a new call id reads the sealed closure, and is still
+        // handed back to the parent rather than to a user nobody can reach.
+        const retried = await executeArchestraTool(
+          toolFullName,
+          {
+            offer_id: "offer-hitl",
+            plan: "Review",
+            trajectory: trajectory(child),
+          },
+          {
+            ...mockContext,
+            currentToolCallId: "remedy-call-retry",
+            mrtr: { enabled: true, clientCapabilities: { elicitation: {} } },
+          },
+        );
+        expect(retried.structuredContent).toMatchObject({
+          ok: false,
+          outcome: "review_unavailable",
+          offer_id: "offer-hitl",
+          instruction: BACKGROUND_CHILD_REVIEW_MESSAGE,
+        });
+        expect(executeSpy).not.toHaveBeenCalled();
       } else {
         expect(
           await peekHitlDecision({ session: child, offerId: "offer-hitl" }),

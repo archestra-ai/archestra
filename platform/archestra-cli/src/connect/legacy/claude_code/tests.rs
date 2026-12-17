@@ -503,6 +503,9 @@ fn described(home: &Home, setup: &LegacySetup) -> Vec<String> {
                 ),
                 Undo::ClaudeCodeMarketplace(e) => format!("marketplace {}", e.name),
                 Undo::JsonKeyRemoved(e) => format!("removed {}", e.at.join(".")),
+                Undo::TomlKey(e) => format!("toml key {} {}", rel(&e.file), e.at.join(".")),
+                Undo::TomlKeyRemoved(e) => format!("toml removed {}", e.at.join(".")),
+                Undo::CodexMarketplace(e) => format!("codex marketplace {}", e.name),
             };
             format!("{part} {} {what}", entry.step_id)
         })

@@ -349,6 +349,11 @@ function buildContextQuery<T extends SelectedFields>(
         customContextLength: model.customContextLength,
       },
       guardrails: getTableColumns(schema.guardrailsDeploymentTable),
+      blockUnpricedModels: sql<boolean>`coalesce((
+          SELECT ${qualified(schema.organizationsTable.blockUnpricedModels)}
+          FROM ${schema.organizationsTable}
+          WHERE ${qualified(schema.organizationsTable.id)} = ${organizationId}
+        ), false)`,
       // SPDX-SnippetBegin
       // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
       // SPDX-License-Identifier: LicenseRef-Archestra-Enterprise

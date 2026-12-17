@@ -55,6 +55,8 @@ struct Tips {
     /// The id of a line with a help text. Each is a tool of the tooltip
     /// control, with this id.
     ids: Vec<u32>,
+    /// The texts of the lines, by their ids, as [`begin`] got them.
+    texts: Vec<(u32, String)>,
     /// The line that the selection rests on, and where it is on the
     /// screen.
     waiting: Option<(u32, RECT)>,
@@ -68,8 +70,17 @@ thread_local! {
 
 /// Makes the tooltips of a menu that opens now: `texts` has the id of each
 /// line with a help text. `owner` is the window that the menu tells its
-/// selection. With no text, or no tooltip control, there are none.
+/// selection. With no text, or no tooltip control, there are none. The
+/// same texts again, for a menu whose lines changed while it is open, leave
+/// the tooltips as they are.
 pub(super) fn begin(owner: HWND, texts: &[(u32, String)], dpi: u32) {
+    let same = TIPS.with_borrow(|tips| {
+        tips.as_ref()
+            .is_some_and(|tips| tips.owner == owner && tips.dpi == dpi && tips.texts == texts)
+    });
+    if same {
+        return;
+    }
     end();
     if texts.is_empty() {
         return;
@@ -124,6 +135,7 @@ pub(super) fn begin(owner: HWND, texts: &[(u32, String)], dpi: u32) {
         tip,
         dpi,
         ids: texts.iter().map(|(id, _)| *id).collect(),
+        texts: texts.to_vec(),
         waiting: None,
         shown: None,
     }));

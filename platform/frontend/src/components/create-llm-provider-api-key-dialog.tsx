@@ -17,6 +17,7 @@ import {
   LlmProviderApiKeyForm,
   type LlmProviderApiKeyFormValues,
   serializeAzureIdentity,
+  serializeVertexAiSettings,
   serializeExtraHeaders,
 } from "@/components/llm-provider-api-key-form";
 import { Button } from "@/components/ui/button";
@@ -149,6 +150,7 @@ export function CreateLlmProviderApiKeyDialog({
     getIsCreateFormValid({
       azureOpenAiEntraIdEnabled: azureOpenAiEntraIdEnabled === true,
       anthropicKeylessAuthEnabled: anthropicKeylessAuthEnabled === true,
+      geminiVertexAiEnabled: geminiVertexAiEnabled === true,
 
       values: formValues,
     });
@@ -185,6 +187,7 @@ export function CreateLlmProviderApiKeyDialog({
         inferenceBaseUrl: values.inferenceBaseUrl || undefined,
         extraHeaders: serializeExtraHeaders(values.extraHeaders) ?? undefined,
         azureIdentity: serializeAzureIdentity(values) ?? undefined,
+        vertexAiSettings: serializeVertexAiSettings(values) ?? undefined,
         shared,
         // SPDX-SnippetBegin
         // SPDX-SnippetCopyrightText: 2026 Archestra Inc.
@@ -363,12 +366,14 @@ function getDefaultFormValues(params: {
 function getIsCreateFormValid(params: {
   azureOpenAiEntraIdEnabled: boolean;
   anthropicKeylessAuthEnabled: boolean;
+  geminiVertexAiEnabled: boolean;
 
   values: LlmProviderApiKeyFormValues;
 }) {
   const {
     azureOpenAiEntraIdEnabled,
     anthropicKeylessAuthEnabled,
+    geminiVertexAiEnabled,
 
     values,
   } = params;
@@ -383,6 +388,7 @@ function getIsCreateFormValid(params: {
       provider: values.provider,
       azureEntraIdEnabled: azureOpenAiEntraIdEnabled,
       anthropicKeylessAuthEnabled,
+      geminiVertexAiEnabled,
     }) ||
       values.apiKey),
   );

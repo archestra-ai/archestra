@@ -495,7 +495,7 @@ export class ModelsDevClient {
       return 0;
     }
 
-    logger.info("Starting models.dev model metadata sync");
+    logger.debug("Starting models.dev model metadata sync");
 
     const apiResponse = await this.fetchModelsFromApi();
     const providerIds = Object.keys(apiResponse);
@@ -507,7 +507,7 @@ export class ModelsDevClient {
       throw new Error("No providers returned from models.dev API");
     }
 
-    logger.info(
+    logger.debug(
       { totalProviders: providerIds.length },
       "Fetched providers from models.dev API",
     );
@@ -610,7 +610,7 @@ export class ModelsDevClient {
     }
     const uniqueModelsToSync = Array.from(deduplicatedModels.values());
 
-    logger.info(
+    logger.debug(
       {
         totalModels,
         modelsToSync: modelsToSync.length,
@@ -627,7 +627,7 @@ export class ModelsDevClient {
 
     await this.updateSyncTimestamp();
 
-    logger.info(
+    logger.debug(
       { syncedCount: uniqueModelsToSync.length },
       "models.dev model metadata sync completed",
     );

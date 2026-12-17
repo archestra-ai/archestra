@@ -4,9 +4,10 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 
 /**
- * Which items a list keeps: those with an entry of the viewer ("mine"), the
- * shared ones ("shared"; no record is), or those with an entry of the person
- * with this user id.
+ * Which items a list keeps: the shared ones ("shared"; no record is), or the
+ * viewer's ("mine") or one person's (their user id). An insight or proposal
+ * is a person's when all its entries are theirs: one shared with others is
+ * under "shared", not under each of them. A record is its person's.
  */
 export type DreamerOwnerFilter = "mine" | "shared" | (string & {});
 
@@ -72,7 +73,7 @@ export const dreamerVisibility = {
   ): SQL | undefined {
     if (owner === undefined) return undefined;
     if (owner === "shared") return insightTeam();
-    return hasRecordOf(
+    return onlyRecordsOf(
       insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
       owner === "mine" ? viewer.userId : owner,
     );
@@ -87,7 +88,7 @@ export const dreamerVisibility = {
     if (owner === "shared") {
       return sql`${qualified(schema.dreamerProposalsTable.scope)} = 'team'`;
     }
-    return hasRecordOf(
+    return onlyRecordsOf(
       proposalRecordIds(qualified(schema.dreamerProposalsTable.id)),
       owner === "mine" ? viewer.userId : owner,
     );
@@ -218,12 +219,15 @@ function entryOwnerVisible(
   return sql`(${params.owner} = ${viewer.userId} or ${params.team} or ${viewer.admin ? sql`true` : sql`false`})`;
 }
 
-/** One of the records among `recordIds` belongs to `userId`. */
-function hasRecordOf(recordIds: SQL, userId: string): SQL {
-  return sql`exists (
+/** The records among `recordIds` all belong to `userId`, and there is one. */
+function onlyRecordsOf(recordIds: SQL, userId: string): SQL {
+  return sql`(exists (
     select 1 from ${schema.dreamerRecordsTable} orr
     where orr.id in (${recordIds}) and orr.user_id = ${userId}
-  )`;
+  ) and not exists (
+    select 1 from ${schema.dreamerRecordsTable} orr
+    where orr.id in (${recordIds}) and orr.user_id <> ${userId}
+  ))`;
 }
 
 /** How many people the records among `recordIds` belong to. */

@@ -1,6 +1,10 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import type { LlmProviderApiKeyResponse } from "@/components/llm-provider-api-key-form";
+import { SubscriptionBrandIcon } from "@/components/subscription-brand-icon";
+import { Card } from "@/components/ui/card";
+import { PermissionButton } from "@/components/ui/permission-button";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import {
   githubOrganizationLabel,
@@ -95,18 +99,47 @@ export function OrganizationSubscriptionCards({
         ))
       )}
       {credentials.length > 0 && canConnect ? (
-        <SubscriptionCard
-          testId="copilot-plan-connect-another"
-          kind="github-copilot"
-          provider="github-copilot"
-          name="Connect other GitHub Copilot organization"
-          description="Connect the Copilot plan of another GitHub organization. Each organization has its own plan and models."
-          isLoading={isLoading}
-          status="not-connected"
-          onConnect={onConnect}
-          connectPermissions={{ llmProviderApiKey: ["create"] }}
-        />
+        <AddOrganizationCard onConnect={onConnect} />
       ) : null}
     </SubscriptionCardsSection>
+  );
+}
+
+/**
+ * An empty slot for one more GitHub organization: an action, not a plan, so
+ * it states no connection status and looks like a place to add something.
+ */
+function AddOrganizationCard({ onConnect }: { onConnect: () => void }) {
+  return (
+    <Card
+      className="gap-3 border-dashed border-muted-foreground/40 bg-transparent px-4 py-4 shadow-none"
+      data-testid="copilot-plan-connect-another"
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <SubscriptionBrandIcon
+          kind="github-copilot"
+          provider="github-copilot"
+          size={20}
+        />
+        <span className="min-w-0 truncate font-medium">
+          Add another GitHub organization
+        </span>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Each GitHub organization has its own Copilot plan, billing and models.
+        Connect another one to use its plan too.
+      </p>
+      <div className="mt-auto flex justify-end pt-1">
+        <PermissionButton
+          permissions={{ llmProviderApiKey: ["create"] }}
+          variant="outline"
+          size="sm"
+          onClick={onConnect}
+        >
+          <Plus className="h-4 w-4" />
+          <span>Add organization</span>
+        </PermissionButton>
+      </div>
+    </Card>
   );
 }

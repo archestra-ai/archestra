@@ -74323,6 +74323,12 @@
                             {
                               "type": "string",
                               "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
                                 "file_upload"
                               ]
                             }
@@ -83738,6 +83744,12 @@
                                 "type": "string",
                                 "enum": [
                                   "mfiles"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "zendesk"
                                 ]
                               },
                               {
@@ -128792,6 +128804,9 @@
                     "setupRefresh": {
                       "type": "boolean"
                     },
+                    "cliGrant": {
+                      "type": "boolean"
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "object",
@@ -128895,7 +128910,8 @@
                                             "home",
                                             "archestraDir",
                                             "claudeConfigDir",
-                                            "claudeConfigHome"
+                                            "claudeConfigHome",
+                                            "codexHome"
                                           ]
                                         },
                                         "rel": {
@@ -128944,7 +128960,8 @@
                                         "home",
                                         "archestraDir",
                                         "claudeConfigDir",
-                                        "claudeConfigHome"
+                                        "claudeConfigHome",
+                                        "codexHome"
                                       ]
                                     },
                                     "rel": {
@@ -173807,6 +173824,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -174002,6 +174020,9 @@
                           "type": "boolean"
                         },
                         "keepMediaInLogs": {
+                          "type": "boolean"
+                        },
+                        "blockUnpricedModels": {
                           "type": "boolean"
                         },
                         "allowToolAutoAssignment": {
@@ -174730,6 +174751,7 @@
                         "allowChatFileUploads",
                         "allowUnauthenticatedLlmProxyRequests",
                         "keepMediaInLogs",
+                        "blockUnpricedModels",
                         "allowToolAutoAssignment",
                         "embeddingModel",
                         "embeddingDimensions",
@@ -176166,6 +176188,29 @@
                             },
                             "additionalProperties": false
                           },
+                          "vertexAiSettings": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "project": {
+                                "type": "string",
+                                "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                              },
+                              "location": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                              },
+                              "workloadIdentityProvider": {
+                                "type": "string",
+                                "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                              },
+                              "serviceAccount": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -176316,6 +176361,7 @@
                           "inferenceBaseUrl",
                           "extraHeaders",
                           "azureIdentity",
+                          "vertexAiSettings",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -176432,6 +176478,29 @@
                             },
                             "additionalProperties": false
                           },
+                          "vertexAiSettings": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "project": {
+                                "type": "string",
+                                "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                              },
+                              "location": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                              },
+                              "workloadIdentityProvider": {
+                                "type": "string",
+                                "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                              },
+                              "serviceAccount": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                              }
+                            },
+                            "additionalProperties": false
+                          },
                           "isSystem": {
                             "type": "boolean"
                           },
@@ -176582,6 +176651,7 @@
                           "inferenceBaseUrl",
                           "extraHeaders",
                           "azureIdentity",
+                          "vertexAiSettings",
                           "isSystem",
                           "isPrimary",
                           "createdByServiceAccountId",
@@ -179696,6 +179766,29 @@
                                 },
                                 "additionalProperties": false
                               },
+                              "vertexAiSettings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "project": {
+                                    "type": "string",
+                                    "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                                  },
+                                  "workloadIdentityProvider": {
+                                    "type": "string",
+                                    "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                                  },
+                                  "serviceAccount": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -179846,6 +179939,7 @@
                               "inferenceBaseUrl",
                               "extraHeaders",
                               "azureIdentity",
+                              "vertexAiSettings",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -179962,6 +180056,29 @@
                                 },
                                 "additionalProperties": false
                               },
+                              "vertexAiSettings": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "project": {
+                                    "type": "string",
+                                    "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                                  },
+                                  "location": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                                  },
+                                  "workloadIdentityProvider": {
+                                    "type": "string",
+                                    "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                                  },
+                                  "serviceAccount": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
                               "isSystem": {
                                 "type": "boolean"
                               },
@@ -180112,6 +180229,7 @@
                               "inferenceBaseUrl",
                               "extraHeaders",
                               "azureIdentity",
+                              "vertexAiSettings",
                               "isSystem",
                               "isPrimary",
                               "createdByServiceAccountId",
@@ -211369,6 +211487,9 @@
                       "run": {
                         "type": "string",
                         "pattern": "^[a-f0-9]{32}$"
+                      },
+                      "signIn": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -211989,13 +212110,653 @@
         "description": "Authentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)"
       }
     },
+    "/api/client-connections/grant": {
+      "post": {
+        "operationId": "redeemClientConnectionGrant",
+        "tags": [
+          "Connection Setups"
+        ],
+        "description": "Redeems one browser approval for the first-party CLI grant. Single use. With `token`, a valid connect token of the same person, the approved setups join that grant and the answer has no refresh token.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "deviceCode": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "deviceCode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "access_token": {
+                      "type": "string"
+                    },
+                    "token_type": {
+                      "type": "string",
+                      "enum": [
+                        "Bearer"
+                      ]
+                    },
+                    "expires_in": {
+                      "type": "number"
+                    },
+                    "expires_at": {
+                      "type": "number"
+                    },
+                    "refresh_token": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "account": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "organizationName": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "email",
+                        "name",
+                        "organizationName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "access_token",
+                    "token_type",
+                    "expires_in",
+                    "expires_at",
+                    "scope",
+                    "account"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/client-connections/whoami": {
+      "post": {
+        "operationId": "getClientConnectionAccount",
+        "tags": [
+          "Connection Setups"
+        ],
+        "description": "Who the CLI grant of this connect token signs in as: the person and the organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "type": "object",
+                      "properties": {
+                        "email": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "organizationName": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "email",
+                        "name",
+                        "organizationName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "account"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
     "/api/client-connections/plan": {
       "post": {
         "operationId": "getClientConnectionPlan",
         "tags": [
           "Connection Setups"
         ],
-        "description": "Redeems one app's ticket for the plan `archestra connect` applies. Single use, like the setup script.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Redeems one app's ticket for its plan. Single use, like the setup script. With `token`, the CLI grant's connect token, the setup belongs to that grant. Without it (a program from before the grant), the plan carries a legacy setup token.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -212008,7 +212769,16 @@
                     "minLength": 20,
                     "maxLength": 256
                   },
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  },
                   "programVersion": {
+                    "type": "string",
+                    "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                  },
+                  "appVersion": {
                     "type": "string",
                     "pattern": "^\\d+\\.\\d+\\.\\d+$"
                   }
@@ -212112,7 +212882,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212181,7 +212952,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212240,6 +213012,100 @@
                                   "type": {
                                     "type": "string",
                                     "enum": [
+                                      "jsonSetProgramCommand"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "args": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "within": {
+                                    "type": "object",
+                                    "properties": {
+                                      "value": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "value",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "args"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
                                       "jsonRemove"
                                     ]
                                   },
@@ -212252,7 +213118,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212353,7 +213220,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212426,7 +213294,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -212555,7 +213424,8 @@
                                                     "home",
                                                     "archestraDir",
                                                     "claudeConfigDir",
-                                                    "claudeConfigHome"
+                                                    "claudeConfigHome",
+                                                    "codexHome"
                                                   ]
                                                 },
                                                 "rel": {
@@ -212633,7 +213503,8 @@
                                               "home",
                                               "archestraDir",
                                               "claudeConfigDir",
-                                              "claudeConfigHome"
+                                              "claudeConfigHome",
+                                              "codexHome"
                                             ]
                                           },
                                           "rel": {
@@ -212769,6 +213640,235 @@
                                   "name",
                                   "cloneUrl",
                                   "autoUpdate"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlSet"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "value": {},
+                                  "ifAbsent": {
+                                    "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlRemove"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "anyKey": {
+                                              "type": "boolean",
+                                              "enum": [
+                                                true
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "anyKey"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "when": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stringStartsWith": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "owned": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "codexMarketplace"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "name",
+                                  "cloneUrl"
                                 ],
                                 "additionalProperties": false
                               },
@@ -213213,7 +214313,7 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "Gives the fresh plan of a redeemed setup for the setup's token, so that `archestra` connects an app again with no approval: the same person, app and setup, with what the deployment offers now. The plan carries a new token, and the one sent stops working. A revoked setup is refused.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Gives the fresh plan of a redeemed setup, so that `archestra` connects an app again with no approval: the same person, app and setup, with what the deployment offers now. With the CLI grant's connect token, `setupId` names the setup. With a legacy setup token, the plan carries a new legacy token and the one sent stops working. A revoked setup is refused.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -213226,11 +214326,20 @@
                     "minLength": 20,
                     "maxLength": 256
                   },
+                  "setupId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "run": {
                     "type": "string",
                     "pattern": "^[a-f0-9]{32}$"
                   },
                   "programVersion": {
+                    "type": "string",
+                    "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                  },
+                  "appVersion": {
                     "type": "string",
                     "pattern": "^\\d+\\.\\d+\\.\\d+$"
                   }
@@ -213334,7 +214443,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213403,7 +214513,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213462,6 +214573,100 @@
                                   "type": {
                                     "type": "string",
                                     "enum": [
+                                      "jsonSetProgramCommand"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "args": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    }
+                                  },
+                                  "within": {
+                                    "type": "object",
+                                    "properties": {
+                                      "value": {
+                                        "type": "object",
+                                        "additionalProperties": {}
+                                      },
+                                      "key": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      }
+                                    },
+                                    "required": [
+                                      "value",
+                                      "key"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "args"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
                                       "jsonRemove"
                                     ]
                                   },
@@ -213474,7 +214679,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213575,7 +214781,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213648,7 +214855,8 @@
                                           "home",
                                           "archestraDir",
                                           "claudeConfigDir",
-                                          "claudeConfigHome"
+                                          "claudeConfigHome",
+                                          "codexHome"
                                         ]
                                       },
                                       "rel": {
@@ -213777,7 +214985,8 @@
                                                     "home",
                                                     "archestraDir",
                                                     "claudeConfigDir",
-                                                    "claudeConfigHome"
+                                                    "claudeConfigHome",
+                                                    "codexHome"
                                                   ]
                                                 },
                                                 "rel": {
@@ -213855,7 +215064,8 @@
                                               "home",
                                               "archestraDir",
                                               "claudeConfigDir",
-                                              "claudeConfigHome"
+                                              "claudeConfigHome",
+                                              "codexHome"
                                             ]
                                           },
                                           "rel": {
@@ -213991,6 +215201,235 @@
                                   "name",
                                   "cloneUrl",
                                   "autoUpdate"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlSet"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "value": {},
+                                  "ifAbsent": {
+                                    "type": "boolean"
+                                  },
+                                  "appKeys": {
+                                    "maxItems": 8,
+                                    "type": "array",
+                                    "items": {
+                                      "minItems": 1,
+                                      "maxItems": 32,
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tomlRemove"
+                                    ]
+                                  },
+                                  "file": {
+                                    "type": "object",
+                                    "properties": {
+                                      "base": {
+                                        "type": "string",
+                                        "enum": [
+                                          "home",
+                                          "archestraDir",
+                                          "claudeConfigDir",
+                                          "claudeConfigHome",
+                                          "codexHome"
+                                        ]
+                                      },
+                                      "rel": {
+                                        "type": "string",
+                                        "maxLength": 1024
+                                      }
+                                    },
+                                    "required": [
+                                      "base",
+                                      "rel"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "at": {
+                                    "minItems": 1,
+                                    "maxItems": 32,
+                                    "type": "array",
+                                    "items": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "object",
+                                          "properties": {
+                                            "anyKey": {
+                                              "type": "boolean",
+                                              "enum": [
+                                                true
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "anyKey"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "when": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stringStartsWith": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "owned": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "file",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+                                  },
+                                  "say": {
+                                    "type": "string"
+                                  },
+                                  "part": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tools",
+                                      "proxy",
+                                      "skills",
+                                      "plugins",
+                                      "launch"
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "codexMarketplace"
+                                    ]
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "cloneUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "type",
+                                  "name",
+                                  "cloneUrl"
                                 ],
                                 "additionalProperties": false
                               },
@@ -214187,6 +215626,437 @@
                   "required": [
                     "plan",
                     "fromPage"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/client-connections/setups": {
+      "post": {
+        "operationId": "prepareClientConnectionSetups",
+        "tags": [
+          "Connection Setups"
+        ],
+        "description": "Builds the setup of each app of a signed-in `archestra` on the server, with no approval: from the Connect page's choices of the run it names, else from the app's earlier setup on that computer, else from the Connect page's defaults. Each setup belongs to the CLI grant of the connect token; the program then gets its plan from `POST /api/client-connections/refresh`.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 256
+                  },
+                  "clients": {
+                    "minItems": 1,
+                    "maxItems": 11,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "clientId": {
+                          "type": "string",
+                          "enum": [
+                            "claude-code",
+                            "cursor",
+                            "codex",
+                            "chatgpt",
+                            "claude-desktop",
+                            "copilot-cli",
+                            "opencode",
+                            "kilo",
+                            "pi",
+                            "kimi-code",
+                            "grok-build"
+                          ]
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "new",
+                            "update",
+                            "current"
+                          ]
+                        },
+                        "previousSetupId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "exclude": {
+                          "maxItems": 4,
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "tools",
+                              "skills",
+                              "proxy",
+                              "plugins"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "clientId",
+                        "mode"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "macos",
+                      "linux",
+                      "windows"
+                    ]
+                  },
+                  "deviceName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "run": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{32}$"
+                  },
+                  "programVersion": {
+                    "type": "string",
+                    "pattern": "^\\d+\\.\\d+\\.\\d+$"
+                  }
+                },
+                "required": [
+                  "token",
+                  "clients",
+                  "platform"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "setups": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "type": "string",
+                            "enum": [
+                              "claude-code",
+                              "cursor",
+                              "codex",
+                              "chatgpt",
+                              "claude-desktop",
+                              "copilot-cli",
+                              "opencode",
+                              "kilo",
+                              "pi",
+                              "kimi-code",
+                              "grok-build"
+                            ]
+                          },
+                          "setupId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "required": [
+                          "clientId",
+                          "setupId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "refused": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "type": "string",
+                            "enum": [
+                              "claude-code",
+                              "cursor",
+                              "codex",
+                              "chatgpt",
+                              "claude-desktop",
+                              "copilot-cli",
+                              "opencode",
+                              "kilo",
+                              "pi",
+                              "kimi-code",
+                              "grok-build"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "clientId",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "setups",
+                    "refused"
                   ],
                   "additionalProperties": false
                 }
@@ -214814,6 +216684,11 @@
                     "minLength": 20,
                     "maxLength": 256
                   },
+                  "setupId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "outcome": {
                     "type": "string",
                     "enum": [
@@ -215081,7 +216956,7 @@
         "tags": [
           "Connection Setups"
         ],
-        "description": "Revokes one setup and its skills link by the revoke token its plan carried. Revoking it again succeeds.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "description": "Revokes a legacy setup by its cst token. With the CLI grant's connect token: `setupId` revokes that one setup and keeps the grant; without it, the whole grant and every linked setup end. Repeating revocation succeeds.\n\nAuthentication:\n\nNot required.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
         "requestBody": {
           "required": true,
           "content": {
@@ -215093,6 +216968,11 @@
                     "type": "string",
                     "minLength": 20,
                     "maxLength": 256
+                  },
+                  "setupId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   }
                 },
                 "required": [
@@ -215641,6 +217521,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "signIn": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -215654,7 +217537,8 @@
                     "userCode",
                     "expiresAt",
                     "kind",
-                    "clients"
+                    "clients",
+                    "signIn"
                   ],
                   "additionalProperties": false
                 }
@@ -215982,6 +217866,27 @@
                     "required": [
                       "decision",
                       "setups"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "decision": {
+                        "type": "string",
+                        "enum": [
+                          "approve"
+                        ]
+                      },
+                      "signIn": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      }
+                    },
+                    "required": [
+                      "decision",
+                      "signIn"
                     ]
                   },
                   {
@@ -225448,13 +227353,14 @@
                 "at",
                 "near",
                 "custom",
+                "default",
                 "none"
               ]
             },
             "in": "query",
             "name": "status",
             "required": false,
-            "description": "Only users at or near their limit, on a custom limit, or with no limit."
+            "description": "Only users at or near their limit, on a custom limit, on the organization's default user limit (`default`), or with no limit."
           }
         ],
         "responses": {
@@ -225673,6 +227579,16 @@
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
                         },
+                        "organizationDefaultAt": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "organizationDefaultNear": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
                         "environmentDefault": {
                           "type": "integer",
                           "minimum": -9007199254740991,
@@ -225736,6 +227652,8 @@
                         "custom",
                         "none",
                         "organizationDefault",
+                        "organizationDefaultAt",
+                        "organizationDefaultNear",
                         "environmentDefault",
                         "flaggedCustom",
                         "spent",
@@ -228652,6 +230570,312 @@
                   },
                   "required": [
                     "lines"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_validation_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authentication_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_authorization_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_not_found_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_conflict_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "api_internal_server_error"
+                          ]
+                        },
+                        "internal_code": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message",
+                        "type"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "x-required-permissions": {
+          "kind": "none",
+          "note": "None (no additional RBAC permission required)",
+          "permissions": []
+        }
+      }
+    },
+    "/api/desktop-devices/grant": {
+      "post": {
+        "operationId": "registerDesktopDeviceWithGrant",
+        "tags": [
+          "Desktop Devices"
+        ],
+        "description": "Called by the archestra program that holds a CLI grant: registers its device with no approval, for the MCP bridge and the session uploads. Replaces an earlier device of the same user.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\nNone (no additional RBAC permission required)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "deviceName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "macos",
+                      "linux",
+                      "windows"
+                    ]
+                  }
+                },
+                "required": [
+                  "token",
+                  "deviceName",
+                  "platform"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deviceKey": {
+                      "type": "string"
+                    },
+                    "tunnelId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "deviceKey",
+                    "tunnelId"
                   ],
                   "additionalProperties": false
                 }
@@ -321186,7 +323410,7 @@
         "tags": [
           "LLM Proxy Logs"
         ],
-        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read`](/docs/reference/permissions#log:read): View your own LLM proxy and MCP tool call logs in the active organization\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
+        "description": "List LLM Proxy log sessions with aggregated usage and cost. [`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions; [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the organization. [`log:read-metadata`](/docs/reference/permissions#log:read-metadata) alone returns the caller's sessions with `lastUserMessagePreview`, `conversationTitle` and `claudeCodeTitle` set to null. A service account's own sessions are the requests it made.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`log:read-metadata`](/docs/reference/permissions#log:read-metadata): List your own LLM sessions with usage and tool outcomes, without prompts or responses\n\n[`log:read`](/docs/reference/permissions#log:read) returns the caller's sessions. [`log:admin`](/docs/reference/permissions#log:admin) includes every session in the active organization.",
         "parameters": [
           {
             "schema": {
@@ -321286,6 +323510,28 @@
             "name": "sessionId",
             "required": false,
             "description": "Filter by session ID. A request logged without a session is a session of its own, addressed by its log ID."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "runId",
+            "required": false,
+            "description": "Only the requests of this run (X-Archestra-Run-Id; an A2A task ID, or the messageId of a send without a task). Each session then sums just this run."
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "in": "query",
+            "name": "sessionOrRunId",
+            "required": false,
+            "description": "A session ID or a run ID: lists the session it names, or the sessions holding that run, summarized whole."
           },
           {
             "schema": {
@@ -321682,6 +323928,34 @@
                             "nullable": true,
                             "description": "Name of the knowledge-base connector a knowledge:* session ran for, when exactly one connector owns it.",
                             "type": "string"
+                          },
+                          "toolCalls": {
+                            "description": "Tool call outcomes of the session, or of the run when runId is set. Present only when the request filters by sessionId, runId or sessionOrRunId. Recorded with Metadata only log content too.",
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "number",
+                                "description": "Every tool call: the three outcomes below, plus calls logged before outcomes were recorded."
+                              },
+                              "succeeded": {
+                                "type": "number"
+                              },
+                              "failed": {
+                                "type": "number",
+                                "description": "Calls that ran and returned an error."
+                              },
+                              "blocked": {
+                                "type": "number",
+                                "description": "Calls guardrails stopped before they ran."
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "succeeded",
+                              "failed",
+                              "blocked"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -321998,7 +324272,7 @@
           "kind": "static",
           "note": "`log:read` returns the caller's sessions. `log:admin` includes every session in the active organization.",
           "permissions": [
-            "log:read"
+            "log:read-metadata"
           ]
         }
       }
@@ -405493,6 +407767,12 @@
                                     {
                                       "type": "string",
                                       "enum": [
+                                        "zendesk"
+                                      ]
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
                                         "file_upload"
                                       ]
                                     }
@@ -408946,6 +411226,12 @@
                 {
                   "type": "string",
                   "enum": [
+                    "zendesk"
+                  ]
+                },
+                {
+                  "type": "string",
+                  "enum": [
                     "file_upload"
                   ]
                 }
@@ -409187,6 +411473,12 @@
                                 "type": "string",
                                 "enum": [
                                   "mfiles"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "zendesk"
                                 ]
                               },
                               {
@@ -410122,6 +412414,49 @@
                                       "vaultGuid"
                                     ],
                                     "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "type": {
+                                        "type": "string",
+                                        "enum": [
+                                          "zendesk"
+                                        ]
+                                      },
+                                      "zendeskUrl": {},
+                                      "clientId": {
+                                        "type": "string",
+                                        "minLength": 1
+                                      },
+                                      "ticketStatuses": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "tagsToSkip": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "includeHelpCenterArticles": {
+                                        "type": "boolean"
+                                      },
+                                      "batchSize": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true,
+                                        "maximum": 1000
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "zendeskUrl",
+                                      "clientId"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               },
@@ -410804,6 +413139,12 @@
                         "type": "string",
                         "enum": [
                           "mfiles"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "zendesk"
                         ]
                       }
                     ]
@@ -411735,6 +414076,50 @@
                           "baseUrl",
                           "vaultGuid"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "zendesk"
+                            ]
+                          },
+                          "zendeskUrl": {
+                            "type": "string"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "ticketStatuses": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "tagsToSkip": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "includeHelpCenterArticles": {
+                            "type": "boolean"
+                          },
+                          "batchSize": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 1000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "zendeskUrl",
+                          "clientId"
+                        ]
                       }
                     ]
                   },
@@ -412164,6 +414549,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -413097,6 +415488,49 @@
                             "vaultGuid"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            "zendeskUrl": {},
+                            "clientId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "ticketStatuses": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "tagsToSkip": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "includeHelpCenterArticles": {
+                              "type": "boolean"
+                            },
+                            "batchSize": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "exclusiveMinimum": true,
+                              "maximum": 1000
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "zendeskUrl",
+                            "clientId"
+                          ],
+                          "additionalProperties": false
                         }
                       ]
                     },
@@ -413726,6 +416160,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -414659,6 +417099,49 @@
                                 "type",
                                 "baseUrl",
                                 "vaultGuid"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "zendesk"
+                                  ]
+                                },
+                                "zendeskUrl": {},
+                                "clientId": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "ticketStatuses": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "tagsToSkip": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "includeHelpCenterArticles": {
+                                  "type": "boolean"
+                                },
+                                "batchSize": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "exclusiveMinimum": true,
+                                  "maximum": 1000
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "zendeskUrl",
+                                "clientId"
                               ],
                               "additionalProperties": false
                             }
@@ -416100,10 +418583,55 @@
                           "baseUrl",
                           "vaultGuid"
                         ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "zendesk"
+                            ]
+                          },
+                          "zendeskUrl": {
+                            "type": "string"
+                          },
+                          "clientId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "ticketStatuses": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "tagsToSkip": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "includeHelpCenterArticles": {
+                            "type": "boolean"
+                          },
+                          "batchSize": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 1000
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "zendeskUrl",
+                          "clientId"
+                        ]
                       }
                     ]
                   },
                   "credentials": {
+                    "nullable": true,
                     "type": "object",
                     "properties": {
                       "email": {
@@ -416368,6 +418896,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -417299,6 +419833,49 @@
                             "type",
                             "baseUrl",
                             "vaultGuid"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "zendesk"
+                              ]
+                            },
+                            "zendeskUrl": {},
+                            "clientId": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "ticketStatuses": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "tagsToSkip": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "includeHelpCenterArticles": {
+                              "type": "boolean"
+                            },
+                            "batchSize": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "exclusiveMinimum": true,
+                              "maximum": 1000
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "zendeskUrl",
+                            "clientId"
                           ],
                           "additionalProperties": false
                         }
@@ -418286,6 +420863,12 @@
                               {
                                 "type": "string",
                                 "enum": [
+                                  "zendesk"
+                                ]
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
                                   "file_upload"
                                 ]
                               }
@@ -418805,6 +421388,12 @@
                           "type": "string",
                           "enum": [
                             "mfiles"
+                          ]
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "zendesk"
                           ]
                         },
                         {
@@ -441814,6 +444403,29 @@
                         },
                         "additionalProperties": false
                       },
+                      "vertexAiSettings": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "project": {
+                            "type": "string",
+                            "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                          },
+                          "location": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "string",
+                            "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                          },
+                          "serviceAccount": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -441964,6 +444576,7 @@
                       "inferenceBaseUrl",
                       "extraHeaders",
                       "azureIdentity",
+                      "vertexAiSettings",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -442306,6 +444919,29 @@
                       }
                     }
                   },
+                  "vertexAiSettings": {
+                    "description": "Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "project": {
+                        "type": "string",
+                        "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                      },
+                      "location": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "string",
+                        "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                      },
+                      "serviceAccount": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                      }
+                    }
+                  },
                   "shared": {
                     "default": false,
                     "description": "Omitted or false: the key is yours alone (you own it and only you use it). True: a shared key with no owner, used by whoever its initialGrants reach. A service account cannot own a key, so it must send true.",
@@ -442633,6 +445269,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -442783,6 +445442,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -443199,6 +445859,29 @@
                         },
                         "additionalProperties": false
                       },
+                      "vertexAiSettings": {
+                        "nullable": true,
+                        "type": "object",
+                        "properties": {
+                          "project": {
+                            "type": "string",
+                            "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                          },
+                          "location": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                          },
+                          "workloadIdentityProvider": {
+                            "type": "string",
+                            "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                          },
+                          "serviceAccount": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
                       "isSystem": {
                         "type": "boolean"
                       },
@@ -443349,6 +446032,7 @@
                       "inferenceBaseUrl",
                       "extraHeaders",
                       "azureIdentity",
+                      "vertexAiSettings",
                       "isSystem",
                       "isPrimary",
                       "createdByServiceAccountId",
@@ -443730,6 +446414,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -443880,6 +446587,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -444191,6 +446899,29 @@
                       }
                     }
                   },
+                  "vertexAiSettings": {
+                    "description": "Gemini on Vertex AI only, for a connection without an API key: the Google Cloud project and Vertex AI location it uses, and the workload identity pool provider (and service account to impersonate) it signs in through with Workload Identity Federation. A value left out comes from the deployment's own Vertex AI settings.",
+                    "nullable": true,
+                    "type": "object",
+                    "properties": {
+                      "project": {
+                        "type": "string",
+                        "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                      },
+                      "location": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                      },
+                      "workloadIdentityProvider": {
+                        "type": "string",
+                        "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                      },
+                      "serviceAccount": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                      }
+                    }
+                  },
                   "isPrimary": {
                     "type": "boolean"
                   },
@@ -444362,6 +447093,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -444512,6 +447266,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -445187,6 +447942,29 @@
                       },
                       "additionalProperties": false
                     },
+                    "vertexAiSettings": {
+                      "nullable": true,
+                      "type": "object",
+                      "properties": {
+                        "project": {
+                          "type": "string",
+                          "pattern": "^(?:[a-z][a-z0-9.-]*:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$"
+                        },
+                        "location": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+                        },
+                        "workloadIdentityProvider": {
+                          "type": "string",
+                          "pattern": "^(?:\\/\\/iam\\.googleapis\\.com\\/)?projects\\/[0-9]{1,20}\\/locations\\/global\\/workloadIdentityPools\\/[a-z0-9-]{4,32}\\/providers\\/[a-z0-9-]{4,32}$"
+                        },
+                        "serviceAccount": {
+                          "type": "string",
+                          "pattern": "^[a-z0-9][a-z0-9-]{0,62}@[a-z0-9][a-z0-9.-]*\\.gserviceaccount\\.com$"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
                     "isSystem": {
                       "type": "boolean"
                     },
@@ -445337,6 +448115,7 @@
                     "inferenceBaseUrl",
                     "extraHeaders",
                     "azureIdentity",
+                    "vertexAiSettings",
                     "isSystem",
                     "isPrimary",
                     "createdByServiceAccountId",
@@ -481197,6 +483976,13 @@
                             ],
                             "additionalProperties": false
                           },
+                          "a2aTraceMode": {
+                            "type": "string",
+                            "enum": [
+                              "session",
+                              "caller"
+                            ]
+                          },
                           "icon": {
                             "nullable": true,
                             "type": "string"
@@ -481244,6 +484030,7 @@
                           "updatedAt",
                           "billingTeam",
                           "spendCap",
+                          "a2aTraceMode",
                           "icon",
                           "scopes",
                           "allowedGatewayIds",
@@ -481677,6 +484464,14 @@
                       "type": "string",
                       "format": "uri"
                     }
+                  },
+                  "a2aTraceMode": {
+                    "description": "Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.",
+                    "type": "string",
+                    "enum": [
+                      "session",
+                      "caller"
+                    ]
                   },
                   "labels": {
                     "description": "Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.",
@@ -482159,6 +484954,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -482209,6 +485011,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -482723,6 +485526,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -482770,6 +485580,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -483156,6 +485967,14 @@
                       "format": "uri"
                     }
                   },
+                  "a2aTraceMode": {
+                    "description": "Which trace the spans of an A2A run started by this client belong to. `caller` continues the trace named by the request's W3C `traceparent` header; `session` groups them by session, as for every other caller. Defaults to `session` on creation; omit on update to keep it. `caller` needs the a2a scope.",
+                    "type": "string",
+                    "enum": [
+                      "session",
+                      "caller"
+                    ]
+                  },
                   "labels": {
                     "description": "Key/value labels. Omit to leave existing labels untouched; pass [] to clear them.",
                     "type": "array",
@@ -483488,6 +486307,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -483535,6 +486361,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -484322,6 +487149,13 @@
                       ],
                       "additionalProperties": false
                     },
+                    "a2aTraceMode": {
+                      "type": "string",
+                      "enum": [
+                        "session",
+                        "caller"
+                      ]
+                    },
                     "icon": {
                       "nullable": true,
                       "type": "string"
@@ -484372,6 +487206,7 @@
                     "updatedAt",
                     "billingTeam",
                     "spendCap",
+                    "a2aTraceMode",
                     "icon",
                     "scopes",
                     "allowedGatewayIds",
@@ -520738,6 +523573,7 @@
                                   "query",
                                   "impersonate",
                                   "full-view",
+                                  "read-metadata",
                                   "admin"
                                 ]
                               }
@@ -521097,6 +523933,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -521150,6 +523987,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -521497,6 +524335,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -521808,6 +524647,7 @@
                           "query",
                           "impersonate",
                           "full-view",
+                          "read-metadata",
                           "admin"
                         ]
                       }
@@ -521883,6 +524723,7 @@
                             "query",
                             "impersonate",
                             "full-view",
+                            "read-metadata",
                             "admin"
                           ]
                         }
@@ -522575,6 +525416,9 @@
                       "type": "boolean"
                     },
                     "keepMediaInLogs": {
+                      "type": "boolean"
+                    },
+                    "blockUnpricedModels": {
                       "type": "boolean"
                     },
                     "allowToolAutoAssignment": {
@@ -523303,6 +526147,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -524437,6 +527282,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -525163,6 +528011,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -525889,6 +528738,10 @@
                   "keepMediaInLogs": {
                     "type": "boolean"
                   },
+                  "blockUnpricedModels": {
+                    "description": "Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price.",
+                    "type": "boolean"
+                  },
                   "newAppsDisabledByDefault": {
                     "type": "boolean"
                   },
@@ -526019,6 +528872,9 @@
                       "type": "boolean"
                     },
                     "keepMediaInLogs": {
+                      "type": "boolean"
+                    },
+                    "blockUnpricedModels": {
                       "type": "boolean"
                     },
                     "allowToolAutoAssignment": {
@@ -526747,6 +529603,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -527213,6 +530070,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -527939,6 +530799,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -528402,6 +531263,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -529128,6 +531992,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -531075,6 +533940,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -531801,6 +534669,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -532403,6 +535272,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -533129,6 +536001,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -533801,6 +536674,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -534527,6 +537403,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -535059,6 +537936,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -535785,6 +538665,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -536285,6 +539166,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -537011,6 +539895,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -537519,6 +540404,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -538245,6 +541133,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -538690,6 +541579,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -539416,6 +542308,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -541065,6 +543958,9 @@
                     "keepMediaInLogs": {
                       "type": "boolean"
                     },
+                    "blockUnpricedModels": {
+                      "type": "boolean"
+                    },
                     "allowToolAutoAssignment": {
                       "type": "boolean"
                     },
@@ -541791,6 +544687,7 @@
                     "allowChatFileUploads",
                     "allowUnauthenticatedLlmProxyRequests",
                     "keepMediaInLogs",
+                    "blockUnpricedModels",
                     "allowToolAutoAssignment",
                     "embeddingModel",
                     "embeddingDimensions",
@@ -602282,7 +605179,7 @@
               "default": 20,
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 10000
             },
             "in": "query",
             "name": "limit",
@@ -612093,6 +614990,7 @@
                               "query",
                               "impersonate",
                               "full-view",
+                              "read-metadata",
                               "admin"
                             ]
                           }
@@ -612377,6 +615275,7 @@
                         "query",
                         "impersonate",
                         "full-view",
+                        "read-metadata",
                         "admin"
                       ]
                     }

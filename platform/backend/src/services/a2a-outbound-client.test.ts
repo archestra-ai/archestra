@@ -1,6 +1,13 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { context, type TracerProvider, trace } from "@opentelemetry/api";
+import { NodeSDK } from "@opentelemetry/sdk-node";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base";
 import { eq } from "drizzle-orm";
+import { afterAll, beforeAll } from "vitest";
 import type { ArchestraContext } from "@/archestra-mcp-server/types";
 import config from "@/config";
 import db, { schema } from "@/database";
@@ -27,6 +34,26 @@ const a2aFixture = (await import(fixtureModuleUrl)) as {
 };
 const { createA2aFixtureServer, DEFAULT_API_KEY, DEFAULT_BEARER_TOKEN } =
   a2aFixture;
+
+// A tracer with a context manager, so a span started in a test is the active
+// one when the delegation sends its requests.
+const tracing = new NodeSDK({
+  autoDetectResources: false,
+  spanProcessors: [new SimpleSpanProcessor(new InMemorySpanExporter())],
+});
+let originalTracerProvider: TracerProvider;
+beforeAll(() => {
+  originalTracerProvider = trace.getTracerProvider();
+  trace.disable();
+  context.disable();
+  tracing.start();
+});
+afterAll(async () => {
+  await tracing.shutdown();
+  trace.disable();
+  trace.setGlobalTracerProvider(originalTracerProvider);
+  context.disable();
+});
 
 test("returns text and structured data through the real A2A SDK", async ({
   makeAgent,
@@ -353,6 +380,49 @@ test("sends only the explicit delegation message across the A2A boundary", async
     expect(rpcRequest?.body?.params?.message).not.toHaveProperty(
       "systemPrompt",
     );
+  });
+});
+
+test("sends the active span to the remote agent as W3C trace context", async ({
+  makeAgent,
+  makeOrganization,
+}) => {
+  await withFixture({ authMode: "none" }, async ({ baseUrl, journal }) => {
+    const organization = await makeOrganization();
+    const parent = await makeAgent({
+      name: "Traced parent",
+      organizationId: organization.id,
+    });
+    const target = await createTarget({
+      baseUrl,
+      organizationId: organization.id,
+      auth: { type: "none" },
+    });
+    const delegate = () =>
+      executeOutboundA2aDelegation({
+        target,
+        message: "[fixture:immediate] traced",
+        context: makeContext({ parent, organizationId: organization.id }),
+      });
+
+    // No active span: nothing to hand over.
+    await delegate();
+    const traceparent = await trace
+      .getTracer("a2a-outbound-test")
+      .startActiveSpan("execute_tool", async (span) => {
+        try {
+          await delegate();
+          const { traceId, spanId } = span.spanContext();
+          return `00-${traceId}-${spanId}-01`;
+        } finally {
+          span.end();
+        }
+      });
+
+    const sent = (await journal()).requests
+      .filter((request) => request.path === "/a2a")
+      .map((request) => request.headers.traceparent);
+    expect(sent).toEqual([undefined, traceparent]);
   });
 });
 

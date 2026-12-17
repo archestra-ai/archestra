@@ -97,7 +97,8 @@ pub fn apply(outcome: &Outcome, prompt_file: &Path) {
     }
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Writes a private file whole: a temporary file next to it, then a rename.
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let folder = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
     std::fs::create_dir_all(folder)?;
     let name = path

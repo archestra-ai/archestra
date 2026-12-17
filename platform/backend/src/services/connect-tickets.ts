@@ -40,8 +40,10 @@ export function ticketRecord(ticket: string): {
 }
 
 /**
- * A new revoke token: it can revoke one setup and nothing else. The program
- * keeps it in the receipt; the server keeps its hash.
+ * A legacy cst token for compatibility fixtures. New approvals issue a CLI
+ * grant instead.
+ *
+ * @public — exercised by legacy cst compatibility tests
  */
 export function mintRevokeToken(): { token: string; hash: string } {
   const token = `${REVOKE_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;

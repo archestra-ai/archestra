@@ -1,9 +1,8 @@
 //! What a click on the menu does, and what a link handed to the tray icon
 //! does. Each step that changes something runs the program itself as a
 //! child with no window ([`Program`]): a click does what the command does,
-//! and a run that crashes cannot take the tray icon down. The questions are
-//! dialogs before the run, and the run gets `--yes`. Its end is a
-//! notification, with the lines it printed as the details. A connect, a
+//! and a run that crashes cannot take the tray icon down. Nothing asks
+//! first: the run gets `--yes`, and its end is a notification. A connect, a
 //! sign-in and a disconnect run with `--events` and show their steps in the
 //! submenu of their app ([`super::status`]); the step that waits for the
 //! person (the code of the approval, the sign-in) is a notification too.
@@ -18,7 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
-use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, branded};
+use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, PartRun, branded};
+use super::snapshot::Check;
 use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
 use crate::connect::cancel::CANCEL_OPTION;
@@ -28,7 +28,9 @@ use crate::connect::paths::Environment;
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
-use crate::contexts::{self, BridgeControl, Context, ContextError, context_file, names};
+use crate::contexts::{
+    self, BridgeControl, Context, ContextError, context_file, names, same_address,
+};
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
@@ -44,17 +46,9 @@ const BUSY: &str = "Another run is in work. Try again when it ends.";
 /// it took itself back.
 const NOT_FINISHED: &str =
     "The run ended before it put everything back. Check your clients in the menu.";
-/// The files that the dialog of "Load new profile…" shows first: the
+/// The files that the dialog of "Add from profile" shows first: the
 /// profile that a Connect page downloads, as a browser names it.
 pub const PROFILE_PATTERN: &str = "archestra-context*.json";
-
-/// A question in a dialog, with the words of its two buttons.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Question {
-    pub text: String,
-    pub yes: String,
-    pub no: String,
-}
 
 /// A question whose answer is a text, in a small window with one text
 /// field and two buttons.
@@ -121,8 +115,6 @@ pub struct ListQuestion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub text: String,
-    /// The lines of the run, for "Details". Empty: there is nothing more.
-    pub details: Vec<String>,
     /// Something did not work: the notification says so by its icon.
     pub failed: bool,
 }
@@ -132,15 +124,6 @@ impl Notice {
     pub fn plain(text: String) -> Self {
         Self {
             text,
-            details: Vec::new(),
-            failed: false,
-        }
-    }
-
-    fn done(text: String, ran: &Ran) -> Self {
-        Self {
-            text,
-            details: ran.details(),
             failed: false,
         }
     }
@@ -148,24 +131,17 @@ impl Notice {
     fn failed(ran: &Ran, fallback: &str) -> Self {
         Self {
             text: ran.failure().unwrap_or_else(|| fallback.to_owned()),
-            details: ran.details(),
             failed: true,
         }
     }
 
-    fn warning(text: String) -> Self {
-        Self {
-            text,
-            details: Vec::new(),
-            failed: true,
-        }
+    pub fn warning(text: String) -> Self {
+        Self { text, failed: true }
     }
 }
 
 /// The dialogs, the notifications and the browser.
 pub trait Desktop {
-    /// A question; `true`: the person pressed the first button.
-    fn ask(&self, question: &Question) -> bool;
     /// A text with an OK button.
     fn tell(&self, text: &str);
     /// A question for a text. `None`: the person cancelled, or this
@@ -196,12 +172,12 @@ pub trait Desktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
     }
-    /// The wizard that reviews the Claude Code sessions to upload
-    /// ([`sessions::ReviewWindow`]). It gives the review as the person
-    /// confirmed it, with the window, which stays open for the upload.
-    /// `None`: they closed the window, or this desktop has none.
-    fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
-        let _ = window;
+    /// The dialog that uploads the Claude Code sessions
+    /// ([`sessions::UploadDialog`]). It returns when the person presses
+    /// Upload, with the dialog, which stays open for the upload. `None`:
+    /// they closed the dialog, or this desktop has none.
+    fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
+        let _ = dialog;
         None
     }
 }
@@ -255,10 +231,6 @@ pub struct Ran {
 impl Ran {
     fn succeeded(&self) -> bool {
         self.code == Some(0) && !self.cancelled
-    }
-
-    fn details(&self) -> Vec<String> {
-        self.lines.iter().map(|line| line.text.clone()).collect()
     }
 
     /// The first line of the failure: the first line of the error stream,
@@ -366,12 +338,19 @@ enum Job {
     Disconnect(&'static str),
     /// The sign-in of an app that is set up.
     SignIn(&'static str),
+    /// One part of the setup of an app turns on (`on`) or off. The rest of
+    /// the setup stays as it is.
+    Part {
+        app: &'static str,
+        part: crate::connect::plan::Part,
+        on: bool,
+    },
     /// A start, a stop, or a change of the start at login.
     Bridge,
     /// A deployment connects or disconnects, with its clients and its MCP
     /// bridge.
     Switch,
-    /// "Connect all", or "Reconnect all".
+    /// "Connect all".
     Clients,
     /// A change of the contexts themselves: a rename, a removal.
     Contexts,
@@ -401,7 +380,7 @@ impl Job {
         }
         let app = |job: Self| match job {
             Self::Connect(app) => Some(app),
-            Self::Disconnect(app) | Self::SignIn(app) => Some(Some(app)),
+            Self::Disconnect(app) | Self::SignIn(app) | Self::Part { app, .. } => Some(Some(app)),
             _ => None,
         };
         let moves_bridge = |job: Self| matches!(job, Self::Bridge);
@@ -432,6 +411,11 @@ pub struct Runs {
     working: std::sync::atomic::AtomicUsize,
     /// The list of the hosts is open ([`Runs::open_hosts`]).
     hosts_open: AtomicBool,
+    /// The deployments that runs take off this computer, each with the
+    /// number of its guard ([`Runs::leaving`]).
+    leaving: Mutex<Vec<(u64, String)>>,
+    /// The number of the next guard of [`Runs::leaving`].
+    next_leaving: std::sync::atomic::AtomicU64,
 }
 
 /// The list of the hosts, open while it lives.
@@ -464,6 +448,24 @@ impl Runs {
             AppStatus::Cancelling
         } else {
             status
+        })
+    }
+
+    /// The part of the app `id` that a run turns on or off. The line of the
+    /// app stays as it is, with its parts: only that part is in work.
+    pub fn part(&self, id: &str) -> Option<PartRun> {
+        let (part, on) = self.lock().iter().find_map(|(job, _)| match *job {
+            Job::Part { app, part, on } if app == id => Some((part, on)),
+            _ => None,
+        })?;
+        let cancelling = self
+            .statuses
+            .running(id)
+            .is_some_and(|tracked| tracked.status().cancelling());
+        Some(PartRun {
+            part: part.name(),
+            on,
+            cancelling,
         })
     }
 
@@ -514,6 +516,28 @@ impl Runs {
         (!self.hosts_open.swap(true, Ordering::SeqCst)).then_some(HostsOpen { runs: self })
     }
 
+    /// The address of the deployment that a run in work disconnects or
+    /// removes. The icon shows it as not connected from the click on: the
+    /// run marks it disconnected only at its end, once its clients are off.
+    pub fn leaving(&self) -> Option<String> {
+        self.leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .map(|(_, base_url)| base_url.clone())
+    }
+
+    /// The deployment of `base_url` is leaving until the guard is dropped.
+    /// Each guard takes back only its own entry.
+    fn leave(&self, base_url: &str) -> Leaving<'_> {
+        let number = self.next_leaving.fetch_add(1, Ordering::SeqCst);
+        self.leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((number, base_url.to_owned()));
+        Leaving { runs: self, number }
+    }
+
     /// No run, and no work of the menu with a dialog that the person may be
     /// reading: the tray icon can start again by itself.
     pub fn quiet(&self) -> bool {
@@ -542,7 +566,12 @@ impl Runs {
             let key = match *job {
                 Job::Connect(None) | Job::Switch | Job::Clients => NO_APP,
                 Job::Sessions if id == sessions::SESSIONS_KEY => sessions::SESSIONS_KEY,
-                Job::Connect(Some(app)) | Job::SignIn(app) | Job::Disconnect(app) if app == id => {
+                Job::Connect(Some(app))
+                | Job::SignIn(app)
+                | Job::Disconnect(app)
+                | Job::Part { app, .. }
+                    if app == id =>
+                {
                     app
                 }
                 _ => continue,
@@ -561,6 +590,22 @@ impl Runs {
     fn lock(&self) -> MutexGuard<'_, Vec<(Job, Cancel)>> {
         // A worker that panicked left the list whole.
         self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A deployment that a run takes off, in [`Runs`] until it is dropped.
+struct Leaving<'r> {
+    runs: &'r Runs,
+    number: u64,
+}
+
+impl Drop for Leaving<'_> {
+    fn drop(&mut self) {
+        self.runs
+            .leaving
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(number, _)| *number != self.number);
     }
 }
 
@@ -671,18 +716,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::Disconnect { app } => {
             if let Some(app) = apps::find(app) {
-                let question = Question {
-                    text: format!(
-                        "Disconnect {} from {}?",
-                        app.label,
-                        product_of_app(home, app)
-                    ),
-                    yes: "Disconnect".to_owned(),
-                    no: "Cancel".to_owned(),
-                };
-                if seams.desktop.ask(&question) {
-                    let _ = disconnect(app, false, seams);
-                }
+                let _ = disconnect(app, false, seams);
             }
         }
         Action::TogglePart { app, part, on } => {
@@ -692,23 +726,24 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 toggle_part(app, part, *on, seams);
             }
         }
+        Action::ChooseParts { part, on } => {
+            if let Some(part) = crate::connect::plan::Part::from_name(part) {
+                choose_part(part, *on, seams);
+            }
+        }
         Action::UseContext { name } | Action::ConnectContext { name } => {
             if let Some(context) = known(home, name) {
-                confirmed(&Operation::Connect(&context), seams);
+                operate(&Operation::Connect(&context), None, seams);
             }
         }
         Action::DisconnectContext { name } => {
             if let Some(context) = known(home, name) {
-                confirmed(&Operation::Disconnect(&context), seams);
+                operate(&Operation::Disconnect(&context), None, seams);
             }
         }
-        Action::ConnectAll | Action::ReconnectAll => match current(home) {
+        Action::ConnectAll => match current(home) {
             Some(context) => {
-                let operation = match action {
-                    Action::ConnectAll => Operation::ConnectAll(&context),
-                    _ => Operation::ReconnectAll(&context),
-                };
-                confirmed(&operation, seams);
+                operate(&Operation::ConnectAll(&context), None, seams);
             }
             None => seams.desktop.notify(no_current(home)),
         },
@@ -721,14 +756,12 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         Action::RemoveContext { name } => remove(name, seams),
         Action::StartBridge => bridge(
             "start",
-            Some("The MCP bridge is running."),
             "The MCP bridge did not start.",
             Cancel::after(BRIDGE_START_LIMIT),
             seams,
         ),
         Action::StopBridge => bridge(
             "stop",
-            None,
             "The MCP bridge did not stop.",
             Cancel::default(),
             seams,
@@ -746,7 +779,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         }
         Action::Update => return update(seams),
         Action::CheckForUpdates => return check_for_updates(seams),
-        Action::UploadSessions => sessions::review(seams),
+        Action::UploadSessions => sessions::upload(seams),
         Action::AtLogin { on } => {
             if let Err(error) = seams.at_login.set(*on) {
                 let change = if *on { "on" } else { "off" };
@@ -755,13 +788,225 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 )));
             }
         }
+        Action::SignInAccount => match current(home) {
+            // Its window shows the approval and then each client.
+            Some(context) => {
+                operate(&Operation::SignIn(&context), None, seams);
+            }
+            None => seams.desktop.notify(no_current(home)),
+        },
+        Action::SignOutAccount => match current(home) {
+            Some(context) => sign_out(&context, seams),
+            None => seams.desktop.notify(no_current(home)),
+        },
         Action::Quit => return After::Quit,
     }
     After::Nothing
 }
 
+/// "Log out": `archestra logout`. The clients of the sign-in come off, and
+/// the sign-in ends in the deployment too.
+fn sign_out(context: &Context, seams: &Seams<'_>) {
+    let product = product_of(context);
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+    };
+    let ran = run(seams, &["logout", "--context", &context.name], &cancel);
+    if ran.succeeded() {
+        seams
+            .desktop
+            .notify(Notice::plain(format!("Logged out of {product}.")));
+    } else {
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("The logout of {product} did not finish."),
+        ));
+    }
+}
+
+/// "Choose what to connect": the part on or off for every app, now and at
+/// each connect.
+fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
+    let label = super::model::chosen_label(part);
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return busy(seams);
+    };
+    let home = seams.env.home();
+    let mut arguments = vec!["parts", if on { "on" } else { "off" }, part.name()];
+    let context = current(home);
+    if let Some(context) = &context {
+        arguments.extend(["--context", &context.name]);
+    }
+    // Never an approval in the browser from a switch.
+    arguments.push("--grant-only");
+    let ran = run(seams, &arguments, &cancel);
+    let state = if on { "on" } else { "off" };
+    if ran.succeeded() {
+        seams.desktop.notify(Notice::plain(format!(
+            "{label} is {state} for every client."
+        )));
+    } else {
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("{label} is {state} from now on, but not every client took it."),
+        ));
+    }
+}
+
+/// What the tray icon connected on its own lately: a set of apps whose
+/// connect did not finish is not tried again at every check.
+#[derive(Debug, Default)]
+pub struct AutoConnect {
+    tried: Mutex<Option<(Vec<&'static str>, Instant)>>,
+}
+
+/// How long a set of apps whose connect did not finish waits before the
+/// tray icon tries it again.
+const AUTO_CONNECT_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// The apps that a signed-in computer connects on its own now: on this
+/// computer, offered by the connected deployment, and neither connected nor
+/// kept by it (a client that the person disconnected stays off), or
+/// connected by an earlier revision of their setup. None while the
+/// deployment does not answer, offers no sign-in, or this computer is not
+/// signed in to it.
+pub fn waiting_apps(
+    env: &Environment,
+    runner: &dyn CommandRunner,
+    check: &Check,
+) -> Vec<&'static str> {
+    let home = env.home();
+    if !check.reachable || !check.sign_in {
+        return Vec::new();
+    }
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return Vec::new();
+    };
+    let Some(context) = contexts
+        .connected()
+        .filter(|context| same_address(&context.base_url, &check.base_url))
+    else {
+        return Vec::new();
+    };
+    if crate::grant::signed_in(home, &crate::connect::remote::origin_of(&check.base_url)).is_none()
+    {
+        return Vec::new();
+    }
+    let offered = check.offered.as_deref().unwrap_or_default();
+    apps::APPS
+        .iter()
+        .filter(|app| offered.iter().any(|id| id == app.id))
+        .filter(|app| match receipt::load(home, app.id) {
+            Ok(Some(_)) => check.outdated.iter().any(|id| id == app.id),
+            Ok(None) => {
+                remembered::load(home, context, app.id).is_none()
+                    && crate::connect::legacy::find(app.id, env).is_none()
+                    && app.is_found(env, runner)
+            }
+            Err(_) => false,
+        })
+        .map(|app| app.id)
+        .collect()
+}
+
+/// Connects the [`waiting_apps`] with the sign-in, with no question and no
+/// approval, when no run is in work. `true`: it ran.
+pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> bool {
+    let waiting = waiting_apps(seams.env, seams.runner, check);
+    // The caller dispatches it only while the tray icon is quiet: here no
+    // run of its own may have started since.
+    if waiting.is_empty() || !seams.runs.idle() {
+        return false;
+    }
+    {
+        let tried = memory.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        if tried
+            .as_ref()
+            .is_some_and(|(apps, at)| *apps == waiting && at.elapsed() < AUTO_CONNECT_RETRY)
+        {
+            return false;
+        }
+    }
+    let home = seams.env.home();
+    let Some(context) = current(home) else {
+        return false;
+    };
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return false;
+    };
+    tracing::info!(apps = ?waiting, "the tray icon connects the apps that wait, with the sign-in");
+    // Each app that waits by its name: `--all` would also bring back an app
+    // that the person disconnected.
+    let mut ran = None;
+    for id in &waiting {
+        let one = run(
+            seams,
+            &[
+                "connect",
+                id,
+                "--yes",
+                "--grant-only",
+                "--no-open",
+                "--context",
+                &context.name,
+            ],
+            &cancel,
+        );
+        // The first run that failed is the one the notice tells about.
+        if ran.as_ref().is_none_or(|kept: &Ran| kept.succeeded()) {
+            ran = Some(one);
+        }
+    }
+    let Some(ran) = ran else {
+        return false;
+    };
+    let connected: Vec<&str> = waiting
+        .iter()
+        .filter(|id| {
+            receipt::load(home, id)
+                .ok()
+                .flatten()
+                .is_some_and(|receipt| {
+                    same_address(&receipt.base_url, &check.base_url)
+                        && !check.outdated.iter().any(|outdated| outdated == *id)
+                })
+        })
+        .filter_map(|id| apps::find(id).map(|app| app.label))
+        .collect();
+    let product = product_of(&context);
+    if ran.succeeded() {
+        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        if !connected.is_empty() {
+            seams.desktop.notify(Notice::plain(format!(
+                "Connected {} to {product}.",
+                names_of(&connected)
+            )));
+        }
+    } else {
+        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((waiting, Instant::now()));
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("A new client did not connect to {product}."),
+        ));
+    }
+    true
+}
+
+/// "A", "A and B", "A, B and C".
+fn names_of(labels: &[&str]) -> String {
+    match labels {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
 /// Follows an `archestra://` link that `archestra link` handed over, as
-/// that command does in a terminal: the questions are dialogs.
+/// that command does in a terminal.
 pub fn follow_link(text: &str, seams: &Seams<'_>) {
     let home = seams.env.home();
     let link = match links::parse(text) {
@@ -780,21 +1025,6 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .notify(Notice::warning(of_a_command(&error.to_string(), home)));
         }
     };
-    if let Some(question) = intent.question(&product(home)) {
-        let yes = match intent {
-            Intent::Add { .. } | Intent::Use { .. } => "Add",
-            Intent::Disconnect { .. } => "Disconnect",
-            Intent::Connect { .. } => "Connect",
-        };
-        let question = Question {
-            text: plain(&question),
-            yes: yes.to_owned(),
-            no: "Cancel".to_owned(),
-        };
-        if !seams.desktop.ask(&question) {
-            return;
-        }
-    }
     match intent {
         Intent::Connect {
             context, app, run, ..
@@ -839,19 +1069,15 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
         Intent::Disconnect { app, .. } => {
             let _ = disconnect(app, false, seams);
         }
-        // The question was the consent to add it.
         Intent::Use {
             base_url,
             known: None,
             ..
         } => add_and_use(&base_url, seams),
+        // It is the deployment in use already: nothing to do.
         Intent::Use {
             known: Some(known), ..
-        } if known.current && is_connected(home, &known.name) => seams.desktop.notify(Notice {
-            text: format!("{} is the deployment in use.", known.shown),
-            details: Vec::new(),
-            failed: false,
-        }),
+        } if known.current && is_connected(home, &known.name) => {}
         Intent::Use {
             known: Some(known), ..
         } => {
@@ -884,7 +1110,6 @@ pub fn set_up_notice(home: &Path) -> Notice {
             "{product} is set up. It is in {}: press Connect on the Connect page, or use the icon.",
             super::PLACE
         ),
-        details: Vec::new(),
         failed: false,
     }
 }
@@ -895,16 +1120,6 @@ pub fn running_notice(home: &Path) -> Notice {
     let product = current(home).map_or_else(|| PRODUCT.to_owned(), |context| product_of(&context));
     Notice {
         text: format!("{product} is running. Its icon is in {}.", super::PLACE),
-        details: Vec::new(),
-        failed: false,
-    }
-}
-
-/// The notification of a tray icon that an update started again.
-pub fn updated_notice() -> Notice {
-    Notice {
-        text: format!("Updated to version {PROGRAM_VERSION}."),
-        details: Vec::new(),
         failed: false,
     }
 }
@@ -1062,16 +1277,16 @@ fn watched(seams: &Seams<'_>, arguments: &[&str], cancel: &Cancel, tracked: &Arc
     })
 }
 
-/// The end of a run: a notification, with the lines of the run.
+/// The end of a run: the menu shows it. Only a run that failed is also a
+/// notification, with the lines of the run: the person started the run,
+/// so one that went well needs no message.
 fn end(seams: &Seams<'_>, tracked: &Arc<Tracked>, outcome: End, cancelled: bool) {
     let (text, failed) = (outcome.text.clone(), outcome.failed);
     tracked.update(|status| status.finish(outcome, cancelled));
     seams.desktop.status_changed(tracked);
-    seams.desktop.notify(Notice {
-        text,
-        details: tracked.status().lines().to_vec(),
-        failed,
-    });
+    if failed {
+        seams.desktop.notify(Notice { text, failed });
+    }
 }
 
 /// Why a run failed, as it said it.
@@ -1105,19 +1320,18 @@ fn setups(home: &Path) -> Vec<(&'static str, String)> {
 }
 
 /// The clients that are connected to the deployment of `context`, as their
-/// receipts say.
+/// receipts say: at its address, or at another address of the same
+/// deployment, as `connect --all` counts them.
 fn connected_to(home: &Path, context: &Context) -> Vec<&'static App> {
     let Ok(contexts) = contexts::load(home).ready() else {
         return Vec::new();
     };
-    APPS.iter()
-        .filter(|app| {
-            receipt::load(home, app.id)
-                .ok()
-                .flatten()
-                .and_then(|receipt| contexts.by_address(&receipt.base_url))
-                .is_some_and(|of| of.id == context.id)
+    contexts::connected_apps(home)
+        .into_iter()
+        .filter(|(_, receipt)| {
+            contexts::context_of(&contexts, receipt).is_some_and(|of| of.id == context.id)
         })
+        .map(|(app, _)| app)
         .collect()
 }
 
@@ -1175,29 +1389,21 @@ fn disconnect(app: &'static App, for_good: bool, seams: &Seams<'_>) -> Disconnec
 }
 
 /// Turns one part of an app's setup on (`connect <app> --part <part>`) or
-/// off (`disconnect <app> --part <part>`). Turning off asks first; turning on
-/// a part that the setup does not have opens the approval in the browser.
+/// off (`disconnect <app> --part <part>`), with no question. Turning on a
+/// part that the setup does not have opens the approval in the browser.
 fn toggle_part(app: &'static App, part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
     let home = seams.env.home();
     let Some(context) = current(home) else {
         return seams.desktop.notify(no_current(home));
     };
     let product = product_of(&context);
-    if !on {
-        let question = Question {
-            text: format!("Turn off {} for {}?", part.label(), app.label),
-            yes: "Turn off".to_owned(),
-            no: "Cancel".to_owned(),
-        };
-        if !seams.desktop.ask(&question) {
-            return;
-        }
-    }
     let cancel = Cancel::asking();
-    let job = if on {
-        Job::Connect(Some(app.id))
-    } else {
-        Job::Disconnect(app.id)
+    // A job of its own: the menu keeps the other parts of the app as they
+    // are, and shows only this one in work.
+    let job = Job::Part {
+        app: app.id,
+        part,
+        on,
     };
     let Some(_running) = seams.runs.begin(job, cancel.clone()) else {
         return busy(seams);
@@ -1248,8 +1454,9 @@ enum Operation<'a> {
     Disconnect(&'a Context),
     /// `archestra connect --all`.
     ConnectAll(&'a Context),
-    /// `archestra connect --again`.
-    ReconnectAll(&'a Context),
+    /// `archestra login`: one approval that signs this computer in and
+    /// connects every client.
+    SignIn(&'a Context),
 }
 
 impl Operation<'_> {
@@ -1258,7 +1465,7 @@ impl Operation<'_> {
             Self::Connect(context)
             | Self::Disconnect(context)
             | Self::ConnectAll(context)
-            | Self::ReconnectAll(context) => context,
+            | Self::SignIn(context) => context,
         }
     }
 
@@ -1277,53 +1484,10 @@ impl Operation<'_> {
             Self::Connect(_) => vec!["context", "use", name],
             Self::Disconnect(_) => vec!["context", "disconnect", name],
             Self::ConnectAll(_) => vec!["connect", "--all", "--yes", "--context", name],
-            Self::ReconnectAll(_) => vec!["connect", "--again", "--yes", "--context", name],
+            Self::SignIn(_) => vec!["login", "--context", name],
         };
         arguments.extend(["--events", CANCEL_OPTION]);
         arguments
-    }
-
-    /// The question before the run: each one moves several clients, and a
-    /// click by mistake must not.
-    fn question(&self, home: &Path) -> Question {
-        let context = self.context();
-        let (name, product) = (shown(context), product_of(context));
-        let (text, yes) = match self {
-            Self::Connect(_) => {
-                // The clients of the connected deployment come off it: the
-                // question says so when a client is connected to it.
-                let leaving = contexts::load(home).ready().ok().and_then(|contexts| {
-                    let connected = contexts.connected()?;
-                    (connected.id != context.id && !connected_to(home, connected).is_empty())
-                        .then(|| connected.clone())
-                });
-                let text = match leaving {
-                    Some(leaving) => format!(
-                        "Connect to {name}? This disconnects your clients from {}.",
-                        shown(&leaving)
-                    ),
-                    None => format!("Connect to {name}?"),
-                };
-                (text, "Connect")
-            }
-            Self::Disconnect(_) => (
-                format!("Disconnect all your clients from {product}?"),
-                "Disconnect all",
-            ),
-            Self::ConnectAll(_) => (
-                format!("Connect all your clients to {product}?"),
-                "Connect all",
-            ),
-            Self::ReconnectAll(_) => (
-                format!("Reconnect all your clients to {product}?"),
-                "Reconnect all",
-            ),
-        };
-        Question {
-            text,
-            yes: yes.to_owned(),
-            no: "Cancel".to_owned(),
-        }
     }
 
     /// The title of its status while it runs.
@@ -1332,7 +1496,7 @@ impl Operation<'_> {
             Self::Connect(_) => format!("Connecting to {name}"),
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
             Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
-            Self::ReconnectAll(_) => format!("Reconnecting your clients to {product}"),
+            Self::SignIn(_) => format!("Logging in to {product}"),
         }
     }
 
@@ -1348,7 +1512,8 @@ impl Operation<'_> {
         match self {
             Self::Connect(_) => Some(format!("Connected to {name}")),
             Self::Disconnect(_) => Some(format!("Disconnected from {name}")),
-            Self::ConnectAll(_) | Self::ReconnectAll(_) => of(status.connected(), "connected to"),
+            Self::ConnectAll(_) => of(status.connected(), "connected to"),
+            Self::SignIn(_) => Some(format!("Logged in to {product}")),
         }
     }
 
@@ -1357,7 +1522,6 @@ impl Operation<'_> {
     fn nothing(&self, product: &str, connected: &[&str]) -> String {
         match (self, connected) {
             (Self::Disconnect(_), _) => "Nothing to disconnect".to_owned(),
-            (Self::ReconnectAll(_), _) => "Nothing to reconnect".to_owned(),
             (_, []) => "Nothing to connect".to_owned(),
             (_, connected) => format!(
                 "{} {} already connected to {product}",
@@ -1373,11 +1537,9 @@ impl Operation<'_> {
         match self {
             Self::Connect(_) => format!("{name} is not connected"),
             Self::Disconnect(_) => format!("{name} is still connected"),
-            Self::ConnectAll(_) | Self::ReconnectAll(_) if some => {
-                "Not every client is connected".to_owned()
-            }
+            Self::ConnectAll(_) if some => "Not every client is connected".to_owned(),
             Self::ConnectAll(_) => "Your clients are not connected".to_owned(),
-            Self::ReconnectAll(_) => "Your clients were not reconnected".to_owned(),
+            Self::SignIn(_) => format!("You are not logged in to {name}"),
         }
     }
 }
@@ -1387,13 +1549,6 @@ impl Operation<'_> {
 struct Said {
     title: String,
     body: Option<String>,
-}
-
-/// Runs an operation of the menu after the person said yes to it.
-fn confirmed(operation: &Operation<'_>, seams: &Seams<'_>) {
-    if seams.desktop.ask(&operation.question(seams.env.home())) {
-        operate(operation, None, seams);
-    }
 }
 
 /// Runs an operation in its status: a row for each client, then the rows
@@ -1408,6 +1563,9 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         busy(seams);
         return false;
     };
+    // A disconnect shows on the icon at once, not at the end of the run.
+    let _leaving =
+        matches!(operation, Operation::Disconnect(_)).then(|| seams.runs.leave(&context.base_url));
     let tracked = seams.runs.statuses().put(
         NO_APP,
         RunStatus::operation(&operation.doing(&name, &product), &product),
@@ -1511,17 +1669,15 @@ fn keeps_setup(home: &Path, context: &Context, app: &App) -> bool {
     connected || remembered::load(home, context, app.id).is_some()
 }
 
-/// `archestra bridge <command>`. `done`: the notification of a success;
-/// `None`: the menu shows it.
-fn bridge(command: &str, done: Option<&str>, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
+/// `archestra bridge <command>`. A failure is a notification; a success
+/// the menu shows.
+fn bridge(command: &str, fallback: &str, cancel: Cancel, seams: &Seams<'_>) {
     let Some(_running) = seams.runs.begin(Job::Bridge, cancel.clone()) else {
         return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
     };
     let ran = run(seams, &["bridge", command], &cancel);
     if !ran.succeeded() {
         seams.desktop.notify(Notice::failed(&ran, fallback));
-    } else if let Some(done) = done {
-        seams.desktop.notify(Notice::done(done.to_owned(), &ran));
     }
 }
 
@@ -1529,7 +1685,7 @@ fn bridge(command: &str, done: Option<&str>, fallback: &str, cancel: Cancel, sea
 /// thing to a person.
 pub const UPDATE_KEY: &str = "(update)";
 
-/// "Update to …": `archestra update --events`, with its steps in the status of the update.
+/// "Update to <version>": `archestra update --events`, with its steps in the status of the update.
 /// When the program in `~/.archestra/bin` is then another one than this,
 /// the tray icon starts again from it.
 fn update(seams: &Seams<'_>) -> After {
@@ -1547,10 +1703,9 @@ fn update(seams: &Seams<'_>) -> After {
 }
 
 /// "Check for updates": `archestra update --check --events`, with no
-/// window. The menu says "Checking for updates…" meanwhile, and a dialog
-/// says what the check found, as the programs of the desktop do: that this
-/// is the latest version, or the question whether to install the newer
-/// one. After a yes the update runs in its status.
+/// window. The menu says "Checking for updates" meanwhile, and a dialog
+/// says when this is the latest version. A newer one is installed at once,
+/// as "Update to <version>" does.
 fn check_for_updates(seams: &Seams<'_>) -> After {
     let product = product(seams.env.home());
     let found = {
@@ -1570,8 +1725,8 @@ fn check_for_updates(seams: &Seams<'_>) -> After {
             .filter(|_| ran.succeeded())
             .ok_or_else(|| update_failure(&status, &ran))
     };
-    let version = match found {
-        Ok(Found::Newer(version)) => version,
+    match found {
+        Ok(Found::Newer(_)) => {}
         // An update installed the program that Archestra serves while this
         // tray icon ran: it starts again from it, and says the version
         // then. This one is not the latest. It starts again one time for
@@ -1598,18 +1753,6 @@ fn check_for_updates(seams: &Seams<'_>) -> After {
             });
             return After::AskAgain;
         }
-    };
-    let question = Question {
-        text: match &version {
-            Some(version) => format!("Version {version} of {product} is available. Update now?"),
-            None => format!("A newer version of {product} is available. Update now?"),
-        },
-        yes: "Update".to_owned(),
-        no: "Later".to_owned(),
-    };
-    if !seams.desktop.ask(&question) {
-        // The menu offers the update from now on.
-        return After::AskAgain;
     }
     update(seams)
 }
@@ -1699,7 +1842,7 @@ fn run_of(
     ran
 }
 
-/// "Add from profile…": the person chooses the profile that a Connect page
+/// "Add from profile": the person chooses the profile that a Connect page
 /// downloaded, and its deployment is added ([`add_host`]). The title of the
 /// dialog says where a profile comes from, for a person who has none yet.
 fn add_from_file(seams: &Seams<'_>) {
@@ -1727,13 +1870,13 @@ fn add_from_file(seams: &Seams<'_>) {
 }
 
 /// The hosts window of a desktop with no window of its own: a list of the
-/// hosts with their states and "Add from profile…", then for a host what
+/// hosts with their states and "Add from profile", then for a host what
 /// to do with it. It comes back to the list after each change, until the
 /// person closes it.
 ///
 /// The list is a dialog that the person reads, so the restart after an
 /// update waits for it as for every dialog ([`Runs::quiet`]). A second
-/// "Manage hosts…" while it is open opens no second list.
+/// "Manage hosts" while it is open opens no second list.
 fn manage_hosts(seams: &Seams<'_>) -> After {
     let home = seams.env.home();
     let Some(_open) = seams.runs.open_hosts() else {
@@ -1765,8 +1908,8 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
             Some(host) => {
                 let choices = [
                     host.toggle.clone(),
-                    ("Rename…", host.rename.clone()),
-                    ("Remove…", host.remove.clone()),
+                    ("Rename", host.rename.clone()),
+                    ("Remove", host.remove.clone()),
                 ];
                 let question = ListQuestion {
                     title: model::HOSTS_TITLE.to_owned(),
@@ -1802,24 +1945,15 @@ fn manage_hosts(seams: &Seams<'_>) -> After {
 /// changes.
 fn add_and_use(target: &str, seams: &Seams<'_>) {
     let home = seams.env.home();
-    let Some(Adding {
-        context,
-        was_known,
-        ran,
-    }) = add_context(target, None, AfterAdd::AsItIs, seams)
+    let Some(Adding { context, was_known }) = add_context(target, None, AfterAdd::AsItIs, seams)
     else {
         return;
     };
-    let (name, product) = (shown(&context), product_of(&context));
     // The first deployment of a computer is the connected one at once.
     if is_connected(home, &context.name) {
-        let text = if was_known {
-            format!("{name} is on this computer already. {product} now uses it.")
-        } else {
-            format!("Added {name}. {product} now uses it.")
-        };
-        return seams.desktop.notify(Notice::done(text, &ran));
+        return;
     }
+    let (name, product) = (shown(&context), product_of(&context));
     let said = Said {
         title: if was_known {
             format!("{name} is on this computer already")
@@ -1837,26 +1971,13 @@ fn add_and_use(target: &str, seams: &Seams<'_>) {
 /// makes the current one, is disconnected until then. A deployment that
 /// does not answer is added too: the profile names it.
 fn add_host(file: &Path, seams: &Seams<'_>) {
-    let Some(Adding {
-        context,
-        was_known,
-        ran,
-    }) = add_context(
+    // The menu and the hosts window list the host that was added.
+    let _ = add_context(
         &file.to_string_lossy(),
         Some(file),
         AfterAdd::Disconnected,
         seams,
-    )
-    else {
-        return;
-    };
-    let name = shown(&context);
-    let text = if was_known {
-        format!("{name} is on this computer already.")
-    } else {
-        format!("Added {name}. To connect it, choose it in the menu.")
-    };
-    seams.desktop.notify(Notice::done(text, &ran));
+    );
 }
 
 /// What an add leaves of a new context that the run made the connected one
@@ -1869,12 +1990,11 @@ enum AfterAdd {
     Disconnected,
 }
 
-/// What an add left: the context of the target, whether it was one before,
-/// and the run.
+/// What an add left: the context of the target, and whether it was one
+/// before.
 struct Adding {
     context: Context,
     was_known: bool,
-    ran: Ran,
 }
 
 /// `archestra context add <target>`, a profile (`file`) or the address of a
@@ -1957,11 +2077,7 @@ fn add_context(
             tracing::warn!("the added host stays connected: {error}");
         }
     }
-    Some(Adding {
-        context,
-        was_known,
-        ran,
-    })
+    Some(Adding { context, was_known })
 }
 
 /// The title of the dialog that asks for a profile. It says where a
@@ -1984,7 +2100,7 @@ fn not_added(reason: &str) -> String {
     }
 }
 
-/// "Rename…": a window asks for the name, the one thing of a deployment
+/// "Rename": a window asks for the name, the one thing of a deployment
 /// that a person chooses, and shows the address, which says which
 /// deployment it is under any name. An empty or an unchanged name changes
 /// nothing. One that is refused is said in a message, and the window opens
@@ -2040,7 +2156,7 @@ fn rename(name: &str, seams: &Seams<'_>) {
     }
 }
 
-/// "Remove…": after a yes, every app that is connected to the context is
+/// "Remove", with no question: every app that is connected to the context is
 /// disconnected for good, as `archestra disconnect <app> --forget` does;
 /// then `archestra context remove <name>`, which ends the setups that the
 /// context remembers. An app that stays connected stops it: the context
@@ -2065,30 +2181,17 @@ fn remove(name: &str, seams: &Seams<'_>) {
         return;
     };
     let shown = names::shown(&target.name, &target.base_url);
-    let mut text = format!("Remove {shown} from this computer?");
-    if !target.apps.is_empty() {
-        let labels: Vec<&str> = target.apps.iter().map(|app| app.label).collect();
-        let verb = if labels.len() == 1 { "is" } else { "are" };
-        text.push_str(&format!(
-            " {} {verb} disconnected from it.",
-            contexts::sentence(&labels)
-        ));
-    }
-    let question = Question {
-        text,
-        yes: "Remove".to_owned(),
-        no: "Cancel".to_owned(),
-    };
-    if !seams.desktop.ask(&question) {
-        return;
-    }
+    // The icon shows the deployment as not connected from the start.
+    let leaving = seams.runs.leave(&target.base_url);
     for app in &target.apps {
         match disconnect(app, true, seams) {
             Disconnected::Yes => {}
-            // The notification of the disconnect says what came of the cancel:
-            // the deployment stays.
+            // The menu says what came of the cancel: the deployment stays.
             Disconnected::Cancelled => return,
             Disconnected::No(reason) => {
+                // The deployment stays connected: the icon says so while
+                // the message is open.
+                drop(leaving);
                 let why = reason
                     .map(|reason| format!(" {reason}"))
                     .unwrap_or_default();
@@ -2127,13 +2230,9 @@ fn remove(name: &str, seams: &Seams<'_>) {
     if !warnings.is_empty() {
         seams.desktop.notify(Notice {
             text: warnings.join("\n"),
-            details: ran.details(),
             failed: true,
         });
     }
-    seams
-        .desktop
-        .notify(Notice::done(format!("Removed {shown}."), &ran));
 }
 
 /// Opens `address` in the browser, and says the address when it did not
@@ -2345,11 +2444,9 @@ mod tests {
         }
     }
 
-    /// The person at the desktop, with the answers of a test.
+    /// The person at the desktop, with what a test has them do.
     #[derive(Default)]
     struct Person {
-        answers: Mutex<VecDeque<bool>>,
-        asked: Mutex<Vec<Question>>,
         told: Mutex<Vec<String>>,
         /// What the person types into each window that asks for a text.
         /// `None`: Cancel.
@@ -2366,19 +2463,18 @@ mod tests {
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
         drawn: Mutex<Vec<View>>,
-        /// The review window of the sessions: the person confirms the
-        /// review after this change of it. `None`: they close the window.
-        review: Mutex<Option<ReviewChange>>,
-        /// What the last step of the review window showed of the upload.
+        /// The person presses Upload in the dialog of the sessions; else
+        /// they close it.
+        presses_upload: bool,
+        /// The sessions the dialog read, when it opened.
+        dialog_read: Mutex<Option<usize>>,
+        /// What the dialog showed of the upload.
         upload_seen: Arc<Mutex<Vec<String>>>,
-        /// The person closes the review window as the upload starts.
-        closes_review: bool,
+        /// The person closes the dialog as the upload starts.
+        closes_dialog: bool,
     }
 
-    /// What the person changes in the review window before they confirm.
-    type ReviewChange = Box<dyn FnOnce(&mut crate::sessions::Review) + Send>;
-
-    /// The last step of the review window, which keeps what it shows.
+    /// The dialog as it shows the upload, which keeps what it shows.
     struct SeenUpload {
         seen: Arc<Mutex<Vec<String>>>,
         open: bool,
@@ -2406,13 +2502,6 @@ mod tests {
     }
 
     impl Person {
-        fn answering(answers: &[bool]) -> Self {
-            Self {
-                answers: Mutex::new(answers.iter().copied().collect()),
-                ..Self::default()
-            }
-        }
-
         /// A person who types these texts, one in each window that asks.
         fn typing(texts: &[Option<&str>]) -> Self {
             Self {
@@ -2446,32 +2535,26 @@ mod tests {
                 .collect()
         }
 
+        /// The title of each run as it ended, as the menu shows it.
+        fn ends(&self) -> Vec<String> {
+            self.drawn
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|view| !view.running)
+                .map(|view| view.title.clone())
+                .collect()
+        }
+
         fn texts(&self) -> Vec<String> {
             self.notices()
                 .into_iter()
                 .map(|notice| notice.text)
                 .collect()
         }
-
-        fn asked(&self) -> Vec<String> {
-            let asked = self.asked.lock().unwrap();
-            asked
-                .iter()
-                .map(|question| format!("{} [{} / {}]", question.text, question.yes, question.no))
-                .collect()
-        }
     }
 
     impl Desktop for Person {
-        fn ask(&self, question: &Question) -> bool {
-            self.asked.lock().unwrap().push(question.clone());
-            self.answers
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("an answer for the question")
-        }
-
         fn tell(&self, text: &str) {
             self.told.lock().unwrap().push(text.to_owned());
         }
@@ -2511,15 +2594,16 @@ mod tests {
             self.drawn.lock().unwrap().push(tracked.status().view());
         }
 
-        fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
-            let change = self.review.lock().unwrap().take()?;
-            let mut review = (window.load)().expect("the sessions");
-            change(&mut review);
+        fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
+            let pending = (dialog.load)().expect("the sessions");
+            *self.dialog_read.lock().unwrap() = Some(pending.sessions.len());
+            if !self.presses_upload {
+                return None;
+            }
             Some(sessions::Confirmed {
-                review,
                 view: Box::new(SeenUpload {
                     seen: Arc::clone(&self.upload_seen),
-                    open: !self.closes_review,
+                    open: !self.closes_dialog,
                 }),
             })
         }
@@ -2581,6 +2665,267 @@ mod tests {
         .expect("a receipt");
     }
 
+    /// "Connect all" with nothing to do names the client that is connected,
+    /// also when its receipt has another address of the same deployment:
+    /// `connect --all` counts it as connected, and so does the title.
+    #[test]
+    fn connect_all_with_nothing_to_do_names_a_client_at_another_address_of_the_deployment() {
+        let home = home();
+        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").id.clone();
+        contexts.by_id_mut(&acme).expect("acme").deployment_id = Some("d-1".to_owned());
+        contexts::save(home.path(), &contexts).expect("save");
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://old.acme.example.com",
+            "setup",
+        );
+        let mut receipt = receipt::load(home.path(), "claude-code")
+            .expect("a receipt")
+            .expect("a receipt");
+        receipt.deployment_id = Some("d-1".to_owned());
+        receipt.save(home.path()).expect("a receipt");
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                0,
+                &[
+                    "",
+                    "Claude Code is already connected to Acme AI.",
+                    "Connect Cursor on the Connect page.",
+                ],
+            )
+        });
+        let person = Person::default();
+        perform(&Action::ConnectAll, &test.seams(&program, &person));
+        // The menu says it, with no notification.
+        let last = person
+            .drawn
+            .lock()
+            .unwrap()
+            .last()
+            .cloned()
+            .expect("the end");
+        assert_eq!(
+            (last.title.as_str(), last.body.as_deref()),
+            (
+                "Claude Code is already connected to Acme AI",
+                Some("Connect Cursor on the Connect page.")
+            )
+        );
+        assert!(person.notices().is_empty());
+    }
+
+    /// What the check of the tray icon found at `acme`: a deployment that
+    /// signs this computer in and offers Claude Code.
+    fn signing_in_check() -> Check {
+        Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: true,
+            update: None,
+            offered: Some(vec!["claude-code".to_owned()]),
+            page_only: Vec::new(),
+            sign_in: true,
+            outdated: Vec::new(),
+        }
+    }
+
+    /// Claude Code is on the computer of `home`.
+    fn with_claude_code(home: &Path) {
+        let program = home.join(".local/bin/claude");
+        std::fs::create_dir_all(program.parent().expect("a folder")).expect("folder");
+        std::fs::write(&program, "").expect("claude");
+    }
+
+    /// A signed-in computer connects an app that is new on it with the
+    /// sign-in, with no question and no approval, and says so once.
+    #[test]
+    fn a_new_app_connects_on_its_own_with_the_sign_in() {
+        let home = home();
+        with_claude_code(home.path());
+        let check = signing_in_check();
+        let test = Test::new(home.path());
+        // Not signed in: nothing waits, a connect would need the browser.
+        assert!(waiting_apps(&test.env, &NoCommands, &check).is_empty());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        assert_eq!(
+            waiting_apps(&test.env, &NoCommands, &check),
+            ["claude-code"]
+        );
+        // A deployment that does not sign in, or does not answer: none.
+        for other in [
+            Check {
+                sign_in: false,
+                ..signing_in_check()
+            },
+            Check {
+                reachable: false,
+                ..signing_in_check()
+            },
+        ] {
+            assert!(waiting_apps(&test.env, &NoCommands, &other).is_empty());
+        }
+
+        let program = Scripted::new(home.path()).then(|home, _| {
+            write_receipt(home, "claude-code", "https://acme.example.com", "setup");
+            said(0, &[])
+        });
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        assert!(auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(
+            program.runs(),
+            ["connect claude-code --yes --grant-only --no-open --context acme"]
+        );
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.clone()),
+            Some("Connected Claude Code to Acme AI.".to_owned())
+        );
+        // Connected: nothing waits any more.
+        assert!(!auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs().len(), 1);
+    }
+
+    /// An app that the person disconnected stays off: the deployment keeps
+    /// its setup, and only a connect of the person brings it back. A setup
+    /// of an earlier revision is brought up to date.
+    #[test]
+    fn a_kept_app_stays_off_and_an_earlier_setup_is_brought_up_to_date() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").clone();
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup",
+        );
+        let receipt = receipt::load(home.path(), "claude-code")
+            .expect("a receipt")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &remembered::Remembered::of(&receipt))
+            .expect("remembered");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "claude-code")).expect("off");
+        assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
+
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup",
+        );
+        assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
+        let outdated = Check {
+            outdated: vec!["claude-code".to_owned()],
+            ..signing_in_check()
+        };
+        assert_eq!(
+            waiting_apps(&test.env, &NoCommands, &outdated),
+            ["claude-code"]
+        );
+    }
+
+    /// A new app connects by its name, and an app that the person
+    /// disconnected stays off beside it: the run names no other app.
+    #[test]
+    fn an_auto_connect_names_only_the_apps_that_wait() {
+        let home = home();
+        with_claude_code(home.path());
+        std::fs::create_dir_all(home.path().join(".codex")).expect("codex");
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").clone();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        let receipt = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &remembered::Remembered::of(&receipt))
+            .expect("remembered");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "codex")).expect("off");
+        let check = Check {
+            offered: Some(vec!["claude-code".to_owned(), "codex".to_owned()]),
+            ..signing_in_check()
+        };
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        assert!(auto_connect(
+            &check,
+            &AutoConnect::default(),
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(
+            program.runs(),
+            ["connect claude-code --yes --grant-only --no-open --context acme"]
+        );
+    }
+
+    /// A connect of its own that did not finish is not tried again at the
+    /// next check, but after a while.
+    #[test]
+    fn an_auto_connect_that_failed_waits_before_it_tries_again() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let program =
+            Scripted::new(home.path()).then(|_, _| said(1, &["!The deployment said no."]));
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        let check = signing_in_check();
+        assert!(auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert!(person.notices().last().is_some_and(|notice| notice.failed));
+        assert!(!auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs().len(), 1);
+    }
+
+    /// "Choose what to connect" turns a part off and on for every client,
+    /// with no question and no approval in the browser.
+    #[test]
+    fn a_choice_turns_a_part_off_and_on_for_every_client() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        for on in [false, true] {
+            perform(
+                &Action::ChooseParts { part: "proxy", on },
+                &test.seams(&program, &person),
+            );
+        }
+        assert_eq!(
+            program.runs(),
+            [
+                "parts off proxy --context acme --grant-only",
+                "parts on proxy --context acme --grant-only"
+            ]
+        );
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.clone()),
+            Some("LLM proxy is on for every client.".to_owned())
+        );
+    }
+
     /// A home folder with the contexts `acme` (current, named "Acme AI")
     /// and `staging`.
     fn home() -> tempfile::TempDir {
@@ -2622,7 +2967,7 @@ mod tests {
     }
 
     #[test]
-    fn a_review_keeps_the_choice_and_shows_the_upload_in_its_window() {
+    fn upload_in_the_dialog_runs_the_upload_and_shows_it_there() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
@@ -2636,11 +2981,12 @@ mod tests {
             )
         });
         let person = Person {
-            review: Mutex::new(Some(Box::new(|_| {}))),
+            presses_upload: true,
             ..Person::default()
         };
         perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(program.runs(), ["sessions upload"]);
+        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
+        assert_eq!(program.runs(), ["sessions upload --now"]);
         assert_eq!(
             *person.upload_seen.lock().unwrap(),
             [
@@ -2651,18 +2997,17 @@ mod tests {
                 "end: Nothing waited for the upload",
             ]
         );
-        // The review window shows the upload: no other window, and no
-        // notification while it is open.
+        // The dialog shows the upload: no other window, and no notification
+        // while it is open.
         assert!(person.windows.lock().unwrap().is_empty());
         assert!(person.notices().is_empty());
-        assert_eq!(crate::sessions::overview(home.path()).unwrap().waiting, 1);
         assert!(test.runs.idle());
 
         // Closed during the upload: a notification tells the end.
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
         let person = Person {
-            review: Mutex::new(Some(Box::new(|_| {}))),
-            closes_review: true,
+            presses_upload: true,
+            closes_dialog: true,
             ..Person::default()
         };
         perform(&Action::UploadSessions, &test.seams(&program, &person));
@@ -2670,28 +3015,16 @@ mod tests {
     }
 
     #[test]
-    fn a_review_that_approves_nothing_keeps_it_and_uploads_nothing() {
+    fn a_dialog_closed_before_upload_runs_nothing() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path());
-        let person = Person {
-            review: Mutex::new(Some(Box::new(|review| review.select_projects(false)))),
-            ..Person::default()
-        };
-        perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert!(program.runs().is_empty());
-        assert_eq!(
-            *person.upload_seen.lock().unwrap(),
-            ["end: Your choice is kept"]
-        );
-        let overview = crate::sessions::overview(home.path()).unwrap();
-        assert_eq!((overview.excluded, overview.reviewed), (1, true));
-
-        // Closed before the second step: nothing changes, nothing runs.
         let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
+        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
         assert!(program.runs().is_empty());
+        assert!(person.upload_seen.lock().unwrap().is_empty());
         assert!(person.notices().is_empty());
     }
 
@@ -2714,17 +3047,10 @@ mod tests {
             program.runs(),
             ["connect claude-code --yes --context acme --events --cancel-on-stdin"]
         );
-        assert_eq!(
-            person.notices(),
-            [Notice {
-                text: "Claude Code is connected to Acme AI.".to_owned(),
-                details: vec![
-                    "Looking for apps...".to_owned(),
-                    "Claude Code   connected".to_owned()
-                ],
-                failed: false,
-            }]
-        );
+        // The menu shows the end; a connect that went well is no
+        // notification.
+        assert_eq!(person.ends(), ["Claude Code is connected to Acme AI"]);
+        assert!(person.notices().is_empty());
         assert!(test.runs.idle());
 
         // Not approved: the run ends with 0 and the receipt is the same.
@@ -2740,8 +3066,7 @@ mod tests {
         assert_eq!(notice.text, "Claude Code   not approved");
         assert!(notice.failed);
 
-        // A failure: the warning of the run, and the lines as a person
-        // reads them for the details.
+        // A failure: the warning of the run.
         let program = Scripted::new(home.path()).then(|_, _| {
             said(
                 1,
@@ -2756,14 +3081,7 @@ mod tests {
         let person = Person::default();
         perform(&action, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["acme.example.com did not answer."]);
-        assert_eq!(
-            person.notices()[0].details,
-            [
-                "Looking for apps...",
-                "`acme.example.com` did not answer.",
-                "WARN the log of the run"
-            ]
-        );
+        assert!(person.notices()[0].failed);
     }
 
     #[test]
@@ -2832,8 +3150,10 @@ mod tests {
             asked.send(()).expect("the run ends");
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
-        // The run put everything back.
-        assert_eq!(person.texts(), ["Cancelled. Nothing was changed."]);
+        // The run put everything back: the menu says so, with no
+        // notification.
+        assert_eq!(person.ends(), ["Claude Code is not connected"]);
+        assert!(person.notices().is_empty());
         assert_eq!(test.runs.app("claude-code"), None);
     }
 
@@ -2896,9 +3216,8 @@ mod tests {
                 lines: events(&["Cancelled.", "Putting back what this run changed."]),
                 cancelled: true,
             });
-        // "Connect all" asks first, each time.
         let person = Person {
-            ..Person::answering(&[true, true, true])
+            ..Person::default()
         };
         std::thread::scope(|scope| {
             let worker =
@@ -2953,10 +3272,66 @@ mod tests {
             .collect()
     }
 
+    /// Each guard takes back only its own entry: a removal that ends while
+    /// a disconnect still runs leaves that disconnect on the icon.
+    #[test]
+    fn a_guard_of_leaving_takes_back_only_its_own_entry() {
+        let runs = Runs::default();
+        let removal = runs.leave("https://acme.example.com");
+        let disconnect = runs.leave("https://staging.example.com");
+        drop(removal);
+        assert_eq!(
+            runs.leaving().as_deref(),
+            Some("https://staging.example.com")
+        );
+        drop(disconnect);
+        assert_eq!(runs.leaving(), None);
+    }
+
+    /// The icon shows a deployment as not connected from the start of its
+    /// disconnect: the run marks it disconnected only at its end, once its
+    /// clients are off.
+    #[test]
+    fn a_disconnect_of_the_deployment_is_leaving_while_it_runs() {
+        let home = home();
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (go_on, held) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            started.send(()).expect("started");
+            held.recv().expect("the test goes on");
+            said(0, &[])
+        });
+        let person = Person::default();
+        assert_eq!(test.runs.leaving(), None);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::DisconnectContext {
+                        name: "acme".to_owned(),
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(
+                test.runs.leaving().as_deref(),
+                Some("https://acme.example.com")
+            );
+            go_on.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert_eq!(
+            program.runs(),
+            ["context disconnect acme --events --cancel-on-stdin"]
+        );
+        assert_eq!(test.runs.leaving(), None);
+    }
+
     /// Cancel of a disconnect asks the run to put the app back, and waits:
     /// meanwhile the line of the app offers no second Cancel. A removal of
     /// a deployment whose disconnect was cancelled stops there, with no
-    /// message: the window of the disconnect says what came of it.
+    /// message: the menu says what came of it.
     #[test]
     fn a_cancelled_disconnect_puts_the_app_back_and_stops_a_removal() {
         let home = home();
@@ -2991,7 +3366,7 @@ mod tests {
                 lines: ended_for_good,
                 cancelled: true,
             });
-        let person = Person::answering(&[true, true]);
+        let person = Person::default();
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
                 perform(
@@ -3009,8 +3384,8 @@ mod tests {
             asked.send(()).expect("the run ends");
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
-        assert_eq!(person.texts(), ["Cancelled. Codex stays connected."]);
-        assert!(!person.notices()[0].failed);
+        assert_eq!(person.ends(), ["Codex is still connected"]);
+        assert!(person.notices().is_empty());
 
         // The removal disconnects for good; this one was cancelled.
         perform(
@@ -3063,7 +3438,7 @@ mod tests {
             }
         });
         let person = Person {
-            ..Person::answering(&[true])
+            ..Person::default()
         };
         std::thread::scope(|scope| {
             let worker = scope.spawn(|| {
@@ -3149,10 +3524,10 @@ mod tests {
             .into_iter()
             .map(|notice| (notice.text, notice.failed))
             .collect();
+        // A cancel that put everything back is no notification.
         assert_eq!(
             ends,
             [
-                ("Cancelled. Nothing was changed.".to_owned(), false),
                 (format!("Cancelled. {}", left[1]), true),
                 (format!("Cancelled. {NOT_FINISHED}"), true),
             ]
@@ -3160,7 +3535,7 @@ mod tests {
     }
 
     #[test]
-    fn a_disconnect_asks_first_and_runs_only_after_a_yes() {
+    fn a_disconnect_runs_with_no_question() {
         let home = home();
         write_receipt(
             home.path(),
@@ -3171,41 +3546,97 @@ mod tests {
         let test = Test::new(home.path());
         let action = Action::Disconnect { app: "codex" };
 
-        // No: nothing runs.
-        let program = Scripted::new(home.path());
-        let person = Person::answering(&[false]);
-        perform(&action, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            ["Disconnect Codex from Archestra? [Disconnect / Cancel]"]
-        );
-        assert!(program.runs().is_empty());
-        assert!(person.notices().is_empty());
-
-        // Yes.
         let program = Scripted::new(home.path()).then(|home, _| {
             std::fs::remove_file(receipt::receipt_path(home, "codex")).expect("remove");
             said(0, &["Codex   disconnected"])
         });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(&action, &test.seams(&program, &person));
         assert_eq!(
             program.runs(),
             ["disconnect codex --yes --events --cancel-on-stdin"]
         );
-        assert_eq!(person.texts(), ["Codex is disconnected from Archestra."]);
+        assert_eq!(person.ends(), ["Codex is disconnected from Archestra"]);
+        assert!(person.notices().is_empty());
 
         // A disconnect that leaves the receipt failed.
         write_receipt(home.path(), "codex", "https://acme.example.com", "setup-2");
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["!The file is locked."]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(&action, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            ["Disconnect Codex from Acme AI? [Disconnect / Cancel]"]
-        );
         assert_eq!(person.texts(), ["The file is locked."]);
         assert!(person.notices()[0].failed);
+    }
+
+    /// A run that turns one part on is a run of that part, not a connect of
+    /// the app: the app keeps its line, and only the part is in work. A
+    /// second run of the app waits for it, and Cancel stops it.
+    #[test]
+    fn a_part_that_turns_on_is_in_work_and_the_app_is_not() {
+        let home = home();
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup-1",
+        );
+        let test = Test::new(home.path());
+        let (started, wait) = std::sync::mpsc::channel();
+        let (asked, taken_back) = std::sync::mpsc::channel::<()>();
+        let program = Scripted::new(home.path()).then(move |_, cancel: &Cancel| {
+            started.send(()).expect("started");
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            taken_back.recv().expect("the test goes on");
+            Ran {
+                code: Some(1),
+                lines: Vec::new(),
+                cancelled: true,
+            }
+        });
+        let person = Person::default();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                perform(
+                    &Action::TogglePart {
+                        app: "claude-code",
+                        part: "proxy",
+                        on: true,
+                    },
+                    &test.seams(&program, &person),
+                )
+            });
+            wait.recv().expect("the run started");
+            assert_eq!(test.runs.app("claude-code"), None);
+            assert_eq!(
+                test.runs.part("claude-code"),
+                Some(PartRun {
+                    part: "proxy",
+                    on: true,
+                    cancelling: false,
+                })
+            );
+            assert_eq!(test.runs.part("codex"), None);
+            let second = Person::default();
+            perform(
+                &Action::Connect { app: "claude-code" },
+                &test.seams(&program, &second),
+            );
+            assert_eq!(second.texts(), [BUSY]);
+            perform(
+                &Action::Cancel { app: "claude-code" },
+                &test.seams(&program, &person),
+            );
+            assert!(
+                test.runs
+                    .part("claude-code")
+                    .is_some_and(|run| run.cancelling)
+            );
+            asked.send(()).expect("the run ends");
+            assert_eq!(worker.join().expect("the worker"), After::Nothing);
+        });
+        assert_eq!(test.runs.part("claude-code"), None);
     }
 
     /// The last part that connects an app takes the app off: the end says
@@ -3229,20 +3660,14 @@ mod tests {
             std::fs::remove_file(receipt::receipt_path(home, "claude-code")).expect("remove");
             said(0, &["Claude Code   disconnected"])
         });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(&action, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            ["Turn off Tools for Claude Code? [Turn off / Cancel]"]
-        );
         assert_eq!(
             program.runs(),
             ["disconnect claude-code --part tools --yes --events --cancel-on-stdin"]
         );
-        assert_eq!(
-            person.texts(),
-            ["Claude Code is disconnected from Acme AI."]
-        );
+        assert_eq!(person.ends(), ["Claude Code is disconnected from Acme AI"]);
+        assert!(person.notices().is_empty());
     }
 
     /// The rows of a window, as text.
@@ -3294,7 +3719,7 @@ mod tests {
                     used(home, "staging");
                     said(0, &[])
                 });
-            let person = Person::answering(&[true]);
+            let person = Person::default();
             perform(&use_staging, &test.seams(&program, &person));
             assert_eq!(
                 program.runs(),
@@ -3323,7 +3748,7 @@ mod tests {
             used(home, "staging");
             said(0, SWITCH_EVENTS)
         });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(&use_staging, &test.seams(&program, &person));
         let last = person.drawn.lock().unwrap().last().cloned().expect("end");
         assert_eq!(last.title, "Connected to staging");
@@ -3338,9 +3763,9 @@ mod tests {
         assert!(runs.open_hosts().is_some());
     }
 
-    /// A click on a deployment asks first: it moves every client. Then it
-    /// is one run of the program in one window, which Cancel stops: a row
-    /// for each client, then the rows of its parts.
+    /// A click on a deployment moves every client, with no question: one
+    /// run of the program, which Cancel stops, with a row for each client,
+    /// then the rows of its parts.
     #[test]
     fn a_click_on_a_deployment_moves_it_with_its_clients_in_one_window() {
         let home = home();
@@ -3348,39 +3773,21 @@ mod tests {
         let use_staging = Action::UseContext {
             name: "staging".to_owned(),
         };
-        // No: nothing runs. With no client connected to the deployment
-        // in use, the question names no deployment that is left.
-        let program = Scripted::new(home.path());
-        let person = Person::answering(&[false]);
-        perform(&use_staging, &test.seams(&program, &person));
-        assert_eq!(person.asked(), ["Connect to staging? [Connect / Cancel]"]);
-        assert!(program.runs().is_empty() && person.notices().is_empty());
-        // A client connected to it comes off it: the question says so.
-        write_receipt(home.path(), "codex", "https://acme.example.com", "setup-1");
-        let person = Person::answering(&[false]);
-        perform(&use_staging, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            ["Connect to staging? This disconnects your clients from acme. [Connect / Cancel]"]
-        );
-        assert!(program.runs().is_empty() && person.notices().is_empty());
-        std::fs::remove_file(receipt::receipt_path(home.path(), "codex")).expect("remove");
-
+        // The click runs the switch at once: nothing asks first.
         let program = Scripted::new(home.path()).then(|home, _| {
             used(home, "staging");
             said(0, SWITCH_EVENTS)
         });
-        let person = Person {
-            ..Person::answering(&[true])
-        };
+        let person = Person::default();
         perform(&use_staging, &test.seams(&program, &person));
         assert_eq!(
             program.runs(),
             ["context use staging --events --cancel-on-stdin"]
         );
         assert_eq!(*person.windows.lock().unwrap(), [NO_APP]);
-        // The end is a notification.
-        assert_eq!(person.notices().len(), 1);
+        // The window shows the end; a move that went well is no
+        // notification.
+        assert!(person.notices().is_empty());
         let drawn = person.drawn.lock().unwrap().clone();
         assert_eq!(drawn[0].title, "Connecting to staging");
         assert!(drawn[0].can_cancel);
@@ -3420,10 +3827,10 @@ mod tests {
         assert!(test.runs.idle());
 
         // The current one that is disconnected connects with the same
-        // command; the connected one disconnects. With the window closed,
-        // the end is a notification.
+        // command; the connected one disconnects. Each end shows in the
+        // menu, with no notification.
         let program = Scripted::new(home.path());
-        let person = Person::answering(&[true, true]);
+        let person = Person::default();
         let test = Test::new(home.path());
         let seams = test.seams(&program, &person);
         perform(
@@ -3445,16 +3852,11 @@ mod tests {
                 "context disconnect staging --events --cancel-on-stdin"
             ]
         );
+        // The menu shows both ends: no notification.
+        assert!(person.notices().is_empty());
         assert_eq!(
-            person.texts(),
-            ["Connected to staging.", "Disconnected from staging."]
-        );
-        assert_eq!(
-            person.asked(),
-            [
-                "Connect to staging? [Connect / Cancel]",
-                "Disconnect all your clients from Archestra? [Disconnect all / Cancel]",
-            ]
+            person.ends(),
+            ["Connected to staging", "Disconnected from staging"]
         );
     }
 
@@ -3483,7 +3885,7 @@ mod tests {
             )
         });
         let person = Person {
-            ..Person::answering(&[true])
+            ..Person::default()
         };
         perform(
             &Action::UseContext {
@@ -3512,7 +3914,7 @@ mod tests {
         // With the window closed, the notification says the same.
         let program = Scripted::new(home.path())
             .then(|_, _| said(1, &[r#"{"event":"line","level":"warn","text":"`staging` did not answer. Nothing was changed."}"#]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         let test = Test::new(home.path());
         perform(
             &Action::DisconnectContext {
@@ -3524,7 +3926,6 @@ mod tests {
             person.notices(),
             [Notice {
                 text: "staging did not answer. Nothing was changed.".to_owned(),
-                details: vec!["`staging` did not answer. Nothing was changed.".to_owned()],
                 failed: true,
             }]
         );
@@ -3538,8 +3939,52 @@ mod tests {
         assert_eq!(view.title, "acme is still connected");
     }
 
-    /// "Connect all" and "Reconnect all": each asks first, then is one run
-    /// for the current deployment, in one window.
+    /// "Log in" is one run of `archestra login` in its window; "Log out"
+    /// runs `archestra logout`. Neither asks first.
+    #[test]
+    fn log_in_and_log_out_run_the_program() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .then(|_, _| {
+                said(
+                    0,
+                    &[
+                        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a","code":"ABCD-1234"}"#,
+                        r#"{"event":"approval","state":"approved"}"#,
+                        r#"{"event":"line","level":"say","text":"Signed in as ada@example.com."}"#,
+                        r#"{"event":"end","code":0}"#,
+                    ],
+                )
+            })
+            .then(|_, _| said(0, &["archestra is signed out of acme.example.com."]));
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        perform(&Action::SignInAccount, &seams);
+        perform(&Action::SignOutAccount, &seams);
+        assert_eq!(
+            program.runs(),
+            [
+                format!("login --context acme --events {CANCEL_OPTION}"),
+                "logout --context acme".to_owned(),
+            ]
+        );
+        let view = test
+            .runs
+            .statuses()
+            .get(NO_APP)
+            .expect("kept")
+            .status()
+            .view();
+        assert_eq!(view.title, "Logged in to Acme AI");
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Logged out of Acme AI.")
+        );
+    }
+
+    /// "Connect all" is one run for the current deployment, with no
+    /// question.
     #[test]
     fn the_items_for_all_the_clients_run_one_command_each() {
         let home = home();
@@ -3570,25 +4015,11 @@ mod tests {
             ],
         ]
         .concat();
-        let program = Scripted::new(home.path())
-            .then(move |_, _| {
-                let lines: Vec<&str> = both.iter().map(String::as_str).collect();
-                said(0, &lines)
-            })
-            .then(|_, _| {
-                said(
-                    0,
-                    &[
-                        r#"{"event":"app","app":"codex","label":"Codex","state":"started","parts":[]}"#,
-                        r#"{"event":"signIn","app":"codex","state":"done"}"#,
-                        r#"{"event":"app","app":"codex","state":"connected"}"#,
-                    ],
-                )
-            });
-        // Each asks first.
-        let person = Person {
-            ..Person::answering(&[true, true])
-        };
+        let program = Scripted::new(home.path()).then(move |_, _| {
+            let lines: Vec<&str> = both.iter().map(String::as_str).collect();
+            said(0, &lines)
+        });
+        let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::ConnectAll, &seams);
         // One approval, with one code, for all of them, and no sign-in.
@@ -3609,12 +4040,7 @@ mod tests {
         // Cursor, left out, gets one sentence: where to connect it.
         let body = "Connect Cursor on the Connect page. Claude Code and Codex need a sign-in: use Sign in to the MCP gateway in the menu of the Acme AI icon, or sign in when you first use them.";
         assert_eq!(last.body.as_deref(), Some(body));
-        assert_eq!(
-            person.notices().last().map(|notice| notice.text.clone()),
-            Some(format!(
-                "Claude Code and Codex are connected to Acme AI. {body}"
-            ))
-        );
+        assert!(person.notices().is_empty());
         assert_eq!(
             rows_of(last),
             [
@@ -3627,42 +4053,11 @@ mod tests {
                 "  Sign-in to the MCP gateway | Needed (Sign in when you first use it.)",
             ]
         );
-        perform(&Action::ReconnectAll, &seams);
-        let last = person.drawn.lock().unwrap().last().cloned().expect("end");
-        assert_eq!(
-            (last.title.as_str(), last.body.as_deref()),
-            ("Codex is connected to Acme AI", None)
-        );
-        assert_eq!(
-            rows_of(&last),
-            [
-                "Codex | Connected",
-                "  Sign-in to the MCP gateway | Signed in"
-            ]
-        );
         assert_eq!(
             program.runs(),
-            [
-                "connect --all --yes --context acme --events --cancel-on-stdin",
-                "connect --again --yes --context acme --events --cancel-on-stdin",
-            ]
-        );
-        assert_eq!(
-            person.asked(),
-            [
-                "Connect all your clients to Acme AI? [Connect all / Cancel]",
-                "Reconnect all your clients to Acme AI? [Reconnect all / Cancel]",
-            ]
+            ["connect --all --yes --context acme --events --cancel-on-stdin"]
         );
         assert!(test.runs.idle());
-        // No: nothing runs.
-        let program = Scripted::new(home.path());
-        let person = Person::answering(&[false, false]);
-        let seams = test.seams(&program, &person);
-        perform(&Action::ConnectAll, &seams);
-        perform(&Action::ReconnectAll, &seams);
-        assert_eq!(person.asked().len(), 2);
-        assert!(program.runs().is_empty() && person.notices().is_empty());
     }
 
     #[test]
@@ -3692,14 +4087,11 @@ mod tests {
             program.runs(),
             ["bridge start", "bridge stop", "bridge start"]
         );
-        // A stop shows in the menu: only a start and a failure are a
+        // A start and a stop show in the menu: only a failure is a
         // notification.
         assert_eq!(
             person.texts(),
-            [
-                "The MCP bridge is running.",
-                "the MCP bridge is not set up on this device"
-            ]
+            ["the MCP bridge is not set up on this device"]
         );
     }
 
@@ -3911,10 +4303,8 @@ mod tests {
         );
         assert_eq!(program.runs(), [run.as_str()]);
         assert!(person.windows.lock().unwrap().is_empty());
-        assert_eq!(
-            person.texts(),
-            ["Added new.example.com. To connect it, choose it in the menu."]
-        );
+        // The menu lists the host: no notification.
+        assert!(person.notices().is_empty());
         assert!(person.told().is_empty());
         assert!(is_connected(home.path(), "acme"));
         assert!(test.runs.idle());
@@ -3933,11 +4323,11 @@ mod tests {
         let person = Person::choosing(Some(&known));
         perform(&Action::AddContext, &test.seams(&program, &person));
         assert_eq!(program.runs().len(), 1);
-        assert_eq!(person.texts(), ["staging is on this computer already."]);
+        assert!(person.notices().is_empty());
         assert!(is_connected(home.path(), "acme"));
 
         // A deployment that is a host at another address: the run names
-        // it by its deployment, and so does the notice.
+        // it by its deployment.
         let mut contexts = contexts::load(home.path()).ready().expect("contexts");
         let staging = contexts.find("staging").expect("staging").id.clone();
         contexts.by_id_mut(&staging).expect("staging").deployment_id = Some("d-2".to_owned());
@@ -3954,8 +4344,7 @@ mod tests {
         });
         let person = Person::choosing(Some(&elsewhere));
         perform(&Action::AddContext, &test.seams(&program, &person));
-        assert_eq!(person.texts(), ["staging is on this computer already."]);
-        assert!(person.told().is_empty());
+        assert!(person.notices().is_empty() && person.told().is_empty());
 
         // Cancel: nothing.
         let program = Scripted::new(home.path());
@@ -3981,10 +4370,7 @@ mod tests {
         let person = Person::choosing(Some(&file));
         perform(&Action::AddContext, &test.seams(&program, &person));
         assert_eq!(program.runs().len(), 1);
-        assert_eq!(
-            person.texts(),
-            ["Added new.example.com. To connect it, choose it in the menu."]
-        );
+        assert!(person.notices().is_empty());
         let contexts = contexts::load(home.path()).ready().expect("contexts");
         assert_eq!(
             contexts.current().map(|context| context.name.as_str()),
@@ -4147,24 +4533,14 @@ mod tests {
     }
 
     #[test]
-    fn a_remove_asks_first_and_removes_only_after_a_yes() {
+    fn a_remove_runs_with_no_question() {
         let home = home();
         let test = Test::new(home.path());
         let remove = Action::RemoveContext {
             name: "staging".to_owned(),
         };
 
-        // No: nothing runs.
-        let program = Scripted::new(home.path());
-        let person = Person::answering(&[false]);
-        perform(&remove, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            ["Remove staging from this computer? [Remove / Cancel]"]
-        );
-        assert!(program.runs().is_empty());
-
-        // Yes: the removal, with what it warned of in a notice of its own.
+        // The removal, with what it warned of in a notice of its own.
         let program = Scripted::new(home.path()).then(|home, _| {
             removed(home, "staging");
             said(
@@ -4175,7 +4551,7 @@ mod tests {
                 ],
             )
         });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         let current = || {
             let contexts = contexts::load(home.path()).ready().expect("contexts");
             contexts.current().map(|context| context.name.clone())
@@ -4187,15 +4563,14 @@ mod tests {
         assert_eq!(program.runs(), ["context remove staging"]);
         assert_eq!(current().as_deref(), Some("acme"));
         assert_eq!(names_of(home.path()), ["acme"]);
+        // Only the warning: the menu shows the removal.
         assert_eq!(
             person.texts(),
             [
                 "Acme AI did not unlink this device (it did not answer). Unlink it by hand: https://staging.example.com/account/devices",
-                "Removed staging."
             ]
         );
         assert!(person.notices()[0].failed);
-        assert!(!person.notices()[1].failed);
         assert!(test.runs.idle());
 
         // A removal that fails says why.
@@ -4203,7 +4578,7 @@ mod tests {
         let test = Test::new(home.path());
         let program =
             Scripted::new(home.path()).then(|_, _| said(1, &["!The file cannot be written."]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(&remove, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["The file cannot be written."]);
         assert_eq!(names_of(home.path()), ["acme", "staging"]);
@@ -4239,14 +4614,8 @@ mod tests {
                 removed(home, "acme");
                 said(0, &["Removed the context `acme`."])
             });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(&remove, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            [
-                "Remove acme from this computer? Claude Code and Codex are disconnected from it. [Remove / Cancel]"
-            ]
-        );
         assert_eq!(
             program.runs(),
             [
@@ -4258,13 +4627,13 @@ mod tests {
         // Each disconnect is a run of its app, with its window and its end.
         assert_eq!(*person.windows.lock().unwrap(), ["claude-code", "codex"]);
         assert_eq!(
-            person.texts(),
+            person.ends(),
             [
-                "Claude Code is disconnected from Acme AI.",
-                "Codex is disconnected from Acme AI.",
-                "Removed acme."
+                "Claude Code is disconnected from Acme AI",
+                "Codex is disconnected from Acme AI",
             ]
         );
+        assert!(person.notices().is_empty());
         assert_eq!(names_of(home.path()), ["staging"]);
         // The deployment that is left is not the current one: nothing is
         // connected until the person connects one.
@@ -4290,18 +4659,12 @@ mod tests {
         );
         let test = Test::new(home.path());
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["!The file is locked."]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(
             &Action::RemoveContext {
                 name: "staging".to_owned(),
             },
             &test.seams(&program, &person),
-        );
-        assert_eq!(
-            person.asked(),
-            [
-                "Remove staging from this computer? Cursor and Codex are disconnected from it. [Remove / Cancel]"
-            ]
         );
         // The first disconnect failed: nothing after it runs.
         assert_eq!(
@@ -4329,19 +4692,15 @@ mod tests {
             removed(home, "127.0.0.1-3611");
             said(0, &["Removed the context `127.0.0.1-3611`."])
         });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         perform(
             &Action::RemoveContext {
                 name: "127.0.0.1-3611".to_owned(),
             },
             &test.seams(&program, &person),
         );
-        assert_eq!(
-            person.asked(),
-            ["Remove 127.0.0.1:3611 from this computer? [Remove / Cancel]"]
-        );
         assert_eq!(program.runs(), ["context remove 127.0.0.1-3611"]);
-        assert_eq!(person.texts(), ["Removed 127.0.0.1:3611."]);
+        assert!(person.notices().is_empty());
         assert!(names_of(home.path()).is_empty());
     }
 
@@ -4371,38 +4730,28 @@ mod tests {
             &seams,
         );
         assert_eq!(person.texts(), [BUSY, BUSY]);
-        assert!(person.asked().is_empty());
         assert!(program.runs().is_empty());
         assert_eq!(names_of(home.path()), ["acme", "staging"]);
     }
 
     #[test]
-    fn a_link_adds_a_deployment_after_a_yes_and_switches_to_one_it_knows() {
+    fn a_link_adds_a_deployment_and_switches_to_one_it_knows() {
         let home = home();
         let test = Test::new(home.path());
 
-        // The current one: it says so.
+        // The current one: nothing to do.
         let program = Scripted::new(home.path());
         let person = Person::default();
         follow_link(
             "archestra://context?url=https%3A%2F%2Facme.example.com",
             &test.seams(&program, &person),
         );
-        assert_eq!(person.texts(), ["acme is the deployment in use."]);
-        assert!(person.asked().is_empty() && program.runs().is_empty());
-
-        // An unknown one: asked first; a no changes nothing.
-        let link = "archestra://context?url=https%3A%2F%2Fnew.example.com";
-        let person = Person::answering(&[false]);
-        follow_link(link, &test.seams(&program, &person));
-        assert_eq!(
-            person.asked(),
-            ["Add the Acme AI deployment new.example.com? [Add / Cancel]"]
-        );
+        // Nothing runs, and nothing says so.
+        assert!(person.notices().is_empty() && person.told().is_empty());
         assert!(program.runs().is_empty());
-        assert!(person.notices().is_empty());
 
-        // A yes adds it and connects it.
+        // An unknown one: added and connected, with no question.
+        let link = "archestra://context?url=https%3A%2F%2Fnew.example.com";
         let program = Scripted::new(home.path())
             .then(|home, _| {
                 added(home, "https://new.example.com", Some("New AI"));
@@ -4412,7 +4761,7 @@ mod tests {
                 used(home, "new.example.com");
                 said(0, &[])
             });
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         follow_link(link, &test.seams(&program, &person));
         assert_eq!(
             program.runs(),
@@ -4421,10 +4770,8 @@ mod tests {
                 "context use new.example.com --events --cancel-on-stdin"
             ]
         );
-        assert_eq!(
-            person.texts(),
-            ["Added new.example.com. New AI now uses it."]
-        );
+        assert_eq!(person.ends(), ["Added new.example.com"]);
+        assert!(person.notices().is_empty());
 
         // One that is known and not the current one: switched to, with no
         // question.
@@ -4437,17 +4784,17 @@ mod tests {
             "archestra://context?url=https%3A%2F%2Fstaging.example.com",
             &test.seams(&program, &person),
         );
-        assert!(person.asked().is_empty());
         assert_eq!(
             program.runs(),
             ["context use staging --events --cancel-on-stdin"]
         );
-        assert_eq!(person.texts(), ["Archestra now uses staging."]);
+        assert_eq!(person.ends(), ["Archestra now uses staging"]);
+        assert!(person.notices().is_empty());
 
         // An address that does not answer: a message, and nothing changes.
         let program = Scripted::new(home.path())
             .then(|_, _| said(1, &["!https://other.example.com did not answer."]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         follow_link(
             "archestra://context?url=https%3A%2F%2Fother.example.com",
             &test.seams(&program, &person),
@@ -4460,10 +4807,9 @@ mod tests {
     }
 
     /// Every text that the tray icon of a deployment with a product name
-    /// of its own draws has that name: its questions, its windows that ask
-    /// for a text or a file, its messages, its notifications with their
-    /// details, and the windows of its runs, whose lines the commands
-    /// print with "Archestra".
+    /// of its own draws has that name: its windows that ask for a text or a
+    /// file, its messages, its notifications, and the steps of its runs,
+    /// whose lines the commands print with "Archestra".
     #[test]
     fn nothing_drawn_for_a_named_product_says_archestra() {
         let home = home();
@@ -4486,6 +4832,8 @@ mod tests {
                     ],
                 )
             })
+            // A disconnect that did not finish: the setup stays.
+            .then(|_, _| said(1, &["!Archestra did not answer the disconnect."]))
             // An update with nothing to do.
             .then(|_, _| {
                 said(
@@ -4527,14 +4875,8 @@ mod tests {
             });
         let downloads = tempfile::tempdir().expect("downloads");
         let profile = profile(downloads.path(), NEW_PROFILE);
-        // No to every question but the switch and the removal; no name
-        // typed.
+        // No name typed.
         let person = Person {
-            answers: Mutex::new(
-                [false, false, false, false, true, true]
-                    .into_iter()
-                    .collect(),
-            ),
             typed: Mutex::new([None].into_iter().collect()),
             chosen: Mutex::new([None, Some(profile)].into_iter().collect()),
             ..Person::default()
@@ -4543,14 +4885,7 @@ mod tests {
         perform(&Action::Connect { app: "claude-code" }, &seams);
         perform(&Action::Disconnect { app: "codex" }, &seams);
         perform(&Action::Update, &seams);
-        for link in [
-            "archestra://connect?url=https%3A%2F%2Fnew.example.com",
-            "archestra://context?url=https%3A%2F%2Fnew.example.com",
-            "archestra://disconnect?app=codex",
-            "archestra://open",
-        ] {
-            follow_link(link, &seams);
-        }
+        follow_link("archestra://open", &seams);
         perform(&Action::AddContext, &seams);
         perform(
             &Action::RenameContext {
@@ -4571,18 +4906,11 @@ mod tests {
             &seams,
         );
         perform(&Action::AddContext, &seams);
-        for notice in [
-            set_up_notice(home.path()),
-            running_notice(home.path()),
-            updated_notice(),
-        ] {
+        for notice in [set_up_notice(home.path()), running_notice(home.path())] {
             seams.desktop.notify(notice);
         }
 
         let mut drawn: Vec<String> = Vec::new();
-        for question in person.asked.lock().unwrap().iter() {
-            drawn.extend([&question.text, &question.yes, &question.no].map(Clone::clone));
-        }
         for question in person.text_questions.lock().unwrap().iter() {
             drawn.push(format!("{question:?}"));
         }
@@ -4592,7 +4920,6 @@ mod tests {
         drawn.extend(person.told.lock().unwrap().iter().cloned());
         for notice in person.notices.lock().unwrap().iter() {
             drawn.push(notice.text.clone());
-            drawn.extend(notice.details.iter().cloned());
         }
         for view in person.drawn.lock().unwrap().iter() {
             drawn.push(format!("{view:?}"));
@@ -4604,16 +4931,13 @@ mod tests {
         }
         // Each kind of text was drawn, and the name of the product is in
         // them.
-        assert_eq!(program.runs().len(), 6, "{:?}", program.runs());
-        assert_eq!(person.asked.lock().unwrap().len(), 6, "{drawn:#?}");
+        assert_eq!(program.runs().len(), 7, "{:?}", program.runs());
         assert_eq!(person.text_questions.lock().unwrap().len(), 1);
         assert_eq!(person.file_questions.lock().unwrap().len(), 2);
         assert!(!person.told.lock().unwrap().is_empty(), "{drawn:#?}");
         assert!(!person.drawn.lock().unwrap().is_empty(), "{drawn:#?}");
         for text in [
-            "Disconnect Codex from acme?",
-            "A page asks to connect this computer to the Acme AI at new.example.com. Add it?",
-            "Add the Acme AI deployment new.example.com?",
+            "Acme AI did not answer the disconnect.",
             "The program on this device is the one that Acme AI serves: nothing to update.",
             "Using the Acme AI at staging.example.com.",
             "Acme AI did not unlink this device (it did not answer).",
@@ -4702,13 +5026,8 @@ mod tests {
                 vec!["Check for updates: Up to date".to_owned()],
             )
         );
-        // A notification says it.
-        assert_eq!(
-            person.texts(),
-            [format!(
-                "Acme AI is up to date. This is version {PROGRAM_VERSION}."
-            )]
-        );
+        // The window says it, with no notification.
+        assert!(person.notices().is_empty());
 
         // Another program is installed: each step shows, and the window
         // stays as it is until the tray icon starts again.
@@ -4722,7 +5041,7 @@ mod tests {
                     "Check for updates: Version 9.9.9 found".to_owned(),
                     "Download: Downloaded".to_owned(),
                     "Installation: Installed".to_owned(),
-                    "Restart: Working…".to_owned(),
+                    "Restart: Working".to_owned(),
                 ],
             )
         );
@@ -4794,7 +5113,7 @@ mod tests {
     }
 
     #[test]
-    fn check_for_updates_says_what_it_found_and_installs_it_after_a_yes() {
+    fn check_for_updates_says_what_it_found_and_installs_a_newer_one() {
         let home = home();
         let test = Test::new(home.path());
         let check = "update --check --events";
@@ -4807,7 +5126,6 @@ mod tests {
         assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
         assert_eq!(program.runs(), [check]);
         assert!(person.windows.lock().unwrap().is_empty());
-        assert_eq!(person.asked(), Vec::<String>::new());
         assert_eq!(
             person.told(),
             [format!(
@@ -4816,25 +5134,11 @@ mod tests {
         );
         assert!(person.notices().is_empty());
 
-        // A newer one, left for later: the question only, and nothing is
-        // installed. The menu offers the update from then on.
-        let program = Scripted::new(home.path()).then(|_, _| said(0, &FOUND));
-        let person = Person::answering(&[false]);
-        let seams = test.seams(&program, &person);
-        assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
-        assert_eq!(program.runs(), [check]);
-        assert_eq!(
-            person.asked(),
-            ["Version 9.9.9 of Acme AI is available. Update now? [Update / Later]"]
-        );
-        assert!(person.windows.lock().unwrap().is_empty());
-        assert!(person.told().is_empty());
-
-        // A yes: the update runs in its window.
+        // A newer one: it is installed at once, with no question.
         let program = Scripted::new(home.path())
             .then(|_, _| said(0, &FOUND))
             .then(|home, _| installs(home));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         let seams = test.seams(&program, &person);
         assert_eq!(perform(&Action::CheckForUpdates, &seams), After::Restart);
         assert_eq!(program.runs(), [check, "update --events"]);
@@ -4845,7 +5149,7 @@ mod tests {
                 "Check for updates: Version 9.9.9 found",
                 "Download: Downloaded",
                 "Installation: Installed",
-                "Restart: Working…",
+                "Restart: Working",
             ]
         );
     }
@@ -4885,7 +5189,6 @@ mod tests {
         assert_eq!(perform(&Action::CheckForUpdates, &seams), After::Restart);
         assert_eq!(program.runs(), ["update --check --events"]);
         assert!(person.told().is_empty());
-        assert!(person.asked().is_empty());
 
         // The start did not bring the new program: a second check says so,
         // and does not start the tray icon again and again.
@@ -4961,7 +5264,6 @@ mod tests {
         let person = Person::default();
         let seams = test.seams(&program, &person);
         assert_eq!(perform(&Action::CheckForUpdates, &seams), After::AskAgain);
-        assert_eq!(person.asked(), Vec::<String>::new());
         assert!(person.windows.lock().unwrap().is_empty());
         assert_eq!(
             person.told(),
@@ -4970,7 +5272,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_asks_in_a_dialog_and_runs_what_the_command_would() {
+    fn a_link_runs_what_the_command_would_with_no_question() {
         let home = home();
         let test = Test::new(home.path());
 
@@ -4984,14 +5286,14 @@ mod tests {
             "archestra://connect?url=https%3A%2F%2Fstaging.example.com&app=codex",
             &test.seams(&program, &person),
         );
-        assert!(person.asked().is_empty());
         assert_eq!(
             program.runs(),
             ["connect codex --yes --context staging --events --cancel-on-stdin"]
         );
-        assert_eq!(person.texts(), ["Codex is connected to Archestra."]);
+        assert_eq!(person.ends(), ["Codex is connected to Archestra"]);
+        assert!(person.notices().is_empty());
 
-        // A new Archestra: asked first, then added and connected.
+        // A new Archestra: added and connected, with no question.
         let program = Scripted::new(home.path())
             .then(|home, _| {
                 let mut contexts = contexts::load(home).ready().expect("contexts");
@@ -5000,16 +5302,10 @@ mod tests {
                 said(0, &["Added the context `new.example.com`."])
             })
             .then(|_, _| said(1, &["!The approval was denied."]));
-        let person = Person::answering(&[true]);
+        let person = Person::default();
         follow_link(
             "archestra://connect?url=https%3A%2F%2Fnew.example.com",
             &test.seams(&program, &person),
-        );
-        assert_eq!(
-            person.asked(),
-            [
-                "A page asks to connect this computer to the Acme AI at new.example.com. Add it? [Add / Cancel]"
-            ]
         );
         assert_eq!(
             program.runs(),
@@ -5037,7 +5333,6 @@ mod tests {
             "archestra://connect?url=https%3A%2F%2Fnew.example.com",
             &first.seams(&program, &person),
         );
-        assert!(person.asked().is_empty(), "{:?}", person.asked());
         assert_eq!(
             program.runs(),
             [
@@ -5046,24 +5341,26 @@ mod tests {
             ]
         );
 
-        // A disconnect link: a no changes nothing.
+        // A disconnect link: the disconnect, with no question.
         write_receipt(
             home.path(),
             "codex",
             "https://staging.example.com",
             "setup-1",
         );
-        let program = Scripted::new(home.path());
-        let person = Person::answering(&[false]);
+        let program = Scripted::new(home.path()).then(|home, _| {
+            std::fs::remove_file(receipt::receipt_path(home, "codex")).expect("remove");
+            said(0, &[])
+        });
+        let person = Person::default();
         follow_link(
             "archestra://disconnect?app=codex",
             &test.seams(&program, &person),
         );
         assert_eq!(
-            person.asked(),
-            ["Disconnect Codex from staging? [Disconnect / Cancel]"]
+            program.runs(),
+            ["disconnect codex --yes --events --cancel-on-stdin"]
         );
-        assert!(program.runs().is_empty());
 
         // A link that is not one.
         let person = Person::default();
@@ -5087,10 +5384,6 @@ mod tests {
             set_up_notice(empty.path())
                 .text
                 .starts_with("Archestra is set up.")
-        );
-        assert_eq!(
-            updated_notice().text,
-            format!("Updated to version {PROGRAM_VERSION}.")
         );
         // A start from the apps of the system while it runs.
         assert_eq!(
@@ -5238,7 +5531,6 @@ mod tests {
             [Notice {
                 text: "Claude Code is set up. Sign-in needed: use Sign in to the MCP gateway in the menu."
                     .to_owned(),
-                details: vec!["Approve the connection in the browser.".to_owned()],
                 failed: true,
             }]
         );
@@ -5291,10 +5583,7 @@ mod tests {
             (last.title.as_str(), last.body.as_deref()),
             ("Claude Code is connected to Acme AI", None)
         );
-        assert_eq!(
-            person.texts(),
-            ["Claude Code is signed in to the MCP gateway."]
-        );
+        assert!(person.notices().is_empty());
 
         let person = Person::default();
         perform(&action, &test.seams(&program, &person));

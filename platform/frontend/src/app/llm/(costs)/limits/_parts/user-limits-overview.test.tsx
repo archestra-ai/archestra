@@ -144,6 +144,21 @@ describe("UserLimitsOverview", () => {
     await waitFor(() => expect(requested).toContain("env-1"));
   });
 
+  it("lists only the users on the default user limit when the table asks", async () => {
+    const ref = createRef<UserLimitsOverviewHandle>();
+    renderOverview(ref);
+    await screen.findByRole("button", { name: /1\s*at limit/ });
+
+    act(() => ref.current?.openRoster({ filter: "default" }));
+
+    const drawer = await screen.findByRole("dialog", {
+      name: "Users and their limits",
+    });
+    await within(drawer).findByText("Blocked Bea");
+    expect(within(drawer).getByText("Close Cal")).toBeVisible();
+    expect(within(drawer).queryByText("Custom Cy")).not.toBeInTheDocument();
+  });
+
   it("resets a blocked user's usage from the at-limit list", async () => {
     const user = userEvent.setup();
     renderOverview();
@@ -304,6 +319,7 @@ function usageResponse(all: UsageRow[], status: string | null): UsageResponse {
   const matches = all.filter((r) => {
     if (status === "at" || status === "near") return r.status === status;
     if (status === "custom" || status === "none") return r.source === status;
+    if (status === "default") return r.source === "organization_default";
     return true;
   });
   return {
@@ -324,6 +340,12 @@ function usageResponse(all: UsageRow[], status: string | null): UsageResponse {
       none: all.filter((r) => r.source === "none").length,
       organizationDefault: all.filter(
         (r) => r.source === "organization_default",
+      ).length,
+      organizationDefaultAt: all.filter(
+        (r) => r.source === "organization_default" && r.status === "at",
+      ).length,
+      organizationDefaultNear: all.filter(
+        (r) => r.source === "organization_default" && r.status === "near",
       ).length,
       environmentDefault: 0,
       flaggedCustom: 0,

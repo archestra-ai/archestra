@@ -18,6 +18,7 @@
 //! draws on the terminal device.
 
 pub mod answer;
+pub mod catalog;
 pub mod connection;
 pub mod descriptor;
 pub mod health;
@@ -30,6 +31,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use answer::Answer;
 use descriptor::{Descriptor, Permissions, Resource};
@@ -41,7 +43,7 @@ use health::Health;
 pub const PROTOCOL: u32 = 1;
 
 /// The apps this program has a startup check for.
-pub const APPS: &[&str] = &["claude-code"];
+pub const APPS: &[&str] = &["claude-code", "codex"];
 
 /// How the answer is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,36 +172,64 @@ pub struct ScreenEnd {
     pub notes: Vec<String>,
 }
 
-/// Where the check finds its files, and what the environment says.
+/// Where the check of an app finds its files, and what the environment
+/// says.
 #[derive(Debug, Clone)]
 pub struct Context {
     pub archestra_dir: PathBuf,
-    /// `ARCHESTRA_CLAUDE_GUARD=0`: no health check and no screen (as with
-    /// the startup guard). The instructions and their argument stay.
+    /// The app's switch is `0` (`ARCHESTRA_CLAUDE_GUARD`,
+    /// `ARCHESTRA_CODEX_GUARD`): no health check and no screen (as with the
+    /// startup guard). The instructions and their argument stay.
     pub health_check_off: bool,
+    /// Codex's folder: `CODEX_HOME` when set and not empty, else
+    /// `{home}/.codex`.
+    pub codex_home: PathBuf,
 }
 
 impl Context {
-    pub fn from_env(home: &Path) -> Self {
+    pub fn from_env(home: &Path, app: &str) -> Self {
+        Self::new(home, app, |name| std::env::var_os(name))
+    }
+
+    /// The context of `app`, with `variable` for the environment.
+    pub fn new(
+        home: &Path,
+        app: &str,
+        variable: impl Fn(&str) -> Option<std::ffi::OsString>,
+    ) -> Self {
         Self {
             archestra_dir: crate::layout::archestra_dir(home),
-            health_check_off: std::env::var_os("ARCHESTRA_CLAUDE_GUARD")
+            health_check_off: health_switch(app)
+                .and_then(&variable)
                 .is_some_and(|value| value == "0"),
+            codex_home: variable("CODEX_HOME")
+                .filter(|value| !value.is_empty())
+                .map_or_else(|| home.join(".codex"), PathBuf::from),
         }
     }
 }
 
+/// The variable that turns the health check of an app off.
+pub fn health_switch(app: &str) -> Option<&'static str> {
+    match app {
+        "claude-code" => Some("ARCHESTRA_CLAUDE_GUARD"),
+        "codex" => Some("ARCHESTRA_CODEX_GUARD"),
+        _ => None,
+    }
+}
+
 /// Runs the sub-command and writes the answer. Exit 2 for a usage error,
-/// with nothing on stdout.
+/// with nothing on stdout. `context`: the [`Context`] of an app.
 pub fn main(
     words: impl IntoIterator<Item = String>,
-    context: &Context,
+    context: impl FnOnce(&str) -> Context,
     open: impl FnOnce(&str) -> Option<Box<dyn Connection>>,
     screen: &mut dyn Screen,
 ) -> ExitCode {
     let Some(invocation) = parse(words) else {
         return ExitCode::from(2);
     };
+    let context = &context(&invocation.app);
     match invocation.action {
         Action::Run => {
             let answer = match open(&invocation.app) {
@@ -229,6 +259,23 @@ pub fn check(
     connection: &mut dyn Connection,
     screen: &mut dyn Screen,
 ) -> Answer {
+    check_with(
+        invocation,
+        context,
+        connection,
+        screen,
+        Arc::new(catalog::run_program),
+    )
+}
+
+/// [`check`], with `models` to start the app for its model catalog.
+pub fn check_with(
+    invocation: &Invocation,
+    context: &Context,
+    connection: &mut dyn Connection,
+    screen: &mut dyn Screen,
+    models: Arc<catalog::Runner>,
+) -> Answer {
     let Some(descriptor) = descriptor::load(&context.archestra_dir, &invocation.app) else {
         return Answer::start_plainly();
     };
@@ -242,6 +289,9 @@ pub fn check(
     let Some(parts) = connection.connected_parts() else {
         return Answer::start_plainly();
     };
+    if descriptor.quiet {
+        return quiet_answer(&descriptor, &parts, context, &invocation.app, &*models);
+    }
     let resources: Vec<&Resource> = descriptor
         .resources
         .iter()
@@ -256,6 +306,15 @@ pub fn check(
             .any(|argument| descriptor.non_interactive_args.contains(argument));
     let tools_connected = parts.contains("tools");
     let prompt_file = descriptor::prompt_path(&context.archestra_dir, &invocation.app);
+
+    // The model catalog for direct tool calls is built while the check runs.
+    let catalog_task = (descriptor.direct_tools && parts.contains("proxy")).then(|| {
+        let command = descriptor.command().to_owned();
+        let file = descriptor::model_catalog_path(&context.archestra_dir, &invocation.app);
+        std::thread::spawn(move || {
+            catalog::ensure(&*models, &command, &file, std::time::SystemTime::now())
+        })
+    });
 
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
@@ -320,9 +379,8 @@ pub fn check(
 
     // A person can have disconnected the gateway on the screen: its
     // instructions then went with it, and must not come back.
-    let still_tools = connection
-        .connected_parts()
-        .is_some_and(|parts| parts.contains("tools"));
+    let parts_now = connection.connected_parts().unwrap_or_default();
+    let still_tools = parts_now.contains("tools");
     if let Some(task) = instructions {
         if still_tools {
             if let Ok(outcome) = runtime.block_on(task) {
@@ -350,11 +408,50 @@ pub fn check(
         connection.sync_tool_prefix(permissions, old, new);
     }
 
+    // Direct tool calls while the proxy is still connected. A catalog not
+    // built in time only leaves out its own argument.
+    if let Some(task) = catalog_task
+        && parts_now.contains("proxy")
+    {
+        let file = task.join().ok().flatten();
+        answer
+            .prepend
+            .extend(catalog::direct_tool_arguments(file.as_deref()));
+    }
+
     if still_tools
         && let Some(rules) = descriptor.prompt.as_ref()
-        && let Some(pair) = prompt::prompt_arguments(rules, arguments, &prompt_file)
+        && let Some(pair) =
+            prompt::prompt_arguments(rules, arguments, &prompt_file, &context.codex_home)
     {
         answer.prepend.extend(pair);
+    }
+    answer
+}
+
+/// The launch of a quiet setup ([`Descriptor::quiet`]): nothing on the
+/// screen and no call to the deployment. With the LLM proxy connected and
+/// `direct_tools`, the app starts with the arguments that make it call each
+/// tool itself, and with the model catalog when one is built.
+fn quiet_answer(
+    descriptor: &descriptor::Descriptor,
+    parts: &std::collections::BTreeSet<String>,
+    context: &Context,
+    app: &str,
+    models: &catalog::Runner,
+) -> Answer {
+    let mut answer = Answer::start_plainly();
+    if descriptor.direct_tools && parts.contains("proxy") {
+        let file = descriptor::model_catalog_path(&context.archestra_dir, app);
+        let catalog = catalog::ensure(
+            models,
+            descriptor.command(),
+            &file,
+            std::time::SystemTime::now(),
+        );
+        answer
+            .prepend
+            .extend(catalog::direct_tool_arguments(catalog.as_deref()));
     }
     answer
 }

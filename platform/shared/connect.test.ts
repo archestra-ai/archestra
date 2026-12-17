@@ -3,6 +3,8 @@ import {
   CONNECT_APP_COMMAND,
   CONNECT_APP_DETECT,
   CONNECT_APP_FOOTPRINT,
+  CONNECT_APP_MIN_PROGRAM_VERSION,
+  CONNECT_APP_QUITS,
   CONNECTION_SETUP_REVISION,
   ConnectPlanSchema,
   connectCommandReady,
@@ -121,6 +123,21 @@ describe("connect plan schema", () => {
     ).toBe(false);
   });
 
+  it("refuses a TOML value of null, which TOML has no form for", () => {
+    const step = {
+      id: "provider",
+      type: "tomlSet",
+      file: codexConfig,
+      at: ["model_provider"],
+      value: null,
+    };
+    expect(ConnectPlanSchema.safeParse(plan([step])).success).toBe(false);
+    expect(
+      ConnectPlanSchema.safeParse(plan([{ ...step, value: "archestra" }]))
+        .success,
+    ).toBe(true);
+  });
+
   it("refuses paths that leave their base folder", () => {
     for (const rel of [
       "/etc/passwd",
@@ -151,8 +168,17 @@ describe("connect constants", () => {
       expect(CONNECT_APP_COMMAND[id] === undefined).toBe(false);
       expect(Array.isArray(CONNECT_APP_DETECT[id])).toBe(true);
     }
-    expect(CONNECTION_SETUP_REVISION["claude-code"]).toBe(1);
+    expect(CONNECTION_SETUP_REVISION["claude-code"]).toBe(2);
     expect(CONNECT_APP_FOOTPRINT["claude-code"]?.length).toBeGreaterThan(0);
+  });
+
+  it("gives Codex a plan revision, a program version and the paths its plan changes", () => {
+    expect(CONNECTION_SETUP_REVISION.codex).toBe(2);
+    expect(CONNECT_APP_MIN_PROGRAM_VERSION.codex).toBe("0.3.0");
+    expect(CONNECT_APP_QUITS.codex).toBe(false);
+    expect(
+      CONNECT_APP_FOOTPRINT.codex?.map((entry) => entry.path),
+    ).toContainEqual(codexConfig);
   });
 });
 
@@ -179,6 +205,7 @@ function plan(steps: unknown[]) {
 }
 
 const settings = { base: "claudeConfigDir", rel: "settings.json" };
+const codexConfig = { base: "codexHome", rel: "config.toml" };
 
 const EVERY_STEP = [
   {
@@ -252,6 +279,30 @@ const EVERY_STEP = [
     name: "skills",
     cloneUrl: "https://token:secret@archestra.example/skills.git",
     autoUpdate: true,
+    part: "skills",
+  },
+  {
+    id: "codex-server",
+    type: "tomlSet",
+    file: codexConfig,
+    at: ["mcp_servers", "archestra"],
+    value: { url: "https://archestra.example/v1/mcp", required: true },
+    ifAbsent: false,
+    part: "tools",
+  },
+  {
+    id: "codex-old-server",
+    type: "tomlRemove",
+    file: codexConfig,
+    at: ["mcp_servers", { anyKey: true }],
+    when: { stringStartsWith: ["arch_"] },
+    owned: true,
+  },
+  {
+    id: "codex-marketplace",
+    type: "codexMarketplace",
+    name: "skills",
+    cloneUrl: "https://token:secret@archestra.example/skills.git",
     part: "skills",
   },
   { id: "done", type: "note", level: "info", text: "Connected.", say: "Done" },

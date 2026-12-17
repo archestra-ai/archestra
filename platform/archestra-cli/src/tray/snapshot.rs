@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use super::actions::Runs;
 use super::model::{
-    AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup, State, Step,
+    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup,
+    State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::control_plane::ServedProgram;
@@ -67,6 +68,10 @@ pub struct Check {
     pub offered: Option<Vec<String>>,
     /// The apps that it shows on its Connect page and has no plan for.
     pub page_only: Vec<String>,
+    /// It offers the sign-in of `archestra login`.
+    pub sign_in: bool,
+    /// The apps connected to it by an earlier revision of their setup.
+    pub outdated: Vec<String>,
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
@@ -78,6 +83,8 @@ pub fn check(home: &Path, base_url: &str) -> Check {
         update: None,
         offered: None,
         page_only: Vec::new(),
+        sign_in: false,
+        outdated: Vec::new(),
     };
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
@@ -117,6 +124,22 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                     .filter(|app| app.enabled && !app.has_plan)
                     .map(|app| app.id.clone())
                     .collect(),
+                sign_in: manifest.cli_grant,
+                outdated: manifest
+                    .apps
+                    .iter()
+                    .filter(|app| {
+                        receipt::load(home, &app.id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|receipt| {
+                                crate::connect::remote::origin_of(&receipt.base_url)
+                                    == crate::connect::remote::origin_of(base_url)
+                                    && receipt.revision < app.revision
+                            })
+                    })
+                    .map(|app| app.id.clone())
+                    .collect(),
             }
         }
         Err(ManifestError::Remote(_)) => unreachable,
@@ -126,6 +149,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
             reachable: true,
             offered: Some(Vec::new()),
             page_only: APPS.iter().map(|app| app.id.to_owned()).collect(),
+            sign_in: false,
             ..unreachable
         },
         // It answered, and needs a newer program: what it offers is not
@@ -267,8 +291,9 @@ pub fn read(sources: &Sources<'_>) -> State {
                 switching: runs.switching(),
                 busy: runs.busy(),
                 at_login: sources.at_login,
-                keeps_setups: false,
                 upload: false,
+                account: Account::NotOffered,
+                chosen_off: Vec::new(),
                 signs: sources.signs,
             };
         }
@@ -308,9 +333,28 @@ pub fn read(sources: &Sources<'_>) -> State {
         switching: runs.switching(),
         busy: runs.busy(),
         at_login: sources.at_login,
-        keeps_setups: current.is_some_and(|current| current.keeps_setups),
         upload: sources.upload,
+        account: account(
+            home,
+            current.map(|current| current.base_url.as_str()),
+            check,
+        ),
+        chosen_off: crate::connect::choice::off(home),
         signs: sources.signs,
+    }
+}
+
+/// The sign-in to the current deployment. It is read from this computer
+/// alone: a sign-in that is there shows even before the first check, and
+/// "Log in" shows once a check found that the deployment offers it.
+fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>) -> Account {
+    let Some(base_url) = base_url else {
+        return Account::NotOffered;
+    };
+    match crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)) {
+        Some(signed_in) => Account::SignedIn(signed_in.account.email),
+        None if check.is_some_and(|check| check.sign_in) => Account::SignedOut,
+        None => Account::NotOffered,
     }
 }
 
@@ -333,7 +377,10 @@ pub struct Face {
 
 /// The face of the icon now. Unlike [`read`] it reads only the contexts,
 /// so that a timer may ask it every few seconds.
-pub fn face(home: &Path, check: Option<&Check>) -> Face {
+/// `leaving`: the address of the deployment that a run in work disconnects
+/// or removes ([`super::actions::Runs::leaving`]); it is not connected on
+/// the icon.
+pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
     let contexts = match contexts::load(home).ready() {
         Ok(contexts) => contexts,
         Err(error) => {
@@ -348,7 +395,10 @@ pub fn face(home: &Path, check: Option<&Check>) -> Face {
         }
     };
     let current = contexts.current().cloned();
-    let connected = contexts.connected().is_some();
+    let connected = contexts.connected().is_some()
+        && current
+            .as_ref()
+            .is_none_or(|current| Some(current.base_url.as_str()) != leaving);
     let check = check.filter(|check| {
         current
             .as_ref()
@@ -426,8 +476,9 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         switching: false,
         busy: false,
         at_login: false,
-        keeps_setups: false,
         upload: false,
+        account: Account::NotOffered,
+        chosen_off: Vec::new(),
         signs: false,
     }
 }
@@ -515,12 +566,8 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 label: app.label,
                 status,
                 setup,
-                failed_run: sources
-                    .runs
-                    .statuses()
-                    .get(app.id)
-                    .is_some_and(|tracked| tracked.status().failed()),
                 run: run_steps(sources.runs, app.id),
+                part_run: sources.runs.part(app.id),
             }
         })
         .collect()
@@ -835,6 +882,8 @@ mod tests {
             update: Some(None),
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
+            sign_in: false,
+            outdated: Vec::new(),
         };
         let stopped = Status {
             running: false,
@@ -882,23 +931,64 @@ mod tests {
         assert_eq!(status(&state, "codex"), AppStatus::NotConnected);
     }
 
+    /// The sign-in is read from this computer: "Log in" once a check
+    /// found that the deployment offers it, and who is signed in even
+    /// before a check.
+    #[test]
+    fn the_sign_in_of_the_current_deployment() {
+        let home = home();
+        let stopped = Status {
+            running: false,
+            auto_start: false,
+        };
+        let check = |sign_in: bool| Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: true,
+            update: None,
+            offered: None,
+            page_only: Vec::new(),
+            sign_in,
+            outdated: Vec::new(),
+        };
+        let account = |check: Option<&Check>| {
+            read_with(home.path(), stopped, check, &Runs::default()).account
+        };
+        assert_eq!(account(None), Account::NotOffered);
+        assert_eq!(account(Some(&check(false))), Account::NotOffered);
+        assert_eq!(account(Some(&check(true))), Account::SignedOut);
+        // A sign-in to another deployment is not this one's.
+        crate::grant::sign_in_for_tests(
+            home.path(),
+            "https://staging.example.com",
+            "ada@example.com",
+        );
+        assert_eq!(account(Some(&check(true))), Account::SignedOut);
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        assert_eq!(
+            account(None),
+            Account::SignedIn("ada@example.com".to_owned())
+        );
+    }
+
     #[test]
     fn the_face_says_the_connection_to_the_current_context() {
         let home = home();
         let connecting = Face {
-            tooltip: "Acme AI\nConnecting to acme…".to_owned(),
+            tooltip: "Acme AI\nConnecting to acme".to_owned(),
             health: Health::Connecting,
         };
-        assert_eq!(face(home.path(), None), connecting);
+        assert_eq!(face(home.path(), None, None), connecting);
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
             update: None,
             offered: None,
             page_only: Vec::new(),
+            sign_in: false,
+            outdated: Vec::new(),
         };
         assert_eq!(
-            face(home.path(), Some(&check)),
+            face(home.path(), Some(&check), None),
             Face {
                 tooltip: "Acme AI\nCan't reach acme".to_owned(),
                 health: Health::Failed,
@@ -909,11 +999,29 @@ mod tests {
             ..check.clone()
         };
         assert_eq!(
-            face(home.path(), Some(&answered)),
+            face(home.path(), Some(&answered), None),
             Face {
                 tooltip: "Acme AI\nConnected to acme".to_owned(),
                 health: Health::Connected,
             }
+        );
+        // A run that disconnects it: not connected from its start, though
+        // the run marks it disconnected only at its end. A run that takes
+        // another deployment off changes nothing.
+        let leaving = face(
+            home.path(),
+            Some(&answered),
+            Some("https://acme.example.com"),
+        );
+        assert_eq!(leaving.health, Health::NotConnected);
+        assert_eq!(
+            face(
+                home.path(),
+                Some(&answered),
+                Some("https://other.example.com")
+            )
+            .health,
+            Health::Connected
         );
         // After no answer the next check comes sooner, so that the icon
         // turns green soon after the network is back.
@@ -939,11 +1047,11 @@ mod tests {
             base_url: "https://staging.example.com".to_owned(),
             ..check
         };
-        assert_eq!(face(home.path(), Some(&other)), connecting);
+        assert_eq!(face(home.path(), Some(&other), None), connecting);
 
         let empty = tempfile::tempdir().expect("home");
         assert_eq!(
-            face(empty.path(), None),
+            face(empty.path(), None, None),
             Face {
                 tooltip: "Archestra\nNot connected".to_owned(),
                 health: Health::NotConnected,
@@ -952,7 +1060,7 @@ mod tests {
         // Contexts that cannot be read: the reason, and a failure.
         std::fs::create_dir_all(layout::archestra_dir(empty.path())).expect("folder");
         std::fs::write(layout::contexts_path(empty.path()), r#"{"format":99}"#).expect("file");
-        let unreadable = face(empty.path(), None);
+        let unreadable = face(empty.path(), None, None);
         assert_eq!(unreadable.health, Health::Failed);
         assert!(
             unreadable
@@ -996,7 +1104,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("acme", true, false), ("staging", false, false)]
         );
-        assert!(state.keeps_setups);
         let status = |state: &State, id: &str| {
             state
                 .apps
@@ -1015,9 +1122,11 @@ mod tests {
             update: None,
             offered: None,
             page_only: Vec::new(),
+            sign_in: false,
+            outdated: Vec::new(),
         };
         assert_eq!(
-            face(home.path(), Some(&answered)),
+            face(home.path(), Some(&answered), None),
             Face {
                 tooltip: "Acme AI\nDisconnected from acme".to_owned(),
                 health: Health::NotConnected,
@@ -1030,7 +1139,6 @@ mod tests {
         store.by_id_mut(&acme.id).expect("acme").setup_refresh = false;
         contexts::save(home.path(), &store).expect("save");
         let state = read_with(home.path(), RUNNING, None, &runs);
-        assert!(!state.keeps_setups);
         assert_eq!(status(&state, "claude-code"), AppStatus::NotConnected);
 
         // A run over the clients of the deployment: the client that it

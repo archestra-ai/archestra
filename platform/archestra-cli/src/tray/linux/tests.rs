@@ -314,6 +314,11 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
     contexts.by_id_mut(&acme).expect("acme").app_name = Some("Acme AI".to_owned());
     contexts.current = Some(acme);
     contexts::save(home.path(), &contexts).expect("contexts");
+    // Claude Code is on this computer: the clients list only the apps that
+    // are.
+    let claude = home.path().join(".local/bin/claude");
+    std::fs::create_dir_all(claude.parent().expect("a folder")).expect("folder");
+    std::fs::write(&claude, "").expect("claude");
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -432,7 +437,8 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
             let drawn = layout(conn, &name).await;
             drawn
                 .find(&|item| {
-                    item.label() == "acme" && item.properties.get("icon-data") == Some(&no_answer)
+                    item.label() == "Can't reach acme"
+                        && item.properties.get("icon-data") == Some(&no_answer)
                 })
                 .is_some()
                 .then_some(drawn)
@@ -442,12 +448,12 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         drawn.lines("", &mut seen);
         expected.lines("", &mut wanted);
         assert_eq!(seen, wanted);
-        // Each deployment opens its own lines, with the sign of its state
-        // before its name.
+        // Each other host is a line of its own, with the sign of its state
+        // before its name: a click switches to it, so it opens no submenu.
         let staging = drawn
             .find(&|item| item.label() == "staging")
             .expect("staging");
-        assert_eq!(staging.properties["children-display"], "submenu");
+        assert!(!staging.properties.contains_key("children-display"));
         assert_eq!(staging.properties["icon-data"], sign_of(Sign::Off));
         // The line of an app has its logo with the sign of its state, a
         // PNG file in an array of bytes; a line with no state has none.
@@ -469,14 +475,12 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
             .expect("a value");
         let logo = bytes_of(&logo).expect("an array of bytes");
         assert!(logo.starts_with(b"\x89PNG\r\n\x1a\n"));
-        // Not connected: this computer has the app, or has not.
-        let pictures = [Sign::Off, Sign::Missing].map(|sign| {
-            freedesktop::menu_icon(Icon {
-                sign: Some(sign),
-                ..Icon::app("claude-code")
-            })
+        // On this computer and not connected.
+        let picture = freedesktop::menu_icon(Icon {
+            sign: Some(Sign::Off),
+            ..Icon::app("claude-code")
         });
-        assert!(pictures.contains(&Some(logo.as_slice())));
+        assert_eq!(picture, Some(logo.as_slice()));
         assert_eq!(app.properties["icon-data"], bytes_text(&logo));
         let quit = drawn.find(&|item| item.label() == "Quit").expect("Quit");
         assert!(!quit.properties.contains_key("icon-data"));

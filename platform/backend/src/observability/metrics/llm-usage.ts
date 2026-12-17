@@ -150,9 +150,14 @@ export function withReasoningOutsideCompletion<
 }
 
 export function zhipuaiUsageTokens(usage: Zhipuai.Types.Usage) {
+  // Z.ai reports cached tokens as a SUBSET already inside prompt_tokens, so
+  // subtract them to get the uncached input and avoid double-counting.
+  const cacheRead = usage.prompt_tokens_details?.cached_tokens ?? 0;
   return {
-    input: usage.prompt_tokens,
-    output: usage.completion_tokens,
+    input: Math.max(0, (usage.prompt_tokens ?? 0) - cacheRead),
+    output: usage.completion_tokens ?? 0,
+    cacheRead,
+    cacheWrite: 0,
   };
 }
 

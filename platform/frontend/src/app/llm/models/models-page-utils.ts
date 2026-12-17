@@ -3,6 +3,7 @@ import {
   compareModelsForDisplay,
   MAX_CONFIGURABLE_NUM_CTX,
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
+  SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 
 export type ModelsPageModelTypeFilter =
@@ -11,9 +12,40 @@ export type ModelsPageModelTypeFilter =
   | "embedding"
   | "decisions";
 
+/**
+ * Narrows the page to models with no price of their own: all of them, or
+ * only those that served requests recently (`used`).
+ */
+export type ModelsPagePricingFilter = "all" | "unpriced" | "used";
+
 /** The generated update-route payload shape — never re-declared by hand. */
 type ConfiguredParametersBody =
   archestraApiTypes.UpdateModelData["body"]["configuredParameters"];
+
+type UpdateModelEmbeddingDimensions = NonNullable<
+  archestraApiTypes.UpdateModelData["body"]["embeddingDimensions"]
+>;
+
+/** The model dialog's embedding-size select value: a supported size, or "" for none. */
+export type EditModelEmbeddingDimensionsValue =
+  | ""
+  | `${UpdateModelEmbeddingDimensions}`;
+
+export function getEmbeddingDimensionsString(
+  value: UpdateModelEmbeddingDimensions,
+): EditModelEmbeddingDimensionsValue {
+  return SUPPORTED_EMBEDDING_DIMENSIONS.includes(value) ? `${value}` : "";
+}
+
+export function getEmbeddingDimensionsValue(
+  value: EditModelEmbeddingDimensionsValue,
+): UpdateModelEmbeddingDimensions | null {
+  return (
+    SUPPORTED_EMBEDDING_DIMENSIONS.find(
+      (dimension) => `${dimension}` === value,
+    ) ?? null
+  );
+}
 
 /**
  * String-typed form fields for the native Ollama configured parameters.
@@ -319,7 +351,31 @@ export type ModelsPageFilterableModel = {
   outputModalities?: readonly string[] | null;
   isFree: boolean;
   isBest?: boolean | null;
+  priceSource?: string;
+  pricePerMillionInput?: string | null;
+  pricePerMillionOutput?: string | null;
+  mediaPricing?: unknown;
 };
+
+/**
+ * Whether a model has no price of its own, so its requests are charged at the
+ * default estimate (or, with no estimate, recorded at $0). A self-hosted
+ * model whose default is free is priced; a media model is charged by its
+ * media rates.
+ */
+export function isUnpricedModel(model: {
+  priceSource?: string;
+  pricePerMillionInput?: string | null;
+  pricePerMillionOutput?: string | null;
+  mediaPricing?: unknown;
+}): boolean {
+  if (model.priceSource !== "default" || model.mediaPricing) return false;
+  const free = (price: string | null | undefined) =>
+    price != null && Number(price) === 0;
+  return !(
+    free(model.pricePerMillionInput) && free(model.pricePerMillionOutput)
+  );
+}
 
 /**
  * Whether this model row is the one the knowledge base resolves for embeddings:
@@ -372,6 +428,9 @@ export function filterModelsForPage<
   modelTypeFilter: ModelsPageModelTypeFilter;
   freeOnly: boolean;
   canFilterFreeModels: boolean;
+  pricingFilter?: ModelsPagePricingFilter;
+  /** Requests per model id in the recent window, for the `used` filter. */
+  recentRequests?: ReadonlyMap<string, number>;
 }): T[] {
   const {
     models,
@@ -380,6 +439,8 @@ export function filterModelsForPage<
     modelTypeFilter,
     freeOnly,
     canFilterFreeModels,
+    pricingFilter = "all",
+    recentRequests,
   } = params;
   let result = models;
 
@@ -416,6 +477,14 @@ export function filterModelsForPage<
   }
   if (freeOnly && canFilterFreeModels) {
     result = result.filter((model) => model.isFree);
+  }
+  if (pricingFilter !== "all") {
+    result = result.filter(isUnpricedModel);
+  }
+  if (pricingFilter === "used") {
+    result = result.filter(
+      (model) => (recentRequests?.get(model.modelId) ?? 0) > 0,
+    );
   }
 
   return [...result].sort(

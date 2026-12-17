@@ -126,7 +126,7 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
   },
   {
     id: "applied",
-    header: "Applied",
+    header: "Status",
     size: 200,
     cell: ({ row }) => <AppliedCell proposal={row.original} />,
   },

@@ -608,6 +608,106 @@ pub(crate) fn app_of_this_user(home: &Path, program: PathBuf) -> AppBundle<Syste
     )
 }
 
+/// Moves the app at `app` to the Trash of the user, as the Finder does:
+/// nothing is deleted, and the person can put it back from there. An app
+/// that runs goes on from the Trash.
+#[cfg(target_os = "macos")]
+pub(crate) fn move_to_trash(app: &Path) -> io::Result<()> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+
+    let path = app
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "its path is not UTF-8"))?;
+    let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), true);
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| io::Error::other(error.localizedDescription().to_string()))
+}
+
+/// The id of the app, in the release's app and in the app of this user
+/// (`assets/macos/Info.plist`).
+#[cfg(any(target_os = "macos", test))]
+const BUNDLE_ID: &str = "ai.archestra.connect";
+
+/// Where a person puts a downloaded app: the apps of the computer.
+#[cfg(target_os = "macos")]
+const SHARED_APPS: &str = "/Applications";
+
+/// `info_plist` is of a downloaded Archestra app that the tray icon of
+/// version `own_version` leaves no use for: it has the id of the app, and
+/// its version is this one or an older one, so its program is on the
+/// computer already. A newer download stays: the person opens it to
+/// install it. So does an app with another id, or with a version that
+/// cannot be read.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn is_installed_download(info_plist: &str, own_version: &str) -> bool {
+    use crate::connect::manifest::version;
+
+    let value = |key: &str| {
+        let after = info_plist.split(&format!("<key>{key}</key>")).nth(1)?;
+        let text = after.split("<string>").nth(1)?;
+        text.split("</string>").next()
+    };
+    if value("CFBundleIdentifier") != Some(BUNDLE_ID) {
+        return false;
+    }
+    match (
+        value("CFBundleShortVersionString").and_then(version),
+        version(own_version),
+    ) {
+        (Some(download), Some(own)) => download <= own,
+        _ => false,
+    }
+}
+
+/// When the tray icon starts from the app of this user: a downloaded
+/// Archestra app that the person dragged to the apps of the computer
+/// (`/Applications/Archestra.app`) goes to the Trash once its program is
+/// installed ([`is_installed_download`]). The apps of the computer (the
+/// Finder, Launchpad, Spotlight) then show Archestra one time. This also
+/// tidies a computer that an earlier version set up, and one whose setup
+/// ran from a download of an earlier version. A failure is a line in the
+/// log.
+#[cfg(target_os = "macos")]
+pub(crate) fn trash_installed_download(home: &Path) {
+    let own = app_path(home);
+    let runs_from_own = std::env::current_exe()
+        .ok()
+        .is_some_and(|program| app_of_program(&program) == Some(own.as_path()));
+    if !runs_from_own {
+        return;
+    }
+    let download = Path::new(SHARED_APPS).join(APP);
+    // A link to the app of this user is that app under another path.
+    let same = match (
+        std::fs::canonicalize(&download),
+        std::fs::canonicalize(&own),
+    ) {
+        (Ok(download), Ok(own)) => download == own,
+        _ => true,
+    };
+    if same {
+        return;
+    }
+    let Ok(info) = std::fs::read_to_string(download.join("Contents").join("Info.plist")) else {
+        return;
+    };
+    if !is_installed_download(&info, crate::connect::plan::PROGRAM_VERSION) {
+        return;
+    }
+    match move_to_trash(&download) {
+        Ok(()) => tracing::info!(
+            app = %download.display(),
+            "the downloaded app is in the Trash: the app of this user is the one among the apps"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            app = %download.display(),
+            "the downloaded app is not in the Trash: the apps list it beside the app of this user"
+        ),
+    }
+}
+
 /// An `.icns` file of the PNG images of an `.ico` file that macOS takes as
 /// the images of an icon: the sizes from 16 to 1024 pixels. `None`: the
 /// icon has none of 128 pixels or more, which the Finder shows.
@@ -1129,6 +1229,31 @@ pub(crate) mod windows {
 
 #[cfg(test)]
 mod tests {
+
+    /// The tray icon's start tidies only a download whose program is on the
+    /// computer already: the app with our id, of this version or an older
+    /// one. A newer download waits for the person to open it, and no other
+    /// app is touched.
+    #[test]
+    fn only_a_download_that_is_installed_already_goes_to_the_trash() {
+        let plist = |id: &str, version: &str| {
+            INFO_PLIST
+                .replace("{{VERSION}}", version)
+                .replace(BUNDLE_ID, id)
+        };
+        assert!(is_installed_download(&plist(BUNDLE_ID, "0.4.0"), "0.4.2"));
+        assert!(is_installed_download(&plist(BUNDLE_ID, "0.4.2"), "0.4.2"));
+        // A newer download: the person opens it to install it.
+        assert!(!is_installed_download(&plist(BUNDLE_ID, "0.5.0"), "0.4.2"));
+        // Another app with the name, and a file that says no version.
+        assert!(!is_installed_download(
+            &plist("com.example.archestra", "0.4.0"),
+            "0.4.2"
+        ));
+        assert!(!is_installed_download(&plist(BUNDLE_ID, "next"), "0.4.2"));
+        assert!(!is_installed_download("", "0.4.2"));
+    }
+
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 

@@ -19,15 +19,17 @@ In the docs below, we will go through connecting your machine to Archestra and c
 
 ## Link Your Device
 
-A desktop MCP server runs on a device where the Archestra app is signed in to your account. Connect your device first, on the Connect page.
+A desktop MCP server runs on a device that is linked to your account. Link your device first, in Personal Settings.
 
-1. Go to **Connect**, click **Get the Archestra app**, and open the app you downloaded.
-2. If the page shows no code yet, click **Connect this computer**.
-3. Make sure the app shows the same code as the page, and click **Connect this computer**.
+1. Go to **Personal Settings → Device**, and click **Set up the MCP bridge**.
+2. Copy the command, and paste it in a terminal on your device. On Windows, click **Use the Windows command** and paste it in PowerShell.
+3. Back in Archestra, make sure your terminal shows the same code, and click **Approve**.
 
-The Connect page then lists your device, with a green dot while it is online.
+The **Device** tab then shows your device as **Online**.
 
-- The app runs the MCP bridge, the program that starts MCP servers on your device, while the app runs.
+![The Device tab of Personal Settings with a linked device that is online](/docs/automated_screenshots/mcp-servers-desktop_device.webp)
+
+- The command installs the MCP bridge, the program that starts MCP servers on your device. It runs in the background, and starts again each time you log in.
 - To stop, update, or remove the MCP bridge, see the [Archestra CLI](/docs/reference/archestra-cli).
 - You have one device. Linking another one replaces it.
 
@@ -83,7 +85,7 @@ Find what you see in **MCP Registry** or in the dialog, then fix it on your devi
 | You see | Do this |
 | --- | --- |
 | **Device not linked** | Click it, and [link your device](#link-your-device). |
-| **Waiting for your device** | Click it to open the **Connect** page. If your device is offline there, wake it, and open the Archestra app on it. |
+| **Waiting for your device** | Click it to open **Personal Settings → Device**. If the device is **Offline**, wake it, or run `archestra bridge start` on it. |
 | **The program … was not found on this device.** | Install the program that the command starts, or put it on your `PATH`. The MCP bridge picks it up automatically. |
 
 On any other error, run `archestra bridge status` to find the log file, and read the server's errors there.

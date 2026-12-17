@@ -27,7 +27,7 @@ You may not need to. Everyone already has My Gateway; **Settings → MCP → Def
 2. Enter a name, such as `support-tools`. Under **Advanced**, choose the people and teams who can use it.
 3. Under **Tools & Knowledge**, pick its tools. See [Choose Its Tools](#choose-its-tools).
 4. Click **Create**.
-5. Use it from your coding agents: an admin picks it as the default gateway under **Settings → Connect Page**. The Archestra app then connects each agent to it. See [Connect Your Agents](/docs/get-started/connect).
+5. Use it from your coding agent: on **Connect**, run the setup command. On the approval page, open **Setup options** and click **Change** next to **Tools** to pick the gateway.
 
 Your agent then lists only the tools you chose. For a script or your own app, use the authentication options on the gateway's **Connect** tab. See [MCP Gateway Authentication](/docs/mcp/authentication/gateway).
 

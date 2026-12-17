@@ -9,7 +9,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { EstimatedSpendBadge } from "@/components/estimated-spend-badge";
+import { EstimatedAmount } from "@/components/estimated-amount";
 import {
   FilterBar,
   FilterSelect,
@@ -512,7 +512,10 @@ function RosterRow({
             </span>
           </div>
           <span className="shrink-0 text-sm tabular-nums">
-            <span>{formatUsd(row.spent)}</span>
+            <EstimatedAmount
+              amount={formatUsd(row.spent)}
+              estimated={row.estimatedUsage}
+            />
             {unlimited ? null : (
               <span className="text-muted-foreground">
                 {` / ${formatLimit(limitValue)}`}
@@ -576,9 +579,6 @@ function RosterRow({
                       </span>
                     ),
                   }
-                : null,
-              row.estimatedUsage
-                ? { key: "estimated", node: <EstimatedSpendBadge /> }
                 : null,
               row.lastResetAt
                 ? {

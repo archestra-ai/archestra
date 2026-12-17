@@ -134,6 +134,9 @@ fn auto_update_of(home: &Path) -> Option<update::AutoUpdate> {
 /// in the background again. Each OS starts it so that it outlives this
 /// process: see [`bridge::autostart::start_downloaded_program`].
 fn start_downloaded_program(program: &Path) -> std::io::Result<()> {
+    // Only forward: the file itself says its version before it starts.
+    let home = std::env::home_dir().ok_or_else(|| std::io::Error::other("no home folder"))?;
+    update::goes_forward(&home, program).map_err(std::io::Error::other)?;
     bridge::autostart::start_downloaded_program(program, &update::install_arguments())
 }
 

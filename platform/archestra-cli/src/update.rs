@@ -406,6 +406,28 @@ pub fn update_of(served: Option<ServedProgram>, own: Option<&Own>) -> Option<Upd
     })
 }
 
+/// The downloaded program goes only forward: it says its own version, and
+/// that version is not older than the installed program's. Archestra names
+/// the version of its program apart from the file it serves, so the file
+/// itself is asked. Why not, in words for a person.
+pub fn goes_forward(home: &Path, downloaded: &Path) -> Result<(), String> {
+    use crate::connect::install::{Probe, probe_version};
+    let installed = Own::installed(home).and_then(|own| own.version);
+    match probe_version(downloaded) {
+        Probe::Named(theirs) if installed.is_none_or(|installed| theirs >= installed) => Ok(()),
+        Probe::Named(_) => Err(
+            "the downloaded program is older than the installed one: it is not installed"
+                .to_owned(),
+        ),
+        Probe::Unknown => {
+            Err("the downloaded program did not say its version in time: try again".to_owned())
+        }
+        Probe::Unnamed | Probe::Broken => {
+            Err("the downloaded program does not say its version: it is not installed".to_owned())
+        }
+    }
+}
+
 /// One update at a time on this computer: the one that holds this lock
 /// downloads the program and starts its install. The OS frees it when the
 /// process ends, in any way.
@@ -980,6 +1002,10 @@ pub enum UpdateCommandError {
     )]
     Kept,
     /// The downloaded program did not end in time, and was stopped.
+    /// The downloaded program is older than the installed one, or does
+    /// not say its version.
+    #[error("{0}")]
+    NotForward(String),
     #[error(
         "the downloaded program did not finish installing itself within {} minutes and was stopped; the next check tries again",
         .0.as_secs() / 60
@@ -1042,8 +1068,14 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     // background, also when this command runs from another copy.
     let installed = Own::installed(&home);
     let present = layout::program_path(&home).is_file();
-    let allowed = !args.auto || served.as_ref().is_some_and(|served| served.auto_update);
-    let nothing = if allowed {
+    // An automatic update comes only from an Archestra that the person
+    // chose, as the tray icon and `archestra` in the background ask.
+    let chosen = !args.auto || trusted_source(&home, &base_url);
+    let allowed =
+        chosen && (!args.auto || served.as_ref().is_some_and(|served| served.auto_update));
+    let nothing = if !chosen {
+        "This computer does not update by itself from this Archestra: nothing to update. Run archestra update to update now."
+    } else if allowed {
         nothing_to_update(served.as_ref(), installed.as_ref(), present)
     } else {
         "Archestra does not allow automatic updates: nothing to update. Run archestra update to update now."
@@ -1086,6 +1118,10 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
         runtime.block_on(download_verified(&http, &base_url, &update.sha256, &home))?;
     report.done(Step::Download);
     report.working(Step::Install);
+    if let Err(reason) = goes_forward(&home, &downloaded) {
+        remove_downloaded_program(&home);
+        return Err(UpdateCommandError::NotForward(reason));
+    }
     let mut command = Command::new(&downloaded);
     command.args(install_arguments());
     // This run holds the lock until the program ends: the install does not
@@ -1371,6 +1407,31 @@ mod tests {
         let asked = Own::installed_within(home.path(), Duration::from_secs(10)).expect("answered");
         assert_eq!(asked.version, Some((9, 9, 9)));
         assert_eq!(update_of(Some(served("bb", true)), None), None);
+    }
+
+    /// The downloaded file says its version: one older than the installed
+    /// program, or one with none, is not installed.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_goes_only_forward() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().expect("home");
+        let script = |path: &Path, text: &str| {
+            std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+            std::fs::write(path, format!("#!/bin/sh\n{text}\n")).expect("program");
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        };
+        script(&layout::program_path(home.path()), "echo 'archestra 1.5.0'");
+        let downloaded = home.path().join("downloaded");
+        script(&downloaded, "echo 'archestra 1.4.0'");
+        assert!(goes_forward(home.path(), &downloaded).is_err());
+        script(&downloaded, "echo 'archestra 1.5.0'");
+        assert_eq!(goes_forward(home.path(), &downloaded), Ok(()));
+        script(&downloaded, "echo 'archestra 2.0.0'");
+        assert_eq!(goes_forward(home.path(), &downloaded), Ok(()));
+        script(&downloaded, "exit 0");
+        assert!(goes_forward(home.path(), &downloaded).is_err());
     }
 
     /// A file of the lock that was deleted, or replaced, is not the one at

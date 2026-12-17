@@ -2108,9 +2108,19 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
     // updates it.
     world.mock.serve_program(newer);
     world.mock.set_manifest(serves.clone());
+    // An update that no person asked for, the tray icon's, comes only from
+    // an Archestra that the person chose: nothing chose this one yet.
+    let (code, out, err) = run(downloaded, &["update", "--auto"]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(
+        out.contains("This computer does not update by itself from this Archestra"),
+        "{out}"
+    );
+    archestra_cli::update::save_archestra_url(&world.computer.home(), &world.mock.base_url)
+        .expect("save the address");
     // This Archestra does not allow automatic updates (`auto_update` is
-    // false): the update that no person asked for, the tray icon's, does
-    // nothing, and says why.
+    // false): the update that no person asked for does nothing, and says
+    // why.
     let (code, out, err) = run(downloaded, &["update", "--auto"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(

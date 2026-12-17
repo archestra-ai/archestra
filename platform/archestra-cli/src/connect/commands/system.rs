@@ -550,16 +550,17 @@ mod tests {
         let got = got
             .recv_timeout(Duration::from_secs(30))
             .expect("the download ends");
-        // Windows cannot run the stand-in: it names no version, and the run
-        // does not go on with it.
+        // Windows cannot run the stand-in: it names no version, so it is
+        // not installed, and the run does not go on with it.
         if cfg!(unix) {
             assert_eq!(got, Ok(()));
+            assert_eq!(
+                std::fs::read(layout::program_path(home.path())).expect("the installed program"),
+                SERVED
+            );
         } else {
             assert!(got.is_err());
+            assert!(!layout::program_path(home.path()).exists());
         }
-        assert_eq!(
-            std::fs::read(layout::program_path(home.path())).expect("the installed program"),
-            SERVED
-        );
     }
 }

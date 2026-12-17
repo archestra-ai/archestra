@@ -109,6 +109,9 @@ impl Screen {
             None => {
                 let view = status.view();
                 if view.running {
+                    // Nothing waits for the person now: the dialog of the
+                    // step that did closes.
+                    self.close_prompt(tracked.key());
                     return;
                 }
                 match view.plain_body.or(view.body) {
@@ -129,12 +132,9 @@ impl Screen {
         // has an empty key ([`NO_APP`]), others start with "(".
         let app = Some(tracked.key()).filter(|key| !key.is_empty() && !key.starts_with('('));
         let text = without_tray(&text, &title, app);
-        let mut prompts = self.prompts.lock().unwrap_or_else(PoisonError::into_inner);
         // The step it showed is over: its dialog closes.
-        if let Some(mut before) = prompts.remove(tracked.key()) {
-            let _ = before.kill();
-            let _ = before.wait();
-        }
+        self.close_prompt(tracked.key());
+        let mut prompts = self.prompts.lock().unwrap_or_else(PoisonError::into_inner);
         // Started now, not on a thread: the run of a link ends the process
         // right after its last step, and the dialog must open before that.
         // Nothing waits for the person: the dialog of the end lives on
@@ -151,6 +151,22 @@ impl Screen {
             }
             Ok(_) => {}
             Err(error) => warn!(%error, helper = helper.program(), "the dialog did not open"),
+        }
+    }
+}
+
+impl Screen {
+    /// Closes the dialog of the waiting step of the run `key`, if one is
+    /// open.
+    fn close_prompt(&self, key: &str) {
+        let before = self
+            .prompts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(key);
+        if let Some(mut before) = before {
+            let _ = before.kill();
+            let _ = before.wait();
         }
     }
 }

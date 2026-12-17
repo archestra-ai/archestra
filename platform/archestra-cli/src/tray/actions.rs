@@ -395,6 +395,11 @@ impl Job {
     }
 }
 
+/// The window of the session upload is open (Windows, macOS). It outlives
+/// the run of an upload, and an upload that runs elsewhere shows in it with
+/// no run here: it holds the start again until it closes.
+pub static UPLOAD_WINDOW_OPEN: AtomicBool = AtomicBool::new(false);
+
 /// The runs in work, for the menu and for Cancel, and the status of the
 /// last run of each app, for its menu. The workers share it.
 #[derive(Debug, Default)]
@@ -572,6 +577,8 @@ impl Runs {
             Some("a window or a question of the tray icon is open")
         } else if self.window_open.load(Ordering::SeqCst) {
             Some("the hosts window is open")
+        } else if UPLOAD_WINDOW_OPEN.load(Ordering::SeqCst) {
+            Some("the window of the session upload is open")
         } else if self
             .menu_opened_at
             .lock()

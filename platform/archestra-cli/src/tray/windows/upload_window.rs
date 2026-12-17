@@ -169,6 +169,8 @@ pub(super) fn open(dialog: UploadDialog) -> Option<Confirmed> {
             warn!(%error, "the upload window of the sessions could not be shown");
         }
         OPEN.store(0, Ordering::Release);
+        // The window is gone: a pending update may start the tray again.
+        crate::tray::actions::UPLOAD_WINDOW_OPEN.store(false, Ordering::SeqCst);
     });
     if let Err(error) = spawned {
         warn!(%error, "the upload window of the sessions could not start");
@@ -207,6 +209,8 @@ fn show(upload: UploadDialog, confirm: Sender<Option<Confirmed>>) -> io::Result<
         return Err(io::Error::last_os_error());
     }
     OPEN.store(window as usize, Ordering::Release);
+    // Until it is gone, it holds the start again of the tray for an update.
+    crate::tray::actions::UPLOAD_WINDOW_OPEN.store(true, Ordering::SeqCst);
     let target = window as usize;
     // SAFETY: plain call; a window that is gone makes it fail.
     let wake: Wake = Arc::new(move || unsafe {

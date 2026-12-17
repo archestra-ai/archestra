@@ -491,7 +491,13 @@ fn spawn_in_own_process_group(program: &Path, arguments: &[OsString]) -> io::Res
         .stdout(Stdio::null())
         .process_group(0)
         .spawn()
-        .map(drop)
+        .map(|mut child| {
+            // Reaped when it ends: an install that fails before it stops this
+            // process, tried again on the schedule, leaves no zombie.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
 }
 
 /// Copies the program to `~/.archestra/bin/`, unless it runs from there

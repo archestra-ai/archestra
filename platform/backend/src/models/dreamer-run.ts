@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   and,
+  asc,
   desc,
   eq,
   inArray,
@@ -296,6 +297,7 @@ class DreamerRunModel {
         organizationId: run.organizationId,
         recordIds: records,
         evidence: null,
+        lock: false,
       });
       if (standing.size < records.length) {
         await tx
@@ -384,8 +386,11 @@ class DreamerRunModel {
    * in `evidence`; null for a run from before versions, which checks only
    * that the record is there) is dropped from every insight and lesson, and a
    * proposal left citing nothing is not kept. Each proposal's citations are
-   * snapshotted from what is kept. False, and nothing stored, when the
-   * worker no longer holds the claim.
+   * snapshotted from what is kept. The records that stand are locked
+   * (`FOR SHARE`) until the output is stored: a record published over
+   * meanwhile waits, and then takes its changed entries out of what was
+   * linked. `state` is the done run's state, of the records that stood.
+   * False, and nothing stored, when the worker no longer holds the claim.
    */
   static async saveOutput(params: {
     runId: string;
@@ -428,7 +433,7 @@ class DreamerRunModel {
       citations: Array<DreamerCitation & { recordId: string }>;
       lessonKeys: string[];
     }>;
-    state: Record<string, unknown>;
+    state: (standing: ReadonlySet<string>) => Record<string, unknown>;
     /** What the run could not do, kept on the done run for people to read. */
     notice?: string | null;
   }): Promise<boolean> {
@@ -453,8 +458,10 @@ class DreamerRunModel {
 
       const standing = await standingRecords(tx, {
         organizationId,
+        // Every record the run read: its done state marks only what stood.
         recordIds: [
           ...new Set([
+            ...Object.keys(params.evidence ?? {}),
             ...[...params.insights, ...params.lessons].flatMap((item) =>
               item.entries.map((entry) => entry.recordId),
             ),
@@ -464,6 +471,7 @@ class DreamerRunModel {
           ]),
         ],
         evidence: params.evidence,
+        lock: true,
       });
       const stands = (entries: EntryRef[]) =>
         entries.filter((entry) => standing.has(entry.recordId));
@@ -584,7 +592,7 @@ class DreamerRunModel {
         .set({
           status: "done",
           error: params.notice ?? null,
-          state: params.state,
+          state: params.state(standing),
           claimToken: null,
           finishedAt: new Date(),
         })
@@ -672,7 +680,8 @@ async function insertRun(tx: Transaction, params: NewRun) {
 
 /**
  * The records among `recordIds` whose evidence still stands: there, not
- * tombstoned, and (with `evidence`) with the entries the run read.
+ * tombstoned, and (with `evidence`) as the run read them. With `lock`, they
+ * are locked `FOR SHARE` in id order until the transaction ends.
  */
 async function standingRecords(
   tx: Transaction,
@@ -680,13 +689,16 @@ async function standingRecords(
     organizationId: string;
     recordIds: string[];
     evidence: Record<string, DreamerEvidenceVersion> | null;
+    lock: boolean;
   },
 ): Promise<Set<string>> {
   if (params.recordIds.length === 0) return new Set();
   const records = schema.dreamerRecordsTable;
-  const rows = await tx
+  const query = tx
     .select({
       id: records.id,
+      repo: records.repo,
+      day: records.day,
       tasks: records.tasks,
       problems: records.problems,
     })
@@ -702,7 +714,9 @@ async function standingRecords(
             and t.piece_key = ${records.sessionId}
         )`,
       ),
-    );
+    )
+    .orderBy(asc(records.id));
+  const rows = await (params.lock ? query.for("share") : query);
   const { evidence } = params;
   return new Set(
     rows

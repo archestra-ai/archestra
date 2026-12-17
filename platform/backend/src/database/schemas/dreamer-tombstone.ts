@@ -1,5 +1,8 @@
 import { pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
-import type { DreamerTombstoneReason } from "@/types/dreamer";
+import type {
+  DreamerPromptHash,
+  DreamerTombstoneReason,
+} from "@/types/dreamer";
 import organizationsTable from "./organization";
 import usersTable from "./user";
 
@@ -22,11 +25,11 @@ const dreamerTombstonesTable = pgTable(
     pieceKey: text("piece_key").notNull(),
     reason: text("reason").$type<DreamerTombstoneReason>().notNull(),
     /**
-     * The SHA-256 of each prompt the piece had (its record's), so a piece cut
-     * anew from the session that holds one of them is never reviewed; null
-     * when they are unknown.
+     * Each prompt withdrawn, so a piece cut anew from the session that holds
+     * one of them is never reviewed; null when they are unknown, which
+     * withdraws the whole session from the Miner.
      */
-    promptHashes: text("prompt_hashes").array(),
+    promptHashes: text("prompt_hashes").array().$type<DreamerPromptHash[]>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [

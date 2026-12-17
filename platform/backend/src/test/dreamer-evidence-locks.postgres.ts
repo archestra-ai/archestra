@@ -4,7 +4,11 @@ import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { eq } from "drizzle-orm";
 import db, { initializeDatabase, schema } from "@/database";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
+import {
+  type DreamerPublishedRecord,
+  dreamerEvidence,
+  dreamerPromptHash,
+} from "@/models/dreamer-evidence";
 import DreamerRunModel from "@/models/dreamer-run";
 import OrganizationModel from "@/models/organization";
 
@@ -23,40 +27,57 @@ async function waitForLockWaiters(count: number) {
   throw new Error(`Expected ${count} database operations waiting on a lock`);
 }
 
+/** A person of the default organization, on a migrated `*_test` database. */
+async function person() {
+  assert.ok(
+    new URL(process.env.ARCHESTRA_DATABASE_URL ?? "").pathname.endsWith(
+      "_test",
+    ),
+    "A migrated disposable *_test database is required",
+  );
+  await initializeDatabase();
+  const organization = await OrganizationModel.getOrCreateDefaultOrganization();
+  const userId = randomUUID();
+  await db.insert(schema.usersTable).values({
+    id: userId,
+    name: "Dreamer lock test",
+    email: `${userId}@example.com`,
+  });
+  return { organizationId: organization.id, userId };
+}
+
+const RECORD: DreamerPublishedRecord = {
+  repo: "git@github.com:acme/app.git",
+  project: "app",
+  day: "2026-12-01",
+  title: "t",
+  promptsReviewed: 3,
+  minerVersion: "test",
+  tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
+  problems: [],
+};
+
+/** Holds the writers that touch `table` until `release` commits. */
+async function holdTable(table: string) {
+  const client = await db.$client.connect();
+  await client.query("BEGIN");
+  await client.query(`LOCK TABLE ${table} IN SHARE ROW EXCLUSIVE MODE`);
+  return {
+    release: () => client.query("COMMIT"),
+    end: async () => {
+      await client.query("ROLLBACK").catch(() => {});
+      client.release();
+    },
+  };
+}
+
 test(
   "a retraction and a run's publication of the same record never deadlock",
   { timeout: 30_000 },
   async () => {
-    assert.ok(
-      new URL(process.env.ARCHESTRA_DATABASE_URL ?? "").pathname.endsWith(
-        "_test",
-      ),
-      "A migrated disposable *_test database is required",
-    );
-    await initializeDatabase();
-    const organization =
-      await OrganizationModel.getOrCreateDefaultOrganization();
-    const organizationId = organization.id;
-    const userId = randomUUID();
-    await db.insert(schema.usersTable).values({
-      id: userId,
-      name: "Dreamer lock test",
-      email: `${userId}@example.com`,
-    });
+    const { organizationId, userId } = await person();
     const piece = { organizationId, userId, pieceKey: `s-${userId}` };
-    await dreamerEvidence.publish({
-      piece,
-      record: {
-        repo: "git@github.com:acme/app.git",
-        project: "app",
-        day: "2026-12-01",
-        title: "t",
-        promptsReviewed: 3,
-        minerVersion: "test",
-        tasks: [{ id: "t0", did: "deployed", skill: null, steps: "" }],
-        problems: [],
-      },
-    });
+    await dreamerEvidence.publish({ piece, record: RECORD });
     const [record] = await db
       .select({ id: schema.dreamerRecordsTable.id })
       .from(schema.dreamerRecordsTable)
@@ -132,7 +153,7 @@ test(
             lessonKeys: [],
           },
         ],
-        state: { stage: "done" },
+        state: () => ({ stage: "done" }),
       });
       void publication.catch(() => {});
       await waitForLockWaiters(1);
@@ -168,6 +189,138 @@ test(
         .select({ id: schema.dreamerProposalsTable.id })
         .from(schema.dreamerProposalsTable)
         .where(eq(schema.dreamerProposalsTable.runId, run.id)),
+      [],
+    );
+    await db.delete(schema.usersTable).where(eq(schema.usersTable.id, userId));
+  },
+);
+
+test(
+  "a cut of a session published while another cut of it is retracted is retracted with it",
+  { timeout: 30_000 },
+  async () => {
+    const { organizationId, userId } = await person();
+    const session = `s-${userId}`;
+    const prompt = (position: number) =>
+      dreamerPromptHash({ sessionId: session, position, text: "p" });
+    const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
+    await dreamerEvidence.publish({
+      piece: piece(`${session}-c1`),
+      record: { ...RECORD, promptHashes: [prompt(3), prompt(4)] },
+    });
+
+    // The session cut anew as one piece stops before it writes its record,
+    // having found nothing withdrawn; the earlier cut's owner deletes it.
+    const held = await holdTable("dreamer_records");
+    try {
+      const recut = dreamerEvidence.publish({
+        piece: piece(session),
+        record: { ...RECORD, promptHashes: [0, 1, 2, 3, 4, 5].map(prompt) },
+      });
+      void recut.catch(() => {});
+      await waitForLockWaiters(1);
+      const retraction = dreamerEvidence.retract({
+        ...piece(`${session}-c1`),
+        reason: "deleted",
+      });
+      void retraction.catch(() => {});
+      await waitForLockWaiters(2);
+      await held.release();
+
+      assert.equal(await recut, "created");
+      await retraction;
+    } finally {
+      await held.end();
+    }
+
+    assert.deepEqual(
+      await db
+        .select({ sessionId: schema.dreamerRecordsTable.sessionId })
+        .from(schema.dreamerRecordsTable)
+        .where(eq(schema.dreamerRecordsTable.userId, userId)),
+      [],
+    );
+    await db.delete(schema.usersTable).where(eq(schema.usersTable.id, userId));
+  },
+);
+
+test(
+  "a record published over while a run publishes from it waits, then takes its changed entries out",
+  { timeout: 30_000 },
+  async () => {
+    const { organizationId, userId } = await person();
+    const piece = { organizationId, userId, pieceKey: `s-${userId}` };
+    await dreamerEvidence.publish({ piece, record: RECORD });
+    const [record] = await db
+      .select({ id: schema.dreamerRecordsTable.id })
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.userId, userId));
+    const { version } = await dreamerEvidence.read({
+      piece,
+      promptHashes: null,
+    });
+    const run = await DreamerRunModel.create({
+      organizationId,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const claimed = await DreamerRunModel.claim(run.id);
+    assert.ok(claimed);
+    const insightId = randomUUID();
+
+    // The run stops after it found the record as it read it; its person's
+    // CLI then sends the record anew, with the task told otherwise.
+    const held = await holdTable("dreamer_insights");
+    try {
+      const publication = DreamerRunModel.saveOutput({
+        runId: run.id,
+        claim: claimed.claim,
+        organizationId,
+        evidence: { [record.id]: version },
+        insights: [
+          {
+            key: insightId,
+            id: insightId,
+            existing: false,
+            what: "Deploys need a login",
+            entries: [{ recordId: record.id, entryId: "t0" }],
+          },
+        ],
+        lessons: [],
+        proposals: [],
+        state: () => ({ stage: "done" }),
+      });
+      void publication.catch(() => {});
+      await waitForLockWaiters(1);
+      const update = dreamerEvidence.publishRecords({
+        organizationId,
+        userId,
+        records: [
+          {
+            ...RECORD,
+            sessionId: piece.pieceKey,
+            tasks: [
+              { id: "t0", did: "deployed twice", skill: null, steps: "" },
+            ],
+          },
+        ],
+      });
+      void update.catch(() => {});
+      await waitForLockWaiters(2);
+      await held.release();
+
+      assert.equal(await publication, true);
+      assert.deepEqual(await update, { created: 0, updated: 1 });
+    } finally {
+      await held.end();
+    }
+
+    // The run linked the task as it read it; the new one is another entry.
+    assert.deepEqual(
+      await db
+        .select({ entryId: schema.dreamerInsightEntriesTable.entryId })
+        .from(schema.dreamerInsightEntriesTable)
+        .where(eq(schema.dreamerInsightEntriesTable.recordId, record.id)),
       [],
     );
     await db.delete(schema.usersTable).where(eq(schema.usersTable.id, userId));

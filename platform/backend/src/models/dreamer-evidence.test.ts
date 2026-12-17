@@ -4,7 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
 import type { DreamerCitation, DreamerPieceRef } from "@/types/dreamer";
-import { dreamerEvidence } from "./dreamer-evidence";
+import { dreamerEvidence, dreamerPromptHash } from "./dreamer-evidence";
 import DreamerRunModel from "./dreamer-run";
 import UserModel from "./user";
 
@@ -311,7 +311,54 @@ describe("dreamer evidence reconcile", () => {
       (await dreamerEvidence.reconcile(seeded.organizationId)).recordsRetracted,
     ).toBe(1);
   });
+
+  test("a record that holds a withdrawn prompt under another name is retracted", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    // An older worker wrote the merged cut after the second piece's tombstone.
+    await db.insert(schema.dreamerTombstonesTable).values({
+      organizationId,
+      userId,
+      pieceKey: "s1-c1",
+      reason: "deleted",
+      promptHashes: [prompt(3)],
+    });
+    await db.insert(schema.dreamerRecordsTable).values(
+      ["s1", "s2"].map((sessionId) => ({
+        organizationId,
+        userId,
+        sessionId,
+        repo: "",
+        project: "App",
+        day: "2026-12-02",
+        title: "t",
+        promptsReviewed: 4,
+        minerVersion: "v2",
+        promptHashes:
+          sessionId === "s1"
+            ? [prompt(0), prompt(3)]
+            : [dreamerPromptHash({ sessionId, position: 3, text: "p" })],
+      })),
+    );
+
+    expect(
+      (await dreamerEvidence.reconcile(organizationId)).recordsRetracted,
+    ).toBe(1);
+    expect(
+      await db
+        .select({ sessionId: schema.dreamerRecordsTable.sessionId })
+        .from(schema.dreamerRecordsTable),
+    ).toEqual([{ sessionId: "s2" }]);
+  });
 });
+
+/** Prompt `position` of session `s1`. */
+function prompt(position: number) {
+  return dreamerPromptHash({ sessionId: "s1", position, text: "p" });
+}
 
 describe("dreamer_records delete trigger", () => {
   const recordOf = async (organizationId: string, userId: string) => {
@@ -405,6 +452,28 @@ describe("dreamerEvidence", () => {
         problems: [],
       },
     });
+  /** A Miner's record of the prompts. */
+  const cut = (promptHashes: ReturnType<typeof prompt>[]) => ({
+    record: {
+      repo: "git@github.com:Acme/App.git",
+      project: "App",
+      day: "2026-12-01",
+      title: "t",
+      promptsReviewed: promptHashes.length,
+      minerVersion: "v2",
+      tasks: [task("t0", "a")],
+      problems: [],
+      promptHashes,
+    },
+  });
+  const tombstones = () =>
+    db
+      .select({
+        pieceKey: schema.dreamerTombstonesTable.pieceKey,
+        promptHashes: schema.dreamerTombstonesTable.promptHashes,
+      })
+      .from(schema.dreamerTombstonesTable)
+      .orderBy(schema.dreamerTombstonesTable.pieceKey);
   const storedTasks = async () =>
     (await db.select().from(schema.dreamerRecordsTable))[0].tasks.map(
       ({ id, did }) => ({ id, did }),
@@ -521,6 +590,208 @@ describe("dreamerEvidence", () => {
 
     expect(outcome).toBe("stale");
     expect(await storedTasks()).toEqual([{ id: "t1", did: "b" }]);
+  });
+
+  test("evidence moved to another repo or day is another version", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = { organizationId, userId, pieceKey: "s1" };
+    const read = () => dreamerEvidence.read({ piece, promptHashes: null });
+    const record = { ...cut([]).record, tasks: [task("t0", "a")] };
+    await dreamerEvidence.publish({ piece, record });
+    const first = (await read()).version;
+
+    await dreamerEvidence.publish({
+      piece,
+      record: { ...record, day: "2026-12-02" },
+    });
+    const second = (await read()).version;
+    await dreamerEvidence.publish({
+      piece,
+      record: { ...record, day: "2026-12-02", repo: "git@github.com:acme/web" },
+    });
+
+    expect(new Set([first, second, (await read()).version]).size).toBe(3);
+  });
+
+  test("a retraction withdraws every prompt its record and its caller know, and takes each record that holds one", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const other = (await makeUser()).id;
+    const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
+    // The first cut, then the whole session cut as one piece.
+    await dreamerEvidence.publish({
+      piece: piece("s1-c1"),
+      ...cut([prompt(3), prompt(4)]),
+    });
+    await dreamerEvidence.publish({
+      piece: piece("s1"),
+      ...cut([0, 1, 2, 3, 4, 5].map(prompt)),
+    });
+    // Another person's record of the same prompts is theirs.
+    await dreamerEvidence.publish({
+      piece: { organizationId, userId: other, pieceKey: "s1" },
+      ...cut([prompt(3)]),
+    });
+    const cited = await proposal(organizationId, [cite(userId, "s1")]);
+
+    // The piece grew by a prompt its record never held.
+    await dreamerEvidence.retract({
+      ...piece("s1-c1"),
+      reason: "skipped",
+      promptHashes: [prompt(3), prompt(4), prompt(5)],
+    });
+
+    expect(
+      await db
+        .select({
+          userId: schema.dreamerRecordsTable.userId,
+          sessionId: schema.dreamerRecordsTable.sessionId,
+        })
+        .from(schema.dreamerRecordsTable),
+    ).toEqual([{ userId: other, sessionId: "s1" }]);
+    expect(await tombstones()).toEqual([
+      {
+        pieceKey: "s1",
+        promptHashes: [prompt(3), prompt(4), prompt(5)].sort(),
+      },
+      {
+        pieceKey: "s1-c1",
+        promptHashes: [prompt(3), prompt(4), prompt(5)].sort(),
+      },
+    ]);
+    expect(
+      await db
+        .select({ id: schema.dreamerProposalsTable.id })
+        .from(schema.dreamerProposalsTable)
+        .where(eq(schema.dreamerProposalsTable.id, cited)),
+    ).toEqual([]);
+
+    // A piece cut anew around them: only the one that holds none stands.
+    expect(
+      await dreamerEvidence.publish({
+        piece: piece("s1-c2"),
+        ...cut([prompt(5), prompt(6)]),
+      }),
+    ).toBe("tombstoned");
+    expect(
+      await dreamerEvidence.publish({
+        piece: piece("s1-c3"),
+        ...cut([prompt(0), prompt(1)]),
+      }),
+    ).toBe("created");
+
+    // A later retraction adds to what the tombstone withdrew.
+    await dreamerEvidence.retract({
+      ...piece("s1-c1"),
+      reason: "deleted",
+      promptHashes: [prompt(7)],
+    });
+    expect((await tombstones())[1].promptHashes).toEqual(
+      [prompt(3), prompt(4), prompt(5), prompt(7)].sort(),
+    );
+  });
+
+  test("a tombstone whose prompts are unknown stays so, and withdraws its session's every cut from the Miner", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
+    await db.insert(schema.dreamerTombstonesTable).values({
+      ...piece("s1-c1"),
+      reason: "deleted",
+    });
+
+    await dreamerEvidence.retract({
+      ...piece("s1-c1"),
+      reason: "skipped",
+      promptHashes: [prompt(3)],
+    });
+
+    expect(await tombstones()).toEqual([
+      { pieceKey: "s1-c1", promptHashes: null },
+    ]);
+    for (const pieceKey of ["s1", "s1-c2"]) {
+      expect(
+        await dreamerEvidence.read({
+          piece: piece(pieceKey),
+          promptHashes: [prompt(0)],
+        }),
+      ).toMatchObject({ tombstoned: true });
+    }
+    // A CLI's record names no prompts: only its own name counts.
+    expect(
+      await dreamerEvidence.read({ piece: piece("s1"), promptHashes: null }),
+    ).toMatchObject({ tombstoned: false });
+  });
+
+  test("a run's done state is told which records it read still stood when it published", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
+    await publish(piece("s1"), [task("t0", "a")]);
+    await publish(piece("s2"), [task("t0", "b")]);
+    const records = await db
+      .select({
+        id: schema.dreamerRecordsTable.id,
+        sessionId: schema.dreamerRecordsTable.sessionId,
+      })
+      .from(schema.dreamerRecordsTable)
+      .orderBy(schema.dreamerRecordsTable.sessionId);
+    const evidence = Object.fromEntries(
+      await Promise.all(
+        records.map(
+          async ({ id, sessionId }) =>
+            [
+              id,
+              (
+                await dreamerEvidence.read({
+                  piece: piece(sessionId),
+                  promptHashes: null,
+                })
+              ).version,
+            ] as const,
+        ),
+      ),
+    );
+    const run = await DreamerRunModel.create({
+      organizationId,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const claimed = await DreamerRunModel.claim(run.id);
+    if (!claimed) throw new Error("the run was not claimed");
+    // The second record changes after the run read it.
+    await publish(piece("s2"), [task("t0", "b, again")]);
+
+    expect(
+      await DreamerRunModel.saveOutput({
+        runId: run.id,
+        claim: claimed.claim,
+        organizationId,
+        evidence,
+        insights: [],
+        lessons: [],
+        proposals: [],
+        state: (standing) => ({ stage: "done", seen: [...standing] }),
+      }),
+    ).toBe(true);
+    const [done] = await db
+      .select({ state: schema.dreamerRunsTable.state })
+      .from(schema.dreamerRunsTable)
+      .where(eq(schema.dreamerRunsTable.id, run.id));
+    expect(done.state).toEqual({ stage: "done", seen: [records[0].id] });
   });
 
   test("retracting a piece an unfinished run quotes drops the run's state and claim: its worker saves nothing more", async ({

@@ -479,7 +479,73 @@ describe("mineSession", () => {
     ).toEqual([{ sessionId: "s1", promptsReviewed: 3 }]);
   });
 
-  test("a session cut anew past a tombstone whose prompts are unknown is not reviewed", async ({
+  test("prompts a piece withdrew as it grew never reach the Miner, though its record knew fewer", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    let answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
+    const model = serveModelBy(() => answer);
+    const id = await upload({ ...owner, prompts: 3 });
+    await mine(id);
+
+    // Grown to six prompts, and now private.
+    answer = '{"skip": "medical"}';
+    await upload({ ...owner, prompts: 6 });
+    await mine(id);
+    expect(model.prompts).toHaveLength(2);
+
+    // Cut anew: the second piece holds only prompts the skip withdrew.
+    answer = '{"tasks": [{"id": "", "did": "built the page"}]}';
+    await upload({ ...owner, prompts: 6, compactAfter: 3 });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
+  });
+
+  test("a prompt typed again in another piece is not withdrawn with the first", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const answers = [
+      '{"skip": "medical"}',
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    ];
+    const model = serveModelBy(() => answers.shift() ?? "");
+    const id = await upload({
+      ...owner,
+      prompts: 6,
+      compactAfter: 3,
+      text: () => "continue",
+    });
+
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    expect(
+      await db
+        .select({ sessionId: schema.dreamerRecordsTable.sessionId })
+        .from(schema.dreamerRecordsTable),
+    ).toEqual([{ sessionId: "s1-c1" }]);
+  });
+
+  test("a session with a tombstone whose prompts are unknown is not reviewed, however it is cut", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -502,15 +568,18 @@ describe("mineSession", () => {
       reason: "deleted",
     });
 
-    // Cut as it was, only the tombstoned piece is left out.
-    const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
+    // Under the same names, the boundary may have moved: prompt 3 would be
+    // in the first piece now.
+    const id = await upload({ ...owner, prompts: 6, compactAfter: 4 });
     await mine(id);
-    expect(model.prompts).toHaveLength(1);
-
-    // Cut anew: where its prompts went is unknown, so nothing is reviewed.
+    // Cut as it was, or not at all.
+    await upload({ ...owner, prompts: 6, compactAfter: 3 });
+    await mine(id);
     await upload({ ...owner, prompts: 7 });
     await mine(id);
-    expect(model.prompts).toHaveLength(1);
+
+    expect(model.prompts).toEqual([]);
+    expect(await db.select().from(schema.dreamerRecordsTable)).toEqual([]);
   });
 
   test("a piece whose day is not a date is never sent to the model", async ({

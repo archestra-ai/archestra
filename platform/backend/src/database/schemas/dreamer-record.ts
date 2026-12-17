@@ -10,6 +10,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type {
   DreamerEntryIdFloor,
+  DreamerPromptHash,
   DreamerStoredProblem,
   DreamerStoredTask,
 } from "@/types/dreamer";
@@ -54,11 +55,11 @@ const dreamerRecordsTable = pgTable(
     /** Null for records written before it was kept. */
     entryIdFloor: jsonb("entry_id_floor").$type<DreamerEntryIdFloor>(),
     /**
-     * The SHA-256 of each prompt of the piece the Miner reviewed, so its
-     * tombstone covers those prompts however the session is cut later; null
-     * for a CLI's record or one written before they were kept.
+     * Each prompt of the piece the Miner reviewed, so its tombstone covers
+     * those prompts however the session is cut later; null for a CLI's
+     * record or one written before they were kept.
      */
-    promptHashes: text("prompt_hashes").array(),
+    promptHashes: text("prompt_hashes").array().$type<DreamerPromptHash[]>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

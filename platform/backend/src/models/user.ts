@@ -407,8 +407,18 @@ class UserModel {
       );
     }
 
-    // Their dreamer evidence leaves every proposal and label with the row,
-    // atomically: a failure here keeps the user rather than half of them.
+    const deleted = await UserModel.deleteRowWithDreamerEvidence(userId);
+    logger.debug({ deleted }, "UserModel.delete: completed");
+    return deleted;
+  }
+
+  /**
+   * Delete the user row, their dreamer evidence leaving every proposal and
+   * label with it, in one transaction: a failure keeps the user rather than
+   * half of them. Also the last step of better-auth's deletion hook, whose
+   * own delete then finds no row.
+   */
+  static async deleteRowWithDreamerEvidence(userId: string): Promise<boolean> {
     const result = await withDbTransaction(async (deleting) => {
       await retractDreamerUser(deleting, userId);
       return deleting
@@ -416,9 +426,7 @@ class UserModel {
         .where(eq(schema.usersTable.id, userId))
         .returning();
     });
-    const deleted = result.length > 0;
-    logger.debug({ deleted }, "UserModel.delete: completed");
-    return deleted;
+    return result.length > 0;
   }
 
   /**

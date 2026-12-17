@@ -18,6 +18,7 @@ import {
   type DreamerPiece,
   type DreamerPieceRead,
   dreamerEvidence,
+  dreamerPromptHash,
 } from "@/models/dreamer-evidence";
 import { dreamerChatTurn } from "@/services/dreamer-llm";
 import {
@@ -28,6 +29,7 @@ import type { VertexAiSettings } from "@/types";
 import type {
   DreamerEntryIdFloor,
   DreamerProblem,
+  DreamerPromptHash,
   DreamerTask,
 } from "@/types/dreamer";
 import type {
@@ -51,9 +53,9 @@ import {
  * piece's record is published through the evidence boundary
  * (`dreamerEvidence`), where the dreamer job reads records. A piece the
  * Miner finds private is retracted, with any record it had; a tombstoned
- * piece, one that holds a prompt of a tombstoned piece (the session was cut
- * anew), or one with no valid day, is never sent to the model; nor is any
- * piece of a session cut anew past a tombstone whose prompts are unknown.
+ * piece, one that holds a withdrawn prompt (the session was cut anew), or
+ * one with no valid day, is never sent to the model; nor is any piece of a
+ * session with a tombstone whose prompts are unknown.
  * A piece that fell below the Miner's thresholds loses the record the
  * Miner gave it, and one no longer in the session (it was cut at other
  * compactions) any record. Prompts and answers are never logged.
@@ -242,11 +244,11 @@ type LoadedSession = {
     Awaited<ReturnType<typeof CodingSessionModel.findForMining>>
   >;
   pieces: CoreSession[];
+  /** Of each piece's prompts, by piece id. */
+  promptHashes: Map<string, DreamerPromptHash[]>;
   state: CodingSessionMinerState;
   version: string;
   thresholds: string;
-  /** The session was cut anew past a tombstone whose prompts are unknown. */
-  unknownRecut: boolean;
   save: () => Promise<unknown>;
 };
 
@@ -267,15 +269,10 @@ async function loadSession(
   return {
     row,
     pieces,
+    promptHashes: promptHashesOf(row.sessionId, pieces),
     state,
     version: state.minerVersion,
     thresholds: JSON.stringify(await coreThresholds(row.organizationId)),
-    unknownRecut: await dreamerEvidence.hasUnknownRecut({
-      organizationId: row.organizationId,
-      userId: row.userId,
-      sessionId: row.sessionId,
-      keys: pieces.map((piece) => piece.id),
-    }),
     save: () =>
       CodingSessionModel.saveMinerState({ id: row.id, minerState: state }),
   };
@@ -285,7 +282,7 @@ async function loadSession(
 type PendingReview = {
   piece: CoreSession;
   ref: DreamerPiece;
-  promptHashes: string[];
+  promptHashes: DreamerPromptHash[];
   read: DreamerPieceRead;
   day: string;
   plan: Extract<CoreMinerPlan, { plan: "continue" | "fresh" }>;
@@ -305,7 +302,7 @@ async function planPiece(
   const { row, state } = session;
   const before = state.pieces[piece.id];
   // A piece the Miner found private is never reviewed again.
-  if (before?.skipped || session.unknownRecut) return null;
+  if (before?.skipped) return null;
   // The record's day; checked before the model is paid for the piece.
   const day = dayOf(piece);
   if (day === null) return null;
@@ -314,7 +311,7 @@ async function planPiece(
     userId: row.userId,
     pieceKey: piece.id,
   };
-  const promptHashes = promptHashesOf(row.sessionId, piece);
+  const promptHashes = session.promptHashes.get(piece.id) ?? [];
   const read = await dreamerEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
   const pieceJson = JSON.stringify(piece);
@@ -512,17 +509,25 @@ function idFloorOf(
 }
 
 /**
- * The SHA-256 of each prompt of the piece, with its session: the same
- * prompt of the session hashes alike in whichever piece it is cut into.
+ * The prompts of each piece, by their place in the whole session: the same
+ * prompt hashes alike in whichever piece it is cut into, and a prompt typed
+ * again hashes apart. The pieces are the session's events in order.
  */
-function promptHashesOf(sessionId: string, piece: CoreSession): string[] {
-  return [
-    ...new Set(
+function promptHashesOf(
+  sessionId: string,
+  pieces: CoreSession[],
+): Map<string, DreamerPromptHash[]> {
+  let position = 0;
+  return new Map(
+    pieces.map((piece) => [
+      piece.id,
       piece.events
         .filter(({ role }) => role === "user")
-        .map(({ text }) => hashOf([sessionId, text])),
-    ),
-  ];
+        .map(({ text }) =>
+          dreamerPromptHash({ sessionId, position: position++, text }),
+        ),
+    ]),
+  );
 }
 
 /** `tool_errors + 2 * interruptions` of the piece (`dreamer_core::PieceFriction`). */

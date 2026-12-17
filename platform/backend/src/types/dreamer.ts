@@ -573,6 +573,15 @@ export type DreamerStoredProblem = DreamerProblem & { contentHash?: string };
  */
 export type DreamerEntryIdFloor = { t: number; p: number };
 
+/**
+ * A prompt of an uploaded session, wherever the session is cut
+ * (`dreamerPromptHash` in models/dreamer-evidence.ts): a prompt typed twice
+ * ("continue") hashes apart.
+ */
+export type DreamerPromptHash = string & {
+  readonly __brand: "DreamerPromptHash";
+};
+
 /** Why a piece may never be evidence again: its owner deleted it, or the Miner skipped it as private. */
 export type DreamerTombstoneReason = "deleted" | "skipped";
 

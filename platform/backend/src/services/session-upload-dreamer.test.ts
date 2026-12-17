@@ -628,10 +628,19 @@ async function mine(codingSessionId: string) {
     .select({ organizationId: schema.codingSessionsTable.organizationId })
     .from(schema.codingSessionsTable)
     .where(eq(schema.codingSessionsTable.id, codingSessionId));
+  // Mined for a run, as the job mines: every write is fenced by its claim.
+  const run = await DreamerRunModel.create({
+    organizationId: session.organizationId,
+    startedByUserId: null,
+    pipelineVersion: "test",
+  });
+  const claimed = await DreamerRunModel.claim(run.id);
+  if (!claimed) throw new Error("the run was not claimed");
   await mineSession({
     codingSessionId,
     ask: await resolveMiner(session.organizationId),
     signal: new AbortController().signal,
+    lease: { id: run.id, claim: claimed.claim },
   });
 }
 

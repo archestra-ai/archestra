@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HttpResponse, http } from "msw";
+import { vi } from "vitest";
 import { GithubAppConfigModel } from "@/models";
 import { secretManager } from "@/secrets-manager";
 import type { CanonicalRepo } from "@/services/dreamer-canonical-repo";
@@ -702,6 +703,38 @@ describe("gitRunner", () => {
     expect(Date.now() - started).toBeLessThan(5_000);
     const pid = (await readFile(pidFile, "utf8")).trim();
     await expect.poll(() => isRunning(pid), { timeout: 2_000 }).toBe(false);
+  });
+});
+
+describe("gitRunner, with no temp directory", () => {
+  test("fails no one until it runs git, then fails that call, and works once the directory is back", async () => {
+    const saved = process.env.TMPDIR;
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    // A module of its own: no git home was made in this process yet.
+    vi.resetModules();
+    const fresh = await import("./dreamer-repo-checkout");
+    try {
+      process.env.TMPDIR = join(scratch, "no-such-dir");
+      const run = fresh.gitRunner({ token: null, url: "file:///nowhere" });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(unhandled).toEqual([]);
+
+      await expect(
+        run(["--version"], { timeoutMs: 10_000 }),
+      ).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+
+      restoreEnv("TMPDIR", saved);
+      expect(String(await run(["--version"], { timeoutMs: 10_000 }))).toMatch(
+        /^git version/,
+      );
+    } finally {
+      restoreEnv("TMPDIR", saved);
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });
 

@@ -19,6 +19,7 @@ import { dreamerEvidence } from "@/models/dreamer-evidence";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerRunModel from "@/models/dreamer-run";
 import DreamerSettingsModel from "@/models/dreamer-settings";
+import { dreamerTransaction } from "@/models/dreamer-write";
 import TaskModel from "@/models/task";
 import {
   sha256,
@@ -187,6 +188,7 @@ type ProviderRequest = {
 /** What the agent was told, from its first user message. */
 type AgentBrief = {
   canonical_repo: string | null;
+  rejected_feedback: Array<{ feedback: string | null }>;
   insights: Array<{
     insight_id: string;
     what: string;
@@ -1182,6 +1184,69 @@ describe("handleDreamerRun", () => {
     ).toMatchObject({ state: left.state });
   });
 
+  test("a worker whose task is swept and taken mid-run while its call is out writes nothing more and makes no further call, though it still holds the run", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    await enqueueDreamerRun(id);
+    const workerA = await TaskModel.dequeue(["dreamer_run_v2"]);
+    if (!workerA) throw new Error("the task was not queued");
+    const model = serveModel();
+    let taken: Awaited<ReturnType<typeof runRow>> | undefined;
+    const sweptTo: Array<
+      NonNullable<Awaited<ReturnType<typeof TaskModel.dequeue>>>
+    > = [];
+    // A holds the run and is in its first Curator call when the sweep hands
+    // its task to B, who has not taken the run yet. The call then answers A.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MODEL || taken) return undefined;
+        await db.execute(sql`
+          update tasks set heartbeat_at = now() - interval '1 hour'
+          where id = ${workerA.id}`);
+        expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
+        await db.execute(sql`
+          update tasks set scheduled_for = now() - interval '1 minute'
+          where id = ${workerA.id}`);
+        const workerB = await TaskModel.dequeue(["dreamer_run_v2"]);
+        if (!workerB) throw new Error("the task was not swept");
+        sweptTo.push(workerB);
+        taken = await runRow(id);
+        return undefined;
+      }),
+    );
+
+    await handleDreamerRun(
+      { runId: id },
+      { taskId: workerA.id, claim: workerA.claim },
+    );
+
+    if (!taken) throw new Error("A made no Curator call");
+    // The one call out when the task went, and none after it.
+    expect(model.models.filter((m) => m === MODEL)).toHaveLength(1);
+    expect(await runRow(id)).toEqual(taken);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+    // B goes on from what A last kept.
+    const [workerB] = sweptTo;
+    expect(
+      await DreamerRunModel.claim(id, { task: workerB.claim }),
+    ).toMatchObject({ state: taken.state });
+  });
+
   test("a re-mine keeps every proposal that cites the piece, whatever its label, though the run then fails", async ({
     makeOrganization,
     makeUser,
@@ -1207,11 +1272,13 @@ describe("handleDreamerRun", () => {
       .insert(schema.dreamerInsightsTable)
       .values({ organizationId: world.organization.id, what: "Logins expire" })
       .returning();
-    await db.insert(schema.dreamerInsightEntriesTable).values({
-      insightId: insight.id,
-      recordId: record.id,
-      entryId: "p0",
-    });
+    await dreamerTransaction((tx) =>
+      tx.insert(schema.dreamerInsightEntriesTable).values({
+        insightId: insight.id,
+        recordId: record.id,
+        entryId: "p0",
+      }),
+    );
     const citations = [
       {
         pieceKey: sessionId,
@@ -1463,11 +1530,13 @@ describe("handleDreamerRun", () => {
         what: "Logins expire. ".repeat(30_000),
       })
       .returning();
-    await db.insert(schema.dreamerInsightEntriesTable).values({
-      insightId: insight.id,
-      recordId: record.id,
-      entryId: "p0",
-    });
+    await dreamerTransaction((tx) =>
+      tx.insert(schema.dreamerInsightEntriesTable).values({
+        insightId: insight.id,
+        recordId: record.id,
+        entryId: "p0",
+      }),
+    );
     await threeSessions(world);
     const model = serveModel();
 
@@ -2496,6 +2565,89 @@ describe("the Curator stage, failing", () => {
 });
 
 describe("the Curator stage, resumed", () => {
+  test("a resumed scope whose rejected proposal is no longer the team's is told nothing of it, from its first call", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    serveModel();
+    await world.run();
+    const [first] = await db.select().from(schema.dreamerProposalsTable);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: first.id,
+      label: "bad",
+      feedback: "Not how we release",
+      userId: world.alice.id,
+    });
+    await world.record({
+      user: world.bob,
+      sessionId: "dddd4444-0004",
+      day: daysAgo(13),
+      what: "The deploy login expired on Friday",
+    });
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const shutdown = new AbortController();
+    const model = serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    expect(model.turns.map(({ brief }) => brief.rejected_feedback)).toEqual([
+      [expect.objectContaining({ feedback: "Not how we release" })],
+    ]);
+    // The run kept its scope, with the rejection it was told.
+    const { state } = await runRow(id);
+    const kept = (
+      state as { curator?: { scopes: Array<{ rejected: unknown[] }> } }
+    ).curator?.scopes;
+    expect(kept?.map(({ rejected }) => rejected.length)).toEqual([1]);
+    // Three people make the team now: the two-person proposal is personal,
+    // and its rejection no longer goes to the team's agent.
+    const settings = await DreamerSettingsModel.find(world.organization.id);
+    if (!settings) throw new Error("no settings");
+    await DreamerSettingsModel.put({
+      organizationId: world.organization.id,
+      minerLlmApiKeyId: settings.minerLlmApiKeyId,
+      minerModelId: settings.minerModelId,
+      runLlmApiKeyId: settings.runLlmApiKeyId,
+      runModelId: settings.runModelId,
+      grouperModelId: settings.grouperModelId,
+      minerBatch: settings.minerBatch,
+      thresholds: {
+        ...(await getDreamerSettings(world.organization.id)).defaultThresholds,
+        teamPeople: 3,
+      },
+    });
+    const calls = model.models.length;
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(model.models[calls]).toBe(MODEL);
+    expect(
+      model.turns.slice(1).map(({ brief }) => brief.rejected_feedback),
+    ).toEqual(model.turns.slice(1).map(() => []));
+    expect(model.turns.length).toBeGreaterThan(1);
+  });
+
   test("a run stopped between resolving a target and proposing for it proposes against the same base", async ({
     makeOrganization,
     makeUser,

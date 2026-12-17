@@ -885,6 +885,7 @@ dependencies = [
  "eyre",
  "glob",
  "nitpicker-agent",
+ "regex",
  "rig-core",
  "serde",
  "serde_json",

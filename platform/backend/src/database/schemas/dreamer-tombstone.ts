@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   index,
   pgTable,
   primaryKey,
@@ -15,9 +16,9 @@ import usersTable from "./user";
 
 /**
  * Dreamer: a piece of a person's session that is never evidence again. A
- * trigger on `dreamer_records` adds one for every deleted record, unless the
- * deleting transaction sets `dreamer.supersede` to `on` (a re-mine replacing
- * the record).
+ * trigger on `dreamer_records` adds one for a deleted record the deleting
+ * transaction has not accounted for (`dreamer.accounted`, which the evidence
+ * boundary sets around its own deletes).
  */
 const dreamerTombstonesTable = pgTable(
   "dreamer_tombstones",
@@ -37,6 +38,13 @@ const dreamerTombstonesTable = pgTable(
      * withdraws the whole session from the Miner.
      */
     promptHashes: text("prompt_hashes").array().$type<DreamerPromptHash[]>(),
+    /**
+     * The piece itself was taken back (its owner deleted it, the Miner found
+     * it private): its key withdraws it whatever its prompts hash to later.
+     * False for one only a sibling's withdrawal gave it, which withdraws by
+     * shared prompts alone.
+     */
+    direct: boolean("direct").notNull().default(false),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [

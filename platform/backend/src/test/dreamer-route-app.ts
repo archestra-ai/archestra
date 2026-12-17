@@ -9,6 +9,7 @@ import { afterEach } from "vitest";
 import db, { schema } from "@/database";
 import type { FastifyInstanceWithZod } from "@/fastify-instance";
 import DreamerRunModel from "@/models/dreamer-run";
+import { dreamerTransaction } from "@/models/dreamer-write";
 import dreamerRoutes from "@/routes/dreamer/dreamer.routes";
 import type { User } from "@/types";
 import type {
@@ -171,12 +172,14 @@ export function useDreamerTestApp(): DreamerTestApp {
           updatedRunId: params.runId,
         })
         .returning({ id: schema.dreamerInsightsTable.id });
-      await db.insert(schema.dreamerInsightEntriesTable).values(
-        params.entries.map((entry) => ({
-          ...entry,
-          insightId: insight.id,
-          addedRunId: params.runId,
-        })),
+      await dreamerTransaction((tx) =>
+        tx.insert(schema.dreamerInsightEntriesTable).values(
+          params.entries.map((entry) => ({
+            ...entry,
+            insightId: insight.id,
+            addedRunId: params.runId,
+          })),
+        ),
       );
       return insight.id;
     },
@@ -200,11 +203,14 @@ export function useDreamerTestApp(): DreamerTestApp {
         );
       }
       if (params.entries?.length) {
-        await db
-          .insert(schema.dreamerLessonEntriesTable)
-          .values(
-            params.entries.map((entry) => ({ ...entry, lessonId: lesson.id })),
-          );
+        const entries = params.entries;
+        await dreamerTransaction((tx) =>
+          tx
+            .insert(schema.dreamerLessonEntriesTable)
+            .values(
+              entries.map((entry) => ({ ...entry, lessonId: lesson.id })),
+            ),
+        );
       }
       return lesson.id;
     },

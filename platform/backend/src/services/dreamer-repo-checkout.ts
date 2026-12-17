@@ -14,7 +14,7 @@ import {
   utimes,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { getGithubWebOrigin } from "@archestra/shared";
 import config from "@/config";
 import {
@@ -175,7 +175,8 @@ export async function materializeRepoCheckout(
   const maxBytes = options.cacheMaxBytes ?? config.dreamer.repoCacheMaxBytes;
   try {
     return await checkoutAt({
-      cacheDir: options.cacheDir ?? config.dreamer.repoCacheDir,
+      // Absolute: git runs from elsewhere (`gitRunner`).
+      cacheDir: resolvePath(options.cacheDir ?? config.dreamer.repoCacheDir),
       maxBytes,
       stagingMaxBytes: options.stagingMaxBytes ?? Math.floor(maxBytes / 2),
       repo,
@@ -377,12 +378,19 @@ async function checkoutAt(params: {
   const repoRoot = join(repoDir, commitSha);
   const trim = () =>
     void trimCache({ cacheDir: params.cacheDir, maxBytes: params.maxBytes });
-  // Leased before the existence check, so an eviction cannot slip between.
-  // The last release trims too: a leased checkout may have kept the cache
-  // over its bound.
-  const release = leaseCheckout(repoRoot, trim);
+  // Leased and looked for under the cache's lock, which every eviction
+  // holds throughout: one either removed the checkout before (it is not
+  // found) or finds it leased. The last release trims too: a leased
+  // checkout may have kept the cache over its bound.
+  const { release, cached } = await withCacheLock(
+    params.cacheDir,
+    async () => ({
+      release: leaseCheckout(repoRoot, trim),
+      cached: await isDirectory(repoRoot),
+    }),
+  );
   try {
-    await ensureCheckout({ ...params, repoDir, repoRoot });
+    await ensureCheckout({ ...params, repoDir, repoRoot, cached });
     // Recency for the cache's eviction order.
     const now = new Date();
     await utimes(repoRoot, now, now);
@@ -398,10 +406,12 @@ async function ensureCheckout(
   params: Parameters<typeof checkoutAt>[0] & {
     repoDir: string;
     repoRoot: string;
+    /** Found in the cache when it was leased. */
+    cached: boolean;
   },
 ): Promise<void> {
   const { commitSha, repoDir, repoRoot } = params;
-  if (!params.provePin && (await isDirectory(repoRoot))) return;
+  if (!params.provePin && params.cached) return;
   // Both a clone and a pin's proof stage objects: room for them is held
   // in the cache's bound until they are done.
   const releaseRoom = await reserveStaging({
@@ -908,24 +918,32 @@ export function gitRunner(params: {
 }): GitRun {
   const { token, url } = params;
   const protocol = new URL(url).protocol.replace(/:$/, "");
-  const env = isolatedGitEnv({
-    protocols: [protocol],
-    config: token
-      ? [
-          [
-            "http.extraHeader",
-            `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
-          ],
-        ]
-      : [],
-  });
+  // Made at the first git call, whose caller sees its failure (a full temp
+  // disk), never as a rejection nobody awaits.
+  const env = memoizedUntilFailure(() =>
+    isolatedGitEnv({
+      protocols: [protocol],
+      config: token
+        ? [
+            [
+              "http.extraHeader",
+              `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+            ],
+          ]
+        : [],
+    }),
+  );
   return async (args, options) => {
-    const childEnv = await env;
+    const childEnv = await env();
     return new Promise((resolve, reject) => {
       // A group of its own, so a stop reaches git's transport helpers too:
       // they inherit its stderr, and one left running would hold it open.
+      // Run from the empty home (every path it is given is absolute): git
+      // finds no repository, and no repository's config, where the worker
+      // happens to run.
       const child = spawn("git", args, {
         env: childEnv,
+        cwd: childEnv.HOME,
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
       });

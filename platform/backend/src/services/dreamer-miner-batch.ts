@@ -3,6 +3,7 @@ import config from "@/config";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
 import DreamerMinerBatchModel from "@/models/dreamer-miner-batch";
+import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
 import { storeDreamerAttempt } from "@/services/dreamer-llm";
 import { getDreamerSettings } from "@/services/dreamer-settings";
 import {
@@ -57,8 +58,10 @@ import { uuidv7 } from "@/utils/uuid";
 export async function startMinerBatch(params: {
   organizationId: string;
   sessions: string[];
+  /** The run's: planning a session may write its evidence. */
+  lease: DreamerRunLease;
 }): Promise<MinerBatchState | null> {
-  const { organizationId, sessions } = params;
+  const { organizationId, sessions, lease } = params;
   if (sessions.length === 0) return null;
   if (!(await getDreamerSettings(organizationId)).minerBatch) return null;
   const miner = await resolveMinerModel(organizationId);
@@ -92,7 +95,7 @@ export async function startMinerBatch(params: {
   };
   const planned: Array<{ customId: string; bytes: number }> = [];
   for (const codingSessionId of sessions) {
-    const plan = await requestsOf(codingSessionId);
+    const plan = await requestsOf(codingSessionId, lease);
     if (plan?.finished) batch.finished[codingSessionId] = plan.finished;
     for (const request of plan?.requests ?? []) {
       const customId = uuidv7();
@@ -119,7 +122,8 @@ export async function startMinerBatch(params: {
  */
 export async function advanceMinerBatch(params: {
   organizationId: string;
-  runId: string;
+  /** The run's: every write of the step is fenced by it. */
+  lease: DreamerRunLease;
   state: MinerBatchState;
   /**
    * Save the state, with the tokens it newly counts, or throw when the run
@@ -171,7 +175,7 @@ export async function advanceMinerBatch(params: {
     logger.warn(
       {
         organizationId: params.organizationId,
-        runId: params.runId,
+        runId: params.lease.id,
         why,
         failed,
       },
@@ -233,7 +237,16 @@ export async function advanceMinerBatch(params: {
   if (!saved) await params.heartbeat();
   const waiting = batch.slots.filter((slot) => !isSettled(slot));
   if (waiting.length === 0 && batch.deletes.length === 0) {
-    return { done: true, settled: settledOf(batch), notice: null };
+    const result = settledOf(batch);
+    const failed = Object.values(result).filter((o) => o === "failed").length;
+    return {
+      done: true,
+      settled: result,
+      notice:
+        failed === 0
+          ? null
+          : `The Miner could not finish ${failed} sessions: their batches were sent with no answer or could not be read`,
+    };
   }
   return { done: false, at: nextStepAt(waiting) };
 }
@@ -346,8 +359,8 @@ const LOOK_FOR_MS = 60 * 60_000;
  * the send's own timeout (5 minutes) and then some.
  */
 const NEVER_SENT_AFTER_MS = 30 * 60_000;
-/** Reads of a finished batch whose results are not ready, before they count as missing. */
-const MAX_SETTLING_READS = 5;
+/** Reads past its deadline that fail, before a sent batch's sessions fail closed. */
+const MAX_FAILED_READS = 5;
 /** Deletes the run's own steps try before leaving a batch to `deleteOrphanMinerBatches`. */
 const MAX_DELETE_TRIES = 10;
 /**
@@ -434,8 +447,6 @@ type Slot = { id: string; customIds: string[] } & (
        * holds no id) until its results carry our `custom_id`s.
        */
       adopted: boolean;
-      /** Reads that found it finished but its results not ready. */
-      settling: number;
       /** Reads past its deadline that failed; absent before any did. */
       failedReads?: number;
     }
@@ -474,7 +485,7 @@ class Step {
   constructor(
     private readonly params: {
       organizationId: string;
-      runId: string;
+      lease: DreamerRunLease;
       batch: MinerBatch;
       client: OpenRouterBatchClient;
       system: string;
@@ -509,7 +520,7 @@ class Step {
    * next step.
    */
   async submit(slot: Slot & { status: "planned" }): Promise<void> {
-    const { organizationId, runId, batch, client, save, signal } = this.params;
+    const { organizationId, lease, batch, client, save, signal } = this.params;
     const requests = await this.bodiesOf(slot.customIds);
     signal.throwIfAborted();
     if (requests.length === 0) {
@@ -524,7 +535,7 @@ class Step {
     await DreamerMinerBatchModel.intend({
       id: slot.id,
       organizationId,
-      runId,
+      runId: lease.id,
       llmApiKeyId: batch.llmApiKeyId,
       account: batch.account,
       models: batch.names,
@@ -554,7 +565,6 @@ class Step {
           batchId: created.batch.id,
           expiresAt: expiresAtOf(created.batch.expires_at),
           adopted: false,
-          settling: 0,
         });
         break;
       case "rejected":
@@ -594,7 +604,6 @@ class Step {
         batchId: mine.batchId,
         expiresAt: null,
         adopted: false,
-        settling: 0,
       });
       await save();
       return;
@@ -646,7 +655,6 @@ class Step {
         batchId: found[0].id,
         expiresAt: expiresAtOf(found[0].expires_at),
         adopted: true,
-        settling: 0,
       });
     } else if (
       (found !== null && found.length > 1) ||
@@ -677,7 +685,7 @@ class Step {
     const { batch, client, save, signal } = this.params;
     let results: BatchResult[] | "not_ready" | "gone";
     let usage: Batch["usage"] = null;
-    const settlingBefore = slot.settling;
+    let finished = false;
     try {
       // The client reaches the account that sent the batch (checked by
       // `advanceMinerBatch`): `gone` means OpenRouter no longer has it.
@@ -685,15 +693,10 @@ class Step {
       if (read === "gone") {
         results = [];
       } else if (TERMINAL.has(read.status)) {
+        finished = true;
         usage = read.usage;
         results = await client.results(slot.batchId);
         if (results === "gone") results = [];
-        if (results === "not_ready") {
-          // Finished, with results that do not come: after a few reads,
-          // what it did not answer counts as failed.
-          slot.settling += 1;
-          if (slot.settling >= MAX_SETTLING_READS) results = [];
-        }
       } else {
         results = "not_ready";
       }
@@ -710,27 +713,14 @@ class Step {
         this.keyRefused = true;
         return;
       }
-      // A failed read says nothing of the results: past the deadline, a few
-      // end the wait, with the batch left unread (it may hold paid
-      // answers), not taken as answered with nothing.
-      if (!isPastDeadline(slot)) return;
-      slot.failedReads = (slot.failedReads ?? 0) + 1;
-      if (slot.failedReads >= MAX_SETTLING_READS) {
-        logger.warn(
-          { batchId: slot.batchId },
-          "[dreamer] A Miner batch past its deadline could not be read; its sessions are not reviewed in this run",
-        );
-        failClosed(slot);
-      }
-      await save();
-      return;
+      return this.unread(slot);
     }
     signal.throwIfAborted();
+    // Finished, with results that do not come (a page answers 409 or 503):
+    // they may be paid answers, never taken as none. As a read that failed.
+    if (results === "not_ready" && finished) return this.unread(slot);
     if (results === "not_ready") {
-      if (!isPastDeadline(slot)) {
-        if (slot.settling !== settlingBefore) await save();
-        return;
-      }
+      if (!isPastDeadline(slot)) return;
       // Long past its deadline: what it did not answer counts as failed.
       logger.warn(
         { batchId: slot.batchId },
@@ -763,6 +753,25 @@ class Step {
   }
 
   /**
+   * A sent batch whose results could not be read: past the deadline, a few
+   * such reads end the wait, with the batch left unread (it may hold paid
+   * answers) and its sessions failed closed, not taken as answered with
+   * nothing.
+   */
+  private async unread(slot: Slot & { status: "submitted" }): Promise<void> {
+    if (!isPastDeadline(slot)) return;
+    slot.failedReads = (slot.failedReads ?? 0) + 1;
+    if (slot.failedReads >= MAX_FAILED_READS) {
+      logger.warn(
+        { batchId: slot.batchId },
+        "[dreamer] A Miner batch past its deadline could not be read; its sessions are not reviewed in this run",
+      );
+      failClosed(slot);
+    }
+    await this.params.save();
+  }
+
+  /**
    * Requests that failed (with no answer, or one with no JSON) go in a new
    * batch, once, each under a new id.
    */
@@ -784,8 +793,9 @@ class Step {
     }
     const planned: Array<{ customId: string; bytes: number }> = [];
     for (const [codingSessionId, pieces] of wanted) {
-      for (const request of (await requestsOf(codingSessionId))?.requests ??
-        []) {
+      for (const request of (
+        await requestsOf(codingSessionId, this.params.lease)
+      )?.requests ?? []) {
         if (!pieces.has(request.pieceKey)) continue;
         const customId = uuidv7();
         batch.requests[customId] = requestEntry(codingSessionId, request);
@@ -816,10 +826,9 @@ class Step {
     const bodies: Array<{ custom_id: string; body: unknown }> = [];
     for (const [codingSessionId, ids] of bySession) {
       const now = new Map(
-        ((await requestsOf(codingSessionId))?.requests ?? []).map((request) => [
-          request.pieceKey,
-          request,
-        ]),
+        (
+          (await requestsOf(codingSessionId, this.params.lease))?.requests ?? []
+        ).map((request) => [request.pieceKey, request]),
       );
       for (const customId of ids) {
         const planned = batch.requests[customId];
@@ -922,6 +931,7 @@ class Step {
       try {
         outcomes = await applyMinerAnswers({
           codingSessionId,
+          lease: this.params.lease,
           answers: given.map(({ customId, text }) => ({
             pieceKey: batch.requests[customId].pieceKey,
             inputHash: batch.requests[customId].inputHash,
@@ -930,6 +940,7 @@ class Step {
           })),
         });
       } catch (error) {
+        if (error instanceof DreamerLostClaim) throw error;
         // As the Miner's own calls skip a session that fails: they review
         // it after the stage, and count it.
         logger.warn(
@@ -1180,10 +1191,12 @@ function ownershipOf(
 /** The session's requests; null, with a warning, when it cannot be read. */
 async function requestsOf(
   codingSessionId: string,
+  lease: DreamerRunLease,
 ): Promise<Awaited<ReturnType<typeof minerRequests>> | null> {
   try {
-    return await minerRequests(codingSessionId);
+    return await minerRequests(codingSessionId, lease);
   } catch (error) {
+    if (error instanceof DreamerLostClaim) throw error;
     // The Miner's own calls go through it after the stage, and count it.
     logger.warn(
       { codingSessionId, errorName: nameOf(error) },

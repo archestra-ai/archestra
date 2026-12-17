@@ -6,7 +6,7 @@ import type {
   DreamerPieceRef,
   DreamerScope,
 } from "@/types/dreamer";
-import type { DreamerPieceId } from "./dreamer-evidence";
+import { type DreamerPieceId, proposalRecordIds } from "./dreamer-evidence";
 import { insightTeam, proposalTeam } from "./dreamer-visibility";
 
 /**
@@ -54,6 +54,24 @@ export const dreamerFeedback = {
           when 'insight' then ${insights.id} is not null and ${insightTeam()}
           when 'proposal' then ${proposals.id} is not null and ${proposalTeam()}
         end, false)`,
+        recordIds: sql<string[]>`coalesce(case ${labels.targetType}
+          when 'insight' then (
+            select array_agg(distinct fie.record_id::text order by fie.record_id::text)
+            from ${schema.dreamerInsightEntriesTable} fie
+            where fie.insight_id = ${insights.id})
+          when 'proposal' then (
+            select array_agg(distinct fpr.record_id::text order by fpr.record_id::text)
+            from (
+              ${proposalRecordIds(sql`${proposals.id}`)}
+              union
+              select fcr.id from ${schema.dreamerRecordsTable} fcr
+              join jsonb_array_elements(case when jsonb_typeof(${proposals.citations}) = 'array'
+                then ${proposals.citations} else '[]'::jsonb end) fce(e)
+                on fcr.organization_id = ${proposals.organizationId}
+                and fcr.user_id = fce.e ->> 'userId'
+                and fcr.session_id = fce.e ->> 'pieceKey'
+            ) fpr(record_id))
+        end, '{}'::text[])`,
       })
       .from(labels)
       .leftJoin(
@@ -99,6 +117,7 @@ export const dreamerFeedback = {
           target: row.proposalTarget ?? row.insightWhat,
           feedback: row.feedback,
           pieces: refsOf(row.pieces ?? []),
+          recordIds: row.recordIds,
           labeledAt: row.labeledAt,
         })),
     };
@@ -151,13 +170,19 @@ export type DreamerRejectedEdit = {
   feedback: string;
   /** The pieces the item cited when it was labeled; none for a legacy label. */
   pieces: DreamerPieceRef[];
+  /**
+   * The records the item rests on now (an insight's entries', a proposal's
+   * links' and citations'): a Curator that read the item's text quotes
+   * them, so taking one back reaches it.
+   */
+  recordIds: string[];
   labeledAt: Date;
 };
 
 export type DreamerCuratorFeedback = {
   /** Every dismissal of the scope that cites pieces. */
   dismissed: DreamerDismissedIntent[];
-  /** The newest rejections of the scope, the newest first. */
+  /** The newest rejections of the scope (all with `limit` Infinity), the newest first. */
   rejected: DreamerRejectedEdit[];
 };
 

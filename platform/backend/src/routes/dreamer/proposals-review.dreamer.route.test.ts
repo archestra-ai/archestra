@@ -417,6 +417,15 @@ describe("proposals up for review, and what their labels feed back", () => {
         canonicalRepo: REPO,
       });
 
+      // The records each rests on, as a resumed Curator checks them.
+      const recordIds = async (
+        ...refs: Array<[{ id: string }, string]>
+      ): Promise<string[]> =>
+        (
+          await Promise.all(
+            refs.map(([user, sessionId]) => ctx.recordId(user, sessionId)),
+          )
+        ).sort();
       const sorted = <T extends { pieces: DreamerPieceRef[] }>(items: T[]) =>
         items.map((item) => ({ ...item, pieces: sortPieces(item.pieces) }));
       expect(sorted(feedback.rejected)).toEqual([
@@ -427,6 +436,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           target: "Preview stacks are rebuilt by hand",
           feedback: "Not a pattern",
           pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
+          recordIds: await recordIds([ctx.alice, "s2"], [ctx.bob, "b2"]),
           labeledAt: expect.any(Date),
         },
         {
@@ -436,6 +446,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           target: "CLAUDE.md",
           feedback: "Says nothing the README does not",
           pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
+          recordIds: await recordIds([ctx.alice, "s1"], [ctx.bob, "b1"]),
           labeledAt: expect.any(Date),
         },
       ]);

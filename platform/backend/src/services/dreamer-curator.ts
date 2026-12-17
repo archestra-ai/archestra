@@ -26,6 +26,8 @@ import {
 } from "@/models/dreamer-feedback";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import type { DreamerRunLease } from "@/models/dreamer-write";
+import type { TaskClaim } from "@/types";
 import type {
   DreamerChangeKind,
   DreamerCitation,
@@ -75,6 +77,8 @@ export async function runCuratorStage(params: {
   const { run, state, checkpoint } = params;
   if (!state.curator) {
     state.curator = await planScopes({ run, state });
+    await checkpoint();
+  } else if (await revalidateScopes(run, state.curator)) {
     await checkpoint();
   }
   const progress = state.curator;
@@ -209,10 +213,67 @@ export function curatorPublication(state: CuratorStageState): {
 export type CuratorRun = {
   runId: string;
   claim: string;
+  /** The claim of the run's task: every write and paid turn is fenced by it. */
+  task?: TaskClaim;
   organizationId: string;
   /** The UTC day the run started, `YYYY-MM-DD`. */
   now: string;
 };
+
+/**
+ * The records the curator's state quotes beyond the run's evidence: those
+ * each scope's rejected feedback rests on. A checkpoint checks them as it
+ * checks the evidence, and taking one back scrubs the run.
+ */
+export function curatorDependencies(
+  progress: CuratorProgress | undefined,
+): string[] {
+  return unique(
+    (progress?.scopes ?? []).flatMap((scope) =>
+      scope.rejected.flatMap((item) => item.from.recordIds),
+    ),
+  );
+}
+
+/**
+ * Check a restored plan's scopes before any of them asks the model again:
+ * each rejected feedback item an unfinished scope's agent is told is looked
+ * up again, by the same rules that chose it (still rejected, still the
+ * team's in a team scope, still the owner's alone in a person's, resting on
+ * the same records). A scope with one that no longer qualifies loses it and
+ * its turns and receipts: its agent starts over from the input it may read
+ * now. Whether a scope changed.
+ */
+async function revalidateScopes(
+  run: CuratorRun,
+  progress: CuratorProgress,
+): Promise<boolean> {
+  const feedback = new FeedbackCache(run.organizationId, Infinity);
+  let changed = false;
+  for (const scope of progress.scopes) {
+    if (scope.outcome || scope.rejected.length === 0) continue;
+    const kept: RejectedFeedback[] = [];
+    for (const item of scope.rejected) {
+      const { from } = item;
+      const now = (await feedback.get(from.scope, from.repo)).rejected.find(
+        (r) => r.targetType === from.targetType && r.targetId === from.targetId,
+      );
+      const stands =
+        now !== undefined &&
+        (scope.owner === null || ownedBy(now.pieces, scope.owner)) &&
+        now.feedback === item.wire.feedback &&
+        from.recordIds.every((id) => now.recordIds.includes(id));
+      if (stands) kept.push(item);
+    }
+    if (kept.length === scope.rejected.length) continue;
+    changed = true;
+    scope.rejected = kept;
+    scope.input.rejected_feedback = kept.map((item) => item.wire);
+    scope.turns = [];
+    scope.receipts = [];
+  }
+  return changed;
+}
 
 /** The parts of the run's state the curator stage reads, and its own. */
 export type CuratorStageState = {
@@ -294,6 +355,8 @@ type ScopeProgress = {
   context: SinkContext;
   /** What the agent is told, pinned at planning. */
   input: PinnedInput;
+  /** The rejected feedback in `input`, each with what it rests on. */
+  rejected: RejectedFeedback[];
   turns: Array<{ hash: string; turn: CuratorTurnRecord }>;
   receipts: Receipt[];
   outcome: ScopeOutcome | null;
@@ -327,8 +390,24 @@ type PinnedInput = {
   corpus_stats: Record<string, unknown>;
   insights: InsightBrief[];
   budgets: Record<string, unknown>;
-  rejected_feedback: unknown[];
+  rejected_feedback: RejectedFeedback["wire"][];
   dismissed_insight_keys: string[];
+};
+
+/** A rejected edit a scope's agent reads, and what it rests on. */
+type RejectedFeedback = {
+  wire: {
+    change: DreamerChangeKind | null;
+    target: string | null;
+    feedback: string;
+  };
+  from: {
+    scope: DreamerScope;
+    repo: string | null;
+    targetType: DreamerDismissedIntent["targetType"];
+    targetId: string;
+    recordIds: string[];
+  };
 };
 
 type InsightBrief = {
@@ -828,9 +907,10 @@ async function planScopes(params: {
         },
         insights: kept.map((insight) => briefOf(insight, plans[insight.id])),
         budgets: { batch_lines: budget },
-        rejected_feedback: fed.rejected,
+        rejected_feedback: fed.rejected.map((item) => item.wire),
         dismissed_insight_keys: fed.dismissedInsights,
       },
+      rejected: fed.rejected,
       turns: [],
       receipts: [],
       outcome: null,
@@ -861,7 +941,8 @@ function briefOf(insight: InsightEvidence, plan: InsightPlan): InsightBrief {
 
 /**
  * The scope's insights that fit the agent's input, heaviest first. When the
- * heaviest alone does not fit, it goes with its newest evidence that does.
+ * heaviest alone does not fit, it goes with its newest evidence that does,
+ * keeping each person's newest piece.
  */
 function withinInputBudget(
   insights: InsightEvidence[],
@@ -892,8 +973,14 @@ function withinInputBudget(
       b.day.localeCompare(a.day),
     );
     let cut = insight;
-    while (newest.length > 1 && size(cut) > limit) {
-      newest.pop();
+    while (size(cut) > limit) {
+      // The oldest evidence goes first, but never a person's last: a scope
+      // of people takes drafts that cite each of them.
+      const at = newest.findLastIndex((entry, k) =>
+        newest.some((other, j) => j !== k && other.person === entry.person),
+      );
+      if (at < 0) break;
+      newest.splice(at, 1);
       cut = {
         ...insight,
         entries: insight.entries.filter((e) => newest.includes(e)),
@@ -917,7 +1004,11 @@ type CorpusAnswer = {
 /** The labels of the organization, fetched once per (scope, repo). */
 class FeedbackCache {
   private readonly cache = new Map<string, Promise<DreamerCuratorFeedback>>();
-  constructor(private readonly organizationId: string) {}
+  constructor(
+    private readonly organizationId: string,
+    /** Rejected edits kept per (scope, repo); the default when absent. */
+    private readonly limit?: number,
+  ) {}
 
   get(scope: DreamerScope, repo: string | null) {
     const key = `${scope}|${repo ?? ""}`;
@@ -927,6 +1018,7 @@ class FeedbackCache {
         organizationId: this.organizationId,
         scope,
         canonicalRepo: repo,
+        limit: this.limit,
       });
       this.cache.set(key, found);
     }
@@ -957,12 +1049,10 @@ async function scopeFeedback(params: {
         r || null,
       ]);
   const ownedByOwner = (pieces: DreamerPieceRef[]) =>
-    owner !== null &&
-    pieces.length > 0 &&
-    pieces.every((piece) => piece.userId === owner);
+    owner !== null && ownedBy(pieces, owner);
 
   const dismissals: DismissedIntent[] = [];
-  const rejected: unknown[] = [];
+  const rejected: RejectedFeedback[] = [];
   const dismissedInsights: string[] = [];
   for (const [scope, sourceRepo] of sources) {
     const found = await feedback.get(scope, sourceRepo);
@@ -987,9 +1077,18 @@ async function scopeFeedback(params: {
     for (const item of found.rejected) {
       if (owner !== null && !ownedByOwner(item.pieces)) continue;
       rejected.push({
-        change: item.changeKind,
-        target: item.target,
-        feedback: item.feedback,
+        wire: {
+          change: item.changeKind,
+          target: item.target,
+          feedback: item.feedback,
+        },
+        from: {
+          scope,
+          repo: sourceRepo,
+          targetType: item.targetType,
+          targetId: item.targetId,
+          recordIds: item.recordIds,
+        },
       });
     }
   }
@@ -998,6 +1097,11 @@ async function scopeFeedback(params: {
     rejected,
     dismissedInsights: unique(dismissedInsights),
   };
+}
+
+/** The pieces are all the person's, and there is one. */
+function ownedBy(pieces: DreamerPieceRef[], owner: string): boolean {
+  return pieces.length > 0 && pieces.every((piece) => piece.userId === owner);
 }
 
 /**
@@ -1251,21 +1355,34 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     return undefined;
   }
 
+  async admit(): Promise<void> {
+    try {
+      await DreamerRunModel.admit(this.lease());
+    } catch (error) {
+      this.lost ??= error;
+      throw error;
+    }
+  }
+
   async record(
     slot: number,
     request: string,
     turn: CuratorTurnRecord,
   ): Promise<void> {
-    const { run, scope } = this.params;
+    const { scope } = this.params;
     scope.turns.length = slot;
     scope.turns.push({ hash: request, turn });
-    const held = { id: run.runId, claim: run.claim };
-    await DreamerRunModel.addTokens({
-      ...held,
-      stage: "curator",
-      usage: turn.usage,
-    });
-    await DreamerRunModel.addCall(held);
+    try {
+      await DreamerRunModel.addTokens({
+        ...this.lease(),
+        stage: "curator",
+        usage: turn.usage,
+        call: true,
+      });
+    } catch (error) {
+      this.lost ??= error;
+      throw error;
+    }
     await this.persist();
   }
 
@@ -1423,6 +1540,11 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   // === private ===
+
+  private lease(): DreamerRunLease {
+    const { run } = this.params;
+    return { id: run.runId, claim: run.claim, task: run.task };
+  }
 
   private async persist(): Promise<void> {
     try {

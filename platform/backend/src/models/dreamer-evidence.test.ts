@@ -11,6 +11,7 @@ import type {
 import { dreamerEvidence, dreamerPromptHash } from "./dreamer-evidence";
 import DreamerRecordModel from "./dreamer-record";
 import DreamerRunModel from "./dreamer-run";
+import { DreamerLostClaim, dreamerTransaction } from "./dreamer-write";
 import UserModel from "./user";
 
 const NOTHING_TO_DO = {
@@ -37,7 +38,11 @@ async function replayMigrationData() {
     .map((statement) => statement.replace(/^\s*--.*$/gm, "").trim())
     .filter((statement) => /^(INSERT|DELETE|UPDATE)\b/.test(statement));
   expect(statements).toHaveLength(6);
-  for (const statement of statements) await db.execute(sql.raw(statement));
+  // The migration makes the guard and the delete trigger after these steps.
+  await dreamerTransaction(async (tx) => {
+    await tx.execute(sql`select set_config('dreamer.accounted', 'on', true)`);
+    for (const statement of statements) await tx.execute(sql.raw(statement));
+  });
 }
 
 /**
@@ -77,20 +82,22 @@ async function seedV1(fixtures: {
     },
   });
   const record = async (userId: string, sessionId: string) => {
-    const [row] = await db
-      .insert(schema.dreamerRecordsTable)
-      .values({
-        organizationId,
-        userId,
-        sessionId,
-        repo: "git@github.com:Acme/App.git",
-        project: "App",
-        day: "2026-12-01",
-        title: sessionId,
-        promptsReviewed: 3,
-        minerVersion: "v1",
-      })
-      .returning();
+    const [row] = await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({
+          organizationId,
+          userId,
+          sessionId,
+          repo: "git@github.com:Acme/App.git",
+          project: "App",
+          day: "2026-12-01",
+          title: sessionId,
+          promptsReviewed: 3,
+          minerVersion: "v1",
+        })
+        .returning(),
+    );
     return row.id;
   };
   const aliceCut = await record(alice.id, "s1");
@@ -108,9 +115,12 @@ async function seedV1(fixtures: {
       .insert(schema.dreamerInsightsTable)
       .values({ organizationId, what: "w", createdRunId: runId })
       .returning();
-    await db
-      .insert(schema.dreamerInsightEntriesTable)
-      .values(entries.map((entry) => ({ insightId: row.id, ...entry })));
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerInsightEntriesTable)
+        .values(entries.map((entry) => ({ insightId: row.id, ...entry })))
+        .returning(),
+    );
     return row.id;
   };
   const lesson = async (params: {
@@ -133,9 +143,15 @@ async function seedV1(fixtures: {
         .values({ lessonId: row.id, insightId });
     }
     for (const entry of params.entries ?? []) {
-      await db
-        .insert(schema.dreamerLessonEntriesTable)
-        .values({ lessonId: row.id, ...entry });
+      await dreamerTransaction((tx) =>
+        tx
+          .insert(schema.dreamerLessonEntriesTable)
+          .values({
+            lessonId: row.id,
+            ...entry,
+          })
+          .returning(),
+      );
     }
     return row.id;
   };
@@ -322,17 +338,22 @@ describe("dreamer evidence reconcile", () => {
   }) => {
     const seeded = await seedV1({ makeOrganization, makeUser });
     await dreamerEvidence.reconcile(seeded.organizationId);
-    await db.insert(schema.dreamerRecordsTable).values({
-      organizationId: seeded.organizationId,
-      userId: seeded.alice.id,
-      sessionId: "s1-c2",
-      repo: "",
-      project: "App",
-      day: "2026-12-02",
-      title: "again",
-      promptsReviewed: 1,
-      minerVersion: "v1",
-    });
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({
+          organizationId: seeded.organizationId,
+          userId: seeded.alice.id,
+          sessionId: "s1-c2",
+          repo: "",
+          project: "App",
+          day: "2026-12-02",
+          title: "again",
+          promptsReviewed: 1,
+          minerVersion: "v1",
+        })
+        .returning(),
+    );
 
     expect(
       (await dreamerEvidence.reconcile(seeded.organizationId)).recordsRetracted,
@@ -353,22 +374,27 @@ describe("dreamer evidence reconcile", () => {
       reason: "deleted",
       promptHashes: [prompt(3)],
     });
-    await db.insert(schema.dreamerRecordsTable).values(
-      ["s1", "s2"].map((sessionId) => ({
-        organizationId,
-        userId,
-        sessionId,
-        repo: "",
-        project: "App",
-        day: "2026-12-02",
-        title: "t",
-        promptsReviewed: 4,
-        minerVersion: "v2",
-        promptHashes:
-          sessionId === "s1"
-            ? [prompt(0), prompt(3)]
-            : [dreamerPromptHash({ sessionId, position: 3, text: "p" })],
-      })),
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values(
+          ["s1", "s2"].map((sessionId) => ({
+            organizationId,
+            userId,
+            sessionId,
+            repo: "",
+            project: "App",
+            day: "2026-12-02",
+            title: "t",
+            promptsReviewed: 4,
+            minerVersion: "v2",
+            promptHashes:
+              sessionId === "s1"
+                ? [prompt(0), prompt(3)]
+                : [dreamerPromptHash({ sessionId, position: 3, text: "p" })],
+          })),
+        )
+        .returning(),
     );
 
     expect(
@@ -387,71 +413,232 @@ function prompt(position: number) {
   return dreamerPromptHash({ sessionId: "s1", position, text: "p" });
 }
 
-describe("dreamer_records delete trigger", () => {
-  const recordOf = async (organizationId: string, userId: string) => {
-    await db.insert(schema.dreamerRecordsTable).values({
-      organizationId,
-      userId,
-      sessionId: "s9",
-      repo: "",
-      project: "p",
-      day: "2026-12-01",
-      title: "t",
-      promptsReviewed: 1,
-      minerVersion: "v1",
-    });
-    return and(
+describe("dreamer evidence write guard and delete trigger", () => {
+  const RECORD = {
+    sessionId: "s9",
+    repo: "",
+    project: "p",
+    day: "2026-12-01",
+    title: "t",
+    promptsReviewed: 1,
+    minerVersion: "v2",
+  };
+  const where = (organizationId: string) =>
+    and(
       eq(schema.dreamerRecordsTable.organizationId, organizationId),
       eq(schema.dreamerRecordsTable.sessionId, "s9"),
     );
+  const storedTombstones = (organizationId: string) =>
+    db
+      .select({
+        pieceKey: schema.dreamerTombstonesTable.pieceKey,
+        reason: schema.dreamerTombstonesTable.reason,
+        promptHashes: schema.dreamerTombstonesTable.promptHashes,
+        direct: schema.dreamerTombstonesTable.direct,
+      })
+      .from(schema.dreamerTombstonesTable)
+      .where(eq(schema.dreamerTombstonesTable.organizationId, organizationId));
+  const PUBLISHED = {
+    repo: "",
+    project: "p",
+    day: "2026-12-01",
+    title: "t",
+    promptsReviewed: 2,
+    minerVersion: "v2",
+    tasks: [{ id: "t0", did: "a", skill: null, steps: "" }],
+    problems: [],
   };
+  /** Postgres's refusal, as the guard raises it. */
+  const refused = { cause: { code: "55000" } };
 
-  test("deleting a record tombstones its piece", async ({
+  test("a write outside a v2 transaction is refused, as an older version's would be, while the person's deletion still cascades", async ({
     makeOrganization,
     makeUser,
   }) => {
     const org = await makeOrganization();
     const user = await makeUser();
-    await db
-      .delete(schema.dreamerRecordsTable)
-      .where(await recordOf(org.id, user.id));
+    const values = { organizationId: org.id, userId: user.id, ...RECORD };
+    await expect(
+      db.insert(schema.dreamerRecordsTable).values(values),
+    ).rejects.toMatchObject(refused);
+    await dreamerTransaction((tx) =>
+      tx.insert(schema.dreamerRecordsTable).values(values).returning(),
+    );
+    await expect(
+      db.delete(schema.dreamerRecordsTable).where(where(org.id)),
+    ).rejects.toMatchObject(refused);
+    await expect(
+      db
+        .update(schema.dreamerRecordsTable)
+        .set({ title: "v1" })
+        .where(where(org.id)),
+    ).rejects.toMatchObject(refused);
+    const [insight] = await db
+      .insert(schema.dreamerInsightsTable)
+      .values({ organizationId: org.id, what: "w" })
+      .returning();
+    const [record] = await db
+      .select({ id: schema.dreamerRecordsTable.id })
+      .from(schema.dreamerRecordsTable)
+      .where(where(org.id));
+    await expect(
+      db
+        .insert(schema.dreamerInsightEntriesTable)
+        .values({ insightId: insight.id, recordId: record.id, entryId: "t0" }),
+    ).rejects.toMatchObject(refused);
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerInsightEntriesTable)
+        .values({
+          insightId: insight.id,
+          recordId: record.id,
+          entryId: "t0",
+        })
+        .returning(),
+    );
 
-    expect(await tombstones(org.id)).toEqual([
-      { userId: user.id, pieceKey: "s9", reason: "deleted" },
-    ]);
-  });
-
-  test("a superseding delete leaves no tombstone", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    const where = await recordOf(org.id, user.id);
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`set local dreamer.supersede = 'on'`);
-      await tx.delete(schema.dreamerRecordsTable).where(where);
-    });
-
-    expect(await tombstones(org.id)).toEqual([]);
-  });
-
-  test("deleting the person or the organization cascades without tombstones", async ({
-    makeOrganization,
-    makeUser,
-  }) => {
-    const org = await makeOrganization();
-    const user = await makeUser();
-    await recordOf(org.id, user.id);
     await db.delete(schema.usersTable).where(eq(schema.usersTable.id, user.id));
-    expect(await tombstones(org.id)).toEqual([]);
+
+    expect(
+      await db.select().from(schema.dreamerRecordsTable).where(where(org.id)),
+    ).toEqual([]);
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerInsightEntriesTable)
+        .where(eq(schema.dreamerInsightEntriesTable.insightId, insight.id)),
+    ).toEqual([]);
+    expect(await storedTombstones(org.id)).toEqual([]);
 
     const other = await makeUser();
-    await recordOf(org.id, other.id);
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({
+          organizationId: org.id,
+          userId: other.id,
+          ...RECORD,
+        })
+        .returning(),
+    );
     await db
       .delete(schema.organizationsTable)
       .where(eq(schema.organizationsTable.id, org.id));
-    expect(await tombstones(org.id)).toEqual([]);
+    expect(await storedTombstones(org.id)).toEqual([]);
+  });
+
+  test("a direct delete tombstones its piece as taken back, its prompts merged into the tombstone it had", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await db.insert(schema.dreamerTombstonesTable).values({
+      organizationId: org.id,
+      userId: user.id,
+      pieceKey: "s9",
+      reason: "skipped",
+      promptHashes: [prompt(2)],
+    });
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({
+          organizationId: org.id,
+          userId: user.id,
+          ...RECORD,
+          promptHashes: [prompt(1)],
+        })
+        .returning(),
+    );
+
+    await dreamerTransaction((tx) =>
+      tx.delete(schema.dreamerRecordsTable).where(where(org.id)),
+    );
+
+    expect(await storedTombstones(org.id)).toEqual([
+      {
+        pieceKey: "s9",
+        reason: "skipped",
+        promptHashes: [prompt(1), prompt(2)].sort(),
+        direct: true,
+      },
+    ]);
+
+    // A record of no known prompts makes the tombstone withdraw them all.
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({
+          organizationId: org.id,
+          userId: user.id,
+          ...RECORD,
+        })
+        .returning(),
+    );
+    await dreamerTransaction((tx) =>
+      tx.delete(schema.dreamerRecordsTable).where(where(org.id)),
+    );
+    expect(await storedTombstones(org.id)).toMatchObject([
+      { pieceKey: "s9", promptHashes: null, direct: true },
+    ]);
+  });
+
+  test("a delete the evidence boundary accounts for leaves no tombstone", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const org = await makeOrganization();
+    const user = await makeUser();
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerRecordsTable)
+        .values({
+          organizationId: org.id,
+          userId: user.id,
+          ...RECORD,
+        })
+        .returning(),
+    );
+    await dreamerTransaction(async (tx) => {
+      await tx.execute(sql`select set_config('dreamer.accounted', 'on', true)`);
+      await tx.delete(schema.dreamerRecordsTable).where(where(org.id));
+    });
+
+    expect(await storedTombstones(org.id)).toEqual([]);
+  });
+
+  test("a piece taken back directly stays withdrawn when its session is cut anew and its prompts hash apart", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = { organizationId, userId, pieceKey: "s1" };
+    await dreamerEvidence.publish({
+      piece,
+      record: { ...PUBLISHED, promptHashes: [prompt(0), prompt(1)] },
+    });
+    await dreamerTransaction((tx) =>
+      tx
+        .delete(schema.dreamerRecordsTable)
+        .where(eq(schema.dreamerRecordsTable.organizationId, organizationId)),
+    );
+
+    // The same key, its prompts hashing to others: still withdrawn.
+    expect(
+      await dreamerEvidence.publish({
+        piece,
+        record: { ...PUBLISHED, promptHashes: [prompt(7), prompt(8)] },
+      }),
+    ).toBe("tombstoned");
+
+    expect(
+      await db
+        .select()
+        .from(schema.dreamerRecordsTable)
+        .where(eq(schema.dreamerRecordsTable.organizationId, organizationId)),
+    ).toEqual([]);
   });
 });
 
@@ -551,12 +738,17 @@ describe("dreamerEvidence", () => {
       .insert(schema.dreamerInsightsTable)
       .values({ organizationId, what: "w" })
       .returning();
-    await db.insert(schema.dreamerInsightEntriesTable).values(
-      ["t0", "t1", "t2"].map((entryId) => ({
-        insightId: insight.id,
-        recordId: record.id,
-        entryId,
-      })),
+    await dreamerTransaction((tx) =>
+      tx
+        .insert(schema.dreamerInsightEntriesTable)
+        .values(
+          ["t0", "t1", "t2"].map((entryId) => ({
+            insightId: insight.id,
+            recordId: record.id,
+            entryId,
+          })),
+        )
+        .returning(),
     );
 
     // Re-mined: t1 now says something else, t2 is gone.
@@ -806,18 +998,15 @@ describe("dreamerEvidence", () => {
     // The second record changes after the run read it.
     await publish(piece("s2"), [task("t0", "b, again")]);
 
-    expect(
-      await DreamerRunModel.saveOutput({
-        runId: run.id,
-        claim: claimed.claim,
-        organizationId,
-        evidence,
-        insights: [],
-        lessons: [],
-        proposals: [],
-        state: (standing) => ({ stage: "done", seen: [...standing] }),
-      }),
-    ).toBe(true);
+    await DreamerRunModel.saveOutput({
+      lease: { id: run.id, claim: claimed.claim },
+      organizationId,
+      evidence,
+      insights: [],
+      lessons: [],
+      proposals: [],
+      state: (standing) => ({ stage: "done", seen: [...standing] }),
+    });
     const [done] = await db
       .select({ state: schema.dreamerRunsTable.state })
       .from(schema.dreamerRunsTable)
@@ -825,7 +1014,7 @@ describe("dreamerEvidence", () => {
     expect(done.state).toEqual({ stage: "done", seen: [records[0].id] });
   });
 
-  test("retracting a piece an unfinished run quotes drops the run's state and claim: its worker saves nothing more", async ({
+  test("retracting a piece an unfinished run quotes drops the run's state and claim: its worker saves nothing more, and learns it lost the run", async ({
     makeOrganization,
     makeUser,
   }) => {
@@ -846,14 +1035,12 @@ describe("dreamerEvidence", () => {
       refs: { "s1:t0": { recordId: record.id, entryId: "t0" } },
       grouper: "a",
     };
-    expect(
-      await DreamerRunModel.saveState({
-        id: run.id,
-        claim: claimed.claim,
-        state: quoting,
-        records: [record.id],
-      }),
-    ).toBe(true);
+    await DreamerRunModel.saveState({
+      id: run.id,
+      claim: claimed.claim,
+      state: quoting,
+      records: [record.id],
+    });
 
     await dreamerEvidence.retract({ ...piece, reason: "deleted" });
 
@@ -869,14 +1056,14 @@ describe("dreamerEvidence", () => {
       state: null,
       claimToken: null,
     });
-    expect(
-      await DreamerRunModel.saveState({
+    await expect(
+      DreamerRunModel.saveState({
         id: run.id,
         claim: claimed.claim,
         state: quoting,
         records: [record.id],
       }),
-    ).toBe(false);
+    ).rejects.toBeInstanceOf(DreamerLostClaim);
     expect((await runRow()).state).toBeNull();
   });
 
@@ -905,14 +1092,14 @@ describe("dreamerEvidence", () => {
 
     await dreamerEvidence.retract({ ...piece, reason: "deleted" });
 
-    expect(
-      await DreamerRunModel.saveState({
+    await expect(
+      DreamerRunModel.saveState({
         id: run.id,
         claim: claimed.claim,
         state: loaded,
         records: [record.id],
       }),
-    ).toBe(false);
+    ).rejects.toBeInstanceOf(DreamerLostClaim);
     const [row] = await db
       .select()
       .from(schema.dreamerRunsTable)
@@ -1105,35 +1292,32 @@ describe("dreamerEvidence", () => {
     const claimed = await DreamerRunModel.claim(run.id);
     if (!claimed) throw new Error("the run was not claimed");
 
-    expect(
-      await DreamerRunModel.saveOutput({
-        runId: run.id,
-        claim: claimed.claim,
-        organizationId,
-        evidence: null,
-        insights: [],
-        lessons: [],
-        proposals: [
-          {
-            changeKind: "rule",
-            scope: "personal",
-            repo: null,
-            target: "CLAUDE.md",
-            body: {},
-            sessionsN: 2,
-            sessionsM: 2,
-            fingerprint: "f",
-            intentKey: "i",
-            citations: [
-              { ...cite(userId, "s1"), recordId: await recordOf("s1") },
-              { ...cite(userId, "s2"), recordId: await recordOf("s2") },
-            ],
-            lessonKeys: [],
-          },
-        ],
-        state: () => ({ stage: "done" }),
-      }),
-    ).toBe(true);
+    await DreamerRunModel.saveOutput({
+      lease: { id: run.id, claim: claimed.claim },
+      organizationId,
+      evidence: null,
+      insights: [],
+      lessons: [],
+      proposals: [
+        {
+          changeKind: "rule",
+          scope: "personal",
+          repo: null,
+          target: "CLAUDE.md",
+          body: {},
+          sessionsN: 2,
+          sessionsM: 2,
+          fingerprint: "f",
+          intentKey: "i",
+          citations: [
+            { ...cite(userId, "s1"), recordId: await recordOf("s1") },
+            { ...cite(userId, "s2"), recordId: await recordOf("s2") },
+          ],
+          lessonKeys: [],
+        },
+      ],
+      state: () => ({ stage: "done" }),
+    });
 
     const [saved] = await db
       .select({ citations: schema.dreamerProposalsTable.citations })
@@ -1205,21 +1389,18 @@ describe("dreamerEvidence", () => {
       lessonKeys: [],
     });
 
-    expect(
-      await DreamerRunModel.saveOutput({
-        runId: run.id,
-        claim: claimed.claim,
-        organizationId,
-        evidence,
-        insights: [],
-        lessons: [],
-        proposals: [
-          proposalOf("BOTH.md", ["s1", "s2"]),
-          proposalOf("ONE.md", ["s1"]),
-        ],
-        state: () => ({ stage: "done" }),
-      }),
-    ).toBe(true);
+    await DreamerRunModel.saveOutput({
+      lease: { id: run.id, claim: claimed.claim },
+      organizationId,
+      evidence,
+      insights: [],
+      lessons: [],
+      proposals: [
+        proposalOf("BOTH.md", ["s1", "s2"]),
+        proposalOf("ONE.md", ["s1"]),
+      ],
+      state: () => ({ stage: "done" }),
+    });
 
     expect(
       await db
@@ -1351,10 +1532,12 @@ describe("dreamerEvidence", () => {
       piece: piece("s1"),
       ...cut([0, 1, 2, 3].map(prompt)),
     });
-    // An older worker deletes the merged record directly.
-    await db
-      .delete(schema.dreamerRecordsTable)
-      .where(eq(schema.dreamerRecordsTable.sessionId, "s1"));
+    // The merged record is deleted directly, past the evidence boundary.
+    await dreamerTransaction((tx) =>
+      tx
+        .delete(schema.dreamerRecordsTable)
+        .where(eq(schema.dreamerRecordsTable.sessionId, "s1")),
+    );
     const version = async (id: string) =>
       (
         await db.execute<{ v: string }>(

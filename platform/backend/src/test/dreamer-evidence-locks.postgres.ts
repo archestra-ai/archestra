@@ -90,33 +90,29 @@ test(
     const claimed = await DreamerRunModel.claim(run.id);
     assert.ok(claimed);
     // The run's state quotes the record: a retraction must reach the run.
-    assert.equal(
-      await DreamerRunModel.saveState({
-        id: run.id,
-        claim: claimed.claim,
-        state: {
-          stage: "grouper",
-          refs: { "s:t0": { recordId: record.id, entryId: "t0" } },
-        },
-        records: [record.id],
-      }),
-      true,
-    );
+    const lease = { id: run.id, claim: claimed.claim };
+    await DreamerRunModel.saveState({
+      ...lease,
+      state: {
+        stage: "grouper",
+        refs: { "s:t0": { recordId: record.id, entryId: "t0" } },
+      },
+      records: [record.id],
+    });
     const insightId = randomUUID();
 
     // Holds the publication after it locked its run and before it links the
     // record, while the retraction comes in.
     const gate = await db.$client.connect();
-    let publication: Promise<boolean> | undefined;
-    let retraction: Promise<void> | undefined;
+    let publication: Promise<void> | undefined;
+    let retraction: Promise<unknown> | undefined;
     try {
       await gate.query("BEGIN");
       await gate.query(
         "LOCK TABLE dreamer_insights IN SHARE ROW EXCLUSIVE MODE",
       );
       publication = DreamerRunModel.saveOutput({
-        runId: run.id,
-        claim: claimed.claim,
+        lease,
         organizationId,
         evidence: null,
         insights: [
@@ -164,7 +160,7 @@ test(
       await waitForLockWaiters(2);
       await gate.query("COMMIT");
 
-      assert.equal(await publication, true);
+      await publication;
       await retraction;
     } finally {
       await gate.query("ROLLBACK").catch(() => {});
@@ -273,8 +269,7 @@ test(
     const held = await holdTable("dreamer_insights");
     try {
       const publication = DreamerRunModel.saveOutput({
-        runId: run.id,
-        claim: claimed.claim,
+        lease: { id: run.id, claim: claimed.claim },
         organizationId,
         evidence: { [record.id]: version },
         insights: [
@@ -309,7 +304,7 @@ test(
       await waitForLockWaiters(2);
       await held.release();
 
-      assert.equal(await publication, true);
+      await publication;
       assert.deepEqual(await update, { created: 0, updated: 1 });
     } finally {
       await held.end();

@@ -197,6 +197,11 @@ export interface CuratorTurnRecord {
  */
 export interface CuratorTurnStore {
   replay(slot: number, request: string): CuratorTurnRecord | undefined;
+  /**
+   * Resolves while a turn the store does not have may be paid for; throws
+   * (the run is no longer the worker's) before the provider is asked.
+   */
+  admit(): Promise<void>;
   /** Resolves once the turn is kept; the agent gets it only then. */
   record(slot: number, request: string, turn: CuratorTurnRecord): Promise<void>;
 }

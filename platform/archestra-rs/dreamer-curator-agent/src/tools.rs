@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nitpicker_agent::tools::{GrepTool, ReadFileTool, Tool};
+use nitpicker_agent::tools::Tool;
 use rig_core::completion::ToolDefinition;
 use rig_core::completion::message::ToolName;
 use serde::Serialize;
@@ -35,6 +35,12 @@ const GIT_STDERR_MAX_BYTES: u64 = 4 * 1024;
 const GIT_OUTPUT_CUT: &str =
     "\n[Output cut at 48 KiB: git was stopped. Name a path to see a smaller part.]\n";
 const GLOB_MAX_RESULTS: usize = 200;
+/// The most `read_file` reads of a file, and the largest file `grep` searches: a file is never
+/// held whole past this. Far over the agent's 50 kB tool-result cap.
+const READ_MAX_BYTES: u64 = 1024 * 1024;
+const GREP_MAX_MATCHES: usize = 100;
+/// `read_file`'s note when it stopped at `READ_MAX_BYTES`.
+const READ_CUT: &str = "[File cut at 1 MiB: later lines are not shown. Use grep to find them.]\n";
 const SHALLOW_NOTE: &str = "Note: the checkout is a shallow clone; history before its oldest commit is unknown, not absent.";
 
 type ToolFuture = Pin<Box<dyn std::future::Future<Output = eyre::Result<String>> + Send>>;
@@ -82,8 +88,12 @@ pub fn build_tools(
     ];
     if let Some(checkout) = checkout {
         tools.extend([
-            Arc::new(ReadFileTool) as Arc<dyn Tool>,
-            Arc::new(GrepTool),
+            Arc::new(ReadFileTool {
+                root: checkout.root.clone(),
+            }) as Arc<dyn Tool>,
+            Arc::new(GrepTool {
+                root: checkout.root.clone(),
+            }),
             Arc::new(GlobTool {
                 root: checkout.root.clone(),
             }),
@@ -233,6 +243,232 @@ async fn capped_output(mut command: Command) -> eyre::Result<GitOutput> {
 /// nitpicker's `glob` checks the pattern only as text and follows symlinks, so a committed link
 /// to `..` or `/` would list files outside the checkout. This one walks the checkout without
 /// following links and lists only paths whose real location is inside it.
+/// A path the model names, resolved (links followed) inside the checkout and outside any `.git`,
+/// which holds no text worth reading and pack files of any size.
+fn readable_path(root: &Path, raw: &str) -> eyre::Result<PathBuf> {
+    let full = root.join(raw).canonicalize().map_err(|err| {
+        eyre::eyre!(
+            "cannot resolve path {raw:?}: {err}. Only files in the repository are accessible."
+        )
+    })?;
+    let Ok(relative) = full.strip_prefix(root) else {
+        eyre::bail!("access denied: {raw:?} is outside the repository");
+    };
+    if relative.components().any(|c| c.as_os_str() == ".git") {
+        eyre::bail!("access denied: {raw:?} is inside .git; use git_log or git_show for history");
+    }
+    Ok(full)
+}
+
+/// The text of a file's first bytes: cut back to its last whole line when `cut`, so no line (or
+/// character) is shown in part.
+fn text_of(mut bytes: Vec<u8>, cut: bool) -> eyre::Result<String> {
+    if cut {
+        match bytes.iter().rposition(|b| *b == b'\n') {
+            Some(end) => bytes.truncate(end + 1),
+            None => {
+                if let Err(err) = std::str::from_utf8(&bytes)
+                    && err.error_len().is_none()
+                {
+                    bytes.truncate(err.valid_up_to());
+                }
+            }
+        }
+    }
+    String::from_utf8(bytes)
+        .map_err(|_| eyre::eyre!("file is not valid UTF-8; read_file only supports text files"))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadFileArgs {
+    path: String,
+    start_line: Option<u64>,
+    end_line: Option<u64>,
+}
+
+/// nitpicker's `read_file`, reading at most `READ_MAX_BYTES` of a file and never one under `.git`.
+struct ReadFileTool {
+    /// Canonical.
+    root: PathBuf,
+}
+
+impl Tool for ReadFileTool {
+    fn name(&self) -> String {
+        "read_file".to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        nitpicker_agent::tools::ReadFileTool.definition()
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let root = self.root.clone();
+        Box::pin(async move {
+            let args: ReadFileArgs = parse_args(args)?;
+            let full = readable_path(&root, &args.path)?;
+            let file = tokio::fs::File::open(&full).await?;
+            let mut bytes = Vec::new();
+            file.take(READ_MAX_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .await?;
+            let cut = bytes.len() as u64 > READ_MAX_BYTES;
+            bytes.truncate(READ_MAX_BYTES as usize);
+            let content = text_of(bytes, cut)?;
+            let first = args.start_line.unwrap_or(1) as usize;
+            let (first, last, swapped) = match args.end_line.map(|end| end as usize) {
+                Some(end) if end < first => (end, Some(first), true),
+                last => (first, last, false),
+            };
+            let lines: Vec<&str> = content.lines().collect();
+            let total = lines.len();
+            let start = first.max(1).min(total.max(1));
+            let end = last.unwrap_or(total).max(start).min(total);
+            let relative = full.strip_prefix(&root).unwrap_or(&full).display();
+            let of = match cut {
+                true => format!("at least {total}"),
+                false => total.to_string(),
+            };
+            let mut output = format!("File: {relative}\nLines: {start}-{end} of {of}\n");
+            if swapped {
+                output.push_str(
+                    "Note: start_line and end_line were given in reverse order and swapped\n",
+                );
+            }
+            output.push('\n');
+            for (k, line) in lines.iter().enumerate().take(end).skip(start - 1) {
+                output.push_str(&format!("{:>4} {line}\n", k + 1));
+            }
+            if cut && end == total {
+                output.push_str(READ_CUT);
+            }
+            Ok(output)
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrepArgs {
+    pattern: String,
+    path: Option<String>,
+    file_glob: Option<String>,
+}
+
+/// nitpicker's `grep`, never under `.git` and never reading a file over `READ_MAX_BYTES`.
+struct GrepTool {
+    /// Canonical.
+    root: PathBuf,
+}
+
+impl Tool for GrepTool {
+    fn name(&self) -> String {
+        "grep".to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        nitpicker_agent::tools::GrepTool.definition()
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let root = self.root.clone();
+        Box::pin(async move {
+            let args: GrepArgs = parse_args(args)?;
+            let regex = regex::Regex::new(&args.pattern)
+                .map_err(|err| eyre::eyre!("invalid regex {:?}: {err}", args.pattern))?;
+            let file_glob = args
+                .file_glob
+                .as_deref()
+                .map(glob::Pattern::new)
+                .transpose()
+                .map_err(|err| eyre::eyre!("invalid file_glob: {err}"))?;
+            let base = match &args.path {
+                Some(path) => readable_path(&root, path)?,
+                None => root.clone(),
+            };
+            tokio::task::spawn_blocking(move || {
+                grep_in(&root, &base, &regex, file_glob.as_ref(), &args.pattern)
+            })
+            .await?
+        })
+    }
+}
+
+fn grep_in(
+    root: &Path,
+    base: &Path,
+    regex: &regex::Regex,
+    file_glob: Option<&glob::Pattern>,
+    pattern: &str,
+) -> eyre::Result<String> {
+    use std::io::Read;
+
+    let mut found = Vec::new();
+    let (mut unreadable, mut too_large) = (0usize, 0usize);
+    let walk = walkdir::WalkDir::new(base)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            e.depth() == 0
+                || !e.file_type().is_dir()
+                || !(name.starts_with('.') || name == "target" || name == "node_modules")
+        });
+    for entry in walk.filter_map(Result::ok) {
+        if found.len() >= GREP_MAX_MATCHES {
+            break;
+        }
+        // A link is not followed: what it points to may be outside the checkout.
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy();
+        if file_glob.is_some_and(|glob| !glob.matches(&name)) {
+            continue;
+        }
+        let read = std::fs::File::open(entry.path()).and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(READ_MAX_BYTES + 1).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        });
+        let Ok(bytes) = read else {
+            unreadable += 1;
+            continue;
+        };
+        if bytes.len() as u64 > READ_MAX_BYTES {
+            too_large += 1;
+            continue;
+        }
+        // nitpicker's probe: a NUL in the first 8 KiB marks a binary file.
+        if bytes[..bytes.len().min(8192)].contains(&0) {
+            continue;
+        }
+        let relative = entry.path().strip_prefix(root).unwrap_or(entry.path());
+        for (k, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+            if regex.is_match(line) {
+                found.push(format!("{}:{}:{line}", relative.display(), k + 1));
+                if found.len() >= GREP_MAX_MATCHES {
+                    break;
+                }
+            }
+        }
+    }
+    let mut notes = String::new();
+    if unreadable > 0 {
+        notes.push_str(&format!("Skipped unreadable files: {unreadable}\n"));
+    }
+    if too_large > 0 {
+        notes.push_str(&format!("Skipped files over 1 MiB: {too_large}\n"));
+    }
+    Ok(match found.is_empty() {
+        true => format!("No matches for regex: {pattern}\n{notes}")
+            .trim_end()
+            .to_owned(),
+        false => format!("Matches: {}\n{notes}\n{}", found.len(), found.join("\n")),
+    })
+}
+
 struct GlobTool {
     /// Canonical.
     root: PathBuf,
@@ -886,6 +1122,55 @@ mod tests {
             "{grep:?}"
         );
         drop(dir);
+    }
+
+    /// `.git` is never read, and no file is read past `READ_MAX_BYTES`: a huge file shows only its
+    /// first lines to `read_file`, and `grep` skips it.
+    #[tokio::test]
+    async fn read_file_and_grep_refuse_git_and_stop_at_the_byte_cap() {
+        let (_dir, checkout, tools) = fixture();
+        let root = &checkout.root;
+        for path in [".git/HEAD", ".git/config", "./.git/../.git/HEAD"] {
+            let err = call(&tools, &checkout, "read_file", json!({"path": path}))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("access denied"), "{path}: {err}");
+        }
+        assert!(
+            call(
+                &tools,
+                &checkout,
+                "grep",
+                json!({"pattern": "ref", "path": ".git"})
+            )
+            .await
+            .is_err()
+        );
+        let line = format!("{}\n", "x".repeat(99));
+        let filler = READ_MAX_BYTES as usize / line.len() + 10;
+        std::fs::write(
+            root.join("huge.txt"),
+            format!("{}needle\n", line.repeat(filler)),
+        )
+        .unwrap();
+        let read = call(
+            &tools,
+            &checkout,
+            "read_file",
+            json!({"path": "huge.txt", "start_line": filler - 20}),
+        )
+        .await
+        .unwrap();
+        assert!(!read.contains("needle"), "{read}");
+        let shown = read
+            .lines()
+            .filter(|l| l.ends_with(&"x".repeat(99)))
+            .count();
+        assert!(shown > 0 && shown <= 21, "{read}");
+        let grep =
+            |pattern: &'static str| call(&tools, &checkout, "grep", json!({"pattern": pattern}));
+        assert!(!grep("needle").await.unwrap().contains("huge.txt"));
+        assert!(grep("hello").await.unwrap().contains("README.md:1:hello"));
     }
 
     #[test]

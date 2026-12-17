@@ -315,6 +315,7 @@ describe("startCuratorRelay, turn by turn", () => {
         hostTools: stubHostTools(),
         turns: {
           replay: () => undefined,
+          admit: async () => {},
           record: async (slot) => {
             recorded.push(slot);
           },

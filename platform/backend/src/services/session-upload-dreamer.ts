@@ -20,6 +20,7 @@ import {
   dreamerEvidence,
   dreamerPromptHash,
 } from "@/models/dreamer-evidence";
+import type { DreamerRunLease } from "@/models/dreamer-write";
 import { dreamerChatTurn } from "@/services/dreamer-llm";
 import {
   coreThresholds,
@@ -60,6 +61,9 @@ import {
  * Miner gave it, and one no longer in the session (it was cut at other
  * compactions) any record. Prompts and answers are never logged.
  *
+ * Every write is the run's (`lease`): a worker that lost the run writes
+ * nothing and gets `DreamerLostClaim`.
+ *
  * `succeeded` when a piece of the session has a record after the review,
  * else `skipped`.
  */
@@ -67,6 +71,7 @@ export async function mineSession(params: {
   codingSessionId: string;
   ask: MinerAsk;
   signal: AbortSignal;
+  lease: DreamerRunLease;
 }): Promise<MinerSessionOutcome> {
   return review(params);
 }
@@ -135,8 +140,9 @@ async function review(params: {
   codingSessionId: string;
   ask: MinerAsk;
   signal: AbortSignal;
+  lease: DreamerRunLease;
 }): Promise<MinerSessionOutcome> {
-  const session = await loadSession(params.codingSessionId);
+  const session = await loadSession(params.codingSessionId, params.lease);
   if (!session) return "skipped";
   for (const piece of session.pieces) {
     const pending = await planPiece(session, piece);
@@ -159,12 +165,15 @@ async function review(params: {
  * against when the answer comes back. A session that needs no call is
  * finished as `mineSession` finishes it, with its outcome.
  */
-export async function minerRequests(codingSessionId: string): Promise<{
+export async function minerRequests(
+  codingSessionId: string,
+  lease: DreamerRunLease,
+): Promise<{
   requests: MinerRequest[];
   /** Set when no request is needed: the session's review is over. */
   finished: MinerSessionOutcome | null;
 }> {
-  const session = await loadSession(codingSessionId);
+  const session = await loadSession(codingSessionId, lease);
   if (!session) return { requests: [], finished: "skipped" };
   const requests: MinerRequest[] = [];
   for (const piece of session.pieces) {
@@ -204,9 +213,10 @@ export async function applyMinerAnswers(params: {
     evidenceHash: string;
     text: string;
   }>;
+  lease: DreamerRunLease;
 }): Promise<Map<string, "applied" | "dropped" | "no_json">> {
   const outcomes = new Map<string, "applied" | "dropped" | "no_json">();
-  const session = await loadSession(params.codingSessionId);
+  const session = await loadSession(params.codingSessionId, params.lease);
   for (const given of params.answers) {
     const piece = session?.pieces.find(({ id }) => id === given.pieceKey);
     const pending =
@@ -249,11 +259,13 @@ type LoadedSession = {
   state: CodingSessionMinerState;
   version: string;
   thresholds: string;
-  save: () => Promise<unknown>;
+  /** The run the review is for: every write of it is fenced by it. */
+  lease: DreamerRunLease;
 };
 
 async function loadSession(
   codingSessionId: string,
+  lease: DreamerRunLease,
 ): Promise<LoadedSession | null> {
   // The session's transcript: `<session id>.jsonl`.
   const row = await CodingSessionModel.findForMining(codingSessionId);
@@ -273,8 +285,7 @@ async function loadSession(
     state,
     version: state.minerVersion,
     thresholds: JSON.stringify(await coreThresholds(row.organizationId)),
-    save: () =>
-      CodingSessionModel.saveMinerState({ id: row.id, minerState: state }),
+    lease,
   };
 }
 
@@ -333,6 +344,7 @@ async function planPiece(
       await dreamerEvidence.supersede({
         pieces: [ref],
         minerState: { codingSessionId: row.id, state },
+        lease: session.lease,
       });
       return null;
     }
@@ -389,31 +401,53 @@ function parseAnswer(pending: PendingReview, text: string): MinerOutcome {
 }
 
 /**
- * Publish (or, for a private piece, retract) the piece's answer, and save
- * the session's miner state. False when the evidence boundary refused it.
+ * Publish (or, for a private piece, retract) the piece's answer, with the
+ * session's miner state in the same transaction, while the piece is as the
+ * request read it and the worker holds the run. False when the evidence
+ * boundary refused it (retracted or changed meanwhile): the review is
+ * dropped, and a piece still there is reviewed again next time.
  */
 async function applyOutcome(
   session: LoadedSession,
   pending: PendingReview,
   outcome: MinerOutcome,
 ): Promise<boolean> {
-  const { row, state } = session;
+  const { row, state, lease } = session;
   const { piece, ref } = pending;
+  // Saved after each piece: a retry goes on from the next one.
+  const after = (
+    next: CodingSessionMinerState["pieces"][string],
+  ): CodingSessionMinerState => ({
+    ...state,
+    pieces: { ...state.pieces, [piece.id]: next },
+  });
   if ("skip" in outcome) {
-    await dreamerEvidence.retract({
-      ...ref,
-      reason: "skipped",
-      promptHashes: pending.promptHashes,
-    });
-    state.pieces[piece.id] = {
+    const next = {
       checkpoint: null,
       record: null,
       skipped: String(outcome.skip),
     };
+    const retracted = await dreamerEvidence.retract({
+      ...ref,
+      reason: "skipped",
+      promptHashes: pending.promptHashes,
+      version: pending.read.version,
+      lease,
+      minerState: { codingSessionId: row.id, state: after(next) },
+    });
+    if (retracted === "stale") return false;
+    state.pieces[piece.id] = next;
   } else {
+    const next = {
+      checkpoint: pending.plan.checkpoint,
+      record: outcome.record,
+      skipped: null,
+    };
     const published = await dreamerEvidence.publish({
       piece: ref,
       version: pending.read.version,
+      lease,
+      minerState: { codingSessionId: row.id, state: after(next) },
       record: {
         repo: row.repo,
         project: row.project,
@@ -427,17 +461,9 @@ async function applyOutcome(
         promptHashes: pending.promptHashes,
       },
     });
-    // Retracted or changed meanwhile: the review is dropped, and a piece
-    // still there is reviewed again next time.
     if (published === "tombstoned" || published === "stale") return false;
-    state.pieces[piece.id] = {
-      checkpoint: pending.plan.checkpoint,
-      record: outcome.record,
-      skipped: null,
-    };
+    state.pieces[piece.id] = next;
   }
-  // Saved after each piece: a retry goes on from the next one.
-  await session.save();
   return true;
 }
 
@@ -464,6 +490,7 @@ async function finishSession(
     await dreamerEvidence.supersede({
       pieces: vanished,
       minerState: { codingSessionId: row.id, state },
+      lease: session.lease,
     });
   }
   const mined = pieces.some((piece) => state.pieces[piece.id]?.record);

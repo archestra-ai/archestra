@@ -27,6 +27,13 @@ import {
   evidenceVersionOf,
   lockDreamerOrganization,
 } from "./dreamer-evidence";
+import {
+  DreamerLostClaim,
+  type DreamerRunLease,
+  dreamerTransaction,
+  holdRun,
+  holdRunTask,
+} from "./dreamer-write";
 import { idArrayCondition } from "./id-array-condition";
 import TaskModel from "./task";
 
@@ -167,12 +174,13 @@ class DreamerRunModel {
   /**
    * The Miner's step begins (again, when a stopped run resumes): the run took
    * `sessions` uploaded sessions, and none is gone through yet. Like every
-   * write of the job below, it writes nothing once the worker lost `claim`.
+   * write of the job below, it is `fenced`: a worker that lost the run
+   * writes nothing and gets `DreamerLostClaim`.
    */
   static async startMining(
-    params: RunHold & { sessions: number },
+    params: DreamerRunLease & { sessions: number },
   ): Promise<void> {
-    await fenced(params.task, false, async (tx) => {
+    await fenced(params, async (tx) => {
       await tx
         .update(schema.dreamerRunsTable)
         .set({
@@ -183,20 +191,24 @@ class DreamerRunModel {
           sessionsSkipped: 0,
           sessionsFailed: 0,
         })
-        .where(held(params));
-      return true;
+        .where(eq(schema.dreamerRunsTable.id, params.id));
     });
   }
 
   /**
-   * Count one more session the Miner went through, by how it ended. False
-   * when the worker no longer holds the run.
+   * Whether the worker still holds the run, before it pays for a model call:
+   * `DreamerLostClaim` when it does not.
    */
-  static async addMined(params: {
-    id: string;
-    claim: string;
-    outcome: "succeeded" | "skipped" | "failed";
-  }): Promise<boolean> {
+  static async admit(lease: DreamerRunLease): Promise<void> {
+    await fenced(lease, async () => {});
+  }
+
+  /** Count one more session the Miner went through, by how it ended. */
+  static async addMined(
+    params: DreamerRunLease & {
+      outcome: "succeeded" | "skipped" | "failed";
+    },
+  ): Promise<void> {
     const table = schema.dreamerRunsTable;
     const plusOne = (column: SQLWrapper) => sql`coalesce(${column}, 0) + 1`;
     const increment = (() => {
@@ -209,26 +221,35 @@ class DreamerRunModel {
           return { sessionsFailed: plusOne(table.sessionsFailed) };
       }
     })();
-    const counted = await db
-      .update(table)
-      .set({ sessionsMined: sql`${table.sessionsMined} + 1`, ...increment })
-      .where(held(params))
-      .returning({ id: table.id });
-    return counted.length > 0;
+    await fenced(params, async (tx) => {
+      await tx
+        .update(table)
+        .set({ sessionsMined: sql`${table.sessionsMined} + 1`, ...increment })
+        .where(eq(table.id, params.id));
+    });
   }
 
-  /** Add the tokens of one model call to its step's. */
-  static async addTokens(params: {
-    id: string;
-    claim: string;
-    stage: DreamerRunStage;
-    usage: { inputTokens: number; outputTokens: number };
-  }): Promise<void> {
-    // One statement, so calls that end at once add up.
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({ stageTokens: plusTokens(params.stage, params.usage) })
-      .where(held(params));
+  /**
+   * Add the tokens of one model call to its step's; with `call`, count the
+   * call too, in the same write.
+   */
+  static async addTokens(
+    params: DreamerRunLease & {
+      stage: DreamerRunStage;
+      usage: { inputTokens: number; outputTokens: number };
+      call?: boolean;
+    },
+  ): Promise<void> {
+    const table = schema.dreamerRunsTable;
+    await fenced(params, async (tx) => {
+      await tx
+        .update(table)
+        .set({
+          stageTokens: plusTokens(params.stage, params.usage),
+          ...(params.call ? { callsDone: sql`${table.callsDone} + 1` } : {}),
+        })
+        .where(eq(table.id, params.id));
+    });
   }
 
   /**
@@ -268,7 +289,8 @@ class DreamerRunModel {
 
   /**
    * Keep the job's state, so a stopped run resumes from it, and its step.
-   * False, and nothing kept, when the worker no longer holds the claim.
+   * `DreamerLostClaim`, and nothing kept, when the worker no longer holds
+   * the run.
    *
    * A state quotes the records it read (`records`). When one of them was
    * taken back since (gone or tombstoned), the state is not kept: the run
@@ -278,7 +300,7 @@ class DreamerRunModel {
    * either finds this state or is seen by this check.
    */
   static async saveState(
-    params: RunHold & {
+    params: DreamerRunLease & {
       state: Record<string, unknown> & { stage: DreamerRunStage };
       records: readonly string[];
       /**
@@ -287,16 +309,10 @@ class DreamerRunModel {
        */
       addTokens?: { inputTokens: number; outputTokens: number };
     },
-  ): Promise<boolean> {
+  ): Promise<void> {
     const table = schema.dreamerRunsTable;
     const { state, addTokens } = params;
-    return fenced(params.task, false, async (tx) => {
-      const [run] = await tx
-        .select({ organizationId: table.organizationId })
-        .from(table)
-        .where(held(params))
-        .for("update");
-      if (!run) return false;
+    const kept = await fenced(params, async (tx, run) => {
       const records = [...new Set(params.records)];
       const standing = await standingRecords(tx, {
         organizationId: run.organizationId,
@@ -324,37 +340,39 @@ class DreamerRunModel {
         .where(eq(table.id, params.id));
       return true;
     });
+    // The scrub is kept: the run starts again from its records.
+    if (!kept) throw new DreamerLostClaim();
   }
 
   /**
    * The worker still holds the run and is waiting: the run counts as moving
-   * (not stale) with its state untouched. False when the claim is lost.
+   * (not stale) with its state untouched.
    */
-  static async touch(params: RunHold): Promise<boolean> {
-    return fenced(params.task, false, async (tx) => {
-      const touched = await tx
+  static async touch(params: DreamerRunLease): Promise<void> {
+    await fenced(params, async (tx) => {
+      await tx
         .update(schema.dreamerRunsTable)
         .set({ updatedAt: new Date() })
-        .where(held(params))
-        .returning({ id: schema.dreamerRunsTable.id });
-      return touched.length > 0;
+        .where(eq(schema.dreamerRunsTable.id, params.id));
     });
   }
 
   /** Count one more model call of the run. */
-  static async addCall(params: { id: string; claim: string }): Promise<void> {
-    await db
-      .update(schema.dreamerRunsTable)
-      .set({ callsDone: sql`${schema.dreamerRunsTable.callsDone} + 1` })
-      .where(held(params));
+  static async addCall(params: DreamerRunLease): Promise<void> {
+    await fenced(params, async (tx) => {
+      await tx
+        .update(schema.dreamerRunsTable)
+        .set({ callsDone: sql`${schema.dreamerRunsTable.callsDone} + 1` })
+        .where(eq(schema.dreamerRunsTable.id, params.id));
+    });
   }
 
   /**
    * The run failed: it never resumes, so its state, which quotes sessions,
    * goes. With a `claim`, only while that worker still holds the run (one
-   * that lost it fails nothing); with null, only while no worker does. With
-   * `task`, only while that claim still holds the run's task (`fenced`).
-   * Whether it failed the run.
+   * that lost it fails nothing); with null, only while no worker does.
+   * Whether it failed the run. With `task`, `DreamerLostClaim` once that
+   * claim no longer holds the run's task.
    */
   static async markFailed(params: {
     id: string;
@@ -363,7 +381,8 @@ class DreamerRunModel {
     task?: TaskClaim;
   }): Promise<boolean> {
     const table = schema.dreamerRunsTable;
-    return fenced(params.task, false, async (tx) => {
+    return withDbTransaction(async (tx) => {
+      await holdRunTask(tx, params.task);
       const failed = await tx
         .update(table)
         .set({
@@ -405,13 +424,11 @@ class DreamerRunModel {
    * (`FOR SHARE`) until the output is stored: a record published over
    * meanwhile waits, and then takes its changed entries out of what was
    * linked. `state` is the done run's state, of the records that stood.
-   * False, and nothing stored, when the worker no longer holds the claim.
+   * `DreamerLostClaim`, and nothing stored, when the worker no longer holds
+   * the run.
    */
   static async saveOutput(params: {
-    runId: string;
-    claim: string;
-    /** The claim of the run's task, as for every write of the job (`fenced`). */
-    task?: TaskClaim;
+    lease: DreamerRunLease;
     organizationId: string;
     evidence: Record<string, DreamerEvidenceVersion> | null;
     /**
@@ -453,25 +470,14 @@ class DreamerRunModel {
     state: (standing: ReadonlySet<string>) => Record<string, unknown>;
     /** What the run could not do, kept on the done run for people to read. */
     notice?: string | null;
-  }): Promise<boolean> {
-    const { runId, organizationId } = params;
+  }): Promise<void> {
+    const { organizationId } = params;
+    const runId = params.lease.id;
     // A millisecond apart: the read side sorts by creation time, and so
     // keeps the job's order.
     const base = Date.now();
-    return fenced(params.task, false, async (tx) => {
+    await fenced(params.lease, async (tx) => {
       const runs = schema.dreamerRunsTable;
-      const [held] = await tx
-        .select({ id: runs.id })
-        .from(runs)
-        .where(
-          and(
-            eq(runs.id, runId),
-            eq(runs.status, "running"),
-            eq(runs.claimToken, params.claim),
-          ),
-        )
-        .for("update");
-      if (!held) return false;
 
       const standing = await standingRecords(tx, {
         organizationId,
@@ -622,7 +628,6 @@ class DreamerRunModel {
           finishedAt: new Date(),
         })
         .where(eq(runs.id, runId));
-      return true;
     });
   }
 }
@@ -657,36 +662,20 @@ function plusTokens(
 }
 
 /**
- * Who writes to a run: the worker of `claim`, and with `task`, only while
- * that claim still holds the run's task (`fenced`).
- */
-type RunHold = { id: string; claim: string; task?: TaskClaim };
-
-/**
- * `write` in one transaction, after the task's row is locked and found still
- * held by `task` (the fence `claim` takes too, in the same order: task, then
- * run): a worker whose task was swept writes nothing to the run, even before
- * another worker claims it. `lost` when the claim does not hold the task.
+ * `write` in one transaction (one that may write evidence), after the run's
+ * task row and then its row are locked and found still the lease's (the
+ * order `claim` takes them in): a worker whose task was swept, or whose
+ * claim went, writes nothing to the run, even before another worker claims
+ * it, and gets `DreamerLostClaim`.
  */
 async function fenced<T>(
-  task: TaskClaim | undefined,
-  lost: T,
-  write: (tx: Transaction) => Promise<T>,
+  lease: DreamerRunLease,
+  write: (tx: Transaction, run: { organizationId: string }) => Promise<T>,
 ): Promise<T> {
-  return withDbTransaction(async (tx) => {
-    if (task && !(await TaskModel.lockHeld(tx, task))) return lost;
-    return write(tx);
+  return dreamerTransaction(async (tx) => {
+    await holdRunTask(tx, lease.task);
+    return write(tx, await holdRun(tx, lease));
   });
-}
-
-/** The run, while the worker of `claim` holds it. */
-function held(params: { id: string; claim: string }) {
-  const table = schema.dreamerRunsTable;
-  return and(
-    eq(table.id, params.id),
-    eq(table.status, "running"),
-    eq(table.claimToken, params.claim),
-  );
 }
 
 /** Everything but the job's own state, which is the job's alone. */

@@ -775,7 +775,7 @@ describe("the Miner in batches", () => {
     ]);
   });
 
-  test("batches that fail with no results are sent once more, then the Miner calls the model for what is left", async ({
+  test("batches that fail with an error for every request are sent once more, then the Miner calls the model for what is left", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -789,7 +789,7 @@ describe("the Miner in batches", () => {
     });
     const openRouter = fakeOpenRouter({
       script: ["failed"],
-      resultsNeverReady: true,
+      answer: () => FAILED,
     });
     const runId = await world.createRun();
 
@@ -942,7 +942,7 @@ describe("the Miner in batches", () => {
     await expect(
       advanceMinerBatch({
         organizationId: world.organization.id,
-        runId,
+        lease: { id: runId, claim },
         state,
         save: async (addTokens) => {
           if (state.minerBatch.slots.some((s) => s.status === "collected")) {
@@ -1270,19 +1270,21 @@ describe("the Miner in batches", () => {
       world.organization.id,
       null,
     );
+    if (!claimed) throw new Error("the run was not claimed");
+    const { claim } = claimed;
     const state = await startMinerBatch({
       organizationId: world.organization.id,
       sessions: sessions.map(({ id }) => id),
+      lease: { id: runId, claim },
     });
-    if (!claimed || !state) throw new Error("no batch stage");
-    const { claim } = claimed;
+    if (!state) throw new Error("no batch stage");
     await DreamerRunModel.saveState({ id: runId, claim, state, records: [] });
 
     const crash = new Error("the worker stopped");
     await expect(
       advanceMinerBatch({
         organizationId: world.organization.id,
-        runId,
+        lease: { id: runId, claim },
         state,
         save: async (addTokens) => {
           if (state.minerBatch.slots.some((s) => s.status === "submitted")) {
@@ -1523,7 +1525,7 @@ describe("the Miner in batches, when its key fails", () => {
     await expect(
       advanceMinerBatch({
         organizationId: world.organization.id,
-        runId,
+        lease: { id: runId, claim },
         state,
         save: async (addTokens) => {
           await DreamerRunModel.saveState({
@@ -1758,6 +1760,42 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
 });
 
 describe("the Miner in batches, with results it cannot read in full", () => {
+  test("a finished batch whose results do not come is waited for to its deadline, then its sessions fail: its answers are never taken as none", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const world = await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const openRouter = fakeOpenRouter({ resultsNeverReady: true });
+      const runId = await world.createRun();
+      for (let k = 0; k < 8; k++) await stepRescheduled(runId);
+      expect(await runRow(runId)).toMatchObject({ status: "running" });
+
+      later(26 * 60 * 60_000);
+      await stepUntilEnded(runId);
+
+      expect(openRouter.posts).toBe(1);
+      expect(openRouter.chat).not.toContain(MINER_MODEL);
+      expect(await minerRows()).toEqual([]);
+      expect(await runRow(runId)).toMatchObject({
+        status: "done",
+        sessionsFailed: 3,
+      });
+      // The run says why its sessions were not reviewed.
+      expect((await runRow(runId)).error).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("result pages that break off are read again later; past the deadline the batch is left unread: nothing counted as failed or sent again", async ({
     makeOrganization,
     makeUser,

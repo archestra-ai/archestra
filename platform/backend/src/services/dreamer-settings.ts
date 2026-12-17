@@ -127,7 +127,8 @@ export async function getDreamerRepoAccess(
 /**
  * The App must be a GitHub App config of the organization the caller may
  * read: a personal access token cannot be narrowed to one repository. The
- * allowlist is stored canonical, and empty as null (any repository).
+ * allowlist is stored canonical, and empty as null: no repository is cloned
+ * with the App, public ones still anonymously.
  */
 export async function putDreamerRepoAccess(params: {
   organizationId: string;

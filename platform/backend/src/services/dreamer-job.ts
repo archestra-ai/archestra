@@ -23,10 +23,12 @@ import {
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
+import { DreamerLostClaim, type DreamerRunLease } from "@/models/dreamer-write";
 import { enqueueDreamerRun } from "@/services/dreamer";
 import { canonicalRepoOf } from "@/services/dreamer-canonical-repo";
 import {
   type CuratorProgress,
+  curatorDependencies,
   curatorPublication,
   runCuratorStage,
 } from "@/services/dreamer-curator";
@@ -85,11 +87,14 @@ import {
  *    proposal with its support measured against every eligible piece of the
  *    window and the citations it was made from.
  *
- * The run is the worker's while it holds its claim: every write of the job
- * checks it, and a worker that lost it stops without a word. The core's
- * state is saved on the run after every answer, so a run whose worker
- * stopped resumes where it was. Prompts and answers are never logged: they
- * hold what people did in their sessions.
+ * The run is the worker's while it holds its claim and its task's: every
+ * write of the job checks both in its own transaction, and so does the job
+ * before every model call it pays for; a worker that lost them
+ * (`DreamerLostClaim`) stops without a word. The core's state is saved on
+ * the run after every answer, so a run whose worker stopped resumes where
+ * it was, once the evidence its state quotes is found still standing.
+ * Prompts and answers are never logged: they hold what people did in their
+ * sessions.
  */
 class DreamerJob {
   /**
@@ -141,7 +146,10 @@ class DreamerJob {
         });
       } catch (error) {
         if (signal.aborted || error instanceof TaskReschedule) throw error;
-        if (error instanceof RunScrubbedError) {
+        // Its claim went: a retraction scrubbed the run (then it starts
+        // again, when its task is still this worker's) or another worker
+        // took the run or its task (then `claim` refuses it).
+        if (error instanceof DreamerLostClaim) {
           if (restarts < MAX_RESTARTS) {
             logger.info(
               { runId: run.id },
@@ -150,12 +158,7 @@ class DreamerJob {
             continue;
           }
           // Only a run nobody holds: one another worker took stays its own.
-          await DreamerRunModel.markFailed({
-            id: run.id,
-            error: "The run kept losing the evidence it read",
-            claim: null,
-            task: params.task,
-          });
+          if (!(await failUnheld(run.id, params.task))) return;
           return this.deleteOrphanBatches({ endedRunId: run.id });
         }
         // The message of an unexpected error may quote session data or a
@@ -165,23 +168,23 @@ class DreamerJob {
             ? error.message
             : unexpectedFailure(error);
         logger.warn({ runId: run.id, error: message }, "Dreamer run failed");
-        const failed = await DreamerRunModel.markFailed({
-          id: run.id,
-          error: message,
-          claim,
-          task: params.task,
-        });
+        let failed: boolean;
+        try {
+          failed = await DreamerRunModel.markFailed({
+            id: run.id,
+            error: message,
+            claim,
+            task: params.task,
+          });
+        } catch (lost) {
+          // Its task went to another worker: the run is that worker's.
+          if (lost instanceof DreamerLostClaim) return;
+          throw lost;
+        }
         // The claim went meanwhile: a retraction scrubbed the run (then it
         // starts again, as above) or another worker took it.
         if (!failed && restarts < MAX_RESTARTS) continue;
-        if (!failed) {
-          await DreamerRunModel.markFailed({
-            id: run.id,
-            error: "The run kept losing the evidence it read",
-            claim: null,
-            task: params.task,
-          });
-        }
+        if (!failed && !(await failUnheld(run.id, params.task))) return;
         return this.deleteOrphanBatches({ endedRunId: run.id });
       }
       logger.info({ runId: run.id }, "Dreamer run done");
@@ -229,19 +232,28 @@ class DreamerJob {
     signal: AbortSignal;
   }): Promise<void> {
     const { scope, signal } = params;
+    const lease = leaseOf(scope);
+    // Throws `DreamerLostClaim` when the run is not the worker's any more,
+    // or a record the state quotes was taken back (the run then starts
+    // again from its records).
     const checkpoint = async (
       state: JobState | MinerBatchState,
       addTokens?: { inputTokens: number; outputTokens: number },
     ) => {
-      const saved = await DreamerRunModel.saveState({
-        id: scope.runId,
-        claim: scope.claim,
-        task: scope.task,
+      await DreamerRunModel.saveState({
+        ...lease,
         state,
-        records: "evidence" in state ? Object.keys(state.evidence) : [],
+        records:
+          "evidence" in state
+            ? [
+                ...Object.keys(state.evidence),
+                ...(state.stage === "curator"
+                  ? curatorDependencies(state.curator)
+                  : []),
+              ]
+            : [],
         addTokens,
       });
-      if (!saved) throw new RunScrubbedError();
     };
     let state: JobState | MinerBatchState | null =
       isJobState(params.saved) || isMinerBatchState(params.saved)
@@ -255,6 +267,10 @@ class DreamerJob {
     ) {
       state = { ...state, curator: undefined };
     }
+    // A restored state is checked, as a checkpoint checks it, before any of
+    // its prompts is sent again: evidence taken back since it was saved
+    // (and not scrubbed with it) never reaches a model.
+    if (state && state.stage !== "miner") await checkpoint(state);
     if (!state) {
       // A run saved by the job before lanes restarts its Grouper: its
       // sessions were mined already.
@@ -273,13 +289,12 @@ class DreamerJob {
             startMinerBatch({
               organizationId: scope.organizationId,
               sessions: codingSessionIds,
+              lease,
             }),
           );
       if (batch) {
         await DreamerRunModel.startMining({
-          id: scope.runId,
-          claim: scope.claim,
-          task: scope.task,
+          ...lease,
           sessions: codingSessionIds.length,
         });
         state = batch;
@@ -295,20 +310,10 @@ class DreamerJob {
       const step = await minerModel(() =>
         advanceMinerBatch({
           organizationId: scope.organizationId,
-          runId: scope.runId,
+          lease,
           state: batch,
           save: (addTokens) => checkpoint(batch, addTokens),
-          heartbeat: async () => {
-            if (
-              !(await DreamerRunModel.touch({
-                id: scope.runId,
-                claim: scope.claim,
-                task: scope.task,
-              }))
-            ) {
-              throw new RunScrubbedError();
-            }
-          },
+          heartbeat: () => DreamerRunModel.touch(lease),
           signal,
         }),
       );
@@ -365,61 +370,71 @@ class DreamerJob {
     signal: AbortSignal;
   }): Promise<void> {
     const { scope } = params;
-    const held = { id: scope.runId, claim: scope.claim };
+    const lease = leaseOf(scope);
     await DreamerRunModel.startMining({
-      ...held,
-      task: scope.task,
+      ...lease,
       sessions: params.codingSessionIds.length,
     });
     if (params.codingSessionIds.length === 0) return;
     const settled = params.settled ?? {};
     const resolved = await minerModel(() => resolveMiner(scope.organizationId));
+    // A worker that lost the run pays for no more reviews: each call is
+    // admitted first, and the first loss stops every session in flight.
+    const stop = new AbortController();
+    const signal = AbortSignal.any([params.signal, stop.signal]);
+    let lost: DreamerLostClaim | undefined;
     const ask: MinerAsk = async (call) => {
+      await DreamerRunModel.admit(lease);
       const answer = await resolved(call);
       await DreamerRunModel.addTokens({
-        ...held,
+        ...lease,
         stage: "miner",
         usage: answer.usage,
       });
       return answer;
     };
     const queue = [...params.codingSessionIds];
+    const review = async (codingSessionId: string) => {
+      let outcome: "succeeded" | "skipped" | "failed";
+      try {
+        outcome =
+          settled[codingSessionId] ??
+          (await mineSession({ codingSessionId, ask, signal, lease }));
+      } catch (error) {
+        if (signal.aborted || error instanceof DreamerLostClaim) throw error;
+        outcome = "failed";
+        // The message of the error may quote the session.
+        logger.warn(
+          {
+            runId: scope.runId,
+            codingSessionId,
+            errorName: error instanceof Error ? error.name : typeof error,
+          },
+          "Dreamer run: the Miner skipped a session",
+        );
+      }
+      await DreamerRunModel.addMined({ ...lease, outcome });
+    };
     const worker = async () => {
       for (
         let codingSessionId = queue.shift();
-        codingSessionId !== undefined;
+        codingSessionId !== undefined && !lost;
         codingSessionId = queue.shift()
       ) {
-        let outcome: "succeeded" | "skipped" | "failed";
         try {
-          outcome =
-            settled[codingSessionId] ??
-            (await mineSession({
-              codingSessionId,
-              ask,
-              signal: params.signal,
-            }));
+          await review(codingSessionId);
         } catch (error) {
-          if (params.signal.aborted) throw error;
-          outcome = "failed";
-          // The message of the error may quote the session.
-          logger.warn(
-            {
-              runId: scope.runId,
-              codingSessionId,
-              errorName: error instanceof Error ? error.name : typeof error,
-            },
-            "Dreamer run: the Miner skipped a session",
-          );
-        }
-        // A worker that lost the run pays for no more reviews.
-        if (!(await DreamerRunModel.addMined({ ...held, outcome }))) {
+          // A sibling's loss aborted this one: the loss is what ends the run.
+          if (lost && signal.aborted && !params.signal.aborted) return;
+          if (!(error instanceof DreamerLostClaim)) throw error;
+          lost ??= error;
           queue.length = 0;
-          throw new RunScrubbedError();
+          stop.abort();
         }
       }
     };
     await Promise.all(Array.from({ length: MINER_CONCURRENCY }, worker));
+    if (lost) throw lost;
   }
 
   /**
@@ -749,10 +764,8 @@ class DreamerJob {
     const lastDone = await DreamerRunModel.findLastDoneState(
       scope.organizationId,
     );
-    const saved = await DreamerRunModel.saveOutput({
-      runId: scope.runId,
-      claim: scope.claim,
-      task: scope.task,
+    await DreamerRunModel.saveOutput({
+      lease: leaseOf(scope),
       organizationId: scope.organizationId,
       evidence: state.evidence,
       // An earlier insight gets only the entries this run added to it.
@@ -783,7 +796,6 @@ class DreamerJob {
           ],
         }) satisfies DoneState,
     });
-    if (!saved) throw new RunScrubbedError();
   }
 }
 
@@ -976,12 +988,32 @@ class DreamerEmbeddingsRequiredError extends DreamerRunError {
   override name = "DreamerEmbeddingsRequiredError";
 }
 
+/** The worker's hold on the run, as every fenced write takes it. */
+function leaseOf(scope: RunScope): DreamerRunLease {
+  return { id: scope.runId, claim: scope.claim, task: scope.task };
+}
+
 /**
- * The run's state was dropped while the worker held it (a piece it quotes
- * was retracted), or another worker took the run: the worker starts again
- * only when the run is free.
+ * Fail the run only while no worker holds it: one another worker took stays
+ * its own. False when the task went to another worker meanwhile.
  */
-class RunScrubbedError extends Error {}
+async function failUnheld(
+  runId: string,
+  task: TaskClaim | undefined,
+): Promise<boolean> {
+  try {
+    await DreamerRunModel.markFailed({
+      id: runId,
+      error: "The run kept losing the evidence it read",
+      claim: null,
+      task,
+    });
+    return true;
+  } catch (error) {
+    if (error instanceof DreamerLostClaim) return false;
+    throw error;
+  }
+}
 
 /** The model calls of one step, and what to do with an answer with no JSON. */
 class Calls {
@@ -1004,16 +1036,18 @@ class Calls {
   }): Promise<T> {
     const { call, signal, apply } = params;
     const { scope, stage, ask } = this.params;
-    const held = { id: scope.runId, claim: scope.claim };
+    const lease = leaseOf(scope);
     for (let attempt = 1; ; attempt++) {
       const started = Date.now();
       let answer: string;
+      // A worker that lost the run pays for no more calls.
+      await DreamerRunModel.admit(lease);
       try {
         const turn = await ask({ prompt: call.prompt, signal });
         answer = turn.text;
-        await DreamerRunModel.addTokens({ ...held, stage, usage: turn.usage });
+        await DreamerRunModel.addTokens({ ...lease, stage, usage: turn.usage });
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted || error instanceof DreamerLostClaim) throw error;
         throw new DreamerRunError(
           `The model call ${call.id} failed: ${error instanceof Error ? error.message : String(error)}`,
         );
@@ -1028,10 +1062,9 @@ class Calls {
         },
         "Dreamer model call",
       );
+      let applied: T;
       try {
-        const applied = apply(answer);
-        await DreamerRunModel.addCall(held);
-        return applied;
+        applied = apply(answer);
       } catch (error) {
         const code = codeOf(error);
         if (code === NO_JSON && attempt === 1) {
@@ -1047,6 +1080,8 @@ class Calls {
             : `The dreamer core could not apply the answer to ${call.id} (${code ?? "unknown error"})`,
         );
       }
+      await DreamerRunModel.addCall(lease);
+      return applied;
     }
   }
 }
@@ -1107,6 +1142,7 @@ async function planLanes(params: {
   const needed = new Set(first.embeddings_required);
   const embedded = insights.filter((insight) => needed.has(insight.id));
   let vectors: Array<number[] | null>;
+  await DreamerRunModel.admit(leaseOf(scope));
   try {
     vectors = await embedBatchRaw(
       scope.organizationId,

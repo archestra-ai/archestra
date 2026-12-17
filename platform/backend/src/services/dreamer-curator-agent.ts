@@ -310,6 +310,12 @@ export async function startCuratorRelay(params: {
       lastTurn = slot;
       return sortedReply(replyOf(kept));
     }
+    try {
+      await params.turns?.admit();
+    } catch (error) {
+      fail({ kind: "store_failed", cause: error });
+      return errorReply("the turn was not kept");
+    }
     let turn: CuratorTurnRecord;
     try {
       turn = await relayChatTurn(

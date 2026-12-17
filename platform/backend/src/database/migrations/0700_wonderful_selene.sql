@@ -20,6 +20,7 @@ CREATE TABLE "dreamer_tombstones" (
 	"piece_key" text NOT NULL,
 	"reason" text NOT NULL,
 	"prompt_hashes" text[],
+	"direct" boolean DEFAULT false NOT NULL,
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "dreamer_tombstones_organization_id_user_id_piece_key_pk" PRIMARY KEY("organization_id","user_id","piece_key")
 );
@@ -52,60 +53,48 @@ CREATE INDEX "dreamer_records_session_class_idx" ON "dreamer_records" USING btre
 CREATE INDEX "dreamer_tombstones_session_class_idx" ON "dreamer_tombstones" USING btree ("organization_id","user_id",regexp_replace("piece_key", '(-c[0-9]+)+$', ''));--> statement-breakpoint
 ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_grouper_model_id_models_id_fk" FOREIGN KEY ("grouper_model_id") REFERENCES "public"."models"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_github_app_config_id_credential_definitions_id_fk" FOREIGN KEY ("github_app_config_id") REFERENCES "public"."credential_definitions"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
--- A deleted record tombstones its piece, with the hashes of its prompts, so
--- evidence an owner removed (also through a v1 worker) never comes back; a
--- re-mine replacing the record opts out with SET LOCAL dreamer.supersede =
--- 'on'. A delete cascading from the person or the organization leaves
--- nothing to tombstone.
-CREATE FUNCTION "dreamer_records_tombstone"() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF current_setting('dreamer.supersede', true) IS DISTINCT FROM 'on' THEN
-    INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "prompt_hashes")
-    SELECT OLD."organization_id", OLD."user_id", OLD."session_id", 'deleted', OLD."prompt_hashes"
-    WHERE EXISTS (SELECT 1 FROM "user" u WHERE u."id" = OLD."user_id")
-      AND EXISTS (SELECT 1 FROM "organization" o WHERE o."id" = OLD."organization_id")
-    ON CONFLICT DO NOTHING;
-  END IF;
-  RETURN NULL;
-END;
-$$;--> statement-breakpoint
-CREATE TRIGGER "dreamer_records_tombstone" AFTER DELETE ON "dreamer_records" FOR EACH ROW EXECUTE FUNCTION "dreamer_records_tombstone"();--> statement-breakpoint
 -- What a tombstone withdraws, the one rule every reader and remover of
 -- evidence applies (dreamerWithdrawnSql, models/dreamer-evidence.ts): of the
 -- same person, a piece of the same session (its key with every trailing
 -- -c<digits> stripped) when the tombstone's prompts are unknown (NULL: it
 -- withdraws every cut), the piece's own are (it may hold one), the two share
--- a prompt, or it is the tombstoned key itself and either side names no
--- prompt. A piece whose prompts are known is never withdrawn by its key alone
--- from a tombstone whose prompts are known: only a shared prompt does.
-CREATE FUNCTION "dreamer_withdraws"("tombstone_key" text, "tombstone_hashes" text[], "piece_key" text, "piece_hashes" text[]) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+-- a prompt, or it is the tombstoned key itself and either the piece itself
+-- was taken back (direct: its prompts may hash apart once the reader cuts the
+-- session anew) or either side names no prompt. A piece whose prompts are
+-- known is withdrawn by a sibling's withdrawal (not direct) only through a
+-- shared prompt.
+CREATE FUNCTION "dreamer_withdraws"("tombstone_key" text, "tombstone_hashes" text[], "tombstone_direct" boolean, "piece_key" text, "piece_hashes" text[]) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT regexp_replace("tombstone_key", '(-c[0-9]+)+$', '') = regexp_replace("piece_key", '(-c[0-9]+)+$', '')
     AND ("tombstone_hashes" IS NULL
       OR "piece_hashes" IS NULL
       OR "tombstone_hashes" && "piece_hashes"
       OR ("tombstone_key" = "piece_key"
-        AND NOT (cardinality("tombstone_hashes") > 0 AND cardinality("piece_hashes") > 0)))
+        AND ("tombstone_direct"
+          OR NOT (cardinality("tombstone_hashes") > 0 AND cardinality("piece_hashes") > 0))))
 $$;--> statement-breakpoint
 -- What of a piece a tombstone that withdraws it takes (the tombstone the
 -- piece's own record gets): all the piece holds (NULL when unknown) when the
--- tombstone's prompts are unknown or it names the piece's key without
--- comparable prompts; the tombstone's when the piece's are unknown; else the
--- prompts they share.
-CREATE FUNCTION "dreamer_withheld"("tombstone_key" text, "tombstone_hashes" text[], "piece_key" text, "piece_hashes" text[]) RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+-- tombstone's prompts are unknown or it names the piece's key and has no
+-- comparable prompts; the tombstone's when the piece's are unknown (a
+-- direct tombstone of known prompts is not widened to all by a record of
+-- unknown ones); all the piece holds when it names the piece's key and is
+-- direct; else the prompts they share.
+CREATE FUNCTION "dreamer_withheld"("tombstone_key" text, "tombstone_hashes" text[], "tombstone_direct" boolean, "piece_key" text, "piece_hashes" text[]) RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT CASE
     WHEN "tombstone_hashes" IS NULL
       OR ("tombstone_key" = "piece_key"
         AND NOT (cardinality("tombstone_hashes") > 0 AND cardinality("piece_hashes") > 0))
       THEN "piece_hashes"
     WHEN "piece_hashes" IS NULL THEN "tombstone_hashes"
+    WHEN "tombstone_key" = "piece_key" AND "tombstone_direct" THEN "piece_hashes"
     ELSE ARRAY(SELECT h FROM unnest("piece_hashes") h WHERE h = ANY("tombstone_hashes"))
   END
 $$;--> statement-breakpoint
 -- Evidence reconcile, the same steps as reconcileDreamerEvidence
 -- (models/dreamer-evidence.ts). 1: a piece the miner state has a record for
 -- but dreamer_records has not was deleted by its owner.
-INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason")
-SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'deleted'
+INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "direct")
+SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'deleted', true
 FROM "coding_sessions" cs
 CROSS JOIN LATERAL jsonb_each(
   CASE WHEN jsonb_typeof(cs."miner_state" -> 'pieces') = 'object'
@@ -120,8 +109,8 @@ WHERE jsonb_typeof(piece.value -> 'record') = 'object'
   )
 ON CONFLICT DO NOTHING;--> statement-breakpoint
 -- 2: a piece the Miner skipped as private.
-INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason")
-SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'skipped'
+INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "direct")
+SELECT DISTINCT cs."organization_id", cs."user_id", piece.key, 'skipped', true
 FROM "coding_sessions" cs
 CROSS JOIN LATERAL jsonb_each(
   CASE WHEN jsonb_typeof(cs."miner_state" -> 'pieces') = 'object'
@@ -132,19 +121,20 @@ ON CONFLICT DO NOTHING;--> statement-breakpoint
 -- 3: no record a tombstone withdraws stays. First each gets a tombstone of
 -- its own with what they take of it (a tombstone whose prompts are unknown
 -- withdraws them all), merged into any it had (NULL stays NULL), then it is
--- deleted; its links cascade. The same two statements as
--- withdrawalStatements (models/dreamer-evidence.ts).
+-- deleted; its links cascade. The same two statements as enforceWithdrawals
+-- (models/dreamer-evidence.ts). The delete trigger below is created after
+-- these steps: what they delete is tombstoned already.
 INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "prompt_hashes")
 SELECT r."organization_id", r."user_id", r."session_id",
   CASE WHEN bool_or(t."reason" = 'skipped') THEN 'skipped' ELSE 'deleted' END,
-  CASE WHEN bool_or("dreamer_withheld"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes") IS NULL) THEN NULL
+  CASE WHEN bool_or("dreamer_withheld"(t."piece_key", t."prompt_hashes", t."direct", r."session_id", r."prompt_hashes") IS NULL) THEN NULL
     ELSE coalesce(array_agg(DISTINCT w.h ORDER BY w.h) FILTER (WHERE w.h IS NOT NULL), '{}')
   END
 FROM "dreamer_records" r
 JOIN "dreamer_tombstones" t
   ON t."organization_id" = r."organization_id" AND t."user_id" = r."user_id"
-  AND "dreamer_withdraws"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes")
-LEFT JOIN LATERAL unnest("dreamer_withheld"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes")) w(h) ON true
+  AND "dreamer_withdraws"(t."piece_key", t."prompt_hashes", t."direct", r."session_id", r."prompt_hashes")
+LEFT JOIN LATERAL unnest("dreamer_withheld"(t."piece_key", t."prompt_hashes", t."direct", r."session_id", r."prompt_hashes")) w(h) ON true
 GROUP BY r."organization_id", r."user_id", r."session_id", r."prompt_hashes"
 ON CONFLICT ("organization_id", "user_id", "piece_key") DO UPDATE SET "prompt_hashes" = CASE
   WHEN "dreamer_tombstones"."prompt_hashes" IS NULL OR excluded."prompt_hashes" IS NULL THEN NULL
@@ -154,7 +144,7 @@ DELETE FROM "dreamer_records" r
 WHERE EXISTS (
   SELECT 1 FROM "dreamer_tombstones" t
   WHERE t."organization_id" = r."organization_id" AND t."user_id" = r."user_id"
-    AND "dreamer_withdraws"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes")
+    AND "dreamer_withdraws"(t."piece_key", t."prompt_hashes", t."direct", r."session_id", r."prompt_hashes")
 );--> statement-breakpoint
 -- 4: snapshot every proposal's citations from its lessons' entries and
 -- insights; [] when no record is left. The repo expression is
@@ -218,4 +208,55 @@ SET "pieces" = coalesce((
     WHERE ie."insight_id" = l."target_id"
   ) d
 ), '[]'::jsonb)
-WHERE l."target_type" = 'insight' AND l."pieces" IS NULL;
+WHERE l."target_type" = 'insight' AND l."pieces" IS NULL;--> statement-breakpoint
+-- A deleted record tombstones its piece, directly, with the hashes of its
+-- prompts, merged into any tombstone it had (NULL stays NULL), so evidence
+-- deleted outside the evidence boundary never comes back. The boundary
+-- tombstones what it deletes itself (or, for a re-mine replacing the record,
+-- nothing) and sets dreamer.accounted = 'on' around its deletes. A delete
+-- cascading from the person or the organization leaves nothing to tombstone.
+CREATE FUNCTION "dreamer_records_tombstone"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('dreamer.accounted', true) IS DISTINCT FROM 'on' THEN
+    INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "prompt_hashes", "direct")
+    SELECT OLD."organization_id", OLD."user_id", OLD."session_id", 'deleted', OLD."prompt_hashes", true
+    WHERE EXISTS (SELECT 1 FROM "user" u WHERE u."id" = OLD."user_id")
+      AND EXISTS (SELECT 1 FROM "organization" o WHERE o."id" = OLD."organization_id")
+    ON CONFLICT ("organization_id", "user_id", "piece_key") DO UPDATE SET
+      "prompt_hashes" = CASE
+        WHEN "dreamer_tombstones"."prompt_hashes" IS NULL OR excluded."prompt_hashes" IS NULL THEN NULL
+        ELSE ARRAY(SELECT DISTINCT h FROM unnest("dreamer_tombstones"."prompt_hashes" || excluded."prompt_hashes") h ORDER BY h)
+      END,
+      "direct" = true;
+  END IF;
+  RETURN NULL;
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "dreamer_records_tombstone" AFTER DELETE ON "dreamer_records" FOR EACH ROW EXECUTE FUNCTION "dreamer_records_tombstone"();--> statement-breakpoint
+-- Only dreamer v2 writes evidence: records and the links of insights and
+-- lessons to their entries. A v2 transaction says so with SET LOCAL
+-- dreamer.v2 = 'on' (enableDreamerWrites, models/dreamer-write.ts); a write
+-- a cascade makes (deleting a person, an organization, an insight or a
+-- lesson) passes too. ROLLOUT: an older (v1) pod still running during the
+-- rolling deploy fails every such write, in a transaction that keeps
+-- nothing of it: its dreamer run mines no session (v1 skips a session whose
+-- record it cannot store, before it saves the session's miner state) and is
+-- marked failed when it stores its output, or ends with nothing new (a run
+-- to start again after the rollout); its record upload and record deletion
+-- answer with an error (to retry). Otherwise a v1 write would bypass the
+-- tombstones and the run fences v2 keeps.
+CREATE FUNCTION "dreamer_v2_writes_only"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF pg_trigger_depth() > 1 OR current_setting('dreamer.v2', true) = 'on' THEN
+    IF TG_OP = 'DELETE' THEN
+      RETURN OLD;
+    END IF;
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION 'dreamer evidence (%) is written only by dreamer v2: an older Archestra version is still running', TG_TABLE_NAME
+    USING ERRCODE = 'object_not_in_prerequisite_state';
+END;
+$$;--> statement-breakpoint
+CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_records" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
+CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_insight_entries" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();--> statement-breakpoint
+CREATE TRIGGER "dreamer_v2_writes_only" BEFORE INSERT OR UPDATE OR DELETE ON "dreamer_lesson_entries" FOR EACH ROW EXECUTE FUNCTION "dreamer_v2_writes_only"();

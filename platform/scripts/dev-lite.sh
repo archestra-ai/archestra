@@ -142,23 +142,26 @@ dotenv_value() {
   # a value may start on the next line, a value in quotes may go on over
   # lines (an assignment inside it is no setting), the last one wins.
   perl -e '
+    use Encode qw(decode encode);
     my ($key, $path) = @ARGV;
-    open(my $file, "<", $path) or exit 0;
+    open(my $file, "<:raw", $path) or exit 0;
     local $/;
-    my $src = <$file>;
-    $src =~ s/^\xEF\xBB\xBF//;
+    # Read as the text it is, with the white space of JavaScript, as
+    # dotenv reads it: a no-break space around a value is no part of it.
+    my $src = decode("UTF-8", scalar <$file>);
+    my $ws = "[\\t\\n\\x{0B}\\f\\r \\x{A0}\\x{1680}\\x{2000}-\\x{200A}\\x{2028}\\x{2029}\\x{202F}\\x{205F}\\x{3000}\\x{FEFF}]";
     $src =~ s/\r\n?/\n/g;
     my $out;
-    while ($src =~ /^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*\x27(?:\\\x27|[^\x27])*\x27|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$/mg) {
+    while ($src =~ /^$ws*(?:export$ws+)?([A-Za-z0-9_.-]+)(?:$ws*=$ws*?|:$ws+?)($ws*\x27(?:\\\x27|[^\x27])*\x27|$ws*"(?:\\"|[^"])*"|$ws*`(?:\\`|[^`])*`|[^#\r\n]+)?$ws*(?:#[^\n\r\x{2028}\x{2029}]*)?$/mg) {
       my ($name, $value) = ($1, defined $2 ? $2 : "");
       next unless $name eq $key;
-      $value =~ s/^\s+|\s+$//g;
+      $value =~ s/^$ws+|$ws+$//g;
       my $quote = substr($value, 0, 1);
       $value =~ s/^([\x27"`])([\s\S]*)\1$/$2/mg;
       if ($quote eq "\"") { $value =~ s/\\n/\n/g; $value =~ s/\\r/\r/g; }
       $out = $value;
     }
-    print $out if defined $out;
+    print encode("UTF-8", $out) if defined $out;
   ' "$1" "$ENV_FILE"
 }
 
@@ -342,7 +345,7 @@ lite_kubeconfig() {
   # A resume starts the stack as it was: the kubeconfig kept, never one
   # given in the environment of whoever resumes it (a relative path there
   # names a file of another folder).
-  if [ "${KUBECONFIG_KEPT_ONLY:-0}" = 1 ]; then
+  if [ "${STACK_AS_KEPT:-0}" = 1 ]; then
     if [ -f "$STATE_DIR/kubeconfig-path" ]; then cat "$STATE_DIR/kubeconfig-path"; fi
     return
   fi
@@ -725,7 +728,16 @@ start_backend() {
   # (the API's former port): a .env copied from another checkout names 9000,
   # which another stack may hold. Each stack gets its own port; a host named
   # there (host.docker.internal, for containers) stays.
-  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=$(printf '%q' "$(internal_api_url)")"
+  # The address the backend gives containers for its API: a resume keeps
+  # the stack's, whatever the environment of whoever resumes it says.
+  local internal
+  if [ "${STACK_AS_KEPT:-0}" = 1 ] && [ -s "$STATE_DIR/internal-api-url" ]; then
+    internal="$(cat "$STATE_DIR/internal-api-url")"
+  else
+    internal="$(internal_api_url)"
+  fi
+  printf '%s\n' "$internal" > "$STATE_DIR/internal-api-url"
+  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=$(printf '%q' "$internal")"
   if dev_server_mode "$(frontend_mode)"; then
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
@@ -740,7 +752,7 @@ start_backend() {
   # A resume keeps the decision of the stack: the kubeconfig kept is there
   # only while Kubernetes was on, whatever its caller's environment says.
   if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] \
-    && { [ "${KUBECONFIG_KEPT_ONLY:-0}" = 1 ] || [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" != false ]; }; then
+    && { [ "${STACK_AS_KEPT:-0}" = 1 ] || [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" != false ]; }; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
     # The path only, in a file of its own name: a kubeconfig the developer
     # keeps in the state folder is never written over.
@@ -1321,7 +1333,7 @@ cmd_resume() {
   if [ "$backend" = 1 ] && ! backend_watch && [ ! -f "$PLATFORM_DIR/backend/dist/server.mjs" ]; then
     build_backend
   fi
-  if [ "$backend" = 1 ]; then KUBECONFIG_KEPT_ONLY=1 start_backend || die "the backend did not start; the stack stays paused"; fi
+  if [ "$backend" = 1 ]; then STACK_AS_KEPT=1 start_backend || die "the backend did not start; the stack stays paused"; fi
   if [ "$frontend" != none ]; then start_frontend "$frontend" keep || die "the frontend did not start; the stack stays paused"; fi
   # Wait for what was resumed, not for a server pause never stopped; the pause
   # ends once they answer.
@@ -1461,7 +1473,8 @@ cmd_down() {
   done
   tmx kill-server 2>/dev/null || true
   # The kubeconfig kept for reloads too: the next `up` starts from none.
-  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE" "$STATE_DIR/kubeconfig-path"
+  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE" "$STATE_DIR/kubeconfig-path" \
+    "$STATE_DIR/internal-api-url"
   # Never an external database's server: PGDATA is this stack's own.
   if [ -s "$PGDATA/PG_VERSION" ] && pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
     log "stopping postgres"
@@ -1528,7 +1541,9 @@ kubernetes_state() {
 # the backend does not say that it runs, and maybe not that it failed:
 # nothing says it runs, so it counts as unavailable, and e2e says why.
 kubernetes_runs() {
-  local level="${1:-info}" waited=0 state
+  local level waited=0 state
+  # The backend reads its level in any case (backend/src/logging).
+  level="$(printf '%s' "${1:-info}" | tr '[:upper:]' '[:lower:]')"
   case "$level" in
     warn | error | fatal | silent)
       log "the backend logs at $level, which hides whether its Kubernetes runtime runs: specs that need Kubernetes skip (ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL=info runs them)"

@@ -139,7 +139,7 @@ check "e2e: a word before a start again by the watcher does not count" grep -q "
 # Above info the backend does not say that the runtime runs: nothing says
 # it does, so the specs that need it skip, with no wait, and e2e says why.
 printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
-echo "on warn" > "$BACKEND_KUBERNETES_FILE"
+echo "on WARN" > "$BACKEND_KUBERNETES_FILE"
 out="$(log() { echo "→ $*" >&2; }; e2e_output)"
 check "e2e: at log level warn Kubernetes is unavailable" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$out"
 check "and e2e says why" grep -q "ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL=info runs them" <<<"$out"
@@ -304,9 +304,9 @@ check "an off switch in .env stays off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=
 check "also after a byte order mark" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv bom $'\xef\xbb\xbfARCHESTRA_ORCHESTRATOR_ENABLED=false')"
 off_then_resume() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-resume"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" ARCHESTRA_ORCHESTRATOR_ENABLED=false; backend_start lazy >/dev/null); backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"); }
 check "a stack started with Kubernetes off resumes with it off" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_then_resume)"
-resume_elsewhere() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-elsewhere"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); cd /; ARCHESTRA_DEV_LITE_KUBECONFIG=given.kubeconfig KUBECONFIG_KEPT_ONLY=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=[^ ]*"); }
+resume_elsewhere() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-elsewhere"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); cd /; ARCHESTRA_DEV_LITE_KUBECONFIG=given.kubeconfig STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=[^ ]*"); }
 check "a resume keeps the kubeconfig of the stack, not a relative one of its caller" grep -qx "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$(resume_elsewhere)"
-resume_switched_off() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-switch"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); ARCHESTRA_ORCHESTRATOR_ENABLED=false KUBECONFIG_KEPT_ONLY=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"; cat "$STATE_DIR/kubeconfig-path"); }
+resume_switched_off() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-switch"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); ARCHESTRA_ORCHESTRATOR_ENABLED=false STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"; cat "$STATE_DIR/kubeconfig-path"); }
 check "a resume keeps Kubernetes on whatever its caller's environment says" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(resume_switched_off)"
 check "and keeps the kubeconfig" grep -qx "$given_kubeconfig" <<<"$(resume_switched_off)"
 check "also written as KEY: value" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv colon 'ARCHESTRA_ORCHESTRATOR_ENABLED: false')"
@@ -315,6 +315,9 @@ check "also in back quotes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$
 dotenv_text() { kube_start "dotenv-text-$1" eval 'ENV_FILE=$STATE_DIR/text.env; printf "%s\n" "$DOTENV_TEXT" > "$ENV_FILE"; export ARCHESTRA_DEV_LITE_KUBECONFIG='"$given_kubeconfig"; }
 check "also with its value on the next line, as dotenv reads it" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=\n"false"' dotenv_text next-line)"
 check "an assignment inside a value in quotes is no setting" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(DOTENV_TEXT=$'NOTE="a\nARCHESTRA_ORCHESTRATOR_ENABLED=false\nb"' dotenv_text quoted)"
+check "a no-break space before a comment is white space, as for dotenv" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=false\xc2\xa0# off here' dotenv_text no-break)"
+resume_internal() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-internal"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 backend_start lazy >/dev/null); unset ARCHESTRA_INTERNAL_API_BASE_URL; STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_INTERNAL_API_BASE_URL=[^ ]*"); }
+check "a resume keeps the internal API address of the stack" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:$BACKEND_PORT" <<<"$(resume_internal)"
 in_state_kubeconfig() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-own"; mkdir -p "$STATE_DIR"; printf 'apiVersion: v1\n' > "$STATE_DIR/kubeconfig"; ARCHESTRA_DEV_LITE_KUBECONFIG="$STATE_DIR/kubeconfig" lite_kubeconfig >/dev/null; cat "$STATE_DIR/kubeconfig"); }
 check "a kubeconfig kept in the state folder is not written over" grep -qx "apiVersion: v1" <<<"$(in_state_kubeconfig)"
 check "an empty kubeconfig forgets the one kept" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG=)"

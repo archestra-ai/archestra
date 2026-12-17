@@ -1,11 +1,14 @@
 "use client";
 
-// The reader's agents, each with what it has from the organization. Before
-// anything is connected the table shows where they will be: a few of the
-// agents the app connects, as an example, under one line that says so.
+// The Connect page of a person whose app is signed in: their agents, each
+// with what it has from the organization. The app connects them, so the
+// table has nothing to set up: each cell says what the agent has, and leads
+// to where that is managed.
 
-import { Check, CircleAlert } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import Link from "@/components/link";
+import { OpenAppaSolidIcon } from "@/components/openappa-icon";
 import {
   Table,
   TableBody,
@@ -19,158 +22,189 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
-import { CONNECT_CLIENTS, type ConnectClient } from "../clients";
-import { SectionTitle } from "./ready-tiles";
 import type {
   ConnectedAgent,
   ConnectOverview,
   GuardrailsMode,
 } from "./use-connect-overview";
 
-/** How many agents the example shows. */
-const EXAMPLE_ROWS = 3;
+const COLUMNS = ["MCPs", "Skills", "Guardrails", "AI Gateway"] as const;
 
 export function AgentsTable({ overview }: { overview: ConnectOverview }) {
-  const { agents, appSignedIn } = overview;
-  const connected = agents.length > 0;
+  const { agents } = overview;
+  // The computer the agents are on, where they are all on one.
+  const computers = [...new Set(agents.flatMap((agent) => agent.deviceNames))];
   return (
-    <section aria-labelledby="connect-agents-title">
-      <SectionTitle id="connect-agents-title">
-        {connected || appSignedIn ? "Your agents" : "After you connect"}
-      </SectionTitle>
-      <div className="relative mt-3 overflow-hidden rounded-2xl border bg-card shadow-xs">
-        {connected ? (
-          <AgentRows agents={agents} guardrails={overview.guardrails} />
-        ) : appSignedIn ? (
-          <p className="px-6 py-10 text-center text-sm text-muted-foreground">
-            No agents yet. The app connects each agent it finds on your
-            computer, and any you install later.
-          </p>
-        ) : (
-          <ExampleRows apps={overview.apps} />
-        )}
-      </div>
+    <section
+      aria-label="Your agents"
+      className="overflow-hidden rounded-2xl border bg-card shadow-xs"
+    >
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="h-12 w-2/5 pl-6 md:pl-6">Agent</TableHead>
+            {COLUMNS.map((column) => (
+              <TableHead key={column} className="h-12">
+                {column}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          <TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableCell
+              colSpan={COLUMNS.length + 1}
+              className="py-3 pl-6 text-xs font-semibold tracking-wide text-muted-foreground uppercase md:pl-6"
+            >
+              {computers.length === 1
+                ? `Your local agents (${computers[0]})`
+                : "Your local agents"}
+            </TableCell>
+          </TableRow>
+          {agents.length === 0 ? (
+            <TableRow className="hover:bg-transparent">
+              <TableCell
+                colSpan={COLUMNS.length + 1}
+                className="px-6 py-8 text-sm text-muted-foreground"
+              >
+                No agents yet. The app connects each agent it finds on your
+                computer, and any you install later.
+              </TableCell>
+            </TableRow>
+          ) : (
+            agents.map((agent) => (
+              <AgentRow
+                key={agent.clientId}
+                agent={agent}
+                overview={overview}
+              />
+            ))
+          )}
+        </TableBody>
+      </Table>
     </section>
   );
 }
 
-const COLUMNS = ["MCPs", "Skills", "Guardrails", "AI Gateway"] as const;
-
-function Head() {
-  return (
-    <TableHeader>
-      <TableRow className="hover:bg-transparent">
-        <TableHead className="h-12 w-2/5 pl-6 text-muted-foreground md:pl-6">
-          Agent
-        </TableHead>
-        {COLUMNS.map((column) => (
-          <TableHead key={column} className="h-12 text-muted-foreground">
-            {column}
-          </TableHead>
-        ))}
-      </TableRow>
-    </TableHeader>
-  );
-}
-
-function AgentCell({
-  client,
-  where,
+function AgentRow({
+  agent,
+  overview,
 }: {
-  client: ConnectClient;
-  where: ReactNode;
+  agent: ConnectedAgent;
+  overview: ConnectOverview;
 }) {
   return (
-    <TableCell className="py-4 pl-6 md:pl-6">
-      <div className="flex items-center gap-3">
-        <ClientIcon client={client} size={40} />
-        <div className="min-w-0">
-          <p className="truncate font-semibold">{client.label}</p>
-          <p className="truncate text-sm text-muted-foreground">{where}</p>
+    <TableRow className="hover:bg-transparent">
+      <TableCell className="py-4 pl-6 md:pl-6">
+        <div className="flex items-center gap-3">
+          <ClientIcon client={agent.client} size={40} />
+          <div className="min-w-0">
+            <p className="flex items-center gap-2">
+              <span className="truncate font-semibold">
+                {agent.client.label}
+              </span>
+              <span className={cn(CHIP, CHIP_ON, "rounded-full")}>
+                Connected
+              </span>
+            </p>
+            <p className="truncate text-sm text-muted-foreground">
+              {agent.deviceNames.length > 0
+                ? agent.deviceNames.join(", ")
+                : "Signed in to the gateway"}
+            </p>
+          </div>
         </div>
-      </div>
-    </TableCell>
-  );
-}
-
-// === Connected ===
-
-function AgentRows({
-  agents,
-  guardrails,
-}: {
-  agents: ConnectedAgent[];
-  guardrails: GuardrailsMode | null;
-}) {
-  return (
-    <Table>
-      <Head />
-      <TableBody>
-        {agents.map((agent) => (
-          <TableRow key={agent.clientId} className="hover:bg-transparent">
-            <AgentCell client={agent.client} where={<Where agent={agent} />} />
-            <TableCell>
-              <PartState agent={agent} part="tools" />
-            </TableCell>
-            <TableCell>
-              <PartState agent={agent} part="skills" />
-            </TableCell>
-            <TableCell>
-              <GuardrailsState agent={agent} mode={guardrails} />
-            </TableCell>
-            <TableCell>
-              <PartState agent={agent} part="proxy" />
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
-  );
-}
-
-/** The computers an agent is connected on. */
-function Where({ agent }: { agent: ConnectedAgent }) {
-  const names = agent.deviceNames;
-  if (names.length === 0) return <span>Signed in to the gateway</span>;
-  if (names.length === 1) return <span>{`On ${names[0]}`}</span>;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <UnstyledButton className="cursor-default rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-          {`On ${names.length} computers`}
-        </UnstyledButton>
-      </TooltipTrigger>
-      <TooltipContent>{names.join(", ")}</TooltipContent>
-    </Tooltip>
+      </TableCell>
+      <TableCell>
+        <PartChip
+          agent={agent}
+          part="tools"
+          href="/mcp/gateways"
+          on={countOf(overview.mcpServers, "MCP", "MCPs")}
+          off="No MCPs"
+        />
+      </TableCell>
+      <TableCell>
+        <PartChip
+          agent={agent}
+          part="skills"
+          href="/skills"
+          on={countOf(overview.skills, "skill", "skills")}
+          off="No skills"
+        />
+      </TableCell>
+      <TableCell>
+        <Guardrails agent={agent} mode={overview.guardrails} />
+      </TableCell>
+      <TableCell>
+        <Gateway agent={agent} />
+      </TableCell>
+    </TableRow>
   );
 }
 
 type Part = NonNullable<ConnectedAgent["parts"]>[number];
 
+/** Whether the app reported a part of the agent's setup as done. */
+function has(agent: ConnectedAgent, part: Part["part"]): boolean {
+  return (
+    agent.parts?.some(
+      (entry) => entry.part === part && entry.state === "done",
+    ) ?? false
+  );
+}
+
+/** "10 MCPs", or the bare word when the count is not the reader's to see. */
+function countOf(count: number | null, one: string, many: string): string {
+  if (count === null) return many;
+  return `${COUNT.format(count)} ${count === 1 ? one : many}`;
+}
+
+const COUNT = new Intl.NumberFormat("en-US");
+
 /**
- * One part of an agent's setup, as the app last reported it. A setup the app
- * did not make reports no parts: the cell then says nothing either way.
+ * One part of an agent's setup, as the app last reported it: what the agent
+ * has of it, as a link to where that is managed. A setup the app did not
+ * make reports no parts: the cell then says nothing either way.
  */
-function PartState({
+function PartChip({
   agent,
   part,
+  href,
+  on,
+  off,
 }: {
   agent: ConnectedAgent;
   part: Part["part"];
+  href: string;
+  on: string;
+  off: string;
 }) {
   if (!agent.parts) return <Unknown />;
   const reported = agent.parts.find((entry) => entry.part === part);
-  if (!reported) return <State tone="off">Off</State>;
-  if (reported.state === "done") return <State tone="on">On</State>;
+  if (!reported)
+    return (
+      <ChipLink href={href} className="border-dashed text-muted-foreground">
+        {off}
+      </ChipLink>
+    );
+  if (reported.state === "done")
+    return (
+      <ChipLink href={href} className={CHIP_ON}>
+        {on}
+      </ChipLink>
+    );
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <UnstyledButton className="cursor-default rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-          <State tone="step">Needs a step</State>
-        </UnstyledButton>
+        <ChipLink
+          href={href}
+          className="border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300"
+        >
+          Needs a step
+        </ChipLink>
       </TooltipTrigger>
       <TooltipContent className="max-w-xs">
         {reported.detail ?? "Open the app on your computer to finish it."}
@@ -179,11 +213,33 @@ function PartState({
   );
 }
 
+function ChipLink({
+  href,
+  className,
+  children,
+  ...props
+}: {
+  href: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      className={cn(CHIP, "hover:underline", className)}
+      {...props}
+    >
+      <span>{children}</span>
+      <ChevronRight aria-hidden className="size-3" />
+    </Link>
+  );
+}
+
 /**
  * Whether the organization's guardrails check this agent's tool calls. They
  * work through the LLM proxy; Cursor's come with its MCP gateway setup.
  */
-function GuardrailsState({
+function Guardrails({
   agent,
   mode,
 }: {
@@ -191,107 +247,60 @@ function GuardrailsState({
   mode: GuardrailsMode | null;
 }) {
   if (mode === null || !agent.parts) return <Unknown />;
-  if (mode === "off") return <State tone="off">Off</State>;
-  const done = (part: Part["part"]) =>
-    agent.parts?.some((entry) => entry.part === part && entry.state === "done");
   const reached =
-    done("proxy") || (agent.clientId === "cursor" && done("tools"));
-  if (!reached) return <State tone="off">Not enforced</State>;
-  return mode === "observe" ? (
-    <State tone="on">Observe only</State>
-  ) : (
-    <State tone="on">Enforced</State>
+    mode !== "off" &&
+    (has(agent, "proxy") ||
+      (agent.clientId === "cursor" && has(agent, "tools")));
+  return (
+    <Link
+      href="/openappa"
+      className={cn(
+        "inline-flex items-center gap-2 text-sm hover:underline",
+        reached
+          ? "text-emerald-700 dark:text-emerald-400"
+          : "text-muted-foreground",
+      )}
+    >
+      <OpenAppaSolidIcon aria-hidden className="size-4 shrink-0" />
+      <span>
+        {!reached
+          ? "Not enforced"
+          : mode === "observe"
+            ? "Observe only"
+            : "Enforced"}
+      </span>
+      <ChevronRight aria-hidden className="size-3" />
+    </Link>
   );
 }
 
-function State({
-  tone,
-  children,
-}: {
-  tone: "on" | "off" | "step";
-  children: string;
-}) {
+/** Whether the agent's model calls go through the LLM proxy. */
+function Gateway({ agent }: { agent: ConnectedAgent }) {
+  if (!agent.parts) return <Unknown />;
+  const on = has(agent, "proxy");
   return (
     <span
       className={cn(
-        "inline-flex h-5 items-center gap-1.5 align-middle text-sm",
-        tone === "off" && "text-muted-foreground",
-        tone === "step" && "text-amber-700 dark:text-amber-400",
+        CHIP,
+        "rounded-full",
+        on ? CHIP_ON : "border-transparent bg-muted text-muted-foreground",
       )}
     >
-      {tone === "on" && (
-        <Check
-          aria-hidden
-          className="size-4 text-emerald-600 dark:text-emerald-400"
-        />
-      )}
-      {tone === "step" && <CircleAlert aria-hidden className="size-4" />}
-      <span>{children}</span>
+      {on ? "On" : "Off"}
     </span>
   );
 }
 
 function Unknown() {
   return (
-    <span className="inline-flex h-5 items-center align-middle text-sm text-muted-foreground">
+    <span className="text-sm text-muted-foreground">
       <span aria-hidden>—</span>
       <span className="sr-only">Not reported</span>
     </span>
   );
 }
 
-// === Example ===
-
-/**
- * The table before anything is connected: an example, not data. It is hidden
- * from a screen reader, which gets the line over it.
- */
-function ExampleRows({ apps }: { apps: ConnectClient[] }) {
-  const examples = (apps.length > 0 ? apps : FALLBACK_APPS).slice(
-    0,
-    EXAMPLE_ROWS,
-  );
-  return (
-    <>
-      <div aria-hidden inert className="opacity-55 select-none">
-        <Table>
-          <Head />
-          <TableBody>
-            {examples.map((client) => (
-              <TableRow key={client.id} className="hover:bg-transparent">
-                <AgentCell client={client} where="On this computer" />
-                <TableCell>
-                  <ExampleChip>MCPs</ExampleChip>
-                </TableCell>
-                <TableCell>
-                  <ExampleChip>Skills</ExampleChip>
-                </TableCell>
-                <TableCell className="text-sm text-muted-foreground">
-                  Guardrails
-                </TableCell>
-                <TableCell className="text-sm text-muted-foreground">
-                  AI Gateway
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <p className="absolute top-1/2 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border bg-card px-5 py-2.5 text-center text-sm font-medium shadow-sm">
-        Your agents and computers show up here
-      </p>
-    </>
-  );
-}
-
-function ExampleChip({ children }: { children: string }) {
-  return (
-    <span className="rounded-md border border-dashed px-2.5 py-0.5 text-sm text-muted-foreground">
-      {children}
-    </span>
-  );
-}
-
-const FALLBACK_APPS = ["claude-code", "cursor", "codex"].flatMap((id) =>
-  CONNECT_CLIENTS.filter((client) => client.id === id),
-);
+const CHIP =
+  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap";
+const CHIP_ON =
+  "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300";

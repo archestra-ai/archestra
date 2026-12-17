@@ -5,23 +5,23 @@
 // agents it finds there by itself, so the page has one action, "Get the app",
 // and no per-agent setup.
 //
-// Top to bottom: the hero with that action (after the app signed in, a line
-// that says so), what the organization has ready for the agents, the reader's
-// agents (before any: an example of the table), and what the workspace does
-// with them.
+// Before the app signs in: the card with that action (the approval of the
+// app's sign-in when the app opened the page for it), and what the
+// organization has ready for the agents. Once it is signed in: the person's
+// agents, each with what it has.
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { ChartColumn, Settings } from "lucide-react";
+import { useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { readDocumentBoot } from "@/lib/document-boot";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
+import { useSearchParams } from "@/lib/navigation";
 import { AgentsTable } from "./_parts/agents-table";
 import { AppHero } from "./_parts/app-hero";
-import { FeatureCards } from "./_parts/feature-cards";
 import { ReadyTiles } from "./_parts/ready-tiles";
 import { useConnectOverview } from "./_parts/use-connect-overview";
 
@@ -29,10 +29,18 @@ export function ConnectPage() {
   usePageTitle("Connect");
   const appName = useAppName();
   const overview = useConnectOverview();
+  // The app opens the page with its sign-in request: the main card asks to
+  // approve it.
+  const signInRequest = useSearchParams().get("connectRequest");
   // Same access as the Usage page it links to.
   const { data: canSeeStatistics } = useHasPermissions(
     requiredPagePermissionsMap["/usage"] ?? {},
   );
+  // The person approved it here: the app signs in a moment later.
+  const [approved, setApproved] = useState(false);
+  const signedIn = overview.appSignedIn || approved;
+  // A request waits for its answer, whatever else is signed in.
+  const pendingRequest = approved ? null : signInRequest;
 
   return (
     <div className="mx-auto w-full max-w-7xl px-6 pt-10 pb-16 text-foreground md:px-10 lg:px-14 lg:pt-12">
@@ -64,16 +72,29 @@ export function ConnectPage() {
 
       {overview.loading ? (
         <LoadingState />
+      ) : signedIn ? (
+        // The app is signed in: the page is the person's agents. A request
+        // of another computer's app is answered above them.
+        <div className="mt-8 space-y-10">
+          {pendingRequest && (
+            <AppHero
+              overview={overview}
+              appName={appName}
+              signInRequest={pendingRequest}
+              onApproved={() => setApproved(true)}
+            />
+          )}
+          <AgentsTable overview={overview} />
+        </div>
       ) : (
         <div className="mt-8 space-y-10">
-          <AppHero overview={overview} appName={appName} />
-          <ReadyTiles overview={overview} />
-          <AgentsTable overview={overview} />
-          <FeatureCards
+          <AppHero
             overview={overview}
             appName={appName}
-            dreamerEnabled={readDocumentBoot().env.dreamerEnabled === true}
+            signInRequest={pendingRequest}
+            onApproved={() => setApproved(true)}
           />
+          <ReadyTiles overview={overview} />
         </div>
       )}
     </div>

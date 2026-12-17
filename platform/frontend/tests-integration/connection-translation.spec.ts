@@ -24,14 +24,14 @@ for (const viewport of [
   { width: 375, height: 812 },
 ]) {
   for (const translation of ["reparented", "replaced"]) {
-    test(`shows the app as connected after ${translation} translation text at ${viewport.width}px`, async ({
+    test(`shows the agents after ${translation} translation text at ${viewport.width}px`, async ({
       page,
       mswControl,
     }) => {
       await page.setViewportSize(viewport);
       await page.goto("/connection");
       await expect(
-        page.getByText("Your agents and computers show up here"),
+        page.getByRole("region", { name: "Ready for you now" }),
       ).toBeVisible();
 
       const wrapped = await page
@@ -77,10 +77,7 @@ for (const viewport of [
       });
 
       await expect(
-        page.getByRole("heading", { name: "The Archestra app is connected" }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("heading", { name: "Your agents" }),
+        page.getByRole("region", { name: "Your agents" }),
       ).toBeVisible();
       await expect(
         page.getByRole("row", { name: /Claude Code/ }),

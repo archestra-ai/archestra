@@ -1,8 +1,7 @@
 import { expect, test } from "../fixtures";
 
 // The Connect page has one way in: the app a person installs on their
-// computer. The page shows what the organization has ready, and the
-// person's agents or where those will be.
+// computer. The page shows what the organization has ready.
 test("the Connect page offers the app and shows what is ready", async ({
   page,
   goToPage,
@@ -21,9 +20,5 @@ test("the Connect page offers the app and shows what is ready", async ({
   ).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Ready for you now" }),
-  ).toBeVisible();
-  // Their agents, or where those will be.
-  await expect(
-    page.getByRole("heading", { name: /^(After you connect|Your agents)$/ }),
   ).toBeVisible();
 });

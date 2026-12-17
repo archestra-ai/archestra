@@ -21,7 +21,7 @@ When we rolled out Archestra at our first customers, we quickly found that conne
 
 So we built one page for it: **Connect**. You send it to your engineers. Each of them gets the Archestra app there, installs it once and approves one sign-in in the browser. The app then connects the agents it finds on their computer by itself, and connects the ones they install later too. Today it connects Claude Code and Codex CLI.
 
-![The Connect page with the Get the Archestra app button, what the organization has ready, and where connected agents show up](/docs/automated_screenshots/platform-connection_connect-with-ai.webp)
+![The Connect page with the Get the Archestra app button and what the organization has ready](/docs/automated_screenshots/platform-connection_connect-with-ai.webp)
 
 Under the hood, connecting an agent:
 

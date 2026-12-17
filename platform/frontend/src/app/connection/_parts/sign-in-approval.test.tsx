@@ -14,7 +14,10 @@ import {
 } from "vitest";
 import { useSession } from "@/lib/auth/auth.query";
 import { postConnected } from "@/lib/connect-signal";
-import { SignInApproval } from "./sign-in-approval";
+import { SignInApproval, useSignInRequestProblem } from "./sign-in-approval";
+
+const onApproved = vi.fn();
+const onDenied = vi.fn();
 
 vi.mock("sonner");
 vi.mock("@/lib/connect-signal");
@@ -34,6 +37,8 @@ afterEach(() => {
 beforeEach(() => {
   decisions.length = 0;
   vi.mocked(postConnected).mockClear();
+  onApproved.mockClear();
+  onDenied.mockClear();
   vi.mocked(useSession).mockReturnValue({
     data: { user: { email: "ada@example.com" } },
   } as ReturnType<typeof useSession>);
@@ -89,7 +94,12 @@ function show() {
         })
       }
     >
-      <SignInApproval requestId="request" />
+      <SignInApproval
+        requestId="request"
+        headline="Bring the agents on your computer into Example Platform"
+        onApproved={onApproved}
+        onDenied={onDenied}
+      />
     </QueryClientProvider>,
   );
 }
@@ -97,12 +107,10 @@ function show() {
 test("shows the sign-in alone, with no app, and approves it once the code is confirmed", async () => {
   show();
   await screen.findByText("ABCD-1234");
-  expect(screen.getByText("Confirm the sign-in")).toBeInTheDocument();
   expect(
-    screen.getByText(
-      "Archestra on work-laptop signs in as ada@example.com and connects its apps with that sign-in.",
-    ),
+    screen.getByText("The app signs in as ada@example.com."),
   ).toBeInTheDocument();
+  expect(screen.getByText("work-laptop")).toBeInTheDocument();
   expect(screen.queryByText("Claude Code")).not.toBeInTheDocument();
   const approve = screen.getByRole("button", { name: "Approve sign-in" });
   expect(approve).toBeDisabled();
@@ -111,38 +119,84 @@ test("shows the sign-in alone, with no app, and approves it once the code is con
   expect(approve).toBeEnabled();
   fireEvent.click(approve);
 
-  expect(await screen.findByText("Signed in")).toBeInTheDocument();
-  expect(
-    screen.getByText(
-      "Archestra finishes connecting the apps on work-laptop. You can close this tab.",
-    ),
-  ).toBeInTheDocument();
+  // The page is told, and so is any other open Connect page.
+  await vi.waitFor(() => expect(onApproved).toHaveBeenCalledOnce());
   expect(decisions).toEqual([{ decision: "approve", signIn: true }]);
   expect(postConnected).toHaveBeenCalledOnce();
 });
 
-test("a denial says nothing on the computer changed", async () => {
+test("a denial is sent, and the card is told", async () => {
   show();
   await screen.findByText("ABCD-1234");
   fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-  expect(
-    await screen.findByText(
-      "Sign-in denied. Nothing on that computer was changed.",
-    ),
-  ).toBeInTheDocument();
+  await vi.waitFor(() => expect(onDenied).toHaveBeenCalledOnce());
   expect(decisions).toEqual([{ decision: "deny" }]);
+  expect(onApproved).not.toHaveBeenCalled();
 });
 
-test("an expired request sends the person back to archestra login", async () => {
+function Problem() {
+  const problem = useSignInRequestProblem("request");
+  return <p>{problem ?? "none"}</p>;
+}
+
+function showProblem() {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <Problem />
+    </QueryClientProvider>,
+  );
+}
+
+test("a sign-in request has no problem to report", async () => {
+  showProblem();
+  // The request loads, and stays answerable.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.getByText("none")).toBeInTheDocument();
+});
+
+test("an expired request sends the person back to the app's login", async () => {
   server.use(
     http.get(`${origin}/api/client-connections/request`, () =>
       HttpResponse.json({ error: { message: "gone" } }, { status: 410 }),
     ),
   );
-  show();
+  showProblem();
   expect(
-    await screen.findByText(
-      "This sign-in request is unavailable or expired. Run archestra login again.",
+    await screen.findByText("This sign-in request expired"),
+  ).toBeInTheDocument();
+});
+
+test("a request of an older app, for each agent's setup, is not approved here", async () => {
+  server.use(
+    http.get(`${origin}/api/client-connections/request`, () =>
+      HttpResponse.json({
+        id: "request",
+        clientId: "claude-code",
+        platform: "linux",
+        exclude: [],
+        gateway: null,
+        plugins: null,
+        deviceName: "work-laptop",
+        userCode: "ABCD-1234",
+        expiresAt: "2099-01-01T00:00:00Z",
+        kind: "batch",
+        clients: [
+          {
+            clientId: "claude-code",
+            mode: "new",
+            previous: null,
+            revokedInArchestra: false,
+          },
+        ],
+      }),
     ),
+  );
+  showProblem();
+  expect(
+    await screen.findByText("This request needs a newer app"),
   ).toBeInTheDocument();
 });

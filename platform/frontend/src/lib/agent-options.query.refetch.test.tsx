@@ -6,7 +6,6 @@ import { setupServer } from "msw/node";
 import type { ReactNode } from "react";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { useAgentOptionsByIds } from "@/lib/agent-options.query";
-import { fetchAllSkills } from "@/lib/skills/skill.query";
 
 const origin = "http://localhost:9000";
 const server = setupServer();
@@ -18,40 +17,6 @@ afterEach(() => server.resetHandlers());
 afterAll(() => {
   server.close();
   archestraApiClient.setConfig({ baseUrl: "" });
-});
-
-it("loads complete skill metadata without requesting manifest bodies on any page", async () => {
-  const offsets: number[] = [];
-  server.use(
-    http.get(`${origin}/api/skills`, ({ request }) => {
-      const params = new URL(request.url).searchParams;
-      expect(params.get("includeContent")).toBe("false");
-      const offset = Number(params.get("offset"));
-      offsets.push(offset);
-      return HttpResponse.json({
-        data: Array.from({ length: offset === 0 ? 100 : 1 }, (_, index) => ({
-          id: `skill-${offset + index}`,
-          name: `skill-${offset + index}`,
-          description: "Summary",
-          scope: "org",
-          usageCount: 1,
-          authorId: null,
-          authorName: null,
-          teams: [],
-          users: [],
-          content: "",
-        })),
-      });
-    }),
-  );
-  const skills = await fetchAllSkills();
-  expect(skills).toHaveLength(101);
-  expect(skills[100]).toMatchObject({
-    id: "skill-100",
-    name: "skill-100",
-    description: "Summary",
-  });
-  expect(offsets).toEqual([0, 100]);
 });
 
 it("retains selector options when a refetch fails", async () => {

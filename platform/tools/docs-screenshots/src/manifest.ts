@@ -122,7 +122,7 @@ export const SHOTS: Shot[] = [
   {
     asset: "automated_screenshots/platform-connection_connect-with-ai",
     route: () => "/connection",
-    viewport: { width: 1440, height: 1040 },
+    viewport: { width: 1440, height: 620 },
     // The page as a deployment that serves the app shows it, whatever the
     // captured instance serves.
     beforeNavigate: async (page) => {

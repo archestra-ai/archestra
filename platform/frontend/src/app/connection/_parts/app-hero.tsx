@@ -1,12 +1,13 @@
 "use client";
 
-// The hero of the Connect page: one action, the app. Before the app signs in
-// it offers the download, with the CLI's one command a switch away in the
-// same card; after, it says the app is connected and offers the download for
-// another computer.
+// The hero of the Connect page, for a person whose app is not signed in yet:
+// one action, the app. It offers the download, with the CLI's one command a
+// switch away in the same card. When the app opened the page for its
+// sign-in, the card asks to approve it, in the same three lines.
 
 import {
-  CircleCheck,
+  Check,
+  Copy,
   Download,
   Info,
   Settings,
@@ -18,10 +19,9 @@ import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
-import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
-import { OneOf, ScriptBlock, useCopy } from "../connect-page-parts";
+import { OneOf, useCopy } from "../connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
   connectComputerLink,
@@ -33,7 +33,9 @@ import {
 } from "../connect-program.utils";
 import { ConnectionPlatformToggle } from "../platform-select";
 import { detectPlatform } from "../platform.utils";
-import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
+import { HEADLINE, HeadlineSlot } from "./headline-slot";
+import { openProgramLink, TEXT_LINK } from "./program-link";
+import { SignInApproval, useSignInRequestProblem } from "./sign-in-approval";
 import type { ConnectOverview } from "./use-connect-overview";
 import { useProgramTarget } from "./use-program-target";
 
@@ -43,165 +45,156 @@ const DRAWN_APPS = 5;
 export function AppHero({
   overview,
   appName,
+  signInRequest,
+  onApproved,
 }: {
   overview: ConnectOverview;
   appName: string;
+  /** The app's sign-in request that the page was opened for, if any. */
+  signInRequest: string | null;
+  /** The person approved the request: the app signs in a moment later. */
+  onApproved: () => void;
 }) {
-  const { manifest, appOffered, appSignedIn, apps } = overview;
+  const { manifest, appOffered, apps } = overview;
+  const [denied, setDenied] = useState(false);
+  const unanswerable = useSignInRequestProblem(signInRequest);
+  // What the headline says of a request the card cannot approve, or that
+  // was denied. The rest of the card stays as it is.
+  const problem = denied ? "Sign-in denied" : unanswerable;
+  // A request waits for its answer.
+  const approving = signInRequest !== null && !problem;
   // The card shows the CLI's install command in place of the download.
   const [cli, setCli] = useState(false);
   const target = useProgramTarget();
   // The system of the CLI's command: the download's, until the reader picks.
   const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
   const windows = commandWindows ?? programTargetOs(target) === "windows";
-  const setWindows = setCommandWindows;
   // What the page downloads for this system, where it offers the app.
   const file =
     manifest && appOffered
       ? programDownload({ target, appTargets: manifest.appTargets })
       : null;
 
-  if (appSignedIn)
-    return (
-      <section
-        aria-label={`The ${PROGRAM_NAME} app`}
-        className="flex flex-wrap items-center gap-x-6 gap-y-4 rounded-2xl border bg-card px-6 py-5 shadow-xs md:px-8"
-      >
-        <CircleCheck
-          aria-hidden
-          className="size-8 shrink-0 text-emerald-600 dark:text-emerald-400"
-        />
-        <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold tracking-tight">
-            {`The ${PROGRAM_NAME} app is connected`}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {`It connects the agents on your computer to ${appName} by itself and keeps them up to date.`}
-          </p>
-        </div>
-        {file && (
-          // The app for another computer, as this browser's system has it.
-          <Button asChild variant="outline">
-            <a
-              href={file.href}
-              download={file.fileName}
-              onClick={overview.watchForApp}
-            >
-              <Download />
-              <span>Get the app for another computer</span>
-            </a>
-          </Button>
-        )}
-      </section>
-    );
+  const headline = `Bring the agents on your computer into ${appName}`;
 
+  // One structure in every state: a headline, a row of actions and a line
+  // of text, with the tile beside them, held at the top. Each state fills
+  // the three with its own, so the card keeps its shape and nothing moves.
   return (
     <section
-      aria-labelledby="connect-hero-title"
-      className="rounded-2xl border bg-card p-6 shadow-xs md:p-10"
+      aria-label={`The ${PROGRAM_NAME} app`}
+      className="grid items-start gap-8 rounded-2xl border bg-card p-6 shadow-xs md:p-10 lg:grid-cols-[minmax(0,1fr)_auto]"
     >
-      {/* The tile lines up with the text beside it, in a row of their own:
-          what the actions under them show does not move it. */}
-      <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="min-w-0">
-          <h2
-            id="connect-hero-title"
-            className="text-2xl font-semibold tracking-tight text-balance md:text-3xl"
-          >
-            {`Bring the agents on your computer into ${appName}`}
-          </h2>
-        </div>
-        {apps.length > 0 && <AppMarks apps={apps} />}
-      </div>
       <div className="min-w-0">
-        {file && manifest ? (
-          <div className="mt-6 max-w-3xl">
-            {/* One row in both modes: the download or the command's system,
-                then the switch. The first two share one box, which the
-                system toggle fills, so the switch stays where it is, right
-                beside them. */}
-            <div className="flex min-h-9 flex-wrap items-center gap-2">
-              <OneOf shown={cli ? 1 : 0}>
-                {/* The download for this computer's system. */}
-                <Button asChild>
-                  <a
-                    href={file.href}
-                    download={file.fileName}
-                    onClick={overview.watchForApp}
-                  >
-                    <Download />
-                    <span>{`Get the ${PROGRAM_NAME} app`}</span>
-                  </a>
-                </Button>
-                <ConnectionPlatformToggle
-                  value={windows ? "windows" : "macos"}
-                  onValueChange={(platform) =>
-                    setWindows(platform === "windows")
-                  }
-                  ariaLabel="System of the command"
-                  size="default"
-                  logosOnly
-                  fill
-                />
-              </OneOf>
-              {/* One button that names the other way. Both names share a
-                  box of the longer one's width, so the button is the same
-                  size, in the same place, whichever it shows. */}
-              <Button variant="ghost" onClick={() => setCli(!cli)}>
-                <OneOf inline shown={cli ? 1 : 0}>
-                  <span className="flex items-center justify-center gap-2">
-                    <SquareTerminal />
-                    <span>CLI installation</span>
-                  </span>
-                  <span className="flex items-center justify-center gap-2">
-                    <Download />
-                    <span>Desktop app</span>
-                  </span>
-                </OneOf>
-              </Button>
-            </div>
-            {cli ? (
-              <CliPrompt windows={windows} onCopy={overview.watchForApp} />
-            ) : (
-              <AlreadyHaveApp
-                manifest={manifest}
-                onOpen={overview.watchForApp}
-              />
-            )}
-          </div>
+        {approving ? (
+          <SignInApproval
+            requestId={signInRequest}
+            headline={headline}
+            onApproved={() => {
+              overview.watchForApp();
+              onApproved();
+            }}
+            onDenied={() => setDenied(true)}
+          />
         ) : (
-          <InlineNotice
-            variant="info"
-            className="mt-6 max-w-2xl"
-            action={
-              overview.canManage ? (
-                <Button asChild size="xs" variant="outline">
-                  <Link href="/settings/connection">
-                    <Settings />
-                    Settings
-                  </Link>
-                </Button>
-              ) : undefined
-            }
-          >
-            <Info />
-            <span className="font-medium">{`The ${PROGRAM_NAME} app is not available here yet`}</span>
-            <InlineNoticeText>
-              {overview.canManage
-                ? "Turn it on in the connection settings."
-                : "Ask an admin to turn it on."}
-            </InlineNoticeText>
-          </InlineNotice>
+          <>
+            <HeadlineSlot headline={headline}>
+              {cli && file ? (
+                // The CLI's prompt takes the headline's place.
+                <CliPrompt windows={windows} onCopy={overview.watchForApp} />
+              ) : (
+                <h2 className={HEADLINE}>{problem ?? headline}</h2>
+              )}
+            </HeadlineSlot>
+            {file && manifest ? (
+              <div className="mt-6">
+                {/* One row in both modes: the download or the command's
+                    system, then the switch. The first two share one box,
+                    which the system toggle fills, so the switch stays where
+                    it is, right beside them. */}
+                <div className="flex min-h-9 flex-wrap items-center gap-2">
+                  <OneOf shown={cli ? 1 : 0}>
+                    {/* The download for this computer's system. */}
+                    <Button asChild>
+                      <a
+                        href={file.href}
+                        download={file.fileName}
+                        onClick={overview.watchForApp}
+                      >
+                        <Download />
+                        <span>{`Get the ${PROGRAM_NAME} app`}</span>
+                      </a>
+                    </Button>
+                    <ConnectionPlatformToggle
+                      value={windows ? "windows" : "macos"}
+                      onValueChange={(platform) =>
+                        setCommandWindows(platform === "windows")
+                      }
+                      ariaLabel="System of the command"
+                      size="default"
+                      logosOnly
+                      fill
+                    />
+                  </OneOf>
+                  {/* One button that names the other way. Both names share
+                      a box of the longer one's width, so the button is the
+                      same size, in the same place, whichever it shows. */}
+                  <Button variant="ghost" onClick={() => setCli(!cli)}>
+                    {cli ? <Download /> : <SquareTerminal />}
+                    <OneOf inline shown={cli ? 1 : 0}>
+                      <span>CLI installation</span>
+                      <span>Desktop app</span>
+                    </OneOf>
+                  </Button>
+                </div>
+                {cli ? (
+                  // The prompt says it all: the line stays empty, and keeps
+                  // its place.
+                  <p aria-hidden className="mt-3 h-5" />
+                ) : (
+                  <AlreadyHaveApp
+                    manifest={manifest}
+                    onOpen={overview.watchForApp}
+                  />
+                )}
+              </div>
+            ) : (
+              <InlineNotice
+                variant="info"
+                className="mt-6 max-w-2xl"
+                action={
+                  overview.canManage ? (
+                    <Button asChild size="xs" variant="outline">
+                      <Link href="/settings/connection">
+                        <Settings />
+                        Settings
+                      </Link>
+                    </Button>
+                  ) : undefined
+                }
+              >
+                <Info />
+                <span className="font-medium">{`The ${PROGRAM_NAME} app is not available here yet`}</span>
+                <InlineNoticeText>
+                  {overview.canManage
+                    ? "Turn it on in the connection settings."
+                    : "Ask an admin to turn it on."}
+                </InlineNoticeText>
+              </InlineNotice>
+            )}
+          </>
         )}
       </div>
+      {apps.length > 0 && <AppMarks apps={apps} />}
     </section>
   );
 }
 
 /**
- * The CLI's prompt, in the card where the download was: one command that
- * installs the app and signs it in to this deployment, which connects the
- * agents on the computer. A computer that has the app runs the same command.
+ * The CLI's prompt, where the card's headline is: one command, on one line,
+ * that installs the app and signs it in to this deployment, which connects
+ * the agents on the computer. A computer that has the app runs the same
+ * command. The line scrolls sideways; Copy takes all of it.
  */
 function CliPrompt({
   windows,
@@ -213,17 +206,30 @@ function CliPrompt({
   const { copied, copy } = useCopy();
   const command = loginCommand(window.location.origin, windows);
   return (
-    <section aria-label="CLI installation">
-      <ScriptBlock
-        command={command}
-        copied={copied}
-        disabled={false}
-        className={cn("mt-3", WRAPPED_COMMAND)}
-        onCopy={async () => {
+    <section
+      aria-label="CLI installation"
+      className="flex h-9 items-center gap-2 rounded-md border bg-background pr-1 pl-3 font-mono text-sm"
+    >
+      <span aria-hidden className="text-muted-foreground select-none">
+        $
+      </span>
+      <pre
+        onCopy={onCopy}
+        className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      >
+        {command}
+      </pre>
+      <Button
+        size="xs"
+        variant="ghost"
+        className="font-sans text-muted-foreground"
+        onClick={async () => {
           if (await copy(command)) onCopy();
         }}
-        onSelectionCopy={onCopy}
-      />
+      >
+        {copied ? <Check /> : <Copy />}
+        <span>{copied ? "Copied" : "Copy"}</span>
+      </Button>
     </section>
   );
 }
@@ -275,7 +281,9 @@ function AlreadyHaveApp({
 /** The marks of the agents the app connects, with a word for the rest. */
 function AppMarks({ apps }: { apps: ConnectClient[] }) {
   return (
-    <div className="rounded-2xl border bg-muted/40 p-5 lg:w-[22rem]">
+    // As tall as the headline with its actions, so the two sides of the card
+    // start and end on the same lines.
+    <div className="flex min-h-32 flex-col justify-center rounded-2xl border bg-muted/40 px-5 py-4 lg:w-[22rem]">
       <ul aria-label="Agents the app connects" className="flex gap-2.5">
         {apps.slice(0, DRAWN_APPS).map((app) => (
           <li key={app.id}>
@@ -283,8 +291,8 @@ function AppMarks({ apps }: { apps: ConnectClient[] }) {
           </li>
         ))}
       </ul>
-      <p className="mt-4 text-sm text-muted-foreground">
-        Connected as soon as they are on your computer
+      <p className="mt-3 text-sm text-muted-foreground">
+        and any agent you install later
       </p>
     </div>
   );

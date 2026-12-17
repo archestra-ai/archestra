@@ -9,7 +9,6 @@ import type { ConnectOverview, GuardrailsMode } from "./use-connect-overview";
 interface Tile {
   label: string;
   value: string;
-  detail: string;
 }
 
 export function ReadyTiles({ overview }: { overview: ConnectOverview }) {
@@ -28,7 +27,6 @@ export function ReadyTiles({ overview }: { overview: ConnectOverview }) {
             <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">
               {tile.value}
             </p>
-            <p className="mt-2 text-sm text-muted-foreground">{tile.detail}</p>
           </li>
         ))}
       </ul>
@@ -55,50 +53,25 @@ export function SectionTitle({
 }
 
 function tilesOf(overview: ConnectOverview): Tile[] {
-  const { mcpServers, skills, llmProxyOn, guardrails, plugins } = overview;
+  const { mcpTools, skills, llmProxyOn, guardrails, plugins } = overview;
   const tiles: Tile[] = [];
-  if (mcpServers !== null)
-    tiles.push({
-      label: "MCP gateway",
-      value: COUNT.format(mcpServers),
-      detail:
-        mcpServers === 1
-          ? "MCP server your organization shares"
-          : "MCP servers your organization shares",
-    });
-  if (skills)
-    tiles.push({
-      label: "Skills",
-      value: COUNT.format(skills.total),
-      detail:
-        skills.total === 1
-          ? "Skill, loaded when a task needs it"
-          : "Skills, loaded when a task needs one",
-    });
+  if (mcpTools !== null)
+    tiles.push({ label: "MCP tools", value: COUNT.format(mcpTools) });
+  if (skills !== null)
+    tiles.push({ label: "Skills", value: COUNT.format(skills) });
   if (llmProxyOn !== null)
-    tiles.push({
-      label: "LLM proxy",
-      value: llmProxyOn ? "On" : "Off",
-      detail: llmProxyOn
-        ? "Every model call goes through it"
-        : "Agents keep their own model routing",
-    });
+    tiles.push({ label: "LLM proxy", value: llmProxyOn ? "On" : "Off" });
   if (guardrails)
-    tiles.push({ label: "Guardrails", ...GUARDRAILS[guardrails] });
+    tiles.push({ label: "Guardrails", value: GUARDRAILS[guardrails] });
   if (plugins !== null)
-    tiles.push({
-      label: "Plugin registry",
-      value: plugins > 0 ? COUNT.format(plugins) : "Ready",
-      detail:
-        plugins === 1 ? "Plugin for your agents" : "Plugins for your agents",
-    });
+    tiles.push({ label: "Plugins", value: COUNT.format(plugins) });
   return tiles;
 }
 
 const COUNT = new Intl.NumberFormat("en-US");
 
-const GUARDRAILS: Record<GuardrailsMode, { value: string; detail: string }> = {
-  enforced: { value: "Enforced", detail: "Checked against your policy" },
-  observe: { value: "Observe only", detail: "Logged, not blocked" },
-  off: { value: "Off", detail: "Tool calls are not checked" },
+const GUARDRAILS: Record<GuardrailsMode, string> = {
+  enforced: "Enforced",
+  observe: "Observe only",
+  off: "Off",
 };

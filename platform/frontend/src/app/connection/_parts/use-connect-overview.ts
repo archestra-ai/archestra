@@ -55,10 +55,12 @@ export interface ConnectOverview {
   manifest: ConnectManifest | null;
   /** The agents the app connects, the organization's order first. */
   apps: ConnectClient[];
-  /** MCP servers on the gateway agents get; null when the reader can't see it. */
+  /** Tools on the gateway agents get; null when the reader can't see it. */
+  mcpTools: number | null;
+  /** MCP servers on that gateway; null when the reader can't see it. */
   mcpServers: number | null;
-  /** Shared skills, with the most used first; null when skills are off. */
-  skills: { total: number; top: string[] } | null;
+  /** Shared skills; null when skills are off. */
+  skills: number | null;
   /** Null when the reader can't see the LLM proxy setting. */
   llmProxyOn: boolean | null;
   /** Null when guardrails are unavailable here. */
@@ -106,17 +108,10 @@ export function useConnectOverview(): ConnectOverview {
   const { gateway, servers } = useGatewayServers(gatewayId);
 
   const skillsOn = org?.connectionSkillsEnabled === true;
+  // Only the count is shown.
   const { data: skillPage } = useSkillsPaginated(
-    { limit: 10, offset: 0, includeContent: false },
+    { limit: 1, offset: 0, includeContent: false },
     { enabled: skillsOn && canReadSkills === true, toastOnError: false },
-  );
-  const topSkills = useMemo(
-    () =>
-      [...(skillPage?.data ?? [])]
-        .sort((a, b) => b.usageCount - a.usageCount)
-        .slice(0, 3)
-        .map((skill) => skill.name),
-    [skillPage?.data],
   );
 
   const { data: guardrails } = useGuardrailsDeployment({ anyMember: true });
@@ -171,10 +166,10 @@ export function useConnectOverview(): ConnectOverview {
     manifest,
     apps,
     mcpServers: gateway ? servers.length : null,
-    skills:
-      skillsOn && skillPage
-        ? { total: skillPage.pagination.total, top: topSkills }
-        : null,
+    mcpTools: gateway
+      ? servers.reduce((total, server) => total + server.toolCount, 0)
+      : null,
+    skills: skillsOn && skillPage ? skillPage.pagination.total : null,
     llmProxyOn:
       canReadLlmProxy === true && org
         ? org.connectionLlmProxyEnabled === true

@@ -25,6 +25,7 @@ import { useDefaultMcpGateway, useProfile } from "@/lib/agent.query";
 import {
   useHasPermissions,
   useScopedCapabilities,
+  useSession,
 } from "@/lib/auth/auth.query";
 import {
   type ConnectManifest,
@@ -40,42 +41,15 @@ import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
 import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
 import { useSearchParams } from "@/lib/navigation";
-import { organizationKeys, useOrganization } from "@/lib/organization.query";
+import { useOrganization } from "@/lib/organization.query";
 import { usePlugins } from "@/lib/plugins/plugin.query";
-import { markShellSeeded } from "@/lib/shell-deferral";
 import { useSkillsPaginated } from "@/lib/skills/skill.query";
 import ConnectionPage from "./page";
 
-const connectionFlowMock = vi.fn((_props: unknown) => (
-  <div data-testid="connection-flow">
-    <input aria-label="Selected gateway" defaultValue="Default gateway" />
-  </div>
-));
-const programRequestFlowMock = vi.fn((_props: unknown) => (
-  <div data-testid="program-request-flow" />
-));
 const refetchOrganizationMock = vi.fn();
 const refreshConnectedMock = vi.fn();
 
 vi.mock("@/lib/navigation");
-// The page loads each view as its own chunk. Resolve both before the tests
-// render, so a test sees the view on its first render, as a server-rendered
-// document does.
-const dynamicViews = vi.hoisted(() => [] as Promise<unknown>[]);
-vi.mock("@/lib/dynamic", () => ({
-  default: (load: () => Promise<React.ComponentType<object>>) => {
-    let View: React.ComponentType<object> | null = null;
-    dynamicViews.push(
-      load().then((loaded) => {
-        View = loaded;
-      }),
-    );
-    return (props: object) => (View ? <View {...props} /> : null);
-  },
-}));
-beforeAll(async () => {
-  await Promise.all(dynamicViews);
-});
 vi.mock("@/lib/agent.query");
 vi.mock("@/lib/auth/auth.query");
 vi.mock("@/lib/config/config.query");
@@ -126,12 +100,6 @@ vi.mock("@/lib/connect-program.query", () => ({
 vi.mock("@/lib/connected-client.query", () => ({
   useConnectedClients: vi.fn(),
   useRefreshConnectedClients: () => refreshConnectedMock,
-}));
-vi.mock("./connection-flow", () => ({
-  ConnectionFlow: (props: unknown) => connectionFlowMock(props),
-}));
-vi.mock("./program-request-flow", () => ({
-  ProgramRequestFlow: (props: unknown) => programRequestFlowMock(props),
 }));
 
 function render(ui: ReactElement) {
@@ -265,273 +233,8 @@ function openConnectPage() {
   return render(<ConnectionPage />);
 }
 
-describe("ConnectionPage (connect request approval)", () => {
-  it("keeps connection settings off the approval page", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "connectRequest=request&clientId=cursor",
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    vi.mocked(useHasPermissions).mockReturnValue({
-      data: true,
-    } as ReturnType<typeof useHasPermissions>);
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {},
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ConnectionPage />);
-
-    expect(
-      screen.getByRole("heading", {
-        name: "Connect Cursor to Example Platform",
-      }),
-    ).toBeVisible();
-    expect(
-      screen.queryByRole("link", { name: "Settings" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("opens setup directly for the requested client", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "connectRequest=request&clientId=codex",
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    mockOrganization({});
-    render(<ConnectionPage />);
-    expect(screen.queryByRole("button", { name: "Copy prompt" })).toBeNull();
-    expect(connectionFlowMock).toHaveBeenCalled();
-  });
-
-  it("fails closed while a persisted enabled value is being revalidated", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        connectionSkillsEnabled: true,
-        connectionLlmProxyEnabled: true,
-        connectionPluginsEnabled: true,
-      },
-      isFetchedAfterMount: false,
-      isFetching: true,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ConnectionPage />);
-
-    expect(useOrganization).toHaveBeenCalledWith(true, { fresh: true });
-    expect(useLlmProxy).toHaveBeenCalledWith({ enabled: false });
-    expect(connectionFlowMock).not.toHaveBeenCalled();
-    expect(
-      screen.getByRole("status", { name: "Checking connection settings" }),
-    ).toBeInTheDocument();
-  });
-
-  it("renders the flow at once from the settings the server read for this document", () => {
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "connectRequest=request&clientId=opencode",
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    const settings = {
-      connectionSkillsEnabled: true,
-      connectionLlmProxyEnabled: true,
-      connectionPluginsEnabled: true,
-    };
-    // No read has happened since mount: only the server seed holds the data.
-    vi.mocked(useOrganization).mockReturnValue({
-      data: settings,
-      isFetchedAfterMount: false,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-    const seeded = new QueryClient();
-    markShellSeeded(seeded);
-    seeded.setQueryData(organizationKeys.details(), settings);
-
-    rtlRender(<ConnectionPage />, {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={seeded}>{children}</QueryClientProvider>
-      ),
-    });
-
-    expect(
-      screen.queryByRole("status", { name: "Checking connection settings" }),
-    ).toBeNull();
-    expect(connectionFlowMock).toHaveBeenCalledWith(
-      expect.objectContaining({ skillsEnabled: true, llmProxyEnabled: true }),
-    );
-  });
-
-  it("keeps the flow visible during revalidation without dropping selections", () => {
-    const query = {
-      data: {
-        connectionSkillsEnabled: true,
-        connectionLlmProxyEnabled: true,
-        connectionPluginsEnabled: true,
-      },
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>;
-    vi.mocked(useOrganization).mockReturnValue(query);
-    const { rerender } = render(<ConnectionPage />);
-    fireEvent.change(screen.getByLabelText("Selected gateway"), {
-      target: { value: "Chosen gateway" },
-    });
-
-    vi.mocked(useOrganization).mockReturnValue({ ...query, isFetching: true });
-    rerender(<ConnectionPage />);
-    expect(screen.getByTestId("connection-flow")).toBeVisible();
-    expect(
-      screen.queryByRole("status", { name: "Checking connection settings" }),
-    ).toBeNull();
-    expect(connectionFlowMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        skillsEnabled: true,
-        llmProxyEnabled: true,
-        pluginsEnabled: true,
-      }),
-    );
-
-    vi.mocked(useOrganization).mockReturnValue(query);
-    rerender(<ConnectionPage />);
-    expect(screen.getByTestId("connection-flow")).toBeVisible();
-    expect(screen.getByLabelText("Selected gateway")).toHaveValue(
-      "Chosen gateway",
-    );
-  });
-
-  it("offers retry instead of a partial setup when settings cannot be verified", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        connectionSkillsEnabled: true,
-        connectionLlmProxyEnabled: true,
-        connectionPluginsEnabled: true,
-      },
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: true,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-    render(<ConnectionPage />);
-    expect(connectionFlowMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(refetchOrganizationMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("refreshes organization settings when the Connect tab visibility changes", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: undefined,
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ConnectionPage />);
-    act(() => document.dispatchEvent(new Event("visibilitychange")));
-
-    expect(refetchOrganizationMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("fails closed for plugins while preserving a non-plugin Connect flow", () => {
-    vi.mocked(useOrganization).mockReturnValue({
-      data: {
-        connectionSkillsEnabled: true,
-        connectionLlmProxyEnabled: true,
-        connectionPluginsEnabled: false,
-      },
-      isFetchedAfterMount: true,
-      isFetching: false,
-      isError: false,
-      refetch: refetchOrganizationMock,
-    } as unknown as ReturnType<typeof useOrganization>);
-
-    render(<ConnectionPage />);
-
-    expect(connectionFlowMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pluginsEnabled: false }),
-    );
-  });
-});
-
-describe("ConnectionPage (a request of the archestra program)", () => {
-  const origin = "http://localhost:9000";
-  const api = setupServer();
-  beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
-  afterAll(() => api.close());
-  beforeEach(() => {
-    archestraApiClient.setConfig({ baseUrl: origin });
-    // The program's link names the request, not an app.
-    vi.mocked(useSearchParams).mockReturnValue(
-      new URLSearchParams(
-        "platform=linux&connectRequest=request-2",
-      ) as ReturnType<typeof useSearchParams>,
-    );
-    mockOrganization({});
-  });
-  afterEach(() => api.resetHandlers());
-
-  function requestFor(clientIds: string[]) {
-    api.use(
-      http.get(`${origin}/api/client-connections/request-2`, () =>
-        HttpResponse.json({
-          id: "request-2",
-          clientId: clientIds[0],
-          platform: "linux",
-          exclude: [],
-          gateway: null,
-          plugins: null,
-          deviceName: "work-laptop",
-          userCode: "WXYZ-2345",
-          expiresAt: "2099-01-01T00:00:00Z",
-          kind: "batch",
-          clients: clientIds.map((clientId) => ({
-            clientId,
-            mode: "new",
-            previous: null,
-            fromPage: null,
-            revokedInArchestra: false,
-          })),
-        }),
-      ),
-    );
-  }
-
-  it("shows the apps the request names, not the default app", async () => {
-    requestFor(["claude-code", "codex"]);
-    render(<ConnectionPage />);
-    expect(
-      await screen.findByRole("heading", {
-        name: "Connect your apps to Example Platform",
-      }),
-    ).toBeVisible();
-    expect(programRequestFlowMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({ requestId: "request-2" }),
-    );
-    expect(connectionFlowMock).not.toHaveBeenCalled();
-  });
-
-  it("names the one app of a request for one app", async () => {
-    requestFor(["claude-code"]);
-    render(<ConnectionPage />);
-    expect(
-      await screen.findByRole("heading", {
-        name: "Connect Claude Code to Example Platform",
-      }),
-    ).toBeVisible();
-    expect(connectionFlowMock).not.toHaveBeenCalled();
-  });
-});
-
 describe("ConnectPage (no connect request)", () => {
-  it("offers the app's download for the reader's system, and shows where their agents will be", () => {
+  it("offers the app's download for the reader's system", () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();
 
@@ -561,12 +264,8 @@ describe("ConnectPage (no connect request)", () => {
       "/api/archestra-cli/darwin-arm64/app",
     );
     expect(download).toHaveAttribute("download", "Archestra.dmg");
-    expect(
-      screen.getByRole("heading", { name: "After you connect" }),
-    ).toBeVisible();
-    expect(
-      screen.getByText("Your agents and computers show up here"),
-    ).toBeVisible();
+    // Nothing is listed until an agent is connected.
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("offers no download where the deployment does not offer the app", () => {
@@ -635,7 +334,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(screen.getByText(/Already have the app/)).toBeVisible();
   });
 
-  it("says the app is connected, and lists the reader's agents with what each has", () => {
+  it("shows the reader's agents, with what each has, once the app is signed in", () => {
     mockApp({ manifest: appManifest() });
     mockConnected({
       appSignedIn: true,
@@ -669,29 +368,29 @@ describe("ConnectPage (no connect request)", () => {
     });
     openConnectPage();
 
+    // The whole page is the reader's agents: no card, no download.
+    const agents = screen.getByRole("region", { name: "Your agents" });
     expect(
-      screen.getByRole("heading", { name: "The Archestra app is connected" }),
-    ).toBeVisible();
+      screen.queryByRole("region", { name: "The Archestra app" }),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
-    // Another computer gets the app from here.
     expect(
-      screen.getByRole("link", { name: "Get the app for another computer" }),
-    ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");
-    expect(screen.getByRole("heading", { name: "Your agents" })).toBeVisible();
-    const rows = screen.getAllByRole("row").slice(1);
-    expect(rows).toHaveLength(1);
-    const cells = within(rows[0]).getAllByRole("cell");
-    expect(cells[0]).toHaveTextContent("Claude Code");
-    expect(cells[0]).toHaveTextContent("On work-laptop");
-    // MCPs, Skills, Guardrails, AI Gateway.
-    expect(cells[1]).toHaveTextContent("On");
-    expect(cells[2]).toHaveTextContent("Off");
-    expect(cells[4]).toHaveTextContent("Needs a step");
-    expect(
-      screen.queryByText("Your agents and computers show up here"),
+      screen.queryByRole("region", { name: "Ready for you now" }),
     ).not.toBeInTheDocument();
+    // The header, the computer's row, then one row for each connected agent.
+    const rows = within(agents).getAllByRole("row");
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toHaveTextContent("Your local agents (work-laptop)");
+    const cells = within(rows[2]).getAllByRole("cell");
+    expect(cells[0]).toHaveTextContent("Claude Code");
+    expect(cells[0]).toHaveTextContent("Connected");
+    expect(cells[0]).toHaveTextContent("work-laptop");
+    // MCPs, Skills, Guardrails, AI Gateway.
+    expect(cells[1]).toHaveTextContent("MCPs");
+    expect(cells[2]).toHaveTextContent("No skills");
+    expect(cells[4]).toHaveTextContent("Off");
   });
 
   it("shows what the organization has ready, and leaves out what it turned off", () => {
@@ -718,10 +417,7 @@ describe("ConnectPage (no connect request)", () => {
     const tiles = within(ready)
       .getAllByRole("listitem")
       .map((tile) => tile.textContent);
-    expect(tiles).toEqual([
-      "LLM proxyOnEvery model call goes through it",
-      "GuardrailsObserve onlyLogged, not blocked",
-    ]);
+    expect(tiles).toEqual(["LLM proxyOn", "GuardrailsObserve only"]);
   });
 
   it("reads the connected agents again when another tab approves the sign-in", async () => {
@@ -731,5 +427,112 @@ describe("ConnectPage (no connect request)", () => {
     act(() => postConnected());
 
     await vi.waitFor(() => expect(refreshConnectedMock).toHaveBeenCalled());
+  });
+});
+
+describe("ConnectPage (the app's sign-in request)", () => {
+  const origin = "http://localhost:9000";
+  const api = setupServer();
+  beforeAll(() => api.listen({ onUnhandledRequest: "bypass" }));
+  afterAll(() => {
+    api.close();
+    archestraApiClient.setConfig({ baseUrl: "" });
+  });
+  afterEach(() => api.resetHandlers());
+  beforeEach(() => {
+    archestraApiClient.setConfig({ baseUrl: origin });
+    // The app's link names its request, and no agent.
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams(
+        "platform=macos&connectRequest=request-1",
+      ) as ReturnType<typeof useSearchParams>,
+    );
+    vi.mocked(useSession).mockReturnValue({
+      data: { user: { email: "ada@example.com" } },
+    } as ReturnType<typeof useSession>);
+    mockOrganization({});
+    mockApp({ manifest: appManifest() });
+    api.use(
+      http.get(`${origin}/api/client-connections/request-1`, () =>
+        HttpResponse.json({
+          id: "request-1",
+          clientId: "claude-code",
+          platform: "macos",
+          exclude: [],
+          gateway: null,
+          plugins: null,
+          deviceName: "work-laptop",
+          userCode: "WXYZ-2345",
+          expiresAt: "2099-01-01T00:00:00Z",
+          kind: "batch",
+          signIn: true,
+          clients: [
+            {
+              clientId: "claude-code",
+              mode: "new",
+              previous: null,
+              revokedInArchestra: false,
+            },
+          ],
+        }),
+      ),
+      http.post(`${origin}/api/client-connections/request-1/decision`, () =>
+        HttpResponse.json({
+          status: "approved",
+          clientId: "claude-code",
+          platform: "macos",
+        }),
+      ),
+    );
+  });
+
+  it("asks to approve the sign-in in the main card, with no setup options, then shows the agents", async () => {
+    render(<ConnectionPage />);
+
+    // The same page and card: the request takes the place of the headline
+    // and the download.
+    expect(
+      screen.getByRole("region", { name: "The Archestra app" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("heading", {
+        name: "Bring the agents on your computer into Example Platform",
+      }),
+    ).not.toBeInTheDocument();
+    const approval = screen.getByRole("region", {
+      name: "Approve the sign-in",
+    });
+    expect(await within(approval).findByText("WXYZ-2345")).toBeVisible();
+    expect(within(approval).getByText("work-laptop")).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
+    // Nothing is chosen per agent here.
+    expect(screen.queryByText(/Setup options/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+
+    await userEvent.click(within(approval).getByRole("checkbox"));
+    await userEvent.click(
+      within(approval).getByRole("button", { name: "Approve sign-in" }),
+    );
+
+    // Approved: the page is the reader's agents from here on.
+    expect(
+      await screen.findByRole("region", { name: "Your agents" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("region", { name: "Approve the sign-in" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("asks for the approval even while another computer's app is signed in", async () => {
+    mockConnected({ appSignedIn: true, clients: [] });
+    render(<ConnectionPage />);
+
+    // The request is answered above the agents.
+    expect(
+      await screen.findByRole("button", { name: "Approve sign-in" }),
+    ).toBeVisible();
+    expect(screen.getByRole("region", { name: "Your agents" })).toBeVisible();
   });
 });

@@ -4,8 +4,9 @@ import { expect, test } from "./fixtures";
 // has one action, "Get the app": its click downloads the app for this
 // browser's system. The CLI's one command is a switch away in the same card, and one
 // link lets an app that is on the computer already sign in.
-// Once the app holds a sign-in, the page says so without a reload and lists
-// the reader's agents.
+// When the app opens the page for its sign-in, the same card asks to approve
+// it. Once the app holds a sign-in, the page says so without a reload and
+// lists the reader's agents.
 
 /** The link to the app, with the page's origin (127.0.0.1 and a port). */
 const CONNECT_LINK =
@@ -90,13 +91,8 @@ test("the one action downloads the app for this system, with no dialog", async (
   });
   await page.goto("/connection");
 
-  // Before anything is connected the table is an example, under one line.
-  await expect(
-    page.getByRole("heading", { name: "After you connect" }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Your agents and computers show up here"),
-  ).toBeVisible();
+  // Nothing is listed until an agent is connected.
+  await expect(page.getByRole("table")).toHaveCount(0);
   await testInfo.attach("before-the-app", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
@@ -189,20 +185,88 @@ test("the page shows the app as connected once it signs in, without a reload", a
     body: SIGNED_IN,
   });
 
-  await expect(
-    page.getByRole("heading", { name: "The Archestra app is connected" }),
-  ).toBeVisible();
+  // The whole page becomes the reader's agents.
+  const agents = page.getByRole("region", { name: "Your agents" });
+  await expect(agents).toBeVisible();
   await expect(page.getByRole("link", { name: GET_THE_APP })).toHaveCount(0);
   await expect(
-    page.getByRole("heading", { name: "Your agents" }),
-  ).toBeVisible();
-  const row = page.getByRole("row", { name: /Claude Code/ });
-  await expect(row).toContainText("On work-laptop");
-  await expect(
-    page.getByText("Your agents and computers show up here"),
+    page.getByRole("region", { name: "Ready for you now" }),
   ).toHaveCount(0);
+  await expect(agents).toContainText("Your local agents (work-laptop)");
+  const row = agents.getByRole("row", { name: /Claude Code/ });
+  await expect(row).toContainText("Connected");
+  await expect(row).toContainText("MCPs");
   await testInfo.attach("connected", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
+});
+
+test("the app's sign-in is approved in the main card, with no setup options", async ({
+  page,
+  mswControl,
+}, testInfo) => {
+  await mswControl.registerMany([
+    {
+      method: "get",
+      url: "/api/archestra-cli/connect-manifest",
+      body: MANIFEST,
+    },
+    {
+      method: "get",
+      url: "/api/client-connections/sign-in-1",
+      body: {
+        id: "sign-in-1",
+        clientId: "claude-code",
+        platform: "macos",
+        exclude: [],
+        gateway: null,
+        plugins: null,
+        deviceName: "work-laptop",
+        userCode: "WXYZ-2345",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        kind: "batch",
+        signIn: true,
+        clients: [
+          {
+            clientId: "claude-code",
+            mode: "new",
+            previous: null,
+            revokedInArchestra: false,
+          },
+        ],
+      },
+    },
+    {
+      method: "post",
+      url: "/api/client-connections/sign-in-1/decision",
+      body: { status: "approved", clientId: "claude-code", platform: "macos" },
+    },
+  ]);
+  // The address the app opens.
+  await page.goto("/connection?platform=macos&connectRequest=sign-in-1");
+
+  // The same page: its main card asks for the approval, in the same shape.
+  await expect(
+    page.getByRole("region", { name: "The Archestra app" }),
+  ).toBeVisible();
+  const approval = page.getByRole("region", { name: "Approve the sign-in" });
+  await expect(approval).toContainText("WXYZ-2345");
+  await expect(approval).toContainText("work-laptop");
+  await expect(page.getByRole("link", { name: GET_THE_APP })).toHaveCount(0);
+  // One checkbox, for the code: nothing is chosen per agent.
+  await expect(page.getByRole("checkbox")).toHaveCount(1);
+  await testInfo.attach("approve-the-sign-in", {
+    body: await page.screenshot({ fullPage: true }),
+    contentType: "image/png",
+  });
+
+  const approve = approval.getByRole("button", { name: "Approve sign-in" });
+  await expect(approve).toBeDisabled();
+  await approval.getByRole("checkbox").check();
+  await approve.click();
+
+  // Approved: the page is the reader's agents from here on.
+  await expect(page.getByRole("region", { name: "Your agents" })).toBeVisible();
+  await expect(approval).toHaveCount(0);
 });

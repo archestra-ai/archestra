@@ -17,7 +17,3 @@ export function openProgramLink(link: string) {
 /** A link in a line of muted text. */
 export const TEXT_LINK =
   "rounded-sm underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
-
-/** A command wraps at its box's width, clear of the Copy button. */
-export const WRAPPED_COMMAND =
-  "[&>pre]:whitespace-pre-wrap [&>pre]:[overflow-wrap:anywhere]";

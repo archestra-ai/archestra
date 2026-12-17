@@ -49,30 +49,25 @@ describe("installCommand", () => {
 });
 
 describe("loginCommand", () => {
-  it("installs, then signs in to this deployment with the installed program", () => {
+  it("installs, then signs in to this deployment with the installed program, on one line", () => {
     expect(loginCommand("http://localhost:3000", false)).toBe(
-      "curl -fsSL http://localhost:3000/api/archestra-cli/install.sh \\\n" +
-        "  | sh -s -- --url http://localhost:3000 && \\\n" +
-        "  ~/.archestra/bin/archestra login --url http://localhost:3000",
+      "curl -fsSL http://localhost:3000/api/archestra-cli/install.sh | sh -s -- --url http://localhost:3000 && ~/.archestra/bin/archestra login --url http://localhost:3000",
     );
   });
 
   it("gives Windows the same steps with no &&, which PowerShell 5.1 does not have", () => {
     const command = loginCommand("https://archestra.example.com/v1", true);
     expect(command).toBe(
-      `$env:ARCHESTRA_URL = 'https://archestra.example.com'; \`\n` +
-        "  irm https://archestra.example.com/api/archestra-cli/install.ps1 | iex; `\n" +
-        '  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" `\n' +
-        "    login --url https://archestra.example.com",
+      `$env:ARCHESTRA_URL = 'https://archestra.example.com'; irm https://archestra.example.com/api/archestra-cli/install.ps1 | iex; & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" login --url https://archestra.example.com`,
     );
     expect(command).not.toContain("&&");
   });
 
   it("does not start the MCP bridge", () => {
     for (const windows of [false, true]) {
-      expect(loginCommand("http://localhost:3000", windows)).not.toContain(
-        "bridge",
-      );
+      const command = loginCommand("http://localhost:3000", windows);
+      expect(command).not.toContain("bridge");
+      expect(command).not.toContain("\n");
     }
   });
 });

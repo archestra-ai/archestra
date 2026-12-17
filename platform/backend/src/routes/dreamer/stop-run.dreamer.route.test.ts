@@ -24,7 +24,10 @@ describe("POST /api/dreamer/runs/:id/stop", () => {
     const response = await stop(ctx.member, id);
 
     expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({ status: "failed", error: "Stopped" });
+    expect(response.json()).toMatchObject({
+      status: "failed",
+      error: "Stopped",
+    });
     await expect(
       DreamerRunModel.admit({ id, claim: claimed.claim }),
     ).rejects.toBeInstanceOf(DreamerLostClaim);

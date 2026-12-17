@@ -206,7 +206,9 @@ describe("PUT /api/dreamer/settings", () => {
           teamPeople: 1,
         } as never,
       })
-      .where(eq(schema.dreamerSettingsTable.organizationId, ctx.organizationId));
+      .where(
+        eq(schema.dreamerSettingsTable.organizationId, ctx.organizationId),
+      );
 
     expect((await settings(ctx.member)).thresholds).toEqual({
       minPrompts: 5,

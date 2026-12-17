@@ -16,11 +16,11 @@ import DreamerProposalModel, {
 } from "@/models/dreamer-proposal";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
-import TaskModel from "@/models/task";
 import type {
   DreamerOwnerFilter,
   DreamerViewer,
 } from "@/models/dreamer-visibility";
+import TaskModel from "@/models/task";
 import { taskQueueService } from "@/task-queue";
 import { ApiError } from "@/types";
 import type {

@@ -1094,6 +1094,15 @@ fn names_of(labels: &[&str]) -> String {
     }
 }
 
+/// A followed link that ends before any run starts: the person clicked it
+/// on a page and waits for an answer, and no menu line shows one. A dialog
+/// with OK says why (the log has it too); the tray icon shows no
+/// notification.
+fn link_failed(seams: &Seams<'_>, notice: Notice) {
+    log_notice(&notice);
+    seams.desktop.tell(&notice.text);
+}
+
 /// Follows an `archestra://` link that `archestra link` handed over, as
 /// that command does in a terminal.
 pub fn follow_link(text: &str, seams: &Seams<'_>) {
@@ -1101,17 +1110,19 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
     let link = match links::parse(text) {
         Ok(link) => link,
         Err(error) => {
-            return seams.desktop.notify(Notice::warning(format!(
-                "archestra cannot open this link: {error}."
-            )));
+            return link_failed(
+                seams,
+                Notice::warning(format!("archestra cannot open this link: {error}.")),
+            );
         }
     };
     let intent = match links::intent(seams.env, &link) {
         Ok(intent) => intent,
         Err(error) => {
-            return seams
-                .desktop
-                .notify(Notice::warning(of_a_command(&error.to_string(), home)));
+            return link_failed(
+                seams,
+                Notice::warning(of_a_command(&error.to_string(), home)),
+            );
         }
     };
     match intent {
@@ -1124,9 +1135,10 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 .and_then(|contexts| contexts.by_name(&context).cloned())
             {
                 Some(context) => connect_run(app, &context, run.as_deref(), seams),
-                None => seams
-                    .desktop
-                    .notify(Notice::warning(of_a_command(contexts::NO_CONTEXT, home))),
+                None => link_failed(
+                    seams,
+                    Notice::warning(of_a_command(contexts::NO_CONTEXT, home)),
+                ),
             }
         }
         Intent::Add {
@@ -1144,17 +1156,18 @@ pub fn follow_link(text: &str, seams: &Seams<'_>) {
                 Some(context) if ran.succeeded() => {
                     connect_run(app, &context, link_run.as_deref(), seams)
                 }
-                _ => seams.desktop.notify(Notice::failed(
-                    &ran,
-                    "The deployment of the link was not added.",
-                )),
+                _ => link_failed(
+                    seams,
+                    Notice::failed(&ran, "The deployment of the link was not added."),
+                ),
             }
         }
         Intent::Disconnect {
             app, set_up: false, ..
-        } => seams
-            .desktop
-            .notify(Notice::warning(format!("{} is not connected.", app.label))),
+        } => link_failed(
+            seams,
+            Notice::warning(format!("{} is not connected.", app.label)),
+        ),
         Intent::Disconnect { app, .. } => {
             let _ = disconnect(app, false, seams);
         }
@@ -5594,11 +5607,16 @@ mod tests {
             ["disconnect codex --yes --events --cancel-on-stdin"]
         );
 
-        // A link that is not one.
+        // A link that is not one: a dialog says why, as the person clicked it
+        // and no menu line shows an answer.
         let person = Person::default();
         follow_link("archestra://nothing", &test.seams(&program, &person));
-        assert_eq!(person.notices().len(), 1);
-        assert!(person.texts()[0].starts_with("archestra cannot open this link: "));
+        let told = person.told.lock().unwrap().clone();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].starts_with("archestra cannot open this link: "),
+            "{told:?}"
+        );
     }
 
     #[test]

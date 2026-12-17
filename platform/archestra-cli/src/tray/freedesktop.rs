@@ -545,16 +545,6 @@ pub struct Pixmap {
     pub argb: Vec<u8>,
 }
 
-impl Pixmap {
-    /// The pixels as RGBA, for the `image-data` of a notification.
-    pub fn rgba(&self) -> Vec<u8> {
-        self.argb
-            .chunks_exact(4)
-            .flat_map(|pixel| [pixel[1], pixel[2], pixel[3], pixel[0]])
-            .collect()
-    }
-}
-
 /// The images of a pixmaps file: for each size, the size (2 bytes), the
 /// count of runs (4 bytes), then the runs: a count of equal pixels (1 byte)
 /// and the pixel (A, R, G, B). All numbers big-endian. `None`: not such a
@@ -874,6 +864,7 @@ mod tests {
                         part: None,
                     }],
                     part_run: None,
+                    cancellable: true,
                 },
                 AppLine {
                     id: "codex",
@@ -882,12 +873,11 @@ mod tests {
                     setup: None,
                     run: Vec::new(),
                     part_run: None,
+                    cancellable: true,
                 },
             ],
             bridge: Bridge::Stopped,
-            update: None,
             updating: false,
-            checking: false,
             switching: false,
             busy: false,
             sessions: None,
@@ -896,6 +886,7 @@ mod tests {
             proposals: Vec::new(),
             host_run: None,
             signs: false,
+            shared_cancel: false,
         }
     }
 
@@ -1080,24 +1071,35 @@ mod tests {
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
                 "  7 Claude Code · Connecting [icon-data=claude-code]",
-                "  8 Codex · Not connected [icon-data=codex]",
-                "  9  [type=separator]",
-                "  10 Local MCPs [children-display=submenu]",
-                "    11 Stopped [enabled=false]",
-                "    12 Start []",
-                "  13  [type=separator]",
-                "  14 Check for updates []",
-                "  15 Quit []",
+                "  8 Approval in the browser · Working [enabled=false]",
+                "  9 Check that the page shows the code ABCD-1234. [enabled=false]",
+                "  10 Cancel []",
+                "  11 Codex · Not connected [icon-data=codex]",
+                "  12  [type=separator]",
+                "  13 Local MCPs [children-display=submenu]",
+                "    14 Stopped [enabled=false]",
+                "    15 Start []",
+                "  16  [type=separator]",
+                concat!(
+                    "  17 Version ",
+                    env!("CARGO_PKG_VERSION"),
+                    " [enabled=false]"
+                ),
+                "  18 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
         // and the line of the app that the run works on; the hosts window
         // opens all the same, and a click on another app opens it.
-        for id in [1, 2, 5, 7, 11] {
+        for id in [1, 2, 5, 7, 8, 9, 14] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
         assert_eq!(
-            tree.find(8).and_then(|node| node.action.clone()),
+            tree.find(10).and_then(|node| node.action.clone()),
+            Some(Action::Cancel { app: "claude-code" })
+        );
+        assert_eq!(
+            tree.find(11).and_then(|node| node.action.clone()),
             Some(Action::Open { app: "codex" })
         );
         assert_eq!(
@@ -1165,7 +1167,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(8).expect("the line of Codex");
+        let codex = before.find(11).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1181,7 +1183,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(8).expect("the same line").icon,
+            after.find(11).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1443,16 +1445,16 @@ mod tests {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
         let start_bridge = before
-            .find(12)
+            .find(15)
             .expect("the item")
             .action
             .clone()
             .expect("an action");
-        let quit = 15;
+        let quit = 18;
 
         let mut changed = state();
         changed.apps.remove(0);
-        changed.update = Some(Some("0.3.1".to_owned()));
+        changed.updating = true;
         let after = layout(&model::menu(&changed), &mut ids);
         let find = |action: &Action| {
             fn walk<'n>(node: &'n Node, action: &Action) -> Option<&'n Node> {
@@ -1463,12 +1465,18 @@ mod tests {
             }
             walk(&after, action).map(|node| node.id)
         };
-        assert_eq!(find(&start_bridge), Some(12));
+        assert_eq!(find(&start_bridge), Some(15));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
         assert!(after.find(7).is_none());
-        // The update is a new item with a new id.
-        assert!(find(&Action::Update).is_some_and(|id| id > quit));
+        // The line of the update that runs is a new item with a new id.
+        assert!(
+            after
+                .children
+                .iter()
+                .find(|node| node.label == "Updating")
+                .is_some_and(|node| node.id > quit)
+        );
     }
 
     /// The items that stay get their new properties apart from the layout;
@@ -1497,8 +1505,9 @@ mod tests {
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
-        // The line of an app has no submenu: nothing to read again.
-        assert_eq!(parents, Vec::<i32>::new());
+        // The line of an app has no submenu; the Cancel of its run is a new
+        // line of the top, which is read again.
+        assert_eq!(parents, vec![0]);
         assert_eq!(changes(&before, &before), Changes::default());
     }
 
@@ -1513,7 +1522,7 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [10]);
+        assert_eq!(submenus, [13]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
@@ -1538,8 +1547,6 @@ mod tests {
             assert_eq!(pixel(0, 0)[0], 0, "{side}");
             assert_eq!(pixel(side / 2, side / 2)[0], 255, "{side}");
         }
-        let rgba = images[0].rgba();
-        assert_eq!(&rgba[..4], &[0, 0, 0, 0]);
         assert_eq!(
             pixmaps(b"\x00\x02\x00\x00\x00\x01\x03\xff\x00\x00\x00"),
             None

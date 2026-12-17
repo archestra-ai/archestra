@@ -174,13 +174,6 @@ pub fn scaled(value: i32, dpi: u32) -> i32 {
     (value * dpi + BASE_DPI as i32 / 2) / BASE_DPI as i32
 }
 
-/// The size of the icon of a notification. Windows 11 shows it in a toast,
-/// larger than the large icon of a window: twice that is made smaller
-/// there, not larger and blurred.
-pub fn notification_icon_size(large_icon: i32) -> i32 {
-    (2 * large_icon).min(256)
-}
-
 /// A rectangle in the client area of a dialog.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Area {
@@ -607,8 +600,6 @@ mod tests {
         assert_eq!(small, [16, 20, 24, 28, 32, 36, 40, 48]);
         assert_eq!(scaled(32, 144), 48);
         assert_eq!(scaled(13, 144), 20, "half a pixel goes up");
-        assert_eq!(notification_icon_size(48), 96);
-        assert_eq!(notification_icon_size(160), 256, "at most the largest");
     }
 
     #[test]

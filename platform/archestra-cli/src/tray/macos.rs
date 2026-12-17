@@ -7,7 +7,7 @@
 //! that the main thread shows for it ([`dispatch2::run_on_main`]), and
 //! waits for the answer. The alerts and the menu are AppKit's own, in the
 //! person's appearance, light or dark. A run shows on the line of its app,
-//! and the step that waits for the person is a notification.
+//! with its steps under it, among them the step that waits for the person.
 //!
 //! The tray icon is the app `~/Applications/Archestra.app`
 //! ([`super::launcher`]): macOS gives it the `archestra://` links as Apple
@@ -20,9 +20,9 @@
 //! ([`snapshot::check`]) and the connected apps for their sign-in
 //! ([`snapshot::ask`]).
 //!
-//! The tray icon shows no notifications and no banners: the menu has the
-//! state of each run and the step that waits for the person, and the log
-//! keeps the text of what would have been a notification.
+//! The tray icon shows no notifications or banners: a notice goes to the
+//! log ([`actions::log_notice`]), and the menu shows the state of each
+//! run, with the step that waits for the person.
 
 mod hosts_window;
 mod switch_line;
@@ -216,7 +216,7 @@ define_class!(
         }
 
         /// `rapp`: the person opened the app again while it runs, from the
-        /// Finder or Launchpad. Its icon is in the menu bar: nothing shows.
+        /// Finder or Launchpad. The icon is in the menu bar already.
         #[unsafe(method(handleReopenEvent:withReplyEvent:))]
         fn handle_reopen_event(&self, _event: &AnyObject, _reply: &AnyObject) {
             OPENED.store(true, Ordering::SeqCst);
@@ -396,7 +396,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
-    match show(mtm, &app, home, args) {
+    match show(mtm, &app, home) {
         Ok(()) => {
             app.run();
             drop(lock);
@@ -411,12 +411,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
 
 /// Puts the item in the menu bar and starts the threads and the timer. The
 /// event loop of the app runs after it.
-fn show(
-    mtm: MainThreadMarker,
-    _app: &NSApplication,
-    home: &Path,
-    args: TrayArgs,
-) -> std::io::Result<()> {
+fn show(mtm: MainThreadMarker, _app: &NSApplication, home: &Path) -> std::io::Result<()> {
     let listener = Listener::bind(home)?;
     let controller = controller(mtm);
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
@@ -454,9 +449,6 @@ fn show(
     // A click on Apply on a proposal's page: applied at once, then shown.
     let proposals = Arc::clone(&shared);
     super::dreamer_watch::start(home, move || proposals.ask_again());
-    if args.after_setup {
-        info!("the tray icon started after a setup");
-    }
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
     // run loop keeps the timer. In the common modes: it fires while the
@@ -531,6 +523,8 @@ fn take_message(message: Message) {
             actions::follow_link(&link, seams);
             After::Nothing
         }),
+        // Programs of other versions still ask the tray icon to show
+        // itself: it runs, in the menu bar, and shows no notification.
         Message::SetUp | Message::Show => info!("asked to show itself: the tray icon runs"),
         Message::Quit => quit(),
     }
@@ -540,7 +534,8 @@ fn take_message(message: Message) {
 /// switch of the context, and then about every minute, or sooner after no
 /// answer, each wait with its jitter ([`snapshot::check_wait`]), and
 /// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]). The badge
+/// ([`super::instance::restart_for_installed`]), or installs the update
+/// that the check found ([`actions::update_due`]). The badge
 /// of the item follows the network. The connected apps are asked whether
 /// they are signed in at the start, after a switch, and every ten minutes:
 /// that runs their commands.
@@ -561,18 +556,27 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             }
-            *lock(&shared.check) = check;
+            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
-            // it starts again from it, when no run or dialog is open.
-            if super::instance::restart_for_installed(
-                &shared.home,
-                super::instance::at_start(&shared.home),
-                shared.runs.quiet(),
-            ) {
+            // it starts again from it once the tray icon is ready (no run,
+            // window or open menu holds it).
+            let ready = shared.runs.quiet();
+            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
+            // Else the program that the check found is installed now, by
+            // itself: the menu has no line that updates.
+            let update = !restarting
+                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
+            shared.runs.note_pending(
+                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
+            );
+            *lock(&shared.check) = check;
+            if restarting {
                 DispatchQueue::main().exec_async(restart);
+            } else if update {
+                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
@@ -767,11 +771,13 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
     });
 }
 
-/// Notes whether the menu is open.
+/// Notes whether the menu is open. An open menu holds the start again
+/// after an update ([`actions::Runs::quiet`]).
 fn set_open(open: bool) {
     TRAY.with_borrow_mut(|tray| {
         if let Some(tray) = tray {
             tray.open = open;
+            tray.shared.runs.menu_opened(open);
         }
     });
 }
@@ -1211,12 +1217,6 @@ fn quit() {
     }
 }
 
-/// What the other systems show as a notification: on macOS nothing shows.
-/// The menu has the state of each run, and the log keeps the text.
-fn notify(notice: &Notice) {
-    info!(text = %notice.text, failed = notice.failed, "a notice (not shown)");
-}
-
 /// The alerts of the app come to the front: an app with no Dock icon is
 /// not the active one.
 #[allow(deprecated)]
@@ -1328,7 +1328,7 @@ impl Desktop for MacDesktop {
     }
 
     fn notify(&self, notice: Notice) {
-        notify(&notice);
+        actions::log_notice(&notice);
     }
 
     fn open(&self, url: &str) -> bool {

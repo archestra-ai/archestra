@@ -198,20 +198,72 @@ fn run_tool<S: AsRef<OsStr>>(
     tool: &str,
     arguments: impl IntoIterator<Item = S>,
 ) -> io::Result<CommandOutput> {
+    run_tool_within(tool, arguments, TOOL_TIMEOUT)
+}
+
+/// [`run_tool`] within `limit`.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_tool_within<S: AsRef<OsStr>>(
+    tool: &str,
+    arguments: impl IntoIterator<Item = S>,
+    limit: std::time::Duration,
+) -> io::Result<CommandOutput> {
     use std::process::{Command, Stdio};
 
-    let output = Command::new(tool)
+    let mut child = Command::new(tool)
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()?;
+        .spawn()?;
+    let deadline = std::time::Instant::now() + limit;
+    // Read within the time of a tool, with no thread: a tool that writes
+    // much must not block on a full pipe, and a process that it started
+    // may keep a pipe open after the tool ended.
+    let timed_out = |what: &str| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("{tool} did not {what} in {} seconds", limit.as_secs()),
+        )
+    };
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        return Err(io::Error::other(format!("{tool} has no output")));
+    };
+    let Some(mut texts) = crate::pipes::read_all_until(
+        &mut [
+            std::os::fd::OwnedFd::from(stdout),
+            std::os::fd::OwnedFd::from(stderr),
+        ],
+        deadline,
+        1024 * 1024,
+    ) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(timed_out("close its output"));
+    };
+    let (stderr, stdout) = (
+        texts.pop().unwrap_or_default(),
+        texts.pop().unwrap_or_default(),
+    );
+    // A system tool that hangs (launchctl, systemctl, systemd-run) never
+    // holds a start, or the lock of an update, for good.
+    let Some(status) = crate::update::wait_at_most(
+        child,
+        deadline.saturating_duration_since(std::time::Instant::now()),
+    ) else {
+        return Err(timed_out("answer"));
+    };
     Ok(CommandOutput {
-        success: output.status.success(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        success: status.success(),
+        stdout: String::from_utf8_lossy(&stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr).trim().to_owned(),
     })
 }
+
+/// The longest a system tool of the background (`launchctl`, `systemctl`,
+/// `systemd-run`) may take.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const TOOL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The arguments after the program in the background. The LaunchAgent and
 /// the unit are written from them, and `archestra` in the background that
@@ -346,6 +398,11 @@ pub(crate) fn spawn_detached(
         let mut command = Command::new(program);
         command
             .args(arguments)
+            // The marker of `archestra update` is for the install it
+            // started, not for a program that lives on after it (the
+            // background that the install starts takes no lock it holds).
+            .env_remove(crate::update::LOCK_HELD_VAR)
+            .env_remove(crate::update::LOCK_FD_VAR)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -419,7 +476,13 @@ fn spawn_in_own_process_group(program: &Path, arguments: &[OsString]) -> io::Res
         .stdout(Stdio::null())
         .process_group(0)
         .spawn()
-        .map(drop)
+        .map(|mut child| {
+            // Reaped when it ends: an install that fails before it stops this
+            // process, tried again on the schedule, leaves no zombie.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
 }
 
 /// Copies the program to `~/.archestra/bin/`, unless it runs from there
@@ -427,8 +490,39 @@ fn spawn_in_own_process_group(program: &Path, arguments: &[OsString]) -> io::Res
 /// rename: the file of a running program is not written. On Windows a
 /// running program cannot be replaced at all, so the caller stops the MCP
 /// bridge first, and the file of a tray icon that runs is moved aside.
+///
+/// A newer version there stays, as an update never installs an older one
+/// ([`crate::update::update_of`]): an older download that runs `archestra
+/// install` or `archestra bridge start` starts `archestra` in the
+/// background from the newer program.
+/// How long a copy of the program waits for an update that runs.
+const REPLACE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The lock of the update for a copy of the program into `~/.archestra/bin`
+/// ([`crate::update::UpdateLock::for_install`]), waited for at most
+/// [`REPLACE_LOCK_WAIT`]. `None`: this process holds it already.
+fn lock_for_copy(home: &Path) -> Result<Option<crate::update::UpdateLock>, AutostartError> {
+    crate::update::UpdateLock::for_install(home, REPLACE_LOCK_WAIT).map_err(|error| {
+        AutostartError::CopyProgram {
+            path: layout::program_path(home),
+            source: io::Error::other(error),
+        }
+    })
+}
+
 fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, AutostartError> {
     let program = layout::program_path(home);
+    // One update at a time: the version that is looked at here is still the
+    // one in place at the copy (an automatic update waits).
+    let _lock = lock_for_copy(home)?;
+    if keeps_newer_program(
+        &program,
+        current_program,
+        crate::connect::plan::PROGRAM_VERSION,
+    ) {
+        tracing::info!("a newer archestra is installed: it stays");
+        return Ok(program);
+    }
     match crate::connect::install::replace_program(current_program, &program) {
         Ok(()) => Ok(program),
         Err(source) => Err(AutostartError::CopyProgram {
@@ -436,6 +530,19 @@ fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, Autos
             source,
         }),
     }
+}
+
+/// The program at `installed` stays in place of `current_program`, of
+/// `own_version`: it is newer, or it could not be asked and may be newer
+/// ([`crate::connect::install::keeps_installed`]). Only asked when the two
+/// are other files: a program that runs from `~/.archestra/bin` replaces
+/// nothing.
+fn keeps_newer_program(installed: &Path, current_program: &Path, own_version: &str) -> bool {
+    if !installed.is_file() || crate::connect::install::same_file(installed, current_program) {
+        return false;
+    }
+    let own = crate::update::version_core(own_version);
+    crate::connect::install::keeps_installed(crate::connect::install::probe_version(installed), own)
 }
 
 pub(crate) fn copy_program(from: &Path, to: &Path) -> io::Result<()> {
@@ -491,6 +598,21 @@ pub(crate) fn started_message() -> String {
 mod tests {
     use super::*;
 
+    /// A system tool that ends while a process it started keeps its output
+    /// open holds nothing past the time of a tool.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_tool_whose_output_another_process_keeps_ends_in_its_time() {
+        let started = std::time::Instant::now();
+        let ran = run_tool_within(
+            "/bin/sh",
+            ["-c", "sleep 30 &"],
+            std::time::Duration::from_secs(1),
+        );
+        assert!(ran.is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
     #[test]
     fn the_os_runs_archestra_in_the_background() {
         assert_eq!(
@@ -511,6 +633,39 @@ mod tests {
         // The process that this program started ended, but an MCP bridge
         // runs: the one that the update started, or one that ran already.
         assert_eq!(start_check(true, Some(true)), StartCheck::Runs);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_older_program_does_not_replace_a_newer_installed_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("temp home");
+        let installed = layout::program_path(home.path());
+        fs::create_dir_all(installed.parent().expect("bin")).expect("mkdir");
+        let write = |version: &str| {
+            fs::write(
+                &installed,
+                format!("#!/bin/sh\necho 'archestra {version}'\n"),
+            )
+            .expect("program");
+            fs::set_permissions(&installed, fs::Permissions::from_mode(0o755)).expect("mode");
+        };
+        let downloaded = home.path().join("archestra");
+        fs::write(&downloaded, b"program").expect("write");
+
+        write("0.3.1");
+        assert!(keeps_newer_program(&installed, &downloaded, "0.3.0"));
+        assert!(keeps_newer_program(&installed, &downloaded, "0.3.0-dev"));
+        // The same version or an older one there is replaced, as before.
+        write("0.3.0");
+        assert!(!keeps_newer_program(&installed, &downloaded, "0.3.0"));
+        assert!(!keeps_newer_program(&installed, &downloaded, "0.3.1"));
+        // A program from before `--version` is older.
+        fs::write(&installed, "#!/bin/sh\nexit 2\n").expect("program");
+        assert!(!keeps_newer_program(&installed, &downloaded, "0.3.0"));
+        // The program that runs from there replaces nothing.
+        write("0.9.0");
+        assert!(!keeps_newer_program(&installed, &installed, "0.3.0"));
     }
 
     #[test]

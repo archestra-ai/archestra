@@ -2,26 +2,20 @@
 
 // The hero of the Connect page, for a person whose app is not signed in yet:
 // one action, the app. It offers the download, with the CLI's one command a
-// switch away in the same card. When the app opened the page for its
+// switch away in the same card, under the same headline. When the app opened the page for its
 // sign-in, the card asks to approve it, in the same three lines.
 
-import {
-  Check,
-  Copy,
-  Download,
-  Info,
-  Settings,
-  SquareTerminal,
-} from "lucide-react";
+import { Download, Info, Settings, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
+import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
-import { OneOf, useCopy } from "../connect-page-parts";
+import { OneOf, ScriptBlock, useCopy } from "../connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
   connectComputerLink,
@@ -34,7 +28,7 @@ import {
 import { ConnectionPlatformToggle } from "../platform-select";
 import { detectPlatform } from "../platform.utils";
 import { HEADLINE, HeadlineSlot } from "./headline-slot";
-import { openProgramLink, TEXT_LINK } from "./program-link";
+import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
 import { SignInApproval, useSignInRequestProblem } from "./sign-in-approval";
 import type { ConnectOverview } from "./use-connect-overview";
 import { useProgramTarget } from "./use-program-target";
@@ -99,12 +93,7 @@ export function AppHero({
         ) : (
           <>
             <HeadlineSlot headline={headline}>
-              {cli && file ? (
-                // The CLI's prompt takes the headline's place.
-                <CliPrompt windows={windows} onCopy={overview.watchForApp} />
-              ) : (
-                <h2 className={HEADLINE}>{problem ?? headline}</h2>
-              )}
+              <h2 className={HEADLINE}>{problem ?? headline}</h2>
             </HeadlineSlot>
             {file && manifest ? (
               <div className="mt-6">
@@ -148,9 +137,7 @@ export function AppHero({
                   </Button>
                 </div>
                 {cli ? (
-                  // The prompt says it all: the line stays empty, and keeps
-                  // its place.
-                  <p aria-hidden className="mt-3 h-5" />
+                  <CliPrompt windows={windows} onCopy={overview.watchForApp} />
                 ) : (
                   <AlreadyHaveApp
                     manifest={manifest}
@@ -191,10 +178,10 @@ export function AppHero({
 }
 
 /**
- * The CLI's prompt, where the card's headline is: one command, on one line,
+ * The CLI's prompt, in the card where the download's line was: one command
  * that installs the app and signs it in to this deployment, which connects
  * the agents on the computer. A computer that has the app runs the same
- * command. The line scrolls sideways; Copy takes all of it.
+ * command.
  */
 function CliPrompt({
   windows,
@@ -206,30 +193,17 @@ function CliPrompt({
   const { copied, copy } = useCopy();
   const command = loginCommand(window.location.origin, windows);
   return (
-    <section
-      aria-label="CLI installation"
-      className="flex h-9 items-center gap-2 rounded-md border bg-background pr-1 pl-3 font-mono text-sm"
-    >
-      <span aria-hidden className="text-muted-foreground select-none">
-        $
-      </span>
-      <pre
-        onCopy={onCopy}
-        className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {command}
-      </pre>
-      <Button
-        size="xs"
-        variant="ghost"
-        className="font-sans text-muted-foreground"
-        onClick={async () => {
+    <section aria-label="CLI installation">
+      <ScriptBlock
+        command={command}
+        copied={copied}
+        disabled={false}
+        className={cn("mt-3", WRAPPED_COMMAND)}
+        onCopy={async () => {
           if (await copy(command)) onCopy();
         }}
-      >
-        {copied ? <Check /> : <Copy />}
-        <span>{copied ? "Copied" : "Copy"}</span>
-      </Button>
+        onSelectionCopy={onCopy}
+      />
     </section>
   );
 }

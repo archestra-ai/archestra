@@ -34,9 +34,9 @@ export function installCommand(baseUrl: string, windows: boolean): string {
 
 /**
  * The command that installs the `archestra` CLI and signs it in to this
- * deployment, on one line: the install script, then `archestra login`, by
- * the full path of the installed program (the terminal does not have the new
- * PATH yet). The login opens the approval in the browser, then connects the
+ * deployment: {@link installCommand}, then `archestra login`, by the full
+ * path of the installed program (the terminal does not have the new PATH
+ * yet). The login opens the approval in the browser, then connects the
  * agents on the computer. A computer that has the CLI runs the same command:
  * the install brings the program up to date, and the login connects it.
  *
@@ -45,16 +45,16 @@ export function installCommand(baseUrl: string, windows: boolean): string {
  */
 export function loginCommand(baseUrl: string, windows: boolean): string {
   const origin = deploymentAddress(baseUrl);
-  const scripts = `${origin}/api/archestra-cli`;
   if (windows) {
     return (
-      `$env:ARCHESTRA_URL = '${origin}'; irm ${scripts}/install.ps1 | iex; ` +
-      `& "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" login --url ${origin}`
+      `${installCommand(baseUrl, true)}; \`\n` +
+      `  & "$env:USERPROFILE\\.archestra\\bin\\archestra.exe" \`\n` +
+      `    login --url ${origin}`
     );
   }
   return (
-    `curl -fsSL ${scripts}/install.sh | sh -s -- --url ${origin} && ` +
-    `~/.archestra/bin/archestra login --url ${origin}`
+    `${installCommand(baseUrl, false)} && \\\n` +
+    `  ~/.archestra/bin/archestra login --url ${origin}`
   );
 }
 

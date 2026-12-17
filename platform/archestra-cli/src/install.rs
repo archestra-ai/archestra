@@ -62,15 +62,15 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
     // stopped by it. `archestra update` and a connect that started it hold
     // the lock for it already. An install that hangs ends after the time an
     // install may take, so it never holds the lock for good.
-    let lock =
+    // Also when another process holds the lock for it: that one may end
+    // first, and the install then holds the lock itself.
+    let _lock =
         update::UpdateLock::for_install(&home, INSTALL_LOCK_WAIT).map_err(InstallError::Busy)?;
-    if lock.is_some() {
-        std::thread::spawn(|| {
-            std::thread::sleep(update::INSTALL_TIMEOUT);
-            tracing::warn!("the install did not end in time: it stops");
-            std::process::exit(1);
-        });
-    }
+    std::thread::spawn(|| {
+        std::thread::sleep(update::INSTALL_TIMEOUT);
+        tracing::warn!("the install did not end in time: it stops");
+        std::process::exit(1);
+    });
     let named = args.url.is_some();
     let url = match args.url {
         Some(url) => {

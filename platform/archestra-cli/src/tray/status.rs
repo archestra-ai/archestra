@@ -216,6 +216,9 @@ struct UpdateSteps {
     check: StepState,
     /// What the check found. `None`: it did not end.
     found: Option<Found>,
+    /// The SHA-256 of the program that the check found, when the program
+    /// names it.
+    found_sha256: Option<String>,
     download: StepState,
     install: StepState,
     /// The tray icon starts again from the new program.
@@ -826,6 +829,7 @@ impl RunStatus {
             update: Some(UpdateSteps {
                 check: StepState::Waiting,
                 found: None,
+                found_sha256: None,
                 download: StepState::Waiting,
                 install: StepState::Waiting,
                 restart: StepState::Waiting,
@@ -904,6 +908,11 @@ impl RunStatus {
     /// or the run is no update.
     pub fn found(&self) -> Option<Found> {
         self.update.as_ref()?.found.clone()
+    }
+
+    /// The SHA-256 of the program that the update found, when it named it.
+    pub fn found_sha256(&self) -> Option<String> {
+        self.update.as_ref()?.found_sha256.clone()
     }
 
     /// The update got to its install: its download was right. Only such a
@@ -1205,6 +1214,7 @@ impl RunStatus {
                         "available" => Found::Newer(field("version")),
                         _ => Found::Nothing,
                     });
+                    update.found_sha256 = field("sha256");
                 }
             }
             "line" => {
@@ -1664,15 +1674,14 @@ impl RunStatus {
         })
     }
 
-    /// The approval that waits for the person in the browser now: the code
-    /// to compare and the address of its page, as the run said them.
-    /// `None`: no approval waits.
-    pub fn waiting_approval(&self) -> Option<(Option<String>, Option<String>)> {
-        let approval = self
-            .approval
+    /// The code to compare with the browser while the approval waits for
+    /// the person, as the run said it. `None`: no approval waits, or the
+    /// run did not say its code yet.
+    pub fn waiting_code(&self) -> Option<String> {
+        self.approval
             .as_ref()
-            .filter(|approval| self.is_running() && approval.state == StepState::Working)?;
-        Some((approval.code.clone(), approval.url.clone()))
+            .filter(|approval| self.is_running() && approval.state == StepState::Working)
+            .and_then(|approval| approval.code.clone())
     }
 
     /// The app, or the apps of the run: "your apps" before they are known.

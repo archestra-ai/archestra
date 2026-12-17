@@ -230,9 +230,14 @@ impl Report {
         let event = match update {
             Some(Update {
                 version: Some(version),
+                sha256,
                 ..
-            }) => serde_json::json!({"event": "update", "state": "available", "version": version}),
-            Some(_) => serde_json::json!({"event": "update", "state": "available"}),
+            }) => {
+                serde_json::json!({"event": "update", "state": "available", "version": version, "sha256": sha256})
+            }
+            Some(Update { sha256, .. }) => {
+                serde_json::json!({"event": "update", "state": "available", "sha256": sha256})
+            }
             None => serde_json::json!({"event": "update", "state": "none"}),
         };
         self.event(&event);
@@ -426,19 +431,27 @@ impl UpdateLock {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)?;
-        match file.try_lock() {
-            Ok(()) => {
-                HELD_HERE.store(true, std::sync::atomic::Ordering::SeqCst);
-                Ok(Some(Self { _file: file }))
+        // `archestra uninstall` deletes the file while it holds the lock. A
+        // process that opened the file before that, and locks it after,
+        // holds a file that no longer has the name: it opens the file at
+        // the name again, so two processes never hold two files.
+        for _ in 0..3 {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(&path)?;
+            match file.try_lock() {
+                Ok(()) if is_at(&file, &path) => {
+                    HELD_HERE.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return Ok(Some(Self { _file: file }));
+                }
+                Ok(()) => continue,
+                Err(TryLockError::WouldBlock) => return Ok(None),
+                Err(TryLockError::Error(error)) => return Err(error),
             }
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(error)) => Err(error),
         }
+        Ok(None)
     }
 
     /// Takes the lock for the install of a downloaded program, which may
@@ -446,13 +459,32 @@ impl UpdateLock {
     /// install on Windows stops it before the copy). It waits for the
     /// lock at most `wait`. `Ok(None)`: `archestra update` or a connect
     /// started this install and holds the lock for it ([`LOCK_HELD_VAR`]),
-    /// or this process holds it already.
+    /// or this process holds it already. When the process that holds it
+    /// for this install ends first, the install takes the lock over, or
+    /// stops at once if another process took it meanwhile
+    /// ([`follow_the_holder`]).
     /// `Err`: another update holds it still, or it cannot be taken: the
     /// install does not go on, so two installs never overlap.
     pub fn for_install(home: &Path, wait: Duration) -> Result<Option<Self>, String> {
-        if std::env::var_os(LOCK_HELD_VAR).is_some()
-            || HELD_HERE.load(std::sync::atomic::Ordering::SeqCst)
+        Self::for_install_held_by(home, wait, lock_holder())
+    }
+
+    /// [`Self::for_install`], with `holder` the process that holds the lock
+    /// for this install.
+    fn for_install_held_by(
+        home: &Path,
+        wait: Duration,
+        holder: Option<u32>,
+    ) -> Result<Option<Self>, String> {
+        if HELD_HERE.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(None);
+        }
+        // A holder that has ended holds nothing: the install takes the
+        // lock as any other.
+        if let Some(holder) = holder
+            && crate::connect::files::is_running(holder)
         {
+            follow_the_holder(home.to_owned(), holder);
             return Ok(None);
         }
         let deadline = std::time::Instant::now() + wait;
@@ -469,10 +501,81 @@ impl UpdateLock {
     }
 }
 
-/// Set by `archestra update` for the downloaded program it starts: it holds
-/// [`UpdateLock`] until that program ends, so the install does not wait for
-/// it.
+/// `file` is the file at `path` still: the name was not deleted, or given
+/// to another file, since `file` was opened.
+#[cfg(unix)]
+fn is_at(file: &File, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (file.metadata(), std::fs::metadata(path)) {
+        (Ok(open), Ok(named)) => open.dev() == named.dev() && open.ino() == named.ino(),
+        _ => false,
+    }
+}
+
+/// `file` is the file at `path` still: the name was not deleted, or given
+/// to another file, since `file` was opened.
+#[cfg(windows)]
+fn is_at(file: &File, path: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    fn id(file: &File) -> Option<(u32, u32, u32)> {
+        // SAFETY: an all-zero value is a valid one of this plain struct.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the handle is open for as long as `file` lives, and
+        // `info` is a valid place for the answer.
+        let answered = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0;
+        answered.then_some((
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ))
+    }
+    let Ok(named) = File::open(path) else {
+        return false;
+    };
+    matches!((id(file), id(&named)), (Some(open), Some(named)) if open == named)
+}
+
+/// Set by `archestra update` and a connect for the downloaded program they
+/// start, to their process id: that process holds [`UpdateLock`] until the
+/// program ends, so the install does not wait for it.
 pub const LOCK_HELD_VAR: &str = "ARCHESTRA_UPDATE_LOCK_HELD";
+
+/// The value of [`LOCK_HELD_VAR`] for a program that this process starts.
+pub fn lock_held_here() -> String {
+    std::process::id().to_string()
+}
+
+/// The process that holds [`UpdateLock`] for this one ([`LOCK_HELD_VAR`]).
+fn lock_holder() -> Option<u32> {
+    std::env::var(LOCK_HELD_VAR).ok()?.trim().parse().ok()
+}
+
+/// Watches the process that holds [`UpdateLock`] for this install. Once it
+/// ended (killed, say), the OS has let go of its lock: the install takes
+/// the lock over and holds it until it ends, or, when another process took
+/// it first, stops at once, so two installs never overlap.
+fn follow_the_holder(home: PathBuf, holder: u32) {
+    std::thread::spawn(move || {
+        while crate::connect::files::is_running(holder) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        match UpdateLock::try_acquire(&home) {
+            // Held until this process ends.
+            Ok(Some(lock)) => std::mem::forget(lock),
+            _ => {
+                warn!(
+                    "the process that held the lock of the update ended, and another took it: the install stops"
+                );
+                std::process::exit(1);
+            }
+        }
+    });
+}
 
 /// The exit code of `archestra update` when another update is in work: that
 /// one installs the program, so the tray icon says nothing of this one.
@@ -718,6 +821,9 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                                     );
                                 }
                                 Err(error) => {
+                                    // Its install did not start: no one
+                                    // runs from the download, so it goes.
+                                    remove_downloaded_program(home);
                                     warn!(%error, "the update of the program failed");
                                 }
                             },
@@ -978,7 +1084,7 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     command.args(install_arguments());
     // This run holds the lock until the program ends: the install does not
     // wait for it.
-    command.env(LOCK_HELD_VAR, "1");
+    command.env(LOCK_HELD_VAR, lock_held_here());
     crate::bridge::process_tree::share_console(&mut command);
     if args.events {
         // Stdout is the events: what the program that installs itself
@@ -1259,6 +1365,38 @@ mod tests {
         let asked = Own::installed_within(home.path(), Duration::from_secs(10)).expect("answered");
         assert_eq!(asked.version, Some((9, 9, 9)));
         assert_eq!(update_of(Some(served("bb", true)), None), None);
+    }
+
+    /// A file of the lock that was deleted, or replaced, is not the one at
+    /// its name: `archestra uninstall` deletes it while it holds the lock,
+    /// and the next update locks a new file.
+    #[test]
+    fn a_lock_whose_file_was_deleted_is_not_held_by_the_next_update() {
+        let home = tempfile::tempdir().expect("home");
+        let path = lock_path(home.path());
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("folder");
+        let old = File::create(&path).expect("file");
+        assert!(is_at(&old, &path));
+        std::fs::remove_file(&path).expect("delete");
+        assert!(!is_at(&old, &path));
+        let _new = File::create(&path).expect("file");
+        assert!(!is_at(&old, &path));
+    }
+
+    /// The process that holds the lock for an install runs: the install
+    /// does not wait for the lock.
+    #[test]
+    fn an_install_for_a_running_holder_does_not_wait() {
+        let home = tempfile::tempdir().expect("home");
+        let started = std::time::Instant::now();
+        let lock = UpdateLock::for_install_held_by(
+            home.path(),
+            Duration::from_secs(5),
+            Some(std::process::id()),
+        )
+        .expect("not busy");
+        assert!(lock.is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

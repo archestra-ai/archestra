@@ -358,15 +358,11 @@ fn account(home: &Path, base_url: Option<&str>, check: Option<&Check>, runs: &Ru
     };
     // "Log in" in work: what it waits for, and its way out.
     if runs.logging_in() {
-        let waiting = runs
+        let code = runs
             .statuses()
             .running(NO_APP)
-            .and_then(|tracked| tracked.status().waiting_approval());
-        let (code, url) = waiting.unwrap_or_default();
-        return Account::LoggingIn {
-            code,
-            page: url.is_some(),
-        };
+            .and_then(|tracked| tracked.status().waiting_code());
+        return Account::LoggingIn { code };
     }
     match crate::grant::signed_in(home, &crate::connect::remote::origin_of(base_url)) {
         Some(signed_in) => Account::SignedIn(signed_in.account.email),

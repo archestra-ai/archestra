@@ -76,14 +76,11 @@ pub enum Account {
     NotOffered,
     SignedOut,
     /// "Log in" is in work. It waits for the approval in the browser until
-    /// the deployment drops the request, which takes minutes: its lines say
-    /// so, open the page again for a person who closed it, and Cancel ends
-    /// the run at once.
+    /// the deployment drops the request, which takes minutes: its lines show
+    /// the code to compare, and Cancel ends the run at once.
     LoggingIn {
         /// The code to compare with the browser, once the run has it.
         code: Option<String>,
-        /// The run said the address of the approval page.
-        page: bool,
     },
     /// The email of who is signed in.
     SignedIn(String),
@@ -384,8 +381,6 @@ pub enum Action {
     SignInAccount,
     /// "Log out": `archestra logout`, after a yes.
     SignOutAccount,
-    /// Opens again the approval page of the "Log in" in work.
-    OpenApprovalPage,
     Quit,
 }
 
@@ -928,10 +923,8 @@ fn connect_all(state: &State) -> Entry {
 
 /// The line of "Log in".
 pub const LOG_IN: &str = "Log in";
-/// What the account lines say while "Log in" waits for the person.
-const LOGIN_WAITS: &str = "Waiting for your approval in the browser";
-/// The line that opens the approval page of "Log in" again.
-const OPEN_APPROVAL: &str = "Open the approval page";
+/// The line that ends the "Log in" in work.
+const CANCEL_LOG_IN: &str = "Cancel log in";
 /// The line of "Log out".
 pub const LOG_OUT: &str = "Log out";
 
@@ -954,28 +947,13 @@ fn account_entries(state: &State) -> Vec<Entry> {
         ],
         // These lines act while the run is in work: they are the way out of
         // it.
-        Account::LoggingIn { code, page } => {
-            let mut entries = vec![Entry::Note(
-                if *page || code.is_some() {
-                    LOGIN_WAITS
-                } else {
-                    "Logging in"
-                }
-                .to_owned(),
-            )];
-            entries.extend(
-                code.as_ref()
-                    .map(|code| Entry::Note(format!("Code {code}"))),
-            );
-            if *page {
-                entries.push(item(
-                    OPEN_APPROVAL.to_owned(),
-                    Action::OpenApprovalPage,
-                    Mark::None,
-                ));
-            }
+        Account::LoggingIn { code } => {
+            let mut entries: Vec<Entry> = code
+                .iter()
+                .map(|code| Entry::Note(format!("Connection code {code}")))
+                .collect();
             entries.push(item(
-                "Cancel".to_owned(),
+                CANCEL_LOG_IN.to_owned(),
                 Action::Cancel {
                     app: super::status::NO_APP,
                 },
@@ -1660,35 +1638,25 @@ mod tests {
         );
         // While a run is in work, the line only says so.
         assert_eq!(account(Account::SignedOut, true), ["[LogIn] Log in", "---"]);
-        // "Log in" in work waits for the browser for minutes: its lines say
-        // so, and act while it runs. A person who closed the page opens it
-        // again, or cancels.
+        // "Log in" in work waits for the browser for minutes: the code to
+        // compare, and Cancel, which acts while the run is in work.
         assert_eq!(
             account(
                 Account::LoggingIn {
                     code: Some("ABCD-1234".to_owned()),
-                    page: true,
                 },
                 true
             ),
             [
-                "Waiting for your approval in the browser",
-                "Code ABCD-1234",
-                "Open the approval page -> OpenApprovalPage",
-                "Cancel -> Cancel { app: \"\" }",
+                "Connection code ABCD-1234",
+                "Cancel log in -> Cancel { app: \"\" }",
                 "---"
             ]
         );
-        // Before the run asked for the approval: Cancel all the same.
+        // Before the run has the code: Cancel all the same.
         assert_eq!(
-            account(
-                Account::LoggingIn {
-                    code: None,
-                    page: false,
-                },
-                true
-            ),
-            ["Logging in", "Cancel -> Cancel { app: \"\" }", "---"]
+            account(Account::LoggingIn { code: None }, true),
+            ["Cancel log in -> Cancel { app: \"\" }", "---"]
         );
         // With no context there is nothing to sign in to.
         let lines = drawn(&menu(&State {

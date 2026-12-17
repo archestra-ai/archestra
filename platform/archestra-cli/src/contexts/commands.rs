@@ -387,7 +387,11 @@ pub fn take_download(
     // once the deployment answers as the file names it, it is the one the
     // program came from, which automatic updates trust
     // ([`crate::update::trusted_source`]). A link never brings this file; a
-    // file that is refused changes nothing.
+    // file that is refused changes nothing. This trusts the file no more
+    // than the setup does already: it makes the deployment the current
+    // one with no question, and a connect to it runs the program it serves
+    // when it needs a newer one. A check of the SHA-256 of this program
+    // would prove nothing more: any Archestra can serve this same program.
     let came_from = || {
         if let Err(error) = crate::update::save_archestra_url(home, &file.base_url) {
             tracing::warn!(%error, "the address of the download is not saved");

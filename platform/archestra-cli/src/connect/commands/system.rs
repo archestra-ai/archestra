@@ -73,7 +73,27 @@ fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Resu
         .map_err(|error| error.to_string())?;
     let installed = install_downloaded(home, &downloaded, Some(served_version));
     update::remove_downloaded_program(home);
-    installed.map_err(|error| error.to_string())
+    installed.map_err(|error| error.to_string())?;
+    // The run goes on with the program in place, so it must answer with a
+    // version new enough. A program that did not answer in time stays (it
+    // may be newer), and the connect can be tried again. A computer busy
+    // with the install a moment ago gets a few more tries.
+    let target = layout::program_path(home);
+    let mut probe = install::probe_version(&target);
+    for _ in 0..2 {
+        if probe != install::Probe::Unknown {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        probe = install::probe_version(&target);
+    }
+    match probe {
+        install::Probe::Named(installed) if installed >= served_version => Ok(()),
+        install::Probe::Unknown => Err(
+            "the program on this computer did not say its version in time: try again".to_owned(),
+        ),
+        _ => Err("the program on this computer is still older than the one it serves".to_owned()),
+    }
 }
 
 /// The lock of the update, once no other update holds it: at most the time
@@ -342,7 +362,7 @@ fn install_downloaded(
     command
         .args(update::install_arguments())
         // This run holds the lock of the update for the install.
-        .env(update::LOCK_HELD_VAR, "1")
+        .env(update::LOCK_HELD_VAR, update::lock_held_here())
         .stdin(std::process::Stdio::null());
     crate::bridge::process_tree::share_console(&mut command);
     // At most the time an install may take: one that hangs is stopped, so
@@ -406,7 +426,9 @@ mod tests {
     use crate::program;
 
     /// The program that the test deployment serves.
-    const SERVED: &[u8] = b"the program that the deployment serves";
+    /// A stand-in that names the version it is served as, where a script
+    /// runs.
+    const SERVED: &[u8] = b"#!/bin/sh\necho 'archestra 99.0.0'\n";
 
     /// A deployment that keeps each connection open, as a real one does:
     /// its manifest, and its program for any computer.
@@ -485,7 +507,13 @@ mod tests {
         let got = got
             .recv_timeout(Duration::from_secs(30))
             .expect("the download ends");
-        assert_eq!(got, Ok(()));
+        // Windows cannot run the stand-in: it names no version, and the run
+        // does not go on with it.
+        if cfg!(unix) {
+            assert_eq!(got, Ok(()));
+        } else {
+            assert!(got.is_err());
+        }
         assert_eq!(
             std::fs::read(layout::program_path(home.path())).expect("the installed program"),
             SERVED

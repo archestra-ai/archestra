@@ -132,10 +132,11 @@ pub fn run() -> Result<ExitCode, UninstallError> {
             off_the_path
         )
     );
-    // The lock goes last, once it is let go: a file of it removed while it
-    // is held would let another update lock a new file at the same path.
-    drop(update_lock);
+    // The lock goes last. Its file is deleted while it is held: a process
+    // that waits for it and then locks the deleted file sees that the name
+    // is gone, and opens it again ([`crate::update::UpdateLock`]).
     let _ = std::fs::remove_file(crate::update::lock_path(&home));
+    drop(update_lock);
     let _ = std::fs::remove_dir(layout::archestra_dir(&home));
     Ok(ExitCode::SUCCESS)
 }

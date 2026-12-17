@@ -415,9 +415,10 @@ pub struct Runs {
     /// ([`update_due`]): its SHA-256, the tries so far and when the last one
     /// started. The next try waits by [`crate::update::RETRY_WAITS`].
     tried_update: Mutex<Option<(String, u32, Instant)>>,
-    /// The program of the update that [`update_due`] let start: a try of it
+    /// The update that [`update_due`] let start: the address of the
+    /// Archestra that the check asked, and the SHA-256 of its program. A try
     /// counts once the run got to its install.
-    due_update: Mutex<Option<String>>,
+    due_update: Mutex<Option<(String, String)>>,
     /// A window of the tray icon that lives on the thread of the GUI is
     /// open (the hosts window of macOS): it holds the start again.
     window_open: AtomicBool,
@@ -914,19 +915,6 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
             None => seams.desktop.notify(no_current(home)),
         },
-        // The person closed the page of the approval, or lost it: the run
-        // still waits for it.
-        Action::OpenApprovalPage => {
-            let page = seams
-                .runs
-                .statuses()
-                .running(NO_APP)
-                .and_then(|tracked| tracked.status().waiting_approval())
-                .and_then(|(_, url)| url);
-            if let Some(page) = page {
-                open_page(&page, seams);
-            }
-        }
         Action::SignOutAccount => match current(home) {
             Some(context) => sign_out(&context, seams),
             None => seams.desktop.notify(no_current(home)),
@@ -1865,7 +1853,8 @@ pub fn update_due(
     *runs
         .due_update
         .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(update.sha256.clone());
+        .unwrap_or_else(PoisonError::into_inner) =
+        check.map(|check| (check.base_url.clone(), update.sha256.clone()));
     true
 }
 
@@ -1918,9 +1907,27 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     let product = product(home);
     // The Archestra that the check asked, again now: the current context may
     // have changed since. The update downloads from it, by its address.
-    let Some(url) =
-        crate::update::archestra_url(home).filter(|url| crate::update::trusted_source(home, url))
+    let checked = seams
+        .runs
+        .due_update
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .map(|(base_url, _)| base_url.clone());
+    let Some(url) = crate::update::archestra_url(home)
+        .filter(|url| crate::update::trusted_source(home, url))
+        .filter(|url| {
+            checked.as_deref().is_none_or(|checked| {
+                crate::connect::remote::origin_of(checked) == crate::connect::remote::origin_of(url)
+            })
+        })
     else {
+        seams
+            .runs
+            .due_update
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         let reason = "the current Archestra is not one that this computer updates from by itself";
         end(
             seams,
@@ -1945,9 +1952,12 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .take();
-    if let Some(sha256) = due
+    // The program that the run chose: Archestra may serve another one
+    // than at the check. A program from before this names none.
+    if let Some((_, checked)) = due
         && tracked.status().reached_install()
     {
+        let sha256 = tracked.status().found_sha256().unwrap_or(checked);
         seams.runs.record_try_of_update(&sha256, Instant::now());
     }
     // `archestra` in the background took the update first: it installs the
@@ -4137,10 +4147,10 @@ mod tests {
     /// runs `archestra logout`. Neither asks first.
     /// "Log in" waits for the approval in the browser until the deployment
     /// drops the request, minutes later. A person who closed the page, or
-    /// whose sign-in there failed, is not stuck: the account lines open the
-    /// page again and cancel the run, and "Log in" is there again at once.
+    /// whose sign-in there failed, is not stuck: the account lines show the
+    /// code and cancel the run, and "Log in" is there again at once.
     #[test]
-    fn a_log_in_that_waits_for_a_closed_page_opens_it_again_and_cancels() {
+    fn a_log_in_that_waits_for_a_closed_page_cancels() {
         let home = home();
         let test = Test::new(home.path());
         let (started, wait) = std::sync::mpsc::channel();
@@ -4182,13 +4192,7 @@ mod tests {
             let worker =
                 scope.spawn(|| perform(&Action::SignInAccount, &test.seams(&program, &person)));
             wait.recv().expect("the run waits");
-            assert_eq!(
-                account(),
-                model::Account::LoggingIn {
-                    code: None,
-                    page: false
-                }
-            );
+            assert_eq!(account(), model::Account::LoggingIn { code: None });
             // The run asks for the approval, as its events say.
             let tracked = test.runs.statuses().running(NO_APP).expect("the run");
             tracked.update(|status| {
@@ -4200,15 +4204,9 @@ mod tests {
                 account(),
                 model::Account::LoggingIn {
                     code: Some("ABCD-1234".to_owned()),
-                    page: true
                 }
             );
-            // The person closed the page: it opens again.
-            perform(&Action::OpenApprovalPage, &test.seams(&program, &person));
-            assert_eq!(
-                *person.opened.lock().unwrap(),
-                ["https://acme.example.com/approve?code=ABCD-1234"]
-            );
+            // The person closed the page, and cancels.
             perform(
                 &Action::Cancel {
                     app: super::super::status::NO_APP,
@@ -4218,13 +4216,7 @@ mod tests {
             assert_eq!(worker.join().expect("the worker"), After::Nothing);
         });
         assert!(test.runs.idle(), "Log in is there again");
-        assert_ne!(
-            std::mem::discriminant(&account()),
-            std::mem::discriminant(&model::Account::LoggingIn {
-                code: None,
-                page: false
-            })
-        );
+        assert!(!matches!(account(), model::Account::LoggingIn { .. }));
         assert_eq!(
             program.runs(),
             [format!("login --context acme --events {CANCEL_OPTION}")]
@@ -5564,6 +5556,54 @@ mod tests {
             ["The update did not finish. the download from Acme AI stopped"]
         );
         assert!(person.notices()[0].failed);
+    }
+
+    /// Archestra served another program at the run than at the check: the
+    /// try counts for the program that the run chose, so the one of the
+    /// check keeps no wait it did not have.
+    #[test]
+    fn a_try_counts_for_the_program_that_the_update_chose() {
+        let home = home();
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
+        let test = Test::new(home.path());
+        *test.runs.due_update.lock().unwrap() =
+            Some(("https://acme.example.com".to_owned(), "aa".to_owned()));
+        let program = Scripted::new(home.path()).then(|_, _| {
+            said(
+                1,
+                &[
+                    r#"{"event":"step","step":"check","state":"done"}"#,
+                    r#"{"event":"update","state":"available","version":"9.9.9","sha256":"cc"}"#,
+                    r#"{"event":"step","step":"download","state":"done"}"#,
+                    r#"{"event":"step","step":"install","state":"failed","detail":"it did not start"}"#,
+                    r#"{"event":"end","code":1}"#,
+                ],
+            )
+        });
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(update_by_itself(&seams), After::Nothing);
+        assert!(!test.runs.try_of_update("cc", Instant::now()));
+        assert!(test.runs.try_of_update("aa", Instant::now()));
+    }
+
+    /// The current Archestra changed after the check: the update does not
+    /// run from the new one, and the next check looks again.
+    #[test]
+    fn an_update_does_not_run_when_its_archestra_changed_since_the_check() {
+        let home = home();
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
+        let test = Test::new(home.path());
+        *test.runs.due_update.lock().unwrap() =
+            Some(("https://other.example.com".to_owned(), "aa".to_owned()));
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        assert_eq!(update_by_itself(&seams), After::Nothing);
+        assert!(program.runs().is_empty());
+        assert!(test.runs.due_update.lock().unwrap().is_none());
     }
 
     /// The new program put itself in place, and its start of `archestra` in

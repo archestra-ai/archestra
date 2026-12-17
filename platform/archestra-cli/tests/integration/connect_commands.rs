@@ -2056,7 +2056,12 @@ fn the_real_program_installs_itself_connects_and_disconnects() {
         [
             json!({"event": "step", "step": "check", "state": "working"}),
             json!({"event": "step", "step": "check", "state": "done"}),
-            json!({"event": "update", "state": "available", "version": "9.9.9"}),
+            json!({
+                "event": "update",
+                "state": "available",
+                "version": "9.9.9",
+                "sha256": archestra_cli::program::sha256_hex(newer),
+            }),
         ],
         "{out}"
     );

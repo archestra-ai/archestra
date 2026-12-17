@@ -488,6 +488,9 @@ fn show(
     actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     // A link that came with the start.
     take_links();
+    // One Archestra among the apps: a downloaded copy that the person
+    // dragged to Applications has done its work.
+    launcher::trash_installed_download(home);
     info!("the tray icon runs");
     Ok(())
 }

@@ -1,0 +1,695 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { gzipSync } from "node:zlib";
+import { eq, sql } from "drizzle-orm";
+import { HttpResponse, http } from "msw";
+import config from "@/config";
+import db, { schema } from "@/database";
+import {
+  LlmProviderApiKeyModelLinkModel,
+  ModelModel,
+  OrganizationModel,
+} from "@/models";
+import CodingSessionModel from "@/models/coding-session";
+import DreamerRunModel from "@/models/dreamer-run";
+import DreamerSettingsModel from "@/models/dreamer-settings";
+import {
+  sha256,
+  signedInDevice,
+} from "@/routes/session-upload/session-upload.test-helpers";
+import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
+import { TaskQueueService } from "@/task-queue/task-queue";
+import { TaskReschedule } from "@/task-queue/task-reschedule";
+import { describe, expect, test } from "@/test";
+import { useMswServer } from "@/test/msw";
+import { enqueueDreamerRun } from "./dreamer";
+import { handleDreamerRun } from "./dreamer-job";
+import { getDreamerSettings } from "./dreamer-settings";
+
+const BASE_URL = "https://openrouter.test/api/v1";
+const MINER_MODEL = "acme/miner-model";
+const RUN_MODEL = "acme/run-model";
+const PRICE = { prompt: 0.000001, completion: 0.000002 };
+const USAGE = { prompt_tokens: 100, completion_tokens: 20 };
+/** The cost a batch reports per request, when its results give none. */
+const BATCH_COST_EACH = 0.0001;
+/** A Miner's record of one problem, whatever the session. */
+const MINED = JSON.stringify({
+  problems: [{ id: "", what: "The deploy login expired once more" }],
+});
+/** The Grouper groups nothing: the run ends with no insight. */
+const GROUPED_NOTHING = JSON.stringify({ into: [], new: [] });
+const SESSIONS = ["aaaa1111-0001", "bbbb2222-0002", "cccc3333-0003"];
+
+const server = useMswServer();
+
+/**
+ * OpenRouter as the Miner's batches and the run's calls reach it: batches
+ * are kept in memory, each reports `script` in turn on its reads (the last
+ * status stays), and each request is answered by `answer`.
+ */
+function fakeOpenRouter(options: {
+  /** `stored_lost`: the batch is kept but the send gets no answer; `lost`: neither. */
+  post?: "ok" | "stored_lost" | "lost";
+  script?: string[];
+  batchVariant?: boolean;
+  answer?: (request: { batch: number; index: number }) => FakeResult;
+  /** Called when results are read, before they are answered. */
+  onResults?: () => void;
+  /** A finished batch's results never come (409). */
+  resultsNeverReady?: boolean;
+  /** The first delete of each batch answers 409. */
+  deleteConflictsOnce?: boolean;
+  /** Results carry no usage of their own; the batch has the whole. */
+  batchUsageOnly?: boolean;
+}) {
+  const script = options.script ?? ["completed"];
+  const answer = options.answer ?? (() => ok(MINED));
+  const batches: FakeBatch[] = [
+    // Someone else's batch of another model, listed too.
+    {
+      id: "batch-other",
+      model: "other/model",
+      createdAt: Math.floor(Date.now() / 1000),
+      requests: [{ custom_id: "x", body: {} }],
+      reads: 0,
+      deleted: false,
+      deleteTries: 0,
+    },
+  ];
+  const seen = {
+    posts: 0,
+    reads: 0,
+    deleted: [] as string[],
+    /** The model of each chat completion, in order. */
+    chat: [] as string[],
+    /** The `custom_id`s of each batch sent, in order. */
+    sent: [] as string[][],
+  };
+  const statusOf = (batch: FakeBatch) =>
+    script[Math.min(batch.reads, script.length) - 1] ?? "validating";
+  const view = (batch: FakeBatch) => ({
+    id: batch.id,
+    object: "batch",
+    endpoint: "/v1/chat/completions",
+    model: batch.model,
+    completion_window: "24h",
+    status: statusOf(batch),
+    created_at: batch.createdAt,
+    expires_at: batch.createdAt + 86_400,
+    request_counts: { total: batch.requests.length, completed: 0, failed: 0 },
+    usage:
+      options.batchUsageOnly && TERMINAL.has(statusOf(batch))
+        ? {
+            prompt_tokens: USAGE.prompt_tokens * batch.requests.length,
+            completion_tokens: USAGE.completion_tokens * batch.requests.length,
+            cost: BATCH_COST_EACH * batch.requests.length,
+          }
+        : null,
+  });
+  const find = (id: unknown) =>
+    batches.find((batch) => batch.id === id && !batch.deleted);
+
+  server.use(
+    http.get(`${BASE_URL}/models`, () =>
+      HttpResponse.json({
+        data: [
+          {
+            id: MINER_MODEL,
+            pricing: { prompt: "0.000002", completion: "0.000004" },
+          },
+          ...(options.batchVariant === false
+            ? []
+            : [
+                {
+                  id: `${MINER_MODEL}:batch`,
+                  canonical_slug: `${MINER_MODEL}-20261201`,
+                  pricing: {
+                    prompt: String(PRICE.prompt),
+                    completion: String(PRICE.completion),
+                  },
+                },
+              ]),
+        ],
+      }),
+    ),
+    http.post(`${BASE_URL}/batches`, async ({ request }) => {
+      seen.posts += 1;
+      const body = (await request.json()) as {
+        model: string;
+        requests: FakeBatch["requests"];
+      };
+      seen.sent.push(body.requests.map(({ custom_id }) => custom_id));
+      const batch: FakeBatch = {
+        id: `batch-${seen.posts}`,
+        model: `${body.model}-20261201`,
+        createdAt: Math.floor(Date.now() / 1000),
+        requests: body.requests,
+        reads: 0,
+        deleted: false,
+        deleteTries: 0,
+      };
+      if (options.post === "lost") return HttpResponse.error();
+      batches.push(batch);
+      if (options.post === "stored_lost") return HttpResponse.error();
+      return HttpResponse.json(
+        { ...view(batch), status: "validating" },
+        { status: 202 },
+      );
+    }),
+    http.get(`${BASE_URL}/batches`, () =>
+      HttpResponse.json({
+        object: "list",
+        data: batches
+          .filter((batch) => !batch.deleted)
+          .reverse()
+          .map(view),
+        has_more: false,
+      }),
+    ),
+    http.get(`${BASE_URL}/batches/:id`, ({ params }) => {
+      const batch = find(params.id);
+      if (!batch) return new HttpResponse(null, { status: 404 });
+      seen.reads += 1;
+      batch.reads += 1;
+      return HttpResponse.json(view(batch));
+    }),
+    http.get(`${BASE_URL}/batches/:id/results`, ({ params }) => {
+      const batch = find(params.id);
+      if (!batch) return new HttpResponse(null, { status: 404 });
+      if (!TERMINAL.has(statusOf(batch)) || options.resultsNeverReady) {
+        return new HttpResponse(null, { status: 409 });
+      }
+      options.onResults?.();
+      const number = Number(batch.id.replace("batch-", ""));
+      return HttpResponse.json({
+        object: "list",
+        data: batch.requests.map(({ custom_id }, index) => {
+          const result = answer({ batch: number, index });
+          if (options.batchUsageOnly && result.response) {
+            const { usage: _, ...body } = result.response.body as {
+              usage: unknown;
+            };
+            result.response = { ...result.response, body };
+          }
+          return { id: `result-${custom_id}`, custom_id, ...result };
+        }),
+        has_more: false,
+        next_cursor: null,
+      });
+    }),
+    http.delete(`${BASE_URL}/batches/:id`, ({ params }) => {
+      const batch = find(params.id);
+      if (!batch) return new HttpResponse(null, { status: 404 });
+      batch.deleteTries += 1;
+      if (
+        !TERMINAL.has(statusOf(batch)) ||
+        (options.deleteConflictsOnce && batch.deleteTries === 1)
+      ) {
+        return new HttpResponse(null, { status: 409 });
+      }
+      batch.deleted = true;
+      seen.deleted.push(batch.id);
+      return HttpResponse.json({ id: batch.id, object: "batch.deleted" });
+    }),
+    http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+      const { model } = (await request.json()) as { model: string };
+      seen.chat.push(model);
+      return HttpResponse.json({
+        id: "chatcmpl-test",
+        object: "chat.completion",
+        created: 0,
+        model,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: model === MINER_MODEL ? MINED : GROUPED_NOTHING,
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { ...USAGE, total_tokens: 120 },
+      });
+    }),
+  );
+  return seen;
+}
+
+type FakeBatch = {
+  id: string;
+  model: string;
+  createdAt: number;
+  requests: Array<{ custom_id: string; body: unknown }>;
+  reads: number;
+  deleted: boolean;
+  deleteTries: number;
+};
+
+type FakeResult = {
+  response: { status_code: number; body: unknown } | null;
+  error: { type: string } | null;
+};
+
+function ok(content: string): FakeResult {
+  return {
+    response: {
+      status_code: 200,
+      body: {
+        choices: [{ index: 0, message: { role: "assistant", content } }],
+        usage: USAGE,
+      },
+    },
+    error: null,
+  };
+}
+
+const FAILED: FakeResult = {
+  response: { status_code: 500, body: { error: { message: "the prompt" } } },
+  error: { type: "server_error" },
+};
+
+const TERMINAL = new Set(["completed", "failed", "expired", "cancelled"]);
+
+type Fixtures = {
+  makeOrganization: () => Promise<{ id: string }>;
+  makeUser: (input?: { name?: string }) => Promise<{ id: string }>;
+  makeSecret: (input: {
+    secret: Record<string, string>;
+  }) => Promise<{ id: string }>;
+  makeLlmProviderApiKey: (
+    organizationId: string,
+    secretId: string | null,
+    overrides: { provider: "openrouter"; baseUrl: string },
+  ) => Promise<{ id: string }>;
+};
+
+/**
+ * An organization whose Miner batches through OpenRouter, with three
+ * sessions of Alice long enough to review and not reviewed yet.
+ */
+async function setup(fixtures: Fixtures) {
+  const organization = await fixtures.makeOrganization();
+  const alice = await fixtures.makeUser({ name: "Alice" });
+  const secret = await fixtures.makeSecret({ secret: { apiKey: "test-key" } });
+  const key = await fixtures.makeLlmProviderApiKey(organization.id, secret.id, {
+    provider: "openrouter",
+    baseUrl: BASE_URL,
+  });
+  const [miner, run] = await Promise.all(
+    [MINER_MODEL, RUN_MODEL].map((modelId) =>
+      ModelModel.create({
+        provider: "openrouter",
+        modelId,
+        externalId: `openrouter/${modelId}`,
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+        outputLength: 4096,
+      }),
+    ),
+  );
+  await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+    miner.id,
+    run.id,
+  ]);
+  await OrganizationModel.patch(organization.id, {
+    defaultLlmApiKeyId: key.id,
+    defaultModelId: run.id,
+  });
+  await DreamerSettingsModel.put({
+    organizationId: organization.id,
+    minerLlmApiKeyId: key.id,
+    minerModelId: miner.id,
+    runLlmApiKeyId: null,
+    runModelId: null,
+    grouperModelId: null,
+    minerBatch: true,
+    thresholds: (await getDreamerSettings(organization.id)).defaultThresholds,
+  });
+
+  const { deviceId } = await signedInDevice({
+    organizationId: organization.id,
+    userId: alice.id,
+  });
+  const owner = { organizationId: organization.id, userId: alice.id };
+  for (const [n, sessionId] of SESSIONS.entries()) {
+    const day = new Date(Date.now() - (n + 2) * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const text = `${[0, 1, 2]
+      .map((k) =>
+        JSON.stringify({
+          type: "user",
+          timestamp: `${day}T10:${String(5 * k).padStart(2, "0")}:00Z`,
+          message: { role: "user", content: `prompt ${k}` },
+        }),
+      )
+      .join("\n")}\n`;
+    const entry = {
+      path: `${sessionId}.jsonl`,
+      size: Buffer.byteLength(text),
+      sha256: sha256(text),
+    };
+    await CodingSessionModel.upsert({
+      owner,
+      desktopDeviceId: deviceId,
+      clientId: "claude-code",
+      sessionId,
+      body: {
+        repo: "https://github.com/acme/app.git",
+        project: "demo",
+        title: "",
+        startedAt: null,
+        endedAt: new Date(`${day}T12:00:00Z`),
+        checkout: "",
+        files: [entry],
+      },
+    });
+    const session = await CodingSessionModel.find({
+      owner,
+      clientId: "claude-code",
+      sessionId,
+    });
+    if (!session) throw new Error("the session was not stored");
+    await CodingSessionModel.putFile({
+      codingSessionId: session.id,
+      ...entry,
+      gzip: gzipSync(text),
+    });
+  }
+
+  const createRun = async () =>
+    (
+      await DreamerRunModel.create({
+        organizationId: organization.id,
+        startedByUserId: alice.id,
+        pipelineVersion: "test",
+      })
+    ).id;
+  return { organization, createRun };
+}
+
+async function runRow(id: string) {
+  const [row] = await db
+    .select()
+    .from(schema.dreamerRunsTable)
+    .where(eq(schema.dreamerRunsTable.id, id));
+  return row;
+}
+
+async function minerRows() {
+  return db
+    .select()
+    .from(schema.interactionsTable)
+    .where(eq(schema.interactionsTable.source, "dreamer:miner"));
+}
+
+async function recordedSessions(): Promise<string[]> {
+  const records = await db.select().from(schema.dreamerRecordsTable);
+  return records.map(({ sessionId }) => sessionId).sort();
+}
+
+/** One step of the run's task, called as the queue calls it. */
+function step(runId: string, shutdownSignal?: AbortSignal) {
+  return handleDreamerRun({ runId }, { taskId: "task", shutdownSignal });
+}
+
+/**
+ * The run's task through a real queue worker until the run ends. A
+ * re-armed task is made due at once, as if its time had come.
+ */
+async function runThroughQueue(runId: string) {
+  config.kb.taskWorkerPollIntervalSeconds = 0.05;
+  const worker = new TaskQueueService();
+  worker.registerHandler("dreamer_run_v2", (payload, context) =>
+    handleDreamerRun(payload, context),
+  );
+  await enqueueDreamerRun(runId);
+  worker.startWorker();
+  try {
+    for (let tick = 0; tick < 600; tick++) {
+      await sleep(50);
+      const [task] = await db
+        .select()
+        .from(schema.tasksTable)
+        .where(eq(schema.tasksTable.taskType, "dreamer_run_v2"));
+      if (task.status === "completed" || task.status === "dead") return task;
+      await db.execute(sql`
+        update tasks set scheduled_for = now() - interval '1 second'
+        where task_type = 'dreamer_run_v2' and status = 'pending'
+          and scheduled_for > now()`);
+    }
+    throw new Error("the run's task did not end");
+  } finally {
+    await worker.stopWorker();
+  }
+}
+
+describe("the Miner in batches", () => {
+  test("a batch that ends with one failed request sends it once more, then the run goes on; one row per request, every batch deleted", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      script: ["validating", "in_progress", "completed"],
+      answer: ({ batch, index }) =>
+        batch === 1 && index === 0 ? FAILED : ok(MINED),
+    });
+    const runId = await world.createRun();
+
+    const task = await runThroughQueue(runId);
+
+    // Re-armed past its three attempts, and still the one row.
+    expect(task).toMatchObject({ status: "completed", maxAttempts: 3 });
+    expect(openRouter.reads).toBeGreaterThanOrEqual(6);
+    // The first batch, then the one failed request under a new id.
+    expect(openRouter.posts).toBe(2);
+    const [first, again] = openRouter.sent;
+    expect(first).toHaveLength(3);
+    expect(again).toHaveLength(1);
+    expect(first).not.toContain(again[0]);
+    // The Miner made no call of its own.
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(openRouter.deleted.sort()).toEqual(["batch-1", "batch-2"]);
+
+    const rows = await minerRows();
+    expect(rows.map(({ id }) => id).sort()).toEqual(
+      [...first, ...again].sort(),
+    );
+    const failed = rows.find(({ id }) => id === first[0]);
+    expect(failed).toMatchObject({ inputTokens: 0, outputTokens: 0 });
+    expect(JSON.stringify(failed?.response)).not.toContain("the prompt");
+    for (const row of rows.filter(({ id }) => id !== first[0])) {
+      expect(row).toMatchObject({ inputTokens: 100, outputTokens: 20 });
+      expect(Number(row.cost)).toBeCloseTo(
+        100 * PRICE.prompt + 20 * PRICE.completion,
+        12,
+      );
+    }
+
+    expect(await recordedSessions()).toEqual(SESSIONS);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessions: 3,
+      sessionsSucceeded: 3,
+      sessionsFailed: 0,
+      stageTokens: expect.objectContaining({
+        miner: { input: 300, output: 60 },
+      }),
+    });
+  });
+
+  test("a step stopped while it reads the results resumes from the batch it sent: nothing is sent twice", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const shutdown = new AbortController();
+    const openRouter = fakeOpenRouter({
+      onResults: () => shutdown.abort(),
+      deleteConflictsOnce: true,
+    });
+    const runId = await world.createRun();
+
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    await expect(step(runId, shutdown.signal)).rejects.toBeInstanceOf(
+      TaskInterruptedByShutdownError,
+    );
+    expect(await minerRows()).toEqual([]);
+    expect(await recordedSessions()).toEqual([]);
+
+    // The results are applied; the batch is not deleted yet (409).
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    expect(openRouter.deleted).toEqual([]);
+    await step(runId);
+
+    expect(openRouter.posts).toBe(1);
+    expect((await minerRows()).map(({ id }) => id).sort()).toEqual(
+      [...openRouter.sent[0]].sort(),
+    );
+    expect(await recordedSessions()).toEqual(SESSIONS);
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await runRow(runId)).toMatchObject({ status: "done" });
+  });
+
+  test("a batch whose send got no answer is found among the listed batches and taken as sent", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      post: "stored_lost",
+      batchUsageOnly: true,
+    });
+    const runId = await world.createRun();
+
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    await step(runId);
+
+    expect(openRouter.posts).toBe(1);
+    const rows = await minerRows();
+    expect(rows.map(({ id }) => id).sort()).toEqual(
+      [...openRouter.sent[0]].sort(),
+    );
+    // The batch's whole, shared among its answers.
+    for (const row of rows) {
+      expect(row).toMatchObject({ inputTokens: 100, outputTokens: 20 });
+      expect(Number(row.cost)).toBeCloseTo(BATCH_COST_EACH, 12);
+    }
+    expect(await recordedSessions()).toEqual(SESSIONS);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
+  });
+
+  test("a batch whose send got no answer and that is not listed is not sent again, nor reviewed another way: its sessions fail", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({ post: "lost" });
+    const runId = await world.createRun();
+
+    // Sent, then looked for three times.
+    for (let n = 0; n < 3; n++) {
+      await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    }
+    await step(runId);
+
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(await minerRows()).toEqual([]);
+    expect(await recordedSessions()).toEqual([]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessions: 3,
+      sessionsFailed: 3,
+    });
+  });
+
+  test("batches that fail with no results are sent once more, then the Miner calls the model for what is left", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      script: ["failed"],
+      resultsNeverReady: true,
+    });
+    const runId = await world.createRun();
+
+    let steps = 1;
+    for (; steps < 50; steps++) {
+      try {
+        await step(runId);
+        break;
+      } catch (error) {
+        if (!(error instanceof TaskReschedule)) throw error;
+      }
+    }
+
+    expect(steps).toBeLessThan(50);
+    expect(openRouter.posts).toBe(2);
+    expect(openRouter.deleted.sort()).toEqual(["batch-1", "batch-2"]);
+    expect(
+      openRouter.chat.filter((model) => model === MINER_MODEL),
+    ).toHaveLength(3);
+    // A failed row per request of each batch, and one per direct call.
+    const rows = await minerRows();
+    expect(rows).toHaveLength(9);
+    expect(rows.filter(({ inputTokens }) => inputTokens === 0)).toHaveLength(6);
+    expect(await recordedSessions()).toEqual(SESSIONS);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
+  });
+
+  test("a Miner model with no batch variant is called directly", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({ batchVariant: false });
+    const runId = await world.createRun();
+
+    await step(runId);
+
+    expect(openRouter.posts).toBe(0);
+    expect(
+      openRouter.chat.filter((model) => model === MINER_MODEL),
+    ).toHaveLength(3);
+    expect(await minerRows()).toHaveLength(3);
+    expect(await recordedSessions()).toEqual(SESSIONS);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
+  });
+});

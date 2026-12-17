@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import {
@@ -9,15 +10,21 @@ import {
   sessionPieces,
   systemPrompt,
 } from "@archestra/dreamer-rs";
+import type { SupportedProvider } from "@archestra/shared";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import CodingSessionModel from "@/models/coding-session";
-import { type DreamerPiece, dreamerEvidence } from "@/models/dreamer-evidence";
+import {
+  type DreamerPiece,
+  type DreamerPieceRead,
+  dreamerEvidence,
+} from "@/models/dreamer-evidence";
 import { dreamerChatTurn } from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
+import type { VertexAiSettings } from "@/types";
 import type {
   DreamerEntryIdFloor,
   DreamerProblem,
@@ -125,112 +132,302 @@ async function review(params: {
   ask: MinerAsk;
   signal: AbortSignal;
 }): Promise<MinerSessionOutcome> {
-  // The session's transcript: `<session id>.jsonl`.
-  const row = await CodingSessionModel.findForMining(params.codingSessionId);
-  if (!row) return "skipped";
+  const session = await loadSession(params.codingSessionId);
+  if (!session) return "skipped";
+  for (const piece of session.pieces) {
+    const pending = await planPiece(session, piece);
+    if (!pending) continue;
+    const outcome = await answer({
+      ask: params.ask,
+      pending,
+      signal: params.signal,
+    });
+    await applyOutcome(session, pending, outcome);
+  }
+  return finishSession(session);
+}
 
+/**
+ * The Miner's requests for the pieces of a session that need a model call,
+ * as `mineSession` would ask them: a piece that needs none is dealt with as
+ * it would be there (one that fell below the thresholds loses its record).
+ * Each request carries the hashes `applyMinerAnswers` checks the piece
+ * against when the answer comes back.
+ */
+export async function minerRequests(
+  codingSessionId: string,
+): Promise<MinerRequest[]> {
+  const session = await loadSession(codingSessionId);
+  if (!session) return [];
+  const requests: MinerRequest[] = [];
+  for (const piece of session.pieces) {
+    const pending = await planPiece(session, piece);
+    if (pending) requests.push(requestOf(pending));
+  }
+  return requests;
+}
+
+/** A model call the Miner needs for one piece. */
+export type MinerRequest = {
+  pieceKey: string;
+  prompt: string;
+  /** The events the call reviews. */
+  part: { from: number; to: number };
+  /** Of the prompt, the record it goes on from and the id floor. */
+  inputHash: string;
+  /** Of the piece's evidence when the request was made. */
+  evidenceHash: string;
+};
+
+/**
+ * Apply answers the Miner's model gave to requests of `minerRequests`, as
+ * `mineSession` applies its own. An answer whose piece changed since (its
+ * request is not the one the piece needs now, or its evidence moved) is
+ * dropped; so is one the evidence boundary refuses (retracted, changed).
+ * `no_json` answers are not applied: their pieces still need a call.
+ */
+export async function applyMinerAnswers(params: {
+  codingSessionId: string;
+  answers: Array<{
+    pieceKey: string;
+    inputHash: string;
+    evidenceHash: string;
+    text: string;
+  }>;
+}): Promise<Map<string, "applied" | "dropped" | "no_json">> {
+  const outcomes = new Map<string, "applied" | "dropped" | "no_json">();
+  const session = await loadSession(params.codingSessionId);
+  for (const given of params.answers) {
+    const piece = session?.pieces.find(({ id }) => id === given.pieceKey);
+    const pending =
+      session && piece ? await planPiece(session, piece) : undefined;
+    if (!session || !pending) {
+      outcomes.set(given.pieceKey, "dropped");
+      continue;
+    }
+    const now = requestOf(pending);
+    if (
+      now.inputHash !== given.inputHash ||
+      now.evidenceHash !== given.evidenceHash
+    ) {
+      outcomes.set(given.pieceKey, "dropped");
+      continue;
+    }
+    let outcome: MinerOutcome;
+    try {
+      outcome = parseAnswer(pending, given.text);
+    } catch {
+      outcomes.set(given.pieceKey, "no_json");
+      continue;
+    }
+    outcomes.set(
+      given.pieceKey,
+      (await applyOutcome(session, pending, outcome)) ? "applied" : "dropped",
+    );
+  }
+  return outcomes;
+}
+
+/** A session as the Miner reviews it: its pieces and its miner state. */
+type LoadedSession = {
+  row: NonNullable<
+    Awaited<ReturnType<typeof CodingSessionModel.findForMining>>
+  >;
+  pieces: CoreSession[];
+  state: CodingSessionMinerState;
+  version: string;
+  thresholds: string;
+  save: () => Promise<unknown>;
+};
+
+async function loadSession(
+  codingSessionId: string,
+): Promise<LoadedSession | null> {
+  // The session's transcript: `<session id>.jsonl`.
+  const row = await CodingSessionModel.findForMining(codingSessionId);
+  if (!row) return null;
   const file = await gunzipAsync(row.gzip);
   const pieces = JSON.parse(
     sessionPieces(readClaudeCodeSession(row.sessionId, file)),
   ) as CoreSession[];
-  const version = minerVersion();
   const state: CodingSessionMinerState = {
-    minerVersion: version,
+    minerVersion: minerVersion(),
     pieces: { ...row.minerState?.pieces },
   };
-  const save = () =>
-    CodingSessionModel.saveMinerState({ id: row.id, minerState: state });
-  const thresholds = JSON.stringify(await coreThresholds(row.organizationId));
-  for (const piece of pieces) {
-    const before = state.pieces[piece.id];
-    // A piece the Miner found private is never reviewed again.
-    if (before?.skipped) continue;
-    // The record's day; checked before the model is paid for the piece.
-    const day = dayOf(piece);
-    if (day === null) continue;
-    const ref: DreamerPiece = {
-      organizationId: row.organizationId,
-      userId: row.userId,
-      pieceKey: piece.id,
-    };
-    const read = await dreamerEvidence.read(ref);
-    if (read.tombstoned) continue;
-    const pieceJson = JSON.stringify(piece);
-    const plan = JSON.parse(
-      minerPlan(
-        pieceJson,
-        thresholds,
-        before?.checkpoint ? JSON.stringify(before.checkpoint) : undefined,
-      ),
-    ) as CoreMinerPlan;
+  return {
+    row,
+    pieces,
+    state,
+    version: state.minerVersion,
+    thresholds: JSON.stringify(await coreThresholds(row.organizationId)),
+    save: () =>
+      CodingSessionModel.saveMinerState({ id: row.id, minerState: state }),
+  };
+}
 
-    switch (plan.plan) {
-      case "up_to_date":
-        continue;
-      case "too_short": {
-        // Only a record the Miner wrote: one a person's CLI sent stays.
-        if (!before?.record) continue;
-        // The state first: a stop in between leaves a record the next
-        // review supersedes again.
-        delete state.pieces[piece.id];
-        await save();
-        await dreamerEvidence.supersede([ref]);
-        continue;
-      }
-      case "continue":
-      case "fresh": {
-        const prev =
-          plan.plan === "continue" && before?.record
-            ? JSON.stringify(before.record)
-            : undefined;
-        const outcome = await answer({
-          ask: params.ask,
-          prompt: minerPrompt(pieceJson, JSON.stringify(plan.part), prev),
-          prev,
-          idFloor:
-            plan.plan === "fresh"
-              ? idFloorOf(before?.record, read.idFloor)
-              : undefined,
-          signal: params.signal,
-        });
-        if ("skip" in outcome) {
-          await dreamerEvidence.retract({ ...ref, reason: "skipped" });
-          state.pieces[piece.id] = {
-            checkpoint: null,
-            record: null,
-            skipped: String(outcome.skip),
-          };
-        } else {
-          const published = await dreamerEvidence.publish({
-            piece: ref,
-            version: read.version,
-            record: {
-              repo: row.repo,
-              project: row.project,
-              day,
-              title: titleOf(piece),
-              promptsReviewed: piece.prompts,
-              minerVersion: version,
-              tasks: outcome.record.tasks.map(toTask),
-              problems: outcome.record.problems.map(toProblem),
-              friction: frictionOf(piece),
-            },
-          });
-          // Retracted or changed meanwhile: the review is dropped, and a
-          // piece still there is reviewed again next time.
-          if (published === "tombstoned" || published === "stale") continue;
-          state.pieces[piece.id] = {
-            checkpoint: plan.checkpoint,
-            record: outcome.record,
-            skipped: null,
-          };
-        }
-        // Saved after each piece: a retry goes on from the next one.
-        await save();
-      }
+/** A piece that needs a model call, with what its answer is applied with. */
+type PendingReview = {
+  piece: CoreSession;
+  ref: DreamerPiece;
+  read: DreamerPieceRead;
+  day: string;
+  plan: Extract<CoreMinerPlan, { plan: "continue" | "fresh" }>;
+  prompt: string;
+  prev: string | undefined;
+  floor: string | undefined;
+};
+
+/**
+ * What the piece needs: null when no model call (up to date, private,
+ * tombstoned, with no valid day, or too short, whose Miner record then goes).
+ */
+async function planPiece(
+  session: LoadedSession,
+  piece: CoreSession,
+): Promise<PendingReview | null> {
+  const { row, state } = session;
+  const before = state.pieces[piece.id];
+  // A piece the Miner found private is never reviewed again.
+  if (before?.skipped) return null;
+  // The record's day; checked before the model is paid for the piece.
+  const day = dayOf(piece);
+  if (day === null) return null;
+  const ref: DreamerPiece = {
+    organizationId: row.organizationId,
+    userId: row.userId,
+    pieceKey: piece.id,
+  };
+  const read = await dreamerEvidence.read(ref);
+  if (read.tombstoned) return null;
+  const pieceJson = JSON.stringify(piece);
+  const plan = JSON.parse(
+    minerPlan(
+      pieceJson,
+      session.thresholds,
+      before?.checkpoint ? JSON.stringify(before.checkpoint) : undefined,
+    ),
+  ) as CoreMinerPlan;
+
+  switch (plan.plan) {
+    case "up_to_date":
+      return null;
+    case "too_short": {
+      // Only a record the Miner wrote: one a person's CLI sent stays.
+      if (!before?.record) return null;
+      // The state first: a stop in between leaves a record the next
+      // review supersedes again.
+      delete state.pieces[piece.id];
+      await session.save();
+      await dreamerEvidence.supersede([ref]);
+      return null;
+    }
+    case "continue":
+    case "fresh": {
+      const prev =
+        plan.plan === "continue" && before?.record
+          ? JSON.stringify(before.record)
+          : undefined;
+      const idFloor =
+        plan.plan === "fresh"
+          ? idFloorOf(before?.record, read.idFloor)
+          : undefined;
+      return {
+        piece,
+        ref,
+        read,
+        day,
+        plan,
+        prompt: minerPrompt(pieceJson, JSON.stringify(plan.part), prev),
+        prev,
+        floor: idFloor ? JSON.stringify(idFloor) : undefined,
+      };
     }
   }
+}
 
+function requestOf(pending: PendingReview): MinerRequest {
+  return {
+    pieceKey: pending.piece.id,
+    prompt: pending.prompt,
+    part: pending.plan.part,
+    inputHash: hashOf([
+      pending.prompt,
+      pending.prev ?? "",
+      pending.floor ?? "",
+    ]),
+    // The version names the record row: run states quote no record ids, or
+    // a retraction would scrub them (`dreamerEvidence.retract`).
+    evidenceHash: hashOf([pending.read.version]),
+  };
+}
+
+function hashOf(fields: string[]): string {
+  return createHash("sha256").update(JSON.stringify(fields)).digest("hex");
+}
+
+type MinerOutcome = { record: CoreRecord } | { skip: unknown };
+
+/** The answer read by the core; throws when it holds no JSON object. */
+function parseAnswer(pending: PendingReview, text: string): MinerOutcome {
+  return JSON.parse(parseMinerAnswer(text, pending.prev, pending.floor));
+}
+
+/**
+ * Publish (or, for a private piece, retract) the piece's answer, and save
+ * the session's miner state. False when the evidence boundary refused it.
+ */
+async function applyOutcome(
+  session: LoadedSession,
+  pending: PendingReview,
+  outcome: MinerOutcome,
+): Promise<boolean> {
+  const { row, state } = session;
+  const { piece, ref } = pending;
+  if ("skip" in outcome) {
+    await dreamerEvidence.retract({ ...ref, reason: "skipped" });
+    state.pieces[piece.id] = {
+      checkpoint: null,
+      record: null,
+      skipped: String(outcome.skip),
+    };
+  } else {
+    const published = await dreamerEvidence.publish({
+      piece: ref,
+      version: pending.read.version,
+      record: {
+        repo: row.repo,
+        project: row.project,
+        day: pending.day,
+        title: titleOf(piece),
+        promptsReviewed: piece.prompts,
+        minerVersion: session.version,
+        tasks: outcome.record.tasks.map(toTask),
+        problems: outcome.record.problems.map(toProblem),
+        friction: frictionOf(piece),
+      },
+    });
+    // Retracted or changed meanwhile: the review is dropped, and a piece
+    // still there is reviewed again next time.
+    if (published === "tombstoned" || published === "stale") return false;
+    state.pieces[piece.id] = {
+      checkpoint: pending.plan.checkpoint,
+      record: outcome.record,
+      skipped: null,
+    };
+  }
+  // Saved after each piece: a retry goes on from the next one.
+  await session.save();
+  return true;
+}
+
+/**
+ * Records of pieces no longer in the session go; `succeeded` when a piece
+ * has a record, else `skipped`.
+ */
+async function finishSession(
+  session: LoadedSession,
+): Promise<MinerSessionOutcome> {
+  const { row, pieces, state } = session;
   const vanished = await dreamerEvidence.vanishedPieces({
     organizationId: row.organizationId,
     userId: row.userId,
@@ -244,34 +441,27 @@ async function review(params: {
     for (const { pieceKey } of vanished) {
       if (!state.pieces[pieceKey]?.skipped) delete state.pieces[pieceKey];
     }
-    await save();
+    await session.save();
     await dreamerEvidence.supersede(vanished);
   }
   const mined = pieces.some((piece) => state.pieces[piece.id]?.record);
   return mined ? "succeeded" : "skipped";
 }
 
-/**
- * The Miner's answer to one part; an answer with no JSON is asked once
- * more. `prev` is the record the part goes on from; `idFloor` the numbers a
- * fresh review's new ids start from.
- */
+/** The Miner's answer to one part; an answer with no JSON is asked once more. */
 async function answer(params: {
   ask: MinerAsk;
-  prompt: string;
-  prev: string | undefined;
-  idFloor: CoreNextIds | undefined;
+  pending: PendingReview;
   signal: AbortSignal;
-}): Promise<{ record: CoreRecord } | { skip: unknown }> {
-  const floor = params.idFloor ? JSON.stringify(params.idFloor) : undefined;
+}): Promise<MinerOutcome> {
   let failure: unknown;
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     const { text } = await params.ask({
-      prompt: params.prompt,
+      prompt: params.pending.prompt,
       signal: params.signal,
     });
     try {
-      return JSON.parse(parseMinerAnswer(text, params.prev, floor));
+      return parseAnswer(params.pending, text);
     } catch (error) {
       failure = error;
     }
@@ -342,43 +532,66 @@ function toProblem(problem: CoreRecord["problems"][number]): DreamerProblem {
 }
 
 /**
- * A model call with the Miner's LLM key and model of the dreamer settings
- * (else the organization's defaults), as the dreamer job makes its own calls
- * (`resolveModel` in services/dreamer-job.ts). Throws `MinerModelError` when
- * there is none.
+ * The Miner's LLM key and model of the dreamer settings (else the
+ * organization's defaults), with its output budget. Throws
+ * `MinerModelError` when there is none.
  */
-export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
+export async function resolveMinerModel(organizationId: string): Promise<{
+  keyId: string;
+  provider: SupportedProvider;
+  apiKey: string | undefined;
+  baseUrl: string | null;
+  vertexAiSettings: VertexAiSettings | null;
+  modelName: string;
+  maxOutputTokens: number | undefined;
+}> {
   const chosen = await resolveDreamerModel(organizationId, "miner");
   if (!chosen) throw new MinerModelError(NO_MODEL);
   const { keyId, model } = chosen;
   const resolved = await resolveApiKeyFromChatApiKey(keyId);
   if (!resolved) throw new MinerModelError(NO_MODEL);
-  const llm = createDirectLLMModel({
+  return {
+    keyId,
     provider: resolved.provider,
     apiKey: resolved.apiKey ?? undefined,
-    modelName: model.modelId,
     baseUrl: resolved.baseUrl,
-    chatApiKeyId: keyId,
     vertexAiSettings: resolved.vertexAiSettings,
+    modelName: model.modelId,
+    maxOutputTokens: defaultMaxOutputTokens(
+      resolved.provider,
+      await resolveModelOutputBudget({
+        provider: resolved.provider,
+        modelName: model.modelId,
+        chatApiKeyId: keyId,
+      }),
+    ),
+  };
+}
+
+/**
+ * A model call with the Miner's model (`resolveMinerModel`), as the dreamer
+ * job makes its own calls (`resolveModel` in services/dreamer-job.ts).
+ */
+export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
+  const miner = await resolveMinerModel(organizationId);
+  const llm = createDirectLLMModel({
+    provider: miner.provider,
+    apiKey: miner.apiKey,
+    modelName: miner.modelName,
+    baseUrl: miner.baseUrl,
+    chatApiKeyId: miner.keyId,
+    vertexAiSettings: miner.vertexAiSettings,
   });
-  const maxOutputTokens = defaultMaxOutputTokens(
-    resolved.provider,
-    await resolveModelOutputBudget({
-      provider: resolved.provider,
-      modelName: model.modelId,
-      chatApiKeyId: keyId,
-    }),
-  );
   const system = systemPrompt();
   return async ({ prompt, signal }) => {
     const turn = await dreamerChatTurn({
       source: "dreamer:miner",
-      provider: resolved.provider,
+      provider: miner.provider,
       model: llm,
-      modelName: model.modelId,
+      modelName: miner.modelName,
       system,
       messages: [{ role: "user", content: prompt }],
-      maxOutputTokens,
+      maxOutputTokens: miner.maxOutputTokens,
       abortSignal: AbortSignal.any([
         signal,
         AbortSignal.timeout(CALL_TIMEOUT_MS),

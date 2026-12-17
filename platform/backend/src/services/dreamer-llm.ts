@@ -74,7 +74,7 @@ export async function dreamerChatTurn(
   for (let attempt = 1; ; attempt++) {
     const attemptId = uuidv7();
     const outcome = await callProvider(attemptId, params);
-    await storeAttempt(attemptId, params, outcome);
+    await storeDreamerAttempt(attemptId, params, attemptOf(outcome));
     if (outcome.ok) {
       const { result } = outcome;
       return {
@@ -101,13 +101,29 @@ export async function dreamerChatTurn(
 // ===== Internal helpers =====
 
 /**
- * Write the redacted row of one attempt, keyed by its id: a write retried
- * after an unacknowledged commit finds its own row and adds none.
+ * One provider attempt as its `interactions` row tells it: the tokens and
+ * cost of an answer, or only the kind of failure (provider error bodies may
+ * echo the prompt).
  */
-async function storeAttempt(
+export type DreamerAttempt =
+  | {
+      ok: true;
+      usage: { inputTokens: number; outputTokens: number };
+      cost: number | undefined;
+      finishReason: "stop" | "tool_calls";
+    }
+  | { ok: false; failure: string };
+
+/**
+ * Write the redacted row of one attempt, keyed by its id: a write retried
+ * after an unacknowledged commit, or a step replayed after a restart, finds
+ * its own row and adds none. `dreamerChatTurn` writes its own; the Miner's
+ * batch writes one per request it got back.
+ */
+export async function storeDreamerAttempt(
   attemptId: string,
   params: Pick<DreamerModelParams, "source" | "provider" | "modelName">,
-  outcome: AttemptOutcome,
+  outcome: DreamerAttempt,
 ): Promise<void> {
   const row = rowOf(attemptId, params, outcome);
   for (let write = 1; ; write++) {
@@ -127,7 +143,7 @@ async function storeAttempt(
 
 type ProviderResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
 
-export type AttemptOutcome =
+type AttemptOutcome =
   | { ok: true; result: ProviderResult; cost: number | undefined }
   | { ok: false; error: unknown };
 
@@ -190,7 +206,7 @@ async function callProvider(
 function rowOf(
   attemptId: string,
   params: Pick<DreamerModelParams, "source" | "provider" | "modelName">,
-  outcome: AttemptOutcome,
+  outcome: DreamerAttempt,
 ) {
   const request = {
     model: params.modelName,
@@ -210,14 +226,12 @@ function rowOf(
   if (!outcome.ok) {
     return {
       ...base,
-      // Only the kind of failure: provider error bodies may echo the prompt.
-      response: { error: failureOf(outcome.error) } as InteractionResponse,
+      response: { error: outcome.failure } as InteractionResponse,
       inputTokens: 0,
       outputTokens: 0,
     };
   }
-  const { inputTokens, outputTokens } = usageOf(outcome.result);
-  const { cost } = outcome;
+  const { inputTokens, outputTokens } = outcome.usage;
   return {
     ...base,
     response: {
@@ -233,10 +247,7 @@ function rowOf(
             content: NOT_STORED,
             refusal: null,
           },
-          finish_reason:
-            outcome.result.finishReason === "tool-calls"
-              ? ("tool_calls" as const)
-              : ("stop" as const),
+          finish_reason: outcome.finishReason,
           logprobs: null,
         },
       ],
@@ -248,7 +259,18 @@ function rowOf(
     } as InteractionResponse,
     inputTokens,
     outputTokens,
-    cost: cost?.toFixed(10) ?? null,
+    cost: outcome.cost?.toFixed(10) ?? null,
+  };
+}
+
+function attemptOf(outcome: AttemptOutcome): DreamerAttempt {
+  if (!outcome.ok) return { ok: false, failure: failureOf(outcome.error) };
+  return {
+    ok: true,
+    usage: usageOf(outcome.result),
+    cost: outcome.cost,
+    finishReason:
+      outcome.result.finishReason === "tool-calls" ? "tool_calls" : "stop",
   };
 }
 

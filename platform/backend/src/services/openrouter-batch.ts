@@ -1,0 +1,251 @@
+import { z } from "zod";
+import { openRouterAttributionHeaders } from "@/clients/openrouter-attribution";
+import { joinBaseUrl } from "@/utils/base-url";
+
+/**
+ * OpenRouter's Batch API (https://openrouter.ai/docs/batch-quickstart), as
+ * far as the dreamer's Miner uses it: create a batch of chat completions,
+ * read it, list recent ones, page its results, delete it once they are kept.
+ * Bodies and errors are never logged: they hold what people did in their
+ * sessions.
+ */
+export class OpenRouterBatchClient {
+  constructor(private readonly key: { baseUrl: string; apiKey: string }) {}
+
+  /**
+   * The model's batch variant (`<model>:batch` in the model list) with its
+   * per-token prices and the names a batch of it may report; null when the
+   * model has none.
+   */
+  async batchVariant(modelName: string): Promise<BatchVariant | null> {
+    const response = await this.call("GET", "/models");
+    if (!response.ok) throw new OpenRouterBatchError(response.status);
+    const { data } = ModelsSchema.parse(await response.json());
+    const variant = data.find(({ id }) => id === `${modelName}:batch`);
+    if (!variant) return null;
+    return {
+      price: {
+        prompt: Number(variant.pricing?.prompt ?? 0),
+        completion: Number(variant.pricing?.completion ?? 0),
+      },
+      names: [...new Set([modelName, variant.canonical_slug].filter(isString))],
+    };
+  }
+
+  /**
+   * Submit a batch. `rejected` means OpenRouter did not store it (a 4xx
+   * answer); `unknown`, that it may have (no answer, or a 5xx): only the
+   * list of batches can tell.
+   */
+  async create(params: {
+    model: string;
+    requests: Array<{ custom_id: string; body: unknown }>;
+  }): Promise<
+    | { outcome: "created"; batch: Batch }
+    | { outcome: "rejected"; status: number }
+    | { outcome: "unknown" }
+  > {
+    let response: Response;
+    try {
+      response = await this.call("POST", "/batches", {
+        // `requests` last: the API refuses a body that starts with it.
+        body: {
+          endpoint: "/v1/chat/completions",
+          model: params.model,
+          completion_window: "24h",
+          requests: params.requests,
+        },
+        timeoutMs: CREATE_TIMEOUT_MS,
+      });
+    } catch {
+      return { outcome: "unknown" };
+    }
+    if (response.ok) {
+      return {
+        outcome: "created",
+        batch: BatchSchema.parse(await response.json()),
+      };
+    }
+    if (response.status >= 400 && response.status < 500) {
+      return { outcome: "rejected", status: response.status };
+    }
+    return { outcome: "unknown" };
+  }
+
+  /** The batch; `gone` when OpenRouter no longer has it (deleted, past retention). */
+  async get(id: string): Promise<Batch | "gone"> {
+    const response = await this.call("GET", `/batches/${enc(id)}`);
+    if (response.status === 404 || response.status === 410) return "gone";
+    if (!response.ok) throw new OpenRouterBatchError(response.status);
+    return BatchSchema.parse(await response.json());
+  }
+
+  /** Batches created since `createdAfter`, the newest first. */
+  async listSince(createdAfter: Date): Promise<Batch[]> {
+    const batches: Batch[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < MAX_LIST_PAGES; page++) {
+      const query = new URLSearchParams({
+        limit: "100",
+        created_after: String(Math.floor(createdAfter.getTime() / 1000)),
+        ...(after ? { after } : {}),
+      });
+      const response = await this.call("GET", `/batches?${query}`);
+      if (!response.ok) throw new OpenRouterBatchError(response.status);
+      const list = ListSchema.parse(await response.json());
+      batches.push(...list.data);
+      if (!list.has_more || !list.last_id) return batches;
+      after = list.last_id;
+    }
+    return batches;
+  }
+
+  /** Every result of a finished batch; `not_ready` while it settles. */
+  async results(id: string): Promise<BatchResult[] | "not_ready" | "gone"> {
+    const results: BatchResult[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const query = new URLSearchParams({
+        limit: "500",
+        ...(cursor ? { cursor } : {}),
+      });
+      const response = await this.call(
+        "GET",
+        `/batches/${enc(id)}/results?${query}`,
+      );
+      if (response.status === 409 || response.status === 503) {
+        return "not_ready";
+      }
+      if (response.status === 404 || response.status === 410) return "gone";
+      if (!response.ok) throw new OpenRouterBatchError(response.status);
+      const page = ResultsSchema.parse(await response.json());
+      results.push(...page.data);
+      if (!page.has_more || !page.next_cursor) return results;
+      cursor = page.next_cursor;
+    }
+  }
+
+  /** Delete a finished batch; `conflict` while it still runs. */
+  async delete(id: string): Promise<"deleted" | "conflict"> {
+    const response = await this.call("DELETE", `/batches/${enc(id)}`);
+    if (response.ok || response.status === 404 || response.status === 410) {
+      return "deleted";
+    }
+    if (response.status === 409) return "conflict";
+    throw new OpenRouterBatchError(response.status);
+  }
+
+  private call(
+    method: "GET" | "POST" | "DELETE",
+    path: string,
+    options: { body?: unknown; timeoutMs?: number } = {},
+  ): Promise<Response> {
+    return fetch(joinBaseUrl(this.key.baseUrl, path), {
+      method,
+      headers: openRouterAttributionHeaders({
+        Authorization: `Bearer ${this.key.apiKey}`,
+        ...(options.body === undefined
+          ? {}
+          : { "Content-Type": "application/json" }),
+      }),
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: AbortSignal.timeout(options.timeoutMs ?? CALL_TIMEOUT_MS),
+    });
+  }
+}
+
+export type BatchVariant = {
+  /** USD per token. */
+  price: { prompt: number; completion: number };
+  /** The model as a batch of it may name it. */
+  names: string[];
+};
+
+/** An answer the Batch API gave with a status it should not have. */
+class OpenRouterBatchError extends Error {
+  constructor(readonly status: number) {
+    super(`The OpenRouter Batch API answered with HTTP ${status}`);
+    this.name = "OpenRouterBatchError";
+  }
+}
+
+const BatchSchema = z.object({
+  id: z.string(),
+  status: z.string(),
+  endpoint: z.string().optional(),
+  model: z.string(),
+  created_at: z.number(),
+  /** Unix seconds; null when the provider has no deadline. */
+  expires_at: z.number().nullable().optional(),
+  request_counts: z
+    .object({ total: z.number() })
+    .partial()
+    .nullable()
+    .optional(),
+  /** The batch's whole, once it is finished. */
+  usage: z
+    .object({
+      prompt_tokens: z.number(),
+      completion_tokens: z.number(),
+      cost: z.number(),
+    })
+    .partial()
+    .nullable()
+    .optional()
+    .transform((usage) => usage ?? null),
+});
+export type Batch = z.infer<typeof BatchSchema>;
+
+const ResultSchema = z.object({
+  custom_id: z.string(),
+  response: z
+    .object({ status_code: z.number(), body: z.unknown() })
+    .nullable()
+    .optional(),
+  error: z
+    .object({ type: z.string().nullable().optional() })
+    .passthrough()
+    .nullable()
+    .optional(),
+});
+export type BatchResult = z.infer<typeof ResultSchema>;
+
+const ListSchema = z.object({
+  data: z.array(BatchSchema),
+  has_more: z.boolean().optional(),
+  last_id: z.string().nullable().optional(),
+});
+
+const ResultsSchema = z.object({
+  data: z.array(ResultSchema),
+  has_more: z.boolean().optional(),
+  next_cursor: z.string().nullable().optional(),
+});
+
+const ModelsSchema = z.object({
+  data: z.array(
+    z.object({
+      id: z.string(),
+      canonical_slug: z.string().nullable().optional(),
+      pricing: z
+        .object({ prompt: z.string(), completion: z.string() })
+        .partial()
+        .optional(),
+    }),
+  ),
+});
+
+/** A batch's body is up to 200 MB: its upload may take a while. */
+const CREATE_TIMEOUT_MS = 5 * 60_000;
+const CALL_TIMEOUT_MS = 60_000;
+/** Pages of 100 batches read to find one just created. */
+const MAX_LIST_PAGES = 10;
+
+function enc(id: string): string {
+  return encodeURIComponent(id);
+}
+
+function isString(value: string | null | undefined): value is string {
+  return typeof value === "string" && value.length > 0;
+}

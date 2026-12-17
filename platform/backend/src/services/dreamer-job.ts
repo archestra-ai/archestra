@@ -33,6 +33,12 @@ import {
 import type { CuratorChatParams } from "@/services/dreamer-curator-agent";
 import { dreamerChatTurn } from "@/services/dreamer-llm";
 import {
+  advanceMinerBatch,
+  isMinerBatchState,
+  type MinerBatchState,
+  startMinerBatch,
+} from "@/services/dreamer-miner-batch";
+import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
@@ -43,6 +49,7 @@ import {
   resolveMiner,
 } from "@/services/session-upload-dreamer";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
+import { TaskReschedule } from "@/task-queue/task-reschedule";
 import type { TaskHandlerContext } from "@/types";
 import type { DreamerRunStage } from "@/types/dreamer";
 import {
@@ -113,7 +120,7 @@ class DreamerJob {
         logger.info({ runId: run.id }, "Dreamer run done");
         return;
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted || error instanceof TaskReschedule) throw error;
         if (error instanceof RunScrubbedError) {
           if (restarts < MAX_RESTARTS) {
             logger.info(
@@ -157,7 +164,7 @@ class DreamerJob {
     signal: AbortSignal;
   }): Promise<void> {
     const { scope, signal } = params;
-    const checkpoint = async (state: JobState) => {
+    const checkpoint = async (state: JobState | MinerBatchState) => {
       const saved = await DreamerRunModel.saveState({
         id: scope.runId,
         claim: scope.claim,
@@ -165,7 +172,10 @@ class DreamerJob {
       });
       if (!saved) throw new RunScrubbedError();
     };
-    let state: JobState | null = isJobState(params.saved) ? params.saved : null;
+    let state: JobState | MinerBatchState | null =
+      isJobState(params.saved) || isMinerBatchState(params.saved)
+        ? params.saved
+        : null;
     // The pure Curator of an older job kept its own state as a string: the
     // Curator's stage starts over, on the insights the Grouper left.
     if (
@@ -186,8 +196,56 @@ class DreamerJob {
         params.sessionsLimit,
       );
       const codingSessionIds = sessions.map(({ id }) => id);
-      if (!legacy) await this.mine({ scope, codingSessionIds, signal });
-      state = await this.prepare({ scope, codingSessionIds });
+      const batch = legacy
+        ? null
+        : await minerModel(() =>
+            startMinerBatch({
+              organizationId: scope.organizationId,
+              sessions: codingSessionIds,
+            }),
+          );
+      if (batch) {
+        await DreamerRunModel.startMining({
+          id: scope.runId,
+          claim: scope.claim,
+          sessions: codingSessionIds.length,
+        });
+        state = batch;
+        await checkpoint(state);
+      } else {
+        if (!legacy) await this.mine({ scope, codingSessionIds, signal });
+        state = await this.prepare({ scope, codingSessionIds });
+        await checkpoint(state);
+      }
+    }
+    if (state.stage === "miner") {
+      const batch = state;
+      const step = await minerModel(() =>
+        advanceMinerBatch({
+          organizationId: scope.organizationId,
+          state: batch,
+          save: () => checkpoint(batch),
+          addUsage: (usage) =>
+            DreamerRunModel.addTokens({
+              id: scope.runId,
+              claim: scope.claim,
+              stage: "miner",
+              usage,
+            }),
+          signal,
+        }),
+      );
+      if (!step.done) throw new TaskReschedule(step.at);
+      // What the batches did not review, the Miner's own calls do; a
+      // session whose batch may still run is not reviewed again.
+      const { sessions } = batch.minerBatch;
+      await this.mine({
+        scope,
+        codingSessionIds: sessions,
+        failed: step.failedClosed,
+        signal,
+      });
+      state = await this.prepare({ scope, codingSessionIds: sessions });
       await checkpoint(state);
     }
     const curating =
@@ -216,6 +274,8 @@ class DreamerJob {
   private async mine(params: {
     scope: RunScope;
     codingSessionIds: string[];
+    /** Sessions counted as failed without a review. */
+    failed?: string[];
     signal: AbortSignal;
   }): Promise<void> {
     const { scope } = params;
@@ -225,15 +285,8 @@ class DreamerJob {
       sessions: params.codingSessionIds.length,
     });
     if (params.codingSessionIds.length === 0) return;
-    let resolved: MinerAsk;
-    try {
-      resolved = await resolveMiner(scope.organizationId);
-    } catch (error) {
-      if (error instanceof MinerModelError) {
-        throw new DreamerRunError(error.message);
-      }
-      throw error;
-    }
+    const failed = new Set(params.failed);
+    const resolved = await minerModel(() => resolveMiner(scope.organizationId));
     const ask: MinerAsk = async (call) => {
       const answer = await resolved(call);
       await DreamerRunModel.addTokens({
@@ -252,11 +305,13 @@ class DreamerJob {
       ) {
         let outcome: "succeeded" | "skipped" | "failed";
         try {
-          outcome = await mineSession({
-            codingSessionId,
-            ask,
-            signal: params.signal,
-          });
+          outcome = failed.has(codingSessionId)
+            ? "failed"
+            : await mineSession({
+                codingSessionId,
+                ask,
+                signal: params.signal,
+              });
         } catch (error) {
           if (params.signal.aborted) throw error;
           outcome = "failed";
@@ -859,6 +914,18 @@ class Calls {
         );
       }
     }
+  }
+}
+
+/** `fn`, with the Miner's missing model reported as the run's failure. */
+async function minerModel<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error instanceof MinerModelError) {
+      throw new DreamerRunError(error.message);
+    }
+    throw error;
   }
 }
 

@@ -11,6 +11,7 @@
 //! the tests run every action with recorders on every system.
 
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -161,10 +162,11 @@ pub trait Desktop {
     fn notify(&self, notice: Notice);
     /// Opens an address in the default browser. `false`: it did not open.
     fn open(&self, url: &str) -> bool;
-    /// Opens a terminal window that runs `program` in `folder`: a client
-    /// that runs in a terminal. An error: no terminal started.
-    fn run_in_terminal(&self, program: &Path, folder: &Path) -> std::io::Result<()> {
-        super::terminal::open(program, folder)
+    /// Opens a terminal window that runs `command` (a name the shell finds,
+    /// or the path of a program) in `folder`: a client that runs in a
+    /// terminal. An error: no terminal started.
+    fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
+        super::terminal::open(command, folder)
     }
     /// The status of `tracked` changed. The menu shows its steps the next
     /// time it opens; a step that waits for the person (the code to compare
@@ -2326,7 +2328,15 @@ fn open_client(id: &str, seams: &Seams<'_>) {
             app.label
         )));
     };
-    if let Err(error) = seams.desktop.run_in_terminal(&program, seams.env.home()) {
+    // A command on `PATH` runs by its name, as the person types it: the
+    // shell function of the startup check, which a connect puts in the
+    // profile of the shell, then runs first. A program found elsewhere runs
+    // by its path.
+    let command = match app.program_on_path(seams.env, seams.runner) {
+        Some(_) => OsString::from(app.command.unwrap_or_default()),
+        None => program.into_os_string(),
+    };
+    if let Err(error) = seams.desktop.run_in_terminal(&command, seams.env.home()) {
         tracing::warn!(app = id, %error, "the terminal of a client did not open");
         seams.desktop.notify(Notice::warning(format!(
             "{} did not open: no terminal window started.",
@@ -2467,6 +2477,19 @@ mod tests {
 
         fn run(&self, _: &Path, _: &[String], _: &CommandEnv) -> std::io::Result<CommandOutput> {
             unreachable!("no command is found")
+        }
+    }
+
+    /// Finds one command, at a path, and runs none.
+    struct FindsOnly(&'static str, std::path::PathBuf);
+
+    impl CommandRunner for FindsOnly {
+        fn find(&self, name: &str, _: &CommandEnv) -> Option<std::path::PathBuf> {
+            (name == self.0).then(|| self.1.clone())
+        }
+
+        fn run(&self, _: &Path, _: &[String], _: &CommandEnv) -> std::io::Result<CommandOutput> {
+            unreachable!("no command runs")
         }
     }
 
@@ -2691,14 +2714,14 @@ mod tests {
             !self.no_browser
         }
 
-        fn run_in_terminal(&self, program: &Path, folder: &Path) -> std::io::Result<()> {
+        fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
             if self.no_terminal {
                 return Err(std::io::Error::other("no terminal"));
             }
             self.terminals
                 .lock()
                 .unwrap()
-                .push((program.to_path_buf(), folder.to_path_buf()));
+                .push((command.into(), folder.to_path_buf()));
             Ok(())
         }
 
@@ -2852,6 +2875,31 @@ mod tests {
         let program = home.join(".local/bin/claude");
         std::fs::create_dir_all(program.parent().expect("a folder")).expect("folder");
         std::fs::write(&program, "").expect("claude");
+    }
+
+    /// A client on `PATH` opens by its name, as the person types it: the
+    /// shell function of its startup check, which a connect writes in the
+    /// profile of the shell, runs first.
+    #[test]
+    fn a_client_on_the_path_opens_by_its_name() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        let runner = FindsOnly("codex", home.path().join("bin/codex"));
+        let seams = Seams {
+            runner: &runner,
+            ..test.seams(&program, &person)
+        };
+        assert_eq!(
+            perform(&Action::Open { app: "codex" }, &seams),
+            After::Nothing
+        );
+        assert_eq!(
+            *person.terminals.lock().unwrap(),
+            [(PathBuf::from("codex"), home.path().to_path_buf())]
+        );
+        assert!(person.notices().is_empty());
     }
 
     /// A click on the line of a client opens it: a terminal window that

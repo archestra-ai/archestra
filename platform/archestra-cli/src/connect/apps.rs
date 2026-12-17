@@ -240,13 +240,7 @@ impl App {
     /// puts it. `None`: the app has no command, or it is not found.
     pub fn program(&self, env: &Environment, runner: &dyn CommandRunner) -> Option<PathBuf> {
         let command = self.command?;
-        let command_env = super::command::CommandEnv {
-            path: env.var("PATH").map(ToOwned::to_owned),
-            pathext: env.var("PATHEXT").map(ToOwned::to_owned),
-            set: Vec::new(),
-            remove: Vec::new(),
-        };
-        runner.find(command, &command_env).or_else(|| {
+        self.program_on_path(env, runner).or_else(|| {
             let platform = approval::platform();
             self.detect.iter().find_map(|probe| match *probe {
                 Probe::Home { rel, os } if os.is_empty() || os.contains(&platform) => {
@@ -259,6 +253,23 @@ impl App {
                 _ => None,
             })
         })
+    }
+
+    /// The program file of the app's command on `PATH`: a shell finds it by
+    /// its name. `None`: the app has no command, or `PATH` does not have it.
+    pub fn program_on_path(
+        &self,
+        env: &Environment,
+        runner: &dyn CommandRunner,
+    ) -> Option<PathBuf> {
+        let command = self.command?;
+        let command_env = super::command::CommandEnv {
+            path: env.var("PATH").map(ToOwned::to_owned),
+            pathext: env.var("PATHEXT").map(ToOwned::to_owned),
+            set: Vec::new(),
+            remove: Vec::new(),
+        };
+        runner.find(command, &command_env)
     }
 
     /// Whether the app is on this computer, by the probes of this system.

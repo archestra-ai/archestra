@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildConfiguredParameters,
   canFilterFreeModelsForApiKey,
+  displayNameAddsToModelId,
   EMPTY_CONFIGURED_PARAMETERS,
   filterModelsForPage,
   getConfiguredParameterDefaults,
@@ -93,7 +94,7 @@ describe("filterModelsForPage", () => {
       search: "",
       apiKeyFilter: "openai-key",
       modelTypeFilter: "all",
-      freeOnly: true,
+      pricingFilter: "free",
       canFilterFreeModels,
     });
 
@@ -111,7 +112,7 @@ describe("filterModelsForPage", () => {
       search: "",
       apiKeyFilter: "openrouter-key",
       modelTypeFilter: "all",
-      freeOnly: true,
+      pricingFilter: "free",
       canFilterFreeModels,
     });
 
@@ -166,7 +167,6 @@ describe("unpriced models", () => {
       search: "",
       apiKeyFilter: "all",
       modelTypeFilter: "all",
-      freeOnly: false,
       canFilterFreeModels: false,
       pricingFilter,
       recentRequests,
@@ -595,5 +595,28 @@ describe("embedding dimensions select value", () => {
 
   it("reads an empty select as not an embedding model", () => {
     expect(getEmbeddingDimensionsValue("")).toBeNull();
+  });
+});
+
+describe("displayNameAddsToModelId", () => {
+  it.each([
+    ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+    ["claude-3-haiku-20240307", "Claude Haiku 3"],
+    ["anthropic/claude-sonnet-4.5", "Anthropic: Claude Sonnet 4.5"],
+    [
+      "us.meta.llama4-maverick-17b-instruct-v1:0",
+      "Llama 4 Maverick 17B Instruct",
+    ],
+    ["gpt-4o", "GPT-4o"],
+  ])("leaves out %s's name %s", (modelId, name) => {
+    expect(displayNameAddsToModelId(modelId, name)).toBe(false);
+  });
+
+  it.each([
+    ["openrouter/auto", "Auto Router"],
+    ["mistral-large-2512", "Mistral Large 3"],
+    ["amazon.titan-embed-text-v2:0", "Titan Text Embeddings V2"],
+  ])("shows %s's name %s", (modelId, name) => {
+    expect(displayNameAddsToModelId(modelId, name)).toBe(true);
   });
 });

@@ -29,7 +29,7 @@ The **Device** tab then shows your device as **Online**.
 
 ![The Device tab of Personal Settings with a linked device that is online](/docs/automated_screenshots/mcp-servers-desktop_device.webp)
 
-- The command installs the MCP bridge, the program that starts MCP servers on your device. It runs in the background, and starts again each time you log in.
+- The command installs the MCP bridge, the program that starts MCP servers on your device. It runs in the background until you log out. After you log in again, open the Archestra app or run `archestra bridge start`.
 - To stop, update, or remove the MCP bridge, see the [Archestra CLI](/docs/reference/archestra-cli).
 - You have one device. Linking another one replaces it.
 

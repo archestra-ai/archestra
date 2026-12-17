@@ -10,11 +10,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import {
   type DreamerProposal,
   useApplyDreamerProposal,
@@ -89,20 +85,12 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
 
   if (apply?.state === "done" && apply.error && proposal.sink) {
     return (
-      <InlineNotice variant="error">
+      <InlineNotice variant="error" action={undoButton("Try again")}>
         <CircleAlert />
-        <InlineNoticeBody>
-          <span className="font-medium">
-            Applied on your computer, but couldn't undo it
-          </span>
-          <InlineNoticeText>{apply.error}</InlineNoticeText>
-        </InlineNoticeBody>
-        <div
-          data-slot="inline-notice-action"
-          className="ml-auto flex flex-wrap items-center gap-2"
-        >
-          {undoButton("Try again")}
-        </div>
+        <span className="font-medium">
+          Applied on your computer, but couldn't undo it
+        </span>
+        <InlineNoticeText>{apply.error}</InlineNoticeText>
       </InlineNotice>
     );
   }
@@ -141,22 +129,13 @@ function ApplyOnComputer({ proposal }: { proposal: DreamerProposal }) {
 
   if (apply?.state === "failed") {
     return (
-      <InlineNotice variant="error">
+      <InlineNotice
+        variant="error"
+        action={proposal.sink ? applyButton("Try again", "outline") : null}
+      >
         <CircleAlert />
-        <InlineNoticeBody>
-          <span className="font-medium">
-            Couldn't apply it on your computer
-          </span>
-          <InlineNoticeText>{apply.error ?? "Unknown error"}</InlineNoticeText>
-        </InlineNoticeBody>
-        {proposal.sink ? (
-          <div
-            data-slot="inline-notice-action"
-            className="ml-auto flex flex-wrap items-center gap-2"
-          >
-            {applyButton("Try again", "outline")}
-          </div>
-        ) : null}
+        <span className="font-medium">Couldn't apply it on your computer</span>
+        <InlineNoticeText>{apply.error ?? "Unknown error"}</InlineNoticeText>
       </InlineNotice>
     );
   }
@@ -202,18 +181,13 @@ function OpenPullRequest({ proposal }: { proposal: DreamerProposal }) {
 
   if (apply.state === "failed") {
     return (
-      <InlineNotice variant="error">
+      <InlineNotice
+        variant="error"
+        action={proposal.sink ? openButton("Try again", "outline") : null}
+      >
         <CircleAlert />
-        <InlineNoticeBody>
-          <span className="font-medium">Couldn't open the pull request</span>
-          <InlineNoticeText>{apply.error ?? "Unknown error"}</InlineNoticeText>
-        </InlineNoticeBody>
-        <div
-          data-slot="inline-notice-action"
-          className="ml-auto flex flex-wrap items-center gap-2"
-        >
-          {proposal.sink ? openButton("Try again", "outline") : null}
-        </div>
+        <span className="font-medium">Couldn't open the pull request</span>
+        <InlineNoticeText>{apply.error ?? "Unknown error"}</InlineNoticeText>
       </InlineNotice>
     );
   }

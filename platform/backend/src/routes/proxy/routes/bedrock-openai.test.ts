@@ -619,12 +619,11 @@ describe("/v1/bedrock/openai/chat/completions — streamed usage", () => {
 
   async function streamTurn(
     fixtures: {
-      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
-      makeAgent: any;
-      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
-      makeMember: any;
-      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
-      makeUser: any;
+      makeAgent: (overrides: {
+        name: string;
+      }) => Promise<{ id: string; organizationId: string }>;
+      makeMember: (userId: string, organizationId: string) => Promise<unknown>;
+      makeUser: () => Promise<{ id: string }>;
     },
     streamOptions?: { include_usage: boolean },
   ) {
@@ -714,8 +713,13 @@ describe("/v1/bedrock/openai/chat/completions — streamed usage", () => {
       events.some(
         (e) =>
           typeof e === "object" &&
-          // oxlint-disable-next-line typescript/no-explicit-any -- inspection
-          (e as any).choices?.[0]?.delta?.tool_calls?.[0]?.id === "t_1",
+          (
+            e as {
+              choices?: Array<{
+                delta?: { tool_calls?: Array<{ id?: string }> };
+              }>;
+            }
+          ).choices?.[0]?.delta?.tool_calls?.[0]?.id === "t_1",
       ),
     ).toBe(true);
 

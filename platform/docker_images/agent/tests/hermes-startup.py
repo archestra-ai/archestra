@@ -247,7 +247,17 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "tools/call": {"content": [{"type": "text", "text": "ECHO_OK"}]},
                 "resources/list": {"resources": []},
                 "prompts/list": {"prompts": []},
-            }[method]
+            }.get(method)
+            if result is None:
+                # Answer like the gateway's MCP SDK does for a method it does
+                # not serve, e.g. Hermes 1.0's server/discover probe, so
+                # Hermes falls back to initialize.
+                self.respond({
+                    "jsonrpc": "2.0",
+                    "id": request["id"],
+                    "error": {"code": -32601, "message": f"Method not found: {method}"},
+                })
+                return
             self.respond({"jsonrpc": "2.0", "id": request["id"], "result": result})
             return
         tools = request.get("tools", [])

@@ -5,9 +5,13 @@
 // each part is on the reader's agents. The app connects the same parts to
 // every agent, so that is said here once, not on each agent. A part the
 // organization turned off, or the reader cannot see, has no tile. A tile
-// opens what it holds.
+// opens what it holds: the servers, skills and plugins in a dialog, the LLM
+// proxy and the guardrails on their own pages.
 
+import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
+import Link from "@/components/link";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { useHasPermissions } from "@/lib/auth/auth.query";
 import { cn } from "@/lib/utils/tailwind";
 import type { BrowseTab } from "./browse-dialog";
 import type {
@@ -17,8 +21,11 @@ import type {
 } from "./use-connect-overview";
 
 interface Tile {
-  /** The kind the tile opens the dialog on. */
-  tab: BrowseTab;
+  /**
+   * What a click opens: the dialog of a kind, or the page of what the tile
+   * names. Null: a page that the reader may not open.
+   */
+  opens: { tab: BrowseTab } | { href: string } | null;
   label: string;
   value: string;
   /** The part of an agent's setup that brings it, where one does. */
@@ -45,7 +52,11 @@ export function ReadyTiles({
   /** The reader asked what a tile holds. */
   onBrowse: (tab: BrowseTab) => void;
 }) {
-  const tiles = tilesOf(overview);
+  // The Guardrails page has its own permission.
+  const { data: canOpenGuardrails } = useHasPermissions(
+    requiredPagePermissionsMap["/openappa"] ?? {},
+  );
+  const tiles = tilesOf(overview, canOpenGuardrails === true);
   if (tiles.length === 0) return null;
   return (
     <section aria-labelledby="connect-ready-title">
@@ -55,10 +66,7 @@ export function ReadyTiles({
       <ul className="mt-3 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         {tiles.map((tile) => (
           <li key={tile.label}>
-            <UnstyledButton
-              onClick={() => onBrowse(tile.tab)}
-              className="block w-full rounded-2xl border bg-card p-5 text-left shadow-xs transition-colors hover:border-foreground/30 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-            >
+            <TileFrame tile={tile} onBrowse={onBrowse}>
               <span className="block text-sm text-muted-foreground">
                 {tile.label}
               </span>
@@ -68,11 +76,43 @@ export function ReadyTiles({
               {connected && (
                 <StatusLine status={statusOf(overview.agents, tile.part)} />
               )}
-            </UnstyledButton>
+            </TileFrame>
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+const TILE = "block w-full rounded-2xl border bg-card p-5 text-left shadow-xs";
+const TILE_OPENS =
+  "transition-colors hover:border-foreground/30 hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
+
+/** A tile as what it opens: a button for a dialog, a link for a page. */
+function TileFrame({
+  tile,
+  onBrowse,
+  children,
+}: {
+  tile: Tile;
+  onBrowse: (tab: BrowseTab) => void;
+  children: React.ReactNode;
+}) {
+  const { opens } = tile;
+  if (!opens) return <div className={TILE}>{children}</div>;
+  if ("href" in opens)
+    return (
+      <Link href={opens.href} className={cn(TILE, TILE_OPENS)}>
+        {children}
+      </Link>
+    );
+  return (
+    <UnstyledButton
+      onClick={() => onBrowse(opens.tab)}
+      className={cn(TILE, TILE_OPENS)}
+    >
+      {children}
+    </UnstyledButton>
   );
 }
 
@@ -131,26 +171,31 @@ export function SectionTitle({
   );
 }
 
-function tilesOf(overview: ConnectOverview): Tile[] {
+function tilesOf(
+  overview: ConnectOverview,
+  canOpenGuardrails: boolean,
+): Tile[] {
   const { mcpTools, skills, llmProxyOn, guardrails, plugins } = overview;
   const tiles: Tile[] = [];
   if (mcpTools !== null)
     tiles.push({
-      tab: "servers",
+      opens: { tab: "servers" },
       part: "tools",
       label: "MCP tools",
       value: COUNT.format(mcpTools),
     });
   if (skills !== null)
     tiles.push({
-      tab: "skills",
+      opens: { tab: "skills" },
       part: "skills",
       label: "Skills",
       value: COUNT.format(skills),
     });
   if (llmProxyOn !== null)
     tiles.push({
-      tab: "proxy",
+      // Its own page says what it does. The tile is there for a reader who
+      // may open it.
+      opens: { href: "/llm/proxy" },
       // A proxy the organization turned off connects to no agent.
       part: llmProxyOn ? "proxy" : null,
       label: "LLM proxy",
@@ -158,7 +203,7 @@ function tilesOf(overview: ConnectOverview): Tile[] {
     });
   if (guardrails)
     tiles.push({
-      tab: "guardrails",
+      opens: canOpenGuardrails ? { href: "/openappa" } : null,
       // Guardrails reach an agent through the LLM proxy.
       part: guardrails === "off" ? null : "proxy",
       label: "Guardrails",
@@ -166,7 +211,7 @@ function tilesOf(overview: ConnectOverview): Tile[] {
     });
   if (plugins !== null)
     tiles.push({
-      tab: "plugins",
+      opens: { tab: "plugins" },
       part: "plugins",
       label: "Plugins",
       value: COUNT.format(plugins),

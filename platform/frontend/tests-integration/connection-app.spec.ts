@@ -198,17 +198,13 @@ test("the page shows the app as connected once it signs in, without a reload", a
   const row = agents.getByRole("row", { name: /Claude Code/ });
   await expect(row).toContainText("Connected");
 
-  // A tile opens what it holds.
-  await tiles.getByRole("button", { name: /Skills/ }).click();
-  const dialog = page.getByRole("dialog", { name: "What your agents get" });
-  await expect(dialog.getByRole("tab", { name: /Skills/ })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await dialog.getByRole("tab", { name: /MCP servers/ }).click();
+  // A tile opens what it holds, and that only.
+  await tiles.getByRole("button", { name: /MCP tools/ }).click();
+  const dialog = page.getByRole("dialog", { name: "MCP servers" });
   await expect(
     dialog.getByRole("textbox", { name: "Search servers" }),
   ).toBeVisible();
+  await expect(dialog.getByRole("tab")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await testInfo.attach("connected", {
     body: await page.screenshot({ fullPage: true }),

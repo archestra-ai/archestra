@@ -433,10 +433,20 @@ describe("ConnectPage (no connect request)", () => {
     expect(tiles.some((tile) => tile?.endsWith("Not connected"))).toBe(true);
   });
 
-  it("opens what a tile holds", async () => {
+  it("opens what a tile holds: a dialog for the servers, the page for the LLM proxy and the guardrails", async () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: true,
     } as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useGuardrailsDeployment).mockReturnValue({
+      data: { featureEnabled: true, active: false, mode: "enforce" },
+    } as unknown as ReturnType<typeof useGuardrailsDeployment>);
+    vi.mocked(useDefaultMcpGateway).mockReturnValue({
+      data: { id: "gateway-1" },
+    } as ReturnType<typeof useDefaultMcpGateway>);
+    vi.mocked(useProfile).mockReturnValue({
+      data: { id: "gateway-1", accessAllTools: false, tools: [] },
+      isPending: false,
+    } as unknown as ReturnType<typeof useProfile>);
     mockApp({ manifest: appManifest() });
     vi.mocked(useSearchParams).mockReturnValue(
       new URLSearchParams() as ReturnType<typeof useSearchParams>,
@@ -444,18 +454,24 @@ describe("ConnectPage (no connect request)", () => {
     mockOrganization({ data: { connectionLlmProxyEnabled: true } });
     render(<ConnectionPage />);
 
-    await userEvent.click(screen.getByRole("button", { name: /LLM proxy/ }));
+    // These two have pages of their own: no dialog in between.
+    expect(screen.getByRole("link", { name: /LLM proxy/ })).toHaveAttribute(
+      "href",
+      "/llm/proxy",
+    );
+    expect(screen.getByRole("link", { name: /Guardrails/ })).toHaveAttribute(
+      "href",
+      "/openappa",
+    );
 
-    const dialog = await screen.findByRole("dialog", {
-      name: "What your agents get",
-    });
+    await userEvent.click(screen.getByRole("button", { name: /MCP tools/ }));
+
+    // The dialog of that tile, and of no other.
+    const dialog = await screen.findByRole("dialog", { name: "MCP servers" });
+    expect(within(dialog).queryByRole("tab")).not.toBeInTheDocument();
     expect(
-      within(dialog).getByRole("tab", { name: /LLM proxy/ }),
-    ).toHaveAttribute("aria-selected", "true");
-    expect(within(dialog).getByText(/go through the LLM proxy/)).toBeVisible();
-    expect(
-      within(dialog).getByRole("link", { name: "Open LLM Proxy" }),
-    ).toHaveAttribute("href", "/llm/proxy");
+      within(dialog).getByRole("textbox", { name: "Search servers" }),
+    ).toBeVisible();
   });
 
   it("shows what the organization has ready, and leaves out what it turned off", () => {

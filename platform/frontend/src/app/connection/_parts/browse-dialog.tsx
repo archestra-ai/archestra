@@ -1,24 +1,10 @@
 "use client";
 
-// "What your agents get": what the organization has for the agents, one kind
-// at a time. Each kind is a card with its total, and picking one shows it
-// below: the servers, the skills, the plugins, or what the LLM proxy and the
-// guardrails do. A tile of the page, or a badge of an agent, opens it on its
-// kind. Rows stay one line and link to the item's own page, which holds
+// What the organization has for the agents, one kind at a time: the servers,
+// the skills or the plugins. A tile of the page opens it on its kind. Rows stay one line and link to the item's own page, which holds
 // everything else (a server's tools, a skill's instructions).
 
-import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
-import { NATIVE_SESSION_CLIENT_LABELS } from "@archestra/shared/connection-setup";
-import * as TabsPrimitive from "@radix-ui/react-tabs";
-import {
-  ArrowRight,
-  BookOpen,
-  Cpu,
-  Puzzle,
-  Search,
-  Server,
-  ShieldCheck,
-} from "lucide-react";
+import { Search } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import Link from "@/components/link";
 import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
@@ -37,31 +23,14 @@ import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useSkillsPaginated } from "@/lib/skills/skill.query";
 import { cn } from "@/lib/utils/tailwind";
 import { skillDetailHref } from "../../skills/_parts/skill-page-config";
-import type {
-  ConnectedAgent,
-  ConnectOverview,
-  GuardrailsMode,
-} from "./use-connect-overview";
+import type { ConnectedAgent, ConnectOverview } from "./use-connect-overview";
 
-export type BrowseTab =
-  | "servers"
-  | "skills"
-  | "proxy"
-  | "guardrails"
-  | "plugins";
+export type BrowseTab = "servers" | "skills" | "plugins";
 
 /** What the dialog is open on: a kind, for every agent or for one. */
 export interface Browse {
   tab: BrowseTab;
   agent: ConnectedAgent | null;
-}
-
-interface Card {
-  key: BrowseTab;
-  icon: ReactNode;
-  count: string;
-  label: string;
-  fact: string;
 }
 
 export function BrowseDialog({
@@ -83,219 +52,162 @@ export function BrowseDialog({
   const tab = shown?.tab ?? "servers";
   const agent = shown?.agent ?? null;
   const lists = useBrowseLists({ open, tab, overview });
-  const cards = cardsOf(overview, agent);
-  const searchable = tab === "servers" || tab === "skills" || tab === "plugins";
+  const title = titleOf(overview, tab, agent);
   const skillsProblem = skillsBlocker(lists, overview);
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onBrowse(null)}>
       {/* Sized to its rows, so a short list is a short dialog. */}
-      <DialogContent className="max-h-[85dvh] max-w-3xl">
+      <DialogContent className="max-h-[85dvh] max-w-2xl">
         <DialogHeader className="px-6">
-          <DialogTitle>
-            {agent ? `What ${agent.client.label} gets` : "What your agents get"}
-          </DialogTitle>
-          <DialogDescription className="sr-only">
-            The MCP servers, skills and plugins your organization has for your
-            agents, and how their model calls and tool calls are handled.
-          </DialogDescription>
+          <DialogTitle>{title.name}</DialogTitle>
+          <DialogDescription>{title.fact}</DialogDescription>
         </DialogHeader>
-        <TabsPrimitive.Root
-          value={tab}
-          onValueChange={(next) => onBrowse({ tab: next as BrowseTab, agent })}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          <div className="space-y-3 px-6 pt-4">
-            <TabsPrimitive.List
-              aria-label="What your agents get"
-              className="grid grid-cols-2 gap-2 sm:grid-flow-col sm:auto-cols-fr sm:grid-cols-none"
-            >
-              {cards.map((card) => (
-                <TabsPrimitive.Trigger
-                  key={card.key}
-                  value={card.key}
-                  className={cn(
-                    "flex min-w-0 flex-col items-start rounded-lg border px-3 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    "hover:bg-muted/40 data-[state=active]:border-foreground/60 data-[state=active]:bg-muted/40 data-[state=active]:ring-1 data-[state=active]:ring-foreground/20",
-                  )}
-                >
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground [&_svg]:size-3.5">
-                    {card.icon}
-                    <span>{card.label}</span>
-                  </span>
-                  <span className="text-xl leading-tight font-semibold tabular-nums">
-                    {card.count}
-                  </span>
-                  <span className="w-full truncate text-xs text-muted-foreground max-sm:hidden">
-                    {card.fact}
-                  </span>
-                </TabsPrimitive.Trigger>
-              ))}
-            </TabsPrimitive.List>
-            {searchable && (
-              <div className="relative">
-                <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={lists.q}
-                  onChange={(event) => lists.setQ(event.target.value)}
-                  placeholder={`Search ${tab}`}
-                  aria-label={`Search ${tab}`}
-                  className="pl-8"
-                />
-              </div>
-            )}
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="px-6 pt-4">
+            <div className="relative">
+              <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={lists.q}
+                onChange={(event) => lists.setQ(event.target.value)}
+                placeholder={`Search ${tab}`}
+                aria-label={`Search ${tab}`}
+                className="pl-8"
+              />
+            </div>
           </div>
           <DialogBody className="px-6 pt-3 pb-6">
-            <TabsPrimitive.Content value="servers" className="outline-none">
-              {overview.allServers && (
-                <p className="pb-2 text-xs text-muted-foreground">
-                  New servers your org adds join automatically.
-                </p>
-              )}
-              {lists.servers.length === 0 ? (
-                <EmptyLine>
-                  {overview.servers.length === 0
-                    ? "No MCP servers on this gateway yet."
-                    : "No servers match."}
-                </EmptyLine>
-              ) : (
-                <ul className="divide-y rounded-lg border">
-                  {lists.servers.map((server) => (
-                    <li
-                      key={server.key}
-                      className="flex items-center gap-3 px-3 py-2.5 text-sm"
-                    >
-                      <McpCatalogIcon
-                        icon={server.icon}
-                        catalogId={server.catalogId ?? undefined}
-                        size={18}
-                      />
-                      {server.catalogId && lists.canReadRegistry ? (
-                        <Link
-                          href={`/mcp/registry/${server.catalogId}`}
-                          className={cn(LINK_CLASS, "min-w-0")}
-                        >
-                          {nameOf(server)}
-                        </Link>
-                      ) : (
-                        <span className="min-w-0 truncate font-medium">
-                          {nameOf(server)}
-                        </span>
-                      )}
-                      <span className="ml-auto shrink-0 text-right text-xs text-muted-foreground tabular-nums">
-                        {server.toolCount === 0
-                          ? "Tools not discovered yet"
-                          : `${fmt(server.toolCount)} ${server.toolCount === 1 ? "tool" : "tools"}`}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </TabsPrimitive.Content>
-            <TabsPrimitive.Content value="skills" className="outline-none">
-              {skillsProblem ? (
-                <EmptyLine>{skillsProblem}</EmptyLine>
-              ) : (
-                <>
+            {tab === "servers" && (
+              <div>
+                {overview.allServers && (
+                  <p className="pb-2 text-xs text-muted-foreground">
+                    New servers your org adds join automatically.
+                  </p>
+                )}
+                {lists.servers.length === 0 ? (
+                  <EmptyLine>
+                    {overview.servers.length === 0
+                      ? "No MCP servers on this gateway yet."
+                      : "No servers match."}
+                  </EmptyLine>
+                ) : (
                   <ul className="divide-y rounded-lg border">
-                    {lists.skills.map((skill) => {
-                      const { label, icon: ScopeIcon } =
-                        SCOPE_META[skill.scope];
-                      return (
-                        <li
-                          key={skill.id}
-                          className="flex items-center gap-3 px-3 py-2.5 text-sm"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <Link
-                              href={skillDetailHref(skill.id)}
-                              className={cn(LINK_CLASS, "block")}
-                            >
-                              {skill.name}
-                            </Link>
-                            {skill.description && (
-                              <p className="truncate text-xs text-muted-foreground">
-                                {skill.description}
-                              </p>
-                            )}
-                          </div>
-                          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                            <ScopeIcon className="size-3" />
-                            <span>{label}</span>
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {lists.moreSkills && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="mt-2 w-full"
-                      disabled={lists.skillsFetching}
-                      onClick={lists.loadMoreSkills}
-                    >
-                      {`Show ${fmt(Math.min(PAGE, lists.skillTotal - lists.skills.length))} more`}
-                    </Button>
-                  )}
-                </>
-              )}
-            </TabsPrimitive.Content>
-            <TabsPrimitive.Content value="proxy" className="outline-none">
-              <About
-                text={
-                  overview.llmProxyOn
-                    ? "The model calls of your connected agents go through the LLM proxy. Your organization sees what they cost, and its limits and guardrails apply to them."
-                    : "Your admin has not turned the LLM proxy on for connected agents. They keep their own model routing."
-                }
-                href="/llm/proxy"
-                link="Open LLM Proxy"
-              />
-            </TabsPrimitive.Content>
-            <TabsPrimitive.Content value="guardrails" className="outline-none">
-              <About
-                text={[
-                  overview.guardrails
-                    ? GUARDRAILS[overview.guardrails].text
-                    : "",
-                  agent ? nativeText(agent) : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                href={lists.canReadGuardrails ? "/openappa" : null}
-                link="Open Guardrails"
-              />
-            </TabsPrimitive.Content>
-            <TabsPrimitive.Content value="plugins" className="outline-none">
-              {lists.plugins.length === 0 ? (
-                <EmptyLine>
-                  {overview.pluginList.length === 0
-                    ? "No plugins for your agents yet."
-                    : "No plugins match."}
-                </EmptyLine>
-              ) : (
-                <ul className="divide-y rounded-lg border">
-                  {lists.plugins.map((plugin) => (
-                    <li key={plugin.id} className="px-3 py-2.5 text-sm">
-                      {/* The plugin's own page shows what it contains. */}
-                      <Link
-                        href={`/plugins/${encodeURIComponent(plugin.id)}`}
-                        className={LINK_CLASS}
+                    {lists.servers.map((server) => (
+                      <li
+                        key={server.key}
+                        className="flex items-center gap-3 px-3 py-2.5 text-sm"
                       >
-                        {plugin.name}
-                      </Link>
-                      {plugin.description && (
-                        <p className="truncate text-xs text-muted-foreground">
-                          {plugin.description}
-                        </p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </TabsPrimitive.Content>
+                        <McpCatalogIcon
+                          icon={server.icon}
+                          catalogId={server.catalogId ?? undefined}
+                          size={18}
+                        />
+                        {server.catalogId && lists.canReadRegistry ? (
+                          <Link
+                            href={`/mcp/registry/${server.catalogId}`}
+                            className={cn(LINK_CLASS, "min-w-0")}
+                          >
+                            {nameOf(server)}
+                          </Link>
+                        ) : (
+                          <span className="min-w-0 truncate font-medium">
+                            {nameOf(server)}
+                          </span>
+                        )}
+                        <span className="ml-auto shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                          {server.toolCount === 0
+                            ? "Tools not discovered yet"
+                            : `${fmt(server.toolCount)} ${server.toolCount === 1 ? "tool" : "tools"}`}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            {tab === "skills" && (
+              <div>
+                {skillsProblem ? (
+                  <EmptyLine>{skillsProblem}</EmptyLine>
+                ) : (
+                  <>
+                    <ul className="divide-y rounded-lg border">
+                      {lists.skills.map((skill) => {
+                        const { label, icon: ScopeIcon } =
+                          SCOPE_META[skill.scope];
+                        return (
+                          <li
+                            key={skill.id}
+                            className="flex items-center gap-3 px-3 py-2.5 text-sm"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <Link
+                                href={skillDetailHref(skill.id)}
+                                className={cn(LINK_CLASS, "block")}
+                              >
+                                {skill.name}
+                              </Link>
+                              {skill.description && (
+                                <p className="truncate text-xs text-muted-foreground">
+                                  {skill.description}
+                                </p>
+                              )}
+                            </div>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                              <ScopeIcon className="size-3" />
+                              <span>{label}</span>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {lists.moreSkills && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="mt-2 w-full"
+                        disabled={lists.skillsFetching}
+                        onClick={lists.loadMoreSkills}
+                      >
+                        {`Show ${fmt(Math.min(PAGE, lists.skillTotal - lists.skills.length))} more`}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+            {tab === "plugins" && (
+              <div>
+                {lists.plugins.length === 0 ? (
+                  <EmptyLine>
+                    {overview.pluginList.length === 0
+                      ? "No plugins for your agents yet."
+                      : "No plugins match."}
+                  </EmptyLine>
+                ) : (
+                  <ul className="divide-y rounded-lg border">
+                    {lists.plugins.map((plugin) => (
+                      <li key={plugin.id} className="px-3 py-2.5 text-sm">
+                        {/* The plugin's own page shows what it contains. */}
+                        <Link
+                          href={`/plugins/${encodeURIComponent(plugin.id)}`}
+                          className={LINK_CLASS}
+                        >
+                          {plugin.name}
+                        </Link>
+                        {plugin.description && (
+                          <p className="truncate text-xs text-muted-foreground">
+                            {plugin.description}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
           </DialogBody>
-        </TabsPrimitive.Root>
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -307,28 +219,6 @@ const PAGE = 20;
 
 const LINK_CLASS =
   "truncate font-medium underline decoration-muted-foreground/40 underline-offset-2 hover:decoration-foreground";
-
-const GUARDRAILS: Record<GuardrailsMode, { value: string; text: string }> = {
-  enforced: {
-    value: "Enforced",
-    text: "Each tool call of an agent whose model calls go through the LLM proxy is checked against your organization's policy.",
-  },
-  observe: {
-    value: "Observe only",
-    text: "Each tool call of an agent whose model calls go through the LLM proxy is checked against your organization's policy and recorded, but not blocked.",
-  },
-  off: {
-    value: "Off",
-    text: "Your admin has not turned guardrails on, so the tool calls of your agents are not checked against a policy.",
-  },
-};
-
-/** Whether guardrails know this agent's conversations by themselves. */
-function nativeText(agent: ConnectedAgent): string {
-  return agent.clientId in NATIVE_SESSION_CLIENT_LABELS
-    ? `Guardrails support ${agent.client.label} natively: they follow each of its conversations.`
-    : `Guardrails do not recognize ${agent.client.label}, so your organization's rule for unrecognized agents applies to it.`;
-}
 
 function fmt(count: number) {
   return count.toLocaleString("en-US");
@@ -353,67 +243,51 @@ function partOf(
   );
 }
 
-const LEFT_OUT = "Not in this setup";
+const LEFT_OUT = "Not in this agent's setup.";
 
-/** The cards of what the organization has: the kinds the page has tiles for. */
-function cardsOf(
+/**
+ * What the dialog is on, as its title, and one line under it: the total, or
+ * that the agent it was opened for has none of it.
+ */
+function titleOf(
   overview: ConnectOverview,
+  tab: BrowseTab,
   agent: ConnectedAgent | null,
-): Card[] {
-  const cards: Card[] = [];
-  if (overview.mcpServers !== null) {
-    const tools = overview.mcpTools ?? 0;
-    cards.push({
-      key: "servers",
-      icon: <Server />,
-      count: fmt(overview.mcpServers),
-      label: overview.mcpServers === 1 ? "MCP server" : "MCP servers",
-      fact:
-        partOf(agent, "tools") === false
-          ? LEFT_OUT
-          : `${fmt(tools)} ${tools === 1 ? "tool" : "tools"}`,
-    });
+): { name: string; fact: string } {
+  const of = agent ? ` of ${agent.client.label}` : "";
+  switch (tab) {
+    case "servers": {
+      const servers = overview.mcpServers ?? 0;
+      const tools = overview.mcpTools ?? 0;
+      return {
+        name: `MCP servers${of}`,
+        fact:
+          partOf(agent, "tools") === false
+            ? LEFT_OUT
+            : `${fmt(servers)} ${servers === 1 ? "server" : "servers"}, ${fmt(tools)} ${tools === 1 ? "tool" : "tools"}.`,
+      };
+    }
+    case "skills": {
+      const skills = overview.skills ?? 0;
+      return {
+        name: `Skills${of}`,
+        fact:
+          partOf(agent, "skills") === false
+            ? LEFT_OUT
+            : `${fmt(skills)} ${skills === 1 ? "skill" : "skills"}, read when a task needs one.`,
+      };
+    }
+    case "plugins": {
+      const plugins = overview.plugins ?? 0;
+      return {
+        name: `Plugins${of}`,
+        fact:
+          partOf(agent, "plugins") === false
+            ? LEFT_OUT
+            : `${fmt(plugins)} ${plugins === 1 ? "plugin" : "plugins"}, installed in the agent.`,
+      };
+    }
   }
-  if (overview.skills !== null)
-    cards.push({
-      key: "skills",
-      icon: <BookOpen />,
-      count: fmt(overview.skills),
-      label: overview.skills === 1 ? "Skill" : "Skills",
-      fact: partOf(agent, "skills") === false ? LEFT_OUT : "Read when needed",
-    });
-  if (overview.llmProxyOn !== null)
-    cards.push({
-      key: "proxy",
-      icon: <Cpu />,
-      count: overview.llmProxyOn ? "On" : "Off",
-      label: "LLM proxy",
-      fact:
-        partOf(agent, "proxy") === false
-          ? LEFT_OUT
-          : overview.llmProxyOn
-            ? "Routes model calls"
-            : "Not routed",
-    });
-  if (overview.guardrails)
-    cards.push({
-      key: "guardrails",
-      icon: <ShieldCheck />,
-      count: GUARDRAILS[overview.guardrails].value,
-      label: "Guardrails",
-      fact:
-        overview.guardrails === "off" ? "Not checked" : "Tool calls checked",
-    });
-  if (overview.plugins !== null)
-    cards.push({
-      key: "plugins",
-      icon: <Puzzle />,
-      count: fmt(overview.plugins),
-      label: overview.plugins === 1 ? "Plugin" : "Plugins",
-      fact:
-        partOf(agent, "plugins") === false ? LEFT_OUT : "Installed in agents",
-    });
-  return cards;
 }
 
 /** Everything the dialog lists, filtered by its one search box. */
@@ -444,9 +318,6 @@ function useBrowseLists(params: {
   const { data: canReadRegistry } = useHasPermissions({
     mcpRegistry: ["read"],
   });
-  const { data: canReadGuardrails } = useHasPermissions(
-    requiredPagePermissionsMap["/openappa"] ?? {},
-  );
   const skillQuery = useSkillsPaginated(
     {
       limit,
@@ -485,34 +356,7 @@ function useBrowseLists(params: {
     loadMoreSkills: () => setLimit((current) => current + PAGE),
     canReadSkills,
     canReadRegistry: canReadRegistry === true,
-    canReadGuardrails: canReadGuardrails === true,
   };
-}
-
-/** A kind with no list: what it does, and where it is managed. */
-function About({
-  text,
-  href,
-  link,
-}: {
-  text: string;
-  /** Null: the reader may not open the page. */
-  href: string | null;
-  link: string;
-}) {
-  return (
-    <div className="rounded-lg border px-4 py-4 text-sm">
-      <p>{text}</p>
-      {href && (
-        <Button asChild variant="outline" size="sm" className="mt-3">
-          <Link href={href}>
-            <span>{link}</span>
-            <ArrowRight />
-          </Link>
-        </Button>
-      )}
-    </div>
-  );
 }
 
 function EmptyLine({ children }: { children: ReactNode }) {

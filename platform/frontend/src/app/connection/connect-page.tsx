@@ -94,7 +94,7 @@ export function ConnectPage() {
             connected
             onBrowse={(tab) => setBrowse({ tab, agent: null })}
           />
-          <AgentsTable overview={overview} onBrowse={setBrowse} />
+          <AgentsTable overview={overview} />
         </div>
       ) : (
         <div className="mt-8 space-y-10">

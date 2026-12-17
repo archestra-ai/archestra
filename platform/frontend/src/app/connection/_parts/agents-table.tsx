@@ -24,18 +24,10 @@ import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { formatRelativeTimeFromNow } from "@/lib/utils/date-time";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
-import type { Browse } from "./browse-dialog";
 import { SectionTitle } from "./ready-tiles";
 import type { ConnectedAgent, ConnectOverview } from "./use-connect-overview";
 
-export function AgentsTable({
-  overview,
-  onBrowse,
-}: {
-  overview: ConnectOverview;
-  /** The reader asked what an agent has. */
-  onBrowse: (browse: Browse) => void;
-}) {
+export function AgentsTable({ overview }: { overview: ConnectOverview }) {
   const { agents } = overview;
   // The computer the agents are on, where they are all on one.
   const computers = [...new Set(agents.flatMap((agent) => agent.deviceNames))];
@@ -74,7 +66,6 @@ export function AgentsTable({
                   guardrails={guardrails}
                   // More than one computer: each row says which.
                   showComputers={computers.length !== 1}
-                  onGuardrails={() => onBrowse({ tab: "guardrails", agent })}
                 />
               ))}
             </TableBody>
@@ -89,12 +80,10 @@ function AgentRow({
   agent,
   guardrails,
   showComputers,
-  onGuardrails,
 }: {
   agent: ConnectedAgent;
   guardrails: boolean;
   showComputers: boolean;
-  onGuardrails: () => void;
 }) {
   const need = needOf(agent);
   return (
@@ -138,7 +127,7 @@ function AgentRow({
       </TableCell>
       {guardrails && (
         <TableCell>
-          <NativeGuardrails agent={agent} onOpen={onGuardrails} />
+          <NativeGuardrails agent={agent} />
         </TableCell>
       )}
       <TableCell className="text-sm text-muted-foreground">
@@ -178,24 +167,17 @@ function needOf(
  * Whether guardrails know this agent's conversations by themselves. Whether
  * they are enforced is the organization's, and on its tile.
  */
-function NativeGuardrails({
-  agent,
-  onOpen,
-}: {
-  agent: ConnectedAgent;
-  onOpen: () => void;
-}) {
+function NativeGuardrails({ agent }: { agent: ConnectedAgent }) {
   const native = agent.clientId in NATIVE_SESSION_CLIENT_LABELS;
   return (
-    <UnstyledButton
-      onClick={onOpen}
+    <span
       className={cn(
-        "inline-flex items-center gap-2 rounded-sm text-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "inline-flex items-center gap-2 text-sm",
         !native && "text-muted-foreground",
       )}
     >
       <OpenAppaSolidIcon aria-hidden className="size-4 shrink-0" />
       <span>{native ? "Native support" : "Not recognized"}</span>
-    </UnstyledButton>
+    </span>
   );
 }

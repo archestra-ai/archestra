@@ -174,6 +174,14 @@ export function proposalDiff(proposal: DreamerProposal): {
   }
 }
 
+/**
+ * A pull request's link as `owner/repo#12`; another link as it is.
+ */
+export function pullRequestLabel(url: string): string {
+  const match = /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url);
+  return match ? `${match[1]}#${match[2]}` : url;
+}
+
 // === The owner filter ===
 
 /**

@@ -1,9 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-  INSTALLER_CLIENT_FOOTPRINT,
-  INSTALLER_CLIENT_LABELS,
-  OAUTH_AGENTS,
-} from "./connection-setup";
+import { INSTALLER_CLIENT_LABELS, OAUTH_AGENTS } from "./connection-setup";
 import { STARTUP_GUARD_INSTALL } from "./consts";
 import {
   CLIENT_FILTER_OPTIONS,
@@ -56,12 +52,6 @@ describe("OpenCode family", () => {
       kilo: "kilo",
     });
     expect(INSTALLER_CLIENT_LABELS.kilo).toBe("Kilo Code");
-    expect(INSTALLER_CLIENT_FOOTPRINT.kilo[0]).toBe(
-      "kilo.json (gateway and model routing)",
-    );
-    expect(INSTALLER_CLIENT_FOOTPRINT.opencode[1]).toBe(
-      "Skills folder in ~/.config/opencode/skills/",
-    );
     expect(STARTUP_GUARD_INSTALL.kilo).toEqual({
       scriptRelpath: ".archestra/kilo-startup-guard.sh",
       psScriptRelpath: ".archestra/kilo-startup-guard.ps1",

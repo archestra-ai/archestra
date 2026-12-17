@@ -371,7 +371,6 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
         runs: &Runs::default(),
         check: Some(&check),
         asked: &[],
-        upload: false,
         // The tray icon of the test draws the pictures.
         signs: true,
     });

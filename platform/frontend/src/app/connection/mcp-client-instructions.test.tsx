@@ -2,8 +2,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useHasPermissions } from "@/lib/auth/auth.query";
-import { CONNECT_CLIENTS } from "./clients";
-import { McpClientInstructions } from "./mcp-client-instructions";
+import { GenericAuthRow } from "./mcp-client-instructions";
 
 const { userTokenMock, fetchUserTokenValueMock } = vi.hoisted(() => ({
   userTokenMock: vi.fn(),
@@ -24,23 +23,8 @@ vi.mock("@/lib/hooks/use-app-name");
 
 vi.mock("sonner");
 
-function findClient(id: string) {
-  const client = CONNECT_CLIENTS.find((c) => c.id === id);
-  if (!client) throw new Error(`Missing fixture client: ${id}`);
-  return client;
-}
-
-const genericClient = findClient("generic");
-
 function renderInstructions() {
-  return render(
-    <McpClientInstructions
-      client={genericClient}
-      gatewaySlug="my-gateway"
-      gatewayName="My Gateway"
-      baseUrl="http://localhost:9000"
-    />,
-  );
+  return render(<GenericAuthRow placeholder="archestra_TOKEN" />);
 }
 
 /** The auth-header row: the container around the `Bearer …` preview. */
@@ -75,7 +59,6 @@ describe("static-token copy", () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     renderInstructions();
 
-    await user.click(screen.getByRole("tab", { name: "Static token" }));
     const row = getTokenRow("Bearer archestra_abc***");
 
     await user.click(row.getByRole("button", { name: "Copy" }));
@@ -95,7 +78,6 @@ describe("static-token copy", () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     renderInstructions();
 
-    await user.click(screen.getByRole("tab", { name: "Static token" }));
     const row = getTokenRow("Bearer archestra_abc***");
 
     await user.click(row.getByRole("button", { name: "Copy" }));
@@ -110,10 +92,7 @@ describe("static-token copy", () => {
   });
 
   it("points automation at service accounts instead of offering shared tokens", async () => {
-    const user = userEvent.setup();
     renderInstructions();
-
-    await user.click(screen.getByRole("tab", { name: "Static token" }));
 
     expect(
       screen.queryByRole("button", { name: "Switch token" }),
@@ -127,10 +106,7 @@ describe("static-token copy", () => {
     vi.mocked(useHasPermissions).mockReturnValue({
       data: false,
     } as ReturnType<typeof useHasPermissions>);
-    const user = userEvent.setup();
     renderInstructions();
-
-    await user.click(screen.getByRole("tab", { name: "Static token" }));
 
     expect(screen.getByText("Bearer archestra_abc***")).toBeInTheDocument();
     expect(
@@ -144,7 +120,6 @@ describe("static-token copy", () => {
     const writeText = vi.spyOn(navigator.clipboard, "writeText");
     renderInstructions();
 
-    await user.click(screen.getByRole("tab", { name: "Static token" }));
     const row = getTokenRow("Bearer archestra_abc***");
 
     await user.click(row.getByRole("button", { name: "Copy" }));

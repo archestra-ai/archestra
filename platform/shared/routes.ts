@@ -185,6 +185,8 @@ export const RouteId = {
   GetDreamerInsight: "getDreamerInsight",
   GetDreamerProposals: "getDreamerProposals",
   GetDreamerProposal: "getDreamerProposal",
+  ApplyDreamerProposal: "applyDreamerProposal",
+  UndoDreamerProposal: "undoDreamerProposal",
   PutDreamerLabel: "putDreamerLabel",
   DeleteDreamerLabel: "deleteDreamerLabel",
   DeleteDreamerRecord: "deleteDreamerRecord",
@@ -1242,7 +1244,6 @@ export const RouteId = {
   RotateSkillShareLink: "rotateSkillShareLink",
 
   // Connection Setup Routes
-  GetClientConnectionInstaller: "getClientConnectionInstaller",
   StartClientConnection: "startClientConnection",
   PollClientConnection: "pollClientConnection",
   GetClientConnection: "getClientConnection",
@@ -1261,12 +1262,13 @@ export const RouteId = {
   PutCodingSession: "putCodingSession",
   PutCodingSessionFile: "putCodingSessionFile",
   PutAgentSetup: "putAgentSetup",
-  StartClientConnectionRun: "startClientConnectionRun",
-  TakeClientConnectionRun: "takeClientConnectionRun",
-  GetClientConnectionRun: "getClientConnectionRun",
+  // Personal Dreamer proposals the `archestra` program applies
+  GetDreamerDeviceProposals: "getDreamerDeviceProposals",
+  GetDreamerDeviceWaitingProposals: "getDreamerDeviceWaitingProposals",
+  PutDreamerDeviceApply: "putDreamerDeviceApply",
+  PutDreamerDeviceUndo: "putDreamerDeviceUndo",
   // Desktop devices: computers that run the tunnel client for desktop MCP servers
   GetDesktopDevices: "getDesktopDevices",
-  DeleteDesktopDevice: "deleteDesktopDevice",
   UpdateDesktopDeviceServer: "updateDesktopDeviceServer",
   RestartDesktopDeviceServer: "restartDesktopDeviceServer",
   TestDesktopDeviceServer: "testDesktopDeviceServer",
@@ -1307,16 +1309,14 @@ export const RouteId = {
   GetMfilesVafAddOnPackage: "getMfilesVafAddOnPackage",
   GetMfilesVafAddOnDistribution: "getMfilesVafAddOnDistribution",
   GetConnectionSetupScript: "getConnectionSetupScript",
-  CreateConnectionVirtualKey: "createConnectionVirtualKey",
-  CreateConnectionPassthroughKey: "createConnectionPassthroughKey",
   GetConnectionInstructions: "getConnectionInstructions",
   ReportCursorHookEvent: "reportCursorHookEvent",
   GetConnectionRuntime: "getConnectionRuntime",
   GetConnectionHealth: "getConnectionHealth",
   RenderStartupGuard: "renderStartupGuard",
   GetConnectedClients: "getConnectedClients",
-  DisconnectConnectedClient: "disconnectConnectedClient",
-  GetDisconnectReference: "getDisconnectReference",
+  GetConnectedDevices: "getConnectedDevices",
+  RevokeConnectedDevice: "revokeConnectedDevice",
 
   // MCP App Routes
   GetApps: "getApps",

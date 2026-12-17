@@ -104,12 +104,31 @@ describe("PUT /api/dreamer/settings/repo-access", () => {
     });
   });
 
-  test("refuses another organization's App, a personal access token, and a name that is no repository", async ({
-    makeOrganization,
-  }) => {
-    const elsewhere = await makeApp((await makeOrganization()).id);
+  test("an admin may choose a GitHub token instead of an App", async () => {
     const token = await GithubPatModel.create({
       organizationId: ctx.organizationId,
+      name: "Token",
+    });
+
+    const response = await put(ctx.admin, {
+      githubAppConfigId: token.id,
+      repoAllowlist: ["github.com/acme/api"],
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(await read()).toEqual({
+      githubAppConfigId: token.id,
+      repoAllowlist: ["github.com/acme/api"],
+    });
+  });
+
+  test("refuses another organization's App or token, and a name that is no repository", async ({
+    makeOrganization,
+  }) => {
+    const elsewhereId = (await makeOrganization()).id;
+    const elsewhere = await makeApp(elsewhereId);
+    const elsewhereToken = await GithubPatModel.create({
+      organizationId: elsewhereId,
       name: "Token",
     });
 
@@ -119,7 +138,7 @@ describe("PUT /api/dreamer/settings/repo-access", () => {
         repoAllowlist: null,
       }),
       await put(ctx.admin, {
-        githubAppConfigId: token.id,
+        githubAppConfigId: elsewhereToken.id,
         repoAllowlist: null,
       }),
       await put(ctx.admin, {

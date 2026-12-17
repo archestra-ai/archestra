@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::actions::Runs;
 use super::model::{
-    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup,
-    Sign, State, Step,
+    Account, AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, ProposalLine,
+    Reach, SessionsLine, Setup, Sign, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
 use crate::bridge::Update;
@@ -74,6 +74,9 @@ pub struct Check {
     pub sign_in: bool,
     /// The apps connected to it by an earlier revision of their setup.
     pub outdated: Vec<String>,
+    /// The person's personal Dreamer proposals not applied yet, when this
+    /// computer is signed in to it.
+    pub proposals: Vec<ProposalLine>,
 }
 
 /// Asks the Archestra at `base_url` for its manifest, as a connect does
@@ -87,6 +90,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
         page_only: Vec::new(),
         sign_in: false,
         outdated: Vec::new(),
+        proposals: Vec::new(),
     };
     let Ok(remote) = Remote::with_timeouts(base_url, CONNECT_TIMEOUT, REQUEST_TIMEOUT) else {
         return unreachable;
@@ -140,6 +144,7 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                     })
                     .map(|app| app.id.clone())
                     .collect(),
+                proposals: runtime.block_on(proposals(home, base_url)),
             }
         }
         Err(ManifestError::Remote(_)) => unreachable,
@@ -169,6 +174,41 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                 ..unreachable
             }
         }
+    }
+}
+
+/// The person's personal Dreamer proposals not applied yet, for the menu:
+/// none when this computer is not signed in or the ask fails. It never
+/// signs in: `archestra dreamer list` does. Those whose Apply button was
+/// clicked are applied by [`super::dreamer_watch`], not here.
+async fn proposals(home: &Path, base_url: &str) -> Vec<ProposalLine> {
+    let Some(context) = contexts::load(home)
+        .ready()
+        .ok()
+        .and_then(|contexts| contexts.by_address(base_url).cloned())
+    else {
+        return Vec::new();
+    };
+    let Ok(api) = crate::sessions::api::Api::new(home, &context) else {
+        return Vec::new();
+    };
+    if !api.is_signed_in() {
+        return Vec::new();
+    }
+    // As short as the ask of the manifest: the check waits for it.
+    match tokio::time::timeout(REQUEST_TIMEOUT, api.dreamer_proposals()).await {
+        Ok(Ok(proposals)) => proposals
+            .iter()
+            .map(|proposal| ProposalLine {
+                label: crate::dreamer::menu_label(proposal),
+                url: proposal.url.clone(),
+            })
+            .collect(),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "the tray icon could not read the Dreamer proposals");
+            Vec::new()
+        }
+        Err(_) => Vec::new(),
     }
 }
 
@@ -289,9 +329,6 @@ pub struct Sources<'a> {
     pub check: Option<&'a Check>,
     /// What the apps said of their setups the last time they were asked.
     pub asked: &'a [Asked],
-    /// This desktop has the window of the upload of the Claude Code
-    /// sessions ([`State::upload`]).
-    pub upload: bool,
     /// The menu of this desktop draws a picture before a line
     /// ([`State::signs`]).
     pub signs: bool,
@@ -313,9 +350,10 @@ pub fn read(sources: &Sources<'_>) -> State {
                 updating: runs.updating(),
                 switching: runs.switching(),
                 busy: runs.busy(),
-                upload: false,
+                sessions: None,
                 account: Account::NotOffered,
                 chosen_off: Vec::new(),
+                proposals: Vec::new(),
                 signs: sources.signs,
                 host_run: None,
                 shared_cancel: false,
@@ -351,7 +389,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         updating: runs.updating(),
         switching: runs.switching(),
         busy: runs.busy(),
-        upload: sources.upload,
+        sessions: sessions(home, runs),
         account: account(
             home,
             current.map(|current| current.base_url.as_str()),
@@ -359,6 +397,9 @@ pub fn read(sources: &Sources<'_>) -> State {
             runs,
         ),
         chosen_off: crate::connect::choice::off(home),
+        proposals: check
+            .map(|check| check.proposals.clone())
+            .unwrap_or_default(),
         signs: sources.signs,
         host_run: runs.host(),
         shared_cancel: false,
@@ -373,6 +414,37 @@ pub fn read(sources: &Sources<'_>) -> State {
                 )
         });
     state
+}
+
+/// The sessions of the current context, as the watch of the sessions last
+/// counted them, and the upload that runs.
+fn sessions(home: &Path, runs: &Runs) -> Option<SessionsLine> {
+    let line = crate::sessions::tray_line(home)?;
+    let uploading = runs.uploading().then(|| {
+        crate::sessions::current_progress(home)
+            .filter(|progress| progress.is_running() && progress.sessions_total > 0)
+            .map_or_else(
+                || "Uploading".to_owned(),
+                |progress| {
+                    format!(
+                        "Uploading {} of {}",
+                        (progress.sessions_done + progress.sessions_failed + 1)
+                            .min(progress.sessions_total),
+                        progress.sessions_total
+                    )
+                },
+            )
+    });
+    Some(SessionsLine {
+        waiting: line.waiting,
+        first: line.first,
+        periodic: line.periodic,
+        uploading,
+        checked: line.checked,
+        uploaded: line.uploaded,
+        left_out: line.left_out,
+        failed: line.failed,
+    })
 }
 
 /// The sign-in to the current deployment. It is read from this computer
@@ -519,9 +591,10 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         updating: false,
         switching: false,
         busy: false,
-        upload: false,
+        sessions: None,
         account: Account::NotOffered,
         chosen_off: Vec::new(),
+        proposals: Vec::new(),
         signs: false,
         host_run: None,
         shared_cancel: false,
@@ -1057,7 +1130,6 @@ mod tests {
             runs,
             check,
             asked,
-            upload: false,
             signs: false,
         })
     }
@@ -1192,6 +1264,7 @@ mod tests {
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
         let stopped = Status { running: false };
         let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
@@ -1250,6 +1323,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
         let account = |check: Option<&Check>| {
             read_with(home.path(), stopped, check, &Runs::default()).account
@@ -1297,6 +1371,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&check), None),
@@ -1435,6 +1510,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         };
         assert_eq!(
             face(home.path(), Some(&answered), None),

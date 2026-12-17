@@ -18,7 +18,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tracing::{info, warn};
 
-use super::super::actions::sessions::{Confirmed, UploadDialog};
 use super::super::actions::{
     self, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
 };
@@ -27,7 +26,7 @@ use super::super::child::ChildProgram;
 use super::super::freedesktop::{self, Helper, Pixmap};
 use super::super::product;
 use super::super::status::Tracked;
-use super::{PIXMAPS, in_a_desktop, upload_dialogs};
+use super::{PIXMAPS, in_a_desktop};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 
@@ -70,11 +69,6 @@ impl Screen {
             shown: Mutex::default(),
             prompts: Mutex::default(),
         }
-    }
-
-    /// The desktop has a helper for dialogs: "Upload sessions" needs it.
-    pub(super) fn has_helper(&self) -> bool {
-        self.helper.is_some()
     }
 
     /// Something can show the run: the helper.
@@ -267,13 +261,6 @@ impl Desktop for Screen {
     /// that waits for the person.
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
-    }
-
-    /// "Upload sessions" in the dialogs of the helper; this worker waits
-    /// until the person presses Upload or closes them. With no helper there
-    /// are none: the menu has no "Upload sessions" then.
-    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
-        upload_dialogs::open(self.helper?, dialog)
     }
 }
 

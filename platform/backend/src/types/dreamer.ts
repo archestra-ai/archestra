@@ -49,6 +49,30 @@ export const DreamerLabelValueSchema = z.enum(["good", "bad"]);
 export type DreamerLabelValue = z.infer<typeof DreamerLabelValueSchema>;
 
 /**
+ * A Sink applies a proposal somewhere. `pull_request` opens a pull request
+ * with a shared change in the repo it is for. `archestra_cli` is the
+ * `archestra` program on the person's computer: it writes a personal change
+ * to their own files (`archestra dreamer apply`) and says how it went.
+ */
+export const DreamerSinkIdSchema = z.enum(["pull_request", "archestra_cli"]);
+export type DreamerSinkId = z.infer<typeof DreamerSinkIdSchema>;
+
+/**
+ * Where an apply is: `running` until its Sink finishes (a Sink that works in
+ * the background stays here and is checked later), then `done` or `failed`.
+ * `undoing`: the Undo button of a change applied on the person's computer was
+ * clicked, and the undo waits for that computer. A failed undo goes back to
+ * `done`, with why in `error`.
+ */
+export const DreamerApplyStateSchema = z.enum([
+  "running",
+  "done",
+  "failed",
+  "undoing",
+]);
+export type DreamerApplyState = z.infer<typeof DreamerApplyStateSchema>;
+
+/**
  * What an insight is about: a problem (a trigger, the failure, the fix that
  * worked) or a chore (a recurring task, how it is done, what could be
  * automated). `dreamer_core::evidence::InsightKind`.
@@ -346,7 +370,11 @@ export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
  * organization admins read or change it.
  */
 export const DreamerRepoAccessSchema = z.object({
-  /** A GitHub App config of the organization; null reads public repos only. */
+  /**
+   * A GitHub App or a GitHub token of the organization: it reads the listed
+   * repositories and opens the pull requests of shared changes in them. Null
+   * reads public repos only, and opens no pull request.
+   */
   githubAppConfigId: z.string().uuid().nullable(),
   /**
    * The only repositories the App reads, as canonical `host/owner/repo`; a
@@ -493,6 +521,57 @@ export type DreamerLesson = z.infer<typeof DreamerLessonSchema>;
 export const DreamerProposalBodySchema = z.record(z.string(), z.unknown());
 export type DreamerProposalBody = z.infer<typeof DreamerProposalBodySchema>;
 
+/** A proposal's apply: which Sink took it, where it is, and its link. */
+export const DreamerApplySchema = z.object({
+  sink: DreamerSinkIdSchema,
+  state: DreamerApplyStateSchema,
+  /** What the Sink made, such as the pull request; null until there is one. */
+  url: z.string().nullable(),
+  /** Why it failed, or why the last undo of a done apply failed. */
+  error: z.string().nullable(),
+  createdAt: z.date(),
+  updatedAt: z.date(),
+});
+export type DreamerApply = z.infer<typeof DreamerApplySchema>;
+
+/**
+ * A personal proposal as the `archestra` program reads it, to show it and
+ * write it to the person's own files: `target` is a path in their home
+ * folder, such as `~/.claude/CLAUDE.md`.
+ */
+export const DreamerDeviceProposalSchema = z.object({
+  id: z.string().uuid(),
+  changeKind: DreamerChangeKindSchema,
+  target: z.string(),
+  /** Why: the Curator's rationale. */
+  why: z.string(),
+  /**
+   * Each `old` text replaced with its `new` one, in order; an empty `old`
+   * adds `new` at the end of the file. A new skill's file starts empty.
+   */
+  edits: z.array(z.object({ old: z.string(), new: z.string() })),
+  /** A new skill's files in `references/` beside its SKILL.md. */
+  references: z.array(z.object({ file: z.string(), text: z.string() })),
+  /** It rests on `supportPieces` of the `corpusPieces` pieces the run looked at. */
+  supportPieces: z.number().int(),
+  corpusPieces: z.number().int(),
+  /** The proposal's page. */
+  url: z.string(),
+  /** Its last apply; null when it was never applied. */
+  apply: DreamerApplySchema.nullable(),
+});
+export type DreamerDeviceProposal = z.infer<typeof DreamerDeviceProposalSchema>;
+
+/** What the `archestra` program says of its apply of a personal proposal. */
+export const PutDreamerDeviceApplyBodySchema = z.object({
+  state: z.enum(["done", "failed"]),
+  /** Why it failed, in words for the person. */
+  error: z.string().max(2000).nullable().default(null),
+});
+export type PutDreamerDeviceApplyBody = z.infer<
+  typeof PutDreamerDeviceApplyBodySchema
+>;
+
 export const DreamerProposalSchema = z.object({
   id: z.string().uuid(),
   runId: z.string().uuid(),
@@ -513,6 +592,10 @@ export const DreamerProposalSchema = z.object({
   peopleCount: z.number().int(),
   lessonIds: z.array(z.string().uuid()),
   label: DreamerLabelSchema.nullable(),
+  /** The Sink that can apply it; null when none can, it is labeled bad, or a newer proposal supersedes it. */
+  sink: DreamerSinkIdSchema.nullable(),
+  /** Its last apply; null when nobody applied it. */
+  apply: DreamerApplySchema.nullable(),
 });
 export type DreamerProposal = z.infer<typeof DreamerProposalSchema>;
 

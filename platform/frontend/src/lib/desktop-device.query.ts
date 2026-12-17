@@ -160,28 +160,6 @@ export function useUpdateDesktopMcpArguments() {
   });
 }
 
-export function useDeleteDesktopDevice() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await archestraApiSdk.deleteDesktopDevice({
-        path: { id },
-      });
-      if (error) {
-        handleApiError(error);
-        throw toApiError(error);
-      }
-      return data;
-    },
-    onSuccess: () => {
-      toast.success("Device unlinked");
-      return queryClient.invalidateQueries({
-        queryKey: desktopDevicesQueryKey,
-      });
-    },
-  });
-}
-
 /** A pending device sign-in, for the approval page. */
 export function useDesktopDeviceSignIn(id: string) {
   return useQuery({

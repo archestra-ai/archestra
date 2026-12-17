@@ -17,7 +17,7 @@ pub enum DeviceError {
     Context(#[from] ContextError),
     #[error("archestra could not connect this computer to {base_url}: {reason}")]
     SignIn { base_url: String, reason: String },
-    #[error("archestra could not keep the sign-in of this computer: {0}")]
+    #[error("archestra could not keep the connection of this computer: {0}")]
     Files(String),
 }
 

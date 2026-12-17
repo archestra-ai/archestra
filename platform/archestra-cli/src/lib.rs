@@ -23,6 +23,7 @@ pub mod background;
 pub mod bridge;
 pub mod connect;
 pub mod contexts;
+pub mod dreamer;
 pub mod grant;
 pub mod install;
 pub mod layout;

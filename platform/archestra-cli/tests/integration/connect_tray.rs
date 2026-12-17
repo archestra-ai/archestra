@@ -318,7 +318,6 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
             signs: false,
         });
         assert_eq!(
@@ -343,7 +342,6 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
             signs: false,
         });
         // The apps are lines of the menu itself, each with its logo.
@@ -682,7 +680,6 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        upload: false,
         signs: false,
     });
     assert!(matches!(
@@ -766,7 +763,6 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
             signs: false,
         });
         let menu = model::menu(&state);
@@ -922,7 +918,6 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        upload: false,
         signs: false,
     });
     let menu = model::menu(&state);

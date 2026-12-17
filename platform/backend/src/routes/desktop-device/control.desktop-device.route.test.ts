@@ -13,7 +13,7 @@ import type { User } from "@/types";
 import { buildDesktopDeviceTestApp } from "./desktop-device.test-helpers";
 
 /**
- * The actions of the Devices page that the tunnel client carries out: they go
+ * The actions on an MCP server that the tunnel client carries out: they go
  * through the queue to a stand-in tunnel client and come back.
  */
 describe("actions on one MCP server of a device", () => {

@@ -9,7 +9,7 @@
 use std::future::Future;
 use std::io::{self, Write as _};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -23,6 +23,7 @@ use super::store::{FileHash, SessionState, Store};
 use crate::agent_files::claude_dir;
 use crate::agent_files::setup::{self, SetupItem};
 use crate::bridge::backoff::Backoff;
+use crate::bridge::timestamp;
 use crate::contexts::Context;
 
 /// The most rule files and skills Archestra takes in one setup.
@@ -105,13 +106,15 @@ pub(crate) enum SignIn {
     Never,
 }
 
-/// Uploads what waits in the context. `Ok` with how it ended, also when it
-/// stopped; `Err` when it did not start.
+/// Uploads what waits in the context. `reviewed_only`: only the sessions
+/// that the periodic upload had Claude read as they are. `Ok` with how it
+/// ended, also when it stopped; `Err` when it did not start.
 pub(crate) async fn run(
     home: &Path,
     context: &Context,
     retry: &Retry,
     sign_in: SignIn,
+    reviewed_only: bool,
     on_progress: &mut dyn FnMut(&Progress),
 ) -> Result<Progress, UploadError> {
     let store = Store::of(home, context);
@@ -170,7 +173,9 @@ pub(crate) async fn run(
     let waiting: Vec<usize> = (0..found.len())
         .filter(|index| {
             let session = &found[*index];
-            session.entry.state() != SessionState::Uploaded && !skip.skips(home, subject(session))
+            session.entry.waits()
+                && !skip.skips(home, subject(session))
+                && !(reviewed_only && session.entry.needs_review())
         })
         .collect();
     progress.sessions_total = waiting.len();
@@ -193,6 +198,7 @@ pub(crate) async fn run(
             Ok(files) => {
                 let session = &mut found[index];
                 session.entry.uploaded = files;
+                session.entry.uploaded_at = Some(timestamp::format(SystemTime::now()));
                 store.save_entry(&session.id, &session.entry)?;
                 progress.sessions_done += 1;
             }

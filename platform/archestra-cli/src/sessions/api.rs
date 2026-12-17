@@ -35,11 +35,11 @@ pub enum ApiError {
     #[error("archestra could not start its network client: {0}")]
     Client(String),
     /// This computer has no device key of the context.
-    #[error("this computer is not signed in to {0}.")]
+    #[error("this computer is not connected to {0}.")]
     NotSignedIn(String),
     /// Archestra refused the device key: a sign-in on another computer
     /// replaced it, or the device was removed.
-    #[error("{0} did not accept the sign-in of this computer.")]
+    #[error("{0} did not accept the connection of this computer.")]
     Refused(String),
     /// No answer, or an answer that a later try can change (a 5xx).
     #[error("{base_url} did not answer: {reason}")]
@@ -293,6 +293,83 @@ impl Api {
             })
             .await?;
         Ok(self.read::<Missing>(&bytes)?.missing)
+    }
+
+    /// The person's personal Dreamer proposals that this program applies
+    /// to their own files and that are not applied yet:
+    /// `GET /api/dreamer-device/proposals`.
+    pub(crate) async fn dreamer_proposals(
+        &self,
+    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
+        let url = format!("{}/api/dreamer-device/proposals", self.base_url);
+        let bytes = self
+            .call(|http, token| http.get(&url).bearer_auth(token).timeout(CALL_TIMEOUT))
+            .await?;
+        self.read(&bytes)
+    }
+
+    /// The proposals whose Apply button was clicked and that wait for this
+    /// computer, as soon as one does: a long poll of at most `wait`, which
+    /// Archestra may hold for less. Empty when the wait ended with none:
+    /// `GET /api/dreamer-device/proposals/waiting`.
+    pub(crate) async fn dreamer_waiting(
+        &self,
+        wait: Duration,
+    ) -> Result<Vec<crate::dreamer::change::Proposal>, ApiError> {
+        let url = format!(
+            "{}/api/dreamer-device/proposals/waiting?timeout_ms={}",
+            self.base_url,
+            wait.as_millis()
+        );
+        let bytes = self
+            .call(|http, token| {
+                http.get(&url)
+                    .bearer_auth(token)
+                    .timeout(wait + CALL_TIMEOUT)
+            })
+            .await?;
+        self.read(&bytes)
+    }
+
+    /// Says how the apply of a proposal went: done, or failed with why.
+    pub(crate) async fn put_dreamer_apply(
+        &self,
+        id: &str,
+        error: Option<&str>,
+    ) -> Result<(), ApiError> {
+        self.put_dreamer_report(id, "apply", error).await
+    }
+
+    /// Says how the undo of a proposal went: done, or failed with why.
+    pub(crate) async fn put_dreamer_undo(
+        &self,
+        id: &str,
+        error: Option<&str>,
+    ) -> Result<(), ApiError> {
+        self.put_dreamer_report(id, "undo", error).await
+    }
+
+    async fn put_dreamer_report(
+        &self,
+        id: &str,
+        what: &str,
+        error: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let url = format!("{}/api/dreamer-device/proposals/{id}/{what}", self.base_url);
+        let json = serde_json::to_vec(&serde_json::json!({
+            "state": if error.is_some() { "failed" } else { "done" },
+            "error": error,
+        }))
+        .map_err(|error| ApiError::Client(error.to_string()))?;
+        self.call(|http, token| {
+            http.put(&url)
+                .bearer_auth(token)
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(json.clone())
+                .timeout(CALL_TIMEOUT)
+        })
+        .await?;
+        Ok(())
     }
 
     /// One call with the device key. A 401 reads the key again: a sign-in

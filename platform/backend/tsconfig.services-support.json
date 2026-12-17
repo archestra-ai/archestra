@@ -69,7 +69,6 @@
     "src/services/connection-setup-access.ts",
     "src/services/connection-setup-revocation.ts",
     "src/services/client-connection-previous.ts",
-    "src/services/client-connection-run.ts",
     "src/services/client-connection.ts",
     "src/services/compaction-llm.ts",
     "src/services/connect-tickets.ts",

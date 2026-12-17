@@ -170,6 +170,10 @@ pub trait Desktop {
     fn notify(&self, notice: Notice);
     /// Opens an address in the default browser. `false`: it did not open.
     fn open(&self, url: &str) -> bool;
+    /// Opens a text file in a text editor. `false`: it did not open.
+    fn open_text(&self, path: &Path) -> bool {
+        crate::bridge::open_url::open_text_file(path)
+    }
     /// Opens a terminal window that runs `command` (a name the shell finds,
     /// or the path of a program) in `folder`: a client that runs in a
     /// terminal. An error: no terminal started.
@@ -186,14 +190,6 @@ pub trait Desktop {
     /// update or a run over the deployment.
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
-    }
-    /// The dialog that uploads the Claude Code sessions
-    /// ([`sessions::UploadDialog`]). It returns when the person presses
-    /// Upload, with the dialog, which stays open for the upload. `None`:
-    /// they closed the dialog, or this desktop has none.
-    fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
-        let _ = dialog;
-        None
     }
 }
 
@@ -433,11 +429,6 @@ impl Job {
     }
 }
 
-/// The window of the session upload is open (Windows, macOS). It outlives
-/// the run of an upload, and an upload that runs elsewhere shows in it with
-/// no run here: it holds the start again until it closes.
-pub static UPLOAD_WINDOW_OPEN: AtomicBool = AtomicBool::new(false);
-
 /// The runs in work, for the menu and for Cancel, and the status of the
 /// last run of each app, for its menu. The workers share it.
 #[derive(Debug, Default)]
@@ -573,6 +564,11 @@ impl Runs {
         self.has(Job::Update)
     }
 
+    /// An upload of the sessions is in work.
+    pub fn uploading(&self) -> bool {
+        self.has(Job::Sessions)
+    }
+
     /// "Log in" is in work.
     pub fn logging_in(&self) -> bool {
         self.has(Job::Login)
@@ -659,8 +655,6 @@ impl Runs {
             Some("a window or a question of the tray icon is open")
         } else if self.window_open.load(Ordering::SeqCst) {
             Some("the hosts window is open")
-        } else if UPLOAD_WINDOW_OPEN.load(Ordering::SeqCst) {
-            Some("the window of the session upload is open")
         } else if self
             .menu_opened_at
             .lock()
@@ -986,6 +980,13 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             }
         }
         Action::UploadSessions => sessions::upload(seams),
+        Action::StopUpload => sessions::stop(seams),
+        Action::UploadChecked => sessions::upload_checked(seams),
+        Action::FilterSessions => sessions::filter(seams),
+        Action::EditPrivacyPrompt => sessions::edit_prompt(seams),
+        Action::OpenPeriodicLog => sessions::open_log(seams),
+        Action::PeriodicUpload { on, ask } => sessions::set_periodic(seams, *on, *ask),
+        Action::OpenProposal { url } => open_page(url, seams),
         // The person closed the approval page of a connect, or lost it: the
         // run still waits for it.
         Action::OpenApprovalPage => {
@@ -2824,42 +2825,6 @@ mod tests {
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
         drawn: Mutex<Vec<View>>,
-        /// The person presses Upload in the dialog of the sessions; else
-        /// they close it.
-        presses_upload: bool,
-        /// The sessions the dialog read, when it opened.
-        dialog_read: Mutex<Option<usize>>,
-        /// What the dialog showed of the upload.
-        upload_seen: Arc<Mutex<Vec<String>>>,
-        /// The person closes the dialog as the upload starts.
-        closes_dialog: bool,
-    }
-
-    /// The dialog as it shows the upload, which keeps what it shows.
-    struct SeenUpload {
-        seen: Arc<Mutex<Vec<String>>>,
-        open: bool,
-    }
-
-    impl sessions::UploadView for SeenUpload {
-        fn watch(&self, _: &Cancel) {
-            self.seen.lock().unwrap().push("watch".to_owned());
-        }
-
-        fn line(&self, text: &str) {
-            self.seen.lock().unwrap().push(format!("line: {text}"));
-        }
-
-        fn ended(&self, end: &crate::tray::status::End) {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(format!("end: {}", end.title));
-        }
-
-        fn is_open(&self) -> bool {
-            self.open
-        }
     }
 
     impl Person {
@@ -2947,6 +2912,14 @@ mod tests {
             !self.no_browser
         }
 
+        fn open_text(&self, path: &Path) -> bool {
+            self.opened
+                .lock()
+                .unwrap()
+                .push(format!("text:{}", path.display()));
+            true
+        }
+
         fn run_in_terminal(&self, command: &OsStr, folder: &Path) -> std::io::Result<()> {
             if self.no_terminal {
                 return Err(std::io::Error::other("no terminal"));
@@ -2964,20 +2937,6 @@ mod tests {
 
         fn status_changed(&self, tracked: &Arc<Tracked>) {
             self.drawn.lock().unwrap().push(tracked.status().view());
-        }
-
-        fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
-            let pending = (dialog.load)().expect("the sessions");
-            *self.dialog_read.lock().unwrap() = Some(pending.sessions.len());
-            if !self.presses_upload {
-                return None;
-            }
-            Some(sessions::Confirmed {
-                view: Box::new(SeenUpload {
-                    seen: Arc::clone(&self.upload_seen),
-                    open: !self.closes_dialog,
-                }),
-            })
         }
     }
 
@@ -3100,6 +3059,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: true,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         }
     }
 
@@ -3280,6 +3240,7 @@ mod tests {
         assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
         let outdated = Check {
             outdated: vec!["claude-code".to_owned()],
+            proposals: Vec::new(),
             ..signing_in_check()
         };
         assert_eq!(
@@ -3415,7 +3376,7 @@ mod tests {
     }
 
     #[test]
-    fn upload_in_the_dialog_runs_the_upload_and_shows_it_there() {
+    fn upload_all_runs_the_upload_and_a_notification_tells_the_end() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
@@ -3428,52 +3389,101 @@ mod tests {
                 ],
             )
         });
-        let person = Person {
-            presses_upload: true,
-            ..Person::default()
-        };
+        let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
         assert_eq!(program.runs(), ["sessions upload --now"]);
-        assert_eq!(
-            *person.upload_seen.lock().unwrap(),
-            [
-                "watch",
-                "line: Connect this computer to https://acme.example.com to upload the sessions.",
-                "line: Uploading 1 of 1: Fix the login",
-                // The scripted upload wrote no progress.
-                "end: Nothing waited for the upload",
-            ]
+        assert_eq!(*person.windows.lock().unwrap(), [sessions::SESSIONS_KEY]);
+        assert!(
+            person
+                .drawn
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|view| { view.body.as_deref() == Some("Uploading 1 of 1: Fix the login") })
         );
-        // The dialog shows the upload: no other window, and no notification
-        // while it is open.
-        assert!(person.windows.lock().unwrap().is_empty());
-        assert!(person.notices().is_empty());
+        // The scripted upload wrote no progress.
+        assert_eq!(person.texts(), ["Nothing waited for the upload."]);
         assert!(test.runs.idle());
 
-        // Closed during the upload: a notification tells the end.
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
-        let person = Person {
-            presses_upload: true,
-            closes_dialog: true,
-            ..Person::default()
-        };
+        let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["no network"]);
     }
 
     #[test]
-    fn a_dialog_closed_before_upload_runs_nothing() {
+    fn filter_out_opens_claude_in_a_terminal_and_the_switches_keep_the_periodic_upload() {
         let home = home();
-        write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path());
-        let person = Person::default();
-        perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
+        let filter = Person::default();
+        perform(&Action::FilterSessions, &test.seams(&program, &filter));
+        if cfg!(windows) {
+            // The terminal of Windows takes a program with no words: the
+            // notice says what to type instead.
+            assert!(filter.terminals.lock().unwrap().is_empty());
+            assert_eq!(
+                filter.texts(),
+                [
+                    "Run `archestra sessions filter` in a terminal: Claude Code leaves the private sessions out and asks before it uploads the rest."
+                ]
+            );
+        } else {
+            assert_eq!(
+                *filter.terminals.lock().unwrap(),
+                [(
+                    PathBuf::from("archestra sessions filter"),
+                    home.path().to_path_buf()
+                )]
+            );
+            assert!(filter.notices().is_empty());
+        }
         assert!(program.runs().is_empty());
-        assert!(person.upload_seen.lock().unwrap().is_empty());
+
+        let person = Person::default();
+
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            None
+        );
+        perform(
+            &Action::PeriodicUpload {
+                on: true,
+                ask: true,
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            Some(true)
+        );
+        perform(
+            &Action::PeriodicUpload {
+                on: false,
+                ask: false,
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            None
+        );
         assert!(person.notices().is_empty());
+
+        // Edit privacy prompt… writes the default list once, then opens it.
+        perform(&Action::EditPrivacyPrompt, &test.seams(&program, &person));
+        let file = home.path().join(".archestra/privacy.md");
+        assert_eq!(
+            *person.opened.lock().unwrap(),
+            [format!("text:{}", file.display())]
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            crate::sessions::privacy::DEFAULT_LIST
+        );
+        // A checked upload sends only what Claude checked.
+        perform(&Action::UploadChecked, &test.seams(&program, &person));
+        assert_eq!(program.runs(), ["sessions upload --now --reviewed"]);
     }
 
     #[test]
@@ -4526,7 +4536,6 @@ mod tests {
                 runs: &test.runs,
                 check: None,
                 asked: &[],
-                upload: false,
                 signs: false,
             });
             model::menu(&state)
@@ -4795,7 +4804,6 @@ mod tests {
                 runs: &test.runs,
                 check: None,
                 asked: &[],
-                upload: false,
                 signs: false,
             })
             .bridge
@@ -5992,6 +6000,7 @@ mod tests {
             page_only: Vec::new(),
             sign_in: false,
             outdated: Vec::new(),
+            proposals: Vec::new(),
         }
     }
 

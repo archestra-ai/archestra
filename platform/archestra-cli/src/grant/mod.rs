@@ -252,6 +252,30 @@ pub async fn connect_token(home: &Path, remote: &Remote) -> Result<String, Grant
     connect_locked(home, remote, &mut file).await
 }
 
+/// A `connect` token after the deployment refused `refused` (401): the
+/// token of the file is dropped, and a new one comes from the refresh token.
+/// A refresh token that the deployment refuses too ends the sign-in here
+/// ([`GrantError::SignedOut`]): the sign-in was revoked in Archestra, and
+/// the caller asks for a new one.
+pub async fn connect_token_after_refusal(
+    home: &Path,
+    remote: &Remote,
+    refused: &str,
+) -> Result<String, GrantError> {
+    let origin = remote.base_url().to_owned();
+    let _lock = lock(home, &origin)?;
+    let mut file = GrantFile::read(home, &origin)?.ok_or(GrantError::SignedOut(origin))?;
+    // Another run renewed the token meanwhile: that one is tried.
+    if file
+        .tokens
+        .get(CONNECT)
+        .is_some_and(|held| held.token == refused)
+    {
+        file.tokens.remove(CONNECT);
+    }
+    connect_locked(home, remote, &mut file).await
+}
+
 /// A short-lived token for an app: for one MCP gateway, or for the LLM
 /// proxy.
 pub async fn token_for(

@@ -20,13 +20,10 @@
 //! ([`snapshot::check`]) and the connected apps for their sign-in
 //! ([`snapshot::ask`]).
 //!
-//! Notifications are banners of the tray icon's own ([`banner`]): the
-//! Notification Center takes none from an app signed on this computer, and
-//! those of `osascript` belong to Script Editor, which a click on one opens.
-//! A notice of a run that failed, with lines to read, is an alert with
-//! those lines.
+//! The tray icon shows no notifications and no banners: the menu has the
+//! state of each run and the step that waits for the person, and the log
+//! keeps the text of what would have been a notification.
 
-mod banner;
 mod hosts_window;
 mod switch_line;
 mod upload_window;
@@ -57,9 +54,7 @@ use objc2_foundation::{
 use tracing::{debug, info, warn};
 
 use super::actions::sessions::{Confirmed, UploadDialog};
-use super::actions::{
-    self, After, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
-};
+use super::actions::{self, After, Desktop, FileQuestion, Notice, Runs, Seams, TextQuestion};
 use super::child::ChildProgram;
 use super::handover::{self, Listener, Message};
 use super::model::{self, Action, Entry, Icon, Mark};
@@ -121,8 +116,6 @@ pub(super) struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
-    /// The steps that waited for the person, notified once each.
-    prompts: Prompts,
     /// Opens the upload of the Claude Code sessions, once for each
     /// context.
     sessions: Arc<Watch>,
@@ -225,13 +218,11 @@ define_class!(
         }
 
         /// `rapp`: the person opened the app again while it runs, from the
-        /// Finder or Launchpad: it says where it is.
+        /// Finder or Launchpad. Its icon is in the menu bar: nothing shows.
         #[unsafe(method(handleReopenEvent:withReplyEvent:))]
         fn handle_reopen_event(&self, _event: &AnyObject, _reply: &AnyObject) {
             OPENED.store(true, Ordering::SeqCst);
-            if let Some(shared) = with_shared(Arc::clone) {
-                notify(&shared, actions::running_notice(&shared.home));
-            }
+            info!("the app was opened again: the tray icon runs already");
         }
     }
 
@@ -444,7 +435,6 @@ fn show(
         runs: Runs::default(),
         check: Mutex::new(None),
         asked: Mutex::default(),
-        prompts: Prompts::default(),
         wake: Mutex::new(wake),
         sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
         auto: actions::AutoConnect::default(),
@@ -464,7 +454,7 @@ fn show(
     listen(listener);
     check_now_and_then(Arc::clone(&shared), woken);
     if args.after_setup {
-        notify(&shared, actions::set_up_notice(home));
+        info!("the tray icon started after a setup");
     }
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
@@ -482,6 +472,9 @@ fn show(
     }
     // A link that came with the start.
     take_links();
+    // One Archestra among the apps: a downloaded copy that the person
+    // dragged to Applications has done its work.
+    launcher::trash_installed_download(home);
     info!("the tray icon runs");
     Ok(())
 }
@@ -537,8 +530,7 @@ fn take_message(message: Message) {
             actions::follow_link(&link, seams);
             After::Nothing
         }),
-        Message::SetUp => notify(&shared, actions::set_up_notice(&shared.home)),
-        Message::Show => notify(&shared, actions::running_notice(&shared.home)),
+        Message::SetUp | Message::Show => info!("asked to show itself: the tray icon runs"),
         Message::Quit => quit(),
     }
 }
@@ -1207,9 +1199,7 @@ fn restart() {
     match super::spawn_tray(&shared.home, &arguments) {
         Ok(_) => quit(),
         Err(error) => {
-            warn!(%error, "the tray icon did not start again");
-            let text = actions::restart_to_use(&shared.product());
-            notify(&shared, Notice { text, failed: true });
+            warn!(%error, "the tray icon did not start again: it goes on with the program it runs");
         }
     }
 }
@@ -1223,26 +1213,10 @@ fn quit() {
     }
 }
 
-/// A notification: a banner of the tray icon's own.
-fn notify(shared: &Arc<Shared>, notice: Notice) {
-    // In the log too: a notification that was missed can be read there.
-    info!(text = %notice.text, failed = notice.failed, "a notification");
-    let title = shared.product();
-    DispatchQueue::main().exec_async(move || {
-        if let Some(mtm) = MainThreadMarker::new() {
-            banner::show(mtm, &title, &notice.text, notice.failed);
-        }
-    });
-}
-
-/// Opens the menu of the item, as a click on it does: a click on a banner.
-fn open_menu(mtm: MainThreadMarker) {
-    TRAY.with_borrow(|tray| {
-        if let Some(button) = tray.as_ref().and_then(|tray| tray.item.button(mtm)) {
-            // SAFETY: plain call; the sender may be nil.
-            unsafe { button.performClick(None) };
-        }
-    });
+/// What the other systems show as a notification: on macOS nothing shows.
+/// The menu has the state of each run, and the log keeps the text.
+fn notify(notice: &Notice) {
+    info!(text = %notice.text, failed = notice.failed, "a notice (not shown)");
 }
 
 /// The alerts of the app come to the front: an app with no Dock icon is
@@ -1356,20 +1330,18 @@ impl Desktop for MacDesktop {
     }
 
     fn notify(&self, notice: Notice) {
-        notify(&self.shared, notice);
+        notify(&notice);
     }
 
     fn open(&self, url: &str) -> bool {
         crate::bridge::open_url::open_url(url)
     }
 
-    /// The menu shows the steps, also while it is open; the step that
-    /// waits for the person is a notification.
+    /// The menu shows the steps, also while it is open, with the step that
+    /// waits for the person.
     fn status_changed(&self, tracked: &Arc<Tracked>) {
+        let _ = tracked;
         menu_changed_soon();
-        if let Some(notice) = self.shared.prompts.notice(tracked) {
-            notify(&self.shared, notice);
-        }
     }
 
     /// The icon shows the run at once: a disconnect is not connected from

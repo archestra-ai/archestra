@@ -150,14 +150,45 @@ impl Remote {
 
     /// A fresh `connect` token of this computer's sign-in to the deployment.
     pub async fn connect_token(&self) -> Result<String, RemoteError> {
-        let home = self
-            .home
+        let home = self.grant_home()?;
+        self.of_grant(crate::grant::connect_token(&home, self).await)
+    }
+
+    /// Posts `body`, whose `token` is a `connect` token of this computer's
+    /// sign-in. The deployment refuses a token of a sign-in that was ended
+    /// there (a device revoked on the Connect page) with 401, while this
+    /// computer still holds it. The call then goes once more with a token
+    /// from the refresh token. When that is refused too, the sign-in is
+    /// over here as well: [`RemoteError::SignedOut`], and the caller asks
+    /// for a new one, as for a computer that was never signed in.
+    pub async fn post_signed_in(&self, path: &str, mut body: Value) -> Result<Value, RemoteError> {
+        let refused = match self.post(path, &body).await {
+            Err(error) if error.status() == Some(401) => error,
+            other => return other,
+        };
+        let Some(token) = body.get("token").and_then(Value::as_str).map(str::to_owned) else {
+            return Err(refused);
+        };
+        let home = self.grant_home()?;
+        let renewed =
+            self.of_grant(crate::grant::connect_token_after_refusal(&home, self, &token).await)?;
+        body["token"] = Value::String(renewed);
+        self.post(path, &body).await
+    }
+
+    fn grant_home(&self) -> Result<PathBuf, RemoteError> {
+        self.home
             .clone()
             .or_else(std::env::home_dir)
-            .ok_or_else(|| {
-                RemoteError::Grant("archestra cannot find the home folder".to_owned())
-            })?;
-        match crate::grant::connect_token(&home, self).await {
+            .ok_or_else(|| RemoteError::Grant("archestra cannot find the home folder".to_owned()))
+    }
+
+    /// The answer of the grant, with its errors as this module's.
+    fn of_grant(
+        &self,
+        token: Result<String, crate::grant::GrantError>,
+    ) -> Result<String, RemoteError> {
+        match token {
             Ok(connect) => Ok(connect),
             Err(crate::grant::GrantError::SignedOut(_)) => Err(RemoteError::SignedOut {
                 base_url: self.base_url.clone(),

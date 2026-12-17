@@ -348,6 +348,7 @@ fn timings() -> Timings {
         app_lock_wait: Duration::from_millis(200),
         app_lock_stale: Duration::from_secs(60),
         app_lock_refresh: Duration::from_millis(50),
+        session_leave_wait: Duration::from_millis(400),
         ..Timings::default()
     }
 }
@@ -569,6 +570,74 @@ fn every_step_type_is_undone_exactly() {
             assert_eq!(home.tree(), before, "{name}: disconnect");
         }
     }
+}
+
+/// A disconnect takes the LLM proxy out of Claude Code's settings. An open
+/// session keeps a variable that the file loses, so the file has the
+/// address of the proxy as the empty text for a moment, which the session
+/// reads as "not set", and then the file is as before the setup, to the
+/// byte. A setup that replaces the address (another Archestra) writes it
+/// once, with no empty text between.
+#[test]
+fn a_disconnect_makes_open_sessions_leave_the_llm_proxy() {
+    let proxy = |url: &str| {
+        plan(json!([{
+            "id": "proxy", "part": "proxy", "type": "jsonSet", "file": settings_file(),
+            "at": ["env", "ANTHROPIC_BASE_URL"], "value": url
+        }]))
+    };
+    let home = Home::new();
+    let before = home.tree();
+    let claude = FakeClaude::new(&home);
+    let run = Run::new(&home, &claude);
+    run.connect(&proxy("https://a.example/v1/anthropic"))
+        .expect("connect");
+    let address =
+        |home: &Home| home.json(".claude/settings.json")["env"]["ANTHROPIC_BASE_URL"].clone();
+    assert_eq!(address(&home), "https://a.example/v1/anthropic");
+
+    // Another Archestra: the open sessions take the new address as it is.
+    let seen = std::sync::Mutex::new(Vec::new());
+    let watch = |until: &std::sync::atomic::AtomicBool| {
+        while !until.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Ok(bytes) = std::fs::read(home.file(".claude/settings.json"))
+                && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+            {
+                let now = value["env"]["ANTHROPIC_BASE_URL"].clone();
+                let mut seen = seen.lock().expect("seen");
+                if seen.last() != Some(&now) {
+                    seen.push(now);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| watch(&done));
+        run.connect(&proxy("https://b.example/v1/anthropic"))
+            .expect("the other Archestra");
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    assert!(
+        !seen.lock().expect("seen").contains(&json!("")),
+        "a replaced address is never the empty text: {seen:?}"
+    );
+    assert_eq!(address(&home), "https://b.example/v1/anthropic");
+
+    // The disconnect: the empty text for the open sessions, then nothing.
+    seen.lock().expect("seen").clear();
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| watch(&done));
+        let outcome = run.disconnect().expect("disconnect");
+        assert!(outcome.left_alone.is_empty(), "{:?}", outcome.left_alone);
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+    });
+    let seen = seen.into_inner().expect("seen");
+    assert!(seen.contains(&json!("")), "{seen:?}");
+    assert_eq!(seen.last(), Some(&Value::Null), "{seen:?}");
+    assert_eq!(home.tree(), before, "the files are the person's again");
 }
 
 #[test]

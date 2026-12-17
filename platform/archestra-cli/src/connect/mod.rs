@@ -72,6 +72,7 @@ pub mod receipt;
 pub mod remembered;
 pub mod remote;
 pub mod removal;
+pub mod running_sessions;
 pub mod sign_out;
 pub mod status;
 mod steps;
@@ -118,6 +119,11 @@ pub struct Timings {
     /// How long a setup tries to hand the connect of its download to the
     /// tray icon it started: the icon takes links a moment after it runs.
     pub tray_link_wait: Duration,
+    /// How long a variable that a run took out of Claude Code's settings
+    /// stays there as the empty text, for the open sessions to read it
+    /// ([`running_sessions`]). Claude Code reads its settings again about a
+    /// second after the file is still: a shorter wait than that is lost.
+    pub session_leave_wait: Duration,
 }
 
 impl Default for Timings {
@@ -130,6 +136,7 @@ impl Default for Timings {
             app_lock_refresh: Duration::from_secs(5),
             sign_in_limit: Duration::from_secs(5 * 60),
             tray_link_wait: Duration::from_secs(5),
+            session_leave_wait: Duration::from_secs(2),
         }
     }
 }

@@ -104,6 +104,47 @@ fn only_a_double_click_waits_for_enter() {
     assert!(person.questions.is_empty());
 }
 
+/// The downloaded app of macOS is an installer. A person who opened it
+/// has its program installed over whatever is there, and once the tray icon
+/// started, the download is asked to go to the Trash, as the last step
+/// (the computer decides: only an app among the apps of macOS goes). A
+/// setup in a terminal, and one whose tray icon did not start, leave the
+/// download where it is.
+#[test]
+fn only_a_double_click_that_started_the_tray_icon_trashes_the_download() {
+    let world = World::new();
+    let starts = Machine {
+        tray_starts: true,
+        ..Machine::default()
+    };
+    let mut person = Person::default();
+    assert_eq!(world.setup(true, &mut person, &starts), Exit::Done);
+    assert_eq!(starts.tray_starts_asked.get(), 1);
+    assert_eq!(*starts.installs_by_double_click.borrow(), [true]);
+    assert_eq!(*starts.download_steps.borrow(), ["record", "trash"]);
+
+    // `archestra setup` in a terminal: the rule of every install, no tray
+    // icon, and the download stays.
+    let typed = Machine {
+        tray_starts: true,
+        ..Machine::default()
+    };
+    let mut person = Person::default();
+    assert_eq!(world.setup(false, &mut person, &typed), Exit::Done);
+    assert_eq!(typed.tray_starts_asked.get(), 0);
+    assert_eq!(*typed.installs_by_double_click.borrow(), [false]);
+    assert!(!typed.download_steps.borrow().contains(&"trash"));
+
+    // No tray icon started: the downloaded app is the only Archestra among
+    // the apps, and stays.
+    let fails = Machine::default();
+    let mut person = Person::default();
+    assert_eq!(world.setup(true, &mut person, &fails), Exit::Done);
+    assert_eq!(fails.tray_starts_asked.get(), 1);
+    assert_eq!(*fails.installs_by_double_click.borrow(), [true]);
+    assert!(!fails.download_steps.borrow().contains(&"trash"));
+}
+
 /// The program of a download, with its context file beside it, run as a
 /// person runs it.
 #[cfg(unix)]

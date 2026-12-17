@@ -122,7 +122,7 @@ check "e2e: with no record of the start, Kubernetes is unavailable" grep -q "E2E
 echo on > "$BACKEND_KUBERNETES_FILE"
 # Until the runtime says a word, e2e waits for it; with none, Kubernetes is
 # unavailable.
-check "e2e: not while the runtime has said nothing" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
+check "e2e: not while the runtime has said nothing" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
 printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
 check "e2e: Kubernetes is available when the backend started with it and its runtime runs" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
 # A kubeconfig the runtime cannot use turns it off after the start.
@@ -135,7 +135,7 @@ check "e2e: a runtime that runs after a failure counts" grep -q "E2E_UNAVAILABLE
 # The watcher stops the backend and starts it again: the word before the
 # new start is of the backend it stopped, which may say it late.
 printf 'Stopping previous server...\nMCP Server Runtime is running\nStarting server...\n' >> "$LOG_DIR/backend.log"
-check "e2e: a word before a start again by the watcher does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
+check "e2e: a word before a start again by the watcher does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
 # Above info the backend does not say that the runtime runs: nothing says
 # it does, so the specs that need it skip, with no wait, and e2e says why.
 printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
@@ -147,10 +147,11 @@ echo on > "$BACKEND_KUBERNETES_FILE"
 printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
 # A start again after a crash is a new runtime, with no word yet.
 printf 'Failed to initialize MCP Server Runtime: refused\nbackend exited (1); restarting in 1 s\n' >> "$LOG_DIR/backend.log"
-check "e2e: a word before a restart does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
+check "e2e: a word before a restart does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
+check "e2e: a wait that is no whole number is the wait of 60 s, not none" test "$( (kubernetes_state() { echo; }; sleep() { echo slept; }; ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=60s kubernetes_runs info) 2>/dev/null | grep -c slept)" -eq 60
 # The word comes while e2e waits.
 (sleep 2; printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log") &
-check "e2e: waits for the word of the runtime" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(DEV_LITE_KUBERNETES_WAIT=10 e2e_output)"
+check "e2e: waits for the word of the runtime" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(ARCHESTRA_DEV_LITE_KUBERNETES_WAIT=10 e2e_output)"
 wait
 # A new start of the session moves the log aside: its words are of the
 # backend before.
@@ -309,6 +310,12 @@ check "a resume keeps the kubeconfig of the stack, not a relative one of its cal
 resume_switched_off() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-switch"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); ARCHESTRA_ORCHESTRATOR_ENABLED=false STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"; cat "$STATE_DIR/kubeconfig-path"); }
 check "a resume keeps Kubernetes on whatever its caller's environment says" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(resume_switched_off)"
 check "and keeps the kubeconfig" grep -qx "$given_kubeconfig" <<<"$(resume_switched_off)"
+resume_off_in_checkout() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-checkout-off"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; ENV_FILE="$STATE_DIR/checkout.env"; : > "$ENV_FILE"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); printf 'ARCHESTRA_ORCHESTRATOR_ENABLED=false\n' > "$ENV_FILE"; STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_ORCHESTRATOR_ENABLED=[a-z]*"); }
+check "but the off switch of the checkout's .env holds on a resume" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(resume_off_in_checkout)"
+failed_start_keeps() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-failed"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig"; backend_start lazy >/dev/null); (start_session() { return 1; }; export ARCHESTRA_DEV_LITE_KUBECONFIG=; ARCHESTRA_INTERNAL_API_BASE_URL=http://elsewhere:1 start_backend >/dev/null 2>&1) || true; cat "$STATE_DIR/kubeconfig-path"; cat "$STATE_DIR/internal-api-url"); }
+out="$(failed_start_keeps)"
+check "a start that failed keeps the kubeconfig of the backend before" grep -qx "$given_kubeconfig" <<<"$out"
+check "and its internal API address" fails grep -q "elsewhere" <<<"$out"
 check "also written as KEY: value" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv colon 'ARCHESTRA_ORCHESTRATOR_ENABLED: false')"
 check "also in back quotes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv backtick 'ARCHESTRA_ORCHESTRATOR_ENABLED=\`false\`')"
 # Any text in .env, as it is: it goes through the environment, not quotes.

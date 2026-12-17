@@ -85,7 +85,11 @@
 #       an unpacked Keycloak distribution for --keycloak (default: the pinned
 #       release, downloaded into the state dir on first use; needs Java 21)
 #   ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL
-#       backend log level (info; Tilt uses debug)
+#       backend log level (info; Tilt uses debug). Above info the backend does
+#       not say that its Kubernetes runtime runs: e2e skips what needs it.
+#   ARCHESTRA_DEV_LITE_KUBERNETES_WAIT
+#       seconds that e2e waits for the Kubernetes runtime to say whether it
+#       runs (default 60)
 #   ARCHESTRA_DEV_BACKEND_WATCH
 #       true: tsdown --watch rebuilds and restarts the backend on every save and
 #       keeps the build resident (about 1.2 GB); false: build once (3 s) and run
@@ -747,7 +751,6 @@ start_backend() {
   else
     internal="$(internal_api_url)"
   fi
-  printf '%s\n' "$internal" > "$STATE_DIR/internal-api-url"
   local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=$(printf '%q' "$internal")"
   if dev_server_mode "$(frontend_mode)"; then
     serves=dev
@@ -757,32 +760,27 @@ start_backend() {
   # backend gets every setting of the orchestrator in its start command, so
   # neither .env nor the environment of the tmux server can say another
   # thing; e2e reads the same decision.
-  local kubeconfig switch
+  local kubeconfig switch kubernetes=off
   kubeconfig="$(lite_kubeconfig)"
-  # A switch that cannot be read (no perl to read .env with) is off: the
-  # stack never turns on what may have been turned off.
-  if ! switch="$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)"; then
+  # The off switch of the checkout always holds. A start again of the stack
+  # as it ran (a resume, a restore) reads it from .env alone: the
+  # environment of whoever resumes it is not the stack's. A switch that
+  # cannot be read (no perl to read .env with) is off: the stack never
+  # turns on what may have been turned off.
+  if [ "${STACK_AS_KEPT:-0}" = 1 ]; then
+    switch="$(dotenv_value ARCHESTRA_ORCHESTRATOR_ENABLED)" || switch=unreadable
+  else
+    switch="$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" || switch=unreadable
+  fi
+  if [ "$switch" = unreadable ]; then
     log "ARCHESTRA_ORCHESTRATOR_ENABLED in $ENV_FILE cannot be read: Kubernetes stays off"
     switch=false
   fi
-  # A switch turned off by hand, in the environment or in .env, stays off.
-  # A resume keeps the decision of the stack: the kubeconfig kept is there
-  # only while Kubernetes was on, whatever its caller's environment says.
-  if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] \
-    && { [ "${STACK_AS_KEPT:-0}" = 1 ] || [ "$switch" != false ]; }; then
+  if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] && [ "$switch" != false ]; then
+    kubernetes=on
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
-    # The path only, in a file of its own name: a kubeconfig the developer
-    # keeps in the state folder is never written over.
-    printf '%s\n' "$kubeconfig" > "$STATE_DIR/kubeconfig-path"
-    # e2e counts on Kubernetes once the log of this start (start_session
-    # begins a new one) says that its runtime runs: a kubeconfig it cannot
-    # use turns the runtime off. The log level says which words it shows.
-    echo "on ${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info}" > "$BACKEND_KUBERNETES_FILE"
   else
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
-    # Off, also by hand: a later resume stays off.
-    rm -f "$STATE_DIR/kubeconfig-path"
-    echo off > "$BACKEND_KUBERNETES_FILE"
   fi
   if [ "$(frontend_mode)" = lazy ]; then
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=$(printf '%q' "bash $(printf '%q' "$SCRIPT_DIR/dev-lite.sh") frontend start")"
@@ -804,7 +802,24 @@ start_backend() {
     run='quick_exits=0; while :; do started=$(date +%s); node'"$flags"' dist/server.mjs; status=$?; if [ $(( $(date +%s) - started )) -ge 60 ]; then quick_exits=0; else quick_exits=$((quick_exits + 1)); fi; if [ "$quick_exits" -ge 5 ]; then echo "backend exited ($status) five times right after starting; giving up" >&2; exit "$status"; fi; echo "backend exited ($status); restarting in 1 s" >&2; sleep 1; done'
   fi
   start_session backend "$PLATFORM_DIR/backend" \
-    "export ARCHESTRA_LOGGING_LEVEL=${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info} ARCHESTRA_ANALYTICS=disabled ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE=0 $frontend_env; $run"
+    "export ARCHESTRA_LOGGING_LEVEL=${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info} ARCHESTRA_ANALYTICS=disabled ARCHESTRA_AGENT_RUNTIME_WARM_POOL_SIZE=0 $frontend_env; $run" \
+    || return
+  # Kept once the backend started with them: a start that failed leaves
+  # the settings of the backend before, for a restore.
+  printf '%s\n' "$internal" > "$STATE_DIR/internal-api-url"
+  if [ "$kubernetes" = on ]; then
+    # The path only, in a file of its own name: a kubeconfig the developer
+    # keeps in the state folder is never written over.
+    printf '%s\n' "$kubeconfig" > "$STATE_DIR/kubeconfig-path"
+    # e2e counts on Kubernetes once the log of this start (start_session
+    # begins a new one) says that its runtime runs: a kubeconfig it cannot
+    # use turns the runtime off. The log level says which words it shows.
+    echo "on ${ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL:-info}" > "$BACKEND_KUBERNETES_FILE"
+  else
+    # Off, also by hand: a later resume stays off.
+    rm -f "$STATE_DIR/kubeconfig-path"
+    echo off > "$BACKEND_KUBERNETES_FILE"
+  fi
 }
 
 # The frontend runs in one of four modes, and the backend serves it in all of
@@ -1553,13 +1568,14 @@ kubernetes_state() {
     END { print state }' "$LOG_DIR/backend.log"
 }
 
-# The runtime runs: it says so within DEV_LITE_KUBERNETES_WAIT seconds
-# (default 60). It connects to the cluster after /ready answers, so e2e
+# The runtime runs: it says so within ARCHESTRA_DEV_LITE_KUBERNETES_WAIT
+# seconds (default 60, also for a value that is no whole number). It connects to the cluster after /ready answers, so e2e
 # right after `up` waits for its word. At a log level above info ($1)
 # the backend does not say that it runs, and maybe not that it failed:
 # nothing says it runs, so it counts as unavailable, and e2e says why.
 kubernetes_runs() {
-  local level waited=0 state
+  local level waited=0 state limit="${ARCHESTRA_DEV_LITE_KUBERNETES_WAIT:-60}"
+  [[ "$limit" =~ ^[0-9]+$ ]] || limit=60
   # The backend reads its level in any case (backend/src/logging).
   level="$(printf '%s' "${1:-info}" | tr '[:upper:]' '[:lower:]')"
   case "$level" in
@@ -1571,7 +1587,7 @@ kubernetes_runs() {
   while :; do
     state="$(kubernetes_state)"
     [ -n "$state" ] && break
-    [ "$waited" -ge "${DEV_LITE_KUBERNETES_WAIT:-60}" ] && break
+    [ "$waited" -ge "$limit" ] && break
     sleep 1
     waited=$((waited + 1))
   done

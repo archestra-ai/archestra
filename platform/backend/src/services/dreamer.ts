@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { pipelineVersion } from "@archestra/dreamer-rs";
 import { calculatePaginationMeta } from "@archestra/shared";
 import config from "@/config";
-import { dreamerEvidence } from "@/models/dreamer-evidence";
+import { dreamerEvidence, dreamerPieceId } from "@/models/dreamer-evidence";
 import { sameIntentByPieces } from "@/models/dreamer-feedback";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
@@ -296,15 +296,15 @@ class DreamerService {
       "proposal",
       candidates.map((candidate) => candidate.proposal),
     );
-    return proposals.filter((proposal, index) => {
-      const { identity, ownerKept } = candidates[index];
-      return (
-        ownerKept &&
+    const superseded = supersededAmong(
+      candidates.map((candidate) => candidate.identity),
+    );
+    return proposals.filter(
+      (proposal, index) =>
+        candidates[index].ownerKept &&
         (proposal.runId === lastRun.id ||
-          (proposal.label === null &&
-            !candidates.some((newer) => supersedes(newer.identity, identity))))
-      );
-    });
+          (proposal.label === null && !superseded(index))),
+    );
   }
 
   /**
@@ -561,29 +561,65 @@ export async function enqueueDreamerRun(runId: string): Promise<void> {
 const RUN_STALE_AFTER_MS = 60 * 60_000;
 
 /**
- * Whether `newer`, of a later run, proposes what `older` does: of the same
- * kind, scope and canonical repo (and, for personal ones, the same people),
- * with the same intent or fingerprint, or citing mostly the same pieces
- * (which catches a change re-proposed under another name).
+ * Whether the proposal at an index is superseded by one of a later run that
+ * proposes what it does: of the same kind, scope and canonical repo (and,
+ * for personal ones, the same people), with the same intent or fingerprint,
+ * or citing mostly the same pieces (which catches a change re-proposed under
+ * another name). Indexed by group, intent, fingerprint and piece, so only
+ * proposals that share a piece are compared.
  */
-function supersedes(
-  newer: DreamerProposalIdentity,
-  older: DreamerProposalIdentity,
-): boolean {
-  if (newer.runSeq <= older.runSeq) return false;
-  const sameGroup =
-    newer.changeKind === older.changeKind &&
-    newer.scope === older.scope &&
-    newer.canonicalRepo === older.canonicalRepo &&
-    (newer.scope === "team" ||
-      newer.citedPeople.join("\n") === older.citedPeople.join("\n"));
-  if (!sameGroup) return false;
-  const same = (a: string | null, b: string | null) => a !== null && a === b;
-  return (
-    same(newer.intentKey, older.intentKey) ||
-    same(newer.fingerprint, older.fingerprint) ||
-    sameIntentByPieces(newer.pieceKeys, older.pieceKeys)
+function supersededAmong(
+  identities: DreamerProposalIdentity[],
+): (index: number) => boolean {
+  const groupOf = (identity: DreamerProposalIdentity) =>
+    JSON.stringify([
+      identity.changeKind,
+      identity.scope,
+      identity.canonicalRepo,
+      identity.scope === "team" ? null : identity.citedPeople,
+    ]);
+  const pieces = identities.map((identity) =>
+    identity.pieces.map(dreamerPieceId),
   );
+  // The newest run of each (group, intent) and (group, fingerprint), and the
+  // proposals of each (group, piece).
+  const newest = new Map<string, number>();
+  const citing = new Map<string, number[]>();
+  const note = (key: string, runSeq: number) =>
+    newest.set(key, Math.max(newest.get(key) ?? runSeq, runSeq));
+  identities.forEach((identity, index) => {
+    const group = groupOf(identity);
+    if (identity.intentKey !== null)
+      note(`${group}\nintent\n${identity.intentKey}`, identity.runSeq);
+    if (identity.fingerprint !== null)
+      note(`${group}\nfingerprint\n${identity.fingerprint}`, identity.runSeq);
+    for (const piece of new Set(pieces[index])) {
+      const key = `${group}\n${piece}`;
+      citing.set(key, [...(citing.get(key) ?? []), index]);
+    }
+  });
+  return (index) => {
+    const identity = identities[index];
+    const group = groupOf(identity);
+    const later = (key: string) =>
+      (newest.get(key) ?? identity.runSeq) > identity.runSeq;
+    if (
+      (identity.intentKey !== null &&
+        later(`${group}\nintent\n${identity.intentKey}`)) ||
+      (identity.fingerprint !== null &&
+        later(`${group}\nfingerprint\n${identity.fingerprint}`))
+    ) {
+      return true;
+    }
+    const sharing = new Set(
+      pieces[index].flatMap((piece) => citing.get(`${group}\n${piece}`) ?? []),
+    );
+    return [...sharing].some(
+      (other) =>
+        identities[other].runSeq > identity.runSeq &&
+        sameIntentByPieces(pieces[other], pieces[index]),
+    );
+  };
 }
 
 /** The people and the repos the entries come from, each once, sorted. */

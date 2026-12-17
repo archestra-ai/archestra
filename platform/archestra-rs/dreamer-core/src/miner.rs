@@ -168,12 +168,17 @@ pub enum MinerOutcome {
 }
 
 /// The 5-case cache of the Miner, but for a privacy skip, which the host keeps sticky: what
-/// to review of `session` after `last`.
+/// to review of `session` after `last`. The thresholds come first: a piece below the ones in
+/// force now is too short, whatever an earlier review under other thresholds covered.
 pub fn plan_review(
     session: &Session,
     thresholds: &Thresholds,
     last: Option<&MinerCheckpoint>,
 ) -> MinerPlan {
+    if session.prompts < thresholds.min_prompts || session.minutes() < thresholds.min_minutes as f64
+    {
+        return MinerPlan::TooShort;
+    }
     let total = session.events.len();
     let covered = last.filter(|c| {
         c.miner_version == MINER_VERSION
@@ -191,10 +196,6 @@ pub fn plan_review(
                 checkpoint: checkpoint(session),
             },
         };
-    }
-    if session.prompts < thresholds.min_prompts || session.minutes() < thresholds.min_minutes as f64
-    {
-        return MinerPlan::TooShort;
     }
     MinerPlan::Fresh {
         part: Part { from: 0, to: total },
@@ -593,6 +594,23 @@ mod tests {
             }
             other => panic!("not a continuation: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_checkpointed_piece_below_raised_thresholds_is_too_short() {
+        let s = session(3);
+        let last = reviewed(&s);
+        let raised = Thresholds {
+            min_prompts: 5,
+            ..Thresholds::default()
+        };
+        assert_eq!(plan_review(&s, &raised, Some(&last)), MinerPlan::TooShort);
+        let mut grown = s.clone();
+        grown.events.push(assistant("and then it failed"));
+        assert_eq!(
+            plan_review(&grown, &raised, Some(&last)),
+            MinerPlan::TooShort
+        );
     }
 
     #[test]

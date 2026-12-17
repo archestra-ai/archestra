@@ -3,7 +3,8 @@ import { and, eq, getTableName, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
-import { proposalRecordIds } from "./dreamer-evidence";
+import type { DreamerPieceRef } from "@/types/dreamer";
+import { pieceRefsOf, proposalRecordIds } from "./dreamer-evidence";
 
 /**
  * Which items a list keeps: the shared ones ("shared"; no record is), or the
@@ -198,12 +199,13 @@ export function proposalCanonicalRepo(): SQL<string | null> {
   )`;
 }
 
-/** The pieces (records' `sessionId`s) of the proposals row's live citations, sorted. */
-export function proposalPieceKeys(): SQL<string[]> {
-  return sql<string[]>`coalesce((
-    select jsonb_agg(distinct pc.piece_key order by pc.piece_key)
-    from (${proposalCitations()}) pc
-  ), '[]'::jsonb)`;
+/** The pieces of the proposals row's live citations, sorted. */
+export function proposalPieces(): SQL<DreamerPieceRef[]> {
+  return pieceRefsOf({
+    userId: sql`pc.user_id`,
+    pieceKey: sql`pc.piece_key`,
+    from: sql`from (${proposalCitations()}) pc`,
+  });
 }
 
 /** The people the proposals row's live citations come from, sorted. */

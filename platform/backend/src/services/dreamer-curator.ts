@@ -17,6 +17,7 @@ import {
 import config from "@/config";
 import logger from "@/logging";
 import AgentSetupItemModel from "@/models/agent-setup-item";
+import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
 import {
   type DreamerCuratorFeedback,
   dreamerFeedback,
@@ -28,6 +29,7 @@ import type {
   DreamerChangeKind,
   DreamerCitation,
   DreamerLessonChangeKind,
+  DreamerPieceRef,
   DreamerProposalBody,
   DreamerScope,
 } from "@/types/dreamer";
@@ -129,7 +131,7 @@ export function curatorPublication(state: CuratorStageState): {
       const entries = [...new Set(candidates)].flatMap((id) => {
         const entry = byId.get(id);
         const ref = state.refs[id];
-        return entry && ref && cited.has(entry.session)
+        return entry && ref && cited.has(pieceOf(entry))
           ? [{ recordId: ref.recordId, entryId: ref.entryId }]
           : [];
       });
@@ -155,16 +157,16 @@ export function curatorPublication(state: CuratorStageState): {
         fingerprint: routed.fingerprint,
         intentKey: routed.intent_key,
         citations: routed.citations.flatMap((c) => {
-          const recordId = recordOf.get(c.piece_key);
-          return recordId
+          const record = recordOf.get(c.piece_key);
+          return record
             ? [
                 {
-                  pieceKey: c.piece_key,
+                  pieceKey: record.pieceKey,
                   userId: c.owner,
                   canonicalRepo: c.canonical_repo,
                   day: c.day,
                   contentHash: c.content_hash,
-                  recordId,
+                  recordId: record.recordId,
                 },
               ]
             : [];
@@ -374,7 +376,7 @@ type DismissedIntent = {
   canonical_repo: string | null;
   kind: DreamerChangeKind;
   destination: null;
-  pieces: string[];
+  pieces: DreamerPieceId[];
 };
 
 type PersonalInventory = {
@@ -427,7 +429,7 @@ type Routed = {
   references: Array<{ file: string; text: string }>;
   grounding: Array<{ kind: string; value: string }>;
   citations: Array<{
-    piece_key: string;
+    piece_key: DreamerPieceId;
     owner: string;
     canonical_repo: string | null;
     day: string;
@@ -471,7 +473,7 @@ type InsightEvidence = {
   id: string;
   what: string;
   entries: CuratorEntry[];
-  pieces: string[];
+  pieces: DreamerPieceId[];
   owners: string[];
   days: string[];
   repo: string | null;
@@ -506,7 +508,7 @@ async function planScopes(params: {
         id: insight.id,
         what: insight.what,
         entries,
-        pieces: unique(entries.map((e) => e.session)),
+        pieces: unique(entries.map(pieceOf)),
         owners: unique(entries.map((e) => e.person)),
         days: unique(entries.map((e) => e.day)).sort(),
         repo: repos.size === 1 && repo ? repo : null,
@@ -518,32 +520,32 @@ async function planScopes(params: {
     organizationId: run.organizationId,
     since,
   });
-  const keys = new Set<string>();
-  // A piece key names one piece of one person; a second person's piece of
-  // the same name is left out rather than fail the run.
-  const pieces = window.filter(
-    (piece) => !keys.has(piece.pieceKey) && keys.add(piece.pieceKey),
-  );
+  // A piece the window lists twice (a skipped piece two uploads share) is
+  // one piece.
+  const ids = new Set<DreamerPieceId>();
+  const pieces = window.flatMap((piece) => {
+    const id = dreamerPieceId(piece);
+    return ids.has(id) ? [] : (ids.add(id), [{ ...piece, id }]);
+  });
   const frictionOf = new Map(
-    pieces.map((piece) => [piece.pieceKey, piece.friction ?? 0]),
-  );
-  const ownerOf = new Map(
-    pieces.map((piece) => [piece.pieceKey, piece.userId]),
+    pieces.map((piece) => [piece.id, piece.friction ?? 0]),
   );
 
-  const queries = evidence.flatMap((insight) => [
-    ...(insight.repo
-      ? [{ scope: { repo: insight.repo }, citations: insight.pieces }]
-      : []),
-    ...(insight.owners.length === 1
-      ? [{ scope: { personal: insight.owners[0] }, citations: insight.pieces }]
-      : []),
-  ]);
+  const queries = evidence.flatMap((insight) =>
+    [
+      ...(insight.repo ? [{ repo: insight.repo }] : []),
+      ...(insight.owners.length === 1 ? [{ personal: insight.owners[0] }] : []),
+    ].map((scope) => ({
+      insight: insight.id,
+      scope,
+      citations: insight.pieces,
+    })),
+  );
   const answers = JSON.parse(
     corpusEvaluate(
       JSON.stringify({
         pieces: pieces.map((piece) => ({
-          key: piece.pieceKey,
+          key: piece.id,
           owner: piece.userId,
           day: piece.day,
           canonical_repo: piece.canonicalRepo,
@@ -556,20 +558,19 @@ async function planScopes(params: {
         })),
         now: run.now,
         window: { days: WINDOW_DAYS },
-        queries,
+        queries: queries.map(({ scope, citations }) => ({ scope, citations })),
       }),
     ),
   ) as CorpusAnswer[];
+  // The core answers each query at its position.
   const answerOf = new Map(
     queries.map((query, k) => [
-      `${query.citations.join(",")}|${JSON.stringify(query.scope)}`,
+      JSON.stringify([query.insight, query.scope]),
       answers[k],
     ]),
   );
   const ask = (insight: InsightEvidence, scope: CorpusScope) => {
-    const answer = answerOf.get(
-      `${insight.pieces.join(",")}|${JSON.stringify(scope)}`,
-    );
+    const answer = answerOf.get(JSON.stringify([insight.id, scope]));
     if (!answer) throw new Error("The corpus was not asked for this scope");
     return answer;
   };
@@ -642,7 +643,7 @@ async function planScopes(params: {
         f.dismissed.some(
           (d) =>
             d.targetType === "insight" &&
-            sameIntentByPieces(d.pieceKeys, insight.pieces),
+            sameIntentByPieces(d.pieces.map(dreamerPieceId), insight.pieces),
         ),
       );
       const verdict = JSON.parse(
@@ -702,17 +703,17 @@ async function planScopes(params: {
       repo: scope.repo,
       owner: scope.owner,
       insights: scope.insights,
-      ownerOf,
     });
     const { kept, dropped } = withinInputBudget(scope.insights, plans);
-    const citations: Record<string, LivePiece> = {};
+    const citations: Record<DreamerPieceId, LivePiece> = {};
     for (const insight of kept) {
       for (const entry of insight.entries) {
-        if (entry.session in citations) continue;
+        const piece = pieceOf(entry);
+        if (piece in citations) continue;
         const ref = state.refs[entry.id];
         const version = ref ? state.evidence[ref.recordId] : undefined;
         if (!version) continue;
-        citations[entry.session] = {
+        citations[piece] = {
           owner: entry.person,
           day: entry.day,
           repo: entry.repo,
@@ -721,7 +722,7 @@ async function planScopes(params: {
             : {}),
           content_hash: version,
           friction: {
-            tool_errors: frictionOf.get(entry.session) ?? 0,
+            tool_errors: frictionOf.get(piece) ?? 0,
             user_interruptions: 0,
           },
           severities: [],
@@ -797,7 +798,7 @@ function briefOf(insight: InsightEvidence, plan: InsightPlan): InsightBrief {
     sessions: insight.pieces.length,
     days: insight.days.length,
     evidence: insight.entries.map((entry) => ({
-      piece: entry.session,
+      piece: pieceOf(entry),
       kind: entry.kind,
       text: entry.text,
       quote: entry.quote,
@@ -846,7 +847,7 @@ function withinInputBudget(
       cut = {
         ...insight,
         entries: insight.entries.filter((e) => newest.includes(e)),
-        pieces: unique(newest.map((e) => e.session)),
+        pieces: unique(newest.map(pieceOf)),
         owners: unique(newest.map((e) => e.person)),
         days: unique(newest.map((e) => e.day)).sort(),
       };
@@ -894,9 +895,8 @@ async function scopeFeedback(params: {
   repo: string | null;
   owner: string | null;
   insights: InsightEvidence[];
-  ownerOf: Map<string, string>;
 }) {
-  const { feedback, repo, owner, insights, ownerOf } = params;
+  const { feedback, repo, owner, insights } = params;
   const sources: Array<[DreamerScope, string | null]> = repo
     ? [
         ["team", repo],
@@ -906,10 +906,10 @@ async function scopeFeedback(params: {
         "personal",
         r || null,
       ]);
-  const ownedByOwner = (pieceKeys: string[]) =>
+  const ownedByOwner = (pieces: DreamerPieceRef[]) =>
     owner !== null &&
-    pieceKeys.some((key) => ownerOf.get(key) === owner) &&
-    pieceKeys.every((key) => (ownerOf.get(key) ?? owner) === owner);
+    pieces.length > 0 &&
+    pieces.every((piece) => piece.userId === owner);
 
   const dismissals: DismissedIntent[] = [];
   const rejected: unknown[] = [];
@@ -917,7 +917,7 @@ async function scopeFeedback(params: {
   for (const [scope, sourceRepo] of sources) {
     const found = await feedback.get(scope, sourceRepo);
     for (const item of found.dismissed) {
-      if (owner !== null && !ownedByOwner(item.pieceKeys)) continue;
+      if (owner !== null && !ownedByOwner(item.pieces)) continue;
       // A dismissed insight stands for every kind of change.
       const kinds = item.changeKind ? [item.changeKind] : [...CHANGE_KINDS];
       for (const kind of kinds) {
@@ -925,7 +925,7 @@ async function scopeFeedback(params: {
           canonical_repo: sourceRepo,
           kind,
           destination: null,
-          pieces: item.pieceKeys,
+          pieces: item.pieces.map(dreamerPieceId),
         });
       }
       if (item.targetType === "insight") dismissedInsights.push(item.targetId);
@@ -934,7 +934,7 @@ async function scopeFeedback(params: {
     // owner's own in a person's scope.
     if (owner === null && scope !== "team") continue;
     for (const item of found.rejected) {
-      if (owner !== null && !ownedByOwner(item.pieceKeys)) continue;
+      if (owner !== null && !ownedByOwner(item.pieces)) continue;
       rejected.push({
         change: item.changeKind,
         target: item.target,
@@ -1642,14 +1642,25 @@ function describe(error: Record<string, unknown>): string {
 }
 
 /** The record of each cited piece, from the run's entries. */
-function recordsByPiece(state: CuratorStageState): Map<string, string> {
-  const found = new Map<string, string>();
+function recordsByPiece(
+  state: CuratorStageState,
+): Map<DreamerPieceId, { recordId: string; pieceKey: string }> {
+  const found = new Map<
+    DreamerPieceId,
+    { recordId: string; pieceKey: string }
+  >();
   for (const entry of state.entries) {
     const ref = state.refs[entry.id];
-    if (ref && !found.has(entry.session))
-      found.set(entry.session, ref.recordId);
+    const piece = pieceOf(entry);
+    if (ref && !found.has(piece))
+      found.set(piece, { recordId: ref.recordId, pieceKey: entry.session });
   }
   return found;
+}
+
+/** The entry's piece: its session's, of its person. */
+function pieceOf(entry: CuratorEntry): DreamerPieceId {
+  return dreamerPieceId({ userId: entry.person, pieceKey: entry.session });
 }
 
 async function teamPeopleOf(organizationId: string): Promise<number> {

@@ -51,10 +51,12 @@ import {
  * piece's record is published through the evidence boundary
  * (`dreamerEvidence`), where the dreamer job reads records. A piece the
  * Miner finds private is retracted, with any record it had; a tombstoned
- * piece, or one with no valid day, is never sent to the model. A piece that
- * fell below the Miner's thresholds loses the record the Miner gave it, and
- * one no longer in the session (it was cut at other compactions) any record. Prompts and answers are
- * never logged.
+ * piece, one that holds a prompt of a tombstoned piece (the session was cut
+ * anew), or one with no valid day, is never sent to the model; nor is any
+ * piece of a session cut anew past a tombstone whose prompts are unknown.
+ * A piece that fell below the Miner's thresholds loses the record the
+ * Miner gave it, and one no longer in the session (it was cut at other
+ * compactions) any record. Prompts and answers are never logged.
  *
  * `succeeded` when a piece of the session has a record after the review,
  * else `skipped`.
@@ -243,6 +245,8 @@ type LoadedSession = {
   state: CodingSessionMinerState;
   version: string;
   thresholds: string;
+  /** The session was cut anew past a tombstone whose prompts are unknown. */
+  unknownRecut: boolean;
   save: () => Promise<unknown>;
 };
 
@@ -266,6 +270,12 @@ async function loadSession(
     state,
     version: state.minerVersion,
     thresholds: JSON.stringify(await coreThresholds(row.organizationId)),
+    unknownRecut: await dreamerEvidence.hasUnknownRecut({
+      organizationId: row.organizationId,
+      userId: row.userId,
+      sessionId: row.sessionId,
+      keys: pieces.map((piece) => piece.id),
+    }),
     save: () =>
       CodingSessionModel.saveMinerState({ id: row.id, minerState: state }),
   };
@@ -275,6 +285,7 @@ async function loadSession(
 type PendingReview = {
   piece: CoreSession;
   ref: DreamerPiece;
+  promptHashes: string[];
   read: DreamerPieceRead;
   day: string;
   plan: Extract<CoreMinerPlan, { plan: "continue" | "fresh" }>;
@@ -294,7 +305,7 @@ async function planPiece(
   const { row, state } = session;
   const before = state.pieces[piece.id];
   // A piece the Miner found private is never reviewed again.
-  if (before?.skipped) return null;
+  if (before?.skipped || session.unknownRecut) return null;
   // The record's day; checked before the model is paid for the piece.
   const day = dayOf(piece);
   if (day === null) return null;
@@ -303,7 +314,8 @@ async function planPiece(
     userId: row.userId,
     pieceKey: piece.id,
   };
-  const read = await dreamerEvidence.read(ref);
+  const promptHashes = promptHashesOf(row.sessionId, piece);
+  const read = await dreamerEvidence.read({ piece: ref, promptHashes });
   if (read.tombstoned) return null;
   const pieceJson = JSON.stringify(piece);
   const plan = JSON.parse(
@@ -320,11 +332,11 @@ async function planPiece(
     case "too_short": {
       // Only a record the Miner wrote: one a person's CLI sent stays.
       if (!before?.record) return null;
-      // The state first: a stop in between leaves a record the next
-      // review supersedes again.
       delete state.pieces[piece.id];
-      await session.save();
-      await dreamerEvidence.supersede([ref]);
+      await dreamerEvidence.supersede({
+        pieces: [ref],
+        minerState: { codingSessionId: row.id, state },
+      });
       return null;
     }
     case "continue":
@@ -340,6 +352,7 @@ async function planPiece(
       return {
         piece,
         ref,
+        promptHashes,
         read,
         day,
         plan,
@@ -390,7 +403,11 @@ async function applyOutcome(
   const { row, state } = session;
   const { piece, ref } = pending;
   if ("skip" in outcome) {
-    await dreamerEvidence.retract({ ...ref, reason: "skipped" });
+    await dreamerEvidence.retract({
+      ...ref,
+      reason: "skipped",
+      promptHashes: pending.promptHashes,
+    });
     state.pieces[piece.id] = {
       checkpoint: null,
       record: null,
@@ -410,6 +427,7 @@ async function applyOutcome(
         tasks: outcome.record.tasks.map(toTask),
         problems: outcome.record.problems.map(toProblem),
         friction: frictionOf(piece),
+        promptHashes: pending.promptHashes,
       },
     });
     // Retracted or changed meanwhile: the review is dropped, and a piece
@@ -441,14 +459,15 @@ async function finishSession(
     keep: pieces.map((piece) => piece.id),
   });
   if (vanished.length > 0) {
-    // The state first: a stop in between leaves a record the next review
-    // finds again, never a state whose record is gone (which reads as
-    // deleted by its person).
+    // With the state, in one transaction: a state whose record is gone
+    // reads as deleted by its person.
     for (const { pieceKey } of vanished) {
       if (!state.pieces[pieceKey]?.skipped) delete state.pieces[pieceKey];
     }
-    await session.save();
-    await dreamerEvidence.supersede(vanished);
+    await dreamerEvidence.supersede({
+      pieces: vanished,
+      minerState: { codingSessionId: row.id, state },
+    });
   }
   const mined = pieces.some((piece) => state.pieces[piece.id]?.record);
   return mined ? "succeeded" : "skipped";
@@ -490,6 +509,20 @@ function idFloorOf(
     task: Math.max(next?.task ?? 0, stored?.t ?? 0),
     problem: Math.max(next?.problem ?? 0, stored?.p ?? 0),
   };
+}
+
+/**
+ * The SHA-256 of each prompt of the piece, with its session: the same
+ * prompt of the session hashes alike in whichever piece it is cut into.
+ */
+function promptHashesOf(sessionId: string, piece: CoreSession): string[] {
+  return [
+    ...new Set(
+      piece.events
+        .filter(({ role }) => role === "user")
+        .map(({ text }) => hashOf([sessionId, text])),
+    ),
+  ];
 }
 
 /** `tool_errors + 2 * interruptions` of the piece (`dreamer_core::PieceFriction`). */

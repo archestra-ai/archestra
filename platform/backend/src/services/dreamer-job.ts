@@ -56,7 +56,7 @@ import {
 } from "@/services/session-upload-dreamer";
 import { TaskInterruptedByShutdownError } from "@/task-queue/task-interrupted-error";
 import { TaskReschedule } from "@/task-queue/task-reschedule";
-import type { TaskHandlerContext } from "@/types";
+import type { TaskClaim, TaskHandlerContext } from "@/types";
 import type { DreamerRunStage } from "@/types/dreamer";
 import {
   defaultMaxOutputTokens,
@@ -97,7 +97,12 @@ class DreamerJob {
    * error. When `signal` aborts (the worker shuts down), the run stays as it
    * is and the error is thrown, so the task is queued again.
    */
-  async run(params: { runId: string; signal?: AbortSignal }): Promise<void> {
+  async run(params: {
+    runId: string;
+    signal?: AbortSignal;
+    /** The claim of the run's task: a worker that lost it takes no run. */
+    task?: TaskClaim;
+  }): Promise<void> {
     const signal = params.signal ?? new AbortController().signal;
     for (let restarts = 0; ; restarts++) {
       const run = await DreamerRunModel.findForJob(params.runId);
@@ -115,6 +120,7 @@ class DreamerJob {
       // worker holds is left to it.
       const claimed = await DreamerRunModel.claim(run.id, {
         scrubbed: restarts > 0,
+        task: params.task,
       });
       if (!claimed) return;
       const { claim } = claimed;
@@ -213,6 +219,7 @@ class DreamerJob {
         id: scope.runId,
         claim: scope.claim,
         state,
+        records: "evidence" in state ? Object.keys(state.evidence) : [],
         addTokens,
       });
       if (!saved) throw new RunScrubbedError();
@@ -403,91 +410,100 @@ class DreamerJob {
       codingSessionIds: params.codingSessionIds,
     });
     const sampledIds = new Set(sampled.map(({ id }) => id));
-    const members = [
-      ...new Set(
-        stored.flatMap((insight) =>
-          insight.entries.map(({ recordId }) => recordId),
-        ),
-      ),
-    ].filter((id) => !sampledIds.has(id));
-    const records = [
-      ...sampled,
-      ...(members.length === 0
-        ? []
-        : await DreamerRecordModel.findForJob(organizationId, {
-            codingSessionIds: [],
-            recordIds: members,
-          })),
-    ];
 
     const refs: Record<string, EntryRef> = {};
     const byRef = new Map<string, string>();
     const entries: CoreEntry[] = [];
     const fromSample = new Set<string>();
-    for (const record of records) {
-      const canonical = canonicalRepoOf(record.repo);
-      const made = JSON.parse(
-        recordEntries(
-          JSON.stringify({
-            tasks: record.tasks.map((task) => ({
-              id: task.id,
-              did: task.did,
-              skill: task.skill ?? "",
-              steps: task.steps,
-              content_hash: task.contentHash ?? "",
-            })),
-            problems: record.problems.map((problem) => ({
-              id: problem.id,
-              what: problem.what,
-              quote: problem.quote ?? "",
-              skill: problem.skill ?? "",
-              needed: problem.needed ?? "",
-              content_hash: problem.contentHash ?? "",
-            })),
-          }),
-          JSON.stringify({
-            session: record.sessionId,
-            day: record.day,
-            repo: record.repo,
-            ...(canonical === null ? {} : { canonical_repo: canonical }),
-            person: record.userId,
-          }),
-        ),
-      ) as CoreEntry[];
-      // The core lists the tasks, then the problems.
-      const local = [...record.tasks, ...record.problems];
-      made.forEach((entry, k) => {
-        // `<first 8 characters of the session>:<id>`; two sessions that
-        // start alike get a number.
-        let id = entry.id;
-        for (let n = 2; id in refs; n++) {
-          id = `${entry.id.split(":")[0]}~${n}:${local[k].id}`;
-        }
-        const ref = {
-          recordId: record.id,
-          entryId: local[k].id,
-          contentHash: local[k].contentHash ?? "",
-        };
-        refs[id] = ref;
-        byRef.set(linkKey(ref), id);
-        entries.push({ ...entry, id });
-        if (sampledIds.has(record.id)) fromSample.add(id);
-      });
-    }
-    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    const add = (records: typeof sampled) => {
+      for (const record of records) {
+        const canonical = canonicalRepoOf(record.repo);
+        const made = JSON.parse(
+          recordEntries(
+            JSON.stringify({
+              tasks: record.tasks.map((task) => ({
+                id: task.id,
+                did: task.did,
+                skill: task.skill ?? "",
+                steps: task.steps,
+                content_hash: task.contentHash ?? "",
+              })),
+              problems: record.problems.map((problem) => ({
+                id: problem.id,
+                what: problem.what,
+                quote: problem.quote ?? "",
+                skill: problem.skill ?? "",
+                needed: problem.needed ?? "",
+                content_hash: problem.contentHash ?? "",
+              })),
+            }),
+            JSON.stringify({
+              session: record.sessionId,
+              day: record.day,
+              repo: record.repo,
+              ...(canonical === null ? {} : { canonical_repo: canonical }),
+              person: record.userId,
+            }),
+          ),
+        ) as CoreEntry[];
+        // The core lists the tasks, then the problems.
+        const local = [...record.tasks, ...record.problems];
+        made.forEach((entry, k) => {
+          // `<first 8 characters of the session>:<id>`; two sessions that
+          // start alike get a number.
+          let id = entry.id;
+          for (let n = 2; id in refs; n++) {
+            id = `${entry.id.split(":")[0]}~${n}:${local[k].id}`;
+          }
+          const ref = {
+            recordId: record.id,
+            entryId: local[k].id,
+            contentHash: local[k].contentHash ?? "",
+          };
+          refs[id] = ref;
+          byRef.set(linkKey(ref), id);
+          entries.push({ ...entry, id });
+          if (sampledIds.has(record.id)) fromSample.add(id);
+        });
+      }
+    };
+    add(sampled);
 
-    // Insights with no entry left are not grouped into: they go with the
-    // run's publication.
-    const insights: Record<string, StoredInsight> = {};
-    for (const insight of stored) {
-      const ids = insight.entries.flatMap(
-        (ref) => byRef.get(linkKey(ref)) ?? [],
+    // The lanes are planned from where and when each insight's records are,
+    // before any record but the sampled ones is read: the records of an
+    // insight the window archives are never read in full. One with no
+    // record left is not grouped into: it goes with the run's publication.
+    const places = new Map(
+      (
+        await DreamerRecordModel.findPlaces(organizationId, [
+          ...new Set(
+            stored.flatMap((insight) =>
+              insight.entries.map(({ recordId }) => recordId),
+            ),
+          ),
+        ])
+      ).map((place) => [place.id, place]),
+    );
+    const located = stored.flatMap((insight) => {
+      const of = insight.entries.flatMap(
+        (ref) => places.get(ref.recordId) ?? [],
       );
-      if (ids.length > 0)
-        insights[insight.id] = { what: insight.what, entries: ids };
-    }
+      const newest = of
+        .map((place) => place.day)
+        .sort()
+        .at(-1);
+      if (newest === undefined) return [];
+      const repos = new Set(of.map((place) => canonicalRepoOf(place.repo)));
+      return [
+        {
+          insight,
+          canonical_repo: repos.size === 1 ? [...repos][0] : null,
+          newest_day: newest,
+        },
+      ];
+    });
     const grouped = new Set(
-      Object.values(insights).flatMap((insight) => insight.entries),
+      stored.flatMap((insight) => insight.entries.map(linkKey)),
     );
     const seen = seenOf(
       await DreamerRunModel.findLastDoneState(organizationId),
@@ -495,28 +511,50 @@ class DreamerJob {
     const unseen = entries.filter(
       (entry) =>
         fromSample.has(entry.id) &&
-        !grouped.has(entry.id) &&
+        !grouped.has(linkKey(refs[entry.id])) &&
         !seen.has(refs[entry.id]),
     );
 
     const plan = await planLanes({
       scope,
       unseen,
-      insights: Object.entries(insights).map(([id, insight]) => {
-        const of = insight.entries.flatMap((x) => byId.get(x) ?? []);
-        const repos = new Set(of.map((entry) => entry.canonical_repo ?? null));
-        return {
-          id,
-          what: insight.what,
-          canonical_repo: repos.size === 1 ? [...repos][0] : null,
-          newest_day:
-            of
-              .map((entry) => entry.day)
-              .sort()
-              .at(-1) ?? scope.now,
-        };
-      }),
+      insights: located.map(({ insight, canonical_repo, newest_day }) => ({
+        id: insight.id,
+        what: insight.what,
+        canonical_repo,
+        newest_day,
+      })),
     });
+    const archived = new Set(plan.archived);
+    const active = located
+      .map(({ insight }) => insight)
+      .filter((insight) => !archived.has(insight.id));
+    const members = [
+      ...new Set(
+        active.flatMap((insight) =>
+          insight.entries.map(({ recordId }) => recordId),
+        ),
+      ),
+    ].filter((id) => !sampledIds.has(id));
+    const hydrated =
+      members.length === 0
+        ? []
+        : await DreamerRecordModel.findForJob(organizationId, {
+            codingSessionIds: [],
+            recordIds: members,
+          });
+    add(hydrated);
+    const records = [...sampled, ...hydrated];
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    const insights: Record<string, StoredInsight> = {};
+    for (const insight of active) {
+      insights[insight.id] = {
+        what: insight.what,
+        entries: insight.entries.flatMap(
+          (ref) => byRef.get(linkKey(ref)) ?? [],
+        ),
+      };
+    }
     const thresholds = await coreThresholds(organizationId);
     const lanes: Record<string, LaneProgress> = {};
     for (const lane of plan.lanes) {
@@ -528,7 +566,7 @@ class DreamerJob {
         (entry) =>
           !queued.has(entry.id) &&
           (own.has(entry.id) ||
-            (!grouped.has(entry.id) &&
+            (!grouped.has(linkKey(refs[entry.id])) &&
               fromSample.has(entry.id) &&
               repoOf(entry) === laneRepo)),
       );
@@ -726,6 +764,7 @@ export async function handleDreamerRun(
     await dreamerJob.run({
       runId: payload.runId,
       signal: context.shutdownSignal,
+      task: context.claim,
     });
   } catch (error) {
     if (context.shutdownSignal?.aborted) {

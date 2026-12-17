@@ -6,10 +6,11 @@ import type {
   DreamerLabelValue,
   DreamerScope,
 } from "@/types/dreamer";
+import { pieceRefsOf } from "./dreamer-evidence";
 import {
   insightTeam,
   proposalCanonicalRepo,
-  proposalPieceKeys,
+  proposalPieces,
   proposalTeam,
 } from "./dreamer-visibility";
 
@@ -42,7 +43,7 @@ class DreamerLabelModel {
           userId: params.userId,
           scope: sql`excluded.scope`,
           canonicalRepo: sql`excluded.canonical_repo`,
-          pieceKeys: sql`excluded.piece_keys`,
+          pieces: sql`excluded.pieces`,
           updatedAt: new Date(),
         },
       });
@@ -116,7 +117,7 @@ export default DreamerLabelModel;
 function itemSnapshot(
   targetType: DreamerLabelTarget,
   targetId: string,
-): { scope: SQL<DreamerScope>; canonicalRepo: SQL; pieceKeys: SQL } {
+): { scope: SQL<DreamerScope>; canonicalRepo: SQL; pieces: SQL } {
   switch (targetType) {
     case "proposal": {
       const proposal = (column: SQL) => sql`(
@@ -128,7 +129,7 @@ function itemSnapshot(
           sql`case when ${proposalTeam()} then 'team' else 'personal' end`,
         )}`,
         canonicalRepo: proposal(proposalCanonicalRepo()),
-        pieceKeys: proposal(proposalPieceKeys()),
+        pieces: proposal(proposalPieces()),
       };
     }
     case "insight": {
@@ -147,9 +148,11 @@ function itemSnapshot(
             then min(x.repo) end
           from (select ${canonicalRepoSql(sql`r.repo`)} as repo ${records}) x
         )`,
-        pieceKeys: sql`coalesce((
-          select jsonb_agg(distinct r.session_id order by r.session_id) ${records}
-        ), '[]'::jsonb)`,
+        pieces: pieceRefsOf({
+          userId: sql`r.user_id`,
+          pieceKey: sql`r.session_id`,
+          from: records,
+        }),
       };
     }
   }

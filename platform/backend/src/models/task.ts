@@ -301,6 +301,20 @@ class TaskModel {
     return result ?? null;
   }
 
+  /**
+   * Whether the claim still holds its task, locking the row in `tx` until it
+   * ends: a write the handler fences with it cannot interleave with a sweep
+   * or a reclaim of the task.
+   */
+  static async lockHeld(tx: Transaction, claim: TaskClaim): Promise<boolean> {
+    const [row] = await tx
+      .select({ id: schema.tasksTable.id })
+      .from(schema.tasksTable)
+      .where(heldBy([claim]))
+      .for("update");
+    return row !== undefined;
+  }
+
   static async hasPendingOrProcessing(
     taskType: string,
     connectorId: string,

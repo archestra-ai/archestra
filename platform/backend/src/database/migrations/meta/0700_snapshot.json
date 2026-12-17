@@ -1,5 +1,5 @@
 {
-  "id": "a3260f02-1369-425b-a2e4-1ac66a5e6363",
+  "id": "bd845940-b4fe-420d-be91-2ce5b3006d2a",
   "prevId": "4b9b440e-e9ac-4acf-b0e9-6f9c8c4db5d8",
   "version": "7",
   "dialect": "postgresql",
@@ -12197,8 +12197,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "piece_keys": {
-          "name": "piece_keys",
+        "pieces": {
+          "name": "pieces",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -13076,6 +13076,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "prompt_hashes": {
+          "name": "prompt_hashes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -13678,6 +13684,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "prompt_hashes": {
+          "name": "prompt_hashes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",

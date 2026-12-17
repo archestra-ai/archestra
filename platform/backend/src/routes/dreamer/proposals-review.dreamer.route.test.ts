@@ -7,6 +7,7 @@ import { useDreamerTestApp } from "@/test/dreamer-route-app";
 import type {
   DreamerChangeKind,
   DreamerCitation,
+  DreamerPieceRef,
   DreamerRunStatus,
   DreamerScope,
 } from "@/types/dreamer";
@@ -51,6 +52,10 @@ describe("proposals up for review, and what their labels feed back", () => {
     day: "2026-12-01",
     contentHash: null,
   });
+
+  /** People's pieces, in one order whatever the database's. */
+  const pieces = (...refs: Array<[{ id: string }, string]>) =>
+    sortPieces(refs.map(([user, pieceKey]) => ({ userId: user.id, pieceKey })));
 
   /** Alice's sessions s1..s3 and Bob's b1..b2, all in the fixture repo. */
   async function sendSessions() {
@@ -259,11 +264,11 @@ describe("proposals up for review, and what their labels feed back", () => {
         .select({
           scope: schema.dreamerLabelsTable.scope,
           canonicalRepo: schema.dreamerLabelsTable.canonicalRepo,
-          pieceKeys: schema.dreamerLabelsTable.pieceKeys,
+          pieces: schema.dreamerLabelsTable.pieces,
         })
         .from(schema.dreamerLabelsTable)
         .where(eq(schema.dreamerLabelsTable.targetId, targetId));
-      return row;
+      return row && { ...row, pieces: row.pieces && sortPieces(row.pieces) };
     };
 
     test("a proposal's label keeps its scope, repo and pieces as read when labeled, and again when relabeled", async () => {
@@ -281,7 +286,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await stored(proposal)).toEqual({
         scope: "team",
         canonicalRepo: REPO,
-        pieceKeys: ["b1", "s1"],
+        pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
       });
 
       // Bob's piece is withdrawn: the proposal is Alice's alone now.
@@ -298,7 +303,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await stored(proposal)).toEqual({
         scope: "personal",
         canonicalRepo: REPO,
-        pieceKeys: ["s1"],
+        pieces: pieces([ctx.alice, "s1"]),
       });
     });
 
@@ -318,7 +323,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await stored(insight)).toEqual({
         scope: "team",
         canonicalRepo: REPO,
-        pieceKeys: ["b2", "s1"],
+        pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s1"]),
       });
     });
 
@@ -338,7 +343,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       });
       expect(deleted.statusCode, deleted.body).toBe(200);
 
-      expect((await stored(proposal))?.pieceKeys).toEqual(["b1"]);
+      expect((await stored(proposal))?.pieces).toEqual(pieces([ctx.bob, "b1"]));
     });
   });
 
@@ -407,14 +412,16 @@ describe("proposals up for review, and what their labels feed back", () => {
         canonicalRepo: REPO,
       });
 
-      expect(feedback.rejected).toEqual([
+      const sorted = <T extends { pieces: DreamerPieceRef[] }>(items: T[]) =>
+        items.map((item) => ({ ...item, pieces: sortPieces(item.pieces) }));
+      expect(sorted(feedback.rejected)).toEqual([
         {
           targetType: "insight",
           targetId: insight,
           changeKind: null,
           target: "Preview stacks are rebuilt by hand",
           feedback: "Not a pattern",
-          pieceKeys: ["b2", "s2"],
+          pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
           labeledAt: expect.any(Date),
         },
         {
@@ -423,22 +430,22 @@ describe("proposals up for review, and what their labels feed back", () => {
           changeKind: "rule",
           target: "CLAUDE.md",
           feedback: "Says nothing the README does not",
-          pieceKeys: ["b1", "s1"],
+          pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
           labeledAt: expect.any(Date),
         },
       ]);
-      expect(feedback.dismissed).toEqual([
+      expect(sorted(feedback.dismissed)).toEqual([
         {
           targetType: "insight",
           targetId: insight,
           changeKind: null,
-          pieceKeys: ["b2", "s2"],
+          pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
         },
         {
           targetType: "proposal",
           targetId: rejected,
           changeKind: "rule",
-          pieceKeys: ["b1", "s1"],
+          pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
         },
       ]);
 
@@ -479,3 +486,10 @@ describe("proposals up for review, and what their labels feed back", () => {
     });
   });
 });
+
+function sortPieces(refs: DreamerPieceRef[]): DreamerPieceRef[] {
+  return [...refs].sort(
+    (a, b) =>
+      a.userId.localeCompare(b.userId) || a.pieceKey.localeCompare(b.pieceKey),
+  );
+}

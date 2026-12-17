@@ -433,6 +433,86 @@ describe("mineSession", () => {
     expect(Object.keys(session.minerState?.pieces ?? {})).toEqual(["s1"]);
   });
 
+  test("prompts of a retracted piece never reach the Miner again, however the session is cut anew", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
+    await mine(id);
+    expect(model.prompts).toHaveLength(2);
+    const [second] = await db
+      .select({ id: schema.dreamerRecordsTable.id })
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.sessionId, "s1-c1"));
+    await dreamerService.deleteRecord({
+      caller: { organizationId: owner.organizationId, userId: owner.userId },
+      id: second.id,
+    });
+
+    // Sent again without the compaction: one piece of all six prompts,
+    // three of them retracted.
+    await upload({ ...owner, prompts: 6 });
+    await mine(id);
+    // And grown: still holding the retracted prompts.
+    await upload({ ...owner, prompts: 8 });
+    await mine(id);
+
+    expect(model.prompts).toHaveLength(2);
+    expect(
+      await db
+        .select({
+          sessionId: schema.dreamerRecordsTable.sessionId,
+          promptsReviewed: schema.dreamerRecordsTable.promptsReviewed,
+        })
+        .from(schema.dreamerRecordsTable),
+    ).toEqual([{ sessionId: "s1", promptsReviewed: 3 }]);
+  });
+
+  test("a session cut anew past a tombstone whose prompts are unknown is not reviewed", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const model = serveModel(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    // A piece an older version tombstoned, without its prompts.
+    await db.insert(schema.dreamerTombstonesTable).values({
+      organizationId: owner.organizationId,
+      userId: owner.userId,
+      pieceKey: "s1-c1",
+      reason: "deleted",
+    });
+
+    // Cut as it was, only the tombstoned piece is left out.
+    const id = await upload({ ...owner, prompts: 6, compactAfter: 3 });
+    await mine(id);
+    expect(model.prompts).toHaveLength(1);
+
+    // Cut anew: where its prompts went is unknown, so nothing is reviewed.
+    await upload({ ...owner, prompts: 7 });
+    await mine(id);
+    expect(model.prompts).toHaveLength(1);
+  });
+
   test("a piece whose day is not a date is never sent to the model", async ({
     makeOrganization,
     makeUser,

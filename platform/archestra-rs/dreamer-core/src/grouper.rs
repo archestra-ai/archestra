@@ -82,6 +82,9 @@ pub struct GroupedInsight {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryFacts {
     pub session: String,
+    /// Whose session: two people may name a session alike. Empty in output of an older lane.
+    #[serde(default)]
+    pub person: String,
     pub kind: EntryKind,
     /// One of this run's unseen entries.
     pub unseen: bool,
@@ -286,6 +289,7 @@ impl GrouperState {
                     id.clone(),
                     EntryFacts {
                         session: e.session.clone(),
+                        person: e.person.clone(),
                         kind: e.kind,
                         unseen: unseen.contains(id),
                     },
@@ -303,10 +307,11 @@ impl GrouperState {
         format!("grouper:{}:{}", self.lane.0, self.done)
     }
 
+    /// The distinct sessions, each of its person, the entries come from.
     fn sessions(&self, ids: &[String]) -> usize {
         ids.iter()
             .filter_map(|i| self.entries.get(i))
-            .map(|e| &e.session)
+            .map(|e| (&e.person, &e.session))
             .collect::<BTreeSet<_>>()
             .len()
     }
@@ -411,10 +416,10 @@ pub fn merge(
                     }
                 }
                 InsightKey::New { .. } => {
-                    let sessions: BTreeSet<&str> = entries
+                    let sessions: BTreeSet<(&str, &str)> = entries
                         .iter()
                         .filter_map(|x| facts.get(x))
-                        .map(|f| f.session.as_str())
+                        .map(|f| (f.person.as_str(), f.session.as_str()))
                         .collect();
                     let unseen = entries
                         .iter()
@@ -648,6 +653,27 @@ mod tests {
     }
 
     #[test]
+    fn two_peoples_sessions_of_one_name_are_two_sessions() {
+        let theirs = |id: &str, person: &str| Entry {
+            person: person.into(),
+            ..task(id, "same", "2026-01-01")
+        };
+        let mut state = GrouperState::new(input(
+            LANE,
+            vec![],
+            vec![],
+            vec![vec![theirs("same:t0", "ann"), theirs("same~2:t0", "bob")]],
+        ));
+        run(
+            &mut state,
+            r#"{"new": [{"what": "releases", "ids": ["same:t0", "same~2:t0"]}]}"#,
+        );
+        let out = state.finish().unwrap();
+        assert_eq!(out.insights.len(), 1);
+        assert_eq!(out.entries["same:t0"].person, "ann");
+    }
+
+    #[test]
     fn an_earlier_ungrouped_entry_can_pair_with_a_new_one() {
         let mut state = GrouperState::new(input(
             LANE,
@@ -734,6 +760,7 @@ mod tests {
     fn facts(kind: EntryKind, session: &str, unseen: bool) -> EntryFacts {
         EntryFacts {
             session: session.into(),
+            person: "dev".into(),
             kind,
             unseen,
         }

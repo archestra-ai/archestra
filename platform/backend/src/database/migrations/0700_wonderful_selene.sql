@@ -19,18 +19,20 @@ CREATE TABLE "dreamer_tombstones" (
 	"user_id" text NOT NULL,
 	"piece_key" text NOT NULL,
 	"reason" text NOT NULL,
+	"prompt_hashes" text[],
 	"created_at" timestamp DEFAULT now() NOT NULL,
 	CONSTRAINT "dreamer_tombstones_organization_id_user_id_piece_key_pk" PRIMARY KEY("organization_id","user_id","piece_key")
 );
 --> statement-breakpoint
 ALTER TABLE "dreamer_labels" ADD COLUMN "scope" text;--> statement-breakpoint
 ALTER TABLE "dreamer_labels" ADD COLUMN "canonical_repo" text;--> statement-breakpoint
-ALTER TABLE "dreamer_labels" ADD COLUMN "piece_keys" jsonb;--> statement-breakpoint
+ALTER TABLE "dreamer_labels" ADD COLUMN "pieces" jsonb;--> statement-breakpoint
 ALTER TABLE "dreamer_proposals" ADD COLUMN "citations" jsonb;--> statement-breakpoint
 ALTER TABLE "dreamer_proposals" ADD COLUMN "fingerprint" text;--> statement-breakpoint
 ALTER TABLE "dreamer_proposals" ADD COLUMN "intent_key" text;--> statement-breakpoint
 ALTER TABLE "dreamer_records" ADD COLUMN "friction" integer;--> statement-breakpoint
 ALTER TABLE "dreamer_records" ADD COLUMN "entry_id_floor" jsonb;--> statement-breakpoint
+ALTER TABLE "dreamer_records" ADD COLUMN "prompt_hashes" text[];--> statement-breakpoint
 ALTER TABLE "dreamer_runs" ADD COLUMN "claim_token" text;--> statement-breakpoint
 ALTER TABLE "dreamer_runs" ADD COLUMN "sessions_succeeded" integer;--> statement-breakpoint
 ALTER TABLE "dreamer_runs" ADD COLUMN "sessions_skipped" integer;--> statement-breakpoint
@@ -48,15 +50,16 @@ ALTER TABLE "dreamer_tombstones" ADD CONSTRAINT "dreamer_tombstones_user_id_user
 CREATE INDEX "dreamer_miner_batches_org_idx" ON "dreamer_miner_batches" USING btree ("organization_id");--> statement-breakpoint
 ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_grouper_model_id_models_id_fk" FOREIGN KEY ("grouper_model_id") REFERENCES "public"."models"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_github_app_config_id_credential_definitions_id_fk" FOREIGN KEY ("github_app_config_id") REFERENCES "public"."credential_definitions"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
--- A deleted record tombstones its piece, so evidence an owner removed (also
--- through a v1 worker) never comes back; a re-mine replacing the record opts
--- out with SET LOCAL dreamer.supersede = 'on'. A delete cascading from the
--- person or the organization leaves nothing to tombstone.
+-- A deleted record tombstones its piece, with the hashes of its prompts, so
+-- evidence an owner removed (also through a v1 worker) never comes back; a
+-- re-mine replacing the record opts out with SET LOCAL dreamer.supersede =
+-- 'on'. A delete cascading from the person or the organization leaves
+-- nothing to tombstone.
 CREATE FUNCTION "dreamer_records_tombstone"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF current_setting('dreamer.supersede', true) IS DISTINCT FROM 'on' THEN
-    INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason")
-    SELECT OLD."organization_id", OLD."user_id", OLD."session_id", 'deleted'
+    INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "prompt_hashes")
+    SELECT OLD."organization_id", OLD."user_id", OLD."session_id", 'deleted', OLD."prompt_hashes"
     WHERE EXISTS (SELECT 1 FROM "user" u WHERE u."id" = OLD."user_id")
       AND EXISTS (SELECT 1 FROM "organization" o WHERE o."id" = OLD."organization_id")
     ON CONFLICT DO NOTHING;
@@ -147,12 +150,16 @@ SET "citations" = coalesce((
   )
 ), '[]'::jsonb)
 WHERE p."citations" IS NULL;--> statement-breakpoint
--- 5: an insight label keeps the pieces its insight cites.
+-- 5: an insight label keeps the pieces its insight cites, each with its
+-- person: {userId, pieceKey}, sorted.
 UPDATE "dreamer_labels" l
-SET "piece_keys" = coalesce((
-  SELECT jsonb_agg(DISTINCT r."session_id" ORDER BY r."session_id")
-  FROM "dreamer_insight_entries" ie
-  JOIN "dreamer_records" r ON r."id" = ie."record_id"
-  WHERE ie."insight_id" = l."target_id"
+SET "pieces" = coalesce((
+  SELECT jsonb_agg(d.piece ORDER BY d.piece)
+  FROM (
+    SELECT DISTINCT jsonb_build_object('userId', r."user_id", 'pieceKey', r."session_id") AS piece
+    FROM "dreamer_insight_entries" ie
+    JOIN "dreamer_records" r ON r."id" = ie."record_id"
+    WHERE ie."insight_id" = l."target_id"
+  ) d
 ), '[]'::jsonb)
-WHERE l."target_type" = 'insight' AND l."piece_keys" IS NULL;
+WHERE l."target_type" = 'insight' AND l."pieces" IS NULL;

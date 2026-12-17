@@ -21,6 +21,12 @@ const dreamerTombstonesTable = pgTable(
     /** The record's `sessionId`: the piece's id. */
     pieceKey: text("piece_key").notNull(),
     reason: text("reason").$type<DreamerTombstoneReason>().notNull(),
+    /**
+     * The SHA-256 of each prompt the piece had (its record's), so a piece cut
+     * anew from the session that holds one of them is never reviewed; null
+     * when they are unknown.
+     */
+    promptHashes: text("prompt_hashes").array(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   },
   (table) => [

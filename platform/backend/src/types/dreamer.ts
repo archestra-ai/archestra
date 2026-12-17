@@ -538,13 +538,21 @@ export type DreamerPeople = z.infer<typeof DreamerPeopleSchema>;
 // === Evidence ===
 
 /**
- * One piece a proposal rests on, as it stood when the proposal was written:
- * a piece is a record's `sessionId` of one person. A proposal's citations are
- * null until snapshotted and `[]` once every piece is retracted.
+ * A piece of evidence: a record's `sessionId` of one person. Two people may
+ * name a session alike, so a piece is never named by its key alone; its
+ * organization is that of the row that holds the reference.
  */
-export type DreamerCitation = {
-  pieceKey: string;
+export type DreamerPieceRef = {
   userId: string;
+  pieceKey: string;
+};
+
+/**
+ * One piece a proposal rests on, as it stood when the proposal was written.
+ * A proposal's citations are null until snapshotted and `[]` once every
+ * piece is retracted.
+ */
+export type DreamerCitation = DreamerPieceRef & {
   /** The record's repo in canonical form; null when it has none or is unknown. */
   canonicalRepo: string | null;
   day: string;

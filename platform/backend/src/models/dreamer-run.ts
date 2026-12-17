@@ -10,6 +10,7 @@ import {
   sql,
 } from "drizzle-orm";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
+import type { TaskClaim } from "@/types";
 import type {
   DreamerChangeKind,
   DreamerCitation,
@@ -22,6 +23,7 @@ import {
   type DreamerEvidenceVersion,
   evidenceVersionOf,
 } from "./dreamer-evidence";
+import TaskModel from "./task";
 
 /** Runs are the organization's: anyone who reads dreamer sees them all. */
 class DreamerRunModel {
@@ -229,35 +231,51 @@ class DreamerRunModel {
    * Retracting a piece the state quotes drops the state and the claim, so a
    * worker still holding the old state can save nothing more. With
    * `scrubbed`, only a run left with no claim (by such a retraction): a
-   * worker that lost its claim to another one does not take it back.
+   * worker that lost its claim to another one does not take it back. With
+   * `task`, only while that claim still holds the run's task, checked in the
+   * same transaction: a worker whose task was swept and taken by another
+   * never takes the run from the worker that holds it now.
    */
   static async claim(
     id: string,
-    options: { scrubbed?: boolean } = {},
+    options: { scrubbed?: boolean; task?: TaskClaim } = {},
   ): Promise<{ claim: string; state: Record<string, unknown> | null } | null> {
     const table = schema.dreamerRunsTable;
-    const [run] = await db
-      .update(table)
-      .set({ status: "running", claimToken: randomUUID() })
-      .where(
-        and(
-          eq(table.id, id),
-          inArray(table.status, ["queued", "running"]),
-          options.scrubbed ? isNull(table.claimToken) : undefined,
-        ),
-      )
-      .returning({ claim: table.claimToken, state: table.state });
-    return run?.claim ? { claim: run.claim, state: run.state } : null;
+    return withDbTransaction(async (tx) => {
+      if (options.task && !(await TaskModel.lockHeld(tx, options.task))) {
+        return null;
+      }
+      const [run] = await tx
+        .update(table)
+        .set({ status: "running", claimToken: randomUUID() })
+        .where(
+          and(
+            eq(table.id, id),
+            inArray(table.status, ["queued", "running"]),
+            options.scrubbed ? isNull(table.claimToken) : undefined,
+          ),
+        )
+        .returning({ claim: table.claimToken, state: table.state });
+      return run?.claim ? { claim: run.claim, state: run.state } : null;
+    });
   }
 
   /**
    * Keep the job's state, so a stopped run resumes from it, and its step.
    * False, and nothing kept, when the worker no longer holds the claim.
+   *
+   * A state quotes the records it read (`records`). When one of them was
+   * taken back since (gone or tombstoned), the state is not kept: the run
+   * loses its state and its claim, as a retraction that found the state
+   * would have left it, and starts again from its records. The run's row is
+   * locked first, so a retraction (which locks it before it deletes)
+   * either finds this state or is seen by this check.
    */
   static async saveState(params: {
     id: string;
     claim: string;
     state: Record<string, unknown> & { stage: DreamerRunStage };
+    records: readonly string[];
     /**
      * Tokens counted with this state, in the same write: a state that marks
      * answers as counted is saved with their tokens or not at all.
@@ -266,24 +284,38 @@ class DreamerRunModel {
   }): Promise<boolean> {
     const table = schema.dreamerRunsTable;
     const { state, addTokens } = params;
-    const saved = await db
-      .update(table)
-      .set({
-        state,
-        stage: state.stage,
-        ...(addTokens
-          ? { stageTokens: plusTokens(state.stage, addTokens) }
-          : {}),
-      })
-      .where(
-        and(
-          eq(table.id, params.id),
-          eq(table.status, "running"),
-          eq(table.claimToken, params.claim),
-        ),
-      )
-      .returning({ id: table.id });
-    return saved.length > 0;
+    return withDbTransaction(async (tx) => {
+      const [run] = await tx
+        .select({ organizationId: table.organizationId })
+        .from(table)
+        .where(held(params))
+        .for("update");
+      if (!run) return false;
+      const records = [...new Set(params.records)];
+      const standing = await standingRecords(tx, {
+        organizationId: run.organizationId,
+        recordIds: records,
+        evidence: null,
+      });
+      if (standing.size < records.length) {
+        await tx
+          .update(table)
+          .set({ state: null, claimToken: null })
+          .where(eq(table.id, params.id));
+        return false;
+      }
+      await tx
+        .update(table)
+        .set({
+          state,
+          stage: state.stage,
+          ...(addTokens
+            ? { stageTokens: plusTokens(state.stage, addTokens) }
+            : {}),
+        })
+        .where(eq(table.id, params.id));
+      return true;
+    });
   }
 
   /**

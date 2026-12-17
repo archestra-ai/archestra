@@ -3,7 +3,7 @@ import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
-import type { DreamerCitation } from "@/types/dreamer";
+import type { DreamerCitation, DreamerPieceRef } from "@/types/dreamer";
 import { dreamerEvidence } from "./dreamer-evidence";
 import DreamerRunModel from "./dreamer-run";
 import UserModel from "./user";
@@ -240,15 +240,15 @@ async function expectReconciled(seeded: Seeded) {
   const labels = await db
     .select({
       targetType: schema.dreamerLabelsTable.targetType,
-      pieceKeys: schema.dreamerLabelsTable.pieceKeys,
+      pieces: schema.dreamerLabelsTable.pieces,
     })
     .from(schema.dreamerLabelsTable)
     .where(eq(schema.dreamerLabelsTable.organizationId, organizationId));
   expect(
     labels.sort((a, b) => a.targetType.localeCompare(b.targetType)),
   ).toEqual([
-    { targetType: "insight", pieceKeys: ["s1"] },
-    { targetType: "proposal", pieceKeys: null },
+    { targetType: "insight", pieces: [{ userId: alice.id, pieceKey: "s1" }] },
+    { targetType: "proposal", pieces: null },
   ]);
 }
 
@@ -496,10 +496,12 @@ describe("dreamerEvidence", () => {
     const userId = (await makeUser()).id;
     const piece = { organizationId, userId, pieceKey: "s1" };
     await publish(piece, [task("t0", "a")]);
-    const read = await dreamerEvidence.read(piece);
+    const read = await dreamerEvidence.read({ piece, promptHashes: null });
     // An identical resend keeps the version; another content does not.
     await publish(piece, [task("t0", "a")]);
-    expect((await dreamerEvidence.read(piece)).version).toBe(read.version);
+    expect(
+      (await dreamerEvidence.read({ piece, promptHashes: null })).version,
+    ).toBe(read.version);
     await publish(piece, [task("t0", "b")]);
 
     const outcome = await dreamerEvidence.publish({
@@ -547,6 +549,7 @@ describe("dreamerEvidence", () => {
         id: run.id,
         claim: claimed.claim,
         state: quoting,
+        records: [record.id],
       }),
     ).toBe(true);
 
@@ -569,9 +572,54 @@ describe("dreamerEvidence", () => {
         id: run.id,
         claim: claimed.claim,
         state: quoting,
+        records: [record.id],
       }),
     ).toBe(false);
     expect((await runRow()).state).toBeNull();
+  });
+
+  test("a state that read a record retracted before its first save is not kept: the run loses its claim", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = { organizationId, userId, pieceKey: "s1" };
+    await publish(piece, [task("t0", "a")]);
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    const run = await DreamerRunModel.create({
+      organizationId,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const claimed = await DreamerRunModel.claim(run.id);
+    if (!claimed) throw new Error("the run was not claimed");
+    // Read before the retraction; the state holds nothing durable yet, so
+    // the retraction finds no run to scrub.
+    const loaded = {
+      stage: "grouper" as const,
+      entries: [{ id: "s1:t0", text: "a" }],
+    };
+
+    await dreamerEvidence.retract({ ...piece, reason: "deleted" });
+
+    expect(
+      await DreamerRunModel.saveState({
+        id: run.id,
+        claim: claimed.claim,
+        state: loaded,
+        records: [record.id],
+      }),
+    ).toBe(false);
+    const [row] = await db
+      .select()
+      .from(schema.dreamerRunsTable)
+      .where(eq(schema.dreamerRunsTable.id, run.id));
+    expect(row).toMatchObject({
+      status: "running",
+      state: null,
+      claimToken: null,
+    });
   });
 
   test("deleting a person takes their pieces out of every snapshot and label; a proposal citing only them goes", async ({
@@ -595,23 +643,29 @@ describe("dreamerEvidence", () => {
     const label = (
       targetType: "insight" | "proposal",
       targetId: string,
-      pieceKeys: string[] | null,
+      pieces: DreamerPieceRef[] | null,
     ) => ({
       organizationId,
       targetType,
       targetId,
       label: "bad" as const,
       feedback: "no",
-      pieceKeys,
+      pieces,
     });
     const sharedInsight = crypto.randomUUID();
-    await db
-      .insert(schema.dreamerLabelsTable)
-      .values([
-        label("proposal", hers, null),
-        label("insight", sharedInsight, ["b1", "s1"]),
-        label("insight", crypto.randomUUID(), ["s1"]),
-      ]);
+    const bobsInsight = crypto.randomUUID();
+    await db.insert(schema.dreamerLabelsTable).values([
+      label("proposal", hers, null),
+      label("insight", sharedInsight, [
+        { userId: bob.id, pieceKey: "b1" },
+        { userId: alice.id, pieceKey: "s1" },
+      ]),
+      label("insight", crypto.randomUUID(), [
+        { userId: alice.id, pieceKey: "s1" },
+      ]),
+      // Another person's piece of the same name stays.
+      label("insight", bobsInsight, [{ userId: bob.id, pieceKey: "s1" }]),
+    ]);
 
     await UserModel.delete(alice.id);
 
@@ -627,9 +681,18 @@ describe("dreamerEvidence", () => {
       await db
         .select({
           targetId: schema.dreamerLabelsTable.targetId,
-          pieceKeys: schema.dreamerLabelsTable.pieceKeys,
+          pieces: schema.dreamerLabelsTable.pieces,
         })
-        .from(schema.dreamerLabelsTable),
-    ).toEqual([{ targetId: sharedInsight, pieceKeys: ["b1"] }]);
+        .from(schema.dreamerLabelsTable)
+        .orderBy(schema.dreamerLabelsTable.targetId),
+    ).toEqual(
+      [
+        {
+          targetId: sharedInsight,
+          pieces: [{ userId: bob.id, pieceKey: "b1" }],
+        },
+        { targetId: bobsInsight, pieces: [{ userId: bob.id, pieceKey: "s1" }] },
+      ].sort((a, b) => a.targetId.localeCompare(b.targetId)),
+    );
   });
 });

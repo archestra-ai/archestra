@@ -3,8 +3,10 @@ import db, { schema } from "@/database";
 import type {
   DreamerChangeKind,
   DreamerLabelTarget,
+  DreamerPieceRef,
   DreamerScope,
 } from "@/types/dreamer";
+import type { DreamerPieceId } from "./dreamer-evidence";
 
 /**
  * What people said `bad` to, for the Curator of one (scope, canonical repo).
@@ -35,7 +37,7 @@ export const dreamerFeedback = {
         targetType: labels.targetType,
         targetId: labels.targetId,
         feedback: labels.feedback,
-        pieceKeys: labels.pieceKeys,
+        pieces: labels.pieces,
         labeledAt: labels.updatedAt,
         changeKind: proposals.changeKind,
         proposalTarget: proposals.target,
@@ -63,13 +65,13 @@ export const dreamerFeedback = {
 
     return {
       dismissed: rows.flatMap((row) =>
-        row.pieceKeys && row.pieceKeys.length > 0
+        row.pieces && row.pieces.length > 0
           ? [
               {
                 targetType: row.targetType,
                 targetId: row.targetId,
                 changeKind: row.changeKind,
-                pieceKeys: row.pieceKeys,
+                pieces: row.pieces,
               },
             ]
           : [],
@@ -82,7 +84,7 @@ export const dreamerFeedback = {
           changeKind: row.changeKind,
           target: row.proposalTarget ?? row.insightWhat,
           feedback: row.feedback,
-          pieceKeys: row.pieceKeys ?? [],
+          pieces: row.pieces ?? [],
           labeledAt: row.labeledAt,
         })),
     };
@@ -120,7 +122,7 @@ export type DreamerDismissedIntent = {
   targetId: string;
   /** The dismissed proposal's kind; null for an insight or a proposal since deleted. */
   changeKind: DreamerChangeKind | null;
-  pieceKeys: string[];
+  pieces: DreamerPieceRef[];
 };
 
 /** Why people rejected an item: fed back so the Curator does not repeat it. */
@@ -132,7 +134,7 @@ export type DreamerRejectedEdit = {
   target: string | null;
   feedback: string;
   /** The pieces the item cited when it was labeled; none for a legacy label. */
-  pieceKeys: string[];
+  pieces: DreamerPieceRef[];
   labeledAt: Date;
 };
 
@@ -148,8 +150,8 @@ export type DreamerCuratorFeedback = {
  * at least one half). Items that cite nothing are never the same.
  */
 export function sameIntentByPieces(
-  a: readonly string[],
-  b: readonly string[],
+  a: readonly DreamerPieceId[],
+  b: readonly DreamerPieceId[],
 ): boolean {
   const left = new Set(a);
   const right = new Set(b);

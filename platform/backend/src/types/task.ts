@@ -9,6 +9,11 @@ import { schema } from "@/database/schema";
 export type TaskHandlerContext = {
   taskId: string;
   /**
+   * The worker's claim of the task, for a handler that fences its own
+   * writes with it; absent when a handler runs outside the queue.
+   */
+  claim?: TaskClaim;
+  /**
    * Aborts when the worker gives up waiting for in-flight tasks during
    * shutdown. A handler that can stop cleanly should do so and throw
    * TaskInterruptedByShutdownError so the task is re-queued.

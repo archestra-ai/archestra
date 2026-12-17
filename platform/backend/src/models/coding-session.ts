@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
-import db, { schema } from "@/database";
+import db, { schema, type Transaction } from "@/database";
 import type {
   CodingSessionClientId,
   CodingSessionFileEntry,
@@ -244,12 +244,15 @@ class CodingSessionModel {
     return row ?? null;
   }
 
-  static async saveMinerState(params: {
-    id: string;
-    minerState: CodingSessionMinerState;
-  }): Promise<void> {
+  static async saveMinerState(
+    params: {
+      id: string;
+      minerState: CodingSessionMinerState;
+    },
+    tx?: Transaction,
+  ): Promise<void> {
     const sessions = schema.codingSessionsTable;
-    await db
+    await (tx ?? db)
       .update(sessions)
       .set({ minerState: params.minerState })
       .where(eq(sessions.id, params.id));

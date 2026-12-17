@@ -909,6 +909,7 @@ describe("the Miner in batches", () => {
             id: runId,
             claim,
             state,
+            records: [],
             addTokens,
           });
         },
@@ -1232,7 +1233,7 @@ describe("the Miner in batches", () => {
     });
     if (!claimed || !state) throw new Error("no batch stage");
     const { claim } = claimed;
-    await DreamerRunModel.saveState({ id: runId, claim, state });
+    await DreamerRunModel.saveState({ id: runId, claim, state, records: [] });
 
     const crash = new Error("the worker stopped");
     await expect(
@@ -1248,6 +1249,7 @@ describe("the Miner in batches", () => {
             id: runId,
             claim,
             state,
+            records: [],
             addTokens,
           });
         },

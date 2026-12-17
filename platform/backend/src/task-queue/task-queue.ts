@@ -403,6 +403,7 @@ export class TaskQueueService {
       await withDrainScope(() =>
         handler(task.payload as Record<string, unknown>, {
           taskId: task.id,
+          claim: task.claim,
           shutdownSignal: this.shutdownAbort.signal,
         }),
       );

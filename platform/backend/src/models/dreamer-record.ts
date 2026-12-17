@@ -181,6 +181,33 @@ class DreamerRecordModel {
   }
 
   /**
+   * Where and when each of the records is (its repo and day), without its
+   * entries; a tombstoned piece's record is left out, as `findForJob` does.
+   */
+  static async findPlaces(
+    organizationId: string,
+    recordIds: string[],
+  ): Promise<Array<{ id: string; repo: string; day: string }>> {
+    if (recordIds.length === 0) return [];
+    const table = schema.dreamerRecordsTable;
+    return db
+      .select({ id: table.id, repo: table.repo, day: table.day })
+      .from(table)
+      .where(
+        and(
+          eq(table.organizationId, organizationId),
+          inArray(table.id, recordIds),
+          sql`not exists (
+            select 1 from ${schema.dreamerTombstonesTable} t
+            where t.organization_id = ${table.organizationId}
+              and t.user_id = ${table.userId}
+              and t.piece_key = ${table.sessionId}
+          )`,
+        ),
+      );
+  }
+
+  /**
    * Every piece of the organization's people since `since` (`YYYY-MM-DD`),
    * whether or not a run takes its session: each record that is evidence,
    * and each piece the Miner skipped as private (by its session's last day),

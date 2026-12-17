@@ -8,6 +8,7 @@ mod relay;
 mod tools;
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,9 +23,24 @@ use crate::relay::{HostLink, RelayClient};
 use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
 
 /// A turn whose prompt reaches this many tokens summarizes the conversation first: the brief is not
-/// capped, so a large scope grows its history instead. Curator models are expected to hold this
-/// much context plus one more turn of tool output.
-pub const COMPACT_THRESHOLD_TOKENS: u64 = 256_000;
+/// capped, so a large scope grows its history instead.
+pub const MAX_COMPACT_THRESHOLD_TOKENS: u64 = 256_000;
+
+/// Room a turn needs above the threshold: the answer itself plus one more round of tool output.
+pub const COMPACT_RESERVE_TOKENS: u64 = 64_000;
+
+/// `min(256k, window - reserve)`. A window too small to leave the reserve compacts at half of it;
+/// an unknown window gets the cap.
+pub fn compact_threshold(context_window: Option<u64>) -> NonZeroU64 {
+    let tokens = match context_window {
+        None => MAX_COMPACT_THRESHOLD_TOKENS,
+        Some(window) if window > 2 * COMPACT_RESERVE_TOKENS => {
+            (window - COMPACT_RESERVE_TOKENS).min(MAX_COMPACT_THRESHOLD_TOKENS)
+        }
+        Some(window) => window / 2,
+    };
+    NonZeroU64::new(tokens).unwrap_or(NonZeroU64::MIN)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum CuratorError {
@@ -125,7 +141,7 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         RelayClient::new(Arc::clone(&link)).into_arc(),
     )
     .max_turns(input.max_turns.get())
-    .compact_threshold(COMPACT_THRESHOLD_TOKENS)
+    .compact_threshold(compact_threshold(input.context_window_tokens.map(NonZeroU64::get)).get())
     .build();
     config.terminal_tools = vec![FINISH_TOOL.to_owned()];
 
@@ -146,5 +162,20 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
             .unwrap_or_else(|p| p.into_inner())
             .take()
             .ok_or(CuratorError::NoResult),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compaction_threshold_leaves_the_reserve_and_never_passes_the_cap() {
+        let at = |window| compact_threshold(window).get();
+        assert_eq!(at(None), MAX_COMPACT_THRESHOLD_TOKENS);
+        assert_eq!(at(Some(1_000_000)), MAX_COMPACT_THRESHOLD_TOKENS);
+        assert_eq!(at(Some(200_000)), 200_000 - COMPACT_RESERVE_TOKENS);
+        assert_eq!(at(Some(100_000)), 50_000);
+        assert_eq!(at(Some(0)), 1);
     }
 }

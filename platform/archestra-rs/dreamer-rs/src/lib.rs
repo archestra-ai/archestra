@@ -154,8 +154,8 @@ pub fn default_thresholds() -> napi::Result<String> {
     guarded(|| to_json(&Thresholds::default()))
 }
 
-/// The Miner's prompt for one `Part` of a `Session`; `prev_record_json` is the `Record` of the
-/// last accepted review, if any.
+/// The Miner's `Prompt` JSON (`{ "system", "user" }`) for one `Part` of a `Session`;
+/// `prev_record_json` is the `Record` of the last accepted review, if any.
 #[napi]
 pub fn miner_prompt(
     session_json: String,
@@ -166,7 +166,7 @@ pub fn miner_prompt(
         let session: Session = parse(&session_json, "session")?;
         let part: Part = parse(&part_json, "part")?;
         let prev: Option<Record> = parse_optional(prev_record_json.as_deref(), "record")?;
-        Ok(dreamer_core::miner_prompt(&session, part, prev.as_ref()))
+        to_json(&dreamer_core::miner_prompt(&session, part, prev.as_ref()))
     })
 }
 
@@ -501,12 +501,6 @@ pub fn curator_agent_system_prompt(scope: String) -> napi::Result<String> {
         let scope: AgentScope = parse(&serde_json::Value::String(scope).to_string(), "scope")?;
         Ok(dreamer_core::curator_agent_system_prompt(scope))
     })
-}
-
-/// The system prompt of every model call.
-#[napi]
-pub fn system_prompt() -> String {
-    dreamer_core::SYSTEM.to_owned()
 }
 
 /// A short hash of the prompts and the numbers of the pipeline.

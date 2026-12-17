@@ -10,6 +10,7 @@ use dreamer_core::fit::Edit;
 use dreamer_core::sink::Routed;
 use serde::Serialize;
 
+use crate::artifacts::write_atomic;
 use crate::llm::{Stage, StageStats};
 use crate::pipeline::{Models, RunResult};
 
@@ -47,7 +48,6 @@ pub fn write(
     run: &RunResult,
     top: usize,
 ) -> std::io::Result<Written> {
-    std::fs::create_dir_all(out)?;
     let report = Report {
         models: ModelNames {
             miner: &models.miner,
@@ -55,7 +55,7 @@ pub fn write(
             curator: &models.curator,
         },
         stages,
-        total_cost_usd: stages.values().map(|s| s.cost_usd).sum(),
+        total_cost_usd: crate::llm::total_cost(stages),
         run,
     };
     let value = serde_json::to_value(&report).map_err(std::io::Error::other)?;
@@ -65,9 +65,9 @@ pub fn write(
         markdown: out.join(PROPOSALS_MD),
     };
     let json = serde_json::to_string_pretty(&value).map_err(std::io::Error::other)?;
-    std::fs::write(&written.json, json + "\n")?;
-    std::fs::write(&written.html, crate::html::render(&value))?;
-    std::fs::write(&written.markdown, markdown(run, top))?;
+    write_atomic(&written.json, (json + "\n").as_bytes())?;
+    write_atomic(&written.html, crate::html::render(&value).as_bytes())?;
+    write_atomic(&written.markdown, markdown(run, top).as_bytes())?;
     Ok(written)
 }
 

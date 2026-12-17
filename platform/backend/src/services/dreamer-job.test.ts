@@ -147,14 +147,20 @@ function serveModel(
   agent: AgentScript = proposeRule,
 ) {
   const prompts: string[] = [];
+  const systems: string[] = [];
+  const bodies: ProviderRequest[] = [];
   const models: string[] = [];
   const turns: AgentTurn[] = [];
   server.use(
     http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
       const body = (await request.json()) as ProviderRequest;
+      bodies.push(body);
       const prompt =
         body.messages.find(({ role }) => role === "user")?.content ?? "";
       prompts.push(prompt);
+      systems.push(
+        body.messages.find(({ role }) => role === "system")?.content ?? "",
+      );
       models.push(body.model);
       const text = before?.(prompt, body.model);
       if (text !== undefined) return completion(text);
@@ -162,7 +168,10 @@ function serveModel(
       if (body.model === MODEL) {
         const turn = agentTurn(body);
         turns.push(turn);
-        return toolCalls(turn.n, agent(turn));
+        return toolCalls(
+          turn.n,
+          agent(turn).map((call) => (call === FINISH ? finishFor(turn) : call)),
+        );
       }
       throw new Error(`No scripted answer for ${body.model}`);
     }),
@@ -172,6 +181,10 @@ function serveModel(
     /** The model each request went to, in order. */
     models,
     grouper: () => prompts.filter((_, k) => models[k] === GROUPER_MODEL),
+    /** The system prompt of each Grouper request. */
+    grouperSystems: () => systems.filter((_, k) => models[k] === GROUPER_MODEL),
+    /** Every request body, as the provider got it. */
+    bodies,
     /** The Curator agent's turns, as the provider got them. */
     turns,
   };
@@ -182,7 +195,11 @@ type ProviderRequest = {
   messages: Array<{
     role: string;
     content: string;
-    tool_calls?: Array<{ function: { name: string } }>;
+    tool_calls?: Array<{
+      id: string;
+      function: { name: string; arguments: string };
+    }>;
+    tool_call_id?: string;
   }>;
 };
 
@@ -203,6 +220,8 @@ type AgentTurn = {
   brief: AgentBrief;
   /** Each host tool's result, in order: `{ status, ... }`. */
   results: Array<Record<string, unknown> & { status: string }>;
+  /** The insights of the agent's accepted submissions so far. */
+  covered: string[];
 };
 
 type AgentCall = { name: string; args: Record<string, unknown> };
@@ -219,10 +238,28 @@ function agentTurn(body: ProviderRequest): AgentTurn {
       ? [parsed as AgentTurn["results"][number]]
       : [];
   });
+  const accepted = new Set(
+    body.messages.flatMap((message) =>
+      message.role === "tool" &&
+      message.tool_call_id &&
+      (JSON.parse(message.content) as { status?: string }).status === "accepted"
+        ? [message.tool_call_id]
+        : [],
+    ),
+  );
+  const covered = body.messages.flatMap((message) =>
+    (message.tool_calls ?? []).flatMap((call) =>
+      call.function.name === "submit_proposal" && accepted.has(call.id)
+        ? (JSON.parse(call.function.arguments) as { insight_ids: string[] })
+            .insight_ids
+        : [],
+    ),
+  );
   return {
     n: body.messages.filter(({ role }) => role === "assistant").length,
     brief: JSON.parse(fenced?.[1] ?? "{}") as AgentBrief,
     results,
+    covered,
   };
 }
 
@@ -265,7 +302,25 @@ function resolve(brief: AgentBrief, target: object = RULE_TARGET): AgentCall {
   };
 }
 
+/** Stands for {@link finishFor} of the turn in an agent script. */
 const FINISH: AgentCall = { name: "finish_curation", args: { skipped: [] } };
+
+/** Finishes with every insight the agent got no accepted proposal for. */
+function finishFor({ brief, covered }: AgentTurn): AgentCall {
+  const done = new Set(covered);
+  return {
+    name: "finish_curation",
+    args: {
+      skipped: (brief.insights ?? [])
+        .filter(({ insight_id }) => !done.has(insight_id))
+        .map(({ insight_id }) => ({
+          insight_id,
+          category: "not_actionable",
+          detail: "no grounded change",
+        })),
+    },
+  };
+}
 
 /** The default agent: resolves the rule file, proposes one rule, finishes. */
 const proposeRule: AgentScript = ({ n, brief }) => {
@@ -372,7 +427,7 @@ type Fixtures = {
   makeLlmProviderApiKey: (
     organizationId: string,
     secretId: string | null,
-    overrides: { provider: "openai"; baseUrl: string },
+    overrides: { provider: "openai" | "openrouter"; baseUrl: string },
   ) => Promise<{ id: string }>;
 };
 
@@ -725,6 +780,11 @@ describe("handleDreamerRun", () => {
     expect(await runRow(second)).toMatchObject({ status: "done" });
     const grouped = model.grouper();
     expect(grouped).toHaveLength(2);
+    // The instructions are the system prompt, the same for every call; the
+    // user message holds only the call's data.
+    const [system, ...others] = model.grouperSystems();
+    expect(others).toEqual([system]);
+    for (const prompt of grouped) expect(prompt).not.toContain(system);
     const after = await db.select().from(schema.dreamerInsightsTable);
     expect(after).toEqual([
       expect.objectContaining({
@@ -833,6 +893,68 @@ describe("handleDreamerRun", () => {
     expect(proposal).toMatchObject({ sessionsN: 3, sessionsM: 5 });
   });
 
+  test("a Grouper call marks only its instructions, the system prompt, for the provider's cache", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const organizationId = world.organization.id;
+    const secret = await makeSecret({ secret: { apiKey: "test-key" } });
+    const key = await makeLlmProviderApiKey(organizationId, secret.id, {
+      provider: "openrouter",
+      baseUrl: BASE_URL,
+    });
+    const claude = "anthropic/claude-sonnet-4.5";
+    const [run, grouper] = await Promise.all(
+      [MODEL, claude].map((modelId) =>
+        ModelModel.create({
+          provider: "openrouter",
+          modelId,
+          externalId: `openrouter/${modelId}`,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          outputLength: 4096,
+        }),
+      ),
+    );
+    await LlmProviderApiKeyModelLinkModel.linkModelsToApiKey(key.id, [
+      run.id,
+      grouper.id,
+    ]);
+    await DreamerSettingsModel.put({
+      organizationId,
+      minerLlmApiKeyId: null,
+      minerModelId: null,
+      runLlmApiKeyId: key.id,
+      runModelId: run.id,
+      grouperModelId: grouper.id,
+      minerBatch: false,
+      thresholds: (await getDreamerSettings(organizationId)).defaultThresholds,
+    });
+    // No insight: the run ends after the Grouper.
+    const model = serveModel((_, name) => (name === claude ? "{}" : undefined));
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const grouped = model.bodies.filter((body) => body.model === claude);
+    expect(grouped.length).toBeGreaterThan(0);
+    for (const { messages } of grouped) {
+      expect(messages.map(({ role }) => role)).toEqual(["system", "user"]);
+      expect(
+        messages.map((m) => JSON.stringify(m).includes("cache_control")),
+      ).toEqual([true, false]);
+    }
+  });
+
   test("an answer with no JSON twice fails the run, and stores nothing", async ({
     makeOrganization,
     makeUser,
@@ -911,6 +1033,92 @@ describe("handleDreamerRun", () => {
     expect(row.stageTokens).toMatchObject({
       curator: { input: 30, output: 15 },
     });
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]).toMatchObject({ target: "AGENTS.md", sessionsN: 3 });
+  });
+
+  test("a proposal accepted before a compaction is published once, and a restart after it asks the provider nothing again", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const shutdown = new AbortController();
+    const curator: ProviderRequest[] = [];
+    let brief: AgentBrief | undefined;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        const body = (await request.json()) as ProviderRequest & {
+          tools?: unknown[];
+        };
+        if (body.model === GROUPER_MODEL) return completion(GROUPED);
+        curator.push(body);
+        if (!body.tools?.length) {
+          return completion(
+            "<summary>Proposed the deploy-login rule.</summary>",
+          );
+        }
+        const turn = agentTurn(body);
+        brief ??= turn.brief;
+        switch (curator.length) {
+          case 1:
+            return toolCalls(0, [resolve(brief)]);
+          case 2: {
+            // The proposal's turn reports a prompt past the compaction
+            // threshold: the agent summarizes before its next turn.
+            const answer = (await toolCalls(1, [
+              ruleProposal(brief),
+            ]).json()) as Record<string, unknown>;
+            return HttpResponse.json({
+              ...answer,
+              usage: {
+                prompt_tokens: 300_000,
+                completion_tokens: 5,
+                total_tokens: 300_005,
+              },
+            });
+          }
+          case 4:
+            // The worker stops while the first turn after the summary runs.
+            shutdown.abort();
+            return toolCalls(2, [FINISH]);
+          default:
+            return toolCalls(2, [FINISH]);
+        }
+      }),
+    );
+
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    // turn, turn, summary, and the turn after it, which starts from the
+    // summary alone.
+    expect(curator).toHaveLength(4);
+    expect(curator[3].messages.some(({ role }) => role === "assistant")).toBe(
+      false,
+    );
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    // Only the cut-off turn is asked again.
+    expect(curator).toHaveLength(5);
     const proposals = await db.select().from(schema.dreamerProposalsTable);
     expect(proposals).toHaveLength(1);
     expect(proposals[0]).toMatchObject({ target: "AGENTS.md", sessionsN: 3 });
@@ -2174,6 +2382,95 @@ describe("the Curator stage", () => {
     ]);
   });
 
+  test("one person's findings in two repositories keep their setup once in the run's state, and each repository's agent can take an edit to it", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const text = "# Deploy\n\nRun the one deploy script of this setup.\n";
+    await AgentSetupItemModel.replace({
+      owner: { organizationId: world.organization.id, userId: world.alice.id },
+      items: [
+        {
+          kind: "skill",
+          path: "~/.claude/skills/deploy/SKILL.md",
+          label: "deploy",
+          name: "deploy",
+          scope: "personal",
+          description: "",
+          sha256: sha256(text),
+          text,
+        },
+      ],
+    });
+    for (const [sessionId, days, repo] of [
+      ["aaaa1111-0001", 16, REPO],
+      ["bbbb2222-0002", 15, REPO],
+      ["gggg8888-0008", 14, OTHER_REPO],
+      ["hhhh9999-0009", 13, OTHER_REPO],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+        repo,
+      });
+    }
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    // The worker stops at the agent's first call, the plan saved.
+    const shutdown = new AbortController();
+    serveModel((_, used) => {
+      if (used === MODEL) shutdown.abort();
+      return undefined;
+    });
+    await expect(
+      handleDreamerRun(
+        { runId: id },
+        { taskId: "task", shutdownSignal: shutdown.signal },
+      ),
+    ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    const { curator } = (await runRow(id)).state as {
+      curator: {
+        scopes: Array<{ key: string; owners: string[]; context: object }>;
+        setups: Record<string, unknown>;
+      };
+    };
+    expect(curator.scopes.map(({ key, owners }) => [key, owners])).toEqual([
+      ["repo:github.com/acme/app", [world.alice.id]],
+      ["repo:github.com/acme/other", [world.alice.id]],
+    ]);
+    expect(Object.keys(curator.setups)).toEqual([world.alice.id]);
+    // The skill's text is pinned once, not once per scope.
+    expect(
+      JSON.stringify(curator).split("the one deploy script of this setup")
+        .length - 1,
+    ).toBe(1);
+    // Resumed, the readable repository's agent resolves the person's own skill.
+    const ownSkill = { kind: "personal_skill", name: "deploy" };
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0 ? [resolve(brief, ownSkill)] : [FINISH],
+    );
+
+    await handleDreamerRun({ runId: id }, { taskId: "task" });
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    expect(model.turns[1]?.results).toEqual([
+      expect.objectContaining({ status: "resolved", base_text: text }),
+    ]);
+  });
+
   test("two people's finding in a repository goes to the repository, and one agent reads a repository's insights whatever their people", async ({
     makeOrganization,
     makeUser,
@@ -2628,7 +2925,7 @@ describe("the Curator stage, failing", () => {
 });
 
 describe("the Curator stage, resumed", () => {
-  test("a resumed scope whose rejected proposal is no longer rejected is told nothing of it, from its first call", async ({
+  test("a resumed scope whose rejected proposal is no longer rejected is told nothing of it, from its first call, and no longer holds its intent back", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -2701,6 +2998,11 @@ describe("the Curator stage, resumed", () => {
       model.turns.slice(1).map(({ brief }) => brief.rejected_feedback),
     ).toEqual(model.turns.slice(1).map(() => []));
     expect(model.turns.length).toBeGreaterThan(1);
+    // Nor does the sink hold back the dismissal the rejection was: the
+    // rule file resolves for the same intent.
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [resolved] = model.turns.at(-1)?.results ?? [];
+    expect(resolved).toMatchObject({ status: "resolved" });
   });
 
   test("a run stopped between resolving a target and proposing for it proposes against the same base", async ({

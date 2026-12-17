@@ -24,6 +24,8 @@ export interface CuratorScopeInput {
   model: string;
   max_turns: number;
   timeout_secs: number;
+  /** The model's context window; the agent compacts its history below it. */
+  context_window_tokens: number | null;
 }
 
 export const CuratorOutputSchema = z.strictObject({
@@ -96,8 +98,15 @@ const ProviderMetaSchema = z.strictObject({
 });
 export type ProviderMeta = z.infer<typeof ProviderMetaSchema>;
 
+/**
+ * What a model turn is for. A compaction turn that fails does not end the
+ * scope: the agent goes on with its history uncompacted.
+ */
+const TurnPurposeSchema = z.enum(["agent", "compaction"]);
+
 export const ChatTurnRequestSchema = z.strictObject({
   token: z.string(),
+  purpose: TurnPurposeSchema,
   messages: z.array(WireMessageSchema),
   tools: z.array(WireToolSchema),
   toolChoice: WireToolChoiceSchema.optional(),
@@ -181,7 +190,7 @@ export const HostToolRequestSchema = z.strictObject({
  */
 export interface HostToolCall {
   toolCallId: string;
-  /** The model turn (0-based) whose answer made the call. */
+  /** The ordinal of the model turn whose answer made the call. */
   turn: number;
 }
 
@@ -195,20 +204,33 @@ export interface CuratorTurnRecord {
 }
 
 /**
+ * A turn as the store keeps it. A compaction turn that failed is kept too: an
+ * agent started again fails it the same way, so its conversation does not
+ * take another path from there.
+ */
+export type StoredTurn =
+  | { kind: "answered"; turn: CuratorTurnRecord }
+  | { kind: "failed"; reason: CompactionFailure };
+
+export type CompactionFailure = "model_failed" | "truncated" | "unstorable";
+
+/**
  * Where the relay keeps the scope's model turns, so an agent started again
  * after a crash gets each answered turn back instead of a new provider call.
- * `request` hashes the turn's whole conversation: a different conversation
- * at a slot is not answered from the store.
+ * A turn is keyed by its ordinal, the count of model turns the agent asked
+ * for before it: compaction empties the conversation, so the conversation
+ * cannot number its turns. `request` hashes the turn's whole conversation: a
+ * different conversation at an ordinal is not answered from the store.
  */
 export interface CuratorTurnStore {
-  replay(slot: number, request: string): CuratorTurnRecord | undefined;
+  replay(ordinal: number, request: string): StoredTurn | undefined;
   /**
    * Resolves while a turn the store does not have may be paid for; throws
    * (the run is no longer the worker's) before the provider is asked.
    */
   admit(): Promise<void>;
   /** Resolves once the turn is kept; the agent gets it only then. */
-  record(slot: number, request: string, turn: CuratorTurnRecord): Promise<void>;
+  record(ordinal: number, request: string, turn: StoredTurn): Promise<void>;
 }
 
 /** The host side of `resolve_target` and `submit_proposal` for one scope. */

@@ -82,6 +82,48 @@ describe("mineSession", () => {
     });
   });
 
+  test("the Miner's instructions are its system prompt, the only part marked for the provider's cache", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const { organizationId, userId, deviceId } = await setup(
+      { makeOrganization, makeUser, makeSecret, makeLlmProviderApiKey },
+      { provider: "openrouter", modelId: "anthropic/claude-sonnet-4.5" },
+    );
+    const model = serveModel('{"tasks": []}');
+    const first = await upload({
+      organizationId,
+      userId,
+      deviceId,
+      prompts: 3,
+    });
+    await mine(first);
+    // The session grew: a second call, on other data.
+    const second = await upload({
+      organizationId,
+      userId,
+      deviceId,
+      prompts: 5,
+    });
+    await mine(second);
+
+    expect(model.bodies).toHaveLength(2);
+    const [a, b] = model.bodies.map(({ messages }) => messages);
+    for (const messages of [a, b]) {
+      expect(messages.map(({ role }) => role)).toEqual(["system", "user"]);
+      const marked = messages.map((m) =>
+        JSON.stringify(m).includes("cache_control"),
+      );
+      expect(marked).toEqual([true, false]);
+      expect(textOf(messages[1])).not.toContain(textOf(messages[0]));
+    }
+    // Every call sends the same instructions, so the cached prefix is read back.
+    expect(textOf(a[0])).toBe(textOf(b[0]));
+    expect(textOf(a[1])).not.toBe(textOf(b[1]));
+  });
+
   test("a piece that grew is reviewed on from its last review, and keeps the ids it gave", async ({
     makeOrganization,
     makeUser,
@@ -695,14 +737,12 @@ function serveModel(content: string) {
 /** The model, answering each prompt with what `answer` says then. */
 function serveModelBy(answer: () => string) {
   const prompts: string[] = [];
+  const bodies: ProviderBody[] = [];
   server.use(
     http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
-      const body = (await request.json()) as {
-        messages: Array<{ role: string; content: string }>;
-      };
-      prompts.push(
-        body.messages.find(({ role }) => role === "user")?.content ?? "",
-      );
+      const body = (await request.json()) as ProviderBody;
+      bodies.push(body);
+      prompts.push(textOf(body.messages.find(({ role }) => role === "user")));
       return HttpResponse.json({
         id: "chatcmpl-test",
         object: "chat.completion",
@@ -719,33 +759,53 @@ function serveModelBy(answer: () => string) {
       });
     }),
   );
-  return { prompts };
+  return { prompts, bodies };
+}
+
+type ProviderMessage = {
+  role: string;
+  content: string | Array<{ type: string; text?: string }>;
+};
+type ProviderBody = { messages: ProviderMessage[] };
+
+/** A message's text, whether sent as a string or as text parts. */
+function textOf(message: ProviderMessage | undefined): string {
+  const content = message?.content ?? "";
+  return typeof content === "string"
+    ? content
+    : content.map(({ text }) => text ?? "").join("");
 }
 
 /** An organization with a default model, and a person with a connected client. */
-async function setup(fixtures: {
-  makeOrganization: () => Promise<{ id: string }>;
-  makeUser: () => Promise<{ id: string }>;
-  makeSecret: (input: {
-    secret: Record<string, string>;
-  }) => Promise<{ id: string }>;
-  makeLlmProviderApiKey: (
-    organizationId: string,
-    secretId: string,
-    input: { provider: "openai"; baseUrl: string },
-  ) => Promise<{ id: string }>;
-}) {
+async function setup(
+  fixtures: {
+    makeOrganization: () => Promise<{ id: string }>;
+    makeUser: () => Promise<{ id: string }>;
+    makeSecret: (input: {
+      secret: Record<string, string>;
+    }) => Promise<{ id: string }>;
+    makeLlmProviderApiKey: (
+      organizationId: string,
+      secretId: string,
+      input: { provider: "openai" | "openrouter"; baseUrl: string },
+    ) => Promise<{ id: string }>;
+  },
+  route: { provider: "openai" | "openrouter"; modelId: string } = {
+    provider: "openai",
+    modelId: MODEL,
+  },
+) {
   const organizationId = (await fixtures.makeOrganization()).id;
   const userId = (await fixtures.makeUser()).id;
   const secret = await fixtures.makeSecret({ secret: { apiKey: "test-key" } });
   const key = await fixtures.makeLlmProviderApiKey(organizationId, secret.id, {
-    provider: "openai",
+    provider: route.provider,
     baseUrl: BASE_URL,
   });
   const model = await ModelModel.create({
-    provider: "openai",
-    modelId: MODEL,
-    externalId: `openai/${MODEL}`,
+    provider: route.provider,
+    modelId: route.modelId,
+    externalId: `${route.provider}/${route.modelId}`,
     inputModalities: ["text"],
     outputModalities: ["text"],
     outputLength: 4096,

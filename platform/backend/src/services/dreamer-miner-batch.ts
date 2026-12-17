@@ -1,4 +1,3 @@
-import { systemPrompt } from "@archestra/dreamer-rs";
 import config from "@/config";
 import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
@@ -101,7 +100,7 @@ export async function startMinerBatch(params: {
     for (const request of plan?.requests ?? []) {
       const customId = uuidv7();
       batch.requests[customId] = requestEntry(codingSessionId, request);
-      planned.push({ customId, bytes: request.prompt.length });
+      planned.push({ customId, bytes: bytesOf(request) });
     }
   }
   // Sessions already reviewed in full are kept, so the Miner's own calls
@@ -208,7 +207,6 @@ export async function advanceMinerBatch(params: {
     save,
     batch,
     client: key,
-    system: systemPrompt(),
   });
 
   for (const slot of batch.slots) {
@@ -489,7 +487,6 @@ class Step {
       lease: DreamerRunLease;
       batch: MinerBatch;
       client: OpenRouterBatchClient;
-      system: string;
       signal: AbortSignal;
       save: (addTokens?: TokenUsage) => Promise<void>;
     },
@@ -800,7 +797,7 @@ class Step {
         if (!pieces.has(request.pieceKey)) continue;
         const customId = uuidv7();
         batch.requests[customId] = requestEntry(codingSessionId, request);
-        planned.push({ customId, bytes: request.prompt.length });
+        planned.push({ customId, bytes: bytesOf(request) });
       }
     }
     batch.slots.push(...slotsOf(planned));
@@ -815,7 +812,7 @@ class Step {
   private async bodiesOf(
     customIds: string[],
   ): Promise<Array<{ custom_id: string; body: unknown }>> {
-    const { batch, system } = this.params;
+    const { batch } = this.params;
     const bySession = new Map<string, string[]>();
     for (const customId of customIds) {
       const { codingSessionId } = batch.requests[customId];
@@ -846,8 +843,8 @@ class Step {
           body: {
             model: batch.model,
             messages: [
-              { role: "system", content: system },
-              { role: "user", content: request.prompt },
+              { role: "system", content: request.prompt.system },
+              { role: "user", content: request.prompt.user },
             ],
             ...(batch.maxTokens === null
               ? {}
@@ -1283,6 +1280,11 @@ function requestEntry(
     evidenceHash: request.evidenceHash,
     outcome: "pending",
   };
+}
+
+/** The prompt characters a request adds to its batch. */
+function bytesOf(request: MinerRequest): number {
+  return request.prompt.system.length + request.prompt.user.length;
 }
 
 /** The requests in batches under the API's limits, in their order. */

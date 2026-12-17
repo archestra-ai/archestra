@@ -18,7 +18,7 @@ use tokio::net::UnixStream;
 
 use crate::ipc::{
     BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolReply, HostToolRequest,
-    JsonObject, WireMessage, WireTool, WireToolCall, WireToolChoice,
+    JsonObject, TurnPurpose, WireMessage, WireTool, WireToolCall, WireToolChoice,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -159,14 +159,25 @@ impl LLMClient for RelayClient {
         if let Some(fatal) = self.link.fatal() {
             eyre::bail!("stopping after a host failure: {fatal}");
         }
+        // Every agent turn offers the agent's tools (at least its finish tool); nitpicker's
+        // summarizer is the only caller that offers none.
+        let purpose = match completion.tools.is_empty() {
+            true => TurnPurpose::Compaction,
+            false => TurnPurpose::Agent,
+        };
         let request = ChatTurnRequest {
             token: self.link.token.clone(),
+            purpose,
             messages: wire_messages(&completion)?,
             tools: completion.tools.iter().map(wire_tool).collect(),
             tool_choice: completion.tool_choice.as_ref().map(wire_tool_choice),
         };
         let reply: ChatTurnReply = self.link.exchange(&request).await?;
         let response = completion_response(reply)?;
+        // A summary makes no tool calls, and the agent turn's calls may still be pending.
+        if purpose == TurnPurpose::Compaction {
+            return Ok(response);
+        }
         let mut pending = lock(&self.link.pending_calls);
         pending.clear();
         for call in response.tool_calls().unwrap_or_default() {

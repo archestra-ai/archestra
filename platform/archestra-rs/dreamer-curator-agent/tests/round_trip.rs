@@ -217,7 +217,7 @@ fn a_prompt_over_the_threshold_compacts_through_the_relay() {
     let socket = dir.path().join("relay.sock");
     let finish = json!({
         "content": "",
-        "toolCalls": [{"id": "call-2", "name": "finish_curation", "arguments": {"skipped": []}}],
+        "toolCalls": [{"id": "call-2", "name": "finish_curation", "arguments": {"skipped": [{"insight_id": "i-1", "category": "not_actionable", "detail": "vague"}]}}],
         "usage": {"inputTokens": 20, "outputTokens": 5}
     });
     let relay = serve(
@@ -249,11 +249,98 @@ fn a_prompt_over_the_threshold_compacts_through_the_relay() {
     };
     // The summary call offers no tools; the turn after it starts from the summary alone.
     assert_eq!(summarize["tools"], json!([]));
+    assert_eq!(
+        names(&requests, "purpose"),
+        ["agent", "compaction", "agent"]
+    );
     let roles = names(after["messages"].as_array().unwrap(), "role");
     assert!(
         !roles.contains(&"assistant"),
         "roles after compaction: {roles:?}"
     );
+}
+
+#[test]
+fn a_failed_compaction_continues_uncompacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("README.md"), "run tests with make test-db\n").unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let socket = dir.path().join("relay.sock");
+    let failed = json!({"error": "the model call failed"});
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![
+            json!({
+                "content": "",
+                "toolCalls": [{"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}}],
+                "usage": {"inputTokens": 300_000, "outputTokens": 5}
+            }),
+            // In-context summary, then the rendered-transcript retry: both fail.
+            failed.clone(),
+            failed,
+            json!({
+                "content": "",
+                "toolCalls": [{"id": "call-2", "name": "finish_curation", "arguments": {"skipped": [{"insight_id": "i-1", "category": "not_actionable", "detail": "vague"}]}}],
+                "usage": {"inputTokens": 20, "outputTokens": 5}
+            }),
+        ],
+    );
+
+    let output = run_agent(&input(&socket, &root, &commit));
+    let requests = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        names(&requests, "purpose"),
+        ["agent", "compaction", "compaction", "agent"]
+    );
+    let roles = names(requests[3]["messages"].as_array().unwrap(), "role");
+    assert!(roles.contains(&"assistant"), "roles: {roles:?}");
+}
+
+#[test]
+fn finishing_without_an_outcome_for_every_insight_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("relay.sock");
+    let finish = |id: &str, skipped: Value| {
+        json!({
+            "content": "",
+            "toolCalls": [{"id": id, "name": "finish_curation", "arguments": {"skipped": skipped}}],
+            "usage": {"inputTokens": 20, "outputTokens": 5}
+        })
+    };
+    let skip = json!([{"insight_id": "i-1", "category": "no_matching_sink", "detail": "a recurring task"}]);
+    let relay = serve(
+        UnixListener::bind(&socket).unwrap(),
+        vec![finish("call-1", json!([])), finish("call-2", skip.clone())],
+    );
+    let mut personal = input(&socket, dir.path(), "abcdef0");
+    personal.as_object_mut().unwrap().remove("repo_root");
+
+    let output = run_agent(&personal);
+    let requests = relay.join().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let refused = requests[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .unwrap();
+    assert_eq!(refused["isError"], true);
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(printed["skipped"], skip);
 }
 
 #[test]

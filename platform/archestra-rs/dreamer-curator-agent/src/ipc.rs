@@ -71,6 +71,10 @@ pub struct CuratorInput {
     pub max_turns: NonZeroUsize,
     #[serde(default = "default_timeout_secs")]
     pub timeout_secs: NonZeroU64,
+    /// The model's context window, `None` when unknown. The agent compacts its history at
+    /// [`crate::compact_threshold`] of it; the host keeps the value fixed for the scope, so a
+    /// resumed agent compacts at the same turn as the first one did.
+    pub context_window_tokens: Option<NonZeroU64>,
 }
 
 fn default_max_turns() -> NonZeroUsize {
@@ -120,6 +124,8 @@ pub enum SkipReason {
 }
 
 impl SkipReason {
+    /// Every reason, advertised to the model through serde, so the schema spells each value
+    /// the way the decoder reads it.
     pub const ALL: [Self; 5] = [
         Self::AlreadyCovered,
         Self::NoMatchingSink,
@@ -128,13 +134,15 @@ impl SkipReason {
         Self::Dismissed,
     ];
 
-    pub fn as_str(self) -> &'static str {
+    /// Never called: a new reason fails to compile here until it is added to [`Self::ALL`].
+    #[allow(dead_code)]
+    const fn listed(self) {
         match self {
-            Self::AlreadyCovered => "already_covered",
-            Self::NoMatchingSink => "no_matching_sink",
-            Self::NotActionable => "not_actionable",
-            Self::InsufficientAudience => "insufficient_audience",
-            Self::Dismissed => "dismissed",
+            Self::AlreadyCovered
+            | Self::NoMatchingSink
+            | Self::NotActionable
+            | Self::InsufficientAudience
+            | Self::Dismissed => {}
         }
     }
 }
@@ -146,10 +154,20 @@ impl SkipReason {
 #[serde(rename_all = "camelCase")]
 pub struct ChatTurnRequest {
     pub token: BearerToken,
+    pub purpose: TurnPurpose,
     pub messages: Vec<WireMessage>,
     pub tools: Vec<WireTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<WireToolChoice>,
+}
+
+/// What a model turn is for. A failed compaction turn does not end the run: the agent goes on
+/// with its history uncompacted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TurnPurpose {
+    Agent,
+    Compaction,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -7,7 +7,6 @@ import {
   lanesPlan,
   lanesReconcile,
   recordEntries,
-  systemPrompt,
 } from "@archestra/dreamer-rs";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import { embedBatchRaw } from "@/knowledge-base/embedder";
@@ -33,7 +32,7 @@ import {
   runCuratorStage,
 } from "@/services/dreamer-curator";
 import type { CuratorChatParams } from "@/services/dreamer-curator-agent";
-import { dreamerChatTurn } from "@/services/dreamer-llm";
+import { type DreamerPrompt, dreamerChatTurn } from "@/services/dreamer-llm";
 import {
   advanceMinerBatch,
   deleteOrphanMinerBatches,
@@ -882,9 +881,9 @@ type RunScope = {
 };
 
 type EntryRef = { recordId: string; entryId: string; contentHash: string };
-type Call = { id: string; prompt: string };
+type Call = { id: string; prompt: DreamerPrompt };
 type Ask = (params: {
-  prompt: string;
+  prompt: DreamerPrompt;
   signal: AbortSignal;
 }) => Promise<{ text: string; usage: TokenUsage }>;
 type TokenUsage = { inputTokens: number; outputTokens: number };
@@ -1063,7 +1062,7 @@ class Calls {
         {
           runId: scope.runId,
           callId: call.id,
-          promptChars: call.prompt.length,
+          promptChars: call.prompt.system.length + call.prompt.user.length,
           answerChars: answer.length,
           ms: Date.now() - started,
         },
@@ -1181,13 +1180,13 @@ async function resolveModel(
   step: "grouper",
 ): Promise<Ask> {
   const chat = await resolveChat(organizationId, step);
-  const system = systemPrompt();
   // No temperature: the prototype ran `claude -p` with the model's default.
   return async ({ prompt, signal }) => {
     const turn = await dreamerChatTurn({
       ...chat,
-      system,
-      messages: [{ role: "user", content: prompt }],
+      system: prompt.system,
+      messages: [{ role: "user", content: prompt.user }],
+      promptCache: "system",
       abortSignal: AbortSignal.any([
         signal,
         AbortSignal.timeout(CALL_TIMEOUT_MS),

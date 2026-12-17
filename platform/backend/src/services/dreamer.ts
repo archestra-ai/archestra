@@ -502,8 +502,9 @@ class DreamerService {
       targetType,
       targetIds: items.map((item) => item.id),
     });
+    const byTarget = new Map(labels.map((label) => [label.targetId, label]));
     return items.map((item) => {
-      const found = labels.find((label) => label.targetId === item.id);
+      const found = byTarget.get(item.id);
       return {
         ...item,
         label: found

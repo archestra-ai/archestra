@@ -13,7 +13,7 @@ use dreamer_core::sink::{BatchContext, ContentHash, CorpusStats, LivePiece, OrgI
 use dreamer_core::weight::{LineBudget, PieceFriction, WeightConfig, WeightInputs, weight};
 use dreamer_core::{
     AgentScope, CanonicalRepo, Entry, EntryKind, EntryOrigin, GrouperLaneInput, GrouperState,
-    MinerOutcome, MinerPlan, NextIds, PromptLabels, Record, Role, SYSTEM, Thresholds,
+    MinerOutcome, MinerPlan, NextIds, Prompt, PromptLabels, Record, Role, Thresholds,
     curator_agent_system_prompt, miner_prompt, parse_miner_answer, plan_review,
 };
 use dreamer_curator_agent::ipc::{BearerToken, CuratorInput, InsightBrief, InsightId, JsonObject};
@@ -47,6 +47,9 @@ pub struct Config {
     pub jobs: NonZeroUsize,
     pub curator_max_turns: NonZeroUsize,
     pub curator_timeout_secs: NonZeroU64,
+    /// The Curator model's context window in tokens, when OpenRouter lists it: the agent
+    /// compacts its conversation before it runs out.
+    pub curator_context_window: Option<NonZeroU64>,
     /// The people a repository change needs, in place of the production floor (at least 2).
     pub min_people: Option<NonZeroU32>,
     /// Where each stage's answers are kept as they come.
@@ -165,7 +168,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         let (outcome, hash) = match plan {
             MinerPlan::Fresh { part, checkpoint } | MinerPlan::Continue { part, checkpoint } => {
                 let prompt = miner_prompt(&piece.session, part, None);
-                counts.miner_prompt_chars += prompt.len();
+                counts.miner_prompt_chars += prompt.system.len() + prompt.user.len();
                 prompts.push(MinerJob {
                     index: mined.len(),
                     piece: piece.session.id.clone(),
@@ -193,18 +196,18 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         });
     }
     counts.pieces_too_short = mined.len() - prompts.len();
-    eprintln!(
+    llm.note(&format!(
         "{} session files, {} pieces, {} to mine ({} prompt chars)",
         counts.session_files,
         counts.pieces,
         prompts.len(),
         counts.miner_prompt_chars
-    );
+    ));
 
+    llm.begin(Stage::Miner, "pieces", prompts.len());
     for (i, outcome) in mine(&llm, config, prompts).await {
         mined[i].outcome = outcome;
     }
-    eprintln!();
     for m in &mined {
         match &m.outcome {
             PieceOutcome::Record(_) => counts.records += 1,
@@ -258,7 +261,6 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     )?;
 
     let grouped = group(&llm, config, &thresholds, &entries, now, &mut counts).await?;
-    eprintln!();
 
     // Weigh each insight against its scope's corpus, as the sink will.
     let weights = WeightConfig::default();
@@ -390,6 +392,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
         scopes.entry(repo).or_default().push((brief, budget, cited));
     }
     let mut outcomes = Vec::new();
+    llm.begin(Stage::Curator, "scopes", scopes.len());
     for (repo, scope_briefs) in scopes {
         let scope = repo
             .clone()
@@ -431,13 +434,13 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             frozen: personal_frozen.clone(),
         };
         let briefs: Vec<InsightBrief> = scope_briefs.into_iter().map(|(b, _, _)| b).collect();
-        eprintln!(
+        llm.note(&format!(
             "curating {} insights for {}",
             briefs.len(),
             scope_name(repo.as_ref())
-        );
+        ));
         let outcome = curate(&llm, config, repo.as_ref(), ctx, snapshot, briefs).await;
-        eprintln!();
+        llm.advance();
         outcomes.push(outcome);
     }
 
@@ -463,7 +466,7 @@ fn scope_name(repo: Option<&CanonicalRepo>) -> String {
 struct MinerJob {
     index: usize,
     piece: String,
-    prompt: String,
+    prompt: Prompt,
     labels: PromptLabels,
 }
 
@@ -500,7 +503,7 @@ async fn mine<L: Llm>(
             let mut outcome = PieceOutcome::Failed;
             // One retry for an answer without JSON; a transport failure was retried below.
             for _ in 0..2 {
-                let request = ChatRequest::prompt(&model, SYSTEM, job.prompt.clone());
+                let request = ChatRequest::prompt(&model, job.prompt.clone());
                 let reply = match llm.chat(Stage::Miner, request).await {
                     Ok(reply) => reply,
                     Err(e) => {
@@ -538,6 +541,7 @@ async fn mine<L: Llm>(
                     record,
                 },
             );
+            llm.advance();
             (job.index, outcome)
         });
     }
@@ -567,6 +571,7 @@ async fn group<L: Llm>(
     counts.lanes = plan.lanes.len();
     counts.grouper_waves = plan.lanes.iter().map(|l| l.calls.len()).max().unwrap_or(0);
     counts.grouper_calls = plan.lanes.iter().map(|l| l.calls.len()).sum();
+    llm.begin(Stage::Grouper, "calls", counts.grouper_calls);
 
     let dropped = Arc::new(Mutex::new(0usize));
     let mut tasks = JoinSet::new();
@@ -606,7 +611,7 @@ async fn group<L: Llm>(
                     applied: false,
                 };
                 for _ in 0..2 {
-                    let request = ChatRequest::prompt(&model, SYSTEM, call.prompt.clone());
+                    let request = ChatRequest::prompt(&model, call.prompt.clone());
                     let reply = match llm.chat(Stage::Grouper, request).await {
                         Ok(reply) => reply,
                         Err(e) => {
@@ -634,6 +639,7 @@ async fn group<L: Llm>(
                 entry.applied = applied;
                 log.calls.push(entry);
                 artifacts.write(&file, &log);
+                llm.advance();
             }
             let output = state.finish().expect("every call was applied");
             log.output = Some(output.clone());
@@ -765,6 +771,7 @@ async fn curate<L: Llm>(
         model: config.models.curator.clone(),
         max_turns: config.curator_max_turns,
         timeout_secs: config.curator_timeout_secs,
+        context_window_tokens: config.curator_context_window,
     };
     // The agent runs in this process: the binary's main only adds the stdin/stdout shell.
     let result = dreamer_curator_agent::run(input).await;

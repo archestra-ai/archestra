@@ -1,6 +1,11 @@
 import { and, eq } from "drizzle-orm";
 import db, { schema } from "@/database";
-import { dreamerFeedback } from "@/models/dreamer-feedback";
+import { dreamerPieceId } from "@/models/dreamer-evidence";
+import {
+  dreamerFeedback,
+  dreamerIntentPrompt,
+  sameIntent,
+} from "@/models/dreamer-feedback";
 import { dreamerTransaction } from "@/models/dreamer-write";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
@@ -389,6 +394,8 @@ describe("proposals up for review, and what their labels feed back", () => {
       };
       await name(ctx.alice, "s1", { p0: hashes("h2", "h1") });
       await name(ctx.bob, "b2", { t0: hashes("h9") });
+      // Bob's prompts that hash like Alice's: a prompt hash does not name its person.
+      await name(ctx.bob, "b1", { t0: hashes("h1", "h2") });
       const runId = await run();
       const known = await ctx.makeInsight({
         runId,
@@ -407,7 +414,21 @@ describe("proposals up for review, and what their labels feed back", () => {
           { recordId: await ctx.recordId(ctx.bob, "b2"), entryId: "t0" },
         ],
       });
-      for (const insight of [known, partly]) {
+      const hers = await ctx.makeInsight({
+        runId,
+        what: "Hers",
+        entries: [
+          { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+        ],
+      });
+      const his = await ctx.makeInsight({
+        runId,
+        what: "His",
+        entries: [
+          { recordId: await ctx.recordId(ctx.bob, "b1"), entryId: "t0" },
+        ],
+      });
+      for (const insight of [known, partly, hers, his]) {
         expect(
           (await label(ctx.carol, "insight", insight, "bad", "Noise"))
             .statusCode,
@@ -424,10 +445,24 @@ describe("proposals up for review, and what their labels feed back", () => {
         organizationId: ctx.organizationId,
         canonicalRepo: REPO,
       });
-      const promptsOf = (id: string) =>
-        dismissed.find((d) => d.targetId === id)?.prompts;
-      expect(promptsOf(known)).toEqual(["h1", "h2", "h9"]);
-      expect(promptsOf(partly)).toBeNull();
+      const dismissal = (id: string) => {
+        const found = dismissed.find((d) => d.targetId === id);
+        if (!found) throw new Error(`no dismissal of ${id}`);
+        return found;
+      };
+      const of = (user: { id: string }, ...prompts: string[]) =>
+        hashes(...prompts).map((h) => dreamerIntentPrompt(user.id, h));
+      expect(dismissal(known).prompts).toEqual(
+        [...of(ctx.alice, "h1", "h2"), ...of(ctx.bob, "h9")].sort(),
+      );
+      expect(dismissal(partly).prompts).toBeNull();
+      // Equal prompt hashes of two people are not the same intent.
+      const evidence = (id: string) => ({
+        pieces: dismissal(id).pieces.map(dreamerPieceId),
+        prompts: dismissal(id).prompts,
+      });
+      expect(sameIntent(evidence(hers), evidence(his))).toBe(false);
+      expect(sameIntent(evidence(hers), evidence(hers))).toBe(true);
     });
 
     test("a deleted record leaves the labels of the proposals that cite it", async () => {

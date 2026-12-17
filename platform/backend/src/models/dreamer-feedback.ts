@@ -146,7 +146,7 @@ export type DreamerDismissedIntent = {
   target: string | null;
   pieces: DreamerPieceRef[];
   /** The prompts behind the dismissed entries; null when unknown. */
-  prompts: DreamerPromptHash[] | null;
+  prompts: DreamerIntentPrompt[] | null;
 };
 
 /** Why people rejected an item: fed back so the Curator does not repeat it. */
@@ -175,11 +175,27 @@ export type DreamerCuratorFeedback = {
   rejected: DreamerRejectedEdit[];
 };
 
+/**
+ * A prompt as `sameIntent` compares it: of its person. A prompt hash names
+ * the session id, which two people may both upload, so their equal prompts
+ * hash alike; owner-qualified piece ids keep them apart, and so must this.
+ */
+export type DreamerIntentPrompt = string & {
+  readonly __brand: "DreamerIntentPrompt";
+};
+
+export function dreamerIntentPrompt(
+  userId: string,
+  hash: DreamerPromptHash,
+): DreamerIntentPrompt {
+  return `${userId}:${hash}` as DreamerIntentPrompt;
+}
+
 /** What an item rests on, as `sameIntent` compares it. */
 export type DreamerIntentEvidence = {
   pieces: readonly DreamerPieceId[];
   /** The prompts behind its entries; null when a piece's are unknown. */
-  prompts: readonly DreamerPromptHash[] | null;
+  prompts: readonly DreamerIntentPrompt[] | null;
 };
 
 /**
@@ -204,12 +220,13 @@ export function sameIntent(
  */
 export function intentPromptsOf(
   pieces: readonly DreamerPieceSnapshot[],
-): DreamerPromptHash[] | null {
+): DreamerIntentPrompt[] | null {
   if (pieces.length === 0) return null;
-  const prompts = new Set<DreamerPromptHash>();
+  const prompts = new Set<DreamerIntentPrompt>();
   for (const piece of pieces) {
     if (!piece.intentPrompts?.length) return null;
-    for (const prompt of piece.intentPrompts) prompts.add(prompt);
+    for (const prompt of piece.intentPrompts)
+      prompts.add(dreamerIntentPrompt(piece.userId, prompt));
   }
   return [...prompts].sort();
 }

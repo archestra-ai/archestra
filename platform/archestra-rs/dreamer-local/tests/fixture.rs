@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use dreamer_curator_agent::ipc::{WireMessage, WireToolCall};
-use dreamer_local::artifacts::Artifacts;
+use dreamer_local::artifacts::{Artifacts, slug};
 use dreamer_local::llm::{ChatReply, ChatRequest, Llm, LlmError, Metered, Stage, Usage};
 use dreamer_local::local::{SessionQuery, today};
 use dreamer_local::pipeline::{self, Config, Models};
@@ -156,7 +156,7 @@ impl Llm for Scripted {
                 let mut turn = self.curator_turns.lock().unwrap();
                 *turn += 1;
                 assert!(matches!(request.messages[0], WireMessage::System { .. }));
-                let scope = "curator/repo-github-com-acme-demo";
+                let scope = format!("curator/{}", slug("repo:github.com/acme/demo"));
                 assert_eq!(self.written("insights.json")[0]["what"], json!(INSIGHT));
                 assert!(self.written(&format!("{scope}/input.json"))["insights"].is_array());
                 if *turn > 1 {
@@ -250,6 +250,7 @@ fn fixture(min_people: Option<NonZeroU32>) -> Fixture {
         jobs: NonZeroUsize::new(2).unwrap(),
         curator_max_turns: NonZeroUsize::new(10).unwrap(),
         curator_timeout_secs: NonZeroU64::new(60).unwrap(),
+        curator_context_window: None,
         min_people,
         artifacts: Artifacts::create(&tmp.path().join("out")).unwrap(),
     };
@@ -320,7 +321,7 @@ async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_
     assert!(status.stdout.is_empty());
 
     // Every stage's answers stay on disk next to the report.
-    let scope = out.join("curator/repo-github-com-acme-demo");
+    let scope = out.join(format!("curator/{}", slug("repo:github.com/acme/demo")));
     for turn in 1..=5 {
         assert!(scope.join(format!("turn-{turn:03}.json")).is_file());
     }

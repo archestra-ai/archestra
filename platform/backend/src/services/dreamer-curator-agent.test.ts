@@ -17,8 +17,10 @@ import {
 import type {
   CuratorHostTools,
   CuratorScopeInput,
+  CuratorTurnStore,
   HostToolCall,
   ResolveTargetArgs,
+  StoredTurn,
 } from "./dreamer-curator-ipc";
 
 const BASE_URL = "https://llm.test/v1";
@@ -253,12 +255,14 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const first = await sendFrame(relay.socketPath, {
         token: relay.token,
+        purpose: "agent",
         messages: opening,
         tools: [],
       });
       expect(first).not.toHaveProperty("providerMeta");
       const second = await sendFrame(relay.socketPath, {
         token: relay.token,
+        purpose: "agent",
         messages: [
           ...opening,
           {
@@ -300,7 +304,161 @@ describe("startCuratorRelay, turn by turn", () => {
     }
   });
 
-  test("a turn ahead of the relay's record is refused", async () => {
+  test("turns are kept by ordinal: a compaction neither overwrites earlier turns nor, failing, ends the scope; a restart replays all of it", async () => {
+    const provider = serveAnswers(
+      () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
+      // The summary call: the provider refuses it.
+      () => HttpResponse.json({ error: { message: "no" } }, { status: 400 }),
+      () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
+    );
+    const stored = new Map<number, { hash: string; turn: StoredTurn }>();
+    const store: CuratorTurnStore = {
+      replay: (ordinal, hash) => {
+        const kept = stored.get(ordinal);
+        return kept?.hash === hash ? kept.turn : undefined;
+      },
+      admit: async () => {},
+      record: async (ordinal, hash, turn) => {
+        stored.set(ordinal, { hash, turn });
+      },
+    };
+    const opening = [
+      { role: "system", content: "You curate." },
+      { role: "user", content: "the brief" },
+    ];
+    const afterRead = [
+      ...opening,
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "call-1", name: "read_file", arguments: { path: "README.md" } },
+        ],
+      },
+      {
+        role: "tool",
+        toolCallId: "call-1",
+        name: "read_file",
+        content: "# app",
+        isError: false,
+      },
+    ];
+    const conversation = (token: string) => [
+      { token, purpose: "agent", messages: opening, tools: [] },
+      {
+        token,
+        purpose: "compaction",
+        messages: [...afterRead, { role: "user", content: "summarize" }],
+        tools: [],
+      },
+      { token, purpose: "agent", messages: afterRead, tools: [] },
+    ];
+    const replies = async () => {
+      const relay = await startCuratorRelay({
+        chat: chatParams(),
+        hostTools: stubHostTools(),
+        turns: store,
+        abortSignal: new AbortController().signal,
+      });
+      try {
+        const out: unknown[] = [];
+        for (const frame of conversation(relay.token)) {
+          out.push(await sendFrame(relay.socketPath, frame));
+        }
+        expect(relay.failure()).toBeUndefined();
+        return out;
+      } finally {
+        await relay.close();
+      }
+    };
+
+    const first = await replies();
+    expect(first[1]).toHaveProperty("error");
+    expect(first[2]).toMatchObject({
+      toolCalls: [{ id: "call-2", name: "finish_curation" }],
+    });
+    expect([...stored.keys()]).toEqual([0, 1, 2]);
+    expect(stored.get(1)?.turn).toEqual({
+      kind: "failed",
+      reason: "model_failed",
+    });
+
+    // Started again, the agent gets every turn back, the failed summary
+    // included, and the provider is not asked again.
+    const again = await replies();
+    expect(again).toEqual(first);
+    expect(provider.bodies).toHaveLength(3);
+  });
+
+  test("a turn after a compaction is a new ordinal: the turns before it stay kept", async () => {
+    serveAnswers(
+      () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
+      () =>
+        HttpResponse.json({
+          id: "chatcmpl-test",
+          object: "chat.completion",
+          created: 0,
+          model: MODEL,
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: "<summary>read</summary>",
+              },
+              finish_reason: "stop",
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        }),
+      () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
+    );
+    const recorded: number[] = [];
+    const relay = await startCuratorRelay({
+      chat: chatParams(),
+      hostTools: stubHostTools(),
+      turns: {
+        replay: () => undefined,
+        admit: async () => {},
+        record: async (ordinal) => {
+          recorded.push(ordinal);
+        },
+      },
+      abortSignal: new AbortController().signal,
+    });
+    try {
+      const opening = [{ role: "user", content: "the brief" }];
+      await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "agent",
+        messages: opening,
+        tools: [],
+      });
+      await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "compaction",
+        messages: [...opening, { role: "user", content: "summarize" }],
+        tools: [],
+      });
+      const after = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        purpose: "agent",
+        messages: [
+          { role: "user", content: "summary: read" },
+          { role: "user", content: "continue" },
+        ],
+        tools: [],
+      });
+
+      expect(after).toMatchObject({ toolCalls: [{ id: "call-2" }] });
+      expect(recorded).toEqual([0, 1, 2]);
+      expect(relay.failure()).toBeUndefined();
+    } finally {
+      await relay.close();
+    }
+  });
+
+  test("an answer the relay did not give is refused", async () => {
     const provider = serveAnswers();
     const relay = await startCuratorRelay({
       chat: chatParams(),
@@ -310,6 +468,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
+        purpose: "agent",
         messages: [
           { role: "user", content: "the brief" },
           { role: "assistant", content: "made up", toolCalls: [] },
@@ -351,6 +510,7 @@ describe("startCuratorRelay, turn by turn", () => {
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
+          purpose: "agent",
           messages: [{ role: "user", content: "the brief" }],
           tools: [],
         });
@@ -379,6 +539,7 @@ describe("startCuratorRelay, turn by turn", () => {
       try {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
+          purpose: "agent",
           hostTool: "resolve_target",
           toolCallId: "call-1",
           args: {
@@ -425,6 +586,7 @@ describe("startCuratorRelay, turn by turn", () => {
     try {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
+        purpose: "agent",
         messages: [{ role: "user", content: "the brief" }],
         tools: [],
       });
@@ -489,6 +651,7 @@ function scopeInput(): CuratorScopeInput {
     model: MODEL,
     max_turns: 6,
     timeout_secs: 60,
+    context_window_tokens: null,
   };
 }
 

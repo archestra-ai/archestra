@@ -1,6 +1,7 @@
-//! stdout: the paths of report.json, report.html and proposals.md, one per line, on success. Progress and
-//! the summary go to stderr; session content goes to neither. Exit 0 on success, 1 on a
-//! failed run, 2 on bad usage or a missing key.
+//! stdout: the paths of report.json, report.html and proposals.md, one per line, on success; each
+//! run writes them and its stages' answers to a new `run-<UTC time>-<id>` folder under `--out`.
+//! Progress and the summary go to stderr; session content goes to neither. Exit 0 on success, 1
+//! on a failed run, 2 on bad usage, a missing key, or a model without a fixed list price.
 
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 
 use clap::Parser;
 use dreamer_local::artifacts::Artifacts;
-use dreamer_local::llm::{ApiKey, Metered, OpenRouter, prices};
+use dreamer_local::llm::{ApiKey, Metered, OpenRouter, models, total_cost};
 use dreamer_local::local::SessionQuery;
 use dreamer_local::pipeline::{self, Config, Models};
 use dreamer_local::report;
@@ -46,7 +47,8 @@ struct Cli {
     /// OpenRouter model of the Curator; needs tool calling
     #[arg(long, value_name = "MODEL")]
     curator_model: String,
-    /// Where report.json, report.html, proposals.md and each stage's answers go
+    /// Each run makes a new folder here for report.json, report.html, proposals.md and each
+    /// stage's answers
     #[arg(long, default_value = "dreamer-local-out")]
     out: PathBuf,
     /// People a repository change needs [default: the production floor, at least 2, so a solo
@@ -59,6 +61,7 @@ struct Cli {
     /// Proposals shown in proposals.md
     #[arg(long, default_value_t = 20)]
     top: usize,
+    /// Model turns per curator scope
     #[arg(long, default_value = "200")]
     curator_max_turns: NonZeroUsize,
     /// Seconds per curator scope
@@ -75,20 +78,21 @@ const KEY_ENV: &str = "OPENROUTER_API_KEY";
 const KEY_FILE_ENV: &str = "DREAMER_LOCAL_OPENROUTER_KEY";
 
 /// The model client, built before any thread starts: nitpicker reads its key only from the
-/// environment, and a key from `--key-file` is put there just for this and removed again, so
-/// no child process (git) inherits it.
+/// environment, once, here. The key is then taken out of this process's environment, so no
+/// child process (git, here or in the Curator agent) inherits it.
 fn client(cli: &Cli) -> Result<OpenRouter, String> {
-    let Some(path) = &cli.key_file else {
-        let raw = std::env::var(KEY_ENV)
-            .map_err(|_| format!("no key: set {KEY_ENV} or pass --key-file"))?;
-        ApiKey::parse(&raw).ok_or("the OpenRouter key is empty or malformed")?;
-        return OpenRouter::connect(KEY_ENV).map_err(|e| e.to_string());
+    let raw = match &cli.key_file {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read --key-file {}: {e}", path.display()))?,
+        None => std::env::var(KEY_ENV)
+            .map_err(|_| format!("no key: set {KEY_ENV} or pass --key-file"))?,
     };
-    let raw = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read --key-file {}: {e}", path.display()))?;
     let key = ApiKey::parse(&raw).ok_or("the OpenRouter key is empty or malformed")?;
     // SAFETY: called from `main` before the runtime starts, while this is the only thread.
-    unsafe { std::env::set_var(KEY_FILE_ENV, key.expose()) };
+    unsafe {
+        std::env::remove_var(KEY_ENV);
+        std::env::set_var(KEY_FILE_ENV, key.expose());
+    }
     let client = OpenRouter::connect(KEY_FILE_ENV);
     // SAFETY: as above.
     unsafe { std::env::remove_var(KEY_FILE_ENV) };
@@ -122,22 +126,30 @@ fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli, home: PathBuf, llm: OpenRouter) -> ExitCode {
-    let artifacts = match Artifacts::create(&cli.out) {
+    // Before any paid call: a model OpenRouter does not list, or lists without a fixed price,
+    // fails the run for free.
+    let ids = [&cli.miner_model, &cli.grouper_model, &cli.curator_model].map(String::as_str);
+    let listed = match models(&ids).await {
+        Ok(listed) => listed,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let artifacts = match Artifacts::fresh_run(&cli.out) {
         Ok(artifacts) => artifacts,
         Err(e) => {
             eprintln!("cannot write to {}: {e}", cli.out.display());
             return ExitCode::FAILURE;
         }
     };
-    // Before any paid call: a model OpenRouter does not list fails the run for free.
-    let models = [&cli.miner_model, &cli.grouper_model, &cli.curator_model].map(String::as_str);
-    let llm = match prices(&models).await {
-        Ok(prices) => Arc::new(Metered::new(llm.priced(prices))),
-        Err(e) => {
-            eprintln!("{e}");
-            return ExitCode::from(2);
-        }
-    };
+    eprintln!("writing to {}", artifacts.root().display());
+    let curator_context_window = listed
+        .get(&cli.curator_model)
+        .and_then(|m| m.context_length)
+        .and_then(NonZeroU64::new);
+    let prices = listed.into_iter().map(|(id, m)| (id, m.price)).collect();
+    let llm = Arc::new(Metered::new(llm.priced(prices)));
     let config = Config {
         sessions: SessionQuery {
             dir: cli
@@ -158,6 +170,7 @@ async fn run(cli: Cli, home: PathBuf, llm: OpenRouter) -> ExitCode {
         jobs: cli.jobs,
         curator_max_turns: cli.curator_max_turns,
         curator_timeout_secs: cli.curator_timeout,
+        curator_context_window,
         min_people: cli.min_people,
         artifacts,
     };
@@ -166,14 +179,15 @@ async fn run(cli: Cli, home: PathBuf, llm: OpenRouter) -> ExitCode {
     let run = match result {
         Ok(run) => run,
         Err(e) => {
-            let spent: f64 = stages.values().map(|s| s.cost_usd).sum();
+            let spent = total_cost(&stages);
             eprintln!("the run failed: {e} (spent ${spent:.4})");
             return ExitCode::FAILURE;
         }
     };
-    match report::write(&cli.out, &config.models, &stages, &run, cli.top) {
+    let out = config.artifacts.root();
+    match report::write(out, &config.models, &stages, &run, cli.top) {
         Ok(written) => {
-            let spent: f64 = stages.values().map(|s| s.cost_usd).sum();
+            let spent = total_cost(&stages);
             let c = &run.counts;
             eprintln!(
                 "{} records, {} entries, {} insights, {} proposals routed, {} rejected, {} abstained; spent ${spent:.4}",
@@ -193,7 +207,7 @@ async fn run(cli: Cli, home: PathBuf, llm: OpenRouter) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("cannot write the report to {}: {e}", cli.out.display());
+            eprintln!("cannot write the report to {}: {e}", out.display());
             ExitCode::FAILURE
         }
     }

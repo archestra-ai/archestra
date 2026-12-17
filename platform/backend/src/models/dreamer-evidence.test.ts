@@ -836,6 +836,50 @@ describe("dreamerEvidence", () => {
     expect(new Set([first, second, (await read()).version]).size).toBe(3);
   });
 
+  test("a resend that drops an entry's prompts keeps its id but is another version", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = { organizationId, userId, pieceKey: "s1" };
+    const read = () => dreamerEvidence.read({ piece, promptHashes: null });
+    const { record } = cut([prompt(0), prompt(1)]);
+    await dreamerEvidence.publish({
+      piece,
+      record: {
+        ...record,
+        tasks: [{ ...task("t0", "a"), promptHashes: [prompt(1), prompt(0)] }],
+      },
+    });
+    const attributed = await read();
+    // The same text, prompts listed in another order: the same evidence.
+    await dreamerEvidence.publish({
+      piece,
+      record: {
+        ...record,
+        tasks: [{ ...task("t0", "a"), promptHashes: [prompt(0), prompt(1)] }],
+      },
+    });
+    expect((await read()).version).toBe(attributed.version);
+
+    // A CLI resend of the same text without prompts.
+    await publish(piece, [task("t0", "a")]);
+
+    expect(await storedTasks()).toEqual([{ id: "t0", did: "a" }]);
+    expect((await read()).version).not.toBe(attributed.version);
+    expect(
+      await dreamerEvidence.publish({
+        piece,
+        version: attributed.version,
+        record: {
+          ...record,
+          tasks: [{ ...task("t0", "a"), promptHashes: [prompt(0)] }],
+        },
+      }),
+    ).toBe("stale");
+  });
+
   test("a retraction withdraws every prompt its record and its caller know, and takes each record that holds one", async ({
     makeOrganization,
     makeUser,

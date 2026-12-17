@@ -577,23 +577,29 @@ export type DreamerPublishedRecord = Omit<
 };
 
 /**
- * The version of a record's evidence, or of its absence: its entries, and
- * where and when they happened, which support and citations read.
+ * The version of a record's evidence, or of its absence: its entries, the
+ * prompts they come from (which intent similarity reads), and where and when
+ * they happened, which support and citations read. Entry ids follow the text
+ * alone, so a resend that only drops prompts keeps them but not this version.
  */
 export function evidenceVersionOf(
   record: {
     id: string;
     repo: string | null;
     day: string;
-    tasks: DreamerTask[];
-    problems: DreamerProblem[];
+    tasks: DreamerStoredTask[];
+    problems: DreamerStoredProblem[];
   } | null,
 ): DreamerEvidenceVersion {
   if (!record) return "absent" as DreamerEvidenceVersion;
+  const prompts = (entry: { promptHashes?: DreamerPromptHash[] }) =>
+    [...new Set(entry.promptHashes ?? [])].sort().join(",");
   const entries = [
-    ...record.tasks.map((task) => `${task.id}=${taskHash(task)}`),
+    ...record.tasks.map(
+      (task) => `${task.id}=${taskHash(task)}@${prompts(task)}`,
+    ),
     ...record.problems.map(
-      (problem) => `${problem.id}=${problemHash(problem)}`,
+      (problem) => `${problem.id}=${problemHash(problem)}@${prompts(problem)}`,
     ),
   ].sort();
   return `${record.id}:${sha256(JSON.stringify([record.repo, record.day, entries]))}` as DreamerEvidenceVersion;

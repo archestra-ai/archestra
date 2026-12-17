@@ -74,15 +74,18 @@ pub fn build_tools(
     known_insights: BTreeSet<InsightId>,
     result: Arc<Mutex<Option<CuratorOutput>>>,
 ) -> ToolMap {
+    let covered = Arc::new(Mutex::new(BTreeSet::new()));
     let mut tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(ResolveTargetTool {
             link: Arc::clone(link),
         }),
         Arc::new(SubmitProposalTool {
             link: Arc::clone(link),
+            covered: Arc::clone(&covered),
         }),
         Arc::new(FinishTool {
             known_insights,
+            covered,
             result,
         }),
     ];
@@ -681,8 +684,23 @@ async fn relay_host_tool<A, R>(
     args: Value,
 ) -> eyre::Result<String>
 where
-    A: Serialize + DeserializeOwned,
+    A: Serialize + DeserializeOwned + Clone,
     R: Serialize + DeserializeOwned,
+{
+    let (_, result) = relay_host_call::<A, R>(link, host_tool, tool_name, args).await?;
+    Ok(serde_json::to_string_pretty(&result)?)
+}
+
+/// One host-tool call: the arguments as the model gave them, and the host's typed answer.
+async fn relay_host_call<A, R>(
+    link: &HostLink,
+    host_tool: HostToolName,
+    tool_name: &str,
+    args: Value,
+) -> eyre::Result<(A, R)>
+where
+    A: Serialize + DeserializeOwned + Clone,
+    R: DeserializeOwned,
 {
     let raw = match &args {
         Value::Object(raw) => raw.clone(),
@@ -691,10 +709,10 @@ where
     // Bad arguments are the model's to fix; a failed exchange is the host's and ends the run.
     let typed: A = parse_args(args)?;
     match link
-        .call_host_tool::<A, R>(host_tool, tool_name, &raw, typed)
+        .call_host_tool::<A, R>(host_tool, tool_name, &raw, typed.clone())
         .await
     {
-        Ok(result) => Ok(serde_json::to_string_pretty(&result)?),
+        Ok(result) => Ok((typed, result)),
         Err(err) => {
             link.set_fatal(format!("{tool_name}: {err}"));
             Err(err.into())
@@ -743,6 +761,8 @@ impl Tool for ResolveTargetTool {
 
 struct SubmitProposalTool {
     link: Arc<HostLink>,
+    /// The insights of accepted submissions: each has its outcome, so finish must not skip it.
+    covered: Arc<Mutex<BTreeSet<InsightId>>>,
 }
 
 impl Tool for SubmitProposalTool {
@@ -809,14 +829,22 @@ impl Tool for SubmitProposalTool {
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
         let link = Arc::clone(&self.link);
+        let covered = Arc::clone(&self.covered);
         Box::pin(async move {
-            relay_host_tool::<SubmitProposalArgs, SubmitProposalResult>(
+            let (submitted, result) = relay_host_call::<SubmitProposalArgs, SubmitProposalResult>(
                 &link,
                 HostToolName::SubmitProposal,
                 "submit_proposal",
                 args,
             )
-            .await
+            .await?;
+            if let SubmitProposalResult::Accepted { .. } = result {
+                covered
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .extend(submitted.insight_ids);
+            }
+            Ok(serde_json::to_string_pretty(&result)?)
         })
     }
 
@@ -844,7 +872,44 @@ fn target_schema() -> Value {
 
 struct FinishTool {
     known_insights: BTreeSet<InsightId>,
+    covered: Arc<Mutex<BTreeSet<InsightId>>>,
     result: Arc<Mutex<Option<CuratorOutput>>>,
+}
+
+impl FinishTool {
+    /// Every insight ends with exactly one outcome: an accepted proposal, or one skip entry.
+    fn check(&self, output: &CuratorOutput) -> eyre::Result<()> {
+        let covered = self.covered.lock().unwrap_or_else(|p| p.into_inner());
+        let mut seen = BTreeSet::new();
+        for skipped in &output.skipped {
+            let id = &skipped.insight_id;
+            if !self.known_insights.contains(id) {
+                eyre::bail!("unknown insight id {:?}", id.0);
+            }
+            if covered.contains(id) {
+                eyre::bail!(
+                    "insight {:?} has an accepted proposal; do not list it",
+                    id.0
+                );
+            }
+            if !seen.insert(id) {
+                eyre::bail!("insight id {:?} is listed twice", id.0);
+            }
+        }
+        let missing: Vec<&str> = self
+            .known_insights
+            .iter()
+            .filter(|id| !covered.contains(*id) && !seen.contains(id))
+            .map(|id| id.0.as_str())
+            .collect();
+        match missing.is_empty() {
+            true => Ok(()),
+            false => eyre::bail!(
+                "these insights have no accepted proposal and are not listed in skipped: {}",
+                missing.join(", ")
+            ),
+        }
+    }
 }
 
 impl Tool for FinishTool {
@@ -867,7 +932,7 @@ impl Tool for FinishTool {
                                 "insight_id": {"type": "string"},
                                 "category": {
                                     "type": "string",
-                                    "enum": SkipReason::ALL.map(SkipReason::as_str),
+                                    "enum": SkipReason::ALL,
                                     "description": "already_covered: the setup already states it. no_matching_sink: a real pattern no target can carry. not_actionable: no concrete, grounded fix. insufficient_audience: too few people back it for the target it needs. dismissed: a dismissed insight."
                                 },
                                 "detail": {"type": "string"}
@@ -884,18 +949,8 @@ impl Tool for FinishTool {
     }
 
     fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
-        let parsed = parse_args::<CuratorOutput>(args).and_then(|output| {
-            let mut seen = BTreeSet::new();
-            for skipped in &output.skipped {
-                if !self.known_insights.contains(&skipped.insight_id) {
-                    eyre::bail!("unknown insight id {:?}", skipped.insight_id.0);
-                }
-                if !seen.insert(&skipped.insight_id) {
-                    eyre::bail!("insight id {:?} is listed twice", skipped.insight_id.0);
-                }
-            }
-            Ok(output)
-        });
+        let parsed = parse_args::<CuratorOutput>(args)
+            .and_then(|output| self.check(&output).map(|()| output));
         let result = Arc::clone(&self.result);
         Box::pin(async move {
             let output = parsed?;

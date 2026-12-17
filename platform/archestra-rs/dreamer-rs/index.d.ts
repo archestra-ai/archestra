@@ -72,8 +72,8 @@ export declare function lanesReconcile(planJson: string, outputsJson: string, th
 export declare function minerPlan(sessionJson: string, thresholdsJson?: string | undefined | null, checkpointJson?: string | undefined | null): string
 
 /**
- * The Miner's prompt for one `Part` of a `Session`; `prev_record_json` is the `Record` of the
- * last accepted review, if any.
+ * The Miner's `Prompt` JSON (`{ "system", "user" }`) for one `Part` of a `Session`;
+ * `prev_record_json` is the `Record` of the last accepted review, if any.
  */
 export declare function minerPrompt(sessionJson: string, partJson: string, prevRecordJson?: string | undefined | null): string
 
@@ -123,9 +123,6 @@ export declare function sinkResolve(inputJson: string): string
  * ledger unchanged. Fingerprints are SHA-256.
  */
 export declare function sinkSubmit(inputJson: string): string
-
-/** The system prompt of every model call. */
-export declare function systemPrompt(): string
 
 /** `{ weight, budget }` JSON of a `WeightInputs` JSON: `w(I)` and its line budget `B`. */
 export declare function weigh(inputsJson: string, configJson?: string | undefined | null): string

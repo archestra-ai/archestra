@@ -44,9 +44,12 @@ const plan = JSON.parse(dreamer.minerPlan(pieceJson, thresholds, null));
 assert.equal(plan.plan, "fresh");
 assert.deepEqual(plan.part, { from: 0, to: pieces[0].events.length });
 assert.equal(plan.checkpoint.miner_version, dreamer.minerVersion());
-const prompt = dreamer.minerPrompt(pieceJson, JSON.stringify(plan.part), null);
-assert.equal(typeof prompt, "string");
-assert.ok(prompt.includes("and the lint"));
+const prompt = JSON.parse(
+  dreamer.minerPrompt(pieceJson, JSON.stringify(plan.part), null),
+);
+assert.deepEqual(Object.keys(prompt).sort(), ["system", "user"]);
+assert.ok(prompt.user.includes("and the lint"));
+assert.ok(!prompt.system.includes("and the lint"));
 assert.deepEqual(
   JSON.parse(dreamer.minerPlan(pieceJson, null, JSON.stringify(plan.checkpoint))),
   { plan: "up_to_date" },
@@ -128,6 +131,7 @@ let grouper = dreamer.grouperStart(
 );
 const call = JSON.parse(dreamer.grouperNextCall(grouper));
 assert.equal(call.id, `grouper:${lanes[0].id}:0`);
+assert.deepEqual(Object.keys(call.prompt).sort(), ["system", "user"]);
 grouper = dreamer.grouperApply(grouper, call.id, "{}");
 assert.equal(JSON.parse(dreamer.grouperNextCall(grouper)), null);
 const laneOutput = JSON.parse(dreamer.grouperFinish(grouper));
@@ -339,7 +343,6 @@ assert.notEqual(repoPrompt, personalPrompt);
 assert.throws(() => dreamer.curatorAgentSystemPrompt("team"), {
   code: "ARCHESTRA_DREAMER_INVALID_INPUT",
 });
-assert.ok(dreamer.systemPrompt().length > 0);
 assert.match(dreamer.pipelineVersion(), /^[0-9a-f]{12}$/);
 assert.match(dreamer.minerVersion(), /^[0-9a-f]{12}$/);
 assert.notEqual(dreamer.minerVersion(), dreamer.pipelineVersion());

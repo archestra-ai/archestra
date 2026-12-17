@@ -25,12 +25,15 @@ import {
   type DreamerCuratorFeedback,
   type DreamerDismissedIntent,
   type DreamerIntentEvidence,
+  type DreamerIntentPrompt,
   dreamerFeedback,
+  dreamerIntentPrompt,
   sameIntent,
 } from "@/models/dreamer-feedback";
 import DreamerRecordModel from "@/models/dreamer-record";
 import DreamerRunModel from "@/models/dreamer-run";
 import type { DreamerRunLease } from "@/models/dreamer-write";
+import ModelModel from "@/models/model";
 import type { TaskClaim } from "@/types";
 import type {
   DreamerChangeKind,
@@ -48,6 +51,7 @@ import {
   runCuratorAgent,
 } from "./dreamer-curator-agent";
 import type {
+  CompactionFailure,
   CuratorHostTools,
   CuratorOutput,
   CuratorTurnRecord,
@@ -56,6 +60,7 @@ import type {
   ResolveTargetArgs,
   ResolveTargetResult,
   SubmitProposalArgs,
+  StoredTurn,
   SubmitProposalResult,
 } from "./dreamer-curator-ipc";
 import {
@@ -254,9 +259,11 @@ export function curatorDependencies(
  * Check a restored plan's scopes before any of them asks the model again:
  * each rejected feedback item an unfinished scope's agent is told is looked
  * up again, by the same rules that chose it (still rejected, resting on the
- * same records). A scope with one that no longer qualifies loses it and
- * its turns and receipts: its agent starts over from the input it may read
- * now. Whether a scope changed.
+ * same records), and so is each dismissal its sink holds. A scope with one
+ * that no longer qualifies loses it and its turns and receipts: its agent
+ * starts over from the input it may read now. Feedback given since is not
+ * added: the scope keeps the input it was planned with. Whether a scope
+ * changed.
  */
 async function revalidateScopes(
   run: CuratorRun,
@@ -265,7 +272,7 @@ async function revalidateScopes(
   const feedback = new FeedbackCache(run.organizationId, Infinity);
   let changed = false;
   for (const scope of progress.scopes) {
-    if (scope.outcome || scope.rejected.length === 0) continue;
+    if (scope.outcome) continue;
     const kept: RejectedFeedback[] = [];
     for (const item of scope.rejected) {
       const { from } = item;
@@ -278,10 +285,36 @@ async function revalidateScopes(
         from.recordIds.every((id) => now.recordIds.includes(id));
       if (stands) kept.push(item);
     }
-    if (kept.length === scope.rejected.length) continue;
+    // A dismissal is derived from its label alone: it stands while its
+    // repository's feedback still derives it.
+    const standing = new Set<string>();
+    const insightsNow = new Set<string>();
+    const sources = unique(
+      scope.context.dismissals.map((d) => d.canonical_repo),
+    );
+    for (const sourceRepo of sources) {
+      const now = dismissalsOn(await feedback.get(sourceRepo), sourceRepo);
+      for (const d of now.dismissals) standing.add(JSON.stringify(d));
+      for (const id of now.insights) insightsNow.add(id);
+    }
+    const dismissals = scope.context.dismissals.filter((d) =>
+      standing.has(JSON.stringify(d)),
+    );
+    const dismissedInsights = scope.input.dismissed_insight_keys.filter((id) =>
+      insightsNow.has(id),
+    );
+    if (
+      kept.length === scope.rejected.length &&
+      dismissals.length === scope.context.dismissals.length &&
+      dismissedInsights.length === scope.input.dismissed_insight_keys.length
+    ) {
+      continue;
+    }
     changed = true;
     scope.rejected = kept;
     scope.input.rejected_feedback = kept.map((item) => item.wire);
+    scope.context.dismissals = dismissals;
+    scope.input.dismissed_insight_keys = dismissedInsights;
     scope.turns = [];
     scope.receipts = [];
   }
@@ -301,6 +334,12 @@ export type CuratorStageState = {
 export type CuratorProgress = {
   insights: Record<string, InsightPlan>;
   scopes: ScopeProgress[];
+  /**
+   * Each person's own setup, by user id, pinned once for every scope that
+   * may take an edit to it: the state is written on every receipt. Older
+   * states pinned it in each scope's context instead.
+   */
+  setups?: Record<string, PersonalSetup>;
 };
 
 // === internal ===
@@ -357,13 +396,25 @@ type ScopeProgress = {
   insights: string[];
   /** The commit the scope reads, pinned on its first attempt. */
   checkout: { commitSha: string } | null;
-  /** The sink's `BatchContext` without the checkout, pinned at planning. */
-  context: SinkContext;
+  /** The sink's `BatchContext` without the checkout and the setups, pinned at planning. */
+  context: PinnedContext;
+  /** Whose own setups (in `CuratorProgress.setups`) the sink sees; absent in older states. */
+  owners?: string[];
   /** What the agent is told, pinned at planning. */
   input: PinnedInput;
   /** The rejected feedback in `input`, each with what it rests on. */
   rejected: RejectedFeedback[];
-  turns: Array<{ hash: string; turn: CuratorTurnRecord }>;
+  /** By ordinal: the model turns the agent asked for, in order. */
+  turns: Array<
+    | { hash: string; turn: CuratorTurnRecord }
+    | { hash: string; failed: CompactionFailure }
+  >;
+  /**
+   * The model's context window, pinned on the first attempt: the agent
+   * compacts below it, and a resumed agent must compact at the same turn.
+   * Absent until then; `null` when unknown.
+   */
+  contextWindow?: number | null;
   receipts: Receipt[];
   outcome: ScopeOutcome | null;
 };
@@ -441,7 +492,7 @@ type SinkContext = {
   /** Each insight's cited pieces: a draft names its insights and cites only these. */
   insights?: Record<string, string[]>;
   /** The prompts behind each insight's entries, by cited piece. */
-  insight_prompts?: Record<string, Record<string, DreamerPromptHash[]>>;
+  insight_prompts?: Record<string, Record<string, DreamerIntentPrompt[]>>;
   corpus: { eligible_pieces: number; uploaders: number };
   weight: Record<string, never>;
   team_people: number;
@@ -453,6 +504,13 @@ type SinkContext = {
   documented: string[];
   frozen: FrozenTarget[];
 };
+
+/** A scope's pinned `SinkContext`: the owners' setups come from the progress, but older states pinned them here. */
+type PinnedContext = Omit<SinkContext, "personal" | "frozen"> &
+  Partial<Pick<SinkContext, "personal" | "frozen">>;
+
+/** A person's own files, as the sink sees them, with their texts as frozen bases. */
+type PersonalSetup = { inventory: PersonalInventory; frozen: FrozenTarget[] };
 
 type LivePiece = {
   owner: string;
@@ -471,7 +529,7 @@ type DismissedIntent = {
   kind: DreamerChangeKind;
   destination: Destination | null;
   pieces: DreamerPieceId[];
-  prompts: DreamerPromptHash[] | null;
+  prompts: DreamerIntentPrompt[] | null;
 };
 
 type PersonalInventory = {
@@ -594,7 +652,7 @@ type InsightEvidence = {
   entries: CuratorEntry[];
   pieces: DreamerPieceId[];
   /** The prompts behind its entries, by piece; a piece left out has none known. */
-  prompts: Map<DreamerPieceId, DreamerPromptHash[]>;
+  prompts: Map<DreamerPieceId, DreamerIntentPrompt[]>;
   owners: string[];
   days: string[];
   repo: string | null;
@@ -630,7 +688,7 @@ async function planScopes(params: {
         what: insight.what,
         entries,
         pieces: unique(entries.map(pieceOf)),
-        prompts: promptsByPiece(entries),
+        prompts: intentPromptsByPiece(entries),
         owners: unique(entries.map((e) => e.person)),
         days: unique(entries.map((e) => e.day)).sort(),
         repo: repos.size === 1 && repo ? repo : null,
@@ -813,6 +871,7 @@ async function planScopes(params: {
   }
 
   const progress: ScopeProgress[] = [];
+  const setups: Record<string, PersonalSetup> = {};
   for (const [key, scope] of [...scopes.entries()].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
@@ -856,11 +915,12 @@ async function planScopes(params: {
             .filter((insight) => plans[insight.id].audience === "personal")
             .flatMap((insight) => insight.owners),
         ).sort();
-    const setups = await Promise.all(
-      owners.map((owner) =>
-        personalSetup({ organizationId: run.organizationId, owner }),
-      ),
-    );
+    for (const owner of owners) {
+      setups[owner] ??= await personalSetup({
+        organizationId: run.organizationId,
+        owner,
+      });
+    }
     const budget = Math.max(
       0,
       ...kept.map((insight) => plans[insight.id].budget),
@@ -899,12 +959,9 @@ async function planScopes(params: {
         dismissals: fed.dismissals,
         dismissed_fingerprints: [],
         checkout: null,
-        personal: Object.fromEntries(
-          owners.map((owner, k) => [owner, setups[k].inventory]),
-        ),
         documented: [],
-        frozen: setups.flatMap((setup) => setup.frozen),
       },
+      owners,
       input: {
         corpus_stats: {
           eligible_pieces: stats.eligible_pieces,
@@ -921,7 +978,7 @@ async function planScopes(params: {
       outcome: null,
     });
   }
-  return { insights: plans, scopes: progress };
+  return { insights: plans, scopes: progress, setups };
 }
 
 function briefOf(insight: InsightEvidence, plan: InsightPlan): InsightBrief {
@@ -996,21 +1053,9 @@ async function scopeFeedback(params: {
   const dismissedInsights: string[] = [];
   for (const sourceRepo of sources) {
     const found = await feedback.get(sourceRepo);
-    for (const item of found.dismissed) {
-      // A dismissed insight stands for every kind of change.
-      const kinds = item.changeKind ? [item.changeKind] : [...CHANGE_KINDS];
-      const destination = dismissedDestination(item, sourceRepo);
-      for (const kind of kinds) {
-        dismissals.push({
-          canonical_repo: sourceRepo,
-          kind,
-          destination,
-          pieces: item.pieces.map(dreamerPieceId),
-          prompts: item.prompts,
-        });
-      }
-      if (item.targetType === "insight") dismissedInsights.push(item.targetId);
-    }
+    const dismissed = dismissalsOn(found, sourceRepo);
+    dismissals.push(...dismissed.dismissals);
+    dismissedInsights.push(...dismissed.insights);
     for (const item of found.rejected) {
       rejected.push({
         wire: {
@@ -1032,6 +1077,31 @@ async function scopeFeedback(params: {
     rejected,
     dismissedInsights: unique(dismissedInsights),
   };
+}
+
+/** The sink's dismissals of one repository's (or no repository's) feedback, and its dismissed insights. */
+function dismissalsOn(
+  found: DreamerCuratorFeedback,
+  sourceRepo: string | null,
+): { dismissals: DismissedIntent[]; insights: string[] } {
+  const dismissals: DismissedIntent[] = [];
+  const insights: string[] = [];
+  for (const item of found.dismissed) {
+    // A dismissed insight stands for every kind of change.
+    const kinds = item.changeKind ? [item.changeKind] : [...CHANGE_KINDS];
+    const destination = dismissedDestination(item, sourceRepo);
+    for (const kind of kinds) {
+      dismissals.push({
+        canonical_repo: sourceRepo,
+        kind,
+        destination,
+        pieces: item.pieces.map(dreamerPieceId),
+        prompts: item.prompts,
+      });
+    }
+    if (item.targetType === "insight") insights.push(item.targetId);
+  }
+  return { dismissals, insights };
 }
 
 /**
@@ -1075,7 +1145,7 @@ function validSegments(path: string): boolean {
 async function personalSetup(params: {
   organizationId: string;
   owner: string;
-}): Promise<{ inventory: PersonalInventory; frozen: FrozenTarget[] }> {
+}): Promise<PersonalSetup> {
   const items = (
     await AgentSetupItemModel.findForUser({
       organizationId: params.organizationId,
@@ -1161,6 +1231,10 @@ async function runScopeAgent(
   repo: { root: string; commitSha: string; index: CheckoutIndexJson } | null,
 ): Promise<void> {
   const { run, state, scope, save, ledgerWrites } = params;
+  // `null` (unknown) is pinned too: only `undefined` is "not looked up yet".
+  if (scope.contextWindow === undefined) {
+    scope.contextWindow = await contextWindowOf(params.chat);
+  }
   const host = new ScopeHost({ run, state, scope, repo, save, ledgerWrites });
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),
@@ -1174,6 +1248,7 @@ async function runScopeAgent(
       model: params.chat.modelName,
       max_turns: AGENT_MAX_TURNS,
       timeout_secs: AGENT_TIMEOUT_SECS,
+      context_window_tokens: scope.contextWindow,
     },
     chat: params.chat,
     hostTools: host,
@@ -1272,15 +1347,19 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     },
   ) {}
 
-  replay(slot: number, request: string): CuratorTurnRecord | undefined {
+  replay(ordinal: number, request: string): StoredTurn | undefined {
     const { scope } = this.params;
-    const kept = scope.turns[slot];
-    if (kept?.hash === request) return kept.turn;
+    const kept = scope.turns[ordinal];
+    if (kept?.hash === request) {
+      return "failed" in kept
+        ? { kind: "failed", reason: kept.failed }
+        : { kind: "answered", turn: kept.turn };
+    }
     if (kept) {
       // The conversation went another way from here: what came after it is
       // not this conversation's.
-      scope.turns.length = slot;
-      scope.receipts = scope.receipts.filter((r) => r.turn < slot);
+      scope.turns.length = ordinal;
+      scope.receipts = scope.receipts.filter((r) => r.turn < ordinal);
     }
     return undefined;
   }
@@ -1295,23 +1374,30 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   async record(
-    slot: number,
+    ordinal: number,
     request: string,
-    turn: CuratorTurnRecord,
+    stored: StoredTurn,
   ): Promise<void> {
     const { scope } = this.params;
-    scope.turns.length = slot;
-    scope.turns.push({ hash: request, turn });
-    try {
-      await DreamerRunModel.addTokens({
-        ...this.lease(),
-        stage: "curator",
-        usage: turn.usage,
-        call: true,
-      });
-    } catch (error) {
-      this.lost ??= error;
-      throw error;
+    scope.turns.length = ordinal;
+    switch (stored.kind) {
+      case "failed":
+        scope.turns.push({ hash: request, failed: stored.reason });
+        break;
+      case "answered":
+        scope.turns.push({ hash: request, turn: stored.turn });
+        try {
+          await DreamerRunModel.addTokens({
+            ...this.lease(),
+            stage: "curator",
+            usage: stored.turn.usage,
+            call: true,
+          });
+        } catch (error) {
+          this.lost ??= error;
+          throw error;
+        }
+        break;
     }
     await this.persist();
   }
@@ -1505,7 +1591,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   /** The text of a frozen base, when the destination still has it at `hash`. */
   private baseText(destination: Destination, hash: string): string | undefined {
     const name = destinationName(destination);
-    return [...this.params.scope.context.frozen, ...this.frozen].find(
+    return [...this.pinnedSetups().frozen, ...this.frozen].find(
       (f) => f.hash === hash && destinationName(f.destination) === name,
     )?.text;
   }
@@ -1648,7 +1734,32 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         ? { ...repo.index.checkout, facts: [...this.facts] }
         : null,
       documented: unique([...scope.context.documented, ...this.documented]),
-      frozen: [...scope.context.frozen, ...this.frozen],
+      personal: this.pinnedSetups().personal,
+      frozen: [...this.pinnedSetups().frozen, ...this.frozen],
+    };
+  }
+
+  /** The owners' setups the scope was planned with, wherever its state pinned them. */
+  private pinnedSetups(): {
+    personal: Record<string, PersonalInventory>;
+    frozen: FrozenTarget[];
+  } {
+    const { scope, state } = this.params;
+    const setups = (scope.owners ?? []).flatMap((owner) => {
+      const setup = state.curator?.setups?.[owner];
+      return setup ? [[owner, setup] as const] : [];
+    });
+    return {
+      personal: {
+        ...scope.context.personal,
+        ...Object.fromEntries(
+          setups.map(([owner, setup]) => [owner, setup.inventory]),
+        ),
+      },
+      frozen: [
+        ...(scope.context.frozen ?? []),
+        ...setups.flatMap(([, setup]) => setup.frozen),
+      ],
     };
   }
 
@@ -1989,6 +2100,23 @@ function promptsByPiece(
   );
 }
 
+/** `promptsByPiece`, of each piece's person, as `sameIntent` compares them. */
+function intentPromptsByPiece(
+  entries: CuratorEntry[],
+): Map<DreamerPieceId, DreamerIntentPrompt[]> {
+  const owners = new Map(
+    entries.map((entry) => [pieceOf(entry), entry.person]),
+  );
+  return new Map(
+    [...promptsByPiece(entries)].flatMap(([piece, prompts]) => {
+      const owner = owners.get(piece);
+      return owner === undefined
+        ? []
+        : [[piece, prompts.map((hash) => dreamerIntentPrompt(owner, hash))]];
+    }),
+  );
+}
+
 /** The insight's evidence as `sameIntent` compares it. */
 function intentOf(insight: InsightEvidence): DreamerIntentEvidence {
   const known = insight.pieces.every((piece) => insight.prompts.has(piece));
@@ -2005,6 +2133,17 @@ function intentOf(insight: InsightEvidence): DreamerIntentEvidence {
 /** The entry's piece: its session's, of its person. */
 function pieceOf(entry: CuratorEntry): DreamerPieceId {
   return dreamerPieceId({ userId: entry.person, pieceKey: entry.session });
+}
+
+/** The scope model's context window, as the model catalog knows it. */
+async function contextWindowOf(
+  chat: CuratorChatParams,
+): Promise<number | null> {
+  const model = await ModelModel.findByProviderAndModelId(
+    chat.provider,
+    chat.modelName,
+  );
+  return model ? ModelModel.resolveEffectiveContextLength(model) : null;
 }
 
 async function teamPeopleOf(organizationId: string): Promise<number> {

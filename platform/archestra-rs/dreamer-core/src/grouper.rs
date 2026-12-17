@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::entry::{Entry, EntryKind, line, words};
 use crate::lanes::{LaneError, LanePlan};
 use crate::partition::{InsightId, LaneId, LaneOutput, ProblemId};
-use crate::prompts::GROUPER;
+use crate::prompts::{GROUPER, Prompt};
 use crate::search::Search;
 use crate::text::{json_object, objects, raw_str, str_list};
 use crate::{Call, DreamerError, Thresholds};
@@ -193,8 +193,11 @@ impl GrouperState {
             .join("\n");
         Some(Call {
             id: self.call_id(),
-            prompt: format!(
-                "{GROUPER}\n\nINSIGHTS SO FAR:\n{listing}\n\nEARLIER, IN NONE:\n{earlier}\n\nNEW:\n{new}"
+            prompt: Prompt::of(
+                GROUPER,
+                format!(
+                    "INSIGHTS SO FAR:\n{listing}\n\nEARLIER, IN NONE:\n{earlier}\n\nNEW:\n{new}"
+                ),
             ),
         })
     }
@@ -624,7 +627,7 @@ mod tests {
             ]],
         ));
         let call = state.next_call().unwrap();
-        assert!(call.prompt.contains("aaaa:t0") && call.prompt.contains("bbbb:t0"));
+        assert!(call.prompt.user.contains("aaaa:t0") && call.prompt.user.contains("bbbb:t0"));
         assert_eq!(call.id, format!("grouper:{LANE}:0"));
     }
 
@@ -683,7 +686,9 @@ mod tests {
             vec![vec![problem("bbbb:p0", "bbbb", "2026-01-03")]],
         ));
         let call = state.next_call().unwrap();
-        assert!(call.prompt.contains("EARLIER, IN NONE:\n- aaaa:p0"));
+        assert!(call.prompt.user.contains("EARLIER, IN NONE:\n- aaaa:p0"));
+        // The instructions are the system part alone, so every call of a run shares them.
+        assert!(call.prompt.system.contains(GROUPER) && !call.prompt.user.contains(GROUPER));
         assert_eq!(
             state.apply("grouper:other:0", "{}"),
             Err(DreamerError::UnknownCall("grouper:other:0".into()))

@@ -65,6 +65,16 @@ pub fn today() -> Day {
     day_of_epoch_days(i64::try_from(secs / 86_400).unwrap_or(0))
 }
 
+/// Now in UTC as `YYYY-MM-DDTHHMMSSZ`: sorts by time, and is a valid file name everywhere.
+pub fn utc_stamp() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let day = day_of_epoch_days(i64::try_from(secs / 86_400).unwrap_or(0));
+    let s = secs % 86_400;
+    format!("{day}T{:02}{:02}{:02}Z", s / 3600, s / 60 % 60, s % 60)
+}
+
 fn day_of_epoch_days(days: i64) -> Day {
     // Howard Hinnant's civil_from_days; `Day` parses only its wire form.
     let z = days + 719_468;

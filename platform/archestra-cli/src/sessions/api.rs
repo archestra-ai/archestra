@@ -7,11 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use dreamer_core::SkillScope;
 use serde::{Deserialize, Serialize};
 
 use super::store::FileHash;
-use crate::agent_files::setup::{ItemKind, SetupItem};
+use crate::agent_files::setup::{ItemKind, SetupItem, SkillScope};
 use crate::bridge::config::{is_secure_base_url, normalize_base_url};
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::contexts::Context;

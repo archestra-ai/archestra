@@ -1145,13 +1145,23 @@ fn cited_prompts(
     let Some(ids) = insights else {
         return Provenance::Pending;
     };
+    // A piece known for one insight but not another is known only in part: comparing that
+    // part as the whole would miss a dismissal of the rest, so the piece compares as a piece.
     let mut prompts = BTreeSet::new();
     for piece in cited {
-        let own = of(piece, &mut ids.iter());
-        if own.is_empty() {
+        let mut holders = ids
+            .iter()
+            .filter(|id| ctx.insights.get(*id).is_some_and(|ps| ps.contains(piece)))
+            .peekable();
+        if holders.peek().is_none() {
             return Provenance::Unknown;
         }
-        prompts.extend(own);
+        for id in holders {
+            match ctx.insight_prompts.get(id).and_then(|by| by.get(piece)) {
+                Some(own) if !own.is_empty() => prompts.extend(own.iter().cloned()),
+                _ => return Provenance::Unknown,
+            }
+        }
     }
     Provenance::Known(prompts)
 }
@@ -2904,6 +2914,54 @@ mod tests {
             &mut SinkLedger::default(),
             &with(dismissed, false)
         )));
+    }
+
+    #[test]
+    fn a_cited_piece_one_selected_insight_has_no_prompts_for_compares_as_a_piece() {
+        let prompts = |ps: &[&str]| -> BTreeSet<PromptHash> {
+            ps.iter().map(|p| PromptHash((*p).into())).collect()
+        };
+        let ctx = BatchContext {
+            insights: BTreeMap::from([
+                (InsightId("i-a".into()), keyset(&["a1", "b1"])),
+                (InsightId("i-u".into()), keyset(&["a1", "b1"])),
+            ]),
+            // `i-u` came from a record sent without prompts.
+            insight_prompts: BTreeMap::from([(
+                InsightId("i-a".into()),
+                BTreeMap::from([
+                    (key("a1"), prompts(&["a:0"])),
+                    (key("b1"), prompts(&["b:0"])),
+                ]),
+            )]),
+            dismissals: vec![DismissedIntent {
+                canonical_repo: Some(repo()),
+                kind: ChangeKind::Setup,
+                destination: None,
+                pieces: keyset(&["a1", "b1"]),
+                prompts: Some(prompts(&["a:7", "b:5"])),
+            }],
+            ..ctx()
+        };
+        let d = |insights: &[&str]| ProposalDraft {
+            citations: keys(&["a1", "b1"]),
+            insight_ids: insights.iter().map(|i| InsightId((*i).into())).collect(),
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append(".worktrees/\n"),
+            )
+        };
+        // Alone, `i-a`'s prompts are all it rests on, and they are not the dismissed ones.
+        assert!(route(&d(&["i-a"]), &mut SinkLedger::default(), &ctx).is_ok());
+        // With `i-u`, part of the evidence has unknown prompts: the same pieces decide.
+        assert_eq!(
+            abstained(route(&d(&["i-a", "i-u"]), &mut SinkLedger::default(), &ctx)),
+            Abstain::Ineligible {
+                reason: IneligibleReason::Dismissed,
+            }
+        );
     }
 
     #[test]

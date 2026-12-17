@@ -38,7 +38,7 @@ pub use miner::{
     MinerCheckpoint, MinerOutcome, MinerPlan, NextIds, Part, Problem, PromptLabels, Record,
     SkipReason, Task, miner_prompt, parse_miner_answer, plan_review,
 };
-pub use prompts::{AgentScope, SYSTEM, curator_agent_system_prompt};
+pub use prompts::{AgentScope, Prompt, curator_agent_system_prompt};
 pub use render::RENDERER_VERSION;
 pub use repo::{CanonicalRepo, NotCanonical, canonical_repo};
 pub use session::{ClaudeCode, Compaction, Event, Role, Session, SessionSource};
@@ -106,18 +106,18 @@ impl Default for Thresholds {
 
 /// A short hash of the prompt texts and the numbers of the steps: runs with the same version
 /// ran the same pipeline. A test fails when it is out of date.
-pub const PIPELINE_VERSION: &str = "6a11b7b21c6f";
+pub const PIPELINE_VERSION: &str = "c493bd3ca513";
 
 /// The Miner's part of `PIPELINE_VERSION`: a record or checkpoint of another `MINER_VERSION`
 /// is reviewed again from scratch, so changing any other step keeps the Miner's cache.
-pub const MINER_VERSION: &str = "9fc4f16a3989";
+pub const MINER_VERSION: &str = "8b8d5794a4f2";
 
-/// A model call for the host to make: send `prompt` with the `SYSTEM` prompt, then pass the
-/// answer's text to `apply` with `id`.
+/// A model call for the host to make: send `prompt`, then pass the answer's text to `apply`
+/// with `id`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Call {
     pub id: String,
-    pub prompt: String,
+    pub prompt: Prompt,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -143,9 +143,9 @@ impl DreamerError {
 mod tests {
     use super::*;
     use crate::grouper::{CLOSEST, EARLIER_MAX, INSIGHT_SESSIONS, NEEDED_CHARS, PER_CALL};
-    use crate::miner::{MIN_MINUTES, MIN_PROMPTS};
+    use crate::miner::{CHECKPOINT_FORMAT, MIN_MINUTES, MIN_PROMPTS};
     use crate::prompts::{
-        CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, MINER,
+        CURATOR_AGENT, CURATOR_AGENT_PERSONAL, CURATOR_AGENT_REPO, GROUPER, MINER, SYSTEM,
     };
     use crate::render::RENDERER_VERSION;
 
@@ -174,6 +174,7 @@ mod tests {
                 ("MIN_PROMPTS", MIN_PROMPTS),
                 ("MIN_MINUTES", MIN_MINUTES),
                 ("RENDERER_VERSION", RENDERER_VERSION),
+                ("CHECKPOINT_FORMAT", CHECKPOINT_FORMAT),
             ],
         )
     }
@@ -189,6 +190,7 @@ mod tests {
             ("NEEDED_CHARS", NEEDED_CHARS),
             ("TEAM_PEOPLE", TEAM_PEOPLE),
             ("RENDERER_VERSION", RENDERER_VERSION),
+            ("CHECKPOINT_FORMAT", CHECKPOINT_FORMAT),
         ];
         fnv12(
             &[

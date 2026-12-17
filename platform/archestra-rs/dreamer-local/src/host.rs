@@ -23,7 +23,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
-use crate::llm::{ChatRequest, Llm, Metered, Stage};
+use crate::llm::{ChatRequest, Llm, Metered, PromptCache, Stage};
 use crate::local::Snapshot;
 
 /// A frame larger than this is not read: a model turn with the whole history stays far below.
@@ -425,6 +425,7 @@ impl<L: Llm> Relay<L> {
                     messages: request.messages,
                     tools: request.tools,
                     tool_choice: request.tool_choice,
+                    cache: PromptCache::Conversation,
                 },
             )
             .await;

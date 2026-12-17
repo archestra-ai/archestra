@@ -17,7 +17,6 @@ assert.deepEqual(esmKeys, cjsKeys, "every CJS export is a named ESM export");
 const infallible = {
   defaultThresholds: [],
   sinkLedgerNew: [],
-  systemPrompt: [],
   pipelineVersion: [],
   minerVersion: [],
   curatorAgentSystemPrompt: ["repo"],

@@ -33,6 +33,5 @@ module.exports.checkoutIndex = wrapSync(nativeBinding, "checkoutIndex");
 module.exports.checkoutBasePath = wrapSync(nativeBinding, "checkoutBasePath");
 module.exports.groundingLookups = wrapSync(nativeBinding, "groundingLookups");
 module.exports.curatorAgentSystemPrompt = wrapSync(nativeBinding, "curatorAgentSystemPrompt");
-module.exports.systemPrompt = wrapSync(nativeBinding, "systemPrompt");
 module.exports.pipelineVersion = wrapSync(nativeBinding, "pipelineVersion");
 module.exports.minerVersion = wrapSync(nativeBinding, "minerVersion");

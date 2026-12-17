@@ -7,6 +7,7 @@ import {
   type ToolChoice,
   type ToolSet,
 } from "ai";
+import { z } from "zod";
 import { isAnthropicNativeEndpoint } from "@/clients/anthropic-endpoint";
 import type { LLMModel } from "@/clients/llm-client";
 import {
@@ -39,7 +40,26 @@ export interface DreamerTurnInput {
   messages: ModelMessage[];
   tools?: ToolSet;
   toolChoice?: ToolChoice<ToolSet>;
+  /**
+   * Where the provider's cache breakpoints go, at the 5-minute TTL: calls
+   * follow one another within seconds to minutes and each read refreshes the
+   * entry for free, so a 1-hour write (2x input, not 1.25x) would buy nothing.
+   * - `conversation` marks the system prompt, the newest message and the user
+   *   turn before it: for the Curator, whose every turn resends the
+   *   conversation so far.
+   * - `system` marks the system prompt only: for one-shot stages (Miner,
+   *   Grouper), whose instructions are the system prompt and the same for
+   *   every call, while the user message is new each call and never read back.
+   * - `none` (the default) marks nothing.
+   */
+  promptCache?: "none" | "system" | "conversation";
 }
+
+/**
+ * The core's `Prompt` of a one-shot stage: its instructions as the system
+ * prompt, the same for every call, and the call's data as the user message.
+ */
+export type DreamerPrompt = { system: string; user: string };
 
 export interface DreamerToolCall {
   toolCallId: string;
@@ -135,7 +155,7 @@ class DreamerModelStopped extends Error {
 export type DreamerAttempt =
   | {
       ok: true;
-      usage: { inputTokens: number; outputTokens: number };
+      usage: DreamerUsage;
       cost: number | undefined;
       finishReason: DreamerFinishReason;
     }
@@ -143,10 +163,25 @@ export type DreamerAttempt =
       ok: false;
       failure: string;
       billed?: {
-        usage: { inputTokens: number; outputTokens: number };
+        usage: DreamerUsage;
         cost: number | undefined;
       };
     };
+
+/** `inputTokens` counts the whole prompt, cached tokens included. */
+interface DreamerUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cache?: DreamerCacheUsage;
+}
+
+/** Prompt tokens read from or written to the provider's cache. */
+interface DreamerCacheUsage {
+  readTokens: number;
+  writeTokens: number;
+  /** The part of `writeTokens` written at the 1-hour TTL, priced higher. */
+  write1hTokens: number;
+}
 
 /**
  * Write the redacted row of one attempt, keyed by its id: a write retried
@@ -180,7 +215,12 @@ type ProviderResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
 type DreamerFinishReason = "stop" | "tool_calls" | "length" | "content_filter";
 
 type AttemptOutcome =
-  | { ok: true; result: ProviderResult; cost: number | undefined }
+  | {
+      ok: true;
+      result: ProviderResult;
+      cost: number | undefined;
+      cache: DreamerCacheUsage;
+    }
   | { ok: false; error: unknown };
 
 async function callProvider(
@@ -209,30 +249,30 @@ async function callProvider(
         });
         const { inputTokens, outputTokens } = usageOf(result);
         // Cached input has prices of its own: the buckets go apart.
-        const details = result.usage.inputTokenDetails;
-        const cacheReadTokens = details?.cacheReadTokens ?? 0;
-        const cacheWriteTokens = details?.cacheWriteTokens ?? 0;
+        const cache = cacheUsageOf(result);
+        const uncached = uncachedInputTokens({ inputTokens, cache });
         const cost = await calculateKbCost({
           reportedCost: undefined,
           model: params.modelName,
           provider: params.provider,
-          inputTokens:
-            details?.noCacheTokens ??
-            Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens),
+          inputTokens: uncached,
           outputTokens,
-          cacheReadTokens,
-          cacheWriteTokens,
+          cacheReadTokens: cache.readTokens,
+          cacheWriteTokens: cache.writeTokens,
+          cacheWrite1hTokens: cache.write1hTokens,
         });
         metrics.llm.reportKbLlmCall({
           provider: params.provider,
           model: params.modelName,
-          inputTokens,
+          inputTokens: uncached,
           outputTokens,
+          cacheReadTokens: cache.readTokens,
+          cacheWriteTokens: cache.writeTokens,
           durationSeconds: (Date.now() - startTime) / 1000,
           cost,
           source: params.source,
         });
-        return { ok: true, result, cost };
+        return { ok: true, result, cost, cache };
       } catch (error) {
         logger.warn(
           { attemptId, failure: failureOf(error) },
@@ -245,11 +285,11 @@ async function callProvider(
 }
 
 /**
- * The turn's messages behind the system prompt, with cache breakpoints where
- * the provider needs explicit ones (Anthropic, OpenRouter's `anthropic/*`):
- * every Curator turn resends the whole conversation, so its prefix is read
- * from the cache instead of billed again. A copy per request: the kept
- * history carries no markers, so they never pile up past the provider's cap.
+ * The turn's messages behind the system prompt; with `promptCache`, with
+ * cache breakpoints where the provider needs explicit ones (Anthropic,
+ * OpenRouter's `anthropic/*`), so the resent prefix is read from the cache
+ * instead of billed again. A copy per request: the kept history carries no
+ * markers, so they never pile up past the provider's cap.
  */
 function withPromptCache(
   params: Pick<
@@ -258,16 +298,28 @@ function withPromptCache(
   > &
     DreamerTurnInput,
 ): ModelMessage[] {
-  return applyPromptCacheBreakpoints({
-    provider: params.provider,
-    model: params.modelName,
-    messages: [{ role: "system", content: params.system }, ...params.messages],
-    anthropicNativeEndpoint: isAnthropicNativeEndpoint({
+  const system: ModelMessage = { role: "system", content: params.system };
+  const marked = (messages: ModelMessage[]) =>
+    applyPromptCacheBreakpoints({
       provider: params.provider,
       model: params.modelName,
-      baseUrl: params.baseUrl,
-    }),
-  });
+      messages,
+      anthropicNativeEndpoint: isAnthropicNativeEndpoint({
+        provider: params.provider,
+        model: params.modelName,
+        baseUrl: params.baseUrl,
+      }),
+      oneHourTtl: false,
+    });
+  switch (params.promptCache ?? "none") {
+    case "none":
+      return [system, ...params.messages];
+    // Marked alone, the system prompt is the last (so marked) message.
+    case "system":
+      return [...marked([system]), ...params.messages];
+    case "conversation":
+      return marked([system, ...params.messages]);
+  }
 }
 
 function rowOf(
@@ -294,8 +346,9 @@ function rowOf(
     return {
       ...base,
       response: { error: outcome.failure } as InteractionResponse,
-      inputTokens: outcome.billed?.usage.inputTokens ?? 0,
-      outputTokens: outcome.billed?.usage.outputTokens ?? 0,
+      ...(outcome.billed
+        ? tokenColumnsOf(outcome.billed.usage)
+        : { inputTokens: 0, outputTokens: 0 }),
       cost: outcome.billed?.cost?.toFixed(10) ?? null,
     };
   }
@@ -325,10 +378,28 @@ function rowOf(
         total_tokens: inputTokens + outputTokens,
       },
     } as InteractionResponse,
-    inputTokens,
-    outputTokens,
+    ...tokenColumnsOf(outcome.usage),
     cost: outcome.cost?.toFixed(10) ?? null,
   };
+}
+
+/** The row keeps uncached input apart from cache reads and writes, as the proxy's rows do. */
+function tokenColumnsOf(usage: DreamerUsage) {
+  return {
+    inputTokens: uncachedInputTokens(usage),
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cache?.readTokens ?? null,
+    cacheWriteTokens: usage.cache?.writeTokens ?? null,
+    cacheWrite1hTokens: usage.cache?.write1hTokens ?? null,
+  };
+}
+
+function uncachedInputTokens(
+  usage: Pick<DreamerUsage, "inputTokens" | "cache">,
+): number {
+  const cached =
+    (usage.cache?.readTokens ?? 0) + (usage.cache?.writeTokens ?? 0);
+  return Math.max(0, usage.inputTokens - cached);
 }
 
 function attemptOf(outcome: AttemptOutcome): DreamerAttempt {
@@ -338,12 +409,15 @@ function attemptOf(outcome: AttemptOutcome): DreamerAttempt {
     return {
       ok: false,
       failure: failureOf(new DreamerModelStopped(outcome.result.finishReason)),
-      billed: { usage: usageOf(outcome.result), cost: outcome.cost },
+      billed: {
+        usage: { ...usageOf(outcome.result), cache: outcome.cache },
+        cost: outcome.cost,
+      },
     };
   }
   return {
     ok: true,
-    usage: usageOf(outcome.result),
+    usage: { ...usageOf(outcome.result), cache: outcome.cache },
     cost: outcome.cost,
     finishReason,
   };
@@ -372,6 +446,31 @@ function usageOf(result: ProviderResult) {
     outputTokens: result.usage.outputTokens ?? 0,
   };
 }
+
+function cacheUsageOf(result: ProviderResult): DreamerCacheUsage {
+  const details = result.usage.inputTokenDetails;
+  const writeTokens = details?.cacheWriteTokens ?? 0;
+  // The SDK sums writes of every TTL; Anthropic's raw usage splits them.
+  const split = AnthropicCacheSplit.safeParse(
+    result.providerMetadata?.anthropic?.usage,
+  );
+  return {
+    readTokens: details?.cacheReadTokens ?? 0,
+    writeTokens,
+    write1hTokens: split.success
+      ? Math.min(
+          split.data.cache_creation.ephemeral_1h_input_tokens,
+          writeTokens,
+        )
+      : 0,
+  };
+}
+
+const AnthropicCacheSplit = z.object({
+  cache_creation: z.object({
+    ephemeral_1h_input_tokens: z.number().int().nonnegative(),
+  }),
+});
 
 /** Rate limits, provider outages and lost connections pass; the rest stays. */
 function isTransient(error: unknown): boolean {

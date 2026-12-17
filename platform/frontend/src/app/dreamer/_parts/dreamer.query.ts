@@ -35,6 +35,12 @@ export type DreamerRun = {
 
 export type DreamerChangeKind = "rule" | "skill_edit" | "new_skill" | "setup";
 export type DreamerScope = "personal" | "team";
+export type DreamerSkipReason =
+  | "already_covered"
+  | "no_matching_sink"
+  | "not_actionable"
+  | "insufficient_audience"
+  | "dismissed";
 export type DreamerLabelTarget = "insight" | "proposal";
 export type DreamerLabelValue = "good" | "bad";
 
@@ -106,6 +112,8 @@ export type DreamerLesson = {
   skill: string | null;
   scope: DreamerScope;
   whyNone: string | null;
+  /** The curator's category of `whyNone`; null when it gave none. */
+  whyNoneCategory: DreamerSkipReason | null;
   entries: DreamerEntry[];
 };
 

@@ -8,7 +8,6 @@ import {
   parseMinerAnswer,
   readClaudeCodeSession,
   sessionPieces,
-  systemPrompt,
 } from "@archestra/dreamer-rs";
 import type { SupportedProvider } from "@archestra/shared";
 import { createDirectLLMModel } from "@/clients/llm-client";
@@ -21,7 +20,7 @@ import {
   dreamerPromptHash,
 } from "@/models/dreamer-evidence";
 import type { DreamerRunLease } from "@/models/dreamer-write";
-import { dreamerChatTurn } from "@/services/dreamer-llm";
+import { type DreamerPrompt, dreamerChatTurn } from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
@@ -80,7 +79,7 @@ export type MinerSessionOutcome = "succeeded" | "skipped";
 
 /** One call to the Miner's model: `resolveMiner` makes it. */
 export type MinerAsk = (params: {
-  prompt: string;
+  prompt: DreamerPrompt;
   signal: AbortSignal;
 }) => Promise<MinerAnswer>;
 
@@ -198,7 +197,7 @@ export async function minerRequests(
 /** A model call the Miner needs for one piece. */
 export type MinerRequest = {
   pieceKey: string;
-  prompt: string;
+  prompt: DreamerPrompt;
   /** The events the call reviews. */
   part: { from: number; to: number };
   /** Of the prompt, the record it goes on from and the id floor. */
@@ -307,7 +306,7 @@ type PendingReview = {
   day: string;
   plan: Extract<CoreMinerPlan, { plan: "continue" | "fresh" }>;
   pieceJson: string;
-  prompt: string;
+  prompt: DreamerPrompt;
   prev: string | undefined;
   floor: string | undefined;
 };
@@ -376,7 +375,9 @@ async function planPiece(
         day,
         plan,
         pieceJson,
-        prompt: minerPrompt(pieceJson, JSON.stringify(plan.part), prev),
+        prompt: JSON.parse(
+          minerPrompt(pieceJson, JSON.stringify(plan.part), prev),
+        ) as DreamerPrompt,
         prev,
         floor: idFloor ? JSON.stringify(idFloor) : undefined,
       };
@@ -390,7 +391,8 @@ function requestOf(pending: PendingReview): MinerRequest {
     prompt: pending.prompt,
     part: pending.plan.part,
     inputHash: hashOf([
-      pending.prompt,
+      pending.prompt.system,
+      pending.prompt.user,
       pending.prev ?? "",
       pending.floor ?? "",
     ]),
@@ -563,20 +565,25 @@ function idFloorOf(
 /**
  * The prompts of each piece, by their place in the whole session: the same
  * prompt hashes alike in whichever piece it is cut into, and a prompt typed
- * again hashes apart. The pieces are the session's events in order.
+ * again hashes apart. A place is the piece's `first_prompt` plus the
+ * prompt's index in the piece, as the core labels the Miner's prompts and
+ * `promptsOf` reads them back.
  */
 function promptHashesOf(
   sessionId: string,
   pieces: CoreSession[],
 ): Map<string, DreamerPromptHash[]> {
-  let position = 0;
   return new Map(
     pieces.map((piece) => [
       piece.id,
       piece.events
         .filter(({ role }) => role === "user")
-        .map(({ text }) =>
-          dreamerPromptHash({ sessionId, position: position++, text }),
+        .map(({ text }, k) =>
+          dreamerPromptHash({
+            sessionId,
+            position: piece.first_prompt + k,
+            text,
+          }),
         ),
     ]),
   );
@@ -693,7 +700,6 @@ export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
     chatApiKeyId: miner.keyId,
     vertexAiSettings: miner.vertexAiSettings,
   });
-  const system = systemPrompt();
   return async ({ prompt, signal }) => {
     const turn = await dreamerChatTurn({
       source: "dreamer:miner",
@@ -701,8 +707,9 @@ export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
       model: llm,
       modelName: miner.modelName,
       baseUrl: miner.baseUrl,
-      system,
-      messages: [{ role: "user", content: prompt }],
+      system: prompt.system,
+      messages: [{ role: "user", content: prompt.user }],
+      promptCache: "system",
       maxOutputTokens: miner.maxOutputTokens,
       abortSignal: AbortSignal.any([
         signal,

@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::entry::{Entry, EntryKind, EntryOrigin, project};
 use crate::hash::fields_hash;
-use crate::prompts::MINER;
+use crate::prompts::{MINER, Prompt};
 use crate::render::render_events;
 use crate::repo::canonical_repo;
 use crate::session::{Event, Role, Session};
@@ -21,6 +21,8 @@ use crate::{DreamerError, MINER_VERSION, Thresholds};
 // Thresholds of the Miner. The numbers are psylocibin's defaults (src/config.rs).
 pub(crate) const MIN_PROMPTS: usize = 2; // a session gets a record from this many typed prompts,
 pub(crate) const MIN_MINUTES: usize = 1; // and when it lasted this many minutes
+/// What a checkpoint's hash covers; 2 added the piece's `first_prompt`.
+pub(crate) const CHECKPOINT_FORMAT: usize = 2;
 
 /// One review of a piece: its events `from..to`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,7 +231,7 @@ pub fn plan_review(
     let covered = last.filter(|c| {
         c.miner_version == MINER_VERSION
             && c.events <= total
-            && events_hash(&session.events[..c.events]) == c.hash
+            && events_hash(session.first_prompt, &session.events[..c.events]) == c.hash
     });
     if let Some(last) = covered {
         return match last.events == total {
@@ -253,12 +255,17 @@ fn checkpoint(session: &Session) -> MinerCheckpoint {
     MinerCheckpoint {
         miner_version: MINER_VERSION.to_owned(),
         events: session.events.len(),
-        hash: events_hash(&session.events),
+        hash: events_hash(session.first_prompt, &session.events),
     }
 }
 
-fn events_hash(events: &[Event]) -> ContentHash {
-    let mut fields: Vec<&str> = Vec::with_capacity(events.len() * 3);
+/// The piece's events and where its prompts start in the whole session: a record's prompt
+/// positions are `first_prompt` plus a local index, so a piece whose prompts moved is reviewed
+/// again, not kept with positions that now name other prompts.
+fn events_hash(first_prompt: usize, events: &[Event]) -> ContentHash {
+    let head = format!("{CHECKPOINT_FORMAT}:{first_prompt}");
+    let mut fields: Vec<&str> = Vec::with_capacity(events.len() * 3 + 1);
+    fields.push(&head);
     for e in events {
         fields.push(match e.role {
             Role::User => "user",
@@ -275,15 +282,18 @@ fn events_hash(events: &[Event]) -> ContentHash {
 }
 
 /// The Miner's prompt for one part. `prev` is the record of the last accepted review, if any.
-pub fn miner_prompt(session: &Session, part: Part, prev: Option<&Record>) -> String {
+pub fn miner_prompt(session: &Session, part: Part, prev: Option<&Record>) -> Prompt {
     let (events, ran, done) = events_of(session, part);
     let record = match prev {
         Some(r) => python_json(&RecordView::of(r)),
         None => "(none)".to_owned(),
     };
-    format!(
-        "{MINER}\n\nSESSION (since the last review):\n{}\n\nRECORD FROM THE LAST REVIEW:\n{record}\n",
-        render(session, &events, &ran, done)
+    Prompt::of(
+        MINER,
+        format!(
+            "SESSION (since the last review):\n{}\n\nRECORD FROM THE LAST REVIEW:\n{record}\n",
+            render(session, &events, &ran, done)
+        ),
     )
 }
 
@@ -702,6 +712,29 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_whose_prompts_moved_in_the_session_is_reviewed_again() {
+        let s = session(3);
+        let last = reviewed(&s);
+        let moved = Session {
+            first_prompt: 1,
+            ..s.clone()
+        };
+        assert!(matches!(
+            plan_review(&moved, &Thresholds::default(), Some(&last)),
+            MinerPlan::Fresh {
+                part: Part { from: 0, to: 3 },
+                ..
+            }
+        ));
+        let mut grown = moved;
+        grown.events.push(assistant("more"));
+        assert!(matches!(
+            plan_review(&grown, &Thresholds::default(), Some(&last)),
+            MinerPlan::Fresh { .. }
+        ));
+    }
+
+    #[test]
     fn another_miner_version_reviews_the_whole_piece_again() {
         let s = session(3);
         let mut last = reviewed(&s);
@@ -852,9 +885,8 @@ mod tests {
         );
         let prev = record(r#"{"tasks": [{"id": "", "did": "ran a release"}]}"#, None);
 
-        let prompt = miner_prompt(&s, Part { from: 11, to: 13 }, Some(&prev));
+        let prompt = miner_prompt(&s, Part { from: 11, to: 13 }, Some(&prev)).user;
 
-        assert!(prompt.starts_with(MINER));
         assert!(prompt.contains("SKILLS THAT RAN: release\n"));
         assert!(prompt.contains(
             "[... the first 10 prompts were reviewed before ...]\n[U10]: prompt 10\n[U11]: prompt 11\n"
@@ -866,6 +898,20 @@ mod tests {
     }
 
     #[test]
+    fn the_instructions_are_the_system_part_and_the_same_for_every_call() {
+        // A provider caches only an unchanged prefix: the instructions go in the system part,
+        // identical for every session, and the user part holds only this call's data.
+        let a = miner_prompt(&session(3), Part { from: 0, to: 3 }, None);
+        let prev = record(r#"{"tasks": [{"id": "", "did": "ran a release"}]}"#, None);
+        let b = miner_prompt(&session(12), Part { from: 11, to: 13 }, Some(&prev));
+
+        assert_eq!(a.system, b.system);
+        assert_ne!(a.user, b.user);
+        assert!(a.system.contains(MINER));
+        assert!(!a.user.contains(MINER) && !b.user.contains(MINER));
+    }
+
+    #[test]
     fn a_later_piece_labels_its_prompts_by_their_place_in_the_whole_session() {
         // The second piece of a session whose first piece had 5 prompts, reviewed from its
         // third prompt on.
@@ -874,7 +920,7 @@ mod tests {
             ..session(4)
         };
         let part = Part { from: 2, to: 4 };
-        let prompt = miner_prompt(&piece, part, None);
+        let prompt = miner_prompt(&piece, part, None).user;
         assert!(prompt.contains("\n[U7]: prompt 2\n[U8]: prompt 3\n"));
         assert!(!prompt.contains("[U6]"));
         assert_eq!(

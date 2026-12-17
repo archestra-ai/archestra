@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import { describe, expect, test } from "vitest";
 import { createDirectLLMModel } from "@/clients/llm-client";
 import db, { schema } from "@/database";
-import { InteractionModel } from "@/models";
+import { InteractionModel, ModelModel } from "@/models";
 import { useMswServer } from "@/test/msw";
 import { dreamerChatTurn } from "./dreamer-llm";
 
@@ -184,17 +184,49 @@ describe("dreamerChatTurn", () => {
     {
       provider: "openrouter" as const,
       modelName: "anthropic/claude-sonnet-4.5",
-      marked: true,
+      promptCache: "conversation" as const,
+      marked: { system: true, newest: true },
+    },
+    // A one-shot stage (Miner, Grouper): its instructions, not its data.
+    {
+      provider: "openrouter" as const,
+      modelName: "anthropic/claude-sonnet-4.5",
+      promptCache: "system" as const,
+      marked: { system: true, newest: false },
+    },
+    {
+      provider: "openrouter" as const,
+      modelName: "anthropic/claude-sonnet-4.5",
+      promptCache: "none" as const,
+      marked: { system: false, newest: false },
+    },
+    {
+      provider: "openrouter" as const,
+      modelName: "anthropic/claude-sonnet-4.5",
+      promptCache: undefined,
+      marked: { system: false, newest: false },
     },
     {
       provider: "openrouter" as const,
       modelName: "openai/gpt-5-mini",
-      marked: false,
+      promptCache: "conversation" as const,
+      marked: { system: false, newest: false },
     },
-    { provider: "openai" as const, modelName: MODEL, marked: false },
+    {
+      provider: "openai" as const,
+      modelName: MODEL,
+      promptCache: "conversation" as const,
+      marked: { system: false, newest: false },
+    },
+    {
+      provider: "openai" as const,
+      modelName: MODEL,
+      promptCache: "system" as const,
+      marked: { system: false, newest: false },
+    },
   ])(
-    "$provider $modelName: cache markers on the system prompt and the newest message: $marked",
-    async ({ provider, modelName, marked }) => {
+    "$provider $modelName, $promptCache: cache markers on the system prompt and the newest message: $marked",
+    async ({ provider, modelName, promptCache, marked }) => {
       const served = serveAnswers(() => completion({ content: "answer" }));
       const history: ModelMessage[] = [
         userMessage(),
@@ -202,20 +234,97 @@ describe("dreamerChatTurn", () => {
         { role: "user", content: "the newest message" },
       ];
 
-      await dreamerChatTurn(turnParams(history, { provider, modelName }));
+      await dreamerChatTurn({
+        ...turnParams(history, { provider, modelName }),
+        promptCache,
+      });
 
       const [body] = served.bodies;
-      const markers = (message: Record<string, unknown>) =>
-        JSON.stringify(message).includes('"cache_control"');
-      const withMarker = body.messages.map(markers);
+      const withMarker = body.messages.map((message) =>
+        JSON.stringify(message).includes('"cache_control"'),
+      );
       expect(body.messages[0]).toMatchObject({ role: "system" });
-      expect(withMarker[0]).toBe(marked);
-      expect(withMarker.at(-1)).toBe(marked);
-      if (!marked) expect(JSON.stringify(body)).not.toContain("cache_control");
+      expect(withMarker[0]).toBe(marked.system);
+      expect(withMarker.at(-1)).toBe(marked.newest);
+      if (!marked.system && !marked.newest) {
+        expect(JSON.stringify(body)).not.toContain("cache_control");
+      }
       // The caller's history is left without markers.
       expect(JSON.stringify(history)).not.toContain("cache");
     },
   );
+
+  test("a Curator turn on Anthropic caches at the 5-minute TTL; its row keeps cache tokens apart and costs them", async () => {
+    await ModelModel.create({
+      externalId: `anthropic/${CLAUDE}`,
+      provider: "anthropic",
+      modelId: CLAUDE,
+      inputModalities: null,
+      outputModalities: null,
+      customPricePerMillionInput: "3.00",
+      customPricePerMillionOutput: "15.00",
+      customPricePerMillionCacheRead: "0.30",
+      customPricePerMillionCacheWrite: "3.75",
+    });
+    const served = serveAnthropic({ read: 1_000_000, write5m: 200_000 });
+    const history: ModelMessage[] = [
+      userMessage(),
+      { role: "assistant", content: "earlier answer" },
+      { role: "user", content: "the newest message" },
+    ];
+
+    const turn = await dreamerChatTurn({
+      ...anthropicTurnParams(history),
+      promptCache: "conversation",
+    });
+
+    const [body] = served.bodies;
+    const markers = [
+      ...body.system,
+      ...body.messages.flatMap(({ content }) => content),
+    ].flatMap(({ cache_control }) => (cache_control ? [cache_control] : []));
+    // A model that takes the 1-hour TTL still gets the 5-minute one.
+    expect(markers.length).toBeGreaterThan(0);
+    expect(markers).toEqual(markers.map(() => ({ type: "ephemeral" })));
+    // The turn reports the whole prompt; the row splits it as the proxy does.
+    expect(turn.usage).toEqual({ inputTokens: 1_200_010, outputTokens: 5 });
+    const [row] = await dreamerRows();
+    expect(row).toMatchObject({
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 1_000_000,
+      cacheWriteTokens: 200_000,
+      cacheWrite1hTokens: 0,
+      // 10 * 3 + 5 * 15 per MTok, 1M read at 0.30, 200k written at 3.75.
+      cost: "1.0501050000",
+    });
+  });
+
+  test("1-hour cache writes the provider reports are stored and priced apart", async () => {
+    await ModelModel.create({
+      externalId: `anthropic/${CLAUDE}`,
+      provider: "anthropic",
+      modelId: CLAUDE,
+      inputModalities: null,
+      outputModalities: null,
+      customPricePerMillionInput: "3.00",
+      customPricePerMillionOutput: "15.00",
+      customPricePerMillionCacheRead: "0.30",
+      customPricePerMillionCacheWrite: "3.75",
+    });
+    serveAnthropic({ read: 0, write5m: 0, write1h: 200_000 });
+
+    await dreamerChatTurn(anthropicTurnParams([userMessage()]));
+
+    const [row] = await dreamerRows();
+    expect(row).toMatchObject({
+      inputTokens: 10,
+      cacheWriteTokens: 200_000,
+      cacheWrite1hTokens: 200_000,
+      // 200k written at twice the input price, not at the 5-minute 3.75.
+      cost: "1.2001050000",
+    });
+  });
 
   test("a retried write of an attempt's row adds no row and calls no provider", async () => {
     const provider = serveAnswers(() =>
@@ -238,6 +347,63 @@ describe("dreamerChatTurn", () => {
 });
 
 // === helpers ===
+
+const CLAUDE = "claude-sonnet-4-5";
+
+type AnthropicBody = {
+  system: Array<{ cache_control?: unknown }>;
+  messages: Array<{ content: Array<{ cache_control?: unknown }> }>;
+};
+
+/** Anthropic's Messages API, answering with the cache usage given. */
+function serveAnthropic(usage: {
+  read: number;
+  write5m: number;
+  write1h?: number;
+}) {
+  const bodies: AnthropicBody[] = [];
+  const write1h = usage.write1h ?? 0;
+  server.use(
+    // The client adds the API version to an Anthropic base URL.
+    http.post(`${BASE_URL}/v1/messages`, async ({ request }) => {
+      bodies.push((await request.json()) as AnthropicBody);
+      return HttpResponse.json({
+        id: "msg_test",
+        type: "message",
+        role: "assistant",
+        model: CLAUDE,
+        content: [{ type: "text", text: "answer" }],
+        stop_reason: "end_turn",
+        stop_sequence: null,
+        usage: {
+          input_tokens: 10,
+          output_tokens: 5,
+          cache_read_input_tokens: usage.read,
+          cache_creation_input_tokens: usage.write5m + write1h,
+          cache_creation: {
+            ephemeral_5m_input_tokens: usage.write5m,
+            ephemeral_1h_input_tokens: write1h,
+          },
+        },
+      });
+    }),
+  );
+  return { bodies };
+}
+
+function anthropicTurnParams(messages: ModelMessage[]) {
+  return {
+    ...turnParams(messages),
+    provider: "anthropic" as const,
+    model: createDirectLLMModel({
+      provider: "anthropic",
+      apiKey: "test-key",
+      modelName: CLAUDE,
+      baseUrl: BASE_URL,
+    }),
+    modelName: CLAUDE,
+  };
+}
 
 type ProviderBody = { messages: Array<Record<string, unknown>> };
 

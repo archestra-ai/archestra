@@ -20,6 +20,7 @@ import {
   type ChatTurnReply,
   type ChatTurnRequest,
   ChatTurnRequestSchema,
+  type CompactionFailure,
   type CuratorHostTools,
   type CuratorOutput,
   CuratorOutputSchema,
@@ -257,12 +258,18 @@ export async function startCuratorRelay(params: {
   let failure: CuratorRunFailure | undefined;
   const failedController = new AbortController();
   const inFlight = new Set<Promise<void>>();
-  // The turn whose answer the agent acts on: its host-tool calls belong to it.
+  // Model turns the agent has asked for, in order: the next one's ordinal.
+  // The agent asks one at a time, and one started again asks the same turns
+  // in the same order, so ordinals match across restarts.
+  let nextOrdinal = 0;
+  // The agent turn whose answer the agent acts on: its host-tool calls belong to it.
   let lastTurn = -1;
-  // The provider's own messages of each answered turn, in order: reasoning
-  // signatures go back to the provider as it sent them. They never leave the
-  // host; an agent started again rebuilds them turn by turn from the store.
-  const providerTurns: ProviderMeta["turns"] = [];
+  // The provider's own messages of each answered turn, by the answer as the
+  // agent sends it back: reasoning signatures go back to the provider as it
+  // sent them. Keyed by content, since compaction drops earlier answers from
+  // the conversation. They never leave the host; an agent started again
+  // rebuilds them turn by turn from the store.
+  const providerTurns = new Map<string, ProviderMeta["turns"][number]>();
 
   const fail = (reason: CuratorRunFailure) => {
     // Once the run is ending, a call cut short is a consequence, not a cause.
@@ -295,20 +302,22 @@ export async function startCuratorRelay(params: {
       return errorReply("invalid model turn frame");
     }
     const request = parsed.data;
-    const slot = request.messages.filter(
-      (message) => message.role === "assistant",
-    ).length;
+    const ordinal = nextOrdinal++;
+    const compaction = request.purpose === "compaction";
     const hash = params.turns ? requestHash(request) : "";
-    if (slot > providerTurns.length) {
-      fail({ kind: "protocol", detail: "a turn came before the earlier ones" });
-      return errorReply("a turn came before the earlier ones");
-    }
-    const earlier = providerTurns.slice(0, slot);
-    const kept = params.turns?.replay(slot, hash);
-    if (kept) {
-      providerTurns.splice(slot, Infinity, kept.providerTurn);
-      lastTurn = slot;
-      return sortedReply(replyOf(kept));
+    const answer = (turn: CuratorTurnRecord) => {
+      providerTurns.set(answerKey(turn), turn.providerTurn);
+      if (!compaction) lastTurn = ordinal;
+      return sortedReply(replyOf(turn));
+    };
+    const kept = params.turns?.replay(ordinal, hash);
+    switch (kept?.kind) {
+      case "answered":
+        return answer(kept.turn);
+      case "failed":
+        return errorReply(COMPACTION_FAILED);
+      case undefined:
+        break;
     }
     try {
       await params.turns?.admit();
@@ -316,11 +325,24 @@ export async function startCuratorRelay(params: {
       fail({ kind: "store_failed", cause: error });
       return errorReply("the turn was not kept");
     }
+    // A failed summary is kept, so an agent started again goes on uncompacted
+    // from the same turn; the scope goes on either way.
+    const compactionFailed = async (reason: CompactionFailure) => {
+      // A call cut short by the run ending is not the model's failure.
+      if (params.abortSignal.aborted) return errorReply("the run has ended");
+      try {
+        await params.turns?.record(ordinal, hash, { kind: "failed", reason });
+      } catch (error) {
+        fail({ kind: "store_failed", cause: error });
+        return errorReply("the turn was not kept");
+      }
+      return errorReply(COMPACTION_FAILED);
+    };
     let turn: CuratorTurnRecord;
     try {
       turn = await relayChatTurn(
         request,
-        earlier,
+        providerTurns,
         params.chat,
         params.abortSignal,
       );
@@ -330,15 +352,18 @@ export async function startCuratorRelay(params: {
         return errorReply(error.message);
       }
       if (error instanceof TruncatedTurn) {
+        if (compaction) return compactionFailed("truncated");
         fail({ kind: "truncated" });
         return errorReply("the model's answer was cut short");
       }
+      if (compaction) return compactionFailed("model_failed");
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
     // The run keeps every turn, and no store takes a NUL or half a
     // surrogate pair: such an answer ends this scope, not the run.
     if (holdsUnstorable(turn)) {
+      if (compaction) return compactionFailed("unstorable");
       fail({
         kind: "protocol",
         detail: "the model's turn holds a NUL or a lone surrogate",
@@ -348,14 +373,12 @@ export async function startCuratorRelay(params: {
       );
     }
     try {
-      await params.turns?.record(slot, hash, turn);
+      await params.turns?.record(ordinal, hash, { kind: "answered", turn });
     } catch (error) {
       fail({ kind: "store_failed", cause: error });
       return errorReply("the turn was not kept");
     }
-    providerTurns.splice(slot, Infinity, turn.providerTurn);
-    lastTurn = slot;
-    return sortedReply(replyOf(turn));
+    return answer(turn);
   };
 
   const handleHostTool = async (frame: unknown): Promise<unknown> => {
@@ -518,6 +541,16 @@ function sortedReply(reply: ChatTurnReply): ChatTurnReply {
   };
 }
 
+/** An answer as the agent sends it back in a later turn's conversation. */
+function answerKey(answer: Pick<ChatTurnReply, "content" | "toolCalls">) {
+  const { content, toolCalls } = answer;
+  return createHash("sha256")
+    .update(JSON.stringify(sortedKeys({ content, toolCalls })))
+    .digest("hex");
+}
+
+const COMPACTION_FAILED = "the summary failed; go on without it";
+
 function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
   return {
     content: turn.content,
@@ -575,7 +608,7 @@ class TruncatedTurn extends Error {}
 
 async function relayChatTurn(
   request: ChatTurnRequest,
-  earlier: ProviderMeta["turns"],
+  earlier: ReadonlyMap<string, ProviderMeta["turns"][number]>,
   chat: CuratorChatParams,
   abortSignal: AbortSignal,
 ): Promise<CuratorTurnRecord> {
@@ -588,6 +621,9 @@ async function relayChatTurn(
     tools,
     toolChoice,
     abortSignal,
+    // An agent turn's conversation is the next turn's prefix; a summary
+    // has its own system prompt and is never read back.
+    promptCache: request.purpose === "agent" ? "conversation" : "none",
   });
   if (turn.finishReason === "length") throw new TruncatedTurn();
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
@@ -615,17 +651,10 @@ async function relayChatTurn(
  */
 function toModelMessages(
   wire: WireMessage[],
-  earlier: ProviderMeta["turns"],
+  earlier: ReadonlyMap<string, ProviderMeta["turns"][number]>,
 ): { system: string; messages: ModelMessage[] } {
-  const assistantCount = wire.filter((m) => m.role === "assistant").length;
-  if (assistantCount !== earlier.length) {
-    throw new ProtocolError(
-      "the conversation does not match the relay's record of earlier turns",
-    );
-  }
   const systemParts: string[] = [];
   const messages: ModelMessage[] = [];
-  let assistantIndex = 0;
   for (const message of wire) {
     switch (message.role) {
       case "system":
@@ -635,11 +664,16 @@ function toModelMessages(
       case "user":
         messages.push({ role: "user", content: message.content });
         break;
-      case "assistant":
-        messages.push(
-          ...(earlier[assistantIndex++] as unknown as ModelMessage[]),
-        );
+      case "assistant": {
+        const providerTurn = earlier.get(answerKey(message));
+        if (!providerTurn) {
+          throw new ProtocolError(
+            "the conversation holds an answer the relay did not give",
+          );
+        }
+        messages.push(...(providerTurn as unknown as ModelMessage[]));
         break;
+      }
       case "tool": {
         const part = {
           type: "tool-result" as const,

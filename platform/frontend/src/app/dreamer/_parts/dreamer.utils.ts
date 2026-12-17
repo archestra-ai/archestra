@@ -6,6 +6,7 @@ import type {
   DreamerProposal,
   DreamerRun,
   DreamerScope,
+  DreamerSkipReason,
 } from "./dreamer.query";
 
 export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
@@ -13,6 +14,14 @@ export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
   skill_edit: "Skill edit",
   new_skill: "New skill",
   setup: "Setup change",
+};
+
+export const SKIP_REASON_LABELS: Record<DreamerSkipReason, string> = {
+  already_covered: "Already covered",
+  no_matching_sink: "No place to put it yet",
+  not_actionable: "Nothing to act on",
+  insufficient_audience: "Too few people",
+  dismissed: "Dismissed earlier",
 };
 
 export const SCOPE_LABELS: Record<DreamerScope, string> = {

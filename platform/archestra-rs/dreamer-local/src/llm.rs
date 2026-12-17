@@ -8,6 +8,7 @@ use std::io::{IsTerminal, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use dreamer_core::Prompt;
 use dreamer_curator_agent::ipc::{WireMessage, WireTool, WireToolCall, WireToolChoice};
 use nitpicker_agent::llm::{
     Completion, CompletionResponse, LLMClient, LLMClientDyn, LLMProvider, WithRetryExt,
@@ -50,21 +51,36 @@ pub struct ChatRequest {
     pub messages: Vec<WireMessage>,
     pub tools: Vec<WireTool>,
     pub tool_choice: Option<WireToolChoice>,
+    pub cache: PromptCache,
+}
+
+/// What of a request the provider's prompt cache should keep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptCache {
+    /// The whole request, for the next turn of a conversation to read back.
+    Conversation,
+    /// Only the system message. nitpicker's OpenRouter client can mark only the whole request, so
+    /// a one-shot call sends no marker: one at its end would write the call's unique data at
+    /// 1.25x and never be read. Upstreams that cache on their own still reuse the system prefix.
+    System,
 }
 
 impl ChatRequest {
-    /// A single-shot prompt: the pipeline's system prompt and one user message.
-    pub fn prompt(model: &str, system: &str, user: String) -> Self {
+    /// A one-shot prompt: the step's instructions as the system message, its data as the user one.
+    pub fn prompt(model: &str, prompt: Prompt) -> Self {
         Self {
             model: model.to_owned(),
             messages: vec![
                 WireMessage::System {
-                    content: system.to_owned(),
+                    content: prompt.system,
                 },
-                WireMessage::User { content: user },
+                WireMessage::User {
+                    content: prompt.user,
+                },
             ],
             tools: Vec::new(),
             tool_choice: None,
+            cache: PromptCache::System,
         }
     }
 }
@@ -152,17 +168,31 @@ impl Price {
     }
 }
 
-/// The list prices of `models`, by id. An id OpenRouter does not list is an error: every call to
-/// it would fail.
-pub async fn prices(models: &[&str]) -> Result<BTreeMap<String, Price>, String> {
+/// What OpenRouter lists for one model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelInfo {
+    pub price: Price,
+    /// Tokens of context, when listed.
+    pub context_length: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Listed {
+    id: String,
+    #[serde(default)]
+    pricing: BTreeMap<String, Value>,
+    /// Kept loose: one odd entry must not fail the whole listing.
+    #[serde(default)]
+    context_length: Value,
+}
+
+/// What OpenRouter lists for each of `models`, by id. Fetched before any paid call: an id it does
+/// not list, or one without a fixed price (`openrouter/auto` lists `-1`), would fail the run or
+/// leave its spend unknown.
+pub async fn models(models: &[&str]) -> Result<BTreeMap<String, ModelInfo>, String> {
     #[derive(Deserialize)]
     struct Listing {
         data: Vec<Listed>,
-    }
-    #[derive(Deserialize)]
-    struct Listed {
-        id: String,
-        pricing: BTreeMap<String, Value>,
     }
     let listing: Listing = reqwest::Client::new()
         .get(MODELS_URL)
@@ -174,39 +204,52 @@ pub async fn prices(models: &[&str]) -> Result<BTreeMap<String, Price>, String> 
         .json()
         .await
         .map_err(|e| format!("cannot read OpenRouter's model list: {}", e.without_url()))?;
-    let per_token = |pricing: &BTreeMap<String, Value>, field: &str| {
-        pricing
-            .get(field)
-            .and_then(Value::as_str)
-            .and_then(|v| v.parse::<f64>().ok())
-            .unwrap_or(0.0)
+    models
+        .iter()
+        .map(|model| {
+            let listed = listing
+                .data
+                .iter()
+                .find(|m| m.id == *model)
+                .ok_or_else(|| format!("OpenRouter lists no model {model:?}"))?;
+            Ok(((*model).to_owned(), model_info(listed)?))
+        })
+        .collect()
+}
+
+fn model_info(listed: &Listed) -> Result<ModelInfo, String> {
+    // A rate is USD per token: a finite number, at least 0. OpenRouter sends it as a string.
+    let rate = |field: &str| -> Option<f64> {
+        let rate = match listed.pricing.get(field)? {
+            Value::String(s) => s.trim().parse::<f64>().ok()?,
+            Value::Number(n) => n.as_f64()?,
+            _ => return None,
+        };
+        (rate.is_finite() && rate >= 0.0).then_some(rate)
     };
-    let mut prices = BTreeMap::new();
-    for model in models {
-        let listed = listing
-            .data
-            .iter()
-            .find(|m| m.id == *model)
-            .ok_or_else(|| format!("OpenRouter lists no model {model:?}"))?;
-        let prompt = per_token(&listed.pricing, "prompt");
-        prices.insert(
-            (*model).to_owned(),
-            Price {
-                prompt,
-                completion: per_token(&listed.pricing, "completion"),
-                // An unlisted cache price is billed as an ordinary prompt token.
-                cache_read: match per_token(&listed.pricing, "input_cache_read") {
-                    0.0 => prompt,
-                    read => read,
-                },
-                cache_write: match per_token(&listed.pricing, "input_cache_write") {
-                    0.0 => prompt,
-                    write => write,
-                },
-            },
-        );
-    }
-    Ok(prices)
+    let required = |field: &str| {
+        rate(field).ok_or_else(|| {
+            format!(
+                "OpenRouter lists no fixed {field} price for {:?} (got {}); pick a model with a list price",
+                listed.id,
+                listed
+                    .pricing
+                    .get(field)
+                    .map_or_else(|| "none".to_owned(), Value::to_string)
+            )
+        })
+    };
+    let prompt = required("prompt")?;
+    Ok(ModelInfo {
+        price: Price {
+            prompt,
+            completion: required("completion")?,
+            // An unlisted cache price is billed as an ordinary prompt token; a listed 0 is free.
+            cache_read: rate("input_cache_read").unwrap_or(prompt),
+            cache_write: rate("input_cache_write").unwrap_or(prompt),
+        },
+        context_length: listed.context_length.as_u64(),
+    })
 }
 
 /// OpenRouter through nitpicker-agent's client: its retries and its rig wire. nitpicker sets no
@@ -256,7 +299,10 @@ impl Llm for OpenRouter {
 /// The wire conversation as nitpicker's `Completion`: the leading system message is the preamble,
 /// the last message the prompt.
 pub fn completion(request: ChatRequest) -> Result<Completion, LlmError> {
-    let cache_marker = request.model.starts_with(CACHE_MARKED_UPSTREAM);
+    let cache_marker = match request.cache {
+        PromptCache::Conversation => request.model.starts_with(CACHE_MARKED_UPSTREAM),
+        PromptCache::System => false,
+    };
     let mut messages = request.messages.into_iter().peekable();
     let preamble = match messages.next_if(|m| matches!(m, WireMessage::System { .. })) {
         Some(WireMessage::System { content }) => Some(content),
@@ -399,64 +445,172 @@ pub struct StageStats {
     pub latency_ms: u64,
 }
 
+/// The run's spend so far. Folded from `0.0`: an empty `f64` sum is `-0.0`, which prints as `$-0.0000`.
+pub fn total_cost(stages: &BTreeMap<Stage, StageStats>) -> f64 {
+    stages.values().fold(0.0, |sum, s| sum + s.cost_usd)
+}
+
 /// Every model call of the run goes through here, so the report and the progress line see it.
 pub struct Metered<L> {
     llm: L,
-    stages: Mutex<BTreeMap<Stage, StageStats>>,
-    progress: bool,
+    meter: Mutex<Meter>,
+    progress: Progress,
 }
+
+struct Meter {
+    stages: BTreeMap<Stage, StageStats>,
+    step: Option<Step>,
+    painted: Option<Instant>,
+}
+
+/// The stage under way, as the progress line counts it.
+struct Step {
+    stage: Stage,
+    unit: &'static str,
+    done: usize,
+    total: usize,
+    /// Model calls since the last unit was done: a Curator scope's turns so far.
+    calls: u64,
+}
+
+/// How the progress line reaches stderr: redrawn in place on a terminal, otherwise a plain line
+/// now and then and at each stage's end, so a log stays readable.
+struct Progress {
+    redraw: bool,
+    started: Instant,
+}
+
+const REDRAW_EVERY: Duration = Duration::from_millis(100);
+const LINE_EVERY: Duration = Duration::from_secs(30);
 
 impl<L: Llm> Metered<L> {
     pub fn new(llm: L) -> Self {
+        let dumb = std::env::var_os("TERM").is_some_and(|t| t == "dumb");
         Self {
             llm,
-            stages: Mutex::new(BTreeMap::new()),
-            progress: std::io::stderr().is_terminal(),
+            meter: Mutex::new(Meter {
+                stages: BTreeMap::new(),
+                step: None,
+                painted: None,
+            }),
+            progress: Progress {
+                redraw: std::io::stderr().is_terminal() && !dumb,
+                started: Instant::now(),
+            },
         }
+    }
+
+    /// A stage starts: `total` units of `unit` to do.
+    pub fn begin(&self, stage: Stage, unit: &'static str, total: usize) {
+        let mut meter = self.lock();
+        meter.step = Some(Step {
+            stage,
+            unit,
+            done: 0,
+            total,
+            calls: 0,
+        });
+        self.paint(&mut meter, true);
+    }
+
+    /// One unit of the stage is done.
+    pub fn advance(&self) {
+        let mut meter = self.lock();
+        let Some(step) = meter.step.as_mut() else {
+            return;
+        };
+        step.done += 1;
+        step.calls = 0;
+        let last = step.done >= step.total;
+        self.paint(&mut meter, last);
+    }
+
+    /// A line of its own on stderr, kept clear of the progress line.
+    pub fn note(&self, message: &str) {
+        let _meter = self.lock();
+        let clear = match self.progress.redraw {
+            true => "\r\x1b[2K",
+            false => "",
+        };
+        let mut err = std::io::stderr().lock();
+        let _ = writeln!(err, "{clear}{message}");
+        let _ = err.flush();
     }
 
     pub async fn chat(&self, stage: Stage, request: ChatRequest) -> Result<ChatReply, LlmError> {
         let started = Instant::now();
         let result = self.llm.chat(stage, request).await;
         let latency = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let line = {
-            let mut stages = self.stages.lock().unwrap_or_else(|p| p.into_inner());
-            let s = stages.entry(stage).or_default();
-            s.calls += 1;
-            s.latency_ms += latency;
-            match &result {
-                Ok(reply) => {
-                    s.input_tokens += reply.usage.input_tokens;
-                    s.output_tokens += reply.usage.output_tokens;
-                    s.cached_input_tokens += reply.usage.cached_input_tokens;
-                    s.cache_write_tokens += reply.usage.cache_write_tokens;
-                    match reply.usage.cost_usd {
-                        Some(cost) => s.cost_usd += cost,
-                        None => s.calls_without_cost += 1,
-                    }
+        let mut meter = self.lock();
+        let s = meter.stages.entry(stage).or_default();
+        s.calls += 1;
+        s.latency_ms += latency;
+        match &result {
+            Ok(reply) => {
+                s.input_tokens += reply.usage.input_tokens;
+                s.output_tokens += reply.usage.output_tokens;
+                s.cached_input_tokens += reply.usage.cached_input_tokens;
+                s.cache_write_tokens += reply.usage.cache_write_tokens;
+                match reply.usage.cost_usd {
+                    Some(cost) => s.cost_usd += cost,
+                    None => s.calls_without_cost += 1,
                 }
-                Err(_) => s.failed_calls += 1,
             }
-            let total: f64 = stages.values().map(|s| s.cost_usd).sum();
-            let s = &stages[&stage];
-            format!(
-                "\r[{stage}] calls {} | in {} out {} tokens | spent ${total:.4}   ",
-                s.calls, s.input_tokens, s.output_tokens
-            )
-        };
-        if self.progress {
-            let mut err = std::io::stderr().lock();
-            let _ = err.write_all(line.as_bytes());
-            let _ = err.flush();
+            Err(_) => s.failed_calls += 1,
         }
+        if let Some(step) = meter.step.as_mut().filter(|step| step.stage == stage) {
+            step.calls += 1;
+        }
+        self.paint(&mut meter, false);
         result
     }
 
     pub fn stats(&self) -> BTreeMap<Stage, StageStats> {
-        self.stages
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        self.lock().stages.clone()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Meter> {
+        self.meter.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Called under the meter's lock, so lines from parallel calls never interleave. `last` ends
+    /// a stage: always shown, and left on screen.
+    fn paint(&self, meter: &mut Meter, last: bool) {
+        let Some(step) = &meter.step else {
+            return;
+        };
+        let every = match self.progress.redraw {
+            true => REDRAW_EVERY,
+            false => LINE_EVERY,
+        };
+        let due = meter.painted.is_none_or(|at| at.elapsed() >= every);
+        if !(last || due) {
+            return;
+        }
+        let spent = total_cost(&meter.stages);
+        let turn = match step.stage {
+            Stage::Curator if step.done < step.total => format!(", turn {}", step.calls),
+            _ => String::new(),
+        };
+        let elapsed = self.progress.started.elapsed().as_secs();
+        let line = format!(
+            "[{}] {}/{} {}{turn} | {}m{:02}s | spent ${spent:.4}",
+            step.stage,
+            step.done,
+            step.total,
+            step.unit,
+            elapsed / 60,
+            elapsed % 60
+        );
+        let (start, end) = match (self.progress.redraw, last) {
+            (true, false) => ("\r\x1b[2K", ""),
+            (true, true) => ("\r\x1b[2K", "\n"),
+            (false, _) => ("", "\n"),
+        };
+        let mut err = std::io::stderr().lock();
+        let _ = write!(err, "{start}{line}{end}");
+        let _ = err.flush();
+        meter.painted = Some(Instant::now());
     }
 }
 
@@ -466,8 +620,19 @@ mod tests {
 
     use super::*;
 
+    fn one_shot(model: &str) -> ChatRequest {
+        ChatRequest::prompt(
+            model,
+            Prompt {
+                system: "instructions".into(),
+                user: "data".into(),
+            },
+        )
+    }
+
     fn turn(model: &str) -> ChatRequest {
-        let mut request = ChatRequest::prompt(model, "system", "brief".into());
+        let mut request = one_shot(model);
+        request.cache = PromptCache::Conversation;
         request.messages.extend([
             WireMessage::Assistant {
                 content: String::new(),
@@ -512,9 +677,18 @@ mod tests {
     }
 
     #[test]
+    fn a_one_shot_call_sends_its_instructions_as_the_system_prompt_and_no_marker() {
+        let c = completion(one_shot("anthropic/claude-sonnet-4.5")).unwrap();
+        assert_eq!(c.preamble.as_deref(), Some("instructions"));
+        assert!(c.history.is_empty());
+        assert_eq!(c.prompt, Message::user("data"));
+        assert_eq!(c.additional_params, None);
+    }
+
+    #[test]
     fn a_turn_keeps_its_system_prompt_and_answers_every_call_in_one_message() {
         let c = completion(turn("m")).unwrap();
-        assert_eq!(c.preamble.as_deref(), Some("system"));
+        assert_eq!(c.preamble.as_deref(), Some("instructions"));
         assert_eq!(c.history.len(), 2);
         let Message::User { content } = &c.prompt else {
             panic!("the prompt answers the tool calls: {:?}", c.prompt);
@@ -527,6 +701,47 @@ mod tests {
             })
             .collect();
         assert_eq!(answered, [("c1".into(), false), ("c2".into(), true)]);
+    }
+
+    fn listed(pricing: Value) -> Listed {
+        serde_json::from_value(json!({"id": "m", "pricing": pricing, "context_length": 200000}))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_model_without_a_fixed_base_price_is_refused() {
+        for pricing in [
+            json!({"prompt": "-1", "completion": "-1"}),
+            json!({"prompt": "0.000003"}),
+            json!({"prompt": "NaN", "completion": "0.000015"}),
+            json!({"prompt": "0.000003", "completion": "-0.5"}),
+            json!({}),
+        ] {
+            assert!(model_info(&listed(pricing.clone())).is_err(), "{pricing}");
+        }
+    }
+
+    #[test]
+    fn listed_rates_are_kept_and_a_free_cache_stays_free() {
+        let info = model_info(&listed(json!({
+            "prompt": "0.000003",
+            "completion": "0.000015",
+            "input_cache_read": "0",
+        })))
+        .unwrap();
+        assert_eq!(
+            info.price,
+            Price {
+                prompt: 3e-6,
+                completion: 15e-6,
+                cache_read: 0.0,
+                // Unlisted: billed as an ordinary prompt token.
+                cache_write: 3e-6,
+            }
+        );
+        assert_eq!(info.context_length, Some(200_000));
+        let free = model_info(&listed(json!({"prompt": "0", "completion": "0"}))).unwrap();
+        assert_eq!(free.price, Price::default());
     }
 
     #[test]

@@ -505,14 +505,13 @@ describe("isKnowledgeBaseEmbeddingModel", () => {
 });
 
 describe("embedding dimensions select value", () => {
-  it.each(SUPPORTED_EMBEDDING_DIMENSIONS)(
-    "round-trips %i through the select",
-    (dimension) => {
-      const value = getEmbeddingDimensionsString(dimension);
-      expect(value).toBe(`${dimension}`);
-      expect(getEmbeddingDimensionsValue(value)).toBe(dimension);
-    },
-  );
+  it.each(
+    SUPPORTED_EMBEDDING_DIMENSIONS,
+  )("round-trips %i through the select", (dimension) => {
+    const value = getEmbeddingDimensionsString(dimension);
+    expect(value).toBe(`${dimension}`);
+    expect(getEmbeddingDimensionsValue(value)).toBe(dimension);
+  });
 
   it("reads an empty select as not an embedding model", () => {
     expect(getEmbeddingDimensionsValue("")).toBeNull();

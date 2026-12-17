@@ -2,15 +2,17 @@
 
 // The hero of the Connect page, for a person whose app is not signed in yet:
 // one action, the app. It offers the download, with the CLI's one command a
-// switch away in the same card, under the same headline. When the app opened the page for its
+// switch away in the same card, under the same headline. Once the reader
+// took the download, the same button signs the app in, and the line under
+// it brings the download back. When the app opened the page for its
 // sign-in, the card asks to approve it, in the same three lines.
 
-import { Download, Info, Settings, SquareTerminal } from "lucide-react";
+import { Download, Info, LogIn, Settings, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import type { ConnectManifest } from "@/lib/connect-program.query";
+import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
@@ -59,6 +61,8 @@ export function AppHero({
   const approving = signInRequest !== null && !problem;
   // The card shows the CLI's install command in place of the download.
   const [cli, setCli] = useState(false);
+  // The reader took the download: the next step is the app's sign-in.
+  const [downloaded, setDownloaded] = useState(false);
   const target = useProgramTarget();
   // The system of the CLI's command: the download's, until the reader picks.
   const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
@@ -68,6 +72,20 @@ export function AppHero({
     manifest && appOffered
       ? programDownload({ target, appTargets: manifest.appTargets })
       : null;
+
+  // The link that has the app on this computer sign in, where the served
+  // app takes links.
+  const signInLink =
+    manifest && offersProgramLinks({ manifest, platform: detectPlatform() })
+      ? connectComputerLink(window.location.origin)
+      : null;
+  const signIn = () => {
+    if (!signInLink) return;
+    openProgramLink(signInLink);
+    overview.watchForApp();
+  };
+  // The button signs in once the download is taken and the app takes links.
+  const toSignIn = downloaded && signInLink !== null;
 
   const headline = `Bring the agents on your computer into ${appName}`;
 
@@ -97,22 +115,30 @@ export function AppHero({
             </HeadlineSlot>
             {file && manifest ? (
               <div className="mt-6">
-                {/* One row in both modes: the download or the command's
-                    system, then the switch. The first two share one box,
-                    which the system toggle fills, so the switch stays where
-                    it is, right beside them. */}
+                {/* One row in every mode: the download, the sign-in or
+                    the command's system, then the switch. The first three
+                    share one box, which each fills, so the switch stays
+                    where it is, right beside them. */}
                 <div className="flex min-h-9 flex-wrap items-center gap-2">
-                  <OneOf shown={cli ? 1 : 0}>
+                  <OneOf shown={cli ? 2 : toSignIn ? 1 : 0}>
                     {/* The download for this computer's system. */}
-                    <Button asChild>
+                    <Button asChild className="w-full">
                       <a
                         href={file.href}
                         download={file.fileName}
-                        onClick={overview.watchForApp}
+                        onClick={() => {
+                          overview.watchForApp();
+                          setDownloaded(true);
+                        }}
                       >
                         <Download />
                         <span>{`Get the ${PROGRAM_NAME} app`}</span>
                       </a>
+                    </Button>
+                    {/* The app is on the computer now: it signs in. */}
+                    <Button className="w-full" onClick={signIn}>
+                      <LogIn />
+                      <span>Sign in</span>
                     </Button>
                     <ConnectionPlatformToggle
                       value={windows ? "windows" : "macos"}
@@ -138,9 +164,20 @@ export function AppHero({
                 </div>
                 {cli ? (
                   <CliPrompt windows={windows} onCopy={overview.watchForApp} />
+                ) : toSignIn ? (
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    <UnstyledButton
+                      className={TEXT_LINK}
+                      onClick={() => setDownloaded(false)}
+                    >
+                      Download the app again
+                    </UnstyledButton>
+                    <span>.</span>
+                  </p>
                 ) : (
                   <AlreadyHaveApp
-                    manifest={manifest}
+                    signInLink={signInLink}
+                    onSignIn={signIn}
                     onOpen={overview.watchForApp}
                   />
                 )}
@@ -211,31 +248,31 @@ function CliPrompt({
 /**
  * For a computer that has the app: the `archestra://` link has it add this
  * deployment, sign in with one approval in the browser, and connect the
- * agents it finds. Where the served app takes no links, the reader adds the
- * deployment with its profile.
+ * agents it finds. Where the served app takes no links (`signInLink` is
+ * null), the reader adds the deployment with its profile.
  */
 function AlreadyHaveApp({
-  manifest,
+  signInLink,
+  onSignIn,
   onOpen,
 }: {
-  manifest: ConnectManifest;
+  signInLink: string | null;
+  onSignIn: () => void;
   onOpen: () => void;
 }) {
-  const link = connectComputerLink(window.location.origin);
   return (
     <p className="mt-3 text-sm text-muted-foreground">
       <span>Already have the app? </span>
-      {offersProgramLinks({ manifest, platform: detectPlatform() }) ? (
+      {signInLink ? (
         <a
-          href={link}
+          href={signInLink}
           className={TEXT_LINK}
           onClick={(event) => {
             event.preventDefault();
-            openProgramLink(link);
-            onOpen();
+            onSignIn();
           }}
         >
-          Connect this computer
+          Sign in
         </a>
       ) : (
         <a

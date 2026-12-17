@@ -124,7 +124,9 @@ ENV_FILE="$PLATFORM_DIR/.env"
 
 env_value() {
   local line
-  line="$(grep "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
+  # As dotenv takes an assignment: `export ` before the name may be there,
+  # and spaces around `=`.
+  line="$(grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" "$ENV_FILE" 2>/dev/null | tail -n 1 || true)"
   line="${line#*=}"
   # As dotenv reads it: a quoted value up to its closing quote, else the
   # text before a comment, without the spaces around it.
@@ -313,8 +315,14 @@ internal_api_url() {
 # The kubeconfig of this lite stack, as an absolute path: the backend runs
 # in backend/, not in platform/. One given now (ARCHESTRA_DEV_LITE_KUBECONFIG,
 # or an exported ARCHESTRA_ORCHESTRATOR_KUBECONFIG) is kept with the stack's
-# state, so a reload and a resume use it too. Empty: none.
+# state, so a reload and a resume use it too; `down` and an empty
+# ARCHESTRA_DEV_LITE_KUBECONFIG forget it. Empty: none.
 lite_kubeconfig() {
+  # Set and empty: none, and the one kept is forgotten.
+  if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG+set}" ] && [ -z "$ARCHESTRA_DEV_LITE_KUBECONFIG" ]; then
+    rm -f "$STATE_DIR/kubeconfig"
+    return
+  fi
   local given="${ARCHESTRA_DEV_LITE_KUBECONFIG:-${ARCHESTRA_ORCHESTRATOR_KUBECONFIG:-}}"
   if [ -n "$given" ]; then
     case "$given" in
@@ -701,7 +709,9 @@ start_backend() {
   # thing; e2e reads the same decision.
   local kubeconfig
   kubeconfig="$(lite_kubeconfig)"
-  if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ]; then
+  # A switch turned off by hand, in the environment or in .env, stays off.
+  if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] \
+    && [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" != false ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
     echo on > "$BACKEND_KUBERNETES_FILE"
   else
@@ -1413,7 +1423,8 @@ cmd_down() {
     session_alive "$name" && { log "stopping $name"; stop_session "$name"; }
   done
   tmx kill-server 2>/dev/null || true
-  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE"
+  # The kubeconfig kept for reloads too: the next `up` starts from none.
+  rm -f "$KEYCLOAK_REQUESTED_FILE" "$PAUSED_FILE" "$IDLE_FILE" "$SERVERS_FILE" "$STATE_DIR/kubeconfig"
   # Never an external database's server: PGDATA is this stack's own.
   if [ -s "$PGDATA/PG_VERSION" ] && pg_ctl -D "$PGDATA" status >/dev/null 2>&1; then
     log "stopping postgres"

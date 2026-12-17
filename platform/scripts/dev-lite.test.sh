@@ -220,6 +220,9 @@ check "a URL with a query goes to the backend as one word" grep -qF 'ARCHESTRA_I
 check "an exported URL wins over .env, as in the backend" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 copied_env_start http://127.0.0.1:9000)"
 check "a single-quoted URL in .env keeps its host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(copied_env_start "'http://host.docker.internal:9000'")"
 check "a URL with a comment after it keeps its host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(copied_env_start 'http://host.docker.internal:9000 # for containers')"
+dotenv_forms_start() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/forms.env"; printf '%s\n' "$1" > "$ENV_FILE"; BACKEND_PORT=23000; backend_start build); }
+check "an exported assignment in .env keeps its host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(dotenv_forms_start 'export ARCHESTRA_INTERNAL_API_BASE_URL="http://host.docker.internal:9000"')"
+check "spaces around = keep the host" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000" <<<"$(dotenv_forms_start 'ARCHESTRA_INTERNAL_API_BASE_URL = http://host.docker.internal:9000')"
 check "a query with no path keeps its place after the port" grep -qF 'ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:23000\?mode=dev' <<<"$(copied_env_start 'http://host.docker.internal?mode=dev')"
 # --- several stacks on one machine (the dev VM) ---------------------------
 shared() { (on_shared_machine() { return 0; }; "$@"); }
@@ -253,6 +256,8 @@ out="$(kube_start missing export ARCHESTRA_DEV_LITE_KUBECONFIG=/no/such/kubeconf
 check "a given kubeconfig that does not exist turns it off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
 check "and e2e skips what needs it" grep -q " off$" <<<"$out"
 check "a kubeconfig in .env alone is not the stack's" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start dotenv eval 'ENV_FILE=$STATE_DIR/kube.env; printf "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=%s\n" "$given_kubeconfig" > "$ENV_FILE"')"
+check "an orchestrator turned off by hand stays off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start off export ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" ARCHESTRA_ORCHESTRATOR_ENABLED=false)"
+check "an empty kubeconfig forgets the one kept" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG=)"
 check "in the dev VM the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(shared backend_start lazy)"
 # What the backend's start command runs, and what the idle watcher runs.
 lazy_frontend() {

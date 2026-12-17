@@ -1825,10 +1825,11 @@ pub fn update_due(
 /// The tray icon installs a program by itself only from an Archestra that
 /// the person chose: the one this program was installed from
 /// (`~/.archestra/url`, which `archestra install` and the MCP bridge of a
-/// connected deployment write, and a link never does), or the connected
+/// connected deployment write, and a link never does), the connected
 /// deployment of a computer linked to it (its sign-in was approved in the
-/// browser). `archestra update` downloads from the current context, which
-/// is the Archestra checked here.
+/// browser), or one an app was connected to (its connect was approved).
+/// The update runs with that address ([`install_update`]), so the program
+/// comes from the Archestra checked here.
 fn trusted_source(home: &Path, base_url: &str) -> bool {
     let same = |url: &str| {
         crate::bridge::config::normalize_base_url(url)
@@ -1836,12 +1837,24 @@ fn trusted_source(home: &Path, base_url: &str) -> bool {
     };
     let installed_from = std::fs::read_to_string(crate::layout::archestra_url_path(home))
         .is_ok_and(|saved| !saved.trim().is_empty() && same(saved.trim()));
+    // A receipt is written once the person approved a connect in the
+    // browser: a setup by a double-click has no bridge and no saved
+    // address, but has these.
+    let approved = || {
+        crate::connect::apps::APPS.iter().any(|app| {
+            crate::connect::receipt::load(home, app.id)
+                .ok()
+                .flatten()
+                .is_some_and(|receipt| same(&receipt.base_url))
+        })
+    };
     installed_from
         || contexts::load(home)
             .ready()
             .ok()
             .and_then(|contexts| contexts.connected().cloned())
             .is_some_and(|context| context.is_linked(home) && same(&context.base_url))
+        || approved()
 }
 
 /// `archestra` in the background runs and updates by itself.
@@ -1886,10 +1899,24 @@ pub fn update_by_itself(seams: &Seams<'_>) -> After {
 
 /// Runs the update in its status.
 fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
-    let product = product(seams.env.home());
+    let home = seams.env.home();
+    let product = product(home);
+    // The Archestra that the check asked, again now: the current context may
+    // have changed since. The update downloads from it, by its address.
+    let Some(url) = crate::update::archestra_url(home).filter(|url| trusted_source(home, url))
+    else {
+        let reason = "the current Archestra is not one that this computer updates from by itself";
+        end(
+            seams,
+            tracked,
+            End::update_failed(Some(reason.to_owned())),
+            false,
+        );
+        return After::Nothing;
+    };
     let ran = watched(
         seams,
-        &["update", "--events", "--auto"],
+        &["update", "--events", "--auto", "--url", &url],
         &Cancel::default(),
         tracked,
     );
@@ -5251,6 +5278,9 @@ mod tests {
     #[test]
     fn an_update_shows_its_steps_and_starts_the_tray_again() {
         let home = home();
+        // The Archestra of the tests is the one this program came from.
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path())
             .then(|_, _| said(0, &NOTHING_NEWER))
@@ -5300,10 +5330,14 @@ mod tests {
                 .expect("a window")
                 .running
         );
-        // An update that no person asked for: only where Archestra allows it.
+        // An update that no person asked for: only where Archestra allows it,
+        // and from the Archestra that was checked, by its address.
         assert_eq!(
             program.runs(),
-            ["update --events --auto", "update --events --auto"]
+            [
+                "update --events --auto --url https://acme.example.com",
+                "update --events --auto --url https://acme.example.com"
+            ]
         );
         // The steps came one after the other.
         let titles: Vec<String> = person
@@ -5325,6 +5359,9 @@ mod tests {
     #[test]
     fn an_update_that_another_one_took_first_says_nothing() {
         let home = home();
+        // The Archestra of the tests is the one this program came from.
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path()).then(|_, _| {
             said(
@@ -5349,6 +5386,9 @@ mod tests {
     #[test]
     fn an_update_that_fails_says_which_step_and_why() {
         let home = home();
+        // The Archestra of the tests is the one this program came from.
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path()).then(|_, _| {
             said(
@@ -5396,6 +5436,9 @@ mod tests {
     #[test]
     fn an_update_that_installed_its_program_says_so_when_what_follows_fails() {
         let home = home();
+        // The Archestra of the tests is the one this program came from.
+        crate::update::save_archestra_url(home.path(), "https://acme.example.com")
+            .expect("save the address");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path()).then(|home, _| {
             let installed = layout::program_path(home);
@@ -5538,6 +5581,24 @@ mod tests {
         assert!(runs.try_of_update("bb", at(141)));
         // Another program starts its own schedule.
         assert!(runs.try_of_update("cc", at(141)));
+    }
+
+    /// The tray icon updates by itself only from an Archestra the person
+    /// chose: not from one a link made current, but from the one the
+    /// program came from, or one a connect was approved for.
+    #[test]
+    fn the_tray_updates_only_from_an_archestra_the_person_chose() {
+        let home = home();
+        let acme = "https://acme.example.com";
+        assert!(!trusted_source(home.path(), acme));
+        // A connect of an app approved in the browser leaves its receipt.
+        write_receipt(home.path(), "claude-code", acme, "setup-1");
+        assert!(trusted_source(home.path(), acme));
+        assert!(!trusted_source(home.path(), "https://other.example.com"));
+        // The Archestra this program was installed from.
+        let other = tempfile::tempdir().expect("home");
+        crate::update::save_archestra_url(other.path(), acme).expect("save");
+        assert!(trusted_source(other.path(), acme));
     }
 
     /// The Cancel of the MCP bridge stops its start, and no connect that

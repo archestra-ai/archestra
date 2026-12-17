@@ -317,7 +317,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 .collect(),
         ),
         reach: reach(check),
-        apps: apps(&listed, check, sources),
+        apps: with_failed_run_of_all(apps(&listed, check, sources), sources.runs),
         bridge,
         updating: runs.updating(),
         switching: runs.switching(),
@@ -582,6 +582,31 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
         .collect()
 }
 
+/// A run of no single app (Connect all, a sign-in, a switch) that failed
+/// leaves its end once, under the first client the menu lists, until the
+/// next such run: no notification says why any more.
+fn with_failed_run_of_all(mut apps: Vec<AppLine>, runs: &Runs) -> Vec<AppLine> {
+    if runs.statuses().running(NO_APP).is_some() {
+        return apps;
+    }
+    let failed = failed_end(runs, NO_APP);
+    if failed.is_empty() {
+        return apps;
+    }
+    let listed = apps.iter_mut().find(|app| {
+        !matches!(
+            app.status,
+            AppStatus::Disabled | AppStatus::PageOnly | AppStatus::NotInstalled
+        )
+    });
+    if let Some(app) = listed
+        && app.run.is_empty()
+    {
+        app.run = failed;
+    }
+    apps
+}
+
 /// The end of the last run of `app` when it failed, until the next run of
 /// the app: the tray icon shows no notification, so the menu is the one
 /// place that says why (a denied approval, a connect that failed).
@@ -683,6 +708,38 @@ mod tests {
             );
         });
         assert!(run_steps(&runs, "claude-code").is_empty());
+
+        // A run of no single app that failed shows once, under the first
+        // client the menu lists.
+        let all = runs.statuses().put(
+            NO_APP,
+            super::super::status::RunStatus::connect(None, "Acme AI"),
+        );
+        all.update(|status| {
+            status.finish(
+                super::super::status::End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        let line = |id: &'static str, status: AppStatus| AppLine {
+            id,
+            label: id,
+            status,
+            setup: None,
+            run: Vec::new(),
+            part_run: None,
+        };
+        let apps = with_failed_run_of_all(
+            vec![
+                line("cursor", AppStatus::NotInstalled),
+                line("claude-code", AppStatus::NotConnected),
+                line("codex", AppStatus::NotConnected),
+            ],
+            &runs,
+        );
+        assert!(apps[0].run.is_empty());
+        assert_eq!(apps[1].run.len(), 1);
+        assert!(apps[2].run.is_empty());
     }
     use crate::connect::command::{CommandEnv, CommandOutput};
     use crate::connect::paths::Paths;

@@ -45,13 +45,16 @@ pub enum InstallError {
     SaveUrl { path: PathBuf, source: io::Error },
     #[error(transparent)]
     Autostart(#[from] AutostartError),
+    /// Another update installs a program now: this install does not go on.
+    #[error("{0}: try again when it ends")]
+    Busy(String),
 }
 
-/// Runs `archestra install`.
 /// How long an install waits for the lock of the update: `archestra` in
 /// the background that started it lets go of it right after.
 const INSTALL_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Runs `archestra install`.
 pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
     let home = std::env::home_dir().ok_or(InstallError::NoHome)?;
     // One update at a time: this install holds the lock of the update until
@@ -59,7 +62,8 @@ pub fn run(args: InstallArgs) -> Result<ExitCode, InstallError> {
     // stopped by it. `archestra update` and a connect that started it hold
     // the lock for it already. An install that hangs ends after the time an
     // install may take, so it never holds the lock for good.
-    let lock = update::UpdateLock::for_install(&home, INSTALL_LOCK_WAIT);
+    let lock =
+        update::UpdateLock::for_install(&home, INSTALL_LOCK_WAIT).map_err(InstallError::Busy)?;
     if lock.is_some() {
         std::thread::spawn(|| {
             std::thread::sleep(update::INSTALL_TIMEOUT);

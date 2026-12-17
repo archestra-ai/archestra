@@ -431,28 +431,23 @@ impl UpdateLock {
     /// Takes the lock for the install of a downloaded program, which may
     /// have stopped the `archestra` in the background that held it (the
     /// install on Windows stops it before the copy). It waits for the
-    /// lock at most `wait`. `None`: `archestra update` started this
-    /// install and holds the lock for it ([`LOCK_HELD_VAR`]), or the lock
-    /// did not come free in time; the install goes on without it.
-    pub fn for_install(home: &Path, wait: Duration) -> Option<Self> {
+    /// lock at most `wait`. `Ok(None)`: `archestra update` or a connect
+    /// started this install and holds the lock for it ([`LOCK_HELD_VAR`]).
+    /// `Err`: another update holds it still, or it cannot be taken: the
+    /// install does not go on, so two installs never overlap.
+    pub fn for_install(home: &Path, wait: Duration) -> Result<Option<Self>, String> {
         if std::env::var_os(LOCK_HELD_VAR).is_some() {
-            return None;
+            return Ok(None);
         }
         let deadline = std::time::Instant::now() + wait;
         loop {
             match Self::try_acquire(home) {
-                Ok(Some(lock)) => return Some(lock),
+                Ok(Some(lock)) => return Ok(Some(lock)),
                 Ok(None) if std::time::Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                Ok(None) => {
-                    warn!("the lock of the update did not come free: the install goes on");
-                    return None;
-                }
-                Err(error) => {
-                    warn!(%error, "cannot take the lock of the update: the install goes on");
-                    return None;
-                }
+                Ok(None) => return Err("another update of the program is in work".to_owned()),
+                Err(error) => return Err(format!("cannot take the lock of the update: {error}")),
             }
         }
     }
@@ -902,7 +897,7 @@ fn asked(home: &Path, args: &UpdateArgs) -> Result<String, UpdateCommandError> {
 /// Waits for `child` to end, at most `limit`. `None`: it did not, or its
 /// end cannot be known; it is stopped then, so a hung install never holds
 /// the lock of the update.
-fn wait_at_most(
+pub(crate) fn wait_at_most(
     mut child: std::process::Child,
     limit: Duration,
 ) -> Option<std::process::ExitStatus> {

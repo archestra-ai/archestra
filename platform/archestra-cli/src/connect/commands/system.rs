@@ -41,9 +41,15 @@ fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Resu
     // may be updating now. This waits for it, then looks again: the program
     // it installed may be new enough.
     let _lock = wait_for_update_lock(home)?;
-    let served_version = update::version_core(served);
+    // Only forward: a program whose version is not known may be older than
+    // the one on this computer.
+    let Some(served_version) = update::version_core(served) else {
+        return Err(format!(
+            "it names no version for the program it serves ({served})"
+        ));
+    };
     if let install::Probe::Named(installed) = install::probe_version(&layout::program_path(home))
-        && served_version.is_some_and(|served| installed >= served)
+        && installed >= served_version
     {
         return Ok(());
     }
@@ -65,7 +71,7 @@ fn get_served_program(remote: &Remote, manifest: &Manifest, home: &Path) -> Resu
             home,
         ))
         .map_err(|error| error.to_string())?;
-    let installed = install_downloaded(home, &downloaded, served_version);
+    let installed = install_downloaded(home, &downloaded, Some(served_version));
     update::remove_downloaded_program(home);
     installed.map_err(|error| error.to_string())
 }
@@ -339,7 +345,14 @@ fn install_downloaded(
         .env(update::LOCK_HELD_VAR, "1")
         .stdin(std::process::Stdio::null());
     crate::bridge::process_tree::share_console(&mut command);
-    let status = command.status()?;
+    // At most the time an install may take: one that hangs is stopped, so
+    // it never holds the lock of the update for good.
+    let child = command.spawn()?;
+    let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {
+        return Err(io::Error::other(
+            "the downloaded program did not finish installing itself in time and was stopped",
+        ));
+    };
     if status.success() {
         Ok(())
     } else {

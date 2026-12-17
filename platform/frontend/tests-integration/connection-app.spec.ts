@@ -165,9 +165,10 @@ test("the card picks the system, switches to the CLI install, and connects a com
   ).toHaveAttribute("href", CONNECT_LINK);
 
   // The CLI's one command takes the download's place in the card: no dialog.
-  const modes = page.getByRole("tablist", { name: "How to install" });
-  const before = await modes.boundingBox();
-  await page.getByRole("tab", { name: "CLI installation" }).click();
+  const toCli = page.getByRole("button", { name: "CLI installation" });
+  const toApp = page.getByRole("button", { name: "Desktop app" });
+  const before = await toCli.boundingBox();
+  await toCli.click();
   const prompt = page.getByRole("region", { name: "CLI installation" });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(get).toHaveCount(0);
@@ -178,8 +179,8 @@ test("the card picks the system, switches to the CLI install, and connects a com
   await expect(prompt.locator("pre")).toContainText(
     /archestra login --url http:\/\/127\.0\.0\.1:\d+/,
   );
-  // The switch stays where it was.
-  expect(await modes.boundingBox()).toEqual(before);
+  // The switch names the way back, and stays where it was.
+  expect(await toApp.boundingBox()).toEqual(before);
   await testInfo.attach("cli-installation", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
@@ -190,9 +191,9 @@ test("the card picks the system, switches to the CLI install, and connects a com
   );
 
   // And back to the download.
-  await page.getByRole("tab", { name: "Desktop app" }).click();
+  await toApp.click();
   await expect(get).toBeVisible();
-  expect(await modes.boundingBox()).toEqual(before);
+  expect(await toCli.boundingBox()).toEqual(before);
 });
 
 test("the page shows the app as connected once it signs in, without a reload", async ({

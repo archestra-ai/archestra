@@ -16,13 +16,12 @@ import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ConnectManifest } from "@/lib/connect-program.query";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
-import { ScriptBlock, useCopy } from "../connect-page-parts";
+import { OneOf, ScriptBlock, useCopy } from "../connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
   connectComputerLink,
@@ -144,6 +143,7 @@ export function AppHero({
                   }
                   ariaLabel="System of the command"
                   size="default"
+                  logosOnly
                 />
               ) : (
                 // The download for the system beside it, which opens the
@@ -165,22 +165,25 @@ export function AppHero({
                   <PlatformSelect target={target} onTargetChange={setTarget} />
                 </>
               )}
-              <Tabs
-                value={cli ? "cli" : "app"}
-                onValueChange={(value) => setCli(value === "cli")}
+              {/* One button that names the other way. Both names share a
+                  box of the longer one's width, so the button is the same
+                  size, in the same place, whichever it shows. */}
+              <Button
+                variant="ghost"
                 className="ml-auto"
+                onClick={() => setCli(!cli)}
               >
-                <TabsList aria-label="How to install">
-                  <TabsTrigger value="app">
-                    <Download />
-                    <span>Desktop app</span>
-                  </TabsTrigger>
-                  <TabsTrigger value="cli">
+                <OneOf inline shown={cli ? 1 : 0}>
+                  <span className="flex items-center justify-center gap-2">
                     <SquareTerminal />
                     <span>CLI installation</span>
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
+                  </span>
+                  <span className="flex items-center justify-center gap-2">
+                    <Download />
+                    <span>Desktop app</span>
+                  </span>
+                </OneOf>
+              </Button>
             </div>
             {cli ? (
               <CliPrompt windows={windows} onCopy={overview.watchForApp} />

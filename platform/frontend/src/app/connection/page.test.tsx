@@ -639,7 +639,7 @@ describe("ConnectPage (no connect request)", () => {
     openConnectPage();
 
     await userEvent.click(
-      screen.getByRole("tab", { name: "CLI installation" }),
+      screen.getByRole("button", { name: "CLI installation" }),
     );
 
     // The command takes the download's place in the card: no dialog, and no
@@ -660,7 +660,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(prompt).toHaveTextContent("/api/archestra-cli/install.ps1");
     expect(prompt).toHaveTextContent(`login --url ${window.location.origin}`);
 
-    await userEvent.click(screen.getByRole("tab", { name: "Desktop app" }));
+    await userEvent.click(screen.getByRole("button", { name: "Desktop app" }));
     expect(
       screen.getByRole("link", { name: "Get the Archestra app" }),
     ).toBeVisible();

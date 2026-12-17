@@ -271,7 +271,7 @@ describe("an environment's own Guardrails policy", () => {
     expect((await get("Launch")).statusCode).toBe(400);
   });
 
-  test("the effective policy holds another environment's own rules only for a caller who may read that environment's policy", async ({
+  test("the effective policy holds another environment's own rules only for a caller who may read that environment's policy, and for no one once that environment is deleted", async ({
     makeUser,
     makeMember,
     makeCustomRole,
@@ -319,6 +319,16 @@ describe("an environment's own Guardrails policy", () => {
     expect(scoped).not.toContain(launch.id);
     expect(scoped).not.toContain("blocked");
     expect(scoped).toContain('name = "payments_api__get_invoice"');
+
+    // Deleted since the composition was made, Launch is no one's to read,
+    // though its rules are still in what is in force.
+    await EnvironmentModel.delete(launch.id, orgId);
+    expect(
+      (await openappaBatteriesService.getEffectivePolicy(orgId)).content,
+    ).toContain(launch.id);
+    expect(await effective()).not.toContain(launch.id);
+    await signIn(admin);
+    expect(await effective()).not.toContain(launch.id);
   });
 
   test("takes the caller's access to the environment besides the Guardrails permission: no access reads as no such environment, read access reads, and access that deploys MCP servers there changes it; the built-in environment's policy takes the permission alone", async ({

@@ -6,6 +6,7 @@ import { enterpriseTier } from "@/enterprise-tier";
 import { gitClient } from "@/git-hosts/git-access";
 import logger from "@/logging";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
+import { openappaBatteriesService } from "@/openappa/batteries";
 import {
   ENVIRONMENT_MANIFEST_FILE,
   ENVIRONMENTS_BRANCH,
@@ -102,6 +103,24 @@ export async function maintainEnvironmentFolders(
  */
 export function environmentFoldersSoon(organizationId: string): Promise<void> {
   return soonLooks.schedule(organizationId);
+}
+
+/**
+ * An environment was just deleted: the policy is composed again without its
+ * own rules, and its folder is looked at soon. Never fails.
+ */
+export async function environmentDeleted(
+  organizationId: string,
+): Promise<void> {
+  await openappaBatteriesService
+    .recompileOrganizations([organizationId])
+    .catch((error) =>
+      logger.warn(
+        { organizationId, error },
+        "OpenAPPA could not compose the policy again after an environment was deleted",
+      ),
+    );
+  await environmentFoldersSoon(organizationId);
 }
 
 // ===

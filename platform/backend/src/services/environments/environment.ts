@@ -67,10 +67,17 @@ function reconcileEnvironmentEngine(environment: Environment): void {
  * created, renamed or deleted here follows it by pull request. Never fails
  * the change.
  */
-function environmentFoldersSoon(organizationId: string): void {
+function environmentFoldersSoon(
+  organizationId: string,
+  change: "saved" | "deleted" = "saved",
+): void {
   trackBackgroundWork(
     port("environmentFolders")
-      .then((folders) => folders.environmentFoldersSoon(organizationId))
+      .then((folders) =>
+        change === "deleted"
+          ? folders.environmentDeleted(organizationId)
+          : folders.environmentFoldersSoon(organizationId),
+      )
       .catch((err) =>
         logger.warn(
           { err, organizationId },
@@ -537,7 +544,7 @@ export async function deleteEnvironment(params: {
   // Its agents are now unbound, so their own engines move to the
   // organization's default namespace.
   reconcileAgentEngines({ organizationId });
-  environmentFoldersSoon(organizationId);
+  environmentFoldersSoon(organizationId, "deleted");
 }
 
 // === Internal helpers ===

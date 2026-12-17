@@ -147,6 +147,8 @@ export interface EnvironmentFoldersPort {
     organizationId: string,
   ) => Promise<AppaEnvironmentFolders | undefined>;
   environmentFoldersSoon: (organizationId: string) => Promise<void>;
+  /** An environment was deleted: compose the policy again, then look at its folder. */
+  environmentDeleted: (organizationId: string) => Promise<void>;
   getEnvironmentFoldersState: (
     organizationId: string,
   ) => Promise<AppaEnvironmentFolders | undefined>;

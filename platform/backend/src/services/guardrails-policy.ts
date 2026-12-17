@@ -573,11 +573,32 @@ export const guardrailsPolicyService = {
       this.get(organizationId),
     ]);
     if (composed === null) return { content: null };
-    const { keys } = await this.lowered({
+    const keys = await this.composedKeys({
       organizationId,
       root: root.content,
     });
     return { content: environmentView({ composed, key, keys }) };
+  },
+
+  /**
+   * The keys a stored composition may tell servers apart by: those of the
+   * environments composed now, and of every environment that ever had a
+   * policy of its own. The composition in force may be older than the
+   * environments are: one deleted since still has its rules in it.
+   */
+  async composedKeys(params: {
+    organizationId: string;
+    root: string;
+  }): Promise<string[]> {
+    const [{ keys }, stored] = await Promise.all([
+      this.lowered(params),
+      GuardrailsEnvironmentPolicyModel.findLatestForOrganization(
+        params.organizationId,
+      ),
+    ]);
+    return [
+      ...new Set([...keys, ...stored.map((level) => level.environmentRef)]),
+    ];
   },
 
   /**
@@ -591,18 +612,27 @@ export const guardrailsPolicyService = {
     content: string;
   }): Promise<string> {
     const { organizationId, userId } = params;
+    const root = await this.get(organizationId);
+    const keys = await this.composedKeys({
+      organizationId,
+      root: root.content,
+    });
     if (userId) {
       const rows = await EnvironmentModel.listForOrganization(organizationId);
+      const live = new Set(rows.map((row) => environmentKey(row.id)));
       const access = await levelAccess({
         organizationId,
         userId,
         environmentIds: rows.map((row) => row.id),
       });
-      if (rows.every((row) => access.readable(environmentKey(row.id))))
+      // An environment deleted since the composition was made is no one's
+      // to read any more, and its rules may still be in it.
+      const gone = keys.some(
+        (key) => !live.has(key) && params.content.includes(`.${key}`),
+      );
+      if (!gone && [...live].every((key) => access.readable(key)))
         return params.content;
     }
-    const root = await this.get(organizationId);
-    const { keys } = await this.lowered({ organizationId, root: root.content });
     return environmentView({
       composed: params.content,
       key: DEFAULT_ENVIRONMENT_KEY,

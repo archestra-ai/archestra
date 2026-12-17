@@ -2,6 +2,7 @@
 import {
   MAX_CONFIGURABLE_NUM_CTX,
   MAX_CUSTOM_MODEL_TOKEN_LIMIT,
+  SUPPORTED_EMBEDDING_DIMENSIONS,
 } from "@archestra/shared";
 import { describe, expect, it } from "vitest";
 import {
@@ -10,6 +11,8 @@ import {
   EMPTY_CONFIGURED_PARAMETERS,
   filterModelsForPage,
   getConfiguredParameterDefaults,
+  getEmbeddingDimensionsString,
+  getEmbeddingDimensionsValue,
   isKnowledgeBaseEmbeddingModel,
   type ModelsPageAvailableApiKey,
   type ModelsPageFilterableModel,
@@ -498,5 +501,19 @@ describe("isKnowledgeBaseEmbeddingModel", () => {
         availableApiKeys: embeddingApiKeys,
       }),
     ).toBe(false);
+  });
+});
+
+describe("embedding dimensions select value", () => {
+  it.each(
+    SUPPORTED_EMBEDDING_DIMENSIONS,
+  )("round-trips %i through the select", (dimension) => {
+    const value = getEmbeddingDimensionsString(dimension);
+    expect(value).toBe(`${dimension}`);
+    expect(getEmbeddingDimensionsValue(value)).toBe(dimension);
+  });
+
+  it("reads an empty select as not an embedding model", () => {
+    expect(getEmbeddingDimensionsValue("")).toBeNull();
   });
 });

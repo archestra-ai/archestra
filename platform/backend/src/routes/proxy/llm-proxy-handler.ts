@@ -5,7 +5,10 @@ import {
   resolveAzureModelCapabilities,
   validateAzureModelOperation,
 } from "@/services/azure-model-capabilities";
-import { resolvePricingQuote } from "@/services/billable-usage";
+import {
+  hasEstimatedModelPrice,
+  resolvePricingQuote,
+} from "@/services/billable-usage";
 import {
   fireworksModelAliases,
   isFireworksEndpoint,
@@ -1694,6 +1697,24 @@ async function handleObservedLLMProxy<
       ? model
       : undefined;
   };
+  // An organization can refuse every model it would charge at the default
+  // estimate. Media operations are priced by their media rates, not tokens.
+  const assertPricedModel = async (params: {
+    model: string;
+    provider: SupportedProvider;
+    providerApiKeyId?: string;
+    billingEndpoint?: "fireworks" | "other";
+    requestedModel?: string;
+  }) => {
+    if (
+      !requestContext.blockUnpricedModels ||
+      provider.unavailableUsageAccounting ||
+      isOpenrouterRouterModel(params.provider, params.model) ||
+      !(await hasEstimatedModelPrice(params))
+    )
+      return;
+    throw new UnpricedModelError(params.model);
+  };
   const limitContext = {
     // Verified platform calls and service accounts can act without an end user.
     allowUnattributed: internalCall || !!serviceAccountId,
@@ -1958,6 +1979,29 @@ async function handleObservedLLMProxy<
           "Failed to enrich proxy-discovered models",
         );
       }
+    }
+
+    // Priced after a first sighting is enriched, so a model the registry
+    // prices is not refused on the request that discovered it. A pool's
+    // members are each checked as they are tried.
+    if (!modelPoolPlan) {
+      await assertPricedModel(
+        autoRoutedMember
+          ? {
+              model: autoRoutedMember.modelId,
+              provider: autoRoutedMember.provider,
+              providerApiKeyId: autoRoutedMember.providerApiKeyId,
+              billingEndpoint: upstreamAttempt.billingEndpoint,
+              requestedModel: upstreamAttempt.requestedModel,
+            }
+          : {
+              model: actualModel,
+              provider: providerName,
+              providerApiKeyId: perKeyChatApiKeyId,
+              billingEndpoint,
+              requestedModel,
+            },
+      );
     }
 
     // Prepare SSE headers for lazy commitment if streaming.
@@ -2642,6 +2686,14 @@ async function handleObservedLLMProxy<
                 provider: member.provider,
                 modelId: model,
                 aliases: upstreamAttempt.modelAliases,
+              });
+              // An unpriced member is passed over like a hidden one.
+              await assertPricedModel({
+                model,
+                provider: member.provider,
+                providerApiKeyId: member.providerApiKeyId,
+                billingEndpoint: upstreamAttempt.billingEndpoint,
+                requestedModel: upstreamAttempt.requestedModel,
               });
             },
             checkLimits: async (member) => {
@@ -6042,6 +6094,34 @@ export function sendUsageLimitRefusal(
         : undefined,
     },
   });
+}
+
+/**
+ * A request refused because its model has no price and the organization
+ * blocks unpriced models. A model pool passes over such a member.
+ */
+class UnpricedModelError extends ApiError {
+  constructor(model: string) {
+    super(
+      403,
+      `Model "${model}" has no price, and this organization blocks requests to unpriced models. An administrator must set its input and output prices on the Models page.`,
+      "model_unpriced",
+    );
+    this.shouldRetry = false;
+  }
+}
+
+/**
+ * OpenRouter's own routers (`openrouter/auto`, `openrouter/free`) pick a model
+ * per request and publish no price of their own. A request to one is charged
+ * at the cost OpenRouter reports, or as the model that answered it, so
+ * blocking unpriced models does not refuse them.
+ */
+function isOpenrouterRouterModel(
+  provider: SupportedProvider,
+  model: string,
+): boolean {
+  return provider === "openrouter" && model.startsWith("openrouter/");
 }
 
 class ModelBudgetExceededError extends ApiError {

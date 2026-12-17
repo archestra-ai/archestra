@@ -4894,6 +4894,13 @@
       "when": 1797459542144,
       "tag": "0698_outgoing_madripoor",
       "breakpoints": true
+    },
+    {
+      "idx": 699,
+      "version": "7",
+      "when": 1797464958505,
+      "tag": "0699_military_spirit",
+      "breakpoints": true
     }
   ]
 }

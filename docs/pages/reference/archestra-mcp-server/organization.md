@@ -218,6 +218,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `allowChatFileUploads` | `boolean` | No |  |
 | `allowUnauthenticatedLlmProxyRequests` | `boolean` | No |  |
 | `keepMediaInLogs` | `boolean` | No |  |
+| `blockUnpricedModels` | `boolean` | No | Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price. |
 | `newAppsDisabledByDefault` | `boolean` | No |  |
 | `newAppsLockedByDefault` | `boolean` | No |  |
 | `allowToolAutoAssignment` | `boolean` | No |  |

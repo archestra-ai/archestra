@@ -269,6 +269,38 @@ function billingBreakdown(
   };
 }
 
+/**
+ * Whether a request to `model` would be charged at an estimate instead of a
+ * real price: no custom, synced, published or instance rate covers its input
+ * and output, so the default estimate fills in. A self-hosted provider whose
+ * default is free (Ollama) is priced at zero, not estimated.
+ */
+export async function hasEstimatedModelPrice(params: {
+  model: string;
+  provider: SupportedProvider;
+  providerApiKeyId?: string;
+  billingEndpoint?: "fireworks" | "other";
+  requestedModel?: string;
+}): Promise<boolean> {
+  const { prices } = (
+    await resolvePricingQuote({
+      ...params,
+      usage: { inputTokens: 0, outputTokens: 0 },
+    })
+  ).request;
+  return (
+    prices.input === null || prices.output === null || isDefaultEstimate(prices)
+  );
+}
+
+/** The default estimate, as opposed to a self-hosted provider's free default. */
+function isDefaultEstimate(prices: QuotedPrices["prices"]): boolean {
+  return (
+    prices.source === "default" &&
+    (prices.input !== "0.00" || prices.output !== "0.00")
+  );
+}
+
 /** Resolved per-million prices as a quote; the 1h write rate derives from the 5m one. */
 export function quotedPrices(params: {
   model: string;
@@ -403,11 +435,7 @@ export async function priceBillingUsage(params: {
       breakdown.components.length === 1 &&
       Number.isFinite(usage.providerReportedCost) &&
       usage.providerReportedCost >= 0;
-    if (
-      !authoritative &&
-      prices.source === "default" &&
-      (prices.input !== "0.00" || prices.output !== "0.00")
-    ) {
+    if (!authoritative && isDefaultEstimate(prices)) {
       issues.push("estimated_model_price");
     }
     // A missing rate is estimated, never left unpriced: an unpriced request

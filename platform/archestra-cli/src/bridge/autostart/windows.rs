@@ -81,7 +81,11 @@ fn install_and_start(
     run_key: &mut impl RunKey,
     background: &mut impl Background,
 ) -> Result<(), AutostartError> {
-    // First: the copy cannot replace the program of a running MCP bridge.
+    // The lock of the update first, for the stop, the copy and the start: an
+    // update in work leaves the MCP bridge that runs as it is.
+    let _lock = super::lock_for_copy(options.home)?;
+    // Then the stop: the copy cannot replace the program of a running MCP
+    // bridge.
     background.stop().map_err(AutostartError::StopRunning)?;
     let program = install_program(options.home, options.current_program)?;
     let arguments = background_arguments(options.config_path);

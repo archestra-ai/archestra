@@ -6,6 +6,7 @@
 //! `python` on Windows) is the only external program.
 
 mod bridge_control;
+mod compatibility;
 mod connect;
 mod connect_commands;
 mod connect_removal;

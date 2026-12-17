@@ -12,13 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use super::manifest::version;
 use super::plan::PROGRAM_VERSION;
 use crate::bridge::autostart;
 use crate::{layout, shell_path, update};
 
 /// How long the installed program may take to say its version.
-const VERSION_WAIT: Duration = Duration::from_secs(5);
+pub(crate) const VERSION_WAIT: Duration = Duration::from_secs(5);
 
 /// What [`install`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +132,10 @@ pub fn install_from(
     if same_file(current, &target) || in_the_app_of_this_user(home, current) {
         return Ok(Installed::InPlace);
     }
+    // One update at a time: the version that is looked at here is still the
+    // one in place at the copy (an automatic update waits).
+    let _lock = update::UpdateLock::for_install(home, std::time::Duration::from_secs(60))
+        .map_err(io::Error::other)?;
     if target.is_file() && stays(current, &target, own_version, replaces) {
         return Ok(Installed::Kept);
     }
@@ -143,8 +146,17 @@ pub fn install_from(
         command
             .args(update::install_arguments())
             .stdin(Stdio::null());
+        // The lock of the update is held for that install: by this run, by
+        // the one that started it, or by this process.
+        update::hand_the_lock(&mut command, update::version_core(own_version));
         crate::bridge::process_tree::share_console(&mut command);
-        let status = command.status()?;
+        let child = command.spawn()?;
+        let _ends_with_this = update::end_with_this_process(&child);
+        let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {
+            return Err(io::Error::other(
+                "archestra did not finish installing itself in time and was stopped",
+            ));
+        };
         if !status.success() {
             return Err(io::Error::other(format!(
                 "archestra did not start again in the background on the new program ({status})"
@@ -174,14 +186,16 @@ fn stays(current: &Path, target: &Path, own_version: &str, replaces: Replaces) -
         // program, and there is nothing to replace then.
         Replaces::Any => same_bytes(current, target),
         Replaces::Older => {
-            // A program from before `--version` gives none: it is older.
-            let installed = program_version(target);
-            let own = version(own_version);
+            // A program from before `--version` gives none: it is older. One
+            // that does not answer in time may be newer: it stays.
+            let installed = probe_version(target);
+            let own = update::version_core(own_version);
             // The same version with other bytes is another build of it: the
             // one the person runs now wins, or the installed program could
             // lack what this one registers it for (links, for one).
-            installed.is_some()
-                && (installed > own || (installed == own && same_bytes(current, target)))
+            let same_build = matches!(installed, Probe::Named(theirs) if Some(theirs) == own)
+                && same_bytes(current, target);
+            keeps_installed(installed, own) || same_build
         }
     }
 }
@@ -283,9 +297,30 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
         && matches!((std::fs::read(a), std::fs::read(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// The version a program file gives for `--version` (`archestra 0.2.0`).
-/// None: it gave none in time.
-pub fn program_version(program: &Path) -> Option<(u64, u64, u64)> {
+/// What a program file says for `--version`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    /// It names its version (`archestra 0.2.0`).
+    Named((u64, u64, u64)),
+    /// It answered with no version: a program from before `--version`,
+    /// older than every program that names one.
+    Unnamed,
+    /// It does not start: no program that runs on this computer.
+    Broken,
+    /// It did not answer in time, or its end is not known: it may be of any
+    /// version. A decision that could put an older program in place of a
+    /// newer one does not take it as older.
+    Unknown,
+}
+
+/// What the program file at `program` says for `--version`, within
+/// [`VERSION_WAIT`].
+pub fn probe_version(program: &Path) -> Probe {
+    probe_version_within(program, VERSION_WAIT)
+}
+
+/// [`probe_version`] with a wait of `wait`.
+pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
     let mut command = Command::new(program);
     command
         .arg("--version")
@@ -293,26 +328,112 @@ pub fn program_version(program: &Path) -> Option<(u64, u64, u64)> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::bridge::process_tree::share_console(&mut command);
-    let mut child = command.spawn().ok()?;
-    let deadline = Instant::now() + VERSION_WAIT;
-    loop {
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) if not_a_program(program, &error) => return Probe::Broken,
+        // Busy, out of handles, held by a scan: it may be any program.
+        Err(_) => return Probe::Unknown,
+    };
+    let deadline = Instant::now() + wait;
+    // Read within the wait, with no thread: a process that the program
+    // started may keep the pipe open after the program ended.
+    let read = match child.stdout.take() {
+        Some(stdout) => crate::pipes::read_all_until(&mut [stdout], deadline, 64 * 1024),
+        None => Some(vec![Vec::new()]),
+    };
+    let stdout = match read {
+        Some(mut texts) => texts.pop().unwrap_or_default(),
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Probe::Unknown;
+        }
+    };
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Probe::Unknown;
             }
         }
+    };
+    let output = std::process::Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    };
+    let Some(code) = output.status.code() else {
+        // Ended by a signal: not an answer.
+        return Probe::Unknown;
+    };
+    if code != 0 {
+        // A program from before `--version` answers it as an argument it
+        // does not know: a usage error, exit code 2. Any other failure (a
+        // panic, a missing library, a crash) says nothing of its version.
+        return if code == LEGACY_USAGE_EXIT {
+            Probe::Unnamed
+        } else {
+            Probe::Unknown
+        };
     }
-    let output = child.wait_with_output().ok()?;
-    if !output.status.success() {
-        return None;
+    version_line(&String::from_utf8_lossy(&output.stdout)).map_or(Probe::Unnamed, Probe::Named)
+}
+
+/// The exit code of a program from before `--version` for an argument it
+/// does not know.
+const LEGACY_USAGE_EXIT: i32 = 2;
+
+/// The file cannot run as a program at all: missing, not a program of this
+/// system, or (on Unix) with no right to run for anyone. Any other failure
+/// to start says nothing of its version: a program that a policy of the
+/// system does not let run (an executable file refused all the same) may be
+/// a newer one.
+fn not_a_program(program: &Path, error: &io::Error) -> bool {
+    // ENOEXEC on Unix, ERROR_BAD_EXE_FORMAT on Windows.
+    let bad_format = if cfg!(windows) { 193 } else { 8 };
+    error.kind() == io::ErrorKind::NotFound
+        || error.raw_os_error() == Some(bad_format)
+        || (error.kind() == io::ErrorKind::PermissionDenied && !executable(program))
+}
+
+/// The file has a right to run for someone. Windows has no such right.
+fn executable(program: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(program).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
     }
-    version_line(&String::from_utf8_lossy(&output.stdout))
+    #[cfg(not(unix))]
+    {
+        let _ = program;
+        true
+    }
+}
+
+/// The version a program file names for `--version`. None: it named none,
+/// or could not be asked.
+pub fn program_version(program: &Path) -> Option<(u64, u64, u64)> {
+    match probe_version(program) {
+        Probe::Named(version) => Some(version),
+        Probe::Unnamed | Probe::Broken | Probe::Unknown => None,
+    }
+}
+
+/// A setup keeps the installed program that `installed` describes in
+/// place of the program of `own` version: a newer one, and one that could
+/// not be asked, which may be newer. One that names no version, or does
+/// not start, is replaced.
+pub(crate) fn keeps_installed(installed: Probe, own: Option<(u64, u64, u64)>) -> bool {
+    match installed {
+        Probe::Named(theirs) => own.is_some_and(|own| theirs > own),
+        Probe::Unknown => true,
+        Probe::Unnamed | Probe::Broken => false,
+    }
 }
 
 /// The text of `archestra --version`.
@@ -320,8 +441,11 @@ pub fn version_text() -> String {
     format!("archestra {PROGRAM_VERSION}")
 }
 
+/// The version of the first line of `archestra --version`, as every
+/// updater reads one ([`update::version_core`]): a build `0.6.0-dev` or
+/// `0.6.0+build.1` is of version `0.6.0`.
 fn version_line(text: &str) -> Option<(u64, u64, u64)> {
-    version(text.lines().next()?.strip_prefix("archestra ")?)
+    update::version_core(text.lines().next()?.strip_prefix("archestra ")?)
 }
 
 #[cfg(test)]
@@ -330,10 +454,27 @@ mod tests {
 
     #[test]
     fn the_version_line_is_read_back() {
-        assert_eq!(version_line(&version_text()), version(PROGRAM_VERSION));
+        assert_eq!(
+            version_line(&version_text()),
+            update::version_core(PROGRAM_VERSION)
+        );
         assert_eq!(version_line("archestra 0.2.0\n"), Some((0, 2, 0)));
         assert_eq!(version_line("unknown command: --version"), None);
         assert_eq!(version_line(""), None);
+    }
+
+    /// The version that the program at `path` names, asked again while a
+    /// busy test run keeps it from answering (`Probe::Unknown`).
+    #[cfg(unix)]
+    fn settled_version(path: &Path) -> Option<(u64, u64, u64)> {
+        for _ in 0..5 {
+            match probe_version(path) {
+                Probe::Named(version) => return Some(version),
+                Probe::Unknown => std::thread::sleep(Duration::from_millis(200)),
+                Probe::Unnamed | Probe::Broken => return None,
+            }
+        }
+        None
     }
 
     #[cfg(unix)]
@@ -343,6 +484,97 @@ mod tests {
         std::fs::write(&path, script).expect("program");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
         path
+    }
+
+    /// The answer to `--version` says why a program has no version: one
+    /// that answered with none is from before `--version`; one that did
+    /// not answer in time may be of any version.
+    #[cfg(unix)]
+    #[test]
+    fn the_version_of_a_program_says_why_it_has_none() {
+        let dir = tempfile::tempdir().expect("dir");
+        let wait = Duration::from_secs(2);
+        // A script that was just written can be busy for a moment while
+        // other tests start processes: that is no answer (Unknown), so a
+        // case that expects an answer asks again.
+        let answered = |program: &Path| {
+            let mut probe = probe_version_within(program, wait);
+            for _ in 0..5 {
+                if probe != Probe::Unknown {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                probe = probe_version_within(program, wait);
+            }
+            probe
+        };
+        let named = program(dir.path(), "named", "#!/bin/sh\necho 'archestra 0.3.1'\n");
+        assert_eq!(answered(&named), Probe::Named((0, 3, 1)));
+        let unnamed = program(dir.path(), "unnamed", "#!/bin/sh\nexit 2\n");
+        assert_eq!(answered(&unnamed), Probe::Unnamed);
+        // A panic (101) or a missing library (127) says nothing of the
+        // version: it may be a newer program.
+        let panicked = program(dir.path(), "panicked", "#!/bin/sh\nexit 101\n");
+        assert_eq!(answered(&panicked), Probe::Unknown);
+        let no_library = program(dir.path(), "no-library", "#!/bin/sh\nexit 127\n");
+        assert_eq!(answered(&no_library), Probe::Unknown);
+        // A build of a developer, or with build metadata, is of its version:
+        // it is no program from before `--version`.
+        let dev = program(dir.path(), "dev", "#!/bin/sh\necho 'archestra 0.6.0-dev'\n");
+        assert_eq!(answered(&dev), Probe::Named((0, 6, 0)));
+        let built = program(
+            dir.path(),
+            "built",
+            "#!/bin/sh\necho 'archestra 0.6.0+build.1'\n",
+        );
+        assert_eq!(answered(&built), Probe::Named((0, 6, 0)));
+        let garbled = program(dir.path(), "garbled", "#!/bin/sh\necho 'something else'\n");
+        assert_eq!(answered(&garbled), Probe::Unnamed);
+        let slow = program(
+            dir.path(),
+            "slow",
+            "#!/bin/sh\nsleep 5\necho 'archestra 0.3.1'\n",
+        );
+        assert_eq!(
+            probe_version_within(&slow, Duration::from_millis(300)),
+            Probe::Unknown
+        );
+        // A file that is not there cannot run at all: broken.
+        assert_eq!(answered(&dir.path().join("missing")), Probe::Broken);
+        // A file that no one may run is no program: broken.
+        let not_allowed = dir.path().join("not-allowed");
+        std::fs::write(&not_allowed, "#!/bin/sh\necho 'archestra 9.9.9'\n").expect("file");
+        assert_eq!(answered(&not_allowed), Probe::Broken);
+    }
+
+    /// A setup keeps an installed program that is newer, or that could not
+    /// be asked and may be newer; it replaces one from before `--version`
+    /// and one that does not start.
+    #[test]
+    fn a_setup_never_replaces_a_program_that_may_be_newer() {
+        let own = Some((0, 3, 0));
+        assert!(keeps_installed(Probe::Named((0, 3, 1)), own));
+        assert!(!keeps_installed(Probe::Named((0, 3, 0)), own));
+        assert!(!keeps_installed(Probe::Named((0, 2, 9)), own));
+        assert!(keeps_installed(Probe::Unknown, own));
+        assert!(!keeps_installed(Probe::Unnamed, own));
+        assert!(!keeps_installed(Probe::Broken, own));
+    }
+
+    /// A program that leaves a process holding its output when it ends
+    /// does not hold the probe past its wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_ends_in_its_wait_when_another_process_holds_the_output() {
+        let dir = tempfile::tempdir().expect("dir");
+        let held = program(
+            dir.path(),
+            "archestra",
+            "#!/bin/sh\necho 'archestra 1.0.0'\nsleep 30 &\n",
+        );
+        let started = Instant::now();
+        let _ = probe_version_within(&held, Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[cfg(unix)]
@@ -367,7 +599,7 @@ mod tests {
         // With no terminal, no word about one.
         let line = installed.line(false).expect("line");
         assert!(!line.contains("terminal"), "{line}");
-        assert_eq!(program_version(&target), Some((0, 2, 0)));
+        assert_eq!(settled_version(&target), Some((0, 2, 0)));
 
         // The same build is there: it stays, and so does a newer version.
         assert_eq!(
@@ -383,7 +615,7 @@ mod tests {
             install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("newer"),
             Installed::Kept
         );
-        assert_eq!(program_version(&target), Some((0, 3, 1)));
+        assert_eq!(settled_version(&target), Some((0, 3, 1)));
 
         // A program from before `--version`, or an older one, is replaced.
         program(
@@ -395,7 +627,7 @@ mod tests {
             install_from(&home, &downloaded, "0.2.0", Replaces::Older).expect("older"),
             Installed::Copied { .. }
         ));
-        assert_eq!(program_version(&target), Some((0, 2, 0)));
+        assert_eq!(settled_version(&target), Some((0, 2, 0)));
 
         // Another build of the same version is replaced by the one that
         // runs now.

@@ -357,7 +357,7 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
                 .await
                 .expect("connection");
             let listener = Listener::bind(&tray_home).expect("listener");
-            serve(&tray_home, TrayArgs::default(), listener, conn, true).await
+            serve(&tray_home, listener, conn, true).await
         })
     });
 

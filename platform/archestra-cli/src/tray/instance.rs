@@ -130,9 +130,11 @@ fn running_of(program: Option<&Path>, home: &Path, own: Option<&str>) -> Running
 }
 
 /// The record of the program that a tray icon started again for by itself:
-/// its SHA-256. It starts again one time for each program, so a start that
-/// did not bring the new program (its app was not written) is not tried
-/// again at each check.
+/// `<SHA-256> <tries>`, with the time of the last try as the time of the
+/// file. A start that did not bring the new program (its app was not
+/// written) is tried again on the schedule of
+/// [`crate::update::RETRY_WAITS`], not at each check and not never. A
+/// record of before the tries, with the SHA-256 only, is one try.
 fn restarted_for_path(home: &Path) -> PathBuf {
     layout::tray_dir(home).join("restarted-for")
 }
@@ -162,38 +164,62 @@ fn installed_sha256(home: &Path) -> Option<String> {
     Some(sha256)
 }
 
+/// The SHA-256 of the program in `~/.archestra/bin` when it is another one
+/// than the installed tray icon `running` runs: a start again is pending.
+/// `None` for a build of a developer, which never starts again by itself.
+pub fn installed_other(home: &Path, running: &RunningProgram) -> Option<String> {
+    if !running.installed {
+        return None;
+    }
+    let running = running.sha256.as_deref()?;
+    let installed = installed_sha256(home)?;
+    (!installed.eq_ignore_ascii_case(running)).then_some(installed)
+}
+
+/// The tries of the start again for `installed` in the text of the record.
+/// Another program: none.
+fn tries_for(text: &str, installed: &str) -> u32 {
+    let mut words = text.split_whitespace();
+    match words.next() {
+        Some(tried) if tried.eq_ignore_ascii_case(installed) => words
+            .next()
+            .and_then(|tries| tries.parse().ok())
+            .unwrap_or(1),
+        _ => 0,
+    }
+}
+
 /// After each check of the tray icon: the program in `~/.archestra/bin` is
 /// another one than `running`, as an update that `archestra` in the
 /// background or in a terminal installed leaves it. `true`: the tray icon
 /// starts again from that program now, and the try is recorded first.
-/// Nothing happens while a run is in work (`idle` is `false`): the next
-/// check looks again.
+/// Nothing happens while the tray icon is not ready (`idle` is `false`: a
+/// run, a window or the menu holds it): the first check after it is ready
+/// again starts it again.
 pub fn restart_for_installed(home: &Path, running: &RunningProgram, idle: bool) -> bool {
-    if !running.installed || !idle {
+    if !idle {
         return false;
     }
-    let Some(running) = running.sha256.as_deref() else {
+    let Some(installed) = installed_other(home, running) else {
         return false;
     };
-    let Some(installed) = installed_sha256(home) else {
-        return false;
-    };
-    if installed.eq_ignore_ascii_case(running) {
-        return false;
-    }
-    let tried = fs::read_to_string(restarted_for_path(home)).ok();
-    if tried
-        .as_deref()
-        .map(str::trim)
-        .is_some_and(|tried| tried.eq_ignore_ascii_case(&installed))
-    {
+    let path = restarted_for_path(home);
+    let tries = fs::read_to_string(&path)
+        .ok()
+        .map_or(0, |text| tries_for(&text, &installed));
+    let elapsed = fs::metadata(&path)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|at| std::time::SystemTime::now().duration_since(at).ok());
+    if !crate::update::retry_due(tries, elapsed, &crate::update::RETRY_WAITS) {
         return false;
     }
     // With no record, a start that keeps the old program would come again
     // at each check: no start then.
+    let tries = tries.saturating_add(1);
     let recorded = make_folder(&layout::tray_dir(home)).and_then(|()| {
-        crate::bridge::files::replace_file(&restarted_for_path(home), |temporary| {
-            fs::write(temporary, &installed)
+        crate::bridge::files::replace_file(&path, |temporary| {
+            fs::write(temporary, format!("{installed} {tries}\n"))
         })
     });
     if let Err(error) = recorded {

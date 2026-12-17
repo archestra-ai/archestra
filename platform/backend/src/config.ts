@@ -4488,17 +4488,12 @@ const config = {
      * Where the curator's read-only repository checkouts are cached, one per
      * (repo, commit). Must be writable: the chart's /tmp emptyDir by default.
      */
-    repoCacheDir:
-      process.env.ARCHESTRA_DREAMER_REPO_CACHE_DIR?.trim() ||
-      path.join(tmpdir(), "archestra-dreamer-repos"),
+    repoCacheDir: path.join(tmpdir(), "archestra-dreamer-repos"),
     /**
      * The most bytes the cached checkouts may hold. Past it, the least
      * recently used checkouts no scope is reading are removed.
      */
-    repoCacheMaxBytes: parsePositiveInt(
-      process.env.ARCHESTRA_DREAMER_REPO_CACHE_MAX_BYTES,
-      5 * 1024 ** 3,
-    ),
+    repoCacheMaxBytes: 5 * 1024 ** 3,
   },
   ngrok: {
     // When set, the backend brings up an ngrok tunnel in-process (via the ngrok

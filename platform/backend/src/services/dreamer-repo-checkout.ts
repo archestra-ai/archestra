@@ -464,10 +464,9 @@ async function ensureCheckout(
 
 /**
  * Checkouts some scope of this process is reading, by root. Leases are
- * process-local, so the cache directory must belong to one process (by
- * default it is in the process's temp directory):
- * `ARCHESTRA_DREAMER_REPO_CACHE_DIR` shared between processes would let
- * one evict a checkout another still reads.
+ * process-local, so the cache directory must belong to one process: it is in
+ * the process's temp directory, and a directory shared between processes
+ * would let one evict a checkout another still reads.
  */
 const leases = new Map<string, number>();
 /** Clones this process is building, by staging directory. */

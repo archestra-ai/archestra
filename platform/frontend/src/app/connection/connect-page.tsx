@@ -7,8 +7,9 @@
 //
 // Before the app signs in: the card with that action (the approval of the
 // app's sign-in when the app opened the page for it), and what the
-// organization has ready for the agents. Once it is signed in: the person's
-// agents, each with what it has.
+// organization has ready for the agents. Once it is signed in: the same
+// tiles, each with how its part is connected, and the person's agents. A
+// tile opens what it holds.
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { ChartColumn, Settings } from "lucide-react";
@@ -22,6 +23,7 @@ import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { useSearchParams } from "@/lib/navigation";
 import { AgentsTable } from "./_parts/agents-table";
 import { AppHero } from "./_parts/app-hero";
+import { type Browse, BrowseDialog } from "./_parts/browse-dialog";
 import { ReadyTiles } from "./_parts/ready-tiles";
 import { useConnectOverview } from "./_parts/use-connect-overview";
 
@@ -41,6 +43,8 @@ export function ConnectPage() {
   const signedIn = overview.appSignedIn || approved;
   // A request waits for its answer, whatever else is signed in.
   const pendingRequest = approved ? null : signInRequest;
+  // What the reader opened from a tile or from an agent.
+  const [browse, setBrowse] = useState<Browse | null>(null);
 
   return (
     <div className="mx-auto w-full max-w-7xl px-6 pt-10 pb-16 text-foreground md:px-10 lg:px-14 lg:pt-12">
@@ -73,8 +77,9 @@ export function ConnectPage() {
       {overview.loading ? (
         <LoadingState />
       ) : signedIn ? (
-        // The app is signed in: the page is the person's agents. A request
-        // of another computer's app is answered above them.
+        // The app is signed in: what the agents get, with how each part is
+        // connected, then the agents. A request of another computer's app
+        // is answered above them.
         <div className="mt-8 space-y-10">
           {pendingRequest && (
             <AppHero
@@ -84,7 +89,12 @@ export function ConnectPage() {
               onApproved={() => setApproved(true)}
             />
           )}
-          <AgentsTable overview={overview} />
+          <ReadyTiles
+            overview={overview}
+            connected
+            onBrowse={(tab) => setBrowse({ tab, agent: null })}
+          />
+          <AgentsTable overview={overview} onBrowse={setBrowse} />
         </div>
       ) : (
         <div className="mt-8 space-y-10">
@@ -94,9 +104,14 @@ export function ConnectPage() {
             signInRequest={pendingRequest}
             onApproved={() => setApproved(true)}
           />
-          <ReadyTiles overview={overview} />
+          <ReadyTiles
+            overview={overview}
+            connected={false}
+            onBrowse={(tab) => setBrowse({ tab, agent: null })}
+          />
         </div>
       )}
+      <BrowseDialog browse={browse} onBrowse={setBrowse} overview={overview} />
     </div>
   );
 }

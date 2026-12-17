@@ -34,7 +34,7 @@ import {
   visibleClients,
 } from "../clients";
 import { detectPlatform } from "../platform.utils";
-import { useGatewayServers } from "../use-gateway-servers";
+import { type GatewayServer, useGatewayServers } from "../use-gateway-servers";
 
 /** How the organization's guardrails treat a checked call. */
 export type GuardrailsMode = "enforced" | "observe" | "off";
@@ -59,6 +59,12 @@ export interface ConnectOverview {
   mcpTools: number | null;
   /** MCP servers on that gateway; null when the reader can't see it. */
   mcpServers: number | null;
+  /** Those servers, most tools first. */
+  servers: GatewayServer[];
+  /** The gateway reaches every server of the organization, new ones too. */
+  allServers: boolean;
+  /** The plugins the reader's agents can get, when plugins are on. */
+  pluginList: { id: string; name: string; description: string | null }[];
   /** Shared skills; null when skills are off. */
   skills: number | null;
   /** Null when the reader can't see the LLM proxy setting. */
@@ -75,6 +81,8 @@ export interface ConnectOverview {
   watchForApp: () => void;
   canManage: boolean;
 }
+
+const NO_SERVERS: GatewayServer[] = [];
 
 /** How often, and how long, the page asks whether the app signed in. */
 const WATCH_POLL_MS = 3000;
@@ -105,7 +113,7 @@ export function useConnectOverview(): ConnectOverview {
           memberDefaultId: defaultGateway?.id,
         }) ?? undefined)
       : undefined;
-  const { gateway, servers } = useGatewayServers(gatewayId);
+  const { gateway, servers, accessAll } = useGatewayServers(gatewayId);
 
   const skillsOn = org?.connectionSkillsEnabled === true;
   // Only the count is shown.
@@ -122,6 +130,16 @@ export function useConnectOverview(): ConnectOverview {
   const { data: plugins } = usePlugins(
     pluginsOn && canUseAnyPlugin(scopedGrants ?? []),
     { access: DEFAULT_RESOURCE_ACCESS_RELATIONS },
+  );
+
+  const pluginList = useMemo(
+    () =>
+      (pluginsOn ? (plugins ?? []) : []).map((plugin) => ({
+        id: plugin.id,
+        name: plugin.displayName,
+        description: plugin.description,
+      })),
+    [pluginsOn, plugins],
   );
 
   // After a download the page asks, for a while, whether the app signed in.
@@ -166,6 +184,9 @@ export function useConnectOverview(): ConnectOverview {
     manifest,
     apps,
     mcpServers: gateway ? servers.length : null,
+    servers: gateway ? servers : NO_SERVERS,
+    allServers: accessAll,
+    pluginList,
     mcpTools: gateway
       ? servers.reduce((total, server) => total + server.toolCount, 0)
       : null,

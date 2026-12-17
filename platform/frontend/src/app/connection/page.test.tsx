@@ -368,29 +368,94 @@ describe("ConnectPage (no connect request)", () => {
     });
     openConnectPage();
 
-    // The whole page is the reader's agents: no card, no download.
-    const agents = screen.getByRole("region", { name: "Your agents" });
+    // No card and no download: what the agents get, then the agents.
     expect(
       screen.queryByRole("region", { name: "The Archestra app" }),
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("region", { name: "Ready for you now" }),
-    ).not.toBeInTheDocument();
-    // The header, the computer's row, then one row for each connected agent.
+    const agents = screen.getByRole("region", {
+      name: "Your local agents (work-laptop)",
+    });
+    // The header, then one row for each connected agent.
     const rows = within(agents).getAllByRole("row");
-    expect(rows).toHaveLength(3);
-    expect(rows[1]).toHaveTextContent("Your local agents (work-laptop)");
-    const cells = within(rows[2]).getAllByRole("cell");
+    expect(rows).toHaveLength(2);
+    const cells = within(rows[1]).getAllByRole("cell");
     expect(cells[0]).toHaveTextContent("Claude Code");
-    expect(cells[0]).toHaveTextContent("Connected");
-    expect(cells[0]).toHaveTextContent("work-laptop");
-    // MCPs, Skills, Guardrails, AI Gateway.
-    expect(cells[1]).toHaveTextContent("MCPs");
-    expect(cells[2]).toHaveTextContent("No skills");
-    expect(cells[4]).toHaveTextContent("Off");
+    // What is the agent's own: a part of its setup still needs a step.
+    expect(cells[1]).toHaveTextContent("Needs a step");
+  });
+
+  it("says on each tile how its part is connected, once the app is signed in", () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    mockApp({ manifest: appManifest() });
+    mockConnected({
+      appSignedIn: true,
+      clients: [
+        {
+          clientId: "claude-code",
+          name: "Claude Code",
+          lastConnectedAt: "2026-01-02T00:00:00.000Z",
+          deviceNames: ["work-laptop"],
+          lastSeenAt: null,
+          parts: [{ part: "proxy", label: "LLM proxy", state: "done" }],
+        },
+      ],
+    });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    mockOrganization({
+      data: {
+        connectionSkillsEnabled: false,
+        connectionLlmProxyEnabled: true,
+        connectionPluginsEnabled: true,
+      },
+    });
+    vi.mocked(usePlugins).mockReturnValue({
+      data: [],
+    } as unknown as ReturnType<typeof usePlugins>);
+    vi.mocked(useScopedCapabilities).mockReturnValue({
+      data: [{ resource: "plugin", action: "use", scope: "*" }],
+    } as unknown as ReturnType<typeof useScopedCapabilities>);
+    render(<ConnectionPage />);
+
+    const tiles = within(
+      screen.getByRole("region", { name: "What your agents get" }),
+    )
+      .getAllByRole("listitem")
+      .map((tile) => tile.textContent);
+    // The app connected the LLM proxy and left the rest out.
+    expect(tiles).toContain("LLM proxyOnConnected");
+    expect(tiles.some((tile) => tile?.endsWith("Not connected"))).toBe(true);
+  });
+
+  it("opens what a tile holds", async () => {
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+    } as ReturnType<typeof useHasPermissions>);
+    mockApp({ manifest: appManifest() });
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams() as ReturnType<typeof useSearchParams>,
+    );
+    mockOrganization({ data: { connectionLlmProxyEnabled: true } });
+    render(<ConnectionPage />);
+
+    await userEvent.click(screen.getByRole("button", { name: /LLM proxy/ }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "What your agents get",
+    });
+    expect(
+      within(dialog).getByRole("tab", { name: /LLM proxy/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(within(dialog).getByText(/go through the LLM proxy/)).toBeVisible();
+    expect(
+      within(dialog).getByRole("link", { name: "Open LLM Proxy" }),
+    ).toHaveAttribute("href", "/llm/proxy");
   });
 
   it("shows what the organization has ready, and leaves out what it turned off", () => {
@@ -518,7 +583,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
 
     // Approved: the page is the reader's agents from here on.
     expect(
-      await screen.findByRole("region", { name: "Your agents" }),
+      await screen.findByRole("region", { name: "Your local agents" }),
     ).toBeVisible();
     expect(
       screen.queryByRole("region", { name: "Approve the sign-in" }),
@@ -533,6 +598,8 @@ describe("ConnectPage (the app's sign-in request)", () => {
     expect(
       await screen.findByRole("button", { name: "Approve sign-in" }),
     ).toBeVisible();
-    expect(screen.getByRole("region", { name: "Your agents" })).toBeVisible();
+    expect(
+      screen.getByRole("region", { name: "Your local agents" }),
+    ).toBeVisible();
   });
 });

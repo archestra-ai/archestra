@@ -77,7 +77,7 @@ for (const viewport of [
       });
 
       await expect(
-        page.getByRole("region", { name: "Your agents" }),
+        page.getByRole("region", { name: /^Your local agents/ }),
       ).toBeVisible();
       await expect(
         page.getByRole("row", { name: /Claude Code/ }),

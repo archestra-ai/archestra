@@ -185,17 +185,31 @@ test("the page shows the app as connected once it signs in, without a reload", a
     body: SIGNED_IN,
   });
 
-  // The whole page becomes the reader's agents.
-  const agents = page.getByRole("region", { name: "Your agents" });
+  // The page becomes what the agents get, with how each part is connected,
+  // and the reader's agents.
+  const agents = page.getByRole("region", {
+    name: "Your local agents (work-laptop)",
+  });
   await expect(agents).toBeVisible();
   await expect(page.getByRole("link", { name: GET_THE_APP })).toHaveCount(0);
-  await expect(
-    page.getByRole("region", { name: "Ready for you now" }),
-  ).toHaveCount(0);
-  await expect(agents).toContainText("Your local agents (work-laptop)");
+  const tiles = page.getByRole("region", { name: "What your agents get" });
+  await expect(tiles).toContainText("Connected");
+  // An agent's row has its own state only: a dot on its logo, and a word.
   const row = agents.getByRole("row", { name: /Claude Code/ });
   await expect(row).toContainText("Connected");
-  await expect(row).toContainText("MCPs");
+
+  // A tile opens what it holds.
+  await tiles.getByRole("button", { name: /Skills/ }).click();
+  const dialog = page.getByRole("dialog", { name: "What your agents get" });
+  await expect(dialog.getByRole("tab", { name: /Skills/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await dialog.getByRole("tab", { name: /MCP servers/ }).click();
+  await expect(
+    dialog.getByRole("textbox", { name: "Search servers" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
   await testInfo.attach("connected", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
@@ -267,6 +281,8 @@ test("the app's sign-in is approved in the main card, with no setup options", as
   await approve.click();
 
   // Approved: the page is the reader's agents from here on.
-  await expect(page.getByRole("region", { name: "Your agents" })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: /^Your local agents/ }),
+  ).toBeVisible();
   await expect(approval).toHaveCount(0);
 });

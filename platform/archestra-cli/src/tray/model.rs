@@ -140,7 +140,7 @@ pub enum Sign {
     /// Nothing failed, so it is no sign of alarm; it is not the green dot
     /// either, which says that all of it is on.
     Reached,
-    /// In work: a blue dot.
+    /// In work: a blue ring with a gap, as a spinner.
     Working,
     /// It needs the person: an amber dot with an exclamation mark.
     Needs,
@@ -831,11 +831,12 @@ pub const MANAGE_HOSTS: &str = "Manage hosts";
 
 /// The line of a host. A click connects the host, or disconnects the
 /// connected one; both ask first. Its sign says its state ([`host_state`]).
-/// Three states are said in words too, because their sign alone does not
-/// tell them: an Archestra that does not answer (the red sign does not say
-/// why), and a host that a run connects or disconnects (both have the sign
-/// of work). While a run is in work the line does nothing; with a sign it
-/// is not drawn disabled then, because a disabled line has its sign in
+/// One state is said in words too, because its sign alone does not tell
+/// it: an Archestra that does not answer (the red sign does not say why).
+/// A host that a run connects or disconnects keeps its name, with the
+/// sign of work in its place; the words of the run show when the pointer
+/// rests on it. While a run is in work the line does nothing; with a sign
+/// it is not drawn disabled then, because a disabled line has its sign in
 /// grey, and the sign is its colour.
 fn host_entry(context: &ContextLine, state: &State) -> Entry {
     let (_, action) = host_action(context, state);
@@ -865,7 +866,7 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         ));
         return Entry::Submenu {
             label: if state.signs {
-                format!("Connecting to {}…", context.shown())
+                context.shown()
             } else {
                 format!("{} · {words}", context.shown())
             },
@@ -875,10 +876,6 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         };
     }
     let label = match (state.signs, sign, host_run(context, state)) {
-        (true, _, Some(HostRun::Connecting)) => format!("Connecting to {}", context.shown()),
-        (true, _, Some(HostRun::Disconnecting)) => {
-            format!("Disconnecting from {}", context.shown())
-        }
         (true, Sign::Failed, None) => format!("Can't reach {}", context.shown()),
         (true, ..) => context.shown(),
         (false, ..) => format!("{} · {words}", context.shown()),
@@ -1791,7 +1788,7 @@ mod tests {
         assert_eq!(
             lines[..2],
             [
-                "[Working] Connecting to acme.example.com… >",
+                "[Working] acme.example.com >",
                 "    Cancel -> Cancel { app: \"\" }",
             ]
         );
@@ -2618,9 +2615,9 @@ mod tests {
         };
         assert_eq!(host(&other), (Sign::On, "Connected"));
 
-        // The menu with pictures: the sign, and the two runs in words too,
-        // because both have the sign of work. The line does nothing during
-        // a run, and keeps its sign.
+        // The menu with pictures: the sign, and the name alone; a run has
+        // the sign of work. The line does nothing during a run, and keeps
+        // its sign.
         let first = |state: State| {
             drawn(&menu(&State {
                 signs: true,
@@ -2641,11 +2638,11 @@ mod tests {
         );
         assert_eq!(
             first(run(HostRun::Disconnecting, signed_in())),
-            "[Working] Disconnecting from acme.example.com"
+            "[Working] acme.example.com"
         );
         assert_eq!(
             first(run(HostRun::Connecting, disconnected.clone())),
-            "[Working] Connecting to acme.example.com"
+            "[Working] acme.example.com"
         );
         // The menu with no pictures says each state in words.
         let worded = |state: State| drawn(&menu(&state))[0].clone();

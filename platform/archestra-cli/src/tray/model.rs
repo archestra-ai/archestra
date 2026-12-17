@@ -1111,6 +1111,19 @@ fn clients_entries(state: &State) -> Vec<Entry> {
             Some(line) => {
                 entries.push(line);
                 entries.extend(notes(&app.run));
+                // The run that works on the client stops with Cancel under
+                // it: a sign-in that waits for a browser the person closed,
+                // a connect, a disconnect, or a run of all clients.
+                if matches!(
+                    app.status,
+                    AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
+                ) {
+                    entries.push(item(
+                        "Cancel".to_owned(),
+                        Action::Cancel { app: app.id },
+                        Mark::None,
+                    ));
+                }
                 // A connected client that waits for its sign-in has the line
                 // that the texts of the tray point to.
                 if app.status == AppStatus::Connected
@@ -2431,9 +2444,17 @@ mod tests {
             app("claude-code", "Claude Code", AppStatus::Disconnecting),
             app("cursor", "Cursor", AppStatus::Connected),
         ]);
+        // The Cancel of a run follows the line of each client in it.
         assert!(
             clients_menu(&busy)
                 .iter()
+                .filter(|entry| !matches!(
+                    entry,
+                    Entry::Item {
+                        action: Some(Action::Cancel { .. }),
+                        ..
+                    }
+                ))
                 .all(|entry| matches!(entry, Entry::Stated { .. }))
         );
         // With pictures, the sign is the badge of the logo, in every state.
@@ -2464,6 +2485,13 @@ mod tests {
                         ..Icon::app("codex")
                     },
                     help: Some("Connecting".to_owned()),
+                },
+                Entry::Item {
+                    label: "Cancel".to_owned(),
+                    action: Some(Action::Cancel { app: "codex" }),
+                    mark: Mark::None,
+                    icon: None,
+                    help: None,
                 },
             ]
         );
@@ -2798,7 +2826,9 @@ mod tests {
             [
                 "[claude-code] Claude Code · Not connected -> Open { app: \"claude-code\" }",
                 "[codex] Codex · Connecting",
+                "Cancel -> Cancel { app: \"codex\" }",
                 "[cursor] Cursor · Disconnecting",
+                "Cancel -> Cancel { app: \"cursor\" }",
                 "[pi] Pi · Set up by an earlier version -> Open { app: \"pi\" }",
             ]
         );
@@ -3019,6 +3049,7 @@ mod tests {
                 // code to compare: no notification carries it.
                 "Approval in the browser · Waiting for you",
                 "Check that the page shows the code ABCD-1234.",
+                "Cancel -> Cancel { app: \"codex\" }",
                 "[cursor Off] Cursor",
             ]
         );

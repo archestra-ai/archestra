@@ -8,7 +8,7 @@ use std::time::Instant;
 /// (the rest is read and dropped). `None`: `until` came first.
 #[cfg(unix)]
 pub fn read_all_until<P: std::os::fd::AsFd>(
-    pipes: &[P],
+    pipes: &mut [P],
     until: Instant,
     cap: usize,
 ) -> Option<Vec<Vec<u8>>> {
@@ -52,7 +52,8 @@ pub fn read_all_until<P: std::os::fd::AsFd>(
                     text.extend_from_slice(&chunk[..read.min(room)]);
                 }
                 Err(Errno::INTR | Errno::AGAIN) => {}
-                Err(_) => open.retain(|&other| other != index),
+                // Not an end: what it said is not known.
+                Err(_) => return None,
             }
         }
     }
@@ -60,14 +61,19 @@ pub fn read_all_until<P: std::os::fd::AsFd>(
 }
 
 /// What each of `pipes` gave until it ended, at most `cap` bytes of each
-/// (the rest is read and dropped). `None`: `until` came first.
+/// (the rest is read and dropped). `None`: `until` came first, or a pipe
+/// could not be read: what it said is not known.
+///
+/// The pipes of a child of Rust are open for overlapped reads on this side:
+/// a read goes through their own `Read`, of only what waits in the pipe, so
+/// it does not block.
 #[cfg(windows)]
-pub fn read_all_until<P: std::os::windows::io::AsRawHandle>(
-    pipes: &[P],
+pub fn read_all_until<P: std::os::windows::io::AsRawHandle + std::io::Read>(
+    pipes: &mut [P],
     until: Instant,
     cap: usize,
 ) -> Option<Vec<Vec<u8>>> {
-    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, GetLastError};
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
 
     let mut texts = vec![Vec::new(); pipes.len()];
@@ -91,35 +97,32 @@ pub fn read_all_until<P: std::os::windows::io::AsRawHandle>(
                 )
             };
             if peeked == 0 {
-                // The other end closed (a broken pipe), or the pipe cannot
-                // be read: it ended.
-                open.retain(|&other| other != index);
-                continue;
+                // SAFETY: plain call, right after the one that failed.
+                if unsafe { GetLastError() } == ERROR_BROKEN_PIPE {
+                    // The other end closed: the pipe ended.
+                    open.retain(|&other| other != index);
+                    continue;
+                }
+                return None;
             }
             if available == 0 {
                 continue;
             }
-            let mut read = 0_u32;
-            let wanted = available.min(chunk.len() as u32);
-            // SAFETY: `chunk` holds `wanted` bytes, and what waits in the
-            // pipe is at least that much, so the read does not block.
-            let ok = unsafe {
-                ReadFile(
-                    handle,
-                    chunk.as_mut_ptr(),
-                    wanted,
-                    &mut read,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok == 0 {
-                open.retain(|&other| other != index);
-                continue;
+            let wanted = (available as usize).min(chunk.len());
+            match pipes[index].read(&mut chunk[..wanted]) {
+                Ok(0) => open.retain(|&other| other != index),
+                Ok(read) => {
+                    read_any = true;
+                    let text = &mut texts[index];
+                    let room = cap.saturating_sub(text.len());
+                    text.extend_from_slice(&chunk[..read.min(room)]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                    open.retain(|&other| other != index);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
             }
-            read_any = true;
-            let text = &mut texts[index];
-            let room = cap.saturating_sub(text.len());
-            text.extend_from_slice(&chunk[..(read as usize).min(room)]);
         }
         if open.is_empty() {
             break;
@@ -151,7 +154,7 @@ mod tests {
             .expect("start");
         let (stdout, stderr) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let texts = read_all_until(
-            &[
+            &mut [
                 std::os::fd::OwnedFd::from(stdout),
                 std::os::fd::OwnedFd::from(stderr),
             ],
@@ -174,7 +177,9 @@ mod tests {
             .expect("start");
         let stdout = child.stdout.take().unwrap();
         let started = Instant::now();
-        assert!(read_all_until(&[stdout], Instant::now() + Duration::from_secs(1), 1024).is_none());
+        assert!(
+            read_all_until(&mut [stdout], Instant::now() + Duration::from_secs(1), 1024).is_none()
+        );
         assert!(started.elapsed() < Duration::from_secs(3));
         child.wait().expect("end");
     }
@@ -188,7 +193,7 @@ mod tests {
             .spawn()
             .expect("start");
         let stdout = child.stdout.take().unwrap();
-        let texts = read_all_until(&[stdout], Instant::now() + Duration::from_secs(5), 10)
+        let texts = read_all_until(&mut [stdout], Instant::now() + Duration::from_secs(5), 10)
             .expect("in time");
         assert_eq!(texts[0].len(), 10);
         child.wait().expect("end");

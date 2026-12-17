@@ -1238,6 +1238,8 @@ pub fn run(args: &UpdateArgs) -> Result<ExitCode, UpdateCommandError> {
     // The same code as the exit of the process: [`BUSY_EXIT_CODE`] when
     // another update is in work.
     report.end(match &ran {
+        // `archestra` in the background installs it (`--auto`).
+        Ok(code) if *code == ExitCode::from(BUSY_EXIT_CODE) => BUSY_EXIT_CODE,
         Ok(_) => 0,
         Err(UpdateCommandError::Busy) => BUSY_EXIT_CODE,
         Err(_) => 1,

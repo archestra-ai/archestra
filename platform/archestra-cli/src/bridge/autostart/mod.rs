@@ -230,7 +230,7 @@ fn run_tool_within<S: AsRef<OsStr>>(
         return Err(io::Error::other(format!("{tool} has no output")));
     };
     let Some(mut texts) = crate::pipes::read_all_until(
-        &[
+        &mut [
             std::os::fd::OwnedFd::from(stdout),
             std::os::fd::OwnedFd::from(stderr),
         ],
@@ -498,17 +498,23 @@ fn spawn_in_own_process_group(program: &Path, arguments: &[OsString]) -> io::Res
 /// How long a copy of the program waits for an update that runs.
 const REPLACE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The lock of the update for a copy of the program into `~/.archestra/bin`
+/// ([`crate::update::UpdateLock::for_install`]), waited for at most
+/// [`REPLACE_LOCK_WAIT`]. `None`: this process holds it already.
+fn lock_for_copy(home: &Path) -> Result<Option<crate::update::UpdateLock>, AutostartError> {
+    crate::update::UpdateLock::for_install(home, REPLACE_LOCK_WAIT).map_err(|error| {
+        AutostartError::CopyProgram {
+            path: layout::program_path(home),
+            source: io::Error::other(error),
+        }
+    })
+}
+
 fn install_program(home: &Path, current_program: &Path) -> Result<PathBuf, AutostartError> {
     let program = layout::program_path(home);
     // One update at a time: the version that is looked at here is still the
     // one in place at the copy (an automatic update waits).
-    let _lock =
-        crate::update::UpdateLock::for_install(home, REPLACE_LOCK_WAIT).map_err(|error| {
-            AutostartError::CopyProgram {
-                path: program.clone(),
-                source: io::Error::other(error),
-            }
-        })?;
+    let _lock = lock_for_copy(home)?;
     if keeps_newer_program(
         &program,
         current_program,

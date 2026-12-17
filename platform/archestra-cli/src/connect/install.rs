@@ -281,7 +281,7 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
     // Read within the wait, with no thread: a process that the program
     // started may keep the pipe open after the program ended.
     let read = match child.stdout.take() {
-        Some(stdout) => crate::pipes::read_all_until(&[stdout], deadline, 64 * 1024),
+        Some(stdout) => crate::pipes::read_all_until(&mut [stdout], deadline, 64 * 1024),
         None => Some(vec![Vec::new()]),
     };
     let stdout = match read {

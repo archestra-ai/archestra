@@ -14,6 +14,8 @@ import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import ResourcePermissionPolicyModel from "@/models/resource-permission-policy";
+import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
+import RuntimeCredentialDefinitionModel from "@/models/runtime-credential-definition";
 import ToolModel from "@/models/tool";
 import { openappaBatteriesService } from "@/openappa/batteries";
 import { packageContentHash } from "@/openappa/declarations";
@@ -1620,6 +1622,162 @@ test("a server's editors propose its rules as a pull request; readers and outsid
     applied: true,
     instruction: expect.stringContaining("rules are active"),
   });
+});
+
+test("a server's editor connects a bundled battery for their server in its environment's own policy: the change is that environment's appa.toml alone, and a server of the built-in environment or one they may not edit is refused", async ({
+  makeOrganization,
+  makeUser,
+  makeMember,
+}) => {
+  config.openappa.enabled = true;
+  const org = await makeOrganization();
+  const admin = await makeUser();
+  await makeMember(admin.id, org.id, { role: "admin" });
+  const launch = await EnvironmentModel.create({
+    organizationId: org.id,
+    name: "Launch",
+  });
+  const pat = await makeUser({ name: "Pat" });
+  await makeMember(pat.id, org.id, { role: "member" });
+  const entry = async (
+    name: string,
+    environmentId: string | null,
+    editor: boolean,
+  ) => {
+    const catalog = await InternalMcpCatalogModel.create(
+      {
+        name,
+        serverType: "remote",
+        serverUrl: `https://${name}.example.com/mcp`,
+        scope: "org",
+        environmentId,
+      },
+      {
+        organizationId: org.id,
+        initialPermissionGrants: [
+          {
+            subject: { type: "user", id: pat.id },
+            actions: editor ? ["read", "use", "update"] : ["read", "use"],
+          },
+        ],
+      },
+    );
+    await ToolModel.createToolIfNotExists({
+      name: `${name}__search`,
+      description: "search",
+      parameters: {},
+      catalogId: catalog.id,
+    });
+    return catalog;
+  };
+  const guides = await entry("guides", launch.id, true);
+  const ledger = await entry("ledger", launch.id, false);
+  const handbook = await entry("handbook", null, true);
+
+  await connectApp({ organizationId: org.id });
+  serveRepository({ head: FIRST, files: { [FIRST]: { "appa.toml": RULES } } });
+  await syncAppaGithubPolicy(org.id);
+
+  const change = {
+    organizationId: org.id,
+    userId: pat.id,
+    catalogId: guides.id,
+    battery: "microsoft-learn",
+    change: "attach" as const,
+    connection: "own" as const,
+    expectedCommit: FIRST,
+  };
+  const preview = await previewServerBatteryChange(change);
+  expect(preview).toMatchObject({
+    stage: "preview",
+    valid: true,
+    connection: "own",
+    environment: "Launch",
+    mcpServer: { id: guides.id, name: "guides" },
+    battery: "microsoft-learn",
+    change: "attach",
+  });
+  // The environment's own file, not the policy every environment follows.
+  expect(preview.path).toMatch(/^environments\/[^/]+\/appa\.toml$/);
+  expect(preview.diff).toContain("batteries/microsoft-learn/appa.toml");
+  expect(preview.diff).toContain('microsoft-learn = ["guides"]');
+
+  // A server they may not edit, and the built-in environment's server,
+  // whose batteries are the policy's own.
+  await expect(
+    previewServerBatteryChange({ ...change, catalogId: ledger.id }),
+  ).rejects.toMatchObject({ statusCode: 403 });
+  await expect(
+    previewServerBatteryChange({ ...change, catalogId: handbook.id }),
+  ).rejects.toMatchObject({ statusCode: 400 });
+  // A battery that governs the organization is an administrator's.
+  await expect(
+    previewServerBatteryChange({ ...change, battery: "jev" }),
+  ).rejects.toMatchObject({ statusCode: 403 });
+
+  // With self-service on, choosing Launch's credential takes edit access to
+  // a server there, not permission to update guardrails; the credential
+  // itself still takes use access.
+  await RuntimeCredentialDefinitionModel.create({
+    organizationId: org.id,
+    createdBy: admin.id,
+    definition: {
+      key: "launch-token",
+      name: "launch-token",
+      kind: "secret",
+      description: "",
+      icon: null,
+      allowPersonal: false,
+      allowOrganization: true,
+    },
+  });
+  await RuntimeCredentialConnectionModel.upsert({
+    organizationId: org.id,
+    scope: "organization",
+    userId: null,
+    credentialId: "launch-token",
+    value: "launch-token-value",
+  });
+  const binding = {
+    organizationId: org.id,
+    variable: "APPA_PROVIDER_GITHUB_TOKEN",
+    key: "launch-token",
+    environment: launch.id,
+  };
+  const outsider = await makeUser({ name: "Sam" });
+  await makeMember(outsider.id, org.id, { role: "member" });
+  await expect(
+    openappaBatteriesService.setCredentialBinding({
+      ...binding,
+      userId: outsider.id,
+    }),
+  ).rejects.toMatchObject({
+    statusCode: 403,
+    message: expect.stringContaining("edit access to one of its MCP servers"),
+  });
+  // Pat edits a server there, and is held to the credential's own access.
+  await expect(
+    openappaBatteriesService.setCredentialBinding({
+      ...binding,
+      userId: pat.id,
+    }),
+  ).rejects.not.toMatchObject({
+    message: expect.stringContaining("edit access to one of its MCP servers"),
+  });
+  await openappaBatteriesService.setCredentialBinding({
+    ...binding,
+    userId: admin.id,
+  });
+  expect(
+    (await openappaBatteriesService.policyDeclarations(org.id))
+      .environmentCredentialBindings,
+  ).toEqual([
+    {
+      environment: launch.id,
+      variable: "APPA_PROVIDER_GITHUB_TOKEN",
+      key: "launch-token",
+    },
+  ]);
 });
 
 test("a server's editor attaches a bundled battery to several of their servers in one pull request; a server they may not edit, an organization battery and a server named twice are refused", async ({

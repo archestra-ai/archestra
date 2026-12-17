@@ -11356,7 +11356,7 @@ export const getOpenappaEnvironmentCredentialBindings = <ThrowOnError extends bo
  *
  * Authorization:
  *
- * [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update): Validate and edit Guardrails policy and manage batteries
+ * [`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read): Open the MCP registry and use its built-in servers
  */
 export const setOpenappaEnvironmentCredentialBinding = <ThrowOnError extends boolean = false>(options: Options<SetOpenappaEnvironmentCredentialBindingData, ThrowOnError>) => (options.client ?? client).put<SetOpenappaEnvironmentCredentialBindingResponses, SetOpenappaEnvironmentCredentialBindingErrors, ThrowOnError>({
     url: '/api/openappa/environments/{environment}/credential-bindings/{variable}',

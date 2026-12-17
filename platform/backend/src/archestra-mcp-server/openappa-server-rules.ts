@@ -69,6 +69,12 @@ const BatterySchema = z
     change: z
       .enum(["attach", "detach"])
       .describe("Attach the battery to this server, or detach it."),
+    connection: z
+      .enum(["own"])
+      .optional()
+      .describe(
+        "For a server of an environment other than the built-in one: `own` connects the battery in that environment's own policy (its `appa.toml`), not in the policy every environment follows, so the environment's servers read the credentials bound for that environment (bind_guardrails_credential with its id as `environment`). Use it when the user wants the battery for that environment alone, or with that environment's own token. Leave it out to attach through the policy's own appa.toml.",
+      ),
     others: z
       .array(
         z.strictObject({
@@ -145,6 +151,9 @@ const registry = defineArchestraTools([
                 catalogId: args.mcpServerId,
                 battery: args.battery.name,
                 change: args.battery.change,
+                ...(args.battery.connection
+                  ? { connection: args.battery.connection }
+                  : {}),
                 ...(args.battery.others
                   ? {
                       others: args.battery.others.map((other) => ({
@@ -202,6 +211,9 @@ const registry = defineArchestraTools([
                 catalogId: args.mcpServerId,
                 battery: args.battery.name,
                 change: args.battery.change,
+                ...(args.battery.connection
+                  ? { connection: args.battery.connection }
+                  : {}),
                 ...(args.battery.others
                   ? {
                       others: args.battery.others.map((other) => ({

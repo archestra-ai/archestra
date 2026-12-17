@@ -32,6 +32,7 @@ import MemberModel from "@/models/member";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaEffectivePolicyModel from "@/models/openappa-effective-policy";
+import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import { port } from "@/models/ports";
@@ -43,6 +44,7 @@ import {
   openappaBatteriesService,
 } from "@/openappa/batteries";
 import { batteryRootChange } from "@/openappa/battery-root-change";
+import { declaredCredentials } from "@/openappa/battery-target";
 import {
   addedGrants,
   openappaDeclarations,
@@ -74,7 +76,11 @@ import {
   DEFAULT_ENVIRONMENT_KEY,
   environmentKey,
 } from "@/openappa/environment-key";
-import { environmentLevelErrors } from "@/openappa/environment-levels";
+import {
+  bundledBatteryName,
+  environmentLevelErrors,
+  levelBatteries,
+} from "@/openappa/environment-levels";
 import {
   carriedFolderFiles,
   type FolderCarryOver,
@@ -116,6 +122,7 @@ import {
   validationPlace,
 } from "@/openappa/validation-environments";
 import { readResponseBodyWithLimit } from "@/plugins/bounded-response";
+import { CredentialAccess } from "@/services/credential-access";
 import {
   defaultEnvironmentName,
   guardrailsPolicyService,
@@ -4939,6 +4946,28 @@ async function environmentFilesRefusal(params: {
         );
       }
     }
+    // A server editor's change of which bundled batteries the environment
+    // connects for its servers: held to the servers the requester may edit.
+    if (
+      at.file === "level" &&
+      key !== null &&
+      before !== null &&
+      after !== null &&
+      isServerRulesBranch(params.ref ?? "")
+    ) {
+      prefixes ??= await catalogToolPrefixes(organizationId);
+      const connection = await connectionChangeBy({
+        organizationId,
+        userId,
+        key,
+        before,
+        after,
+        prefixes,
+      });
+      if (connection.kind === "refused")
+        return refuse(file.path, connection.reason);
+      if (connection.kind === "allowed" && (await maySee(key))) continue;
+    }
     // The environment's own policy.
     if (!(await mayUpdate()))
       return refuse(
@@ -4952,6 +4981,118 @@ async function environmentFilesRefusal(params: {
       );
   }
   return false;
+}
+
+/**
+ * Whether a change to an environment's own policy is one a server's editor
+ * may propose: it only connects bundled batteries for MCP servers of that
+ * environment, or takes them off (`batteryRootChange`, read over the
+ * environment's file), and the requester may edit every server whose
+ * batteries it changes. A battery it connects reads the credentials bound
+ * for that environment, so the requester must be able to use each one
+ * already saved there. `other` for any other change, which takes the right
+ * to change that environment's policy.
+ *
+ * @public — exported for testability
+ */
+export async function connectionChangeBy(params: {
+  organizationId: string;
+  userId: string;
+  /** The environment's key. */
+  key: string;
+  before: string;
+  after: string;
+  prefixes: ToolPrefixes;
+}): Promise<
+  { kind: "allowed" } | { kind: "other" } | { kind: "refused"; reason: string }
+> {
+  const { organizationId, userId, key, prefixes } = params;
+  const bundled = async (name: string) =>
+    await openappaDeclarations.resolveInstalled({
+      organizationId,
+      name,
+      packageHash: null,
+    });
+  const change = await batteryRootChange({
+    before: params.before,
+    after: params.after,
+    namespacesOf: async (name) => (await bundled(name))?.namespaces ?? null,
+    includedNamespacesOf: async (entry) => {
+      // A repository file folds in rules, not a battery.
+      if (openappaRepositoryIncludes.isRepositoryFile(entry)) return [];
+      const name = bundledBatteryName(entry);
+      return name === null ? null : ((await bundled(name))?.namespaces ?? null);
+    },
+  });
+  if ("refused" in change) return { kind: "other" };
+  const serversOf = async (prefix: string) =>
+    governsBuiltInTools(prefix, prefixes)
+      ? []
+      : await targetServers({
+          organizationId,
+          targets: [{ prefix, environmentKey: key }],
+          prefixes,
+        });
+  // A binding that appears or goes also moves the rules written under the
+  // battery's own name: a server of the environment whose tools carry that
+  // name is held too.
+  const selves: string[] = [];
+  for (const namespace of change.selves)
+    if ((await serversOf(namespace)).length > 0) selves.push(namespace);
+  const touched = new Set([...change.prefixes, ...selves]);
+  if (touched.size === 0) return { kind: "other" };
+  for (const prefix of touched) {
+    const servers = await serversOf(prefix);
+    // A name no server of the environment carries binds nothing there yet:
+    // writing it is the environment's policy editors' to do.
+    if (!servers.some((server) => server.owner)) return { kind: "other" };
+    const refused = await ownersNotEditable({
+      organizationId,
+      userId,
+      servers,
+    });
+    if (refused.length > 0)
+      return {
+        kind: "refused",
+        reason: `changing the batteries of ${prefix} there takes edit access to ${await ownersAsNamedFor(
+          { organizationId, userId, servers: refused },
+        )} in the MCP registry.`,
+      };
+  }
+  // A battery the change connects reads what is bound for the environment.
+  const connected = new Set(levelBatteries(params.before));
+  const added = levelBatteries(params.after).filter(
+    (name) => !connected.has(name),
+  );
+  if (added.length > 0) {
+    const bindings =
+      await OpenAppaEnvironmentCredentialBindingModel.listForEnvironment({
+        organizationId,
+        environmentRef: key,
+      });
+    const keys: string[] = [];
+    for (const name of added) {
+      const battery = await bundled(name);
+      const variables = battery ? declaredCredentials(battery) : [];
+      keys.push(
+        ...bindings
+          .filter((binding) => variables.includes(binding.variable))
+          .map((binding) => binding.credentialKey),
+      );
+    }
+    const usable = await CredentialAccess.usableKeys({
+      organizationId,
+      userId,
+      keys,
+    });
+    const withheld = keys.filter((bound) => !usable.has(bound));
+    if (withheld.length > 0)
+      return {
+        kind: "refused",
+        reason: `the batteries it connects would read the ${withheld.length === 1 ? "credential" : "credentials"} ${withheld.join(", ")} bound for that environment, which takes use access to ${withheld.length === 1 ? "it" : "them"}.`,
+      };
+  }
+  return { kind: "allowed" };
 }
 
 /**

@@ -198,7 +198,8 @@ export function levelBatteries(content: string): string[] {
   return [
     ...new Set(
       include.flatMap((entry) => {
-        const name = typeof entry === "string" ? bundledBatteryName(entry) : null;
+        const name =
+          typeof entry === "string" ? bundledBatteryName(entry) : null;
         return name === null ? [] : [name];
       }),
     ),
@@ -248,8 +249,8 @@ export function scopeBatteryPolicy(params: {
   });
   const deployment = asRecord(policy.deployment);
   if (deployment && Array.isArray(deployment.confined_results))
-    deployment.confined_results = deployment.confined_results.flatMap(
-      (name) => (typeof name === "string" ? (names.get(name) ?? [name]) : [name]),
+    deployment.confined_results = deployment.confined_results.flatMap((name) =>
+      typeof name === "string" ? (names.get(name) ?? [name]) : [name],
     );
   return stringifyToml(document);
 }

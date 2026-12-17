@@ -44,8 +44,9 @@ describe("an environment's own connection of a battery", () => {
     const admin = await makeAdmin();
     userId = admin.id;
     await makeMember(userId, organizationId, { role: ADMIN_ROLE_NAME });
-    launchId = (await EnvironmentModel.create({ organizationId, name: "Launch" }))
-      .id;
+    launchId = (
+      await EnvironmentModel.create({ organizationId, name: "Launch" })
+    ).id;
     exploreId = (
       await EnvironmentModel.create({ organizationId, name: "Explore" })
     ).id;
@@ -143,7 +144,11 @@ describe("an environment's own connection of a battery", () => {
     await openappaBatteriesService.createInstall({
       userId,
       organizationId,
-      install: { batteryName: "github", catalogId: inDefault, packageHash: null },
+      install: {
+        batteryName: "github",
+        catalogId: inDefault,
+        packageHash: null,
+      },
     });
     await credential("organization-token");
     await openappaBatteriesService.setCredentialBinding({
@@ -266,8 +271,12 @@ describe("an environment's own connection of a battery", () => {
         .sort((a, b) => a.environment.localeCompare(b.environment));
     const connected = async (environment: string) =>
       parsePolicyToml(
-        (await guardrailsPolicyService.getLevel({ organizationId, environment }))
-          .content,
+        (
+          await guardrailsPolicyService.getLevel({
+            organizationId,
+            environment,
+          })
+        ).content,
       )?.include ?? [];
     const preview = (catalogId: string, environmentId: string) =>
       previewServerGuardrailsMove({
@@ -318,7 +327,9 @@ describe("an environment's own connection of a battery", () => {
         },
       ]);
       await move(acme, review.id);
-      expect(await connected(review.id)).toEqual(["batteries/github/appa.toml"]);
+      expect(await connected(review.id)).toEqual([
+        "batteries/github/appa.toml",
+      ]);
       // It leaves Launch with the last server it was bound to there.
       expect(await connected(launchId)).toEqual([]);
       expect(await bindings()).toEqual(
@@ -349,7 +360,9 @@ describe("an environment's own connection of a battery", () => {
       const beta = await server("beta_github", launchId);
       await connect(beta);
       await move(beta, review.id, "bring");
-      expect(await connected(review.id)).toEqual(["batteries/github/appa.toml"]);
+      expect(await connected(review.id)).toEqual([
+        "batteries/github/appa.toml",
+      ]);
       expect(await bindings()).toContainEqual({
         environment: review.id,
         key: "launch-token",
@@ -496,8 +509,7 @@ describe("an environment's own connection of a battery", () => {
       )[0];
     const outcome = await openappaHelperBridge.consult({
       installId: owner.id,
-      externalName:
-        tool === null ? "github" : "github.repository-visibility",
+      externalName: tool === null ? "github" : "github.repository-visibility",
       request: JSON.stringify(
         tool === null
           ? {
@@ -518,9 +530,9 @@ describe("an environment's own connection of a battery", () => {
       ),
     });
     expect(outcome.kind).toBe("answered");
-    const secret = run.mock.calls.at(-1)?.[0].secretEnv?.find(
-      ({ name }) => name === GITHUB_TOKEN,
-    );
+    const secret = run.mock.calls
+      .at(-1)?.[0]
+      .secretEnv?.find(({ name }) => name === GITHUB_TOKEN);
     return secret?.value ?? null;
   }
 });

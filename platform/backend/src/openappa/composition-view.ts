@@ -81,7 +81,9 @@ export function servedRecord(params: {
       // The owner row may be a server of an environment with a connection
       // of its own, whose keys it carries: the organization's are the
       // battery's own.
-      const ready = battery.connections.filter((connection) => connection.ready);
+      const ready = battery.connections.filter(
+        (connection) => connection.ready,
+      );
       return {
         entry: battery.entry,
         name: battery.name,

@@ -2067,8 +2067,12 @@ export const requiredEndpointPermissionsMap: Partial<
   [RouteId.GetOpenappaEnvironmentCredentialBindings]: {
     guardrailsPolicy: ["read"],
   },
+  // No Guardrails permission at the route: the handler takes permission to
+  // update guardrails with the right to change that environment's policy,
+  // or, under MCP Guardrails Self-Service, edit access to the environment's
+  // servers the credential is read for.
   [RouteId.SetOpenappaEnvironmentCredentialBinding]: {
-    guardrailsPolicy: ["update"],
+    mcpRegistry: ["read"],
   },
   [RouteId.GetOpenappaPolicyDeclarations]: { guardrailsPolicy: ["read"] },
   // Publishing a held pull is a policy write; each reason it names carries its

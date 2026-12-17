@@ -16,12 +16,14 @@ import EnvironmentResourceDefaultModel from "@/models/environment-resource-defau
 import GuardrailsEnvironmentPolicyModel from "@/models/guardrails-environment-policy";
 import GuardrailsPolicyModel from "@/models/guardrails-policy";
 import InternalMcpCatalogModel from "@/models/internal-mcp-catalog";
+import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OpenAppaPolicyTestsModel from "@/models/openappa-policy-tests";
 import OrganizationModel from "@/models/organization";
 import ToolModel from "@/models/tool";
 import { ARCHESTRA_BATTERY } from "@/openappa/archestra-audience";
 import { openappaBatteriesService } from "@/openappa/batteries";
+import { declaredCredentials } from "@/openappa/battery-target";
 import { coverageVisibility } from "@/openappa/coverage";
 import {
   addedGrants,
@@ -41,6 +43,7 @@ import {
   environmentView,
   holdsOverrides,
   type LoweredRoot,
+  levelBatteries,
   levelWarnings,
   lowerEnvironmentLevels,
 } from "@/openappa/environment-levels";
@@ -1036,6 +1039,16 @@ export const guardrailsPolicyService = {
     });
     if (!validation.valid)
       throw new ApiError(400, validation.errors.join("\n"));
+    // A battery the environment starts to connect reads the credentials
+    // already bound for it: whoever writes the entry must be able to use
+    // them, as for a credential they would bind themselves.
+    await requireUseOfConnectedKeys({
+      organizationId,
+      userId,
+      environment,
+      previous: latest.content,
+      content,
+    });
     const saved = await GuardrailsEnvironmentPolicyModel.save({
       organizationId,
       environmentRef: environment,
@@ -1177,6 +1190,52 @@ function replacementsOf(
  * already took. Any other takes the caller's own grant on the environment:
  * read to see its level, and one that deploys MCP servers there to change it.
  */
+/**
+ * Require use of each credential a named environment's saved bindings would
+ * hand to a bundled battery its own policy starts to include.
+ */
+async function requireUseOfConnectedKeys(params: {
+  organizationId: string;
+  userId: string;
+  /** The environment's key. */
+  environment: string;
+  previous: string;
+  content: string;
+}): Promise<void> {
+  const { organizationId, userId } = params;
+  const connected = new Set(levelBatteries(params.previous));
+  const added = levelBatteries(params.content).filter(
+    (name) => !connected.has(name),
+  );
+  if (added.length === 0) return;
+  const bindings =
+    await OpenAppaEnvironmentCredentialBindingModel.listForEnvironment({
+      organizationId,
+      environmentRef: params.environment,
+    });
+  if (bindings.length === 0) return;
+  const keys: string[] = [];
+  for (const name of added) {
+    const battery = await openappaDeclarations.resolveInstalled({
+      organizationId,
+      name,
+      packageHash: null,
+    });
+    const variables = battery ? declaredCredentials(battery) : [];
+    keys.push(
+      ...bindings
+        .filter((binding) => variables.includes(binding.variable))
+        .map((binding) => binding.credentialKey),
+    );
+  }
+  await CredentialAccess.requireUseOfNewKeys({
+    organizationId,
+    userId,
+    previous: [],
+    next: keys,
+  });
+}
+
 export async function levelAccess(params: {
   organizationId: string;
   userId: string;

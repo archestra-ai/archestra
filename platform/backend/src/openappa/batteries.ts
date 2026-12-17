@@ -7,6 +7,7 @@ import type {
 } from "@archestra/openappa-rs";
 import { matchBatteries, parseFullToolName } from "@archestra/shared";
 import { archestraMcpBranding } from "@/archestra-mcp-server/branding";
+import { userHasPermission } from "@/auth";
 import { isServiceAccountUserId } from "@/auth/service-account-user-id";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
@@ -15,10 +16,10 @@ import OpenAppaBatteryInstallModel from "@/models/openappa-battery-install";
 import OpenAppaBatteryPackageModel from "@/models/openappa-battery-package";
 import OpenAppaCredentialBindingModel from "@/models/openappa-credential-binding";
 import OpenAppaDeploymentModel from "@/models/openappa-deployment";
-import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import OpenAppaEffectivePolicyModel, {
   type EffectivePolicyValues,
 } from "@/models/openappa-effective-policy";
+import OpenAppaEnvironmentCredentialBindingModel from "@/models/openappa-environment-credential-binding";
 import OpenAppaGithubSyncModel from "@/models/openappa-github-sync";
 import OrganizationModel from "@/models/organization";
 import RuntimeCredentialConnectionModel from "@/models/runtime-credential-connection";
@@ -33,9 +34,9 @@ import {
   levelAccess,
 } from "@/services/guardrails-policy";
 import { openappaRepositoryIncludes } from "@/services/openappa-github-access";
+import { ResourcePermissions } from "@/services/resource-permissions";
 import { ApiError, GITHUB_COM_API_URL, type GitHubUserId } from "@/types";
 import type { GuardrailsPolicy } from "@/types/guardrails-policy";
-import type { MovedBattery } from "@/types/openappa-github-sync";
 import type {
   AttachReadiness,
   BatteryCredentialBindings,
@@ -60,6 +61,7 @@ import type {
   UpdateBatteryInstall,
   UploadedBatteryPackage,
 } from "@/types/openappa-batteries";
+import type { MovedBattery } from "@/types/openappa-github-sync";
 import { mapWithConcurrency } from "@/utils/concurrency";
 import {
   type DeployedFile,
@@ -998,14 +1000,12 @@ class OpenAppaBatteriesService {
     environment: string;
   }): Promise<void> {
     const { userId, organizationId, variable, key } = params;
-    const environmentRef = await guardrailsPolicyService.requireNamedEnvironment(
-      {
-        organizationId,
-        userId,
-        environment: params.environment,
-        change: true,
-      },
-    );
+    const environmentRef = await this.requireConnectionChange({
+      organizationId,
+      userId,
+      environment: params.environment,
+      variable,
+    });
     if (key === null) {
       const bound = await OpenAppaEnvironmentCredentialBindingModel.find({
         organizationId,
@@ -1044,6 +1044,77 @@ class OpenAppaBatteriesService {
       credentialKey: key,
       updatedBy: isServiceAccountUserId(userId) ? null : userId,
     });
+  }
+
+  /**
+   * The key of a named environment whose own connections the caller may bind
+   * a variable for. Who may update guardrails needs the right to change that
+   * environment's policy. Without that permission, while MCP Guardrails
+   * Self-Service is on, a server's editor may: they must be able to see the
+   * environment, edit a server in it, and edit every server there whose
+   * battery reads the variable, so nobody swaps a credential under a server
+   * they could not change.
+   */
+  private async requireConnectionChange(params: {
+    organizationId: string;
+    userId: string;
+    environment: string;
+    variable: string;
+  }): Promise<string> {
+    const { organizationId, userId, variable } = params;
+    if (
+      await userHasPermission(
+        userId,
+        organizationId,
+        "guardrailsPolicy",
+        "update",
+      )
+    )
+      return guardrailsPolicyService.requireNamedEnvironment({
+        ...params,
+        change: true,
+      });
+    const environmentRef =
+      await guardrailsPolicyService.requireNamedEnvironment(params);
+    const { getAppaSelfService } =
+      await import("@/services/openappa-github-sync");
+    if (!(await getAppaSelfService(organizationId)).enabled)
+      throw new ApiError(
+        403,
+        "Choosing a battery's credential takes permission to update guardrails.",
+      );
+    const [{ batteries }, { environmentOf }] = await Promise.all([
+      this.current(organizationId),
+      guardrailsPolicyService.levels({ organizationId }),
+    ]);
+    const here = [...environmentOf]
+      .filter(([, key]) => key === environmentRef)
+      .map(([catalogId]) => catalogId);
+    const reading = batteries.flatMap((battery) =>
+      battery.credentials.some((credential) => credential.variable === variable)
+        ? (battery.connections
+            .find(({ environment }) => environment === environmentRef)
+            ?.servers.flatMap(({ catalogId }) => catalogId ?? []) ?? [])
+        : [],
+    );
+    const editable = await ResourcePermissions.getPermittedIds({
+      organizationId,
+      userId,
+      resource: "mcpRegistry",
+      scopes: [...new Set([...here, ...reading])],
+      action: "update",
+    });
+    if (!here.some((catalogId) => editable.has(catalogId)))
+      throw new ApiError(
+        403,
+        "Choosing a battery's credential for this environment takes edit access to one of its MCP servers in the MCP registry.",
+      );
+    if (reading.some((catalogId) => !editable.has(catalogId)))
+      throw new ApiError(
+        403,
+        "Another MCP server in this environment uses this credential through the same battery. Changing it takes edit access to that server too, or permission to update guardrails.",
+      );
+    return environmentRef;
   }
 
   /**
@@ -1086,6 +1157,88 @@ class OpenAppaBatteriesService {
         ];
       },
     });
+  }
+
+  /**
+   * A named environment's own policy text with one bundled battery connected
+   * for one of its MCP servers, or taken off it, edited as
+   * `connectInEnvironment` edits it but not saved: what a server's editor
+   * proposes as a pull request while Git sync owns the policy. The
+   * organization's policy is not part of the change.
+   */
+  async environmentChangeContent(params: {
+    organizationId: string;
+    /** The environment's own policy as it stands. */
+    content: string;
+    batteryName: string;
+    catalogId: string;
+    change: "attach" | "detach";
+  }): Promise<string> {
+    const { organizationId, batteryName, catalogId, change } = params;
+    const battery = await openappaDeclarations.resolveInstalled({
+      organizationId,
+      name: batteryName,
+      packageHash: null,
+    });
+    if (!battery) throw new ApiError(404, `Unknown battery ${batteryName}`);
+    if (batteryScope(battery) === "organization")
+      throw new ApiError(
+        403,
+        `${batteryName} governs every tool call in the organization, not one MCP server's, so changing it takes permission to update guardrails.`,
+      );
+    const catalog = await this.requireCatalog({ organizationId, catalogId });
+    const content =
+      params.content.trim() === ""
+        ? await this.emptyLevel(organizationId)
+        : params.content;
+    const resolution = await openappaDeclarations.resolve({
+      organizationId,
+      content,
+    });
+    const { targets, readiness } = await this.attachTargets({
+      organizationId,
+      catalogId: catalog.id,
+    });
+    const entry = bundledEntry(batteryName);
+    let edits: PolicyEditInput[];
+    if (change === "attach") {
+      assertAttachable({ catalog: catalog.name, readiness });
+      edits = [
+        { kind: "addInclude", entry },
+        ...bindEdits({ resolution, namespaces: battery.namespaces, targets }),
+      ];
+    } else {
+      if (!levelBatteries(content).includes(batteryName))
+        throw new ApiError(
+          409,
+          `${catalog.name}'s environment does not connect ${batteryName} itself, so there is nothing to detach there.`,
+        );
+      const remaining = battery.namespaces.some(
+        (namespace) =>
+          remainingTargets({ resolution, namespace, targets }).length > 0,
+      );
+      edits = [
+        ...(remaining ? [] : [{ kind: "removeInclude" as const, entry }]),
+        ...unbindEdits({
+          resolution,
+          namespaces: battery.namespaces,
+          targets,
+          keep: new Set<string>(),
+        }),
+      ];
+    }
+    const native = await loadNative();
+    const edited = await native.editOpenappaPolicy(content, edits);
+    if (edited.content === undefined || edited.content === null)
+      throw new ApiError(400, edited.errors.join("\n"));
+    if (edited.content === params.content)
+      throw new ApiError(
+        409,
+        change === "attach"
+          ? `${batteryName} is already connected for ${catalog.name}.`
+          : `${batteryName} is not connected for ${catalog.name}.`,
+      );
+    return edited.content;
   }
 
   /**
@@ -2250,27 +2403,26 @@ class OpenAppaBatteriesService {
               return aliases.get(name) ?? [name];
             }),
           );
-      const bound = reached
-        .map((written) => {
-          const { prefix, environmentKey: key } = namespaceParts(written);
-          const carrying = [...(prefixes.byPrefix.get(prefix) ?? [])];
-          // A target that names one environment's server is that one's
-          // alone; a plain name is the server of every environment that is
-          // not told apart.
-          const catalogs = new Set(
-            carrying.filter((id) =>
-              key === null ? plain(id, prefix) : environmentOf.get(id) === key,
-            ),
-          );
-          // Servers of one name are told apart by environment: only two
-          // under one name leave a target ambiguous.
-          return {
-            target: prefix,
-            environment: key,
-            catalogs,
-            ambiguous: catalogs.size > 1,
-          };
-        });
+      const bound = reached.map((written) => {
+        const { prefix, environmentKey: key } = namespaceParts(written);
+        const carrying = [...(prefixes.byPrefix.get(prefix) ?? [])];
+        // A target that names one environment's server is that one's
+        // alone; a plain name is the server of every environment that is
+        // not told apart.
+        const catalogs = new Set(
+          carrying.filter((id) =>
+            key === null ? plain(id, prefix) : environmentOf.get(id) === key,
+          ),
+        );
+        // Servers of one name are told apart by environment: only two
+        // under one name leave a target ambiguous.
+        return {
+          target: prefix,
+          environment: key,
+          catalogs,
+          ambiguous: catalogs.size > 1,
+        };
+      });
       // A plain name whose servers are each told apart stands for no server
       // itself: its environments' servers answer for it, or their own lines
       // say what the name stands for there.
@@ -2364,9 +2516,7 @@ class OpenAppaBatteriesService {
               },
             }),
             credentials: connection.credentials,
-            servers: serverViews.filter(
-              (server) => server.environment === key,
-            ),
+            servers: serverViews.filter((server) => server.environment === key),
           };
         })
         .sort((a, b) => a.environment.localeCompare(b.environment));
@@ -3355,9 +3505,7 @@ function compositionFingerprint(params: {
           ? { lowered: hash(planned.lowered.content) }
           : {}),
         // Absent while no environment connects a battery of its own, likewise.
-        ...(planned.batteries.some(
-          ({ connections }) => connections.length > 0,
-        )
+        ...(planned.batteries.some(({ connections }) => connections.length > 0)
           ? {
               connections: planned.batteries.map(({ name, connections }) => [
                 name,

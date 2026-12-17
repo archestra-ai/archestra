@@ -19,6 +19,7 @@ import {
   catalogToolPrefixes,
   openappaBatteriesService,
 } from "@/openappa/batteries";
+import { ENVIRONMENT_POLICY_FILE } from "@/openappa/environment-folders";
 import {
   namespacesOf,
   reachedBy,
@@ -519,7 +520,10 @@ export async function proposeServerRulesChange(
 export async function previewServerBatteryChange(
   params: Caller & ServerBatteryChange,
 ) {
-  const change = await checkedBatteryChange(params);
+  const change =
+    params.connection === "own"
+      ? await checkedConnectionChange(params)
+      : await checkedBatteryChange(params);
   const autoMerge = autoMergeActive(change.source);
   return {
     stage: "preview" as const,
@@ -539,6 +543,7 @@ export async function previewServerBatteryChange(
 export async function proposeServerBatteryChange(
   params: Caller & ServerBatteryChange & { summary: string },
 ) {
+  if (params.connection === "own") return proposeConnectionChange(params);
   const change = await checkedBatteryChange(params);
   if (!change.view.valid)
     throw new ApiError(400, change.view.errors.join("\n"));
@@ -582,12 +587,150 @@ export async function proposeServerBatteryChange(
   };
 }
 
+/**
+ * Open the pull request that connects a bundled battery for one MCP server
+ * in its environment's own policy, or takes it off: see
+ * `checkedConnectionChange`.
+ */
+async function proposeConnectionChange(
+  params: Caller & ServerBatteryChange & { summary: string },
+) {
+  const change = await checkedConnectionChange(params);
+  if (!change.view.valid)
+    throw new ApiError(400, change.view.errors.join("\n"));
+  const requester = await UserModel.getById(params.userId);
+  const [{ server }] = change.servers;
+  const attach = params.change === "attach";
+  const title = `${attach ? "Connect" : "Disconnect"} the ${params.battery} battery ${attach ? "for" : "from"} ${server.name} in ${server.environment.name}`;
+  const head = serverRulesBranch(server.prefix, randomUUID().slice(0, 8));
+  const opened = await openFolderPull({
+    organizationId: params.organizationId,
+    source: change.source,
+    write: change.write,
+    title,
+    // The commit names the person who asked, in a trailer GitHub's
+    // signature for the App covers: the policy check reads it from there.
+    message: requester ? withRequester(title, requester.email) : title,
+    body: [
+      params.summary.trim(),
+      "",
+      `Requested in ${archestraMcpBranding.appName} by ${requester?.name ?? "a user"}${requester?.email ? ` (${requester.email})` : ""}, ${await requesterBasis({ ...params, servers: [server] })}.`,
+      `This changes \`${change.view.path}\` only in which batteries ${server.environment.name} connects for the tools of ${server.name}. The policy every environment follows is not changed. It applies once merged and pulled by Git sync.`,
+    ].join("\n"),
+    head,
+  });
+  const autoMerge = autoMergeActive(change.source);
+  if (autoMerge) void checkAppaPullRequestsSoon(params.organizationId);
+  return {
+    stage: "proposed" as const,
+    delivery: "pull_request" as const,
+    number: opened.number,
+    url: opened.url,
+    repo: change.source.repo,
+    ...change.view,
+    autoMerge,
+    instruction: autoMerge
+      ? `Give the user the link. The pull request merges by itself once its ${POLICY_CHECK_NAME} check and the repository's other checks pass; nobody needs to merge it, and Git sync then applies it. Follow it now: call get_guardrails_server_rules_change_status with this server's mcpServerId, this number and wait=true; on each later call also pass the phase the last call returned as since. Tell the user each change in one short sentence, and keep calling until done is true. Then say whether the battery is in force, or what went wrong and what to do.`
+      : `Give the user the link. Once its ${POLICY_CHECK_NAME} check passes, the user merges it on GitHub themselves, or anyone with write access to the repository does. Git sync then applies it. Check its state with get_guardrails_server_rules_change_status.`,
+  };
+}
+
+/**
+ * The server, its environment's own policy file before and after one bundled
+ * battery is connected for it there or taken off, and the check of that
+ * file as Git sync will compose it. The battery's entry and the line that
+ * binds it are written in the environment's `appa.toml`, never in the
+ * policy's own: its servers then read the credentials bound for that
+ * environment. It takes edit access to the server in the MCP registry, as
+ * its rules do.
+ */
+async function checkedConnectionChange(params: Caller & ServerBatteryChange) {
+  const { organizationId, userId } = params;
+  const source = await requireSource(organizationId);
+  if (params.others?.length)
+    throw new ApiError(
+      400,
+      "An environment connects a battery for one of its MCP servers in one change. Name one server.",
+    );
+  const server = await serverFor(params, source);
+  if (!server.canEdit)
+    throw new ApiError(
+      403,
+      `You may change ${server.name}'s batteries only if you may edit ${server.needs(unseenServers("you"))} in the MCP registry`,
+    );
+  const { environment } = server;
+  if (environment.key === DEFAULT_ENVIRONMENT_KEY)
+    throw new ApiError(
+      400,
+      `${server.name} is in ${environment.name}, whose batteries are the policy's own. Attach the battery without a connection of its own.`,
+    );
+  if (source.sourceCommit !== params.expectedCommit)
+    throw new ApiError(
+      409,
+      "The policy repository moved on since it was read. Read the server's rules again.",
+    );
+  const before = environment.level;
+  const after = await openappaBatteriesService.environmentChangeContent({
+    organizationId,
+    content: before,
+    batteryName: params.battery,
+    catalogId: server.id,
+    change: params.change,
+  });
+  const write = await planFolderWrite({
+    organizationId,
+    source,
+    edits: [{ kind: "level", key: environment.key, text: after }],
+  });
+  const checked = await checkFolderWrite({ organizationId, source, write });
+  const path =
+    [...write.documents.keys()].find((document) =>
+      document.endsWith(`/${ENVIRONMENT_POLICY_FILE}`),
+    ) ?? `${environment.folder ?? environment.name}/${ENVIRONMENT_POLICY_FILE}`;
+  const diff = policyDiff({ before, after, path });
+  // A server's editor needs no permission to read the environment's policy:
+  // without it they see only the lines the change touches.
+  const shown = (await userHasPermission(
+    userId,
+    organizationId,
+    "guardrailsPolicy",
+    "read",
+  ))
+    ? { before, after }
+    : changedLinesOnly({ before, after, diff: diff.diff });
+  return {
+    servers: [{ server, change: params.change }] as const,
+    source,
+    write,
+    view: {
+      mcpServer: { id: server.id, name: server.name },
+      battery: params.battery,
+      change: params.change,
+      connection: "own" as const,
+      environment: environment.name,
+      path,
+      before: shown.before,
+      after: shown.after,
+      ...diff,
+      valid: checked.valid,
+      errors: checked.errors,
+      warnings: [] as string[],
+    },
+  };
+}
+
 type BatteryStep = "attach" | "detach";
 
 type ServerBatteryChange = {
   catalogId: string;
   battery: string;
   change: BatteryStep;
+  /**
+   * `own`: the server's environment connects the battery for itself, in its
+   * own policy, and reads the credentials bound for that environment. The
+   * policy's own appa.toml is not changed.
+   */
+  connection?: "own";
   /** More servers the same pull request attaches the battery to, or detaches it from. */
   others?: { catalogId: string; change: BatteryStep }[];
   expectedCommit: string;

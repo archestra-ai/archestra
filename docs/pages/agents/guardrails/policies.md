@@ -40,6 +40,19 @@ Some batteries call an API to decide, for example to check if a repository is pu
 
 ![The Batteries tab listing the batteries that ship with Archestra, with their status and servers](/docs/automated_screenshots/platform-openappa_batteries.webp)
 
+### A Battery for One Environment
+
+A battery you include this way works for the whole organization, with one token. Sometimes one [environment](/docs/admin/environments) needs its own: a staging environment that talks to another GitHub organization, or a team that set up its own server and wants to check it with its own token.
+
+On the **Batteries** tab, pick the environment, open the battery, and choose that environment's own connection. Then choose the credential and attach the environment's server. The battery is written in that environment's own policy, and only its servers use the credential. The organization's policy and token stay as they are.
+
+What to know:
+
+- An environment without its own connection follows the organization's, if the organization includes the battery.
+- An own connection changes nothing until its credential is set. Until then the environment works as it did before.
+- When you move a server to another environment, the battery goes with it and the credential stays. The environment it moves to keeps the connection it has. You can ask the move to bring the credential along, if you may use it.
+- Only the batteries that ship with Archestra can be connected this way.
+
 <a id="validations"></a>
 
 ## Validating the Policy

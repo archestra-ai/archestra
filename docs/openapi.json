@@ -517730,7 +517730,7 @@
         "tags": [
           "OpenAPPA"
         ],
-        "description": "Bind a battery credential variable for one named environment's own connections, or unbind it with a null key. The batteries that environment includes in its own policy read it for that environment's MCP servers; the organization's bindings are not changed.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update): Validate and edit Guardrails policy and manage batteries",
+        "description": "Bind a battery credential variable for one named environment's own connections, or unbind it with a null key. The batteries that environment includes in its own policy read it for that environment's MCP servers; the organization's bindings are not changed.\n\nAuthentication:\n\nRequired. Use an authenticated browser session or send your Archestra API key in the `Authorization` header.\n\nAuthorization:\n\n[`mcpRegistry:read`](/docs/reference/permissions#mcpRegistry:read): Open the MCP registry and use its built-in servers",
         "requestBody": {
           "required": true,
           "content": {
@@ -518522,7 +518522,7 @@
         "x-required-permissions": {
           "kind": "static",
           "permissions": [
-            "guardrailsPolicy:update"
+            "mcpRegistry:read"
           ]
         }
       }

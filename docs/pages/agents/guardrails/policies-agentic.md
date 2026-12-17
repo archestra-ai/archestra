@@ -1,1 +1,16 @@
-<!-- TODO: agentic version of policies.md -->
+<!-- Renaming/deleting this file? Add a redirect in docs/redirects.json. -->
+<!-- Check docs writer skill at .agents/skills/archestra-docs-writer/SKILL.md -->
+
+## Battery Connections per Environment
+
+A named environment can connect a bundled battery for its own MCP servers, with credentials bound for that environment alone.
+
+- **Declaration:** the environment's own policy includes the battery (`include = ["batteries/<name>/appa.toml"]`) and binds its namespaces with `[aliases.mcp]`. With Git sync this is `environments/<folder>/appa.toml`. An uploaded battery, and one that governs the whole organization, stay in the organization's policy.
+- **Credentials:** [`PUT /api/openappa/environments/{environment}/credential-bindings/{variable}`](/docs/reference/api/agents#tag/openappa/PUT/api/openappa/environments/{environment}/credential-bindings/{variable}) binds a variable for one environment; a `null` key unbinds it. [`bind_guardrails_credential`](/docs/reference/archestra-mcp-server/guardrails#bind_guardrails_credential) takes the same `environment`. The organization's bindings are separate and are not changed.
+- **Which connection a call uses:** the environment's own once every variable of the battery is bound there to a credential with an organization value; otherwise the organization's, if the organization's policy includes the battery; otherwise the battery's rules without lookups.
+- **Scope:** a battery only environments include rules their servers alone. The composed policy holds one copy of a battery, with its rules written under each connecting environment's server names.
+- **Attach through the API:** [`POST /api/openappa/battery-installs`](/docs/reference/api/agents#tag/openappa/POST/api/openappa/battery-installs) with `connection: "own"` writes the environment's own policy; without it, the organization's.
+- **Permissions:** changing an environment's connection takes [`guardrailsPolicy:update`](/docs/reference/permissions#guardrailsPolicy:update) and access that lets you deploy MCP servers there. With MCP Guardrails Self-Service on, an editor of a server in that environment can connect a bundled battery for it and choose its credential without that permission. Binding always takes **Can use** on the credential.
+- **Moves:** a moved server takes the battery's entry to the environment it goes to when neither that environment nor the organization includes it. No credential is copied or replaced. `batteriesOnMove: "bring"` on [`PUT /api/internal_mcp_catalog/{id}`](/docs/reference/api/mcp#tag/mcp-catalog/PUT/api/internal_mcp_catalog/{id}) also binds the credentials where the server goes, when that environment has no connection of its own and the caller may change its policy and use each credential. The move preview lists this under `batteries`.
+- **Audience lookups:** a lookup that names no tool call, such as who a repository's collaborators are, reads the organization's connection when it has every credential, and otherwise the only environment's connection there is. With several environments' connections and none for the organization, such a lookup is refused.
+- **Deleting an environment** deletes its bindings. The battery's entry leaves an environment's policy with the last server it was bound to there; the binding stays saved and unused.

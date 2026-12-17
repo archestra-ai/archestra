@@ -20,6 +20,7 @@ import {
   catalogToolPrefixes,
   openappaBatteriesService,
 } from "@/openappa/batteries";
+import { bundledEntry, openappaDeclarations } from "@/openappa/declarations";
 import {
   ENVIRONMENT_MANIFEST_FILE,
   ENVIRONMENT_POLICY_FILE,
@@ -27,14 +28,13 @@ import {
   placedEnvironmentFolders,
   resolveEnvironmentFolders,
 } from "@/openappa/environment-folders";
-import { bundledEntry, openappaDeclarations } from "@/openappa/declarations";
 import { serverAliases } from "@/openappa/environment-identities";
-import { levelBatteries, levelTargets } from "@/openappa/environment-levels";
 import {
   DEFAULT_ENVIRONMENT_KEY,
   environmentIdOf,
   environmentKey,
 } from "@/openappa/environment-key";
+import { levelBatteries, levelTargets } from "@/openappa/environment-levels";
 import {
   carriedFolderFiles,
   type FolderCarryOver,

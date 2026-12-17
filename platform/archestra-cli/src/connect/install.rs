@@ -259,8 +259,11 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     crate::bridge::process_tree::share_console(&mut command);
-    let Ok(mut child) = command.spawn() else {
-        return Probe::Broken;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) if not_a_program(&error) => return Probe::Broken,
+        // Busy, out of handles, held by a scan: it may be any program.
+        Err(_) => return Probe::Unknown,
     };
     let deadline = Instant::now() + wait;
     loop {
@@ -279,14 +282,31 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
     let Ok(output) = child.wait_with_output() else {
         return Probe::Unknown;
     };
-    // Ended by a signal: not an answer.
-    if output.status.code().is_none() {
+    let Some(code) = output.status.code() else {
+        // Ended by a signal: not an answer.
         return Probe::Unknown;
-    }
-    if !output.status.success() {
+    };
+    if code != 0 {
+        // A crash on Windows ends with a status code (0xC0000005 and the
+        // like), not a signal: not an answer either.
+        if cfg!(windows) && (code as u32) >= 0xC000_0000 {
+            return Probe::Unknown;
+        }
         return Probe::Unnamed;
     }
     version_line(&String::from_utf8_lossy(&output.stdout)).map_or(Probe::Unnamed, Probe::Named)
+}
+
+/// The file cannot run as a program at all: missing, not executable, or
+/// not a program of this system. Any other failure to start says nothing
+/// of its version.
+fn not_a_program(error: &io::Error) -> bool {
+    // ENOEXEC on Unix, ERROR_BAD_EXE_FORMAT on Windows.
+    let bad_format = if cfg!(windows) { 193 } else { 8 };
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    ) || error.raw_os_error() == Some(bad_format)
 }
 
 /// The version a program file names for `--version`. None: it named none,
@@ -348,21 +368,38 @@ mod tests {
     fn the_version_of_a_program_says_why_it_has_none() {
         let dir = tempfile::tempdir().expect("dir");
         let wait = Duration::from_secs(2);
+        // A script that was just written can be busy for a moment while
+        // other tests start processes: that is no answer (Unknown), so a
+        // case that expects an answer asks again.
+        let answered = |program: &Path| {
+            let mut probe = probe_version_within(program, wait);
+            for _ in 0..5 {
+                if probe != Probe::Unknown {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+                probe = probe_version_within(program, wait);
+            }
+            probe
+        };
         let named = program(dir.path(), "named", "#!/bin/sh\necho 'archestra 0.3.1'\n");
-        assert_eq!(probe_version_within(&named, wait), Probe::Named((0, 3, 1)));
+        assert_eq!(answered(&named), Probe::Named((0, 3, 1)));
         let unnamed = program(dir.path(), "unnamed", "#!/bin/sh\nexit 2\n");
-        assert_eq!(probe_version_within(&unnamed, wait), Probe::Unnamed);
+        assert_eq!(answered(&unnamed), Probe::Unnamed);
         let garbled = program(dir.path(), "garbled", "#!/bin/sh\necho 'something else'\n");
-        assert_eq!(probe_version_within(&garbled, wait), Probe::Unnamed);
+        assert_eq!(answered(&garbled), Probe::Unnamed);
         let slow = program(
             dir.path(),
             "slow",
             "#!/bin/sh\nsleep 5\necho 'archestra 0.3.1'\n",
         );
-        assert_eq!(probe_version_within(&slow, wait), Probe::Unknown);
+        assert_eq!(
+            probe_version_within(&slow, Duration::from_millis(300)),
+            Probe::Unknown
+        );
         let not_a_program = dir.path().join("not-a-program");
         std::fs::write(&not_a_program, "plain text").expect("file");
-        assert_eq!(probe_version_within(&not_a_program, wait), Probe::Broken);
+        assert_eq!(answered(&not_a_program), Probe::Broken);
     }
 
     /// A setup keeps an installed program that is newer, or that could not

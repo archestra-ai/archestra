@@ -195,12 +195,15 @@ struct Approval {
 
 impl Approval {
     /// The note of the approval in a menu, which has no body: the code to
-    /// compare. The address, when the browser did not open, is in the
-    /// notification: a menu line that long would be
-    /// as wide as the screen. Only a program that sends no code gets it.
+    /// compare, and the address when the browser did not open. The tray icon
+    /// shows no notification, so the menu is the one place that has the
+    /// address: a long line is better than none.
     fn menu_note(&self) -> Option<String> {
         match (&self.code, self.url.as_ref().filter(|_| self.by_hand)) {
-            (Some(code), _) => Some(format!("Check that the page shows the code {code}.")),
+            (Some(code), Some(url)) => Some(format!(
+                "Open {url} in the browser and check that the page shows the code {code}."
+            )),
+            (Some(code), None) => Some(format!("Check that the page shows the code {code}.")),
             (None, Some(url)) => Some(format!("Open {url} in the browser.")),
             (None, None) => None,
         }
@@ -2667,10 +2670,13 @@ mod tests {
         );
         assert_eq!(rows(&view), ["Approval in the browser | Waiting for you"]);
         assert!(view.can_cancel && view.address.is_some());
-        // The menu has the code; the address is in the notification.
+        // The menu has the code and the address: no notification carries
+        // the address.
         assert_eq!(
             status.rows_of("claude-code")[0].note.as_deref(),
-            Some("Check that the page shows the code ABCD-1234.")
+            Some(
+                "Open https://acme.example.com/connection/approve?request=r1 in the browser and check that the page shows the code ABCD-1234."
+            )
         );
         assert_eq!(
             view.plain_body.as_deref(),

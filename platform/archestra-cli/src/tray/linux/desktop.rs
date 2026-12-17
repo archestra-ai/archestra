@@ -6,12 +6,15 @@
 //! The tray icon shows no notifications: a notice goes to the log
 //! ([`actions::log_notice`]). The menu of an app lists every step of its
 //! run, with the step that a person must act on (the approval in the
-//! browser with its code, the sign-in to the MCP gateway).
+//! browser with its code, the sign-in to the MCP gateway). A link on a
+//! desktop with no tray has no menu: that step and the end of the run show
+//! in dialogs of the helper.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use tracing::{info, warn};
 
@@ -35,7 +38,11 @@ pub(super) struct Screen {
     home: PathBuf,
     helper: Option<Helper>,
     /// The state of a run changed: the tray icon draws its menu again.
+    /// `None`: a run with no tray icon, which has no menu.
     on_change: Option<Box<dyn Fn() + Send + Sync>>,
+    /// With no tray icon: what a dialog of the helper last showed for each
+    /// run, by its key, so each text shows once.
+    shown: Mutex<HashMap<String, String>>,
 }
 
 impl Screen {
@@ -45,6 +52,7 @@ impl Screen {
             home: home.to_owned(),
             helper: find_helper(),
             on_change: Some(on_change),
+            shown: Mutex::default(),
         }
     }
 
@@ -54,6 +62,7 @@ impl Screen {
             home: home.to_owned(),
             helper: find_helper(),
             on_change: None,
+            shown: Mutex::default(),
         }
     }
 
@@ -74,6 +83,44 @@ impl Screen {
             self.notify(Notice::plain(otherwise.to_owned()));
             None
         })
+    }
+}
+
+impl Screen {
+    /// A run with no tray icon has no menu to show its steps: the step that
+    /// waits for the person (the code to compare, the address to open, the
+    /// sign-in) and the end of the run show in a dialog of the helper, once
+    /// for each text. The dialog does not hold the run up. These are dialogs,
+    /// not notifications.
+    fn show_with_no_tray(&self, tracked: &Tracked) {
+        let Some(helper) = self.helper else {
+            return;
+        };
+        let status = tracked.status();
+        let text = match status.prompt() {
+            Some(prompt) => format!("{}\n{}", prompt.title, prompt.body),
+            None => {
+                let view = status.view();
+                if view.running {
+                    return;
+                }
+                match view.plain_body.or(view.body) {
+                    Some(body) => format!("{}\n{body}", view.title),
+                    None => view.title,
+                }
+            }
+        };
+        {
+            let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            if shown.get(tracked.key()) == Some(&text) {
+                return;
+            }
+            shown.insert(tracked.key().to_owned(), text.clone());
+        }
+        let title = status.product().to_owned();
+        std::thread::spawn(move || {
+            run_helper(helper, &helper.message(&title, &text));
+        });
     }
 }
 
@@ -145,9 +192,9 @@ impl Desktop for Screen {
     }
 
     fn status_changed(&self, tracked: &Arc<Tracked>) {
-        let _ = tracked;
-        if let Some(on_change) = &self.on_change {
-            on_change();
+        match &self.on_change {
+            Some(on_change) => on_change(),
+            None => self.show_with_no_tray(tracked),
         }
     }
 
@@ -292,8 +339,9 @@ impl AtLogin for NoLogin {
 }
 
 /// A link on a desktop with no tray: this run follows it as the tray icon
-/// would, with its choices in dialogs of the helper; its notices go to the
-/// log. `false`: no helper on this desktop can show the run.
+/// would, with its choices, the step that waits for the person and its end
+/// in dialogs of the helper. `false`: no helper on this desktop can show the
+/// run.
 pub(in crate::tray) fn follow_here(home: &Path, link: &str) -> bool {
     let screen = Screen::of_run(home);
     if !screen.can_show() {

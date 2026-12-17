@@ -476,6 +476,24 @@ delta = {}
 
     const app = await registryAs(admin, org.id);
     try {
+      // The save refuses what the preview refuses, before anything changes:
+      // the name, the environment and the policy stay as they were.
+      const both = await app.inject({
+        method: "PUT",
+        url: `/api/internal_mcp_catalog/${server.id}`,
+        payload: { name: "payments_ops", environmentId: launch.id },
+      });
+      expect(both.statusCode, both.body).toBe(409);
+      expect(both.json().error.message).toBe(
+        "Its Guardrails rules follow one change at a time. Save the new name first, then move payments_ops to Launch.",
+      );
+      expect(
+        await InternalMcpCatalogModel.findById(server.id, {
+          expandSecrets: false,
+        }),
+      ).toMatchObject({ name: "payments_api", environmentId: null });
+      expect((await guardrailsPolicyService.get(org.id)).content).toBe(written);
+
       const renamed = await app.inject({
         method: "PUT",
         url: `/api/internal_mcp_catalog/${server.id}`,

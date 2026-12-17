@@ -572,7 +572,7 @@ export async function previewServerGuardrailsMove(
         return {
           ...base,
           outcome: "refused",
-          reason: `Its Guardrails rules follow one change at a time. Save the new name first, then move ${name} to ${to}.`,
+          reason: oneChangeAtATime(name, to),
         };
       return { ...base, outcome: "moves", documents: followed.documents };
     }
@@ -621,6 +621,34 @@ export async function previewServerGuardrailsMove(
     server,
   });
   return { ...base, outcome: "none", ...(stay ? { rulesStay: true } : {}) };
+}
+
+/** What a rename and a move asked for at once are told, where the rules follow the new name. */
+function oneChangeAtATime(name: string, to: string): string {
+  return `Its Guardrails rules follow one change at a time. Save the new name first, then move ${name} to ${to}.`;
+}
+
+/**
+ * Refuse a rename and a move asked for in one save where the server's rules
+ * follow its new name, as the form's preview does: the move is planned from
+ * the policy the rename leaves, so a move refused after the rename would
+ * leave the server renamed. Before anything changes.
+ */
+export async function assertGuardrailsFollowOneChange(
+  params: Caller & {
+    catalogId: string;
+    /** The name it would have. */
+    name: string;
+    /** The environment it would be in; null for the built-in one. */
+    environmentId: string | null;
+  },
+): Promise<void> {
+  const preview = await previewServerGuardrailsMove(params);
+  if (
+    preview.outcome === "refused" &&
+    preview.reason === oneChangeAtATime(params.name.trim(), preview.to)
+  )
+    throw new ApiError(409, preview.reason);
 }
 
 /**

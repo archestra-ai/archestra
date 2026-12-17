@@ -66,6 +66,7 @@ import {
 } from "@/services/mcp-tool-names";
 import {
   assertServerGuardrailsCanFollow,
+  assertGuardrailsFollowOneChange,
   assertServerGuardrailsCanMove,
   carryServerGuardrails,
   moveServerGuardrails,
@@ -884,6 +885,18 @@ export async function updateMcpCatalogItem(params: {
         environmentId: originalCatalogItem.environmentId,
       },
     });
+
+    // Its rules follow one change at a time: a rename they follow and a
+    // move in one request are refused here, as the form's preview does,
+    // so that a move refused after the rename never leaves it renamed.
+    if (environmentChanged)
+      await assertGuardrailsFollowOneChange({
+        organizationId,
+        userId,
+        catalogId: id,
+        name: newCatalogName,
+        environmentId: governingEnvironmentId,
+      });
 
     // The rename is committed on its own, before the rest of this
     // request. Ask the environment first. A value bound to a credential

@@ -340,16 +340,24 @@ describe("buildCodexPlan", () => {
     expect(cleared.part).toBe("tools");
     expect(cleared.undo).toEqual({});
     expect(cleared.onFailure?.warn).toContain("codex mcp logout prod_gateway");
-    // Without a grant Codex's own sign-in is the one in use. On Linux,
-    // Codex cannot clear a sign-in where there is no keyring.
-    for (const other of [
-      plan(context()),
-      plan(context({ platform: "linux" }), { appVersion: "0.177.1" }),
-    ]) {
-      expect(other.steps.map((s) => s.id)).not.toContain(
-        "codex.mcp.own-sign-in",
-      );
-    }
+    // On Linux a computer with no keyring keeps the sign-in in a file, and
+    // `codex mcp logout` there fails when it reaches for the keyring: the
+    // step clears the file only.
+    const linux = plan(context({ platform: "linux" }), {
+      appVersion: "0.177.1",
+    });
+    expect(step(linux, "codex.mcp.own-sign-in", "command").argv).toEqual([
+      "codex",
+      "-c",
+      "mcp_oauth_credentials_store=file",
+      "mcp",
+      "logout",
+      "prod_gateway",
+    ]);
+    // Without a grant Codex's own sign-in is the one in use.
+    expect(plan(context()).steps.map((s) => s.id)).not.toContain(
+      "codex.mcp.own-sign-in",
+    );
   });
 
   test("with a grant a Codex before the helper keeps its own sign-in, and the run says why", () => {

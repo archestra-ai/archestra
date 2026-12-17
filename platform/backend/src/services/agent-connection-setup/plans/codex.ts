@@ -362,15 +362,24 @@ function toolsSteps(
     },
     // A sign-in that Codex keeps for the gateway goes before the helper's
     // token, and Codex stops when it runs out: the helper is the only one.
-    // Not on Linux: with no keyring there, `codex mcp logout` fails even
-    // when Codex holds no sign-in, and the run would ask for a step by hand.
-    ...(helper && ctx.platform !== "linux"
+    // On Linux, with no keyring, `codex mcp logout` fails even when Codex
+    // holds no sign-in, and Codex keeps its sign-in in a file: there the
+    // step clears that file only, which works with or without a keyring.
+    ...(helper
       ? [
           {
             id: "codex.mcp.own-sign-in",
             part: "tools",
             type: "command",
-            argv: ["codex", "mcp", "logout", mcp.serverName],
+            argv: [
+              "codex",
+              ...(ctx.platform === "linux"
+                ? ["-c", "mcp_oauth_credentials_store=file"]
+                : []),
+              "mcp",
+              "logout",
+              mcp.serverName,
+            ],
             onFailure: {
               warn: `Codex could not clear its own sign-in to "${mcp.serverName}". If Codex asks you to sign in, run codex mcp logout ${mcp.serverName}.`,
             },

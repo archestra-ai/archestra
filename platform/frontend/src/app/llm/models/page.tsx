@@ -108,7 +108,7 @@ import { useModelStatistics } from "@/lib/statistics.query";
 import { formatContextLength } from "@/lib/utils/format-context-length";
 import { formatThousands } from "@/lib/utils/format-thousands";
 import { EditModelDialog } from "./_parts/edit-model-dialog";
-import { ModelSourceCell } from "./_parts/model-source-cell";
+import { ModelSourceCell, ModelSourceIcon } from "./_parts/model-source-cell";
 import { UnpricedModelBadge } from "./_parts/unpriced-model-badge";
 import {
   canFilterFreeModelsForApiKey,
@@ -356,8 +356,12 @@ export default function ModelsPage() {
       {
         accessorKey: "modelId",
         header: "Model ID",
-        cell: ({ row }) => {
+        cell: ({ row, table }) => {
           const { modelId, provider, isFree, description } = row.original;
+          // A narrow table drops the Source column; the source then folds
+          // into this cell as an icon, so it is never lost.
+          const isSourceColumnHidden =
+            table.getColumn("apiKeys")?.getIsVisible() === false;
           const isLatestAlias = isOpenRouterLatestAlias(provider, modelId);
           // The provider icon sits inline before the model ID (as the knowledge
           // connectors table does) rather than in its own column, saving the
@@ -377,6 +381,12 @@ export default function ModelsPage() {
               <div className="min-w-0 space-y-2">
                 <span className="flex items-center gap-2 font-mono text-sm">
                   <span className="truncate">{modelId}</span>
+                  {isSourceColumnHidden && (
+                    <ModelSourceIcon
+                      apiKeys={row.original.apiKeys}
+                      discoveredViaLlmProxy={row.original.discoveredViaLlmProxy}
+                    />
+                  )}
                   <LabelTags labels={row.original.labels} />
                 </span>
                 {description && description !== modelId && (

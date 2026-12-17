@@ -534,15 +534,17 @@ pub fn menu(state: &State) -> Vec<Entry> {
             entries: clients_entries(state),
         });
         entries.push(Entry::Submenu {
-            label: "Local MCP bridge".to_owned(),
+            label: LOCAL_MCPS.to_owned(),
             detail: None,
             icon: state
                 .signs
                 .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
-        // One line for the upload: its dialog does the rest.
+        // One line for the upload, in a part of its own: its dialog does
+        // the rest.
         if state.upload && current.connected {
+            entries.push(Entry::Separator);
             entries.push(item(
                 UPLOAD_SESSIONS.to_owned(),
                 Action::UploadSessions,
@@ -724,7 +726,7 @@ fn bridge_line(bridge: &Bridge, current: &ContextLine) -> Line {
     };
     Line {
         lines: servers,
-        ..Line::of("Local MCP bridge", words, sign)
+        ..Line::of(LOCAL_MCPS, words, sign)
     }
 }
 
@@ -1280,6 +1282,10 @@ fn quit() -> Entry {
 /// the Dreamer of the deployment reads.
 pub const UPLOAD_SESSIONS: &str = "Upload sessions";
 
+/// The line of the MCP bridge of the connected deployment: the MCP servers
+/// that run on this computer.
+pub const LOCAL_MCPS: &str = "Local MCPs";
+
 fn item(label: String, action: Action, mark: Mark) -> Entry {
     Entry::Item {
         label,
@@ -1455,9 +1461,13 @@ mod tests {
         let lines = top(&state);
         let bridge = lines
             .iter()
-            .position(|line| line.starts_with("Local MCP bridge"))
+            .position(|line| line.starts_with("Local MCPs"))
             .expect("the line of the bridge");
-        assert_eq!(lines[bridge + 1], "Upload sessions -> UploadSessions");
+        // In a part of its own, after the line of the bridge.
+        assert_eq!(
+            lines[bridge + 1..bridge + 4],
+            ["---", "Upload sessions -> UploadSessions", "---"]
+        );
         // The upload needs no client connected.
         state.apps[0].status = AppStatus::NotConnected;
         assert!(top(&state).contains(&"Upload sessions -> UploadSessions".to_owned()));
@@ -1493,7 +1503,7 @@ mod tests {
         menu(state)
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Submenu { label, entries, .. } if label == "Local MCP bridge" => {
+                Entry::Submenu { label, entries, .. } if label == "Local MCPs" => {
                     Some(drawn(&entries))
                 }
                 _ => None,
@@ -1574,7 +1584,7 @@ mod tests {
                 "Clients · 1 connected >",
                 "    [claude-code] Claude Code · Connected",
                 "    [codex] Codex · Not connected",
-                "Local MCP bridge >",
+                "Local MCPs >",
                 "    Running · 1 local MCP server",
                 "    files: running",
                 "---",
@@ -1857,7 +1867,7 @@ mod tests {
                 "Connect all -> ConnectAll",
                 "---",
                 "Clients · None connected >",
-                "Local MCP bridge >",
+                "Local MCPs >",
             ]
         );
         // A disconnected deployment that had no client has none to bring
@@ -2236,7 +2246,7 @@ mod tests {
                 "Clients >",
                 "    [claude-code On] Claude Code",
                 "    [codex Off] Codex",
-                "[On] Local MCP bridge >",
+                "[On] Local MCPs >",
                 "    [On] files",
                 "---",
                 "Check for updates -> CheckForUpdates",
@@ -2273,7 +2283,7 @@ mod tests {
             "[Off] acme.example.com -> ConnectContext { name: \"acme.example.com\" }"
         );
         // The MCP bridge of a deployment that is disconnected is off.
-        assert!(lines.contains(&"[Off] Local MCP bridge >".to_owned()));
+        assert!(lines.contains(&"[Off] Local MCPs >".to_owned()));
         // No deployment is the current one: the host is off, and there
         // are no clients.
         let none = State {
@@ -2379,7 +2389,7 @@ mod tests {
             let state = signed(State { bridge, ..state() });
             let line = top(&state)
                 .into_iter()
-                .find(|line| line.ends_with("Local MCP bridge >"))
+                .find(|line| line.ends_with("Local MCPs >"))
                 .expect("the MCP bridge");
             (line, bridge_lines(&state))
         };
@@ -2398,7 +2408,7 @@ mod tests {
             ("mail", "no_command"),
             ("old", "stopped"),
         ]));
-        assert_eq!(line, "[On] Local MCP bridge >");
+        assert_eq!(line, "[On] Local MCPs >");
         assert_eq!(
             lines[..5],
             [
@@ -2411,10 +2421,10 @@ mod tests {
         );
         assert_eq!(bridge(servers(&[])).1[0], "No local MCP servers");
         let (line, lines) = bridge(Bridge::Stopped);
-        assert_eq!(line, "[Off] Local MCP bridge >");
+        assert_eq!(line, "[Off] Local MCPs >");
         assert_eq!(lines, ["Start -> StartBridge"]);
-        assert_eq!(bridge(Bridge::Busy).0, "[Working] Local MCP bridge >");
-        assert_eq!(bridge(Bridge::NotLinked).0, "[Off] Local MCP bridge >");
+        assert_eq!(bridge(Bridge::Busy).0, "[Working] Local MCPs >");
+        assert_eq!(bridge(Bridge::NotLinked).0, "[Off] Local MCPs >");
     }
 
     /// The clients are the ones that the program connects to the current

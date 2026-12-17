@@ -185,7 +185,7 @@ mod tests {
                     },
                 ],
             )),
-            bridge: Some(line("Local MCP bridge", "Stopped", Sign::Off, Vec::new())),
+            bridge: Some(line("Local MCPs", "Stopped", Sign::Off, Vec::new())),
             problem: None,
         };
         assert_eq!(
@@ -199,7 +199,7 @@ Acme AI
         ○ LLM proxy                   Off
         ● Sign-in to the MCP gateway  Signed in
     - Cursor (cursor)                 Not installed
-○ Local MCP bridge                    Stopped
+○ Local MCPs                          Stopped
 
 Turn a part on or off: `archestra connect <app> --part <part>`, `archestra disconnect <app> --part <part>`."
         );

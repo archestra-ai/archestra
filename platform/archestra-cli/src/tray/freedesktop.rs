@@ -1009,7 +1009,7 @@ mod tests {
                 "  7 Clients · Working [children-display=submenu]",
                 "    8 Claude Code · Connecting [enabled=false icon-data=claude-code]",
                 "    9 Codex · Not connected [enabled=false icon-data=codex]",
-                "  10 Local MCP bridge [children-display=submenu]",
+                "  10 Local MCPs [children-display=submenu]",
                 "    11 Stopped [enabled=false]",
                 "    12 Start []",
                 "  13  [type=separator]",
@@ -1197,7 +1197,7 @@ mod tests {
                 // An app's line says its state only: nothing to click.
                 ("Claude Code", working, false),
                 ("Codex", off, false),
-                ("Local MCP bridge", Icon::sign(Sign::Off), true),
+                ("Local MCPs", Icon::sign(Sign::Off), true),
             ]
         );
 

@@ -342,7 +342,9 @@ pub fn current_progress(home: &Path) -> Option<Progress> {
 
 /// Once for each context: moves what the reviews of an older program left
 /// out to the skip list, so that no upload sends it. The sessions keep
-/// their ids; the projects and folders left out become lines too.
+/// their ids; the projects and folders left out become lines too. A review
+/// named the sessions with no folder by "": that name becomes no line, and
+/// their ids keep them out.
 pub(crate) fn migrate(home: &Path, store: &Store) -> Result<(), String> {
     let mut state = store.state();
     if state.skip_list_migrated {

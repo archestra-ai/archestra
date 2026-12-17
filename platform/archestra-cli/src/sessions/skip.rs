@@ -15,7 +15,8 @@
 //! What an agent writes varies, so a pasted list is read line by line: a
 //! `skip:` line, list marks, code fences and quotes are left aside, and the
 //! reason may follow `#` or a dash: after a folder or file only `#` or a
-//! long dash, and never inside quotes. Each other line names one of:
+//! long dash, and never inside quotes. A line that names nothing in quotes,
+//! `project: ''`, is no rule. Each other line names one of:
 //!
 //! - `project`: the repo name, as the upload names it (the last part of
 //!   the git remote of the folder the session ran in), or `no repo`.
@@ -102,7 +103,12 @@ impl SkipList {
         Ok(list)
     }
 
+    /// Adds a rule. One that names nothing leaves nothing out and could
+    /// not be read back, so the list does not take it.
     fn push(&mut self, rule: Rule, why: &str) {
+        if rule.key().1.trim().is_empty() {
+            return;
+        }
         self.rules.push(rule);
         self.whys.push(why.to_owned());
     }
@@ -305,8 +311,8 @@ pub(crate) fn append(home: &Path, lines: &[(Rule, &str)]) -> Result<(), String> 
 }
 
 /// One line of a pasted skip list: a rule and its reason, none for a line
-/// with no rule (blank, a comment, `skip:`, a code fence), `Err` for a line
-/// that is not one.
+/// with no rule (blank, a comment, `skip:`, a code fence, a key with empty
+/// quotes), `Err` for a line that is not one.
 fn parse_line(line: &str) -> Result<Option<(Rule, &str)>, ()> {
     let line = line.trim();
     let bare = line.trim_matches('`').trim();
@@ -338,7 +344,8 @@ fn parse_line(line: &str) -> Result<Option<(Rule, &str)>, ()> {
         _ => ANY_MARK,
     };
     let (value, why) = split_reason(rest, marks);
-    let value = unquoted(value.trim().trim_matches('`'));
+    let written = value.trim().trim_matches('`');
+    let value = unquoted(written);
     let rule = match key.as_str() {
         "project" => Rule::Project(value),
         "folder" => Rule::Folder(if value.is_empty() {
@@ -350,8 +357,15 @@ fn parse_line(line: &str) -> Result<Option<(Rule, &str)>, ()> {
         "file" | "rule file" | "skill" => Rule::File(value),
         _ => return Err(()),
     };
-    if rule.key().1.is_empty() {
-        return Err(());
+    if rule.key().1.trim().is_empty() {
+        // `project: ''` names nothing, so it is no rule: an older program
+        // wrote such a line. `project:` alone is a line that is not
+        // finished.
+        return if written.is_empty() {
+            Err(())
+        } else {
+            Ok(None)
+        };
     }
     Ok(Some((rule, why)))
 }
@@ -402,6 +416,10 @@ const PATH_MARK: &[&str] = &[" #", " — ", " – "];
 /// value in quotes ends at its closing quote, so a mark inside it stays.
 fn split_reason<'a>(rest: &'a str, marks: &[&str]) -> (&'a str, &'a str) {
     let start = rest.len() - rest.trim_start().len();
+    if let Some(why) = rest[start..].strip_prefix('#') {
+        // No value: the reason comes at once, as in `project:  # why`.
+        return (&rest[..start], why.trim_start_matches('#').trim());
+    }
     let from = match rest[start..].chars().next() {
         Some(quote @ ('\'' | '"')) => {
             closing_quote(&rest[start + 1..], quote).map_or(start, |end| start + 1 + end + 1)
@@ -768,6 +786,55 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&target).unwrap(),
             "skip:\n  - project: sales\n"
+        );
+    }
+
+    /// An older program wrote `project: ''` for a group with no name. The
+    /// line names nothing, so it is no rule, and the list still reads.
+    #[test]
+    fn a_line_that_names_nothing_in_quotes_is_no_rule() {
+        let home = tempfile::tempdir().unwrap();
+        let config = path(home.path());
+        fs::create_dir_all(config.parent().unwrap()).unwrap();
+        fs::write(
+            &config,
+            "skip:\n  - session: s1  # left out in an earlier review\n  - project: ''  # left out in an earlier review\n  - session: \"\"\n  - session: s2\n",
+        )
+        .unwrap();
+        let list = SkipList::read(home.path()).unwrap();
+        assert_eq!(
+            list.rules,
+            [Rule::Session("s1".into()), Rule::Session("s2".into())]
+        );
+        assert!(!list.skips(home.path(), subject("s3", "", "")));
+        // The next write takes the line away.
+        add_text(home.path(), "- project: sales").unwrap();
+        assert_eq!(
+            read_text(home.path()).unwrap(),
+            "skip:\n  - session: s1  # left out in an earlier review\n  - session: s2\n  - project: sales\n"
+        );
+        // A key with nothing after it is a line that is not finished.
+        assert_eq!(
+            SkipList::parse("- session: s1\n- project:\n").unwrap_err(),
+            "Line 2 is not a project, a folder or a session id: - project:"
+        );
+        // So is one with only its reason: the reason is no name.
+        assert_eq!(
+            SkipList::parse("- project:  # deals\n").unwrap_err(),
+            "Line 1 is not a project, a folder or a session id: - project:  # deals"
+        );
+        // The program writes no such line itself.
+        append(
+            home.path(),
+            &[
+                (Rule::Project(String::new()), "left out earlier"),
+                (Rule::Folder(" ".into()), "left out earlier"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            read_text(home.path()).unwrap(),
+            "skip:\n  - session: s1  # left out in an earlier review\n  - session: s2\n  - project: sales\n"
         );
     }
 

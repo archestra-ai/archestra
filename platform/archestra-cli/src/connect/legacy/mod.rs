@@ -51,6 +51,22 @@ pub(crate) fn find_on(os: Os, client_id: &str, env: &Environment) -> Option<Lega
     }
 }
 
+/// What a version of this program from before left of an installer's setup
+/// when it took the setup over, and that breaks the app: with or without a
+/// receipt, which has no entry for it. A connect, a disconnect, the startup
+/// check of the app and the tray icon take it out
+/// ([`super::leftover`](mod@super::leftover)).
+pub fn leftover(client_id: &str, env: &Environment) -> Vec<UndoEntry> {
+    leftover_on(Os::CURRENT, client_id, env)
+}
+
+pub(crate) fn leftover_on(os: Os, client_id: &str, env: &Environment) -> Vec<UndoEntry> {
+    match client_id {
+        codex::CLIENT_ID => codex::leftover(os, env),
+        _ => Vec::new(),
+    }
+}
+
 /// The origin of an address (`https://host:port`), without a user, a
 /// password or a path. `None`: no web address.
 pub(crate) fn origin_of(url: &str) -> Option<String> {

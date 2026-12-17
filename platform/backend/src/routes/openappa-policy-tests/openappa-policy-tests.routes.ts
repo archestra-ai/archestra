@@ -7,7 +7,7 @@ import { z } from "zod";
 import logger from "@/logging";
 import {
   getOpenAppaPolicyTestRuns,
-  getOpenAppaPolicyTests,
+  readableOpenAppaPolicyTests,
   inspectOpenAppaPolicyTests,
   type PolicyTestProgressEvent,
   previewOpenAppaPolicyTest,
@@ -52,7 +52,10 @@ const routes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request, reply) =>
       reply.send(
-        await getOpenAppaPolicyTests(request.organizationId, request.user.id),
+        await readableOpenAppaPolicyTests(
+          request.organizationId,
+          request.user.id,
+        ),
       ),
   );
   app.put(

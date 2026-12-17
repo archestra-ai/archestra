@@ -44,6 +44,7 @@ import {
 import {
   defaultEnvironmentName,
   guardrailsPolicyService,
+  levelAccess,
 } from "@/services/guardrails-policy";
 import {
   openappaRepositoryIncludes,
@@ -102,6 +103,54 @@ export async function getOpenAppaPolicyTests(
   userId: string,
 ): Promise<PolicyTestCollection> {
   return loadPolicyTestCollection(organizationId, userId);
+}
+/**
+ * The collection as a caller reads it. Someone who may read the Guardrails
+ * policy and not change it sees an environment's validations only where
+ * they may read that environment's policy. Whoever may change the policy
+ * sees all of them: saving replaces the whole collection, so every file has
+ * to be in what they read.
+ */
+export async function readableOpenAppaPolicyTests(
+  organizationId: string,
+  userId: string,
+): Promise<PolicyTestCollection> {
+  const collection = await getOpenAppaPolicyTests(organizationId, userId);
+  const named = collection.environments.flatMap(({ environment }) =>
+    environment === DEFAULT_ENVIRONMENT_KEY ? [] : [environment],
+  );
+  if (
+    named.length === 0 ||
+    (await userHasPermission(
+      userId,
+      organizationId,
+      "guardrailsPolicy",
+      "update",
+    ))
+  )
+    return collection;
+  const access = await levelAccess({
+    organizationId,
+    userId,
+    environmentIds: named,
+  });
+  const hidden = new Set(named.filter((key) => !access.readable(key)));
+  if (hidden.size === 0) return collection;
+  const paths = new Set(
+    collection.runsIn.flatMap((placed) =>
+      hidden.has(placed.environment) ? [placed.path] : [],
+    ),
+  );
+  return {
+    ...collection,
+    files: collection.files.filter((file) => !paths.has(file.path)),
+    environments: collection.environments.filter(
+      ({ environment }) => !hidden.has(environment),
+    ),
+    runsIn: collection.runsIn.filter(
+      (placed) => !hidden.has(placed.environment),
+    ),
+  };
 }
 async function loadPolicyTestCollection(
   organizationId: string,

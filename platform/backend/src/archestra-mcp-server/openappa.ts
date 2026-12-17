@@ -127,6 +127,7 @@ import {
 } from "@/services/openappa-policy-change";
 import {
   getOpenAppaPolicyTests,
+  readableOpenAppaPolicyTests,
   replaySavedValidations,
   runOpenAppaPolicyTests,
 } from "@/services/openappa-policy-tests";
@@ -1368,7 +1369,7 @@ const registry = defineArchestraTools([
         context,
         AUTHENTICATED_CONTEXT_REQUIRED,
       );
-      return result(await getOpenAppaPolicyTests(organizationId, userId));
+      return result(await readableOpenAppaPolicyTests(organizationId, userId));
     },
   }),
   defineArchestraTool({

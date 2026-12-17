@@ -412,7 +412,29 @@ pub fn update_of(served: Option<ServedProgram>, own: Option<&Own>) -> Option<Upd
 /// itself is asked. Why not, in words for a person.
 pub fn goes_forward(home: &Path, downloaded: &Path) -> Result<(), String> {
     use crate::connect::install::{Probe, probe_version};
-    let installed = Own::installed(home).and_then(|own| own.version);
+    // The installed program, asked itself: one that names no version is
+    // from before `--version` (any download that names one is newer), one
+    // that does not start is replaced, and one that did not answer in time
+    // may be newer than the download, so the update waits.
+    let target = layout::program_path(home);
+    let own = program::own_sha256();
+    let installed = if !target.is_file() {
+        None
+    } else if own.is_some_and(|own| {
+        program::file_sha256(&target).is_ok_and(|installed| installed.eq_ignore_ascii_case(own))
+    }) {
+        version_core(PROGRAM_VERSION)
+    } else {
+        match probe_version(&target) {
+            Probe::Named(version) => Some(version),
+            Probe::Unnamed | Probe::Broken => None,
+            Probe::Unknown => {
+                return Err(
+                    "the installed program did not say its version in time: try again".to_owned(),
+                );
+            }
+        }
+    };
     match probe_version(downloaded) {
         Probe::Named(theirs) if installed.is_none_or(|installed| theirs >= installed) => Ok(()),
         Probe::Named(_) => Err(
@@ -440,10 +462,82 @@ pub struct UpdateLock {
 /// of `archestra install`) does not wait for it.
 static HELD_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The open file of [`UpdateLock`] that this process holds (Unix), or -1. A
+/// program that this process starts for the install gets it
+/// ([`hand_the_lock`]): a lock of a file is held while any process has the
+/// file open, so it never lapses between the two.
+#[cfg(unix)]
+static HELD_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Set with [`LOCK_HELD_VAR`] (Unix): the number of the open file of the
+/// lock that the program got from the one that started it.
+pub const LOCK_FD_VAR: &str = "ARCHESTRA_UPDATE_LOCK_FD";
+
 impl Drop for UpdateLock {
     fn drop(&mut self) {
         HELD_HERE.store(false, std::sync::atomic::Ordering::SeqCst);
+        #[cfg(unix)]
+        HELD_FD.store(-1, std::sync::atomic::Ordering::SeqCst);
     }
+}
+
+/// Gives `command`, a program that installs itself for this process, the
+/// lock of the update that this process holds: its process id
+/// ([`LOCK_HELD_VAR`]), and on Unix the open file of the lock itself, so
+/// the lock stays held, with no gap, also when this process ends first.
+pub fn hand_the_lock(command: &mut Command) {
+    command.env(LOCK_HELD_VAR, lock_held_here());
+    #[cfg(unix)]
+    {
+        let fd = HELD_FD.load(std::sync::atomic::Ordering::SeqCst);
+        if fd >= 0 {
+            hand_open_lock(command, fd);
+        }
+    }
+}
+
+/// Gives `command` the open file `fd` of the lock (Unix): it stays open in
+/// that program, and the program knows its number ([`LOCK_FD_VAR`]).
+#[cfg(unix)]
+fn hand_open_lock(command: &mut Command, fd: i32) {
+    use std::os::unix::process::CommandExt;
+    command.env(LOCK_FD_VAR, fd.to_string());
+    // SAFETY: fcntl is safe to call between fork and exec, and the file
+    // stays open in this process until the spawn returns.
+    unsafe {
+        command.pre_exec(move || {
+            let open = std::os::fd::BorrowedFd::borrow_raw(fd);
+            rustix::io::fcntl_setfd(open, rustix::io::FdFlags::empty()).map_err(io::Error::from)
+        });
+    }
+}
+
+/// The open file of the lock that the program that started this one gave
+/// it ([`hand_the_lock`]), when it is the file of the lock: this process
+/// holds the lock with it, and no program it starts gets it.
+#[cfg(unix)]
+fn handed_lock(home: &Path) -> bool {
+    use std::os::fd::FromRawFd;
+    let Some(fd) = std::env::var(LOCK_FD_VAR)
+        .ok()
+        .and_then(|fd| fd.trim().parse::<i32>().ok())
+        .filter(|fd| *fd > 2)
+    else {
+        return false;
+    };
+    // SAFETY: the file is not closed here: `ManuallyDrop` keeps it open, as
+    // it holds the lock until this process ends.
+    let file = std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
+    if !is_at(&file, &lock_path(home)) {
+        return false;
+    }
+    let open = std::os::fd::AsFd::as_fd(&*file);
+    if rustix::io::fcntl_setfd(open, rustix::io::FdFlags::CLOEXEC).is_err() {
+        return false;
+    }
+    HELD_FD.store(fd, std::sync::atomic::Ordering::SeqCst);
+    HELD_HERE.store(true, std::sync::atomic::Ordering::SeqCst);
+    true
 }
 
 impl UpdateLock {
@@ -466,6 +560,11 @@ impl UpdateLock {
             match file.try_lock() {
                 Ok(()) if is_at(&file, &path) => {
                     HELD_HERE.store(true, std::sync::atomic::Ordering::SeqCst);
+                    #[cfg(unix)]
+                    HELD_FD.store(
+                        std::os::fd::AsRawFd::as_raw_fd(&file),
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
                     return Ok(Some(Self { _file: file }));
                 }
                 Ok(()) => continue,
@@ -499,6 +598,12 @@ impl UpdateLock {
         holder: Option<u32>,
     ) -> Result<Option<Self>, String> {
         if HELD_HERE.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(None);
+        }
+        // The open file of the lock came with this program: it holds the
+        // lock with it, whatever becomes of the process that started it.
+        #[cfg(unix)]
+        if holder.is_some() && handed_lock(home) {
             return Ok(None);
         }
         // A holder that has ended holds nothing: the install takes the
@@ -577,10 +682,13 @@ fn lock_holder() -> Option<u32> {
     std::env::var(LOCK_HELD_VAR).ok()?.trim().parse().ok()
 }
 
-/// Watches the process that holds [`UpdateLock`] for this install. Once it
-/// ended (killed, say), the OS has let go of its lock: the install takes
-/// the lock over and holds it until it ends, or, when another process took
-/// it first, stops at once, so two installs never overlap.
+/// Watches the process that holds [`UpdateLock`] for this install, where
+/// the install did not get the open file of the lock: on Windows, where a
+/// lock belongs to the process that took it (on Unix the install holds
+/// that file, [`handed_lock`]). Once the holder ended (killed, say), the OS
+/// has let go of its lock: the install takes the lock over and holds it
+/// until it ends, or, when another process took it first, stops at once,
+/// so two installs never overlap.
 fn follow_the_holder(home: PathBuf, holder: u32) {
     // One watcher for the process: a second one would take the lock of the
     // first for another update's, and stop the install.
@@ -837,6 +945,12 @@ pub async fn auto_update_loop(auto_update: Option<&AutoUpdate>, in_flight: &Atom
                         // A download that fails is tried again at the next
                         // check: it is not a try of the program.
                         Ok(Some(lock)) => match download(home, &base_url, &update).await {
+                            // The download may have been long: the person
+                            // may have left that Archestra meanwhile.
+                            Ok(_) if !still_the_source(home, &base_url) => {
+                                remove_downloaded_program(home);
+                                info!("the Archestra of the update changed during the download");
+                            }
                             Ok(downloaded) => match install(auto_update, &update, &downloaded) {
                                 Ok(()) => {
                                     // The install takes the lock over
@@ -1117,6 +1231,15 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     let downloaded =
         runtime.block_on(download_verified(&http, &base_url, &update.sha256, &home))?;
     report.done(Step::Download);
+    // An automatic update asks again after the download, which may have been
+    // long: the person may have left that Archestra meanwhile.
+    if args.auto && !trusted_source(&home, &base_url) {
+        remove_downloaded_program(&home);
+        report.say(
+            "This computer no longer updates by itself from this Archestra: nothing was installed.",
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
     report.working(Step::Install);
     if let Err(reason) = goes_forward(&home, &downloaded) {
         remove_downloaded_program(&home);
@@ -1126,7 +1249,7 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     command.args(install_arguments());
     // This run holds the lock until the program ends: the install does not
     // wait for it.
-    command.env(LOCK_HELD_VAR, lock_held_here());
+    hand_the_lock(&mut command);
     crate::bridge::process_tree::share_console(&mut command);
     if args.events {
         // Stdout is the events: what the program that installs itself
@@ -1432,6 +1555,13 @@ mod tests {
         assert_eq!(goes_forward(home.path(), &downloaded), Ok(()));
         script(&downloaded, "exit 0");
         assert!(goes_forward(home.path(), &downloaded).is_err());
+        // An installed program that does not answer in time may be newer.
+        script(&layout::program_path(home.path()), "sleep 30");
+        script(&downloaded, "echo 'archestra 9.0.0'");
+        assert!(goes_forward(home.path(), &downloaded).is_err());
+        // One from before `--version` is older than any that names one.
+        script(&layout::program_path(home.path()), "exit 2");
+        assert_eq!(goes_forward(home.path(), &downloaded), Ok(()));
     }
 
     /// A file of the lock that was deleted, or replaced, is not the one at
@@ -1448,6 +1578,35 @@ mod tests {
         assert!(!is_at(&old, &path));
         let _new = File::create(&path).expect("file");
         assert!(!is_at(&old, &path));
+    }
+
+    /// A program that installs itself for the process that holds the lock
+    /// gets the open file of the lock: the lock stays held while it runs,
+    /// also when that process lets go of it first.
+    #[cfg(unix)]
+    #[test]
+    fn a_handed_lock_stays_held_while_the_install_runs() {
+        let home = tempfile::tempdir().expect("home");
+        let lock = UpdateLock::try_acquire(home.path())
+            .expect("lock")
+            .expect("free");
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 2"]);
+        hand_open_lock(&mut command, std::os::fd::AsRawFd::as_raw_fd(&lock._file));
+        let mut install = command.spawn().expect("the install");
+        drop(lock);
+        assert!(
+            UpdateLock::try_acquire(home.path())
+                .expect("look")
+                .is_none(),
+            "the install holds the lock"
+        );
+        install.wait().expect("the install ends");
+        assert!(
+            UpdateLock::try_acquire(home.path())
+                .expect("look")
+                .is_some()
+        );
     }
 
     /// The process that holds the lock for an install runs: the install

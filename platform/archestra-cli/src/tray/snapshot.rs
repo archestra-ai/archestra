@@ -694,11 +694,7 @@ fn overtaken(home: &Path, runs: &Runs, app: &str, ended: Option<std::time::Syste
     let written_since = std::fs::metadata(receipt::receipt_path(home, app))
         .and_then(|metadata| metadata.modified())
         .is_ok_and(|written| written > ended);
-    written_since
-        || runs.statuses().get(NO_APP).is_some_and(|all| {
-            let all = all.status();
-            !all.failed() && all.ended_at().is_some_and(|at| at > ended)
-        })
+    written_since || runs.shared_success_after(ended)
 }
 
 /// The end of the last run of `app` when it failed, until the next run of
@@ -786,11 +782,30 @@ mod tests {
         });
         assert_eq!(run_steps(home.path(), &runs, "claude-code").len(), 1);
         std::thread::sleep(Duration::from_millis(20));
-        // A connect of all clients went well after it.
+        // A run of all clients that failed after it says nothing of it.
         let all = runs
             .statuses()
             .put(NO_APP, RunStatus::connect(None, "Acme AI"));
-        all.update(|status| status.finish(End::up_to_date("Acme AI", "1.0.0"), false));
+        all.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
+        assert_eq!(run_steps(home.path(), &runs, "claude-code").len(), 1);
+        // One went well after it (the end of a run notes it).
+        runs.note_shared_success(std::time::SystemTime::now());
+        assert!(run_steps(home.path(), &runs, "claude-code").is_empty());
+        // A later run of all clients that fails does not bring it back.
+        let again = runs
+            .statuses()
+            .put(NO_APP, RunStatus::connect(None, "Acme AI"));
+        again.update(|status| {
+            status.finish(
+                End::update_failed(Some("it did not answer".to_owned())),
+                false,
+            );
+        });
         assert!(run_steps(home.path(), &runs, "claude-code").is_empty());
 
         // The setup of the client was written after its failure.

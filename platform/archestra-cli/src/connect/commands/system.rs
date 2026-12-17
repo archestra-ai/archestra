@@ -378,9 +378,9 @@ fn install_downloaded(
     let mut command = Command::new(downloaded);
     command
         .args(update::install_arguments())
-        // This run holds the lock of the update for the install.
-        .env(update::LOCK_HELD_VAR, update::lock_held_here())
         .stdin(std::process::Stdio::null());
+    // This run holds the lock of the update for the install.
+    update::hand_the_lock(&mut command);
     crate::bridge::process_tree::share_console(&mut command);
     // At most the time an install may take: one that hangs is stopped, so
     // it never holds the lock of the update for good.

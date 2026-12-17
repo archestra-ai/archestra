@@ -113,7 +113,7 @@ pub fn install_from(home: &Path, current: &Path, own_version: &str) -> io::Resul
             .stdin(Stdio::null());
         // The lock of the update is held for that install: by this run, by
         // the one that started it, or by this process.
-        command.env(update::LOCK_HELD_VAR, update::lock_held_here());
+        update::hand_the_lock(&mut command);
         crate::bridge::process_tree::share_console(&mut command);
         let child = command.spawn()?;
         let Some(status) = update::wait_at_most(child, update::INSTALL_TIMEOUT) else {
@@ -277,9 +277,20 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
         Err(_) => return Probe::Unknown,
     };
     let deadline = Instant::now() + wait;
-    loop {
+    // Read on a thread of its own: a process that the program started may
+    // keep the pipe open after the program ended, and the answer is
+    // collected within the same wait.
+    let (sender, answer) = std::sync::mpsc::channel();
+    if let Some(mut stdout) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = io::Read::read_to_end(&mut stdout, &mut bytes);
+            let _ = sender.send(bytes);
+        });
+    }
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -289,9 +300,14 @@ pub(crate) fn probe_version_within(program: &Path, wait: Duration) -> Probe {
                 return Probe::Unknown;
             }
         }
-    }
-    let Ok(output) = child.wait_with_output() else {
+    };
+    let Ok(stdout) = answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) else {
         return Probe::Unknown;
+    };
+    let output = std::process::Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
     };
     let Some(code) = output.status.code() else {
         // Ended by a signal: not an answer.
@@ -485,6 +501,22 @@ mod tests {
         assert!(keeps_installed(Probe::Unknown, own));
         assert!(!keeps_installed(Probe::Unnamed, own));
         assert!(!keeps_installed(Probe::Broken, own));
+    }
+
+    /// A program that leaves a process holding its output when it ends
+    /// does not hold the probe past its wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_probe_ends_in_its_wait_when_another_process_holds_the_output() {
+        let dir = tempfile::tempdir().expect("dir");
+        let held = program(
+            dir.path(),
+            "archestra",
+            "#!/bin/sh\necho 'archestra 1.0.0'\nsleep 30 &\n",
+        );
+        let started = Instant::now();
+        let _ = probe_version_within(&held, Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[cfg(unix)]

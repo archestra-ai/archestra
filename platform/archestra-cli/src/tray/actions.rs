@@ -436,6 +436,11 @@ pub struct Runs {
     /// What held the last pending update, as the log said it: each change
     /// is one line ([`Runs::note_pending`]).
     held_by: Mutex<Option<&'static str>>,
+    /// When a run of all clients last ended well (not failed, not
+    /// cancelled). The status of the next such run takes the place of its
+    /// own, so this keeps the time: a failure of one client before it is
+    /// old news ([`super::snapshot`]).
+    shared_success_at: Mutex<Option<std::time::SystemTime>>,
 }
 
 /// The longest an open menu holds the start again. A desktop that never
@@ -572,6 +577,22 @@ impl Runs {
     /// A window of the tray icon on the thread of the GUI opened or closed.
     pub fn window_shown(&self, open: bool) {
         self.window_open.store(open, Ordering::SeqCst);
+    }
+
+    /// A run of all clients ended well at `at`.
+    pub fn note_shared_success(&self, at: std::time::SystemTime) {
+        *self
+            .shared_success_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(at);
+    }
+
+    /// A run of all clients ended well after `at`.
+    pub fn shared_success_after(&self, at: std::time::SystemTime) -> bool {
+        self.shared_success_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|success| success > at)
     }
 
     /// The menu opened or closed.
@@ -1414,6 +1435,9 @@ fn watched(seams: &Seams<'_>, arguments: &[&str], cancel: &Cancel, tracked: &Arc
 fn end(seams: &Seams<'_>, tracked: &Arc<Tracked>, outcome: End, cancelled: bool) {
     let (text, failed) = (outcome.text.clone(), outcome.failed);
     tracked.update(|status| status.finish(outcome, cancelled));
+    if tracked.key() == NO_APP && !failed && !cancelled {
+        seams.runs.note_shared_success(std::time::SystemTime::now());
+    }
     seams.desktop.status_changed(tracked);
     if failed {
         seams.desktop.notify(Notice { text, failed });

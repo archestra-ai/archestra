@@ -391,6 +391,7 @@ pub(crate) fn spawn_detached(
             // started, not for a program that lives on after it (the
             // background that the install starts takes no lock it holds).
             .env_remove(crate::update::LOCK_HELD_VAR)
+            .env_remove(crate::update::LOCK_FD_VAR)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

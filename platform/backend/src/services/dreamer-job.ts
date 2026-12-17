@@ -34,6 +34,7 @@ import type { CuratorChatParams } from "@/services/dreamer-curator-agent";
 import { dreamerChatTurn } from "@/services/dreamer-llm";
 import {
   advanceMinerBatch,
+  deleteOrphanMinerBatches,
   isMinerBatchState,
   type MinerBatchState,
   startMinerBatch,
@@ -95,7 +96,16 @@ class DreamerJob {
     const signal = params.signal ?? new AbortController().signal;
     for (let restarts = 0; ; restarts++) {
       const run = await DreamerRunModel.findForJob(params.runId);
-      if (!run || run.status === "done" || run.status === "failed") return;
+      if (!run) return;
+      if (run.status === "done" || run.status === "failed") {
+        return this.deleteOrphanBatches({ endedRunId: run.id });
+      }
+      if (restarts === 0) {
+        // Batches of an earlier run that went stale go as soon as a run starts.
+        await this.deleteOrphanBatches({
+          organizationId: run.organizationId,
+        });
+      }
       // After a lost claim, only a scrubbed run is taken again: one another
       // worker holds is left to it.
       const claimed = await DreamerRunModel.claim(run.id, {
@@ -117,8 +127,6 @@ class DreamerJob {
           sessionsLimit: run.sessionsLimit,
           signal,
         });
-        logger.info({ runId: run.id }, "Dreamer run done");
-        return;
       } catch (error) {
         if (signal.aborted || error instanceof TaskReschedule) throw error;
         if (error instanceof RunScrubbedError) {
@@ -135,7 +143,7 @@ class DreamerJob {
             error: "The run kept losing the evidence it read",
             claim: null,
           });
-          return;
+          return this.deleteOrphanBatches({ endedRunId: run.id });
         }
         const message =
           error instanceof DreamerRunError
@@ -151,8 +159,42 @@ class DreamerJob {
           "Dreamer run failed",
         );
         await DreamerRunModel.markFailed({ id: run.id, error: message, claim });
-        return;
+        return this.deleteOrphanBatches({ endedRunId: run.id });
       }
+      logger.info({ runId: run.id }, "Dreamer run done");
+      return this.deleteOrphanBatches({ endedRunId: run.id });
+    }
+  }
+
+  /**
+   * Delete the Miner batches no run waits on (`deleteOrphanMinerBatches`).
+   * After an ended run, while some are left, its task comes back later to
+   * try again. A run another worker still holds is left alone: its task
+   * taking it again would take it from that worker.
+   */
+  private async deleteOrphanBatches(
+    target: { endedRunId: string } | { organizationId: string },
+  ): Promise<void> {
+    let organizationId: string;
+    if ("endedRunId" in target) {
+      const run = await DreamerRunModel.findForJob(target.endedRunId);
+      if (!run || (run.status !== "done" && run.status !== "failed")) return;
+      organizationId = run.organizationId;
+    } else {
+      organizationId = target.organizationId;
+    }
+    let left: number;
+    try {
+      left = await deleteOrphanMinerBatches(organizationId);
+    } catch (error) {
+      logger.warn(
+        { errorName: error instanceof Error ? error.name : typeof error },
+        "[dreamer] The Miner's orphaned batches could not be deleted",
+      );
+      left = 1;
+    }
+    if (left > 0 && "endedRunId" in target) {
+      throw new TaskReschedule(new Date(Date.now() + ORPHAN_SWEEP_MS));
     }
   }
 
@@ -223,6 +265,7 @@ class DreamerJob {
       const step = await minerModel(() =>
         advanceMinerBatch({
           organizationId: scope.organizationId,
+          runId: scope.runId,
           state: batch,
           save: () => checkpoint(batch),
           addUsage: (usage) =>
@@ -701,6 +744,8 @@ const dreamerJob = new DreamerJob();
 const STATE_VERSION = 2;
 /** Starts over after a retraction scrubbed the run, before it gives up. */
 const MAX_RESTARTS = 3;
+/** How often an ended run's task tries again to delete orphaned batches. */
+const ORPHAN_SWEEP_MS = 60 * 60_000;
 /** Lanes of the Grouper that call the model at once. */
 const GROUPER_CONCURRENCY = 4;
 /** Sessions the Miner goes through at once. */

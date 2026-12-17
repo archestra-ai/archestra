@@ -1,6 +1,8 @@
 import { systemPrompt } from "@archestra/dreamer-rs";
 import config from "@/config";
+import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import logger from "@/logging";
+import DreamerMinerBatchModel from "@/models/dreamer-miner-batch";
 import { storeDreamerAttempt } from "@/services/dreamer-llm";
 import { getDreamerSettings } from "@/services/dreamer-settings";
 import {
@@ -40,6 +42,10 @@ import { uuidv7 } from "@/utils/uuid";
  *   is left to the Miner's own calls, which run after the stage.
  * - A batch whose results are kept is deleted from OpenRouter (it would keep
  *   them 30 days); one that cannot be deleted yet is tried again next step.
+ * - Every batch known to be sent is also noted outside the state
+ *   (`dreamer_miner_batches`), so one of a run that fails, goes stale or is
+ *   scrubbed (all drop the state) is still deleted:
+ *   `deleteOrphanMinerBatches`.
  */
 export async function startMinerBatch(params: {
   organizationId: string;
@@ -96,6 +102,7 @@ export async function startMinerBatch(params: {
  */
 export async function advanceMinerBatch(params: {
   organizationId: string;
+  runId: string;
   state: MinerBatchState;
   /** Save the state, or throw when the run is no longer the worker's. */
   save: () => Promise<void>;
@@ -123,6 +130,7 @@ export async function advanceMinerBatch(params: {
   }
   const step = new Step({
     ...params,
+    llmApiKeyId: miner.keyId,
     batch,
     client,
     system: systemPrompt(),
@@ -200,8 +208,13 @@ const CREATED_SKEW_MS = 5 * 60_000;
 const MAX_LOOKS = 3;
 /** Reads of a finished batch whose results are not ready, before they count as missing. */
 const MAX_SETTLING_READS = 5;
-/** Deletes tried before a batch is left to OpenRouter's 30-day retention. */
+/** Deletes the run's own steps try before leaving a batch to `deleteOrphanMinerBatches`. */
 const MAX_DELETE_TRIES = 10;
+/**
+ * How long an orphaned batch is tried before it is left to OpenRouter's
+ * 30-day retention: past the longest a batch runs (`NO_DEADLINE_MS`).
+ */
+const ORPHAN_DELETE_FOR_MS = 7 * 24 * 60 * 60_000;
 
 type TokenUsage = { inputTokens: number; outputTokens: number };
 
@@ -272,6 +285,9 @@ function isSettled(slot: Slot): boolean {
 class Step {
   constructor(
     private readonly params: {
+      organizationId: string;
+      runId: string;
+      llmApiKeyId: string;
       batch: MinerBatch;
       client: OpenRouterBatchClient;
       system: string;
@@ -282,27 +298,29 @@ class Step {
     },
   ) {}
 
+  /** A batch known to be sent, noted before the state shows it. */
+  private async note(batchId: string): Promise<void> {
+    const { organizationId, runId, llmApiKeyId } = this.params;
+    await DreamerMinerBatchModel.record({
+      batchId,
+      organizationId,
+      runId,
+      llmApiKeyId,
+    });
+  }
+
   /** Delete batches whose results are kept; one still running waits. */
   async deleteKept(): Promise<void> {
     const { batch, client, save } = this.params;
     if (batch.deletes.length === 0) return;
     const left: MinerBatch["deletes"] = [];
     for (const entry of batch.deletes) {
-      let deleted = false;
-      try {
-        deleted = (await client.delete(entry.batchId)) === "deleted";
-      } catch (error) {
-        logger.warn(
-          { batchId: entry.batchId, error: messageOf(error) },
-          "[dreamer] A Miner batch could not be deleted; trying again later",
-        );
+      if ((await deleteBatch(client, entry.batchId)) === "deleted") {
+        await DreamerMinerBatchModel.forget(entry.batchId);
+        continue;
       }
-      if (deleted) continue;
       if (entry.tries + 1 >= MAX_DELETE_TRIES) {
-        logger.warn(
-          { batchId: entry.batchId },
-          "[dreamer] A Miner batch could not be deleted; OpenRouter removes it after 30 days",
-        );
+        // Left to `deleteOrphanMinerBatches`, which keeps trying.
         continue;
       }
       left.push({ ...entry, tries: entry.tries + 1 });
@@ -335,6 +353,7 @@ class Step {
     const created = await client.create({ model: batch.model, requests });
     switch (created.outcome) {
       case "created":
+        await this.note(created.batch.id);
         replace(slot, {
           status: "submitted",
           at,
@@ -397,6 +416,7 @@ class Step {
       // Not listed yet, maybe: looked for again next step.
       slot.looks = (slot.looks ?? 0) + 1;
     } else if (found.length === 1) {
+      await this.note(found[0].id);
       replace(slot, {
         status: "submitted",
         at: slot.at,
@@ -469,6 +489,7 @@ class Step {
         { batchId: slot.batchId },
         "[dreamer] A batch taken for the Miner's is not; its sessions are not reviewed in this run",
       );
+      if (slot.adopted) await DreamerMinerBatchModel.forget(slot.batchId);
       failClosed(batch, slot);
       await save();
       return;
@@ -645,6 +666,91 @@ class Step {
   }
 }
 
+/**
+ * Delete the organization's batches no run waits on any more: those of a
+ * run that ended, failed, went stale or was scrubbed. A batch still running
+ * is asked to stop and deleted by a later call. How many are left.
+ */
+export async function deleteOrphanMinerBatches(
+  organizationId: string,
+): Promise<number> {
+  const orphans = (await DreamerMinerBatchModel.findAll(organizationId)).filter(
+    (row) => !isAwaited(row),
+  );
+  if (orphans.length === 0) return 0;
+  const clients = new Map<string, OpenRouterBatchClient | null>();
+  let left = 0;
+  for (const { batchId, llmApiKeyId, createdAt } of orphans) {
+    if (!clients.has(llmApiKeyId)) {
+      clients.set(llmApiKeyId, await clientOfKey(llmApiKeyId));
+    }
+    const client = clients.get(llmApiKeyId) ?? null;
+    const outcome = client ? await deleteBatch(client, batchId) : "kept";
+    if (outcome === "running" && client) {
+      try {
+        await client.cancel(batchId);
+      } catch (error) {
+        logger.warn(
+          { batchId, error: messageOf(error) },
+          "[dreamer] A Miner batch could not be cancelled",
+        );
+      }
+    }
+    if (
+      outcome !== "deleted" &&
+      Date.now() - createdAt.getTime() < ORPHAN_DELETE_FOR_MS
+    ) {
+      left += 1;
+      continue;
+    }
+    if (outcome !== "deleted") {
+      logger.warn(
+        { batchId },
+        "[dreamer] A Miner batch could not be deleted; OpenRouter removes it after 30 days",
+      );
+    }
+    await DreamerMinerBatchModel.forget(batchId);
+  }
+  return left;
+}
+
+/**
+ * A batch the state of a live run still reads or deletes itself. While the
+ * run has a batch noted but not shown as sent (a step stopped between the
+ * two), each of its batches may be that one.
+ */
+function isAwaited(row: {
+  batchId: string;
+  runStatus: string | null;
+  runState: unknown;
+}): boolean {
+  if (row.runStatus !== "queued" && row.runStatus !== "running") return false;
+  if (!isMinerBatchState(row.runState)) return false;
+  const { slots, deletes } = row.runState.minerBatch;
+  return (
+    slots.some(
+      (slot) =>
+        slot.status === "intent" ||
+        (slot.status === "submitted" && slot.batchId === row.batchId),
+    ) || deletes.some(({ batchId }) => batchId === row.batchId)
+  );
+}
+
+async function deleteBatch(
+  client: OpenRouterBatchClient,
+  batchId: string,
+): Promise<"deleted" | "running" | "kept"> {
+  try {
+    return (await client.delete(batchId)) === "deleted" ? "deleted" : "running";
+  } catch (error) {
+    logger.warn(
+      { batchId, error: messageOf(error) },
+      "[dreamer] A Miner batch could not be deleted; trying again later",
+    );
+    return "kept";
+  }
+}
+
 /** The session's requests; null, with a warning, when it cannot be read. */
 async function requestsOf(
   codingSessionId: string,
@@ -694,6 +800,24 @@ function clientOf(miner: {
     baseUrl: miner.baseUrl ?? config.llm.openrouter.baseUrl,
     apiKey: miner.apiKey,
   });
+}
+
+/** The client of the key that sent a batch: only its account can delete it. */
+async function clientOfKey(
+  llmApiKeyId: string,
+): Promise<OpenRouterBatchClient | null> {
+  try {
+    const resolved = await resolveApiKeyFromChatApiKey(llmApiKeyId);
+    return resolved
+      ? clientOf({ ...resolved, apiKey: resolved.apiKey ?? undefined })
+      : null;
+  } catch (error) {
+    logger.warn(
+      { errorName: nameOf(error) },
+      "[dreamer] The key of a Miner batch could not be read to delete it",
+    );
+    return null;
+  }
 }
 
 function requestEntry(

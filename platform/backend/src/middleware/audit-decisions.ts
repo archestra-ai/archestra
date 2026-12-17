@@ -196,6 +196,10 @@ export const AUDIT_DECISIONS = {
     audited: false,
     reason: "dreamer job runs; execution state, not configuration",
   },
+  dreamerMinerBatchesTable: {
+    audited: false,
+    reason: "dreamer job bookkeeping of OpenRouter batches still to delete",
+  },
   dreamerInsightsTable: {
     audited: false,
     reason: "dreamer job output; written by its runs, not by people",

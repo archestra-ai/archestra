@@ -61,6 +61,8 @@ function fakeOpenRouter(options: {
   deleteConflictsOnce?: boolean;
   /** Results carry no usage of their own; the batch has the whole. */
   batchUsageOnly?: boolean;
+  /** Whether a running batch may be cancelled (403 when not, as by default). */
+  cancel?: "ok" | "refused";
 }) {
   const script = options.script ?? ["completed"];
   const answer = options.answer ?? (() => ok(MINED));
@@ -74,19 +76,28 @@ function fakeOpenRouter(options: {
       reads: 0,
       deleted: false,
       deleteTries: 0,
+      cancelled: false,
     },
   ];
   const seen = {
     posts: 0,
     reads: 0,
     deleted: [] as string[],
+    cancelled: [] as string[],
     /** The model of each chat completion, in order. */
     chat: [] as string[],
     /** The `custom_id`s of each batch sent, in order. */
     sent: [] as string[][],
+    /** The batch reports the script's last status from now on. */
+    finish: (id: string) => {
+      const batch = find(id);
+      if (batch) batch.reads = Math.max(batch.reads, script.length);
+    },
   };
   const statusOf = (batch: FakeBatch) =>
-    script[Math.min(batch.reads, script.length) - 1] ?? "validating";
+    batch.cancelled
+      ? "cancelled"
+      : (script[Math.min(batch.reads, script.length) - 1] ?? "validating");
   const view = (batch: FakeBatch) => ({
     id: batch.id,
     object: "batch",
@@ -147,6 +158,7 @@ function fakeOpenRouter(options: {
         reads: 0,
         deleted: false,
         deleteTries: 0,
+        cancelled: false,
       };
       if (options.post === "lost") return HttpResponse.error();
       batches.push(batch);
@@ -197,6 +209,16 @@ function fakeOpenRouter(options: {
         next_cursor: null,
       });
     }),
+    http.post(`${BASE_URL}/batches/:id/cancel`, ({ params }) => {
+      const batch = find(params.id);
+      if (!batch) return new HttpResponse(null, { status: 404 });
+      if (options.cancel !== "ok") {
+        return new HttpResponse(null, { status: 403 });
+      }
+      batch.cancelled = true;
+      seen.cancelled.push(batch.id);
+      return HttpResponse.json(view(batch));
+    }),
     http.delete(`${BASE_URL}/batches/:id`, ({ params }) => {
       const batch = find(params.id);
       if (!batch) return new HttpResponse(null, { status: 404 });
@@ -244,6 +266,7 @@ type FakeBatch = {
   reads: number;
   deleted: boolean;
   deleteTries: number;
+  cancelled: boolean;
 };
 
 type FakeResult = {
@@ -386,7 +409,11 @@ async function setup(fixtures: Fixtures) {
         pipelineVersion: "test",
       })
     ).id;
-  return { organization, createRun };
+  return { organization, alice, createRun };
+}
+
+async function batchesLeft() {
+  return db.select().from(schema.dreamerMinerBatchesTable);
 }
 
 async function runRow(id: string) {
@@ -479,6 +506,7 @@ describe("the Miner in batches", () => {
     // The Miner made no call of its own.
     expect(openRouter.chat).not.toContain(MINER_MODEL);
     expect(openRouter.deleted.sort()).toEqual(["batch-1", "batch-2"]);
+    expect(await batchesLeft()).toEqual([]);
 
     const rows = await minerRows();
     expect(rows.map(({ id }) => id).sort()).toEqual(
@@ -662,6 +690,76 @@ describe("the Miner in batches", () => {
       status: "done",
       sessionsSucceeded: 3,
     });
+  });
+
+  test("a run that fails while its batch runs still has the batch cancelled and deleted, by its task coming back", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress"],
+      cancel: "ok",
+    });
+    const runId = await world.createRun();
+
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    expect(openRouter.posts).toBe(1);
+    // Failing drops the state, and with it the batch's id.
+    await DreamerRunModel.markFailed({ id: runId, error: "stopped" });
+
+    // Still running: asked to stop, deleted when the task comes back.
+    await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+    expect(openRouter.cancelled).toEqual(["batch-1"]);
+    expect(openRouter.deleted).toEqual([]);
+    await step(runId);
+
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await batchesLeft()).toEqual([]);
+    expect(await runRow(runId)).toMatchObject({ status: "failed" });
+  });
+
+  test("a stale run's batch is deleted when the next run starts", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({});
+    const staleRunId = await world.createRun();
+    await expect(step(staleRunId)).rejects.toBeInstanceOf(TaskReschedule);
+    await sleep(5);
+
+    const next = await DreamerRunModel.createIfIdle({
+      organizationId: world.organization.id,
+      startedByUserId: world.alice.id,
+      pipelineVersion: "test",
+      staleAfterMs: 0,
+    });
+    expect(await runRow(staleRunId)).toMatchObject({
+      status: "failed",
+      state: null,
+    });
+    if (!next) throw new Error("the stale run kept the next one from starting");
+    openRouter.finish("batch-1");
+    await runThroughQueue(next.id);
+
+    expect(openRouter.cancelled).toEqual([]);
+    expect(openRouter.deleted.sort()).toEqual(["batch-1", "batch-2"]);
+    expect(await batchesLeft()).toEqual([]);
   });
 
   test("a Miner model with no batch variant is called directly", async ({

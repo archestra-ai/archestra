@@ -143,6 +143,7 @@ export { default as desktopMcpRequestsTable } from "./desktop-mcp-request";
 export { default as dreamerInsightsTable } from "./dreamer-insight";
 export { default as dreamerInsightEntriesTable } from "./dreamer-insight-entry";
 export { default as dreamerLabelsTable } from "./dreamer-label";
+export { default as dreamerMinerBatchesTable } from "./dreamer-miner-batch";
 export { default as dreamerLessonsTable } from "./dreamer-lesson";
 export { default as dreamerLessonEntriesTable } from "./dreamer-lesson-entry";
 export { default as dreamerLessonInsightsTable } from "./dreamer-lesson-insight";

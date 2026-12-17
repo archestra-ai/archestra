@@ -135,6 +135,16 @@ export class OpenRouterBatchClient {
     throw new OpenRouterBatchError(response.status);
   }
 
+  /**
+   * Ask a running batch to stop, so it can be deleted sooner. OpenRouter
+   * refuses it (403) where cancelling is not enabled: false, and the batch
+   * is deleted once it ends on its own.
+   */
+  async cancel(id: string): Promise<boolean> {
+    const response = await this.call("POST", `/batches/${enc(id)}/cancel`);
+    return response.ok;
+  }
+
   private call(
     method: "GET" | "POST" | "DELETE",
     path: string,

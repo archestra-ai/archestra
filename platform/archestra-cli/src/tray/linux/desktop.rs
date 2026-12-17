@@ -471,21 +471,24 @@ mod tests {
     /// A desktop with no tray has no menu: its dialogs name the command.
     #[test]
     fn a_dialog_with_no_tray_names_the_command_not_the_menu() {
+        use super::super::super::model::SIGN_IN_ITEM;
         assert_eq!(
             without_tray(
-                "It is set up. To sign it in, use Sign in to the MCP gateway in the menu of the Acme AI icon.",
+                &format!(
+                    "It is set up. To finish connecting it, use {SIGN_IN_ITEM} in the menu of the Acme AI icon."
+                ),
                 "Acme AI",
                 Some("claude-code"),
             ),
-            "It is set up. To sign it in, run archestra connect claude-code --sign-in in a terminal."
+            "It is set up. To finish connecting it, run archestra connect claude-code --sign-in in a terminal."
         );
         assert_eq!(
             without_tray(
-                "Cancelled. Claude Code stays set up: try again with Sign in to the MCP gateway in the menu.",
+                &format!("Claude Code stays set up: try again with {SIGN_IN_ITEM} in the menu."),
                 "Acme AI",
                 None,
             ),
-            "Cancelled. Claude Code stays set up: try again by running archestra connect <app> --sign-in in a terminal."
+            "Claude Code stays set up: try again by running archestra connect <app> --sign-in in a terminal."
         );
     }
 }

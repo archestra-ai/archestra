@@ -319,7 +319,8 @@ impl Snapshot {
                 link,
             });
         }
-        let CheckoutIndex { checkout, docs } = checkout::index(repo.canonical.clone(), &tracked);
+        let CheckoutIndex { checkout, docs, .. } =
+            checkout::index(repo.canonical.clone(), &tracked);
         Ok(Self {
             index: checkout,
             root,

@@ -472,12 +472,20 @@ pub fn checkout_base_path(input_json: String) -> napi::Result<String> {
 }
 
 /// The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
-/// normalized as the sink compares them.
+/// normalized as the sink compares them: `[{ value, pattern }]`, `pattern` for `git grep -E`.
 #[napi]
 pub fn grounding_lookups(grounding_json: String) -> napi::Result<String> {
     guarded(|| {
         let grounding: Vec<Grounding> = parse(&grounding_json, "grounding")?;
-        to_json(&dreamer_core::checkout::lookups(&grounding))
+        let lookups: Vec<dreamer_core::checkout::Lookup> =
+            dreamer_core::checkout::lookups(&grounding)
+                .into_iter()
+                .map(|value| dreamer_core::checkout::Lookup {
+                    pattern: dreamer_core::checkout::grep_pattern(&value),
+                    value,
+                })
+                .collect();
+        to_json(&lookups)
     })
 }
 

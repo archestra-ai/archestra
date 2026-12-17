@@ -15,6 +15,7 @@ use rig_core::completion::message::ToolName;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::ipc::{
@@ -27,6 +28,12 @@ pub const FINISH_TOOL: &str = "finish_curation";
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 const GIT_LOG_DEFAULT_COUNT: u64 = 20;
 const GIT_LOG_MAX_COUNT: u64 = 50;
+/// Past this, git's output is cut and git stopped, so a huge patch is never held whole. Under
+/// the agent's 50 kB tool-result cap, so the model reads this cut and its note, not the agent's.
+const GIT_OUTPUT_MAX_BYTES: usize = 48 * 1024;
+const GIT_STDERR_MAX_BYTES: u64 = 4 * 1024;
+const GIT_OUTPUT_CUT: &str =
+    "\n[Output cut at 48 KiB: git was stopped. Name a path to see a smaller part.]\n";
 const GLOB_MAX_RESULTS: usize = 200;
 const SHALLOW_NOTE: &str = "Note: the checkout is a shallow clone; history before its oldest commit is unknown, not absent.";
 
@@ -120,9 +127,28 @@ fn confined_path(raw: &str) -> eyre::Result<String> {
     }
 }
 
+/// What a git invocation printed: all of it, or its first `GIT_OUTPUT_MAX_BYTES`.
+#[derive(Debug, PartialEq, Eq)]
+enum GitOutput {
+    Complete(String),
+    Cut(String),
+}
+
+impl GitOutput {
+    fn into_text(self) -> String {
+        match self {
+            Self::Complete(text) => text,
+            Self::Cut(mut text) => {
+                text.push_str(GIT_OUTPUT_CUT);
+                text
+            }
+        }
+    }
+}
+
 /// One read-only git invocation in the checkout. The argv is built by the tools, never taken
 /// from the model; config, credentials, lazy fetches and lock writes are all off.
-async fn run_git(checkout: &Checkout, args: Vec<OsString>) -> eyre::Result<String> {
+async fn run_git(checkout: &Checkout, args: Vec<OsString>) -> eyre::Result<GitOutput> {
     let root = checkout.root.as_os_str();
     let mut safe_directory = OsString::from("safe.directory=");
     safe_directory.push(root);
@@ -147,18 +173,61 @@ async fn run_git(checkout: &Checkout, args: Vec<OsString>) -> eyre::Result<Strin
         .arg(safe_directory)
         .args(args)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(GIT_TIMEOUT, command.output())
+    tokio::time::timeout(GIT_TIMEOUT, capped_output(command))
         .await
-        .map_err(|_| eyre::eyre!("git took longer than {}s", GIT_TIMEOUT.as_secs()))??;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        .map_err(|_| eyre::eyre!("git took longer than {}s", GIT_TIMEOUT.as_secs()))?
+}
+
+/// Read the child's stdout up to the cap, killing it as soon as it prints more.
+async fn capped_output(mut command: Command) -> eyre::Result<GitOutput> {
+    let mut child = command.spawn()?;
+    let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        eyre::bail!("git started without its output pipes");
+    };
+    // Drained alongside: a child blocked on a full stderr pipe would never finish stdout.
+    let errors = tokio::spawn(async move {
+        let mut kept = Vec::new();
+        let _ = (&mut stderr)
+            .take(GIT_STDERR_MAX_BYTES)
+            .read_to_end(&mut kept)
+            .await;
+        let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+        kept
+    });
+    let cap = u64::try_from(GIT_OUTPUT_MAX_BYTES).unwrap_or(u64::MAX);
+    let mut out = Vec::new();
+    stdout
+        .take(cap.saturating_add(1))
+        .read_to_end(&mut out)
+        .await?;
+    if out.len() > GIT_OUTPUT_MAX_BYTES {
+        // Its exit status is the kill's: the output so far is the answer.
+        let _ = child.start_kill();
+        child.wait().await?;
+        errors.abort();
+        // Cut after decoding: replacement characters may make the text longer than its bytes.
+        let mut text = String::from_utf8_lossy(&out).into_owned();
+        let mut end = GIT_OUTPUT_MAX_BYTES.min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        return Ok(GitOutput::Cut(text));
+    }
+    let status = child.wait().await?;
+    let stderr = errors.await.unwrap_or_default();
+    if !status.success() {
         eyre::bail!(
             "git failed: {}\n(on a shallow clone a missing commit means its history is unknown)",
-            stderr.trim()
+            String::from_utf8_lossy(&stderr).trim()
         );
     }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    Ok(GitOutput::Complete(
+        String::from_utf8_lossy(&out).into_owned(),
+    ))
 }
 
 /// nitpicker's `glob` checks the pattern only as text and follows symlinks, so a committed link
@@ -299,7 +368,7 @@ impl Tool for GitLogTool {
             if let Some(path) = &args.path {
                 argv.push(confined_path(path)?.into());
             }
-            let mut out = run_git(&checkout, argv).await?;
+            let mut out = run_git(&checkout, argv).await?.into_text();
             if out.trim().is_empty() {
                 out = "No commits.\n".to_owned();
             }
@@ -364,7 +433,7 @@ impl Tool for GitShowTool {
             if let Some(path) = &args.path {
                 argv.push(confined_path(path)?.into());
             }
-            run_git(&checkout, argv).await
+            Ok(run_git(&checkout, argv).await?.into_text())
         })
     }
 }
@@ -711,6 +780,44 @@ mod tests {
                 "{revision}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn git_show_cuts_a_huge_patch_and_stops_git() {
+        let (_dir, checkout, tools) = fixture();
+        let line = "a line of a generated file that nobody edits by hand\n";
+        std::fs::write(checkout.root.join("big.txt"), line.repeat(10_000)).unwrap();
+        git(&checkout.root, &["add", "big.txt"]);
+        git(&checkout.root, &["commit", "-q", "-m", "big"]);
+        let head = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&checkout.root)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let commit = String::from_utf8(head.stdout).unwrap().trim().to_owned();
+        let argv = ["show", "--patch", commit.as_str()]
+            .map(OsString::from)
+            .to_vec();
+        match run_git(&checkout, argv).await.unwrap() {
+            GitOutput::Cut(text) => assert!(text.len() <= GIT_OUTPUT_MAX_BYTES),
+            GitOutput::Complete(text) => panic!("not cut: {} bytes", text.len()),
+        }
+        let shown = call(&tools, &checkout, "git_show", json!({"commit": commit}))
+            .await
+            .unwrap();
+        assert!(shown.ends_with(GIT_OUTPUT_CUT));
+        assert!(shown.len() <= GIT_OUTPUT_MAX_BYTES + GIT_OUTPUT_CUT.len());
+        // A small patch is whole.
+        let small = run_git(
+            &checkout,
+            ["show", checkout.commit.0.as_str()]
+                .map(OsString::from)
+                .to_vec(),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(small, GitOutput::Complete(_)));
     }
 
     #[tokio::test]

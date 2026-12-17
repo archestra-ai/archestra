@@ -31,15 +31,12 @@ import { ApiError } from "@/types";
 
 /**
  * A read-only working tree of a repository at its default branch's commit,
- * for the curator agent to read. The history goes back `historyDepth`
- * commits; past that it is unknown unless `historyComplete`.
+ * for the curator agent to read, with the last `HISTORY_DEPTH` commits.
  */
 export type RepoCheckout = {
   kind: "checkout";
   repoRoot: string;
   commitSha: string;
-  historyDepth: typeof HISTORY_DEPTH;
-  historyComplete: boolean;
   /**
    * Lets the cache evict this checkout again. Call it once the scope that
    * reads the checkout is done; until then the checkout is never evicted.
@@ -78,8 +75,12 @@ const HISTORY_DEPTH = 50;
  * repository and read-only contents; any other repository only anonymously
  * on github.com (it must also be on the allowlist, when one is set). No
  * other host is ever contacted, so a repo name from a session cannot point
- * the backend at an internal service or spend the App's access. Without `commitSha`, the default branch's commit is checked out;
- * a run that resumes passes the commit it pinned.
+ * the backend at an internal service or spend the App's access. Without
+ * `commitSha`, the default branch's commit is checked out; a run that
+ * resumes passes the commit it pinned. Read without a token, a pinned
+ * commit is served from the cache only after the remote answers
+ * anonymously, so losing the App's access also ends reading what it
+ * cloned.
  */
 export async function materializeRepoCheckout(
   params: {
@@ -140,16 +141,22 @@ export async function materializeRepoCheckout(
 
   const url = (options.remoteUrlOf ?? defaultRemoteUrl)(remote);
   const git = gitRunner(token);
+  const pinned =
+    params.commitSha !== undefined && COMMIT_SHA.test(params.commitSha)
+      ? params.commitSha
+      : null;
   let commitSha: string;
   try {
-    commitSha =
-      params.commitSha !== undefined && COMMIT_SHA.test(params.commitSha)
-        ? params.commitSha
+    // A token proves access already; without one, the remote must answer.
+    const head =
+      pinned !== null && token !== null
+        ? pinned
         : parseHeadSha(
             await git(["ls-remote", "--symref", "--", url, "HEAD"], {
               timeoutMs: LS_REMOTE_TIMEOUT_MS,
             }),
           );
+    commitSha = pinned ?? head;
   } catch (error) {
     // Anonymous GitHub answers a private or missing repository alike: it
     // asks for credentials.
@@ -342,34 +349,27 @@ async function checkoutAt(params: {
   token: string | null;
   git: GitRun;
 }): Promise<RepoCheckout> {
-  const { commitSha, git } = params;
+  const { commitSha } = params;
   const repoDir = join(
     params.cacheDir,
     createHash("sha256").update(params.repo).digest("hex").slice(0, 32),
   );
   const repoRoot = join(repoDir, commitSha);
   // Leased before the existence check, so an eviction cannot slip between.
-  const release = leaseCheckout(repoRoot);
+  const trim = () =>
+    evictOverBudget(params.cacheDir, params.maxBytes).catch((error) =>
+      logger.warn({ err: error }, "[dreamer] Could not trim the repo cache"),
+    );
+  // The last release trims too: a leased checkout may have kept the cache
+  // over its bound.
+  const release = leaseCheckout(repoRoot, () => void trim());
   try {
     await ensureCheckout({ ...params, repoDir, repoRoot });
     // Recency for the cache's eviction order.
     const now = new Date();
     await utimes(repoRoot, now, now);
-    const shallow = await git(
-      ["-C", repoRoot, "rev-parse", "--is-shallow-repository"],
-      { timeoutMs: LOCAL_GIT_TIMEOUT_MS },
-    );
-    await evictOverBudget(params.cacheDir, params.maxBytes).catch((error) =>
-      logger.warn({ err: error }, "[dreamer] Could not trim the repo cache"),
-    );
-    return {
-      kind: "checkout",
-      repoRoot,
-      commitSha,
-      historyDepth: HISTORY_DEPTH,
-      historyComplete: shallow.trim() === "false",
-      release,
-    };
+    await trim();
+    return { kind: "checkout", repoRoot, commitSha, release };
   } catch (error) {
     release();
     throw error;
@@ -383,40 +383,54 @@ async function ensureCheckout(
   },
 ): Promise<void> {
   const { commitSha, repoDir, repoRoot } = params;
-  if (!(await isDirectory(repoRoot))) {
-    await mkdir(repoDir, { recursive: true });
-    const staging = join(
-      repoDir,
-      `.${commitSha}.${randomBytes(6).toString("hex")}`,
-    );
+  if (await isDirectory(repoRoot)) return;
+  await mkdir(repoDir, { recursive: true });
+  const staging = join(
+    repoDir,
+    `.${commitSha}.${randomBytes(6).toString("hex")}`,
+  );
+  building.add(staging);
+  try {
+    await clone({ ...params, directory: staging });
+    // Read-only before the rename: a checkout under its key is never writable.
+    await makeReadOnly(staging);
     try {
-      await clone({ ...params, directory: staging });
-      try {
-        await rename(staging, repoRoot);
-      } catch (error) {
-        if (!(await isDirectory(repoRoot))) throw error;
-      }
-    } finally {
-      await rm(staging, { recursive: true, force: true });
+      await rename(staging, repoRoot);
+    } catch (error) {
+      if (!(await isDirectory(repoRoot))) throw error;
     }
-    await makeReadOnly(repoRoot);
+  } finally {
+    if (await isDirectory(staging)) await removeTree(staging);
+    building.delete(staging);
   }
 }
 
 /** Checkouts some scope of this process is reading, by root. */
 const leases = new Map<string, number>();
+/** Clones this process is building, by staging directory. */
+const building = new Set<string>();
 /** A cached checkout never changes, so its size is measured once. */
 const checkoutBytes = new Map<string, number>();
+/**
+ * Older than any clone could take (fetch plus local steps), a staging or
+ * evicting directory was left by a process that died, here or in another
+ * worker sharing the cache.
+ */
+const ABANDONED_AFTER_MS = 3 * FETCH_TIMEOUT_MS;
 
-function leaseCheckout(root: string): () => void {
+function leaseCheckout(root: string, onLastRelease: () => void): () => void {
   leases.set(root, (leases.get(root) ?? 0) + 1);
   let released = false;
   return () => {
     if (released) return;
     released = true;
     const left = (leases.get(root) ?? 1) - 1;
-    if (left <= 0) leases.delete(root);
-    else leases.set(root, left);
+    if (left > 0) {
+      leases.set(root, left);
+      return;
+    }
+    leases.delete(root);
+    onLastRelease();
   };
 }
 
@@ -433,9 +447,20 @@ async function evictOverBudget(
     if (!repoEntry.isDirectory()) continue;
     const repoDir = join(cacheDir, repoEntry.name);
     for (const entry of await readdir(repoDir, { withFileTypes: true })) {
-      // Staging clones are dot-prefixed; only complete checkouts are named by sha.
-      if (!entry.isDirectory() || !COMMIT_SHA.test(entry.name)) continue;
+      if (!entry.isDirectory()) continue;
       const root = join(repoDir, entry.name);
+      // Staging and evicting directories are dot-prefixed; only complete
+      // checkouts are named by sha.
+      if (!COMMIT_SHA.test(entry.name)) {
+        if (await isAbandoned(root))
+          await removeTree(root).catch((error) =>
+            logger.warn(
+              { err: error },
+              "[dreamer] Could not remove an abandoned repo cache directory",
+            ),
+          );
+        continue;
+      }
       let bytes = checkoutBytes.get(root);
       if (bytes === undefined) {
         bytes = await treeBytes(root);
@@ -477,14 +502,28 @@ async function removeCheckout(root: string): Promise<void> {
     `.evicting.${randomBytes(6).toString("hex")}`,
   );
   await rename(root, doomed);
-  const pending = [doomed];
+  await removeTree(doomed);
+}
+
+async function isAbandoned(path: string): Promise<boolean> {
+  if (building.has(path)) return false;
+  try {
+    return Date.now() - (await stat(path)).mtimeMs > ABANDONED_AFTER_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** Removes a tree whose directories may be read-only. */
+async function removeTree(root: string): Promise<void> {
+  const pending = [root];
   while (pending.length > 0) {
     const directory = pending.pop() as string;
     await chmod(directory, 0o700);
     for (const entry of await readdir(directory, { withFileTypes: true }))
       if (entry.isDirectory()) pending.push(join(directory, entry.name));
   }
-  await rm(doomed, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true });
 }
 
 /**

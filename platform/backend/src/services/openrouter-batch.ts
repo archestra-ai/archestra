@@ -45,8 +45,9 @@ export class OpenRouterBatchClient {
 
   /**
    * Submit a batch. `rejected` means OpenRouter did not store it (a 4xx
-   * answer); `unknown`, that it may have (no answer, a 5xx, or a success
-   * whose body cannot be read): only the list of batches can tell.
+   * answer); `unknown`, that it may have (no answer, a timeout or rate limit
+   * that may have come after the upload, a 5xx, or a success whose body
+   * cannot be read): only the list of batches can tell.
    */
   async create(params: {
     model: string;
@@ -73,7 +74,11 @@ export class OpenRouterBatchClient {
           batch: BatchSchema.parse(await response.json()),
         };
       }
-      if (response.status >= 400 && response.status < 500) {
+      if (
+        response.status >= 400 &&
+        response.status < 500 &&
+        !UNKNOWN_OUTCOME.has(response.status)
+      ) {
         return { outcome: "rejected", status: response.status };
       }
       return { outcome: "unknown" };
@@ -90,8 +95,14 @@ export class OpenRouterBatchClient {
     return BatchSchema.parse(await response.json());
   }
 
-  /** Batches created since `createdAfter`, the newest first. */
-  async listSince(createdAfter: Date): Promise<Batch[]> {
+  /**
+   * Batches created since `createdAfter`, the newest first. `truncated` when
+   * the pages read end before the list does: a batch absent from them may
+   * still exist.
+   */
+  async listSince(
+    createdAfter: Date,
+  ): Promise<{ batches: Batch[]; coverage: "complete" | "truncated" }> {
     const batches: Batch[] = [];
     let after: string | null = null;
     for (let page = 0; page < MAX_LIST_PAGES; page++) {
@@ -104,10 +115,11 @@ export class OpenRouterBatchClient {
       if (!response.ok) throw new OpenRouterBatchError(response.status);
       const list = ListSchema.parse(await response.json());
       batches.push(...list.data);
-      if (!list.has_more || !list.last_id) return batches;
+      if (!list.has_more) return { batches, coverage: "complete" };
+      if (!list.last_id) break;
       after = list.last_id;
     }
-    return batches;
+    return { batches, coverage: "truncated" };
   }
 
   /** Every result of a finished batch; `not_ready` while it settles. */
@@ -186,6 +198,11 @@ export type BatchVariant = {
   names: string[];
 };
 
+/** The HTTP status of an answer the Batch API gave in error; null for any other error. */
+export function batchErrorStatus(error: unknown): number | null {
+  return error instanceof OpenRouterBatchError ? error.status : null;
+}
+
 /** An answer the Batch API gave with a status it should not have. */
 class OpenRouterBatchError extends Error {
   constructor(readonly status: number) {
@@ -263,6 +280,11 @@ const ModelsSchema = z.object({
 /** A batch's body is up to 200 MB: its upload may take a while. */
 const CREATE_TIMEOUT_MS = 5 * 60_000;
 const CALL_TIMEOUT_MS = 60_000;
+/**
+ * 4xx statuses on create that do not show the batch was not stored: a
+ * timeout or a rate limit, which a gateway may answer after the upload.
+ */
+const UNKNOWN_OUTCOME = new Set([408, 429]);
 /** Pages of 100 batches read to find one just created. */
 const MAX_LIST_PAGES = 10;
 

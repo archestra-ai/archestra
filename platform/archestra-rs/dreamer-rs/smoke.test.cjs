@@ -308,11 +308,11 @@ assert.deepEqual(
     dreamer.groundingLookups(
       JSON.stringify([
         { kind: "command", value: "`pnpm enqueue`" },
-        { kind: "path", value: "AGENTS.md" },
+        { kind: "path", value: "./AGENTS.md" },
       ]),
     ),
-  ),
-  // Paths and skills are looked up in the docs as well.
+  ).map(({ value }) => value),
+  // Paths and skills are looked up in the docs as well, in one spelling.
   ["AGENTS.md", "pnpm enqueue"],
 );
 

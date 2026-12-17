@@ -302,8 +302,8 @@ type Receipt =
       turn: number;
       callId: string;
       target: string;
-      result: ResolveTargetResult;
-      resolved: unknown | null;
+      result: KeptResolveResult;
+      resolved: KeptResolved | null;
     }
   | {
       tool: "submit_proposal";
@@ -391,6 +391,29 @@ type Destination =
   | { kind: "personal"; owner: string; path: string };
 
 type FrozenTarget = { destination: Destination; text: string; hash: string };
+
+/**
+ * A resolve answer as a receipt keeps it: an existing base by its hash. The
+ * whole state is written on every receipt, so a base's text stays out of it
+ * and comes again from the pinned checkout (receipts of older states still
+ * hold it).
+ */
+type KeptResolveResult =
+  | (Omit<Extract<ResolveTargetResult, { status: "resolved" }>, "base_text"> & {
+      base_text?: string;
+    })
+  | Extract<ResolveTargetResult, { status: "abstain" }>;
+
+type KeptResolved = Omit<CoreResolved, "base"> & {
+  base:
+    | { state: "existing"; text?: string; hash: string }
+    | { state: "new" }
+    | { state: "unread" };
+};
+
+/** Why a kept resolve has no base: its file reads otherwise now. */
+const BASE_CHANGED =
+  "base_changed: the target's file no longer has the text it was resolved with; call resolve_target again";
 
 type CoreCheckout = {
   repo: string;
@@ -1090,7 +1113,12 @@ async function runScopeAgent(
   await save();
 }
 
-type CheckoutIndexJson = { checkout: CoreCheckout; docs: string[] };
+type CheckoutIndexJson = {
+  checkout: CoreCheckout;
+  docs: string[];
+  /** `git grep` globs of the files whose strings are no facts: lockfiles, bundles. */
+  not_facts: string[];
+};
 
 /** The tracked files of the checkout, symlinks with their targets, as the core indexes them. */
 async function indexCheckout(
@@ -1187,9 +1215,9 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const unreadable =
       typeof target === "string" ? undefined : await this.freeze(target);
     const kept = this.receipt("resolve_target", call);
-    if (kept) return kept.result as ResolveTargetResult;
+    if (kept?.tool === "resolve_target") return this.replayResolve(kept);
     let result: ResolveTargetResult;
-    let resolved: unknown | null = null;
+    let resolved: KeptResolved | null = null;
     if (typeof target === "string") {
       result = { status: "abstain", reason: target };
     } else if (unreadable) {
@@ -1206,8 +1234,14 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         ),
       ) as { resolved: CoreResolved } | { abstain: Record<string, unknown> };
       if ("resolved" in outcome) {
-        resolved = outcome.resolved;
         const base = outcome.resolved.base;
+        resolved = {
+          ...outcome.resolved,
+          base:
+            base.state === "existing"
+              ? { state: "existing", hash: base.hash }
+              : base,
+        };
         result = {
           status: "resolved",
           destination: destinationName(outcome.resolved.destination),
@@ -1224,7 +1258,15 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       turn: call.turn,
       callId: call.toolCallId,
       target: JSON.stringify(target),
-      result,
+      result:
+        result.status === "resolved"
+          ? {
+              status: result.status,
+              destination: result.destination,
+              base_hash: result.base_hash,
+              remaining_budget_lines: result.remaining_budget_lines,
+            }
+          : result,
       resolved,
     });
     await this.persist();
@@ -1258,8 +1300,11 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
 
     const target = this.sinkTarget(args.target);
     if (typeof target === "string") return reject(target);
+    // A resumed run may reach a submission before it names the target again.
+    await this.freeze(target);
     const resolved = this.resolved(JSON.stringify(target));
     if (!resolved) return reject("call resolve_target for this target first");
+    if (resolved === BASE_CHANGED) return reject(BASE_CHANGED);
     const draft = {
       change: args.change,
       target,
@@ -1274,7 +1319,8 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       insight_ids: args.insight_ids,
       rationale: args.rationale,
     };
-    await this.lookUp(draft.grounding);
+    const unsearched = await this.lookUp(draft.grounding);
+    if (unsearched) return reject(unsearched);
     const outcome = JSON.parse(
       sinkSubmit(
         JSON.stringify({
@@ -1311,6 +1357,31 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       this.lost ??= error;
       throw error;
     }
+  }
+
+  /** A kept resolve answer, its base text read again from the frozen bases. */
+  private replayResolve(
+    kept: Extract<Receipt, { tool: "resolve_target" }>,
+  ): ResolveTargetResult {
+    const { result, resolved } = kept;
+    if (result.status === "abstain") return result;
+    if (result.base_text !== undefined) {
+      return { ...result, base_text: result.base_text };
+    }
+    if (resolved?.base.state !== "existing")
+      return { ...result, base_text: "" };
+    const text = this.baseText(resolved.destination, resolved.base.hash);
+    return text === undefined
+      ? { status: "abstain", reason: BASE_CHANGED }
+      : { ...result, base_text: text };
+  }
+
+  /** The text of a frozen base, when the destination still has it at `hash`. */
+  private baseText(destination: Destination, hash: string): string | undefined {
+    const name = destinationName(destination);
+    return [...this.params.scope.context.frozen, ...this.frozen].find(
+      (f) => f.hash === hash && destinationName(f.destination) === name,
+    )?.text;
   }
 
   private receipt(tool: Receipt["tool"], call: HostToolCall) {
@@ -1398,27 +1469,34 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   /**
-   * Each new grounding value of a draft: a fact when a tracked file has it,
-   * documented when a README, doc, skill or rule file has it (D41).
+   * Each new grounding value of a draft, as a whole token: a fact when a
+   * tracked file other than a lockfile or bundle has it, documented when a
+   * README, doc, skill or rule file has it (D41). When the repository could
+   * not be searched, why: a value not known absent could pass as new.
    */
-  private async lookUp(grounding: SubmitProposalArgs["grounding"]) {
+  private async lookUp(
+    grounding: SubmitProposalArgs["grounding"],
+  ): Promise<string | undefined> {
     const { repo } = this.params;
     if (!repo) return;
-    const values = JSON.parse(
+    const lookups = JSON.parse(
       groundingLookups(JSON.stringify(grounding)),
-    ) as string[];
-    for (const value of values) {
+    ) as Array<{ value: string; pattern: string }>;
+    for (const { value, pattern } of lookups) {
       if (this.looked.has(value)) continue;
-      this.looked.add(value);
-      if (!(await grepFound(repo.root, value, []))) continue;
-      this.facts.add(value);
-      for (let k = 0; k < repo.index.docs.length; k += PATHSPEC_CHUNK) {
-        const docs = repo.index.docs.slice(k, k + PATHSPEC_CHUNK);
-        if (await grepFound(repo.root, value, docs)) {
-          this.documented.add(value);
-          break;
-        }
+      let found: { fact: boolean; documented: boolean };
+      try {
+        found = await occurrences(repo, pattern);
+      } catch (error) {
+        logger.warn(
+          { runId: this.params.run.runId, code: errorCode(error) },
+          "[dreamer] The curator could not search the repository for a grounding value",
+        );
+        return `grounding_lookup_failed: the repository could not be searched for ${JSON.stringify(value)}; submit again or drop it`;
       }
+      this.looked.add(value);
+      if (found.fact) this.facts.add(value);
+      if (found.documented) this.documented.add(value);
     }
   }
 
@@ -1447,14 +1525,19 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     return ledger ?? JSON.parse(sinkLedgerNew());
   }
 
-  private resolved(target: string): unknown | null {
-    let resolved: unknown | null = null;
+  /** The sink's last resolve of `target`, its base text read again. */
+  private resolved(target: string): CoreResolved | typeof BASE_CHANGED | null {
+    let kept: KeptResolved | null = null;
     for (const r of this.params.scope.receipts) {
       if (r.tool === "resolve_target" && r.target === target && r.resolved) {
-        resolved = r.resolved;
+        kept = r.resolved;
       }
     }
-    return resolved;
+    if (kept?.base.state !== "existing") return kept as CoreResolved | null;
+    const text =
+      kept.base.text ?? this.baseText(kept.destination, kept.base.hash);
+    if (text === undefined) return BASE_CHANGED;
+    return { ...kept, base: { ...kept.base, text } };
   }
 
   /** The same edit, by its fingerprint: in this run, or any proposal the organization has. */
@@ -1694,26 +1777,54 @@ async function inBatches(
   );
 }
 
-/** Whether `value` occurs verbatim in a tracked text file (of `pathspecs`, when given). */
+/**
+ * Where a grounding value's `pattern` occurs: in a tracked file that states
+ * facts, and in a doc. Doc paths go literally: a `[id].mdx` is no glob.
+ */
+async function occurrences(
+  repo: { root: string; index: CheckoutIndexJson },
+  pattern: string,
+): Promise<{ fact: boolean; documented: boolean }> {
+  const notFacts = repo.index.not_facts.map((glob) => `:(exclude,glob)${glob}`);
+  if (!(await grepFound(repo.root, pattern, notFacts))) {
+    return { fact: false, documented: false };
+  }
+  for (let k = 0; k < repo.index.docs.length; k += PATHSPEC_CHUNK) {
+    const docs = repo.index.docs
+      .slice(k, k + PATHSPEC_CHUNK)
+      .map((doc) => `:(literal)${doc}`);
+    if (await grepFound(repo.root, pattern, docs)) {
+      return { fact: true, documented: true };
+    }
+  }
+  return { fact: true, documented: false };
+}
+
+/**
+ * Whether the ERE `pattern` matches a line of a tracked text file of
+ * `pathspecs`. Only git's "no match" (exit 1) is absence: an error or a
+ * timeout throws.
+ */
 async function grepFound(
   root: string,
-  value: string,
+  pattern: string,
   pathspecs: string[],
 ): Promise<boolean> {
   try {
     await git(root, [
       "grep",
       "-q",
-      "-F",
+      "-E",
       "-I",
       "-e",
-      value,
+      pattern,
       "--",
       ...pathspecs,
     ]);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as { code?: unknown }).code === 1) return false;
+    throw error;
   }
 }
 

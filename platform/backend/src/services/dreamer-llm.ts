@@ -68,7 +68,8 @@ export interface DreamerTurn {
  *
  * Every provider attempt is one `interactions` row, written before this
  * returns or throws, failed attempts included. The SDK does not retry; this
- * does, on 429, 5xx and network errors, each time as a new attempt.
+ * does, on 429, 5xx and network errors, and on an answer the provider ended
+ * with an error, each time as a new attempt.
  */
 export async function dreamerChatTurn(
   params: DreamerModelParams & DreamerTurnInput,
@@ -77,7 +78,8 @@ export async function dreamerChatTurn(
     const attemptId = uuidv7();
     const outcome = await callProvider(attemptId, params);
     await storeDreamerAttempt(attemptId, params, attemptOf(outcome));
-    if (outcome.ok) {
+    const finishReason = outcome.ok ? finishReasonOf(outcome.result) : null;
+    if (outcome.ok && finishReason !== null) {
       const { result } = outcome;
       return {
         attemptId,
@@ -87,17 +89,35 @@ export async function dreamerChatTurn(
           toolName,
           input,
         })),
-        finishReason: finishReasonOf(result),
+        finishReason,
         usage: usageOf(result),
         providerMeta: result.response.messages,
       };
     }
-    if (attempt >= MAX_PROVIDER_ATTEMPTS || !isTransient(outcome.error)) {
-      throw outcome.error;
+    // An answer the provider ended with an error is a failed attempt, never a
+    // normal stop: its text and calls may be cut anywhere.
+    const error = outcome.ok
+      ? new DreamerModelStopped(outcome.result.finishReason)
+      : outcome.error;
+    if (
+      attempt >= MAX_PROVIDER_ATTEMPTS ||
+      !(error instanceof DreamerModelStopped || isTransient(error))
+    ) {
+      throw error;
     }
     await sleep(RETRY_BASE_MS * 2 ** (attempt - 1), undefined, {
       signal: params.abortSignal,
     });
+  }
+}
+
+/** The provider ended an answer with an error, or for a reason it did not say. */
+class DreamerModelStopped extends Error {
+  constructor(readonly finishReason: string) {
+    super(
+      `The model provider ended the answer with finish reason "${finishReason}".`,
+    );
+    this.name = "DreamerModelStopped";
   }
 }
 
@@ -106,7 +126,7 @@ export async function dreamerChatTurn(
 /**
  * One provider attempt as its `interactions` row tells it: the tokens and
  * cost of an answer, or only the kind of failure (provider error bodies may
- * echo the prompt).
+ * echo the prompt), with what it was billed when the provider answered.
  */
 export type DreamerAttempt =
   | {
@@ -115,7 +135,14 @@ export type DreamerAttempt =
       cost: number | undefined;
       finishReason: DreamerFinishReason;
     }
-  | { ok: false; failure: string };
+  | {
+      ok: false;
+      failure: string;
+      billed?: {
+        usage: { inputTokens: number; outputTokens: number };
+        cost: number | undefined;
+      };
+    };
 
 /**
  * Write the redacted row of one attempt, keyed by its id: a write retried
@@ -238,8 +265,9 @@ function rowOf(
     return {
       ...base,
       response: { error: outcome.failure } as InteractionResponse,
-      inputTokens: 0,
-      outputTokens: 0,
+      inputTokens: outcome.billed?.usage.inputTokens ?? 0,
+      outputTokens: outcome.billed?.usage.outputTokens ?? 0,
+      cost: outcome.billed?.cost?.toFixed(10) ?? null,
     };
   }
   const { inputTokens, outputTokens } = outcome.usage;
@@ -276,24 +304,36 @@ function rowOf(
 
 function attemptOf(outcome: AttemptOutcome): DreamerAttempt {
   if (!outcome.ok) return { ok: false, failure: failureOf(outcome.error) };
+  const finishReason = finishReasonOf(outcome.result);
+  if (finishReason === null) {
+    return {
+      ok: false,
+      failure: failureOf(new DreamerModelStopped(outcome.result.finishReason)),
+      billed: { usage: usageOf(outcome.result), cost: outcome.cost },
+    };
+  }
   return {
     ok: true,
     usage: usageOf(outcome.result),
     cost: outcome.cost,
-    finishReason: finishReasonOf(outcome.result),
+    finishReason,
   };
 }
 
-function finishReasonOf(result: ProviderResult): DreamerFinishReason {
+/** `null` when the answer did not end normally: `error`, or `other` (unknown to the SDK). */
+function finishReasonOf(result: ProviderResult): DreamerFinishReason | null {
   switch (result.finishReason) {
+    case "stop":
+      return "stop";
     case "tool-calls":
       return "tool_calls";
     case "length":
       return "length";
     case "content-filter":
       return "content_filter";
-    default:
-      return "stop";
+    case "error":
+    case "other":
+      return null;
   }
 }
 
@@ -312,6 +352,7 @@ function isTransient(error: unknown): boolean {
 }
 
 function failureOf(error: unknown): string {
+  if (error instanceof DreamerModelStopped) return error.message;
   if (APICallError.isInstance(error)) {
     return error.statusCode === undefined
       ? "The model provider could not be reached."

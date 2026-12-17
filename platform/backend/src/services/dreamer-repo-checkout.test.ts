@@ -2,10 +2,13 @@ import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import {
   access,
+  chmod,
+  mkdir,
   mkdtemp,
   readFile,
   rm,
   stat,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -56,11 +59,7 @@ describe("materializeRepoCheckout", () => {
     );
 
     if (result.kind !== "checkout") throw new Error(result.reason);
-    expect(result).toMatchObject({
-      commitSha: head,
-      historyDepth: 50,
-      historyComplete: false,
-    });
+    expect(result.commitSha).toBe(head);
     expect(gitOut(result.repoRoot, "rev-parse", "HEAD")).toBe(head);
     expect(gitOut(result.repoRoot, "rev-list", "--count", "HEAD")).toBe("50");
     // Blobs of older commits are there: git show needs no network.
@@ -71,7 +70,7 @@ describe("materializeRepoCheckout", () => {
     await expect(access(join(result.repoRoot, "new-file"))).rejects.toThrow();
   });
 
-  test("marks the history complete when the repository is shorter than the depth", async ({
+  test("checks out the whole history of a repository shorter than the depth", async ({
     makeOrganization,
   }) => {
     const source = await sourceRepo(3);
@@ -85,7 +84,98 @@ describe("materializeRepoCheckout", () => {
       { cacheDir, remoteUrlOf: localRemote(source) },
     );
 
-    expect(result).toMatchObject({ kind: "checkout", historyComplete: true });
+    if (result.kind !== "checkout") throw new Error(result.reason);
+    expect(gitOut(result.repoRoot, "rev-list", "--count", "HEAD")).toBe("3");
+  });
+
+  test("serves a pinned commit without a token only while the remote answers anonymously", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { app, installationId } = await makeGithubApp(organizationId);
+    server.use(
+      http.post(
+        `https://api.github.com/app/installations/${installationId}/access_tokens`,
+        () =>
+          HttpResponse.json({
+            token: "ghs_token",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
+      ),
+      http.get("https://api.github.com/repos/acme/widgets", () =>
+        HttpResponse.json({ id: 4242, private: true }),
+      ),
+    );
+    const source = await sourceRepo(2);
+    const viaApp = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: WIDGETS,
+        settings: { githubAppConfigId: app, repoAllowlist: [WIDGETS] },
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+    if (viaApp.kind !== "checkout") throw new Error(viaApp.reason);
+    viaApp.release();
+    commit(source, "3");
+    const resume = (remoteUrlOf: (remote: RepoRemote) => string) =>
+      materializeRepoCheckout(
+        {
+          organizationId,
+          repo: WIDGETS,
+          // The admin removed the App and the allowlist; the run resumes.
+          settings: NO_ACCESS,
+          commitSha: viaApp.commitSha,
+        },
+        { cacheDir, remoteUrlOf },
+      );
+
+    const unreadable = await resume(() => `file://${join(scratch, "gone")}`);
+    const readable = await resume(localRemote(source));
+
+    // The cached private tree stays unread once the remote does not answer.
+    expect(unreadable).toMatchObject({ kind: "abstain" });
+    // A public remote keeps the run on the commit it pinned.
+    expect(readable).toMatchObject({
+      kind: "checkout",
+      repoRoot: viaApp.repoRoot,
+      commitSha: viaApp.commitSha,
+    });
+  });
+
+  test("removes staging and evicting directories a dead process left behind", async ({
+    makeOrganization,
+  }) => {
+    const source = await sourceRepo(1);
+    const repoDir = join(cacheDir, "0".repeat(32));
+    const abandoned = [".evicting.dead", `.${"a".repeat(40)}.dead`].map(
+      (name) => join(repoDir, name),
+    );
+    const fresh = join(repoDir, ".evicting.fresh");
+    for (const dir of [...abandoned, fresh]) {
+      await mkdir(join(dir, "sub"), { recursive: true });
+      await writeFile(join(dir, "sub", "file"), "x");
+    }
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    for (const dir of abandoned) {
+      // A half-made checkout may already be read-only.
+      await chmod(join(dir, "sub"), 0o500);
+      await utimes(dir, hourAgo, hourAgo);
+    }
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId: (await makeOrganization()).id,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+      },
+      { cacheDir, remoteUrlOf: localRemote(source) },
+    );
+
+    expect(result.kind).toBe("checkout");
+    for (const dir of abandoned) await expect(access(dir)).rejects.toThrow();
+    // A recent one may belong to a clone still running in another worker.
+    expect((await stat(fresh)).isDirectory()).toBe(true);
   });
 
   test("reuses the checkout of a commit and makes a new one when the branch moves", async ({

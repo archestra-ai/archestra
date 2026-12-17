@@ -306,8 +306,9 @@ pub struct CorpusStats {
     pub uploaders: u32,
 }
 
-/// Evidence a person dismissed: drafts citing mostly the same pieces (Jaccard >= 0.5) for the
-/// same repo, kind and (when set) destination are suppressed. The host passes the scope's own.
+/// Evidence a person dismissed: drafts for the same repo, kind and (when set) destination
+/// whose citations are at least half dismissed pieces are suppressed, so citing a few of a
+/// dismissed set does not dodge it. The host passes the scope's own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DismissedIntent {
     pub canonical_repo: Option<CanonicalRepo>,
@@ -606,6 +607,8 @@ pub enum Rejected {
     ReferencesNotAllowed,
     #[error("{file:?} is not a valid, unique reference file name")]
     InvalidReference { file: String },
+    #[error("a new skill has at most {MAX_SKILL_REFERENCES} reference files, not {count}")]
+    TooManyReferences { count: usize },
     #[error("a proposal must rest on a concrete fact of the repo or tool")]
     NoGrounding,
     #[error("grounding {index} ({value:?}) is not found in the repo, the target or its index")]
@@ -787,7 +790,7 @@ pub fn resolve(
             && d.destination
                 .as_ref()
                 .is_none_or(|x| x == &place.destination)
-            && jaccard_at_least_half(&cited, &d.pieces)
+            && mostly_dismissed(&cited, &d.pieces)
     });
     let input = EligibilityInput {
         repo: repo_evidence,
@@ -1061,10 +1064,11 @@ fn frozen_base(place: &Place, ctx: &BatchContext) -> Result<Base, Abstain> {
     }
 }
 
-fn jaccard_at_least_half(a: &BTreeSet<&PieceKey>, b: &BTreeSet<PieceKey>) -> bool {
-    let inter = b.iter().filter(|k| a.contains(k)).count();
-    let union = a.len() + b.len() - inter;
-    union > 0 && 2 * inter >= union
+/// `|cited ∩ dismissed| / |cited| >= 1/2`. It is never below the Jaccard index of the two sets,
+/// so every draft Jaccard >= 1/2 caught is still caught, and a subset of a dismissed set is too.
+fn mostly_dismissed(cited: &BTreeSet<&PieceKey>, dismissed: &BTreeSet<PieceKey>) -> bool {
+    let inter = dismissed.iter().filter(|k| cited.contains(k)).count();
+    inter > 0 && 2 * inter >= cited.len()
 }
 
 fn count(n: usize) -> u32 {
@@ -1088,7 +1092,7 @@ pub fn submit(
     if fresh.destination != resolved.destination || fresh.base != resolved.base {
         return Err(Rejected::ResolutionMismatch);
     }
-    check_insights(draft, &fresh, ctx)?;
+    let insight_ids = check_insights(draft, &fresh, ctx)?;
     if !fresh.role.admits(draft.change) {
         return Err(Rejected::KindTargetMismatch {
             kind: draft.change,
@@ -1209,7 +1213,7 @@ pub fn submit(
         references: draft.references.clone(),
         grounding: draft.grounding.clone(),
         citations: fresh.citations,
-        insight_ids: draft.insight_ids.clone(),
+        insight_ids,
         rationale: draft.rationale.clone(),
         normalized_delta,
         fingerprint,
@@ -1219,19 +1223,26 @@ pub fn submit(
 /// The draft acts on named insights of the scope, with their evidence only: every cited piece
 /// is a named insight's, every named insight has a cited piece, and each named insight reaches
 /// the proposal's audience on its own cited pieces, so no one reads a proposal resting on an
-/// insight whose evidence is not theirs to see.
+/// insight whose evidence is not theirs to see. The named insights, each once, in draft order.
 fn check_insights(
     draft: &ProposalDraft,
     fresh: &Resolved,
     ctx: &BatchContext,
-) -> Result<(), Rejected> {
+) -> Result<Vec<InsightId>, Rejected> {
     if draft.insight_ids.is_empty() {
         return Err(Rejected::NoInsights);
     }
+    let mut seen = BTreeSet::new();
+    let ids: Vec<InsightId> = draft
+        .insight_ids
+        .iter()
+        .filter(|id| seen.insert(*id))
+        .cloned()
+        .collect();
     let cited: BTreeSet<&PieceKey> = draft.citations.iter().collect();
     let mut named: BTreeSet<&PieceKey> = BTreeSet::new();
     let mut per_insight = Vec::new();
-    for id in draft.insight_ids.iter().collect::<BTreeSet<_>>() {
+    for id in &ids {
         let pieces = ctx
             .insights
             .get(id)
@@ -1268,15 +1279,23 @@ fn check_insights(
             });
         }
     }
-    Ok(())
+    Ok(ids)
 }
 
-/// Reference files by name: `<skill name>.md`-style, unique, only for a new skill.
+/// At most this many reference files per new skill. Each may be as long as the entry point,
+/// so a new skill stays within `(1 + MAX_SKILL_REFERENCES) * B` lines a reviewer reads at once;
+/// a skill that needs more detail is several skills, or detail no session showed.
+pub const MAX_SKILL_REFERENCES: usize = 4;
+
+/// Reference files by name: `<skill name>.md`-style, unique, few, only for a new skill.
 fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReference)>, Rejected> {
-    match (draft.change, draft.references.is_empty()) {
-        (_, true) => return Ok(Vec::new()),
-        (ChangeKind::NewSkill, false) => {}
-        (_, false) => return Err(Rejected::ReferencesNotAllowed),
+    match (draft.change, draft.references.len()) {
+        (_, 0) => return Ok(Vec::new()),
+        (ChangeKind::NewSkill, n) if n > MAX_SKILL_REFERENCES => {
+            return Err(Rejected::TooManyReferences { count: n });
+        }
+        (ChangeKind::NewSkill, _) => {}
+        (_, _) => return Err(Rejected::ReferencesNotAllowed),
     }
     let mut seen = BTreeSet::new();
     draft
@@ -1298,9 +1317,9 @@ fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReferenc
         .collect()
 }
 
-/// D41: every grounding item must be a fact the host can see; a rule must add at least one
-/// the README, docs, skills and the rule file itself do not already state, and say it in the
-/// text it adds.
+/// D41: every grounding item must be a fact the host can see; whatever goes into an always-on
+/// rule file, a rule or a setup line, must add at least one fact the README, docs, skills and
+/// the rule file itself do not already state, and say it in the text it adds.
 fn verify_grounding(
     draft: &ProposalDraft,
     fresh: &Resolved,
@@ -1309,8 +1328,12 @@ fn verify_grounding(
     if draft.grounding.is_empty() {
         return Err(Rejected::NoGrounding);
     }
-    let base = fresh.base.text();
-    let added = normalize_fact(&added_text(draft));
+    let base = normalize_fact(fresh.base.text());
+    let always_on = matches!(
+        fresh.role,
+        TargetRole::RepoRuleFile | TargetRole::PersonalRule
+    );
+    let added = always_on.then(|| normalize_fact(&edits_text(&draft.edits)));
     let personal = matches!(fresh.destination, Destination::Personal { .. });
     // With no repository to read, a personal draft's facts come from its cited sessions.
     let in_evidence = |value: &str| {
@@ -1318,12 +1341,12 @@ fn verify_grounding(
             && fresh.citations.iter().any(|c| {
                 ctx.citations
                     .get(&c.piece_key)
-                    .is_some_and(|p| normalize_fact(&p.evidence).contains(value))
+                    .is_some_and(|p| contains_token(&normalize_fact(&p.evidence), value))
             })
     };
     let mut novel = false;
     for (index, g) in draft.grounding.iter().enumerate() {
-        let value = normalize_fact(&g.value);
+        let value = grounding_key(g);
         let unverified = || Rejected::UnverifiedGrounding {
             index,
             value: g.value.clone(),
@@ -1332,7 +1355,7 @@ fn verify_grounding(
         if !meaningful_fact(&value) {
             return Err(unverified());
         }
-        let in_base = base.contains(value.as_str());
+        let in_base = contains_token(&base, &value);
         let documented = ctx.documented.contains(&value);
         let known = match g.kind {
             GroundingKind::Path => path_known(&value, fresh, ctx),
@@ -1352,24 +1375,24 @@ fn verify_grounding(
         if !(known || documented || in_base) {
             return Err(unverified());
         }
-        novel |= !(documented || in_base) && added.contains(value.as_str());
+        novel |=
+            !(documented || in_base) && added.as_deref().is_some_and(|a| contains_token(a, &value));
     }
-    match (draft.change, novel) {
-        (ChangeKind::Rule, false) => Err(Rejected::AlreadyDocumented),
+    match (always_on, novel) {
+        (true, false) => Err(Rejected::AlreadyDocumented),
         _ => Ok(()),
     }
 }
 
-/// The text a draft adds: its appends, its replacements and its reference files.
-fn added_text(draft: &ProposalDraft) -> String {
-    draft
-        .edits
+/// The text the edits add: appends and replacements. Reference files go with a new skill
+/// only, never into a rule file, so they never make a fact novel.
+fn edits_text(edits: &[Edit]) -> String {
+    edits
         .iter()
         .map(|e| match e {
             Edit::Replace { with, .. } => with.as_str(),
             Edit::Append { text } => text.as_str(),
         })
-        .chain(draft.references.iter().map(|r| r.text.as_str()))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1389,6 +1412,68 @@ pub(crate) fn normalize_fact(raw: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// What a grounding item is looked up and compared by: its normalized value, a path in one
+/// spelling, so `./AGENTS.md`, `AGENTS.md/` and `.//AGENTS.md` are the file they name.
+pub(crate) fn grounding_key(g: &Grounding) -> String {
+    let value = normalize_fact(&g.value);
+    match g.kind {
+        GroundingKind::Path => {
+            let rooted = value.starts_with('/');
+            let segments: Vec<&str> = value
+                .split('/')
+                .filter(|s| !s.is_empty() && *s != ".")
+                .collect();
+            format!("{}{}", if rooted { "/" } else { "" }, segments.join("/"))
+        }
+        GroundingKind::Command
+        | GroundingKind::Script
+        | GroundingKind::Env
+        | GroundingKind::Flag
+        | GroundingKind::Skill
+        | GroundingKind::Table
+        | GroundingKind::Route => value,
+    }
+}
+
+/// A character that continues a command, path or name: `pnpm test` is not in `pnpm test:e2e`,
+/// nor `AGENTS.md` in `NOT_AGENTS.md`.
+fn continues_token(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'/' | b'-')
+}
+
+/// Whether `needle` occurs in `haystack` as a whole token: not inside a longer command, path or
+/// name. A leading `./` (`./AGENTS.md`) and one trailing `.` or `/` before a boundary (the end
+/// of a sentence, a folder written `docs/`) still bound it. `checkout::grep_pattern` is the same
+/// rule for `git grep`.
+pub(crate) fn contains_token(haystack: &str, needle: &str) -> bool {
+    let bytes = haystack.as_bytes();
+    let bounded_before = |at: usize| match at.checked_sub(1).map(|i| bytes[i]) {
+        None => true,
+        Some(b'/') if at >= 2 && bytes[at - 2] == b'.' => {
+            at == 2 || !continues_token(bytes[at - 3])
+        }
+        Some(b) => !continues_token(b),
+    };
+    let bounded_after = |end: usize| match bytes.get(end) {
+        None => true,
+        Some(b'.' | b'/') => bytes.get(end + 1).is_none_or(|b| !continues_token(*b)),
+        Some(b) => !continues_token(*b),
+    };
+    if needle.is_empty() {
+        return false;
+    }
+    // Overlapping occurrences too: the first may be inside a longer token, a later one not.
+    let mut from = 0;
+    while let Some(at) = haystack.get(from..).and_then(|h| h.find(needle)) {
+        let at = from + at;
+        if bounded_before(at) && bounded_after(at + needle.len()) {
+            return true;
+        }
+        from = at + haystack[at..].chars().next().map_or(1, char::len_utf8);
+    }
+    false
 }
 
 fn path_known(value: &str, fresh: &Resolved, ctx: &BatchContext) -> bool {
@@ -1467,11 +1552,7 @@ fn normalized_delta(edits: &[Edit], references: &[SkillReference]) -> String {
 
 /// The sorted, distinct normalized grounding values (never empty: grounding is verified first).
 fn topic(draft: &ProposalDraft) -> String {
-    let facts: BTreeSet<String> = draft
-        .grounding
-        .iter()
-        .map(|g| normalize_fact(&g.value))
-        .collect();
+    let facts: BTreeSet<String> = draft.grounding.iter().map(grounding_key).collect();
     let parts: Vec<&str> = facts.iter().map(String::as_str).collect();
     String::from_utf8_lossy(&preimage(&parts)).into_owned()
 }
@@ -2247,6 +2328,11 @@ mod tests {
 
     #[test]
     fn short_values_verify_nothing() {
+        // Even when the repo has them: a value this short is in almost any file.
+        let mut ctx = ctx();
+        if let Some(c) = ctx.checkout.as_mut() {
+            c.facts.extend(["##", "-v", "a"].map(str::to_owned));
+        }
         for value in ["##", "-v", "a"] {
             let d = ProposalDraft {
                 grounding: ground(GroundingKind::Command, value),
@@ -2254,12 +2340,172 @@ mod tests {
             };
             assert!(
                 matches!(
-                    route(&d, &mut SinkLedger::default(), &ctx()),
+                    route(&d, &mut SinkLedger::default(), &ctx),
                     Err(Rejected::UnverifiedGrounding { index: 0, .. })
                 ),
                 "{value}"
             );
         }
+    }
+
+    #[test]
+    fn a_path_is_the_file_it_names_however_spelled() {
+        let ctx = BatchContext {
+            documented: BTreeSet::from(["README.md".to_owned()]),
+            ..ctx()
+        };
+        for spelling in ["./README.md", ".//README.md", "README.md/"] {
+            let d = ProposalDraft {
+                grounding: ground(GroundingKind::Path, spelling),
+                ..draft(
+                    ChangeKind::Rule,
+                    repo_file("AGENTS.md"),
+                    append("Read ./README.md first.\n"),
+                )
+            };
+            assert_eq!(
+                route(&d, &mut SinkLedger::default(), &ctx),
+                Err(Rejected::AlreadyDocumented),
+                "{spelling}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fact_is_a_whole_token() {
+        for (haystack, found) in [
+            ("Run `pnpm test`.", true),
+            ("pnpm test", true),
+            ("run pnpm test. Then", true),
+            ("run pnpm test:e2e", false),
+            ("run xpnpm test", false),
+            ("run pnpm tests", false),
+            ("run pnpm test/x", false),
+            ("pnpm test:e2e, then pnpm test", true),
+        ] {
+            assert_eq!(contains_token(haystack, "pnpm test"), found, "{haystack}");
+        }
+        assert!(contains_token("see ./AGENTS.md.", "AGENTS.md"));
+        assert!(contains_token("in docs/ and", "docs"));
+        assert!(!contains_token("see NOT_AGENTS.md", "AGENTS.md"));
+        assert!(!contains_token("see a/AGENTS.md", "AGENTS.md"));
+
+        // A base that has only a longer command does not state the shorter one.
+        let mut ctx = ctx();
+        ctx.frozen[0] = frozen("AGENTS.md", "# Agents\n\nRun `pnpm test:e2e` for e2e.\n");
+        if let Some(c) = ctx.checkout.as_mut() {
+            c.facts.insert("pnpm test".to_owned());
+        }
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Command, "pnpm test"),
+            ..draft(
+                ChangeKind::Rule,
+                repo_file("AGENTS.md"),
+                append("Run `pnpm test` before a push.\n"),
+            )
+        };
+        assert!(route(&d, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    /// A rule file is always-on: a setup line there must say something new as much as a rule.
+    #[test]
+    fn whatever_goes_into_a_rule_file_must_be_new() {
+        let ctx = ctx();
+        let setup = |target: &str| ProposalDraft {
+            grounding: ground(GroundingKind::Command, "pnpm install"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(target),
+                append("Run `pnpm install` first.\n"),
+            )
+        };
+        assert_eq!(
+            route(&setup("AGENTS.md"), &mut SinkLedger::default(), &ctx),
+            Err(Rejected::AlreadyDocumented)
+        );
+        assert!(route(&setup(".gitignore"), &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn citing_a_few_dismissed_pieces_is_still_dismissed() {
+        let dismissed = |pieces: &[&str]| BatchContext {
+            dismissals: vec![DismissedIntent {
+                canonical_repo: Some(repo()),
+                kind: ChangeKind::Setup,
+                destination: None,
+                pieces: keyset(pieces),
+            }],
+            ..ctx()
+        };
+        let d = |cited: &[&str]| ProposalDraft {
+            citations: keys(cited),
+            grounding: ground(GroundingKind::Path, ".gitignore"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append(".worktrees/\n"),
+            )
+        };
+        // 2 of 6 dismissed pieces: Jaccard 1/3, but every cited piece was dismissed.
+        let six = dismissed(&["a1", "b1", "x1", "x2", "x3", "x4"]);
+        assert_eq!(
+            abstained(route(&d(&["a1", "b1"]), &mut SinkLedger::default(), &six)),
+            Abstain::Ineligible {
+                reason: IneligibleReason::Dismissed
+            }
+        );
+        // One dismissed piece of three cited is new evidence.
+        let one = dismissed(&["a1", "x1"]);
+        assert!(route(&d(&["a1", "a2", "b1"]), &mut SinkLedger::default(), &one).is_ok());
+    }
+
+    #[test]
+    fn a_new_skill_has_few_reference_files() {
+        let target = TargetRef::RepoSkill {
+            repo: repo(),
+            skill_path: ".agents/skills/preview-stack/SKILL.md".into(),
+        };
+        let with = |n: usize| ProposalDraft {
+            references: (0..n)
+                .map(|k| SkillReference {
+                    file: format!("part-{k}.md"),
+                    text: "Stop the stack with `pnpm enqueue`.\n".into(),
+                })
+                .collect(),
+            ..draft(
+                ChangeKind::NewSkill,
+                target.clone(),
+                append("# Preview\nSee references.\n"),
+            )
+        };
+        assert!(
+            route(
+                &with(MAX_SKILL_REFERENCES),
+                &mut SinkLedger::default(),
+                &ctx()
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            route(
+                &with(MAX_SKILL_REFERENCES + 1),
+                &mut SinkLedger::default(),
+                &ctx()
+            ),
+            Err(Rejected::TooManyReferences {
+                count: MAX_SKILL_REFERENCES + 1
+            })
+        );
+    }
+
+    #[test]
+    fn an_insight_named_twice_is_routed_once() {
+        let d = ProposalDraft {
+            insight_ids: vec![InsightId("i-1".into()), InsightId("i-1".into())],
+            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx()).unwrap();
+        assert_eq!(routed.insight_ids, [InsightId("i-1".into())]);
     }
 
     /// With no repository to read, a personal rule's command is checked against the text of

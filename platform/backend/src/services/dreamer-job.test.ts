@@ -62,6 +62,12 @@ beforeAll(async () => {
       "---\nname: deploy\n---\n# Deploy\n\nRun `make deploy`.\n",
     Makefile: "deploy:\n\tscripts/deploy.sh\n",
     "scripts/release.sh": "#!/bin/sh\nmake deploy-login\nmake deploy\n",
+    // A doc whose path is no glob. It names `make deploy-login-check`, which
+    // does not document `make deploy-login`: facts are whole tokens.
+    "docs/[id].mdx":
+      "# Checks\n\nRun `make deploy-login-check`, then `make lint-docs`.\n",
+    // A lockfile's strings are no facts of the repo.
+    "web/pnpm-lock.yaml": "packages:\n  make-lock-only-target: 1.0.0\n",
     // Tracked files no proposal may take as its base.
     "assets/blob.txt": "text\u0000then bytes\n",
     "docs/huge.txt": "a line of the long file\n".repeat(12_000),
@@ -1632,6 +1638,55 @@ describe("the Curator stage", () => {
     ]);
   });
 
+  test("a fact is a whole token outside lockfiles, and a rule that a doc states is no rule", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    /** A rule that states its grounding: only a doc that has it makes it no news. */
+    const stating = (brief: AgentBrief, value: string): AgentCall => {
+      const call = ruleProposal(brief, value);
+      return {
+        ...call,
+        args: {
+          ...call.args,
+          edits: [{ old: "", new: `Run \`${value}\`.\n` }],
+        },
+      };
+    };
+    const model = serveModel(
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief)],
+          [
+            stating(brief, "make-lock-only-target"),
+            stating(brief, "make lint-docs"),
+            ruleProposal(brief),
+          ],
+        ][n] ?? [FINISH],
+    );
+
+    await world.run();
+
+    const [lockfile, documented, accepted] =
+      model.turns.at(-1)?.results.slice(1) ?? [];
+    expect(String(lockfile.reason)).toMatch(/^unverified_grounding\b/);
+    expect(String(documented.reason)).toMatch(/^already_documented\b/);
+    expect(accepted).toMatchObject({ status: "accepted" });
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([
+      expect.objectContaining({ changeKind: "rule", target: "AGENTS.md" }),
+    ]);
+  });
+
   test("a proposal for a target the agent did not resolve writes nothing", async ({
     makeOrganization,
     makeUser,
@@ -2113,13 +2168,20 @@ describe("the Curator stage, resumed", () => {
         { taskId: "task", shutdownSignal: shutdown.signal },
       ),
     ).rejects.toBeInstanceOf(TaskInterruptedByShutdownError);
+    // The run's state keeps the resolved base by its hash, not its text.
+    const { state } = await runRow(id);
+    expect(JSON.stringify(state)).toContain("base_hash");
+    expect(JSON.stringify(state)).not.toContain("Run the tests with");
 
     await handleDreamerRun({ runId: id }, { taskId: "task" });
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
     expect(model.turns.map(({ n }) => n)).toEqual([0, 1, 1, 2]);
     expect(model.turns.at(-1)?.results).toEqual([
-      expect.objectContaining({ status: "resolved" }),
+      expect.objectContaining({
+        status: "resolved",
+        base_text: "# Agents\n\nRun the tests with `make test`.\n",
+      }),
       expect.objectContaining({ status: "accepted" }),
     ]);
     expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(

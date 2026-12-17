@@ -33,7 +33,7 @@ export declare function eligibility(inputJson: string, configJson?: string | und
 
 /**
  * The grounding values of a draft (`Grounding[]` JSON) the host looks up in the repository,
- * normalized as the sink compares them.
+ * normalized as the sink compares them: `[{ value, pattern }]`, `pattern` for `git grep -E`.
  */
 export declare function groundingLookups(groundingJson: string): string
 

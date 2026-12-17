@@ -60,6 +60,57 @@ describe("dreamerChatTurn", () => {
     });
   });
 
+  test("an answer the provider ended with an error is a failed attempt: retried, then thrown", async () => {
+    const ended = (finish_reason: string) => () =>
+      HttpResponse.json({
+        id: "chatcmpl-test",
+        object: "chat.completion",
+        created: 0,
+        model: MODEL,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "half an ans" },
+            finish_reason,
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    const provider = serveAnswers(ended("error"), () =>
+      completion({ content: "answer" }),
+    );
+
+    const turn = await dreamerChatTurn(turnParams([userMessage()]));
+
+    expect(turn).toMatchObject({ content: "answer", finishReason: "stop" });
+    expect(provider.bodies).toHaveLength(2);
+    // The failed answer was billed: its row keeps its tokens.
+    expect(
+      (await dreamerRows()).map(({ failed, inputTokens, outputTokens }) => ({
+        failed,
+        inputTokens,
+        outputTokens,
+      })),
+    ).toEqual([
+      { failed: true, inputTokens: 10, outputTokens: 5 },
+      { failed: false, inputTokens: 10, outputTokens: 5 },
+    ]);
+
+    server.resetHandlers();
+    // A reason the SDK does not know reads as `other`: no normal stop either.
+    serveAnswers(ended("error"), ended("eos_unknown"), ended("error"));
+    await expect(
+      dreamerChatTurn(turnParams([userMessage()])),
+    ).rejects.toThrow();
+    expect((await dreamerRows()).map(({ failed }) => failed)).toEqual([
+      true,
+      false,
+      true,
+      true,
+      true,
+    ]);
+  });
+
   test("writes one row per provider attempt across a tool-call exchange", async () => {
     const provider = serveAnswers(
       () =>

@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { gzipSync } from "node:zlib";
 import { eq, sql } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
+import { vi } from "vitest";
 import config from "@/config";
 import db, { schema } from "@/database";
 import {
@@ -83,6 +84,14 @@ function fakeOpenRouter(options: {
   batchUsageOnly?: boolean;
   /** Whether a running batch may be cancelled (403 when not, as by default). */
   cancel?: "ok" | "refused";
+  /** Keys every batch call of which answers 401; it may change. */
+  refusedKeys?: Set<string>;
+  /** The batch is kept, and its send answered with this status. */
+  postStatus?: number;
+  /** Listed batches do not say how many requests they hold. */
+  noRequestCounts?: boolean;
+  /** The list always says it has more: it cannot be read to its end. */
+  listEndless?: boolean;
 }) {
   const script = options.script ?? ["completed"];
   const answer = options.answer ?? (() => ok(MINED));
@@ -149,7 +158,9 @@ function fakeOpenRouter(options: {
     status: statusOf(batch),
     created_at: batch.createdAt,
     expires_at: batch.createdAt + 86_400,
-    request_counts: { total: batch.requests.length, completed: 0, failed: 0 },
+    request_counts: options.noRequestCounts
+      ? undefined
+      : { total: batch.requests.length, completed: 0, failed: 0 },
     usage:
       options.batchUsageOnly && TERMINAL.has(statusOf(batch))
         ? {
@@ -165,6 +176,10 @@ function fakeOpenRouter(options: {
       request.headers.get("authorization")?.replace("Bearer ", "") ?? "";
     return options.sameAccountAs?.[key] ?? key;
   };
+  const refused = (request: Request) =>
+    options.refusedKeys?.has(accountOf(request))
+      ? new HttpResponse(null, { status: 401 })
+      : null;
   const find = (id: unknown, request: Request) =>
     batches.find(
       (batch) =>
@@ -197,6 +212,8 @@ function fakeOpenRouter(options: {
       }),
     ),
     http.post(`${BASE_URL}/batches`, async ({ request }) => {
+      const refusal = refused(request);
+      if (refusal) return refusal;
       seen.posts += 1;
       const body = (await request.json()) as {
         model: string;
@@ -217,6 +234,9 @@ function fakeOpenRouter(options: {
       if (options.post === "lost") return HttpResponse.error();
       batches.push(batch);
       if (options.post === "stored_lost") return HttpResponse.error();
+      if (options.postStatus) {
+        return new HttpResponse(null, { status: options.postStatus });
+      }
       if (options.post === "garbled") {
         return new HttpResponse("{ not json", {
           status: 200,
@@ -229,6 +249,8 @@ function fakeOpenRouter(options: {
       );
     }),
     http.get(`${BASE_URL}/batches`, ({ request }) => {
+      const refusal = refused(request);
+      if (refusal) return refusal;
       seen.lists += 1;
       if (options.list === "refused") {
         return new HttpResponse(null, { status: 403 });
@@ -241,10 +263,13 @@ function fakeOpenRouter(options: {
           )
           .reverse()
           .map(view),
-        has_more: false,
+        has_more: options.listEndless ?? false,
+        last_id: options.listEndless ? "batch-other" : null,
       });
     }),
     http.get(`${BASE_URL}/batches/:id`, ({ params, request }) => {
+      const refusal = refused(request);
+      if (refusal) return refusal;
       const batch = find(params.id, request);
       if (!batch) return new HttpResponse(null, { status: 404 });
       seen.reads += 1;
@@ -252,6 +277,8 @@ function fakeOpenRouter(options: {
       return HttpResponse.json(view(batch));
     }),
     http.get(`${BASE_URL}/batches/:id/results`, ({ params, request }) => {
+      const refusal = refused(request);
+      if (refusal) return refusal;
       const batch = find(params.id, request);
       if (!batch) return new HttpResponse(null, { status: 404 });
       if (!TERMINAL.has(statusOf(batch)) || options.resultsNeverReady) {
@@ -276,6 +303,8 @@ function fakeOpenRouter(options: {
       });
     }),
     http.post(`${BASE_URL}/batches/:id/cancel`, ({ params, request }) => {
+      const refusal = refused(request);
+      if (refusal) return refusal;
       const batch = find(params.id, request);
       if (!batch) return new HttpResponse(null, { status: 404 });
       if (options.cancel !== "ok") {
@@ -286,6 +315,8 @@ function fakeOpenRouter(options: {
       return HttpResponse.json(view(batch));
     }),
     http.delete(`${BASE_URL}/batches/:id`, ({ params, request }) => {
+      const refusal = refused(request);
+      if (refusal) return refusal;
       const batch = find(params.id, request);
       if (!batch) return new HttpResponse(null, { status: 404 });
       batch.deleteTries += 1;
@@ -506,6 +537,16 @@ async function runRow(id: string) {
     .from(schema.dreamerRunsTable)
     .where(eq(schema.dreamerRunsTable.id, id));
   return row;
+}
+
+/** Steps of the run's task, each due when the last asked: rescheduled. */
+async function stepRescheduled(runId: string) {
+  await expect(step(runId)).rejects.toBeInstanceOf(TaskReschedule);
+}
+
+/** The clock moved on by `ms` (only `Date`; timers run as they do). */
+function later(ms: number) {
+  vi.setSystemTime(Date.now() + ms);
 }
 
 async function minerRows() {
@@ -1264,6 +1305,269 @@ describe("the Miner in batches", () => {
     expect(openRouter.posts).toBe(1);
     expect(openRouter.chat).not.toContain(MINER_MODEL);
     expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await recordedSessions()).toEqual(SESSIONS);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
+  });
+});
+
+describe("the Miner in batches, when its key fails", () => {
+  test("a changed secret that cannot be checked holds the run for two hours, then its sessions fail and the batch's note stays", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const world = await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const openRouter = fakeOpenRouter({
+        script: ["in_progress"],
+        refusedKeys: new Set(["revoked-key"]),
+      });
+      const runId = await world.createRun();
+      await stepRescheduled(runId);
+      await secretManager().updateSecret(world.secret.id, {
+        apiKey: "revoked-key",
+      });
+
+      await stepRescheduled(runId);
+      later(60 * 60_000);
+      await stepRescheduled(runId);
+      expect(await runRow(runId)).toMatchObject({ status: "running" });
+
+      later(61 * 60_000);
+      await stepUntilEnded(runId);
+
+      expect(openRouter.posts).toBe(1);
+      expect(openRouter.chat).not.toContain(MINER_MODEL);
+      expect(openRouter.deleted).toEqual([]);
+      expect(await batchesLeft()).toEqual([
+        expect.objectContaining({ batchId: "batch-1" }),
+      ]);
+      expect(await runRow(runId)).toMatchObject({
+        status: "done",
+        sessionsFailed: 3,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a key OpenRouter keeps refusing on polls holds the run for two hours, then its sessions fail and the batch's note stays", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const world = await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const refusedKeys = new Set<string>();
+      const openRouter = fakeOpenRouter({
+        script: ["in_progress"],
+        refusedKeys,
+      });
+      const runId = await world.createRun();
+      await stepRescheduled(runId);
+      refusedKeys.add(ACCOUNT);
+
+      await stepRescheduled(runId);
+      later(90 * 60_000);
+      await stepRescheduled(runId);
+      expect(await runRow(runId)).toMatchObject({ status: "running" });
+
+      later(31 * 60_000);
+      await stepUntilEnded(runId);
+
+      expect(openRouter.posts).toBe(1);
+      expect(openRouter.chat).not.toContain(MINER_MODEL);
+      expect(await batchesLeft()).toEqual([
+        expect.objectContaining({ batchId: "batch-1" }),
+      ]);
+      expect(await runRow(runId)).toMatchObject({
+        status: "done",
+        sessionsFailed: 3,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a key whose secret cannot be read for a while: the run waits, then goes on with the batch it sent", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress", "completed"],
+    });
+    const runId = await world.createRun();
+    await stepRescheduled(runId);
+
+    const read = vi
+      .spyOn(secretManager(), "getSecret")
+      .mockRejectedValue(new Error("Vault is down"));
+    await stepRescheduled(runId);
+    await stepRescheduled(runId);
+    expect(read).toHaveBeenCalled();
+    expect(await runRow(runId)).toMatchObject({ status: "running" });
+    read.mockRestore();
+    await stepUntilEnded(runId);
+
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).not.toContain(MINER_MODEL);
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await batchesLeft()).toEqual([]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
+  });
+});
+
+describe("the Miner in batches, finding a send with no clear answer", () => {
+  for (const status of [408, 429]) {
+    test(`a send answered ${status} may be stored: it is found among the listed batches`, async ({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    }) => {
+      const world = await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const openRouter = fakeOpenRouter({ postStatus: status });
+      const runId = await world.createRun();
+
+      await stepUntilEnded(runId);
+
+      expect(openRouter.posts).toBe(1);
+      expect(openRouter.chat).not.toContain(MINER_MODEL);
+      expect(openRouter.deleted).toEqual(["batch-1"]);
+      expect(await batchesLeft()).toEqual([]);
+      expect(await runRow(runId)).toMatchObject({
+        status: "done",
+        sessionsSucceeded: 3,
+      });
+    });
+  }
+
+  test("a listed batch that does not say its size is still found by the rest", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      post: "stored_lost",
+      noRequestCounts: true,
+    });
+    const runId = await world.createRun();
+
+    await stepUntilEnded(runId);
+
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.deleted).toEqual(["batch-1"]);
+    expect(await batchesLeft()).toEqual([]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsSucceeded: 3,
+    });
+  });
+
+  test("a list that cannot be read to its end never shows a send was not stored: its note stays", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const world = await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      fakeOpenRouter({ post: "lost", listEndless: true });
+      const runId = await world.createRun();
+      await stepUntilEnded(runId);
+      expect(await runRow(runId)).toMatchObject({ sessionsFailed: 3 });
+
+      later(60 * 60_000);
+      await stepRescheduled(runId);
+
+      expect(await batchesLeft()).toEqual([
+        expect.objectContaining({ batchId: null }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("batches turned off mid-run: what failed in the batch goes to the Miner's own calls, not to a new batch", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      script: ["in_progress", "completed"],
+      answer: ({ index }) => (index === 0 ? FAILED : ok(MINED)),
+    });
+    const runId = await world.createRun();
+    await stepRescheduled(runId);
+    await DreamerSettingsModel.put({
+      organizationId: world.organization.id,
+      minerLlmApiKeyId: world.key.id,
+      minerModelId: world.miner.id,
+      runLlmApiKeyId: null,
+      runModelId: null,
+      grouperModelId: null,
+      minerBatch: false,
+      thresholds: (await getDreamerSettings(world.organization.id))
+        .defaultThresholds,
+    });
+
+    await stepUntilEnded(runId);
+
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.chat).toContain(MINER_MODEL);
     expect(await recordedSessions()).toEqual(SESSIONS);
     expect(await runRow(runId)).toMatchObject({
       status: "done",

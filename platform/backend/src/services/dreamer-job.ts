@@ -735,16 +735,22 @@ class DreamerJob {
       lessons,
       proposals,
       notice,
-      state: {
-        version: STATE_VERSION,
-        stage: "done",
-        seen: [
-          ...new Set([
-            ...seenOf(lastDone).keys,
-            ...state.sampled.map((id) => seenKey(state.refs[id])),
-          ]),
-        ],
-      } satisfies DoneState,
+      // An entry whose record changed or went before it was published was
+      // not gone through: a later run reads it again.
+      state: (standing) =>
+        ({
+          version: STATE_VERSION,
+          stage: "done",
+          seen: [
+            ...new Set([
+              ...seenOf(lastDone).keys,
+              ...state.sampled.flatMap((id) => {
+                const ref = state.refs[id];
+                return standing.has(ref.recordId) ? [seenKey(ref)] : [];
+              }),
+            ]),
+          ],
+        }) satisfies DoneState,
     });
     if (!saved) throw new RunScrubbedError();
   }

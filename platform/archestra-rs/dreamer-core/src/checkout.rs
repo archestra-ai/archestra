@@ -9,11 +9,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::repo::CanonicalRepo;
 use crate::sink::{
-    Checkout, Grounding, RepoPath, TargetRef, meaningful_fact, normalize_fact, physical,
+    Checkout, Grounding, RepoPath, TargetRef, grounding_key, meaningful_fact, physical,
 };
 
 /// The always-on instruction files coding agents read, wherever they sit in the tree.
 const RULE_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
+
+/// Tracked files whose strings are no facts of the repo: lockfiles list every package name and
+/// version string, minified bundles any identifier, so a grounding value found only there
+/// verifies nothing. `git grep` globs; `**/` also matches at the root.
+const NOT_FACTS: [&str; 17] = [
+    "**/pnpm-lock.yaml",
+    "**/package-lock.json",
+    "**/npm-shrinkwrap.json",
+    "**/yarn.lock",
+    "**/bun.lock",
+    "**/Cargo.lock",
+    "**/uv.lock",
+    "**/poetry.lock",
+    "**/Pipfile.lock",
+    "**/go.sum",
+    "**/Gemfile.lock",
+    "**/composer.lock",
+    "**/flake.lock",
+    "**/*.min.js",
+    "**/*.min.css",
+    "**/*.map",
+    "**/*.snap",
+];
 
 /// The largest file a target's base may be: a bigger one is no file to edit by hand, and its
 /// text would go into the prompt and the run's state whole.
@@ -55,6 +78,16 @@ pub struct CheckoutIndex {
     /// Markdown that documents the repo: READMEs, docs folders, skills and rule files. A
     /// grounding value found in one of them is already documented.
     pub docs: Vec<RepoPath>,
+    /// `git grep` globs of the files whose strings are no facts, for the host to exclude.
+    pub not_facts: Vec<String>,
+}
+
+/// One grounding value the host looks up: `pattern` is the POSIX ERE (`git grep -E`) of the
+/// value as a whole token, the rule `sink::contains_token` applies to the base and the draft.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Lookup {
+    pub value: String,
+    pub pattern: String,
 }
 
 /// Index a checkout from its tracked files. Paths that are not repo-relative, and symlinks that
@@ -123,6 +156,7 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
             opaque,
         },
         docs,
+        not_facts: NOT_FACTS.map(str::to_owned).to_vec(),
     }
 }
 
@@ -152,9 +186,32 @@ pub fn base_path(checkout: &Checkout, target: &TargetRef) -> Option<RepoPath> {
 pub fn lookups(grounding: &[Grounding]) -> BTreeSet<String> {
     grounding
         .iter()
-        .map(|g| normalize_fact(&g.value))
+        .map(grounding_key)
         .filter(|v| meaningful_fact(v))
         .collect()
+}
+
+/// A looked-up value as `git grep -E` finds it: a whole token, as `sink::contains_token` reads
+/// a token. Metacharacters go in brackets, which hold them literally in every POSIX ERE; `^`
+/// and `\` cannot, so they are escaped.
+pub fn grep_pattern(value: &str) -> String {
+    const OTHER: &str = "[^[:alnum:]_:./-]";
+    let mut escaped = String::with_capacity(value.len() * 2);
+    for c in value.chars() {
+        match c {
+            '.' | '[' | '(' | ')' | '*' | '+' | '?' | '{' | '|' | '$' => {
+                escaped.push('[');
+                escaped.push(c);
+                escaped.push(']');
+            }
+            '^' | '\\' => {
+                escaped.push('\\');
+                escaped.push(c);
+            }
+            c => escaped.push(c),
+        }
+    }
+    format!("(^|{OTHER})([.]/)?{escaped}([./]?($|{OTHER}))")
 }
 
 /// A symlink's target as a repo path, resolved against the link's folder; `None` when it
@@ -311,11 +368,58 @@ mod tests {
             g(GroundingKind::Path, "src/main.rs"),
             g(GroundingKind::Skill, "deploy"),
             g(GroundingKind::Command, "##"),
+            g(GroundingKind::Path, "./src//main.rs"),
+            g(GroundingKind::Path, "docs/"),
         ]);
         assert_eq!(
             values.into_iter().collect::<Vec<_>>(),
-            ["ARCHESTRA_X", "deploy", "pnpm test:e2e", "src/main.rs"]
+            [
+                "ARCHESTRA_X",
+                "deploy",
+                "docs",
+                "pnpm test:e2e",
+                "src/main.rs"
+            ]
         );
+    }
+
+    /// The host's `git grep` and the sink read a token alike, whatever the value holds.
+    #[test]
+    fn git_grep_finds_a_value_where_the_sink_does() {
+        let dir = std::env::temp_dir().join(format!("dreamer-grep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cases = [
+            ("pnpm test", "Run `pnpm test`."),
+            ("pnpm test", "Run `pnpm test:e2e`."),
+            ("pnpm test", "pnpm tests"),
+            ("AGENTS.md", "see ./AGENTS.md."),
+            ("AGENTS.md", "see NOT_AGENTS.md"),
+            ("docs", "in docs/ and"),
+            ("a.b(c)*", "call a.b(c)* now"),
+            ("a.b(c)*", "call axb(c)* now"),
+            ("x^y$z", "use x^y$z"),
+            ("[id]+{1}|q?", "file [id]+{1}|q? here"),
+            ("back\\slash", "a back\\slash b"),
+        ];
+        for (k, (value, text)) in cases.iter().enumerate() {
+            let file = format!("{k}.txt");
+            std::fs::write(dir.join(&file), format!("{text}\n")).unwrap();
+            let status = std::process::Command::new("git")
+                .current_dir(&dir)
+                .env("LC_ALL", "C")
+                .args(["grep", "--no-index", "-q", "-E", "-e"])
+                .arg(grep_pattern(value))
+                .args(["--", &file])
+                .status()
+                .unwrap();
+            assert!(matches!(status.code(), Some(0 | 1)), "{value:?}: {status}");
+            assert_eq!(
+                status.success(),
+                crate::sink::contains_token(text, value),
+                "{value:?} in {text:?}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

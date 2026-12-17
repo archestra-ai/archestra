@@ -64,9 +64,22 @@ pub(super) fn stop(_home: &Path) -> Result<bool, AutostartError> {
 }
 
 /// Removes the LaunchAgent of an older program from the start at login on
-/// macOS. A job that it started runs on.
+/// macOS. launchd forgets the job that it loaded from that file too: the
+/// tray icon then starts the MCP bridge again from the LaunchAgent in the
+/// folder of the MCP bridge.
 pub(super) fn remove_login(home: &Path) -> Result<bool, AutostartError> {
-    remove_agent(&login_agent_path(home))
+    leave_login(&mut SystemLaunchctl, home)
+}
+
+/// [`remove_login`] with a [`Launchctl`]. With no LaunchAgent in the start
+/// at login, launchd is not asked. `false`: there was none.
+fn leave_login(launchctl: &mut impl Launchctl, home: &Path) -> Result<bool, AutostartError> {
+    let login_agent = login_agent_path(home);
+    if !login_agent.exists() {
+        return Ok(false);
+    }
+    stop_job(launchctl)?;
+    remove_agent(&login_agent)
 }
 
 /// `archestra bridge status` on macOS.
@@ -610,6 +623,36 @@ assert agent["StandardErrorPath"] == sys.argv[4], agent
         // The LaunchAgents stay, so that the user sees what launchd still has.
         assert!(login_agent.exists());
         assert!(session_agent.exists());
+    }
+
+    #[test]
+    fn leaving_the_login_of_before_also_drops_its_job_from_launchd() {
+        let home = tempfile::tempdir().expect("temp home");
+        // Nothing in the start at login: launchd is not asked.
+        let mut launchctl = Recorder::default();
+        assert!(!leave_login(&mut launchctl, home.path()).expect("leave"));
+        assert!(launchctl.calls.is_empty());
+
+        // The LaunchAgent of an older program, with its job loaded: the job
+        // goes out of launchd, then the file goes.
+        let (login_agent, session_agent, _) = write_files(home.path());
+        let mut launchctl = Recorder::answering(&[true, true]);
+        assert!(leave_login(&mut launchctl, home.path()).expect("leave"));
+        assert_eq!(
+            launchctl.calls,
+            [
+                "print gui/501/ai.archestra.mcp-bridge",
+                "bootout gui/501/ai.archestra.mcp-bridge",
+            ]
+        );
+        assert!(!login_agent.exists());
+        assert!(session_agent.exists());
+
+        // launchd does not let the job go: the file stays, for the next try.
+        fs::write(&login_agent, "agent").expect("write");
+        let mut launchctl = Recorder::answering(&[true, false, true]);
+        assert!(leave_login(&mut launchctl, home.path()).is_err());
+        assert!(login_agent.exists());
     }
 
     #[test]

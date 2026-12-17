@@ -381,6 +381,11 @@ pub struct BatchContext {
     pub weight: WeightConfig,
     /// Read as at least 2.
     pub team_people: u32,
+    /// D49: the people a personal scope was planned for, when it was. Its agent read their
+    /// evidence together, so whatever it writes goes to exactly them: a proposal to fewer could
+    /// carry what only the others' evidence showed.
+    #[serde(default)]
+    pub people: Option<BTreeSet<OwnerId>>,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
     pub batch_budget: LineBudget,
     #[serde(default)]
@@ -592,6 +597,10 @@ pub enum Abstain {
     BaseNotFrozen,
     #[error("not eligible: {reason:?}")]
     Ineligible { reason: IneligibleReason },
+    #[error(
+        "this scope's proposals go to exactly its people: cite each one's evidence, and only theirs"
+    )]
+    NotScopePeople,
     #[error("invalid context: {message}")]
     InvalidContext { message: String },
 }
@@ -828,6 +837,11 @@ pub fn resolve(
         Audience::Team => ScopeKey::Team,
         Audience::Personal => ScopeKey::Personal { owners },
     };
+    match (&ctx.people, &scope) {
+        (None, _) => {}
+        (Some(people), ScopeKey::Personal { owners }) if owners == people => {}
+        (Some(_), _) => return Err(Abstain::NotScopePeople),
+    }
     Ok(Resolved {
         target: target.clone(),
         destination: place.destination,
@@ -1430,15 +1444,28 @@ fn changed_lines(base: &str, edits: &[Edit]) -> String {
         .join("\n")
 }
 
-/// A path that is one bare name of a folder, such as `src` or `docs/`: every repository has
-/// some, and a line that names one states no fact of this one.
+/// One bare name of a folder, such as `src` or `docs/`, whatever kind of fact it claims to be:
+/// every repository has some, and a line that names one states no fact of this one. A path is
+/// one unless it names a file; another kind, when a folder of the checkout has that name.
 fn bare_folder(g: &Grounding, value: &str, ctx: &BatchContext) -> bool {
-    matches!(g.kind, GroundingKind::Path)
-        && !value.contains('/')
-        && !ctx.checkout.as_ref().is_some_and(|c| {
-            RepoPath::parse(value)
-                .is_some_and(|p| c.files.contains(&p) || c.symlinks.contains_key(&p))
-        })
+    let name = value.trim_end_matches('/');
+    if name.contains('/') {
+        return false;
+    }
+    let Some(c) = ctx.checkout.as_ref() else {
+        return matches!(g.kind, GroundingKind::Path);
+    };
+    match g.kind {
+        GroundingKind::Path => !RepoPath::parse(name)
+            .is_some_and(|p| c.files.contains(&p) || c.symlinks.contains_key(&p)),
+        _ => c.files.iter().any(|f| {
+            f.as_str()
+                .split('/')
+                .rev()
+                .skip(1)
+                .any(|folder| folder == name)
+        }),
+    }
 }
 
 /// Fewer characters than this match almost any file, so such a value verifies nothing; the
@@ -1718,6 +1745,7 @@ mod tests {
             },
             weight: WeightConfig::default(),
             team_people: 2,
+            people: None,
             batch_budget: LineBudget(60),
             dismissals: vec![],
             dismissed_fingerprints: BTreeSet::new(),
@@ -2496,6 +2524,62 @@ mod tests {
             ..folder
         };
         assert!(route(&file, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_folder_name_is_no_new_fact_whatever_its_kind() {
+        let mut ctx = ctx();
+        if let Some(c) = ctx.checkout.as_mut() {
+            c.files.insert(rp("platform/src/main.rs"));
+            c.facts.insert("src".to_owned());
+            c.facts.insert("ARCHESTRA_MIGRATION_BASE_REF".to_owned());
+        }
+        let rule = |kind: GroundingKind, value: &str| ProposalDraft {
+            grounding: ground(kind, value),
+            ..draft(
+                ChangeKind::Rule,
+                repo_file("AGENTS.md"),
+                append(&format!("Mind `{value}` before a merge.\n")),
+            )
+        };
+        for kind in [GroundingKind::Command, GroundingKind::Env] {
+            assert_eq!(
+                route(&rule(kind, "src"), &mut SinkLedger::default(), &ctx),
+                Err(Rejected::AlreadyDocumented)
+            );
+        }
+        // A lone name that no folder has is a fact of this repository.
+        let env = rule(GroundingKind::Env, "ARCHESTRA_MIGRATION_BASE_REF");
+        assert!(route(&env, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    /// D49 with four people to a team: an Alice+Bob+Carol insight has a scope of its own, and
+    /// what its agent writes goes to all three, never to two of them.
+    #[test]
+    fn a_people_scope_proposes_to_exactly_its_people() {
+        let mut ctx = ctx();
+        ctx.team_people = 4;
+        ctx.corpus.uploaders = 3;
+        ctx.citations
+            .insert(key("c1"), piece("carol", "2026-12-15", REPO_REMOTE));
+        ctx.insights = BTreeMap::from([(InsightId("abc".into()), keyset(&["a2", "b1", "c1"]))]);
+        ctx.people = Some(BTreeSet::from([
+            owner("alice"),
+            owner("bob"),
+            owner("carol"),
+        ]));
+        let d = |cited: &[&str]| ProposalDraft {
+            insight_ids: vec![InsightId("abc".into())],
+            citations: keys(cited),
+            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
+        };
+        assert_eq!(
+            abstained(route(&d(&["a2", "b1"]), &mut SinkLedger::default(), &ctx)),
+            Abstain::NotScopePeople
+        );
+        let all = route(&d(&["a2", "b1", "c1"]), &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(all.audience, Audience::Personal);
+        assert_eq!(all.citations.len(), 3);
     }
 
     #[test]

@@ -99,7 +99,8 @@ pub(crate) fn objects(v: Option<&Value>) -> impl Iterator<Item = &Map<String, Va
         .filter_map(Value::as_object)
 }
 
-/// The JSON object of a model's answer: from its first `{` to its last `}`.
+/// The JSON object of a model's answer: from its first `{` to its last `}`. A `\u0000` escape
+/// is dropped: it carries no text, and no store the answer reaches (`jsonb`) takes a NUL.
 pub(crate) fn json_object(answer: &str) -> Option<Map<String, Value>> {
     let a = answer.find('{')?;
     let b = answer.rfind('}')?;
@@ -107,8 +108,24 @@ pub(crate) fn json_object(answer: &str) -> Option<Map<String, Value>> {
         return None;
     }
     match serde_json::from_str(&answer[a..=b]) {
-        Ok(Value::Object(map)) => Some(map),
+        Ok(Value::Object(map)) => match without_nul(Value::Object(map)) {
+            Value::Object(map) => Some(map),
+            _ => None,
+        },
         _ => None,
+    }
+}
+
+fn without_nul(value: Value) -> Value {
+    match value {
+        Value::String(s) if s.contains('\0') => Value::String(s.replace('\0', "")),
+        Value::Array(items) => Value::Array(items.into_iter().map(without_nul).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .map(|(k, v)| (k.replace('\0', ""), without_nul(v)))
+                .collect(),
+        ),
+        other => other,
     }
 }
 
@@ -166,5 +183,19 @@ impl serde_json::ser::Formatter for PythonFormatter {
         writer: &mut W,
     ) -> std::io::Result<()> {
         writer.write_all(b": ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_object_keeps_no_nul_and_no_lone_surrogate() {
+        let answer = r#"Sure: {"te\u0000xt": ["a\u0000b", {"c": "\u0000"}]} done"#;
+        let parsed = json_object(answer).map(Value::Object);
+        assert_eq!(parsed, Some(serde_json::json!({"text": ["ab", {"c": ""}]})));
+        // No UTF-8 text holds half a surrogate pair: such an answer is asked again.
+        assert_eq!(json_object(r#"{"text": "\ud800"}"#), None);
     }
 }

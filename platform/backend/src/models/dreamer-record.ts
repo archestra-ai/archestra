@@ -4,7 +4,10 @@ import {
   type CanonicalRepo,
   canonicalRepoSql,
 } from "@/services/dreamer-canonical-repo";
-import { dreamerPieceOfSessionSql } from "./dreamer-evidence";
+import {
+  dreamerPieceOfSessionSql,
+  dreamerWithdrawnSql,
+} from "./dreamer-evidence";
 import {
   type DreamerOwnerFilter,
   type DreamerViewer,
@@ -173,12 +176,7 @@ class DreamerRecordModel {
           sql`(${ofTheSessions} or ${named})`,
           // A tombstoned piece's record, recreated by an older worker, is
           // not evidence.
-          sql`not exists (
-            select 1 from ${schema.dreamerTombstonesTable} t
-            where t.organization_id = ${table.organizationId}
-              and t.user_id = ${table.userId}
-              and t.piece_key = ${table.sessionId}
-          )`,
+          sql`not ${withdrawn(table)}`,
         ),
       )
       .orderBy(asc(table.day), asc(table.sessionId), asc(table.id));
@@ -201,12 +199,7 @@ class DreamerRecordModel {
         and(
           eq(table.organizationId, organizationId),
           idArrayCondition(table.id, recordIds),
-          sql`not exists (
-            select 1 from ${schema.dreamerTombstonesTable} t
-            where t.organization_id = ${table.organizationId}
-              and t.user_id = ${table.userId}
-              and t.piece_key = ${table.sessionId}
-          )`,
+          sql`not ${withdrawn(table)}`,
         ),
       );
   }
@@ -240,11 +233,12 @@ class DreamerRecordModel {
       from dreamer_records r
       where r.organization_id = ${organizationId}
         and r.day >= ${since}::date
-        and not exists (
-          select 1 from dreamer_tombstones t
-          where t.organization_id = r.organization_id
-            and t.user_id = r.user_id and t.piece_key = r.session_id
-        )
+        and not ${dreamerWithdrawnSql({
+          organizationId: sql`r.organization_id`,
+          userId: sql`r.user_id`,
+          pieceKey: sql`r.session_id`,
+          promptHashes: sql`r.prompt_hashes`,
+        })}
       union all
       select p.key, cs.user_id, (cs.ended_at at time zone 'UTC')::date::text,
         ${canonicalRepoSql(sql`cs.repo`)}, true, false, null
@@ -292,6 +286,16 @@ export type DreamerCorpusPiece = {
 };
 
 // === internal ===
+
+/** A tombstone withdraws the records row (`dreamerWithdrawnSql`). */
+function withdrawn(table: typeof schema.dreamerRecordsTable) {
+  return dreamerWithdrawnSql({
+    organizationId: table.organizationId,
+    userId: table.userId,
+    pieceKey: table.sessionId,
+    promptHashes: table.promptHashes,
+  });
+}
 
 const summaryColumns = {
   id: schema.dreamerRecordsTable.id,

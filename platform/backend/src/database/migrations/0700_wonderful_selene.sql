@@ -1,5 +1,5 @@
 -- drizzle-migration-linter: allow-breaking
--- drizzle-migration-linter: reason=The tombstone foreign keys are on dreamer_tombstones, which this migration creates empty; the dreamer_settings foreign keys are on grouper_model_id and github_app_config_id, which it adds as nullable with no default, so every existing row holds null. The dreamer_miner_batches foreign keys are on that table, which this migration creates empty. No constraint has existing rows to validate. ON DELETE CASCADE is intended: deleting an organization or a person removes their tombstones, and deleting an organization or an LLM API key removes the Miner batches only it could delete. The data steps delete dreamer_records of tombstoned pieces (privacy-skipped or owner-deleted), whose insight and lesson links cascade by design; every other column is additive and nullable or has a constant default.
+-- drizzle-migration-linter: reason=The tombstone foreign keys are on dreamer_tombstones, which this migration creates empty; the dreamer_settings foreign keys are on grouper_model_id and github_app_config_id, which it adds as nullable with no default, so every existing row holds null. The dreamer_miner_batches foreign keys are on that table, which this migration creates empty. No constraint has existing rows to validate. ON DELETE CASCADE is intended: deleting an organization or a person removes their tombstones, and deleting an organization or an LLM API key removes the Miner batches only it could delete. The data steps delete dreamer_records a tombstone withdraws (every cut of a session with a privacy-skipped or owner-deleted piece, whose prompts no v1 row knows), whose insight and lesson links cascade by design; every other column is additive and nullable or has a constant default.
 CREATE TABLE "dreamer_miner_batches" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"batch_id" text,
@@ -70,6 +70,37 @@ BEGIN
 END;
 $$;--> statement-breakpoint
 CREATE TRIGGER "dreamer_records_tombstone" AFTER DELETE ON "dreamer_records" FOR EACH ROW EXECUTE FUNCTION "dreamer_records_tombstone"();--> statement-breakpoint
+-- What a tombstone withdraws, the one rule every reader and remover of
+-- evidence applies (dreamerWithdrawnSql, models/dreamer-evidence.ts): of the
+-- same person, a piece of the same session (its key with every trailing
+-- -c<digits> stripped) when the tombstone's prompts are unknown (NULL: it
+-- withdraws every cut), the piece's own are (it may hold one), the two share
+-- a prompt, or it is the tombstoned key itself and either side names no
+-- prompt. A piece whose prompts are known is never withdrawn by its key alone
+-- from a tombstone whose prompts are known: only a shared prompt does.
+CREATE FUNCTION "dreamer_withdraws"("tombstone_key" text, "tombstone_hashes" text[], "piece_key" text, "piece_hashes" text[]) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT regexp_replace("tombstone_key", '(-c[0-9]+)+$', '') = regexp_replace("piece_key", '(-c[0-9]+)+$', '')
+    AND ("tombstone_hashes" IS NULL
+      OR "piece_hashes" IS NULL
+      OR "tombstone_hashes" && "piece_hashes"
+      OR ("tombstone_key" = "piece_key"
+        AND NOT (cardinality("tombstone_hashes") > 0 AND cardinality("piece_hashes") > 0)))
+$$;--> statement-breakpoint
+-- What of a piece a tombstone that withdraws it takes (the tombstone the
+-- piece's own record gets): all the piece holds (NULL when unknown) when the
+-- tombstone's prompts are unknown or it names the piece's key without
+-- comparable prompts; the tombstone's when the piece's are unknown; else the
+-- prompts they share.
+CREATE FUNCTION "dreamer_withheld"("tombstone_key" text, "tombstone_hashes" text[], "piece_key" text, "piece_hashes" text[]) RETURNS text[] LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN "tombstone_hashes" IS NULL
+      OR ("tombstone_key" = "piece_key"
+        AND NOT (cardinality("tombstone_hashes") > 0 AND cardinality("piece_hashes") > 0))
+      THEN "piece_hashes"
+    WHEN "piece_hashes" IS NULL THEN "tombstone_hashes"
+    ELSE ARRAY(SELECT h FROM unnest("piece_hashes") h WHERE h = ANY("tombstone_hashes"))
+  END
+$$;--> statement-breakpoint
 -- Evidence reconcile, the same steps as reconcileDreamerEvidence
 -- (models/dreamer-evidence.ts). 1: a piece the miner state has a record for
 -- but dreamer_records has not was deleted by its owner.
@@ -98,12 +129,33 @@ CROSS JOIN LATERAL jsonb_each(
 ) AS piece
 WHERE jsonb_typeof(piece.value -> 'skipped') = 'string'
 ON CONFLICT DO NOTHING;--> statement-breakpoint
--- 3: no record of a tombstoned piece stays; its links cascade.
+-- 3: no record a tombstone withdraws stays. First each gets a tombstone of
+-- its own with what they take of it (a tombstone whose prompts are unknown
+-- withdraws them all), merged into any it had (NULL stays NULL), then it is
+-- deleted; its links cascade. The same two statements as
+-- withdrawalStatements (models/dreamer-evidence.ts).
+INSERT INTO "dreamer_tombstones" ("organization_id", "user_id", "piece_key", "reason", "prompt_hashes")
+SELECT r."organization_id", r."user_id", r."session_id",
+  CASE WHEN bool_or(t."reason" = 'skipped') THEN 'skipped' ELSE 'deleted' END,
+  CASE WHEN bool_or("dreamer_withheld"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes") IS NULL) THEN NULL
+    ELSE coalesce(array_agg(DISTINCT w.h ORDER BY w.h) FILTER (WHERE w.h IS NOT NULL), '{}')
+  END
+FROM "dreamer_records" r
+JOIN "dreamer_tombstones" t
+  ON t."organization_id" = r."organization_id" AND t."user_id" = r."user_id"
+  AND "dreamer_withdraws"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes")
+LEFT JOIN LATERAL unnest("dreamer_withheld"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes")) w(h) ON true
+GROUP BY r."organization_id", r."user_id", r."session_id", r."prompt_hashes"
+ON CONFLICT ("organization_id", "user_id", "piece_key") DO UPDATE SET "prompt_hashes" = CASE
+  WHEN "dreamer_tombstones"."prompt_hashes" IS NULL OR excluded."prompt_hashes" IS NULL THEN NULL
+  ELSE ARRAY(SELECT DISTINCT h FROM unnest("dreamer_tombstones"."prompt_hashes" || excluded."prompt_hashes") h ORDER BY h)
+END;--> statement-breakpoint
 DELETE FROM "dreamer_records" r
-USING "dreamer_tombstones" t
-WHERE t."organization_id" = r."organization_id"
-  AND t."user_id" = r."user_id"
-  AND t."piece_key" = r."session_id";--> statement-breakpoint
+WHERE EXISTS (
+  SELECT 1 FROM "dreamer_tombstones" t
+  WHERE t."organization_id" = r."organization_id" AND t."user_id" = r."user_id"
+    AND "dreamer_withdraws"(t."piece_key", t."prompt_hashes", r."session_id", r."prompt_hashes")
+);--> statement-breakpoint
 -- 4: snapshot every proposal's citations from its lessons' entries and
 -- insights; [] when no record is left. The repo expression is
 -- canonicalRepoSql (services/dreamer-canonical-repo.ts) as of this migration.

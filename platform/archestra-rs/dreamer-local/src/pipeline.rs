@@ -404,6 +404,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             },
             weight: weights,
             team_people: u32::try_from(thresholds.team_people).unwrap_or(u32::MAX),
+            people: None,
             batch_budget: scope_briefs
                 .iter()
                 .map(|(_, b, _)| *b)

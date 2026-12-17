@@ -8,6 +8,7 @@ import { getDreamerSettings } from "@/services/dreamer-settings";
 import {
   type Batch,
   type BatchResult,
+  BatchResultsIncompleteError,
   batchErrorStatus,
   OpenRouterBatchClient,
 } from "@/services/openrouter-batch";
@@ -148,7 +149,10 @@ export async function advanceMinerBatch(params: {
   // The key that sent the batches is gone, reaches another account now,
   // or has failed too long: nothing more can be sent or read. The rows
   // stay, for `deleteOrphanMinerBatches` to delete the batches later.
-  const giveUp = async (why: "gone" | "failing") => {
+  const giveUp = async (why: GiveUpReason) => {
+    // Kept in the state, so a step resumed after this save still ends the
+    // stage with the notice, even with a key that works again.
+    batch.givenUp = why;
     for (const slot of batch.slots) {
       switch (slot.status) {
         case "intent":
@@ -182,6 +186,7 @@ export async function advanceMinerBatch(params: {
           : `The Miner could not finish ${failed} sessions: the API key that sent its batches ${why === "gone" ? "was removed or now reaches another account" : "was refused for over two hours"}`,
     };
   };
+  if (batch.givenUp) return giveUp(batch.givenUp);
   const key = await keyOf(batch);
   if (key === "gone") return giveUp("gone");
   // Only a key that fails now, after the limit, ends the batches: a worker
@@ -264,6 +269,9 @@ export async function deleteOrphanMinerBatches(
   const orphans = rows.filter((row) => !isAwaited(row));
   if (orphans.length === 0) return 0;
   const owned = new Set(rows.flatMap(({ batchId }) => batchId ?? []));
+  // Intents of one model and time list the same candidates: each one's
+  // results are read once per sweep and account.
+  const read = new Map<string, ReturnType<OpenRouterBatchClient["results"]>>();
   let left = 0;
   for (const row of orphans) {
     let client: OpenRouterBatchClient | null = null;
@@ -288,7 +296,7 @@ export async function deleteOrphanMinerBatches(
       ? "kept"
       : row.batchId
         ? await deleteOwned(client, row.batchId)
-        : await settleIntent(client, row, owned);
+        : await settleIntent({ client, row, taken: owned, read });
     if (outcome === "deleted" || outcome === "never_sent") {
       await DreamerMinerBatchModel.forget(row.id);
       continue;
@@ -358,6 +366,8 @@ const KEY_FAILING_FOR_MS = 2 * 60 * 60_000;
 
 type TokenUsage = { inputTokens: number; outputTokens: number };
 
+type GiveUpReason = "gone" | "failing";
+
 type MinerBatch = {
   /** The run's sessions, as they were when it started. */
   sessions: string[];
@@ -383,6 +393,8 @@ type MinerBatch = {
    * (401/403). Absent while it works.
    */
   keyFailingSince?: string;
+  /** Why the stage gave its batches up; absent while it goes on. */
+  givenUp?: GiveUpReason;
   /** Batches whose results are kept, still to delete. */
   deletes: Array<{ slotId: string; batchId: string; tries: number }>;
 };
@@ -424,6 +436,8 @@ type Slot = { id: string; customIds: string[] } & (
       adopted: boolean;
       /** Reads that found it finished but its results not ready. */
       settling: number;
+      /** Reads past its deadline that failed; absent before any did. */
+      failedReads?: number;
     }
   /** Its results are applied. */
   | { status: "collected" }
@@ -450,6 +464,12 @@ type SweepOutcome = "deleted" | "never_sent" | "running" | "kept";
 class Step {
   /** OpenRouter refused the key (401/403) in this step. */
   keyRefused = false;
+  /**
+   * The organization's owned batches, read once per step: only `submit`,
+   * which runs after every `reconcile`, changes them.
+   */
+  private owned: ReturnType<typeof DreamerMinerBatchModel.findOwned> | null =
+    null;
 
   constructor(
     private readonly params: {
@@ -561,7 +581,8 @@ class Step {
    */
   async reconcile(slot: Slot & { status: "intent" }): Promise<void> {
     const { organizationId, batch, client, save } = this.params;
-    const owned = await DreamerMinerBatchModel.findOwned(organizationId);
+    this.owned ??= DreamerMinerBatchModel.findOwned(organizationId);
+    const owned = await this.owned;
     const mine = owned.find(({ id }) => id === slot.id);
     if (mine) {
       // Its send was answered, and the step stopped before saving that.
@@ -578,8 +599,8 @@ class Step {
       await save();
       return;
     }
-    slot.looks += 1;
     let found: Batch[] | null = null;
+    let looked = true;
     try {
       const listed = await client.listSince(
         new Date(new Date(slot.at).getTime() - CREATED_SKEW_MS),
@@ -611,7 +632,11 @@ class Step {
         errorFields(error),
         "[dreamer] OpenRouter's batches could not be listed; trying again later",
       );
+      // A candidate's result pages that break off say nothing of the list:
+      // only `LOOK_FOR_MS` bounds them.
+      looked = !(error instanceof BatchResultsIncompleteError);
     }
+    if (looked) slot.looks += 1;
     if (found?.length === 1) {
       replace(slot, {
         id: slot.id,
@@ -678,8 +703,27 @@ class Step {
         "[dreamer] A Miner batch could not be read; trying again later",
       );
       const status = batchErrorStatus(error);
-      if (status === 401 || status === 403) this.keyRefused = true;
-      results = "not_ready";
+      // A refused key is left to the bounded key-failure path whatever the
+      // deadline: taking the batch as expired would discard paid results
+      // and send them again.
+      if (status === 401 || status === 403) {
+        this.keyRefused = true;
+        return;
+      }
+      // A failed read says nothing of the results: past the deadline, a few
+      // end the wait, with the batch left unread (it may hold paid
+      // answers), not taken as answered with nothing.
+      if (!isPastDeadline(slot)) return;
+      slot.failedReads = (slot.failedReads ?? 0) + 1;
+      if (slot.failedReads >= MAX_SETTLING_READS) {
+        logger.warn(
+          { batchId: slot.batchId },
+          "[dreamer] A Miner batch past its deadline could not be read; its sessions are not reviewed in this run",
+        );
+        failClosed(slot);
+      }
+      await save();
+      return;
     }
     signal.throwIfAborted();
     if (results === "not_ready") {
@@ -933,16 +977,19 @@ function isAwaited(row: {
  * is deleted. One that may be it and still runs is waited for, never
  * cancelled: it may be someone else's.
  */
-async function settleIntent(
-  client: OpenRouterBatchClient,
+async function settleIntent(params: {
+  client: OpenRouterBatchClient;
   row: {
     id: string;
     models: string[];
     customIds: string[];
     sentAt: Date;
-  },
-  taken: Set<string>,
-): Promise<SweepOutcome> {
+  };
+  taken: Set<string>;
+  /** Results already read in this sweep, by account and batch. */
+  read: Map<string, ReturnType<OpenRouterBatchClient["results"]>>;
+}): Promise<SweepOutcome> {
+  const { client, row, taken, read } = params;
   try {
     const listed = await client.listSince(
       new Date(row.sentAt.getTime() - CREATED_SKEW_MS),
@@ -959,7 +1006,10 @@ async function settleIntent(
         waiting = true;
         continue;
       }
-      const results = await client.results(candidate.id);
+      const at = `${client.account}:${candidate.id}`;
+      const reading = read.get(at) ?? client.results(candidate.id);
+      read.set(at, reading);
+      const results = await reading;
       if (
         Array.isArray(results) &&
         ownershipOf(results, row.customIds) === "ours"

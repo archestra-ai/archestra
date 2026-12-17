@@ -466,6 +466,52 @@ describe("proposals up for review, and what their labels feed back", () => {
       ]);
     });
 
+    test("a team rejection reaches the team's Curator only while its item is still the team's", async () => {
+      await sendSessions();
+      const runId = await run();
+      const proposal = await propose({
+        runId,
+        changeKind: "rule",
+        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
+      });
+      const insight = await ctx.makeInsight({
+        runId,
+        what: "Bob rebuilds his preview stack by hand",
+        entries: [
+          { recordId: await ctx.recordId(ctx.alice, "s2"), entryId: "p0" },
+          { recordId: await ctx.recordId(ctx.bob, "b2"), entryId: "p0" },
+        ],
+      });
+      await label(ctx.carol, "proposal", proposal, "bad", "Too vague");
+      await label(ctx.carol, "insight", insight, "bad", "Not a pattern");
+      const teamFeedback = () =>
+        dreamerFeedback.forCuratorScope({
+          organizationId: ctx.organizationId,
+          scope: "team",
+          canonicalRepo: REPO,
+        });
+      expect(
+        (await teamFeedback()).rejected.map((item) => item.targetId).sort(),
+      ).toEqual([insight, proposal].sort());
+
+      // Alice withdraws her evidence: both items are Bob's alone now.
+      for (const sessionId of ["s1", "s2"]) {
+        const deleted = await ctx.app.inject({
+          method: "DELETE",
+          url: `/api/dreamer/records/${await ctx.recordId(ctx.alice, sessionId)}`,
+          headers: ctx.as(ctx.alice),
+        });
+        expect(deleted.statusCode, deleted.body).toBe(200);
+      }
+
+      const feedback = await teamFeedback();
+      expect(feedback.rejected).toEqual([]);
+      // Their dismissals, which carry pieces only, still count.
+      expect(feedback.dismissed.map((item) => item.targetId).sort()).toEqual(
+        [insight, proposal].sort(),
+      );
+    });
+
     test("an exact repeat is found by fingerprint in the organization and scope, whatever its label", async ({
       makeOrganization,
     }) => {

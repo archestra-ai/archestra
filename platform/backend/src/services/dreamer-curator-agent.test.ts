@@ -300,62 +300,74 @@ describe("startCuratorRelay, turn by turn", () => {
     }
   });
 
-  test("a NUL in the model's tool arguments fails the scope as a protocol failure, before anything is stored", async () => {
-    serveAnswers(() =>
-      toolCalls([call("call-1", "read_file", { path: "READ\u0000ME.md" })]),
-    );
-    const recorded: number[] = [];
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools: stubHostTools(),
-      turns: {
-        replay: () => undefined,
-        record: async (slot) => {
-          recorded.push(slot);
+  test.each([
+    ["a NUL", "\u0000"],
+    ["a lone surrogate", "\ud800"],
+  ])(
+    "%s in the model's tool arguments fails the scope as a protocol failure, before anything is stored",
+    async (_, bad) => {
+      serveAnswers(() =>
+        toolCalls([call("call-1", "read_file", { path: `READ${bad}ME.md` })]),
+      );
+      const recorded: number[] = [];
+      const relay = await startCuratorRelay({
+        chat: chatParams(),
+        hostTools: stubHostTools(),
+        turns: {
+          replay: () => undefined,
+          record: async (slot) => {
+            recorded.push(slot);
+          },
         },
-      },
-      abortSignal: new AbortController().signal,
-    });
-    try {
-      const reply = await sendFrame(relay.socketPath, {
-        token: relay.token,
-        messages: [{ role: "user", content: "the brief" }],
-        tools: [],
+        abortSignal: new AbortController().signal,
       });
+      try {
+        const reply = await sendFrame(relay.socketPath, {
+          token: relay.token,
+          messages: [{ role: "user", content: "the brief" }],
+          tools: [],
+        });
 
-      expect(reply).toHaveProperty("error");
-      expect(relay.failure()).toMatchObject({ kind: "protocol" });
-      expect(recorded).toEqual([]);
-    } finally {
-      await relay.close();
-    }
-  });
+        expect(reply).toHaveProperty("error");
+        expect(relay.failure()).toMatchObject({ kind: "protocol" });
+        expect(recorded).toEqual([]);
+      } finally {
+        await relay.close();
+      }
+    },
+  );
 
-  test("a NUL in a host tool's arguments fails the scope before the host tool runs", async () => {
-    const hostTools = stubHostTools();
-    const relay = await startCuratorRelay({
-      chat: chatParams(),
-      hostTools,
-      abortSignal: new AbortController().signal,
-    });
-    try {
-      const reply = await sendFrame(relay.socketPath, {
-        token: relay.token,
-        hostTool: "resolve_target",
-        toolCallId: "call-1",
-        args: {
-          target: { kind: "repo_file", rel_path: "AGENTS\u0000.md" },
-          citations: [],
-        },
+  test.each([
+    ["a NUL", "\u0000"],
+    ["a lone surrogate", "\udc00"],
+  ])(
+    "%s in a host tool's arguments fails the scope before the host tool runs",
+    async (_, bad) => {
+      const hostTools = stubHostTools();
+      const relay = await startCuratorRelay({
+        chat: chatParams(),
+        hostTools,
+        abortSignal: new AbortController().signal,
       });
+      try {
+        const reply = await sendFrame(relay.socketPath, {
+          token: relay.token,
+          hostTool: "resolve_target",
+          toolCallId: "call-1",
+          args: {
+            target: { kind: "repo_file", rel_path: `AGENTS${bad}.md` },
+            citations: [],
+          },
+        });
 
-      expect(reply).toHaveProperty("error");
-      expect(relay.failure()).toMatchObject({ kind: "protocol" });
-      expect(hostTools.resolveCalls).toEqual([]);
-    } finally {
-      await relay.close();
-    }
-  });
+        expect(reply).toHaveProperty("error");
+        expect(relay.failure()).toMatchObject({ kind: "protocol" });
+        expect(hostTools.resolveCalls).toEqual([]);
+      } finally {
+        await relay.close();
+      }
+    },
+  );
 
   test("an answer cut at the output limit fails the run before any of its calls", async () => {
     serveAnswers(() =>

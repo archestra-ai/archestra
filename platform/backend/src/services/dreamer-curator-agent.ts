@@ -15,6 +15,7 @@ import {
   tool,
 } from "ai";
 import logger from "@/logging";
+import { holdsLoneSurrogate } from "@/utils/lone-surrogates";
 import {
   type ChatTurnReply,
   type ChatTurnRequest,
@@ -329,11 +330,16 @@ export async function startCuratorRelay(params: {
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
-    // The run keeps every turn, and no store takes a NUL: such an answer
-    // ends this scope, not the run.
-    if (holdsNul(turn)) {
-      fail({ kind: "protocol", detail: "the model's turn holds a NUL" });
-      return errorReply("the model's answer holds a NUL character");
+    // The run keeps every turn, and no store takes a NUL or half a
+    // surrogate pair: such an answer ends this scope, not the run.
+    if (holdsUnstorable(turn)) {
+      fail({
+        kind: "protocol",
+        detail: "the model's turn holds a NUL or a lone surrogate",
+      });
+      return errorReply(
+        "the model's answer holds a character that cannot be kept",
+      );
     }
     try {
       await params.turns?.record(slot, hash, turn);
@@ -354,9 +360,14 @@ export async function startCuratorRelay(params: {
     }
     const { hostTool, args, toolCallId } = parsed.data;
     const call = { toolCallId, turn: lastTurn };
-    if (holdsNul(args)) {
-      fail({ kind: "protocol", detail: `${hostTool} arguments hold a NUL` });
-      return errorReply(`${hostTool} arguments hold a NUL character`);
+    if (holdsUnstorable(args)) {
+      fail({
+        kind: "protocol",
+        detail: `${hostTool} arguments hold a NUL or a lone surrogate`,
+      });
+      return errorReply(
+        `${hostTool} arguments hold a character that cannot be kept`,
+      );
     }
     try {
       switch (hostTool) {
@@ -435,13 +446,14 @@ const MAX_STDOUT_BYTES = 1024 * 1024;
 
 class ProtocolError extends Error {}
 
-/** Whether any string in `value`, a key or a value, holds a NUL. */
-function holdsNul(value: unknown): boolean {
-  if (typeof value === "string") return value.includes("\0");
-  if (Array.isArray(value)) return value.some(holdsNul);
+/** Whether any string in `value`, a key or a value, is no text `jsonb` keeps. */
+function holdsUnstorable(value: unknown): boolean {
+  if (typeof value === "string")
+    return value.includes("\0") || holdsLoneSurrogate(value);
+  if (Array.isArray(value)) return value.some(holdsUnstorable);
   if (typeof value === "object" && value !== null)
     return Object.entries(value).some(
-      ([key, inner]) => key.includes("\0") || holdsNul(inner),
+      ([key, inner]) => holdsUnstorable(key) || holdsUnstorable(inner),
     );
   return false;
 }

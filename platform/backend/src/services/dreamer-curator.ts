@@ -79,6 +79,7 @@ export async function runCuratorStage(params: {
   }
   const progress = state.curator;
   const save = serialized(checkpoint);
+  const ledgerWrites = new Map<string, Promise<unknown>>();
   // The first scope that fails the attempt stops the others.
   const stop = new AbortController();
   const signal = AbortSignal.any([params.signal, stop.signal]);
@@ -88,7 +89,7 @@ export async function runCuratorStage(params: {
     .map((scope) => async () => {
       if (lost) return;
       try {
-        await curateScope({ ...params, scope, save, signal });
+        await curateScope({ ...params, scope, save, signal, ledgerWrites });
       } catch (error) {
         lost ??= { error };
         stop.abort();
@@ -318,8 +319,8 @@ type Receipt =
       callId: string;
       result: SubmitProposalResult;
       routed: Routed | null;
-      /** The sink's ledger after this receipt; null when it did not change. */
-      ledger: unknown | null;
+      /** This scope's own ledger after this receipt; null when it did not change. */
+      ledger: CoreLedger | null;
     };
 
 type PinnedInput = {
@@ -358,6 +359,8 @@ type SinkContext = {
   corpus: { eligible_pieces: number; uploaders: number };
   weight: Record<string, never>;
   team_people: number;
+  /** D49: a personal scope's people, each of whose evidence every proposal cites. */
+  people?: string[];
   batch_budget: number;
   dismissals: DismissedIntent[];
   dismissed_fingerprints: string[];
@@ -613,6 +616,7 @@ async function planScopes(params: {
     {
       repo: string | null;
       owner: string | null;
+      people: string[] | null;
       stats: CorpusAnswer["stats"];
       insights: InsightEvidence[];
     }
@@ -698,10 +702,9 @@ async function planScopes(params: {
         // D49: one agent per audience, so none reads evidence of people
         // outside the audience of what it writes: the team's insights
         // together, each group of people's personal ones on their own.
-        const audience =
-          verdict.eligible === "team"
-            ? "team"
-            : `people:${[...insight.owners].sort().join(",")}`;
+        const people =
+          verdict.eligible === "team" ? null : [...insight.owners].sort();
+        const audience = people ? `people:${people.join(",")}` : "team";
         const key =
           candidate.workflow === "personal_only"
             ? candidate.key
@@ -715,6 +718,7 @@ async function planScopes(params: {
         const scope = scopes.get(key) ?? {
           repo: candidate.repo,
           owner: candidate.owner,
+          people,
           stats: answer.stats,
           insights: [],
         };
@@ -807,6 +811,7 @@ async function planScopes(params: {
         },
         weight: {},
         team_people: teamPeople,
+        ...(scope.people ? { people: scope.people } : {}),
         batch_budget: budget,
         dismissals: fed.dismissals,
         dismissed_fingerprints: [],
@@ -1080,6 +1085,8 @@ async function curateScope(params: {
   chat: CuratorChatParams;
   save: () => Promise<void>;
   signal: AbortSignal;
+  /** The submission in flight per shared ledger: one at a time each. */
+  ledgerWrites: Map<string, Promise<unknown>>;
 }): Promise<void> {
   const { run, scope, save } = params;
   if (!scope.repo) return runScopeAgent(params, null);
@@ -1119,8 +1126,8 @@ async function runScopeAgent(
   params: Parameters<typeof curateScope>[0],
   repo: { root: string; commitSha: string; index: CheckoutIndexJson } | null,
 ): Promise<void> {
-  const { run, state, scope, save } = params;
-  const host = new ScopeHost({ run, state, scope, repo, save });
+  const { run, state, scope, save, ledgerWrites } = params;
+  const host = new ScopeHost({ run, state, scope, repo, save, ledgerWrites });
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),
     isolation: config.dreamer.curatorIsolation,
@@ -1227,6 +1234,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         index: CheckoutIndexJson;
       } | null;
       save: () => Promise<void>;
+      ledgerWrites: Map<string, Promise<unknown>>;
     },
   ) {}
 
@@ -1338,7 +1346,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const finish = async (
       result: SubmitProposalResult,
       routed: Routed | null,
-      ledger: unknown | null,
+      ledger: CoreLedger | null,
     ) => {
       this.params.scope.receipts.push({
         tool: "submit_proposal",
@@ -1377,31 +1385,41 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     };
     const unsearched = await this.lookUp(draft.grounding);
     if (unsearched) return reject(unsearched);
-    const outcome = JSON.parse(
-      sinkSubmit(
-        JSON.stringify({
-          draft,
-          resolved,
-          ledger: this.ledger(),
-          context: this.context(),
-        }),
-      ),
-    ) as
-      | { routed: Routed; ledger: unknown }
-      | { rejected: Record<string, unknown>; ledger: unknown };
-    if ("rejected" in outcome) return reject(describe(outcome.rejected));
+    // Scopes of other audiences may edit the same files: their accepted
+    // edits count against this one until its receipt is kept.
+    return this.writingLedger(async () => {
+      const before = this.ledger();
+      const outcome = JSON.parse(
+        sinkSubmit(
+          JSON.stringify({
+            draft,
+            resolved,
+            ledger: before,
+            context: this.context(),
+          }),
+        ),
+      ) as
+        | { routed: Routed; ledger: CoreLedger }
+        | { rejected: Record<string, unknown>; ledger: CoreLedger };
+      if ("rejected" in outcome) return reject(describe(outcome.rejected));
 
-    const { routed } = outcome;
-    if (await this.proposedBefore(routed)) {
-      return reject(
-        "exactly this change was proposed before: propose something else or nothing",
+      const { routed } = outcome;
+      if (await this.proposedBefore(routed)) {
+        return reject(
+          "exactly this change was proposed before: propose something else or nothing",
+        );
+      }
+      return finish(
+        { status: "accepted", proposal_ref: routed.fingerprint.slice(0, 12) },
+        routed,
+        ownLedgerAfter(
+          this.ownLedger(),
+          before,
+          outcome.ledger,
+          routed.destination,
+        ),
       );
-    }
-    return finish(
-      { status: "accepted", proposal_ref: routed.fingerprint.slice(0, 12) },
-      routed,
-      outcome.ledger,
-    );
+    });
   }
 
   // === private ===
@@ -1573,12 +1591,43 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     };
   }
 
-  private ledger(): unknown {
-    let ledger: unknown = null;
-    for (const r of this.params.scope.receipts) {
-      if (r.tool === "submit_proposal" && r.ledger !== null) ledger = r.ledger;
-    }
-    return ledger ?? JSON.parse(sinkLedgerNew());
+  /**
+   * The fit ledger of every scope that writes to this scope's files: the
+   * scopes of one repository at one commit, whatever their audience. Each
+   * keeps only its own accepted edits, so a resumed or replayed scope adds
+   * exactly what its kept receipts accepted. The other scopes' edits only
+   * count against the budget and the anchors; their text never reaches this
+   * agent.
+   */
+  private ledger(): CoreLedger {
+    const { state, scope } = this.params;
+    const sharing =
+      scope.repo && scope.checkout
+        ? (state.curator?.scopes ?? []).filter(
+            (other) =>
+              other.repo === scope.repo &&
+              other.checkout?.commitSha === scope.checkout?.commitSha,
+          )
+        : [scope];
+    return mergedLedger(sharing.map(scopeLedger));
+  }
+
+  private ownLedger(): CoreLedger {
+    return scopeLedger(this.params.scope);
+  }
+
+  /** `work`, after every earlier submission to the same shared ledger. */
+  private writingLedger<T>(work: () => Promise<T>): Promise<T> {
+    const { scope, ledgerWrites } = this.params;
+    const key =
+      scope.repo && scope.checkout
+        ? `${scope.repo}@${scope.checkout.commitSha}`
+        : scope.key;
+    const next = (ledgerWrites.get(key) ?? Promise.resolve())
+      .catch(() => {})
+      .then(work);
+    ledgerWrites.set(key, next);
+    return next;
   }
 
   /** The sink's last resolve of `target`, its base text read again. */
@@ -1615,6 +1664,76 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       }))
     );
   }
+}
+
+/** The core's `SinkLedger`: per destination, the accepted edits to replay. */
+type CoreLedger = {
+  targets: Array<{
+    destination: Destination;
+    base_hash: string | null;
+    accepted: unknown[];
+    changed: number;
+  }>;
+};
+
+/** A scope's own ledger: the one its last accepted submission left. */
+function scopeLedger(scope: ScopeProgress): CoreLedger {
+  let ledger: CoreLedger | null = null;
+  for (const r of scope.receipts) {
+    if (r.tool === "submit_proposal" && r.ledger !== null) ledger = r.ledger;
+  }
+  return ledger ?? (JSON.parse(sinkLedgerNew()) as CoreLedger);
+}
+
+/** Several scopes' ledgers as one: each destination's edits of all of them. */
+function mergedLedger(ledgers: CoreLedger[]): CoreLedger {
+  const byName = new Map<string, CoreLedger["targets"][number]>();
+  for (const ledger of ledgers) {
+    for (const target of ledger.targets) {
+      const name = destinationName(target.destination);
+      const seen = byName.get(name);
+      byName.set(
+        name,
+        seen
+          ? {
+              ...seen,
+              accepted: [...seen.accepted, ...target.accepted],
+              changed: seen.changed + target.changed,
+            }
+          : target,
+      );
+    }
+  }
+  return { targets: [...byName.values()] };
+}
+
+/**
+ * The scope's own ledger after the sink accepted one edit of `destination`
+ * on the shared ledger `before`, which it returned as `after`.
+ */
+function ownLedgerAfter(
+  own: CoreLedger,
+  before: CoreLedger,
+  after: CoreLedger,
+  destination: Destination,
+): CoreLedger {
+  const name = destinationName(destination);
+  const of = (ledger: CoreLedger) =>
+    ledger.targets.find((t) => destinationName(t.destination) === name);
+  const added = of(after);
+  if (!added) return own;
+  return mergedLedger([
+    own,
+    {
+      targets: [
+        {
+          ...added,
+          accepted: added.accepted.slice(of(before)?.accepted.length ?? 0),
+          changed: added.changed - (of(before)?.changed ?? 0),
+        },
+      ],
+    },
+  ]);
 }
 
 /** The core's `Resolved`, with the fields the host reads. */

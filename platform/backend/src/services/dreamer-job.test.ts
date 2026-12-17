@@ -1125,6 +1125,63 @@ describe("handleDreamerRun", () => {
     });
   });
 
+  test("a worker whose task was swept fails nothing when its call fails before another worker claims: the run stays resumable", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const { id } = await DreamerRunModel.create({
+      organizationId: world.organization.id,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    await enqueueDreamerRun(id);
+    const workerA = await TaskModel.dequeue(["dreamer_run_v2"]);
+    if (!workerA) throw new Error("the task was not queued");
+    let swept = false;
+    serveModel();
+    // A stalls in the Curator's call; the sweep hands its task back to the
+    // queue, and the call then fails A's run.
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MODEL) return undefined;
+        if (!swept) {
+          await db.execute(sql`
+            update tasks set heartbeat_at = now() - interval '1 hour'
+            where id = ${workerA.id}`);
+          expect(await TaskModel.resetStuckTasks(60_000)).toHaveLength(1);
+          swept = true;
+        }
+        return completion("No JSON here.");
+      }),
+    );
+
+    await handleDreamerRun(
+      { runId: id },
+      { taskId: workerA.id, claim: workerA.claim },
+    );
+
+    const left = await runRow(id);
+    expect(left).toMatchObject({ status: "running", error: null });
+    expect(left.state).not.toBeNull();
+    await db.execute(sql`
+      update tasks set scheduled_for = now() - interval '1 minute'
+      where id = ${workerA.id}`);
+    const workerB = await TaskModel.dequeue(["dreamer_run_v2"]);
+    if (!workerB) throw new Error("the task was not swept");
+    expect(
+      await DreamerRunModel.claim(id, { task: workerB.claim }),
+    ).toMatchObject({ state: left.state });
+  });
+
   test("a re-mine keeps every proposal that cites the piece, whatever its label, though the run then fails", async ({
     makeOrganization,
     makeUser,
@@ -1968,6 +2025,95 @@ describe("the Curator stage", () => {
       [["The deploy login expires", 2]],
       [["The test database is down", 2]],
     ]);
+  });
+
+  test("agents of different audiences share one fit ledger per file: the second overlapping edit is rejected", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const carol = await makeUser({ name: "Carol" });
+    const dave = await makeUser({ name: "Dave" });
+    const settings = await DreamerSettingsModel.find(world.organization.id);
+    if (!settings) throw new Error("no settings");
+    await DreamerSettingsModel.put({
+      organizationId: world.organization.id,
+      minerLlmApiKeyId: settings.minerLlmApiKeyId,
+      minerModelId: settings.minerModelId,
+      runLlmApiKeyId: settings.runLlmApiKeyId,
+      runModelId: settings.runModelId,
+      grouperModelId: settings.grouperModelId,
+      minerBatch: settings.minerBatch,
+      thresholds: {
+        ...(await getDreamerSettings(world.organization.id)).defaultThresholds,
+        teamPeople: 3,
+      },
+    });
+    const pairs = [
+      { people: [world.alice, world.bob], sessions: ["aaaa1111", "bbbb2222"] },
+      { people: [carol, dave], sessions: ["cccc3333", "dddd4444"] },
+    ];
+    for (const [k, { people, sessions }] of pairs.entries()) {
+      for (const [n, user] of people.entries()) {
+        await world.record({
+          user,
+          sessionId: `${sessions[n]}-000${2 * k + n + 1}`,
+          day: daysAgo(16 - 2 * k - n),
+          what: `The deploy login expired ${k}`,
+        });
+      }
+    }
+    const grouped = JSON.stringify({
+      into: [],
+      new: pairs.map(({ sessions }, k) => ({
+        what: `The deploy login expires ${k}`,
+        ids: sessions.map((session) => `${session}:p0`),
+      })),
+    });
+    const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
+    const model = serveModel(
+      (_, modelName) => (modelName === GROUPER_MODEL ? grouped : undefined),
+      ({ n, brief }) =>
+        [
+          [resolve(brief, skill)],
+          // Both agents edit the same heading, each for its own people.
+          [
+            submit(brief, {
+              change: "skill_edit",
+              target: skill,
+              edits: [
+                {
+                  old: "# Deploy\n",
+                  new: `# Deploy\n\n${brief.insights[0]?.what}: run \`make deploy-login\`.\n`,
+                },
+              ],
+            }),
+          ],
+        ][n] ?? [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const submitted = model.turns
+      .filter(({ n }) => n === 2)
+      .map(({ results }) => results[1]);
+    expect(submitted.map((r) => r?.status).sort()).toEqual([
+      "accepted",
+      "rejected",
+    ]);
+    const rejected = submitted.find((r) => r?.status === "rejected");
+    expect(String(rejected?.reason)).toMatch(/^fit\b.*overlaps_accepted/);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
+      1,
+    );
   });
 
   test("a repository the organization does not allow is not cloned: its scope abstains", async ({

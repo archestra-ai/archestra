@@ -122,9 +122,13 @@ export class OpenRouterBatchClient {
     return { batches, coverage: "truncated" };
   }
 
-  /** Every result of a finished batch; `not_ready` while it settles. */
+  /**
+   * Every result of a finished batch; `not_ready` while it settles. Throws
+   * `BatchResultsIncompleteError` when the pages cannot be read to their end.
+   */
   async results(id: string): Promise<BatchResult[] | "not_ready" | "gone"> {
     const results: BatchResult[] = [];
+    const cursors = new Set<string>();
     let cursor: string | null = null;
     for (;;) {
       const query = new URLSearchParams({
@@ -142,7 +146,13 @@ export class OpenRouterBatchClient {
       if (!response.ok) throw new OpenRouterBatchError(response.status);
       const page = ResultsSchema.parse(await response.json());
       results.push(...page.data);
-      if (!page.has_more || !page.next_cursor) return results;
+      if (!page.has_more) return results;
+      // Ending here would make the requests of later pages look unanswered
+      // (and sent again); following a repeated cursor would never end.
+      if (!page.next_cursor || cursors.has(page.next_cursor)) {
+        throw new BatchResultsIncompleteError();
+      }
+      cursors.add(page.next_cursor);
       cursor = page.next_cursor;
     }
   }
@@ -201,6 +211,19 @@ export type BatchVariant = {
 /** The HTTP status of an answer the Batch API gave in error; null for any other error. */
 export function batchErrorStatus(error: unknown): number | null {
   return error instanceof OpenRouterBatchError ? error.status : null;
+}
+
+/**
+ * A batch's results whose pages claim more but give no new cursor: a read
+ * to try again later, never an answer that some requests have no result.
+ */
+export class BatchResultsIncompleteError extends Error {
+  constructor() {
+    super(
+      "The OpenRouter Batch API's result pages could not be read to their end",
+    );
+    this.name = "BatchResultsIncompleteError";
+  }
 }
 
 /** An answer the Batch API gave with a status it should not have. */

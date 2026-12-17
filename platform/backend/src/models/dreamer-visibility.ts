@@ -4,7 +4,12 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { schema } from "@/database";
 import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
 import type { DreamerPieceRef } from "@/types/dreamer";
-import { pieceRefsOf, proposalRecordIds } from "./dreamer-evidence";
+import {
+  dreamerSnapshotHashesSql,
+  dreamerWithdrawnSql,
+  pieceRefsOf,
+  proposalRecordIds,
+} from "./dreamer-evidence";
 
 /**
  * Which items a list keeps: the shared ones ("shared"; no record is), or the
@@ -283,9 +288,9 @@ function teamPeople(organizationId: SQL): SQL<number> {
 /**
  * The proposals row's live citations, as rows `(user_id, canonical_repo,
  * piece_key, prompt_hashes)`, the last a jsonb array or null:
- * its snapshot less the tombstoned pieces; for a row not snapshotted yet, the
- * records its links reach (what `snapshotCitations` would write), less the
- * tombstoned ones.
+ * its snapshot less the pieces a tombstone withdraws (`dreamerWithdrawnSql`);
+ * for a row not snapshotted yet, the records its links reach (what
+ * `snapshotCitations` would write), less the withdrawn ones.
  */
 function proposalCitations(): SQL {
   const proposals = schema.dreamerProposalsTable;
@@ -297,24 +302,24 @@ function proposalCitations(): SQL {
     from jsonb_array_elements(
       case when jsonb_typeof(${citations}) = 'array' then ${citations} else '[]'::jsonb end
     ) as pce(e)
-    where not exists (
-      select 1 from ${schema.dreamerTombstonesTable} pct
-      where pct.organization_id = ${organizationId}
-        and pct.user_id = pce.e ->> 'userId'
-        and pct.piece_key = pce.e ->> 'pieceKey'
-    )
+    where not ${dreamerWithdrawnSql({
+      organizationId,
+      userId: sql`pce.e ->> 'userId'`,
+      pieceKey: sql`pce.e ->> 'pieceKey'`,
+      promptHashes: dreamerSnapshotHashesSql(sql`pce.e -> 'promptHashes'`),
+    })}
     union all
     select plr.user_id, ${canonicalRepoSql(sql`plr.repo`)}, plr.session_id,
       to_jsonb(plr.prompt_hashes)
     from ${schema.dreamerRecordsTable} plr
     where ${citations} is null
       and plr.id in (${proposalRecordIds(qualified(proposals.id))})
-      and not exists (
-        select 1 from ${schema.dreamerTombstonesTable} plt
-        where plt.organization_id = plr.organization_id
-          and plt.user_id = plr.user_id
-          and plt.piece_key = plr.session_id
-      )`;
+      and not ${dreamerWithdrawnSql({
+        organizationId: sql`plr.organization_id`,
+        userId: sql`plr.user_id`,
+        pieceKey: sql`plr.session_id`,
+        promptHashes: sql`plr.prompt_hashes`,
+      })}`;
 }
 
 /** The item is shared, or one of the records among `recordIds` is the viewer's. */

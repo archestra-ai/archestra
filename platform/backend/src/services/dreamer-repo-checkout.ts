@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import type { Dirent } from "node:fs";
 import {
@@ -79,11 +79,12 @@ const HISTORY_DEPTH = 50;
  * other host is ever contacted, so a repo name from a session cannot point
  * the backend at an internal service or spend the App's access. Without
  * `commitSha`, the default branch's commit is checked out; a run that
- * resumes passes the commit it pinned. Read without a token, a pinned
- * commit is served from the cache only after the remote hands out that
- * exact commit anonymously, so losing the App's access also ends reading
- * what it cloned. Git runs with none of the host's configuration or
- * credentials (`isolatedGitEnv`).
+ * resumes passes the commit it pinned. A pinned commit is served from the
+ * cache only after the remote hands out that exact commit with the current
+ * credentials, anonymous or the App's, so losing access, or the name
+ * passing to another repository, also ends reading what was cloned. Git
+ * runs with none of the host's configuration or credentials
+ * (`isolatedGitEnv`).
  */
 export async function materializeRepoCheckout(
   params: {
@@ -145,7 +146,7 @@ export async function materializeRepoCheckout(
   }
 
   const url = (options.remoteUrlOf ?? defaultRemoteUrl)(remote);
-  const git = gitRunner(token, url);
+  const git = gitRunner({ token, url });
   const pinned =
     params.commitSha !== undefined && COMMIT_SHA.test(params.commitSha)
       ? params.commitSha
@@ -180,10 +181,10 @@ export async function materializeRepoCheckout(
       repo,
       url,
       commitSha,
-      // A token proves access already. Without one, a pinned commit cached
-      // through the App, or under a name since reused, is served only once
-      // the remote hands out that exact commit anonymously.
-      proveAnonymously: pinned !== null && token === null,
+      // A resolved head came from this remote with these credentials just
+      // now. A pin may predate a lost access or a reused name, whatever the
+      // credentials: it is served only once the remote hands out that commit.
+      provePin: pinned !== null,
       token,
       git,
     });
@@ -230,6 +231,8 @@ type GitRun = (
     timeoutMs: number;
     /** Checked while git runs: true stops it. */
     exceeds?: () => Promise<boolean>;
+    /** Takes stdout as it streams, so it is not kept: true stops git. */
+    onStdout?: (chunk: Buffer) => boolean;
   },
 ) => Promise<string>;
 
@@ -362,7 +365,7 @@ async function checkoutAt(params: {
   repo: CanonicalRepo;
   url: string;
   commitSha: string;
-  proveAnonymously: boolean;
+  provePin: boolean;
   token: string | null;
   git: GitRun;
 }): Promise<RepoCheckout> {
@@ -372,28 +375,18 @@ async function checkoutAt(params: {
     createHash("sha256").update(params.repo).digest("hex").slice(0, 32),
   );
   const repoRoot = join(repoDir, commitSha);
-  const trim = (maxBytes: number) =>
-    evictOverBudget(params.cacheDir, maxBytes).catch((error) =>
-      logger.warn({ err: error }, "[dreamer] Could not trim the repo cache"),
-    );
+  const trim = () =>
+    void trimCache({ cacheDir: params.cacheDir, maxBytes: params.maxBytes });
   // Leased before the existence check, so an eviction cannot slip between.
   // The last release trims too: a leased checkout may have kept the cache
   // over its bound.
-  const release = leaseCheckout(repoRoot, () => void trim(params.maxBytes));
+  const release = leaseCheckout(repoRoot, trim);
   try {
-    await ensureCheckout({
-      ...params,
-      repoDir,
-      repoRoot,
-      // A clone's room is made before it starts: the cache and the clone
-      // being built stay within the bound together.
-      beforeClone: () =>
-        trim(Math.max(0, params.maxBytes - params.stagingMaxBytes)),
-    });
+    await ensureCheckout({ ...params, repoDir, repoRoot });
     // Recency for the cache's eviction order.
     const now = new Date();
     await utimes(repoRoot, now, now);
-    await trim(params.maxBytes);
+    await trimCache({ cacheDir: params.cacheDir, maxBytes: params.maxBytes });
     return { kind: "checkout", repoRoot, commitSha, release };
   } catch (error) {
     release();
@@ -405,43 +398,57 @@ async function ensureCheckout(
   params: Parameters<typeof checkoutAt>[0] & {
     repoDir: string;
     repoRoot: string;
-    beforeClone: () => Promise<void>;
   },
 ): Promise<void> {
   const { commitSha, repoDir, repoRoot } = params;
-  const cached = await isDirectory(repoRoot);
-  if (cached && !params.proveAnonymously) return;
-  if (!cached) await params.beforeClone();
-  await mkdir(repoDir, { recursive: true });
-  const staging = join(repoDir, `.${commitSha}.${randomSuffix()}`);
-  building.add(staging);
+  if (!params.provePin && (await isDirectory(repoRoot))) return;
+  // Both a clone and a pin's proof stage objects: room for them is held
+  // in the cache's bound until they are done.
+  const releaseRoom = await reserveStaging({
+    cacheDir: params.cacheDir,
+    maxBytes: params.maxBytes,
+    bytes: params.stagingMaxBytes,
+  });
   try {
-    if (cached) {
-      // The commit, to depth one, into an empty store: the remote serves it
-      // anonymously, or the cached tree is not read.
-      await fetchCommit({
+    // A concurrent clone of the same key may have finished while we waited.
+    const cached = await isDirectory(repoRoot);
+    if (cached && !params.provePin) return;
+    await mkdir(repoDir, { recursive: true });
+    const staging = join(repoDir, `.${commitSha}.${randomSuffix()}`);
+    building.add(staging);
+    try {
+      if (cached) {
+        // The commit, to depth one, into an empty store: the remote serves
+        // it with these credentials, or the cached tree is not read.
+        await fetchCommit({
+          ...params,
+          directory: staging,
+          depth: 1,
+          maxBytes: params.stagingMaxBytes,
+        });
+        return;
+      }
+      await clone({
         ...params,
         directory: staging,
-        depth: 1,
         maxBytes: params.stagingMaxBytes,
       });
-      return;
-    }
-    await clone({
-      ...params,
-      directory: staging,
-      maxBytes: params.stagingMaxBytes,
-    });
-    // Read-only before the rename: a checkout under its key is never writable.
-    await makeReadOnly(staging);
-    try {
-      await rename(staging, repoRoot);
-    } catch (error) {
-      if (!(await isDirectory(repoRoot))) throw error;
+      // Read-only before the rename: a checkout under its key is never writable.
+      await makeReadOnly(staging);
+      try {
+        await rename(staging, repoRoot);
+      } catch (error) {
+        if (!(await isDirectory(repoRoot))) throw error;
+      }
+    } finally {
+      try {
+        if (await isDirectory(staging)) await removeTree(staging);
+      } finally {
+        building.delete(staging);
+      }
     }
   } finally {
-    if (await isDirectory(staging)) await removeTree(staging);
-    building.delete(staging);
+    releaseRoom();
   }
 }
 
@@ -455,6 +462,13 @@ async function ensureCheckout(
 const leases = new Map<string, number>();
 /** Clones this process is building, by staging directory. */
 const building = new Set<string>();
+/**
+ * Room held in a cache's bound for clones and proofs being staged, by cache
+ * root, with the stagings waiting for room. Trims leave it free.
+ */
+const stagings = new Map<string, { bytes: number; waiters: (() => void)[] }>();
+/** Each cache root's evictions and reservations, one at a time. */
+const cacheLocks = new Map<string, Promise<unknown>>();
 /** A cached checkout never changes, so its size is measured once. */
 const checkoutBytes = new Map<string, number>();
 /**
@@ -488,15 +502,87 @@ function leaseCheckout(root: string, onLastRelease: () => void): () => void {
   };
 }
 
+function withCacheLock<T>(cacheDir: string, task: () => Promise<T>) {
+  const run = (cacheLocks.get(cacheDir) ?? Promise.resolve()).then(task);
+  const tail = run.catch(() => {});
+  cacheLocks.set(cacheDir, tail);
+  void tail.then(() => {
+    if (cacheLocks.get(cacheDir) === tail) cacheLocks.delete(cacheDir);
+  });
+  return run;
+}
+
+/** Evicts down to `maxBytes` less the staging room held; the cache's bytes left. */
+function trimCache(params: { cacheDir: string; maxBytes: number }) {
+  return withCacheLock(params.cacheDir, () => evictLogged(params));
+}
+
+/** A cache that could not be trimmed is used as it is, as before a trim. */
+function evictLogged(params: {
+  cacheDir: string;
+  maxBytes: number;
+}): Promise<number> {
+  return evictOverBudget(params.cacheDir, params.maxBytes).catch((error) => {
+    logger.warn({ err: error }, "[dreamer] Could not trim the repo cache");
+    return 0;
+  });
+}
+
 /**
- * Removes the least recently used checkouts until the cache fits `maxBytes`,
- * skipping the ones leased. Leased checkouts may keep it above the bound.
- * Only what the cache named is touched: the folder may hold other things.
+ * Holds `bytes` of the cache's bound for one staging, evicting to make
+ * room, until the returned release. Concurrent stagings of one cache root
+ * share its bound: one that does not fit beside the others waits for them.
+ * A lone staging always goes ahead, as leased checkouts may keep the cache
+ * over its bound and no wait would free them.
+ */
+async function reserveStaging(params: {
+  cacheDir: string;
+  maxBytes: number;
+  bytes: number;
+}): Promise<() => void> {
+  const { cacheDir, maxBytes, bytes } = params;
+  for (;;) {
+    // Wrapped: a promise returned from the locked task would hold the lock.
+    const turn = await withCacheLock(cacheDir, async () => {
+      const cached = await evictLogged({
+        cacheDir,
+        maxBytes: maxBytes - bytes,
+      });
+      const held = stagings.get(cacheDir) ?? { bytes: 0, waiters: [] };
+      if (held.bytes > 0 && cached + held.bytes + bytes > maxBytes)
+        return {
+          wait: new Promise<void>((resolve) => held.waiters.push(resolve)),
+        };
+      held.bytes += bytes;
+      stagings.set(cacheDir, held);
+      return null;
+    });
+    if (turn === null) break;
+    await turn.wait;
+  }
+  let released = false;
+  return () => {
+    const held = stagings.get(cacheDir);
+    if (released || !held) return;
+    released = true;
+    held.bytes -= bytes;
+    const waiters = held.waiters.splice(0);
+    if (held.bytes === 0) stagings.delete(cacheDir);
+    for (const wake of waiters) wake();
+  };
+}
+
+/**
+ * Removes the least recently used checkouts until the cache fits `maxBytes`
+ * less the room held for stagings, skipping the ones leased. Leased
+ * checkouts may keep it above the bound. Only what the cache named is
+ * touched: the folder may hold other things. Returns the bytes left.
  */
 async function evictOverBudget(
   cacheDir: string,
   maxBytes: number,
-): Promise<void> {
+): Promise<number> {
+  const target = maxBytes - (stagings.get(cacheDir)?.bytes ?? 0);
   const cached: { root: string; usedAtMs: number; bytes: number }[] = [];
   const repoEntries = await readdir(cacheDir, { withFileTypes: true }).catch(
     (error: NodeJS.ErrnoException) => {
@@ -532,12 +618,13 @@ async function evictOverBudget(
   }
   let total = cached.reduce((sum, { bytes }) => sum + bytes, 0);
   for (const entry of cached.sort((a, b) => a.usedAtMs - b.usedAtMs)) {
-    if (total <= maxBytes) return;
+    if (total <= target) break;
     if (leases.has(entry.root)) continue;
     await removeCheckout(entry.root);
     checkoutBytes.delete(entry.root);
     total -= entry.bytes;
   }
+  return total;
 }
 
 async function treeBytes(root: string): Promise<number> {
@@ -602,18 +689,14 @@ async function clone(params: {
   const { directory, git, maxBytes } = params;
   const local = { timeoutMs: LOCAL_GIT_TIMEOUT_MS };
   await fetchCommit({ ...params, depth: HISTORY_DEPTH });
-  const listing = await git(
-    ["-C", directory, "ls-tree", "-r", "-l", "-z", params.commitSha],
-    local,
-  );
-  const treeSize = listing
-    .split("\0")
-    .reduce(
-      (sum, line) =>
-        sum + (Number(/^\S+ blob \S+\s+(\d+)\t/.exec(line)?.[1]) || 0),
-      0,
-    );
-  if ((await treeBytes(directory)) + treeSize > maxBytes)
+  // A listing can dwarf the blobs it sizes: it is tallied as it streams.
+  const room = maxBytes - (await treeBytes(directory));
+  const tally = new BlobBytesTally();
+  await git(["-C", directory, "ls-tree", "-r", "-l", "-z", params.commitSha], {
+    ...local,
+    onStdout: (chunk) => tally.push(chunk) > room,
+  });
+  if (tally.bytes > room)
     throw new Error("The checkout would exceed the cache's room for a clone");
   await git(
     [
@@ -643,7 +726,7 @@ async function fetchCommit(params: {
   commitSha: string;
   git: GitRun;
   depth: number;
-  maxBytes?: number;
+  maxBytes: number;
 }): Promise<void> {
   const { directory, git, maxBytes } = params;
   await git(["init", "--quiet", directory], {
@@ -668,11 +751,35 @@ async function fetchCommit(params: {
     ],
     {
       timeoutMs: FETCH_TIMEOUT_MS,
-      ...(maxBytes === undefined
-        ? {}
-        : { exceeds: async () => (await treeBytes(directory)) > maxBytes }),
+      exceeds: async () => (await treeBytes(directory)) > maxBytes,
     },
   );
+}
+
+/**
+ * The blob bytes of a `git ls-tree -r -l -z` listing, fed in chunks as it
+ * streams: a record may be split anywhere between two chunks.
+ * @public — exported for testability
+ */
+export class BlobBytesTally {
+  bytes = 0;
+  private carry = Buffer.alloc(0);
+
+  /** Adds a chunk's whole records; returns the bytes so far. */
+  push(chunk: Buffer): number {
+    const data = this.carry.length ? Buffer.concat([this.carry, chunk]) : chunk;
+    let start = 0;
+    for (let end = data.indexOf(0); end !== -1; end = data.indexOf(0, start)) {
+      const record = data.subarray(start, end);
+      // `<mode> <type> <object> <size>\t<path>`: only the header is decoded.
+      const header = record.subarray(0, record.indexOf(9)).toString("latin1");
+      this.bytes += Number(/^\S+ blob \S+\s+(\d+)$/.exec(header)?.[1] ?? 0);
+      start = end + 1;
+    }
+    // Copied: the carry would otherwise pin the whole chunk.
+    this.carry = Buffer.from(data.subarray(start));
+    return this.bytes;
+  }
 }
 
 /** The agent reads the checkout; nothing writes to it once cached. */
@@ -726,7 +833,7 @@ export async function isolatedGitEnv(params: {
 }): Promise<NodeJS.ProcessEnv> {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
-    if (!/^(GIT_|SSH_)/.test(key)) env[key] = value;
+    if (!/^(GIT_|SSH_)/.test(key) || GIT_CA_SETTINGS.has(key)) env[key] = value;
   const home = await emptyHome();
   const config: Array<readonly [string, string]> = [
     // An empty value clears any helper configured before it.
@@ -758,15 +865,34 @@ export async function isolatedGitEnv(params: {
   return env;
 }
 
-let home: Promise<string> | undefined;
+/**
+ * A private CA, as a GitHub Enterprise host may use, is trusted only through
+ * these. They add trust, never a credential or a skipped check.
+ */
+const GIT_CA_SETTINGS = new Set(["GIT_SSL_CAINFO", "GIT_SSL_CAPATH"]);
 
-function emptyHome(): Promise<string> {
-  home ??= (async () => {
-    const dir = await mkdtemp(join(tmpdir(), "archestra-dreamer-git-home-"));
-    await chmod(dir, 0o500);
-    return dir;
-  })();
-  return home;
+const emptyHome = memoizedUntilFailure(async () => {
+  const dir = await mkdtemp(join(tmpdir(), "archestra-dreamer-git-home-"));
+  await chmod(dir, 0o500);
+  return dir;
+});
+
+/**
+ * `make`'s first result, shared by every call; a failure is not kept, so a
+ * passing fault (a full temp disk) does not fail the process's later calls.
+ * @public — exported for testability
+ */
+export function memoizedUntilFailure<T>(
+  make: () => Promise<T>,
+): () => Promise<T> {
+  let made: Promise<T> | undefined;
+  return () => {
+    made ??= make().catch((error) => {
+      made = undefined;
+      throw error;
+    });
+    return made;
+  };
 }
 
 /**
@@ -774,8 +900,13 @@ function emptyHome(): Promise<string> {
  * prompt. With a token, every command sends it as a basic-auth header
  * through git's environment config, which neither the process list nor
  * `.git/config` shows.
+ * @public — exported for testability
  */
-function gitRunner(token: string | null, url: string): GitRun {
+export function gitRunner(params: {
+  token: string | null;
+  url: string;
+}): GitRun {
+  const { token, url } = params;
   const protocol = new URL(url).protocol.replace(/:$/, "");
   const env = isolatedGitEnv({
     protocols: [protocol],
@@ -791,61 +922,82 @@ function gitRunner(token: string | null, url: string): GitRun {
   return async (args, options) => {
     const childEnv = await env;
     return new Promise((resolve, reject) => {
+      // A group of its own, so a stop reaches git's transport helpers too:
+      // they inherit its stderr, and one left running would hold it open.
       const child = spawn("git", args, {
         env: childEnv,
         stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
       });
       const stdout: Buffer[] = [];
       let stderr = "";
-      let exceeded = false;
-      const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs);
-      const { exceeds } = options;
+      let settled = false;
+      const settle = (outcome: { output: string } | { error: Error }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearInterval(watch);
+        if ("error" in outcome) reject(outcome.error);
+        else resolve(outcome.output);
+      };
+      // Settled at once: a helper the kill missed must not hold the caller.
+      const stop = (error: Error) => {
+        killGroup(child);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle({ error });
+      };
+      const overRoom = () =>
+        stop(new Error("The clone exceeded the cache's room for it"));
+      const timer = setTimeout(
+        () => stop(new Error(`git timed out after ${options.timeoutMs} ms`)),
+        options.timeoutMs,
+      );
+      const { exceeds, onStdout } = options;
       const watch = exceeds
         ? setInterval(() => {
             void exceeds().then(
               (over) => {
-                if (!over) return;
-                exceeded = true;
-                child.kill("SIGKILL");
+                if (over) overRoom();
               },
               () => {},
             );
           }, GROWTH_CHECK_MS)
         : undefined;
-      const stop = () => {
-        clearTimeout(timer);
-        clearInterval(watch);
-      };
-      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (!onStdout) stdout.push(chunk);
+        else if (!settled && onStdout(chunk)) overRoom();
+      });
       child.stderr.on("data", (chunk: Buffer) => {
         if (stderr.length < MAX_STDERR_BYTES) stderr += chunk.toString("utf8");
       });
-      child.once("error", (error) => {
-        stop();
-        reject(error);
-      });
+      child.once("error", (error) => settle({ error }));
       child.once("close", (code, signal) => {
-        stop();
         if (code === 0) {
-          resolve(Buffer.concat(stdout).toString("utf8"));
-          return;
-        }
-        if (exceeded) {
-          reject(new Error("The clone exceeded the cache's room for it"));
+          settle({ output: Buffer.concat(stdout).toString("utf8") });
           return;
         }
         const detail = (
           token ? stderr.replaceAll(token, "***") : stderr
         ).trim();
-        reject(
-          new GitError(
+        settle({
+          error: new GitError(
             `git exited with ${code ?? signal}: ${detail}`,
             /could not read Username|terminal prompts disabled|Authentication failed|Repository not found/i.test(
               stderr,
             ),
           ),
-        );
+        });
       });
     });
   };
+}
+
+function killGroup(child: ChildProcess): void {
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    // The group is gone already.
+  }
 }

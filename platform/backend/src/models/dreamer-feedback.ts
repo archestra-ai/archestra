@@ -7,12 +7,20 @@ import type {
   DreamerScope,
 } from "@/types/dreamer";
 import type { DreamerPieceId } from "./dreamer-evidence";
+import { insightTeam, proposalTeam } from "./dreamer-visibility";
 
 /**
  * What people said `bad` to, for the Curator of one (scope, canonical repo).
  * It is the organization's, never one person's: everyone's dismissals in that
  * scope count. A label from before labels kept their item's scope is left
  * out: where it belongs is unknown.
+ *
+ * The text of a rejection (the item's and the reason) reaches the Curator's
+ * agent, whose proposal others read: in the `team` scope it is kept only
+ * while its item is still the team's now (`insightTeam`, `proposalTeam`),
+ * not as it was when labeled. An item that became personal (its evidence was
+ * withdrawn) or is gone gives none; its dismissal, which carries pieces
+ * only, still counts.
  */
 export const dreamerFeedback = {
   async forCuratorScope(params: {
@@ -42,6 +50,10 @@ export const dreamerFeedback = {
         changeKind: proposals.changeKind,
         proposalTarget: proposals.target,
         insightWhat: insights.what,
+        targetTeam: sql<boolean>`coalesce(case ${labels.targetType}
+          when 'insight' then ${insights.id} is not null and ${insightTeam()}
+          when 'proposal' then ${proposals.id} is not null and ${proposalTeam()}
+        end, false)`,
       })
       .from(labels)
       .leftJoin(
@@ -78,6 +90,7 @@ export const dreamerFeedback = {
           : [],
       ),
       rejected: rows
+        .filter((row) => params.scope !== "team" || row.targetTeam)
         .slice(0, params.limit ?? REJECTED_EDITS_LIMIT)
         .map((row) => ({
           targetType: row.targetType,

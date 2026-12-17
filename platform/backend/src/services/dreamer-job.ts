@@ -127,6 +127,7 @@ class DreamerJob {
       const scope: RunScope = {
         runId: run.id,
         claim,
+        task: params.task,
         organizationId: run.organizationId,
         // The run's day, the same on every attempt: windows end on it.
         now: run.startedAt.toISOString().slice(0, 10),
@@ -153,6 +154,7 @@ class DreamerJob {
             id: run.id,
             error: "The run kept losing the evidence it read",
             claim: null,
+            task: params.task,
           });
           return this.deleteOrphanBatches({ endedRunId: run.id });
         }
@@ -167,6 +169,7 @@ class DreamerJob {
           id: run.id,
           error: message,
           claim,
+          task: params.task,
         });
         // The claim went meanwhile: a retraction scrubbed the run (then it
         // starts again, as above) or another worker took it.
@@ -176,6 +179,7 @@ class DreamerJob {
             id: run.id,
             error: "The run kept losing the evidence it read",
             claim: null,
+            task: params.task,
           });
         }
         return this.deleteOrphanBatches({ endedRunId: run.id });
@@ -232,6 +236,7 @@ class DreamerJob {
       const saved = await DreamerRunModel.saveState({
         id: scope.runId,
         claim: scope.claim,
+        task: scope.task,
         state,
         records: "evidence" in state ? Object.keys(state.evidence) : [],
         addTokens,
@@ -274,6 +279,7 @@ class DreamerJob {
         await DreamerRunModel.startMining({
           id: scope.runId,
           claim: scope.claim,
+          task: scope.task,
           sessions: codingSessionIds.length,
         });
         state = batch;
@@ -297,6 +303,7 @@ class DreamerJob {
               !(await DreamerRunModel.touch({
                 id: scope.runId,
                 claim: scope.claim,
+                task: scope.task,
               }))
             ) {
               throw new RunScrubbedError();
@@ -361,6 +368,7 @@ class DreamerJob {
     const held = { id: scope.runId, claim: scope.claim };
     await DreamerRunModel.startMining({
       ...held,
+      task: scope.task,
       sessions: params.codingSessionIds.length,
     });
     if (params.codingSessionIds.length === 0) return;
@@ -744,6 +752,7 @@ class DreamerJob {
     const saved = await DreamerRunModel.saveOutput({
       runId: scope.runId,
       claim: scope.claim,
+      task: scope.task,
       organizationId: scope.organizationId,
       evidence: state.evidence,
       // An earlier insight gets only the entries this run added to it.
@@ -845,6 +854,11 @@ const NO_EMBEDDINGS =
 type RunScope = {
   runId: string;
   claim: string;
+  /**
+   * The claim of the run's task: the run's every checkpoint, publication and
+   * failure is written only while it holds the task (`DreamerRunModel`).
+   */
+  task?: TaskClaim;
   organizationId: string;
   /** The UTC day the run started, `YYYY-MM-DD`. */
   now: string;

@@ -21,7 +21,11 @@ import type { CanonicalRepo } from "@/services/dreamer-canonical-repo";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import {
+  BlobBytesTally,
+  gitRunner,
+  isolatedGitEnv,
   materializeRepoCheckout,
+  memoizedUntilFailure,
   type RepoRemote,
 } from "./dreamer-repo-checkout";
 
@@ -303,6 +307,108 @@ describe("materializeRepoCheckout", () => {
     expect(resumed).toMatchObject({ kind: "abstain" });
   });
 
+  test("a pinned commit cached through the App is proven with the App's current token too", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { app, installationId } = await makeGithubApp(organizationId);
+    server.use(
+      http.post(
+        `https://api.github.com/app/installations/${installationId}/access_tokens`,
+        () =>
+          HttpResponse.json({
+            token: "ghs_token",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
+      ),
+      http.get("https://api.github.com/repos/acme/widgets", () =>
+        HttpResponse.json({ id: 4242, private: true }),
+      ),
+    );
+    const settings = { githubAppConfigId: app, repoAllowlist: [WIDGETS] };
+    const original = await sourceRepo(2);
+    const first = await materializeRepoCheckout(
+      { organizationId, repo: WIDGETS, settings },
+      { cacheDir, remoteUrlOf: localRemote(original) },
+    );
+    if (first.kind !== "checkout") throw new Error(first.reason);
+    first.release();
+    const resume = (source: string) =>
+      materializeRepoCheckout(
+        { organizationId, repo: WIDGETS, settings, commitSha: first.commitSha },
+        { cacheDir, remoteUrlOf: localRemote(source) },
+      );
+
+    // The name now belongs to another repository the App also covers.
+    const reused = await sourceRepo(0);
+    commit(reused, "another repository");
+    const onReused = await resume(reused);
+    const onOriginal = await resume(original);
+
+    expect(onReused).toMatchObject({ kind: "abstain" });
+    expect(onOriginal).toMatchObject({
+      kind: "checkout",
+      repoRoot: first.repoRoot,
+    });
+  });
+
+  test("concurrent clones share the cache's room: one that does not fit waits for the other", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const source = await sourceRepo(3);
+    const shas = [
+      gitOut(source, "rev-parse", "HEAD~1"),
+      gitOut(source, "rev-parse", "HEAD~2"),
+    ];
+    const stagingMaxBytes = 1024 ** 2;
+    const cloneBoth = async (cacheMaxBytes: number) => {
+      const log = join(scratch, `serves-${randomUUID()}.log`);
+      // Each fetch's upload-pack logs when it starts and ends.
+      const helper = join(scratch, `slow-${randomUUID()}.sh`);
+      await writeFile(
+        helper,
+        [
+          `echo start >> ${log}`,
+          "sleep 1",
+          `git -c uploadpack.allowAnySHA1InWant=true upload-pack ${source}`,
+          `echo end >> ${log}`,
+          "",
+        ].join("\n"),
+      );
+      const own = join(scratch, `cache-${randomUUID()}`);
+      const results = await Promise.all(
+        shas.map((commitSha) =>
+          materializeRepoCheckout(
+            { organizationId, repo: WIDGETS, settings: NO_ACCESS, commitSha },
+            {
+              cacheDir: own,
+              cacheMaxBytes,
+              stagingMaxBytes,
+              remoteUrlOf: () => `ext::sh ${helper}`,
+            },
+          ),
+        ),
+      );
+      return {
+        kinds: results.map((result) => result.kind),
+        served: (await readFile(log, "utf8")).trim().split("\n"),
+      };
+    };
+
+    const tight = await cloneBoth(1.5 * stagingMaxBytes);
+    const roomy = await cloneBoth(3 * stagingMaxBytes);
+
+    expect(tight).toEqual({
+      kinds: ["checkout", "checkout"],
+      served: ["start", "end", "start", "end"],
+    });
+    expect(roomy).toEqual({
+      kinds: ["checkout", "checkout"],
+      served: ["start", "start", "end", "end"],
+    });
+  });
+
   test("a clone that outgrows the room the cache leaves it stops, and leaves nothing behind", async ({
     makeOrganization,
   }) => {
@@ -578,7 +684,113 @@ describe("materializeRepoCheckout", () => {
   });
 });
 
+describe("gitRunner", () => {
+  test("a timeout stops git with its transport helper and returns at the deadline", async () => {
+    const pidFile = join(scratch, "helper.pid");
+    // The helper keeps git's stderr open; killing git alone would not close it.
+    const helper = join(scratch, "hang.sh");
+    await writeFile(helper, `echo $$ > ${pidFile}\nexec sleep 30\n`);
+    const url = `ext::sh ${helper}`;
+    const started = Date.now();
+
+    await expect(
+      gitRunner({ token: null, url })(["ls-remote", "--", url, "HEAD"], {
+        timeoutMs: 1_000,
+      }),
+    ).rejects.toThrow(/timed out/);
+
+    expect(Date.now() - started).toBeLessThan(5_000);
+    const pid = (await readFile(pidFile, "utf8")).trim();
+    await expect.poll(() => isRunning(pid), { timeout: 2_000 }).toBe(false);
+  });
+});
+
+describe("BlobBytesTally", () => {
+  test("sums a listing's blobs however its records are split between chunks", async () => {
+    const source = await sourceRepo(1);
+    await mkdir(join(source, "dir"));
+    await writeFile(join(source, "dir", "twelve bytes"), "x".repeat(12));
+    git(source, "add", "dir");
+    git(source, "commit", "--quiet", "-m", "dir");
+    const listing = execFileSync("git", ["ls-tree", "-r", "-l", "-z", "HEAD"], {
+      cwd: source,
+      env: gitFreeEnv(),
+    });
+    // The counter holds "1": one byte, plus the twelve.
+    const total = 13;
+
+    for (let split = 0; split <= listing.length; split++) {
+      const tally = new BlobBytesTally();
+      tally.push(listing.subarray(0, split));
+      expect(tally.push(listing.subarray(split))).toBe(total);
+    }
+    const byteByByte = new BlobBytesTally();
+    for (const byte of listing) byteByByte.push(Buffer.from([byte]));
+    expect(byteByByte.bytes).toBe(total);
+  });
+});
+
+describe("memoizedUntilFailure", () => {
+  test("retries after a failure, then keeps the first success", async () => {
+    let calls = 0;
+    const make = memoizedUntilFailure(async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("temp disk full");
+      return `home-${calls}`;
+    });
+
+    await expect(make()).rejects.toThrow("temp disk full");
+    expect(await make()).toBe("home-2");
+    expect(await make()).toBe("home-2");
+    expect(calls).toBe(2);
+  });
+});
+
+describe("isolatedGitEnv", () => {
+  test("keeps the host's CA settings and drops its other git and TLS overrides", async () => {
+    const host = {
+      GIT_SSL_CAINFO: "/etc/ssl/corp-ca.pem",
+      GIT_SSL_CAPATH: "/etc/ssl/corp",
+      SSL_CERT_FILE: "/etc/ssl/bundle.pem",
+      GIT_SSL_NO_VERIFY: "1",
+      GIT_SSL_CERT: "/secret/client.pem",
+      GIT_SSL_KEY: "/secret/client.key",
+    };
+    const saved = Object.fromEntries(
+      Object.keys(host).map((key) => [key, process.env[key]]),
+    );
+    Object.assign(process.env, host);
+    let env: NodeJS.ProcessEnv;
+    try {
+      env = await isolatedGitEnv({});
+    } finally {
+      for (const [key, value] of Object.entries(saved)) restoreEnv(key, value);
+    }
+
+    expect(env).toMatchObject({
+      GIT_SSL_CAINFO: host.GIT_SSL_CAINFO,
+      GIT_SSL_CAPATH: host.GIT_SSL_CAPATH,
+      SSL_CERT_FILE: host.SSL_CERT_FILE,
+    });
+    expect(env.GIT_SSL_NO_VERIFY).toBeUndefined();
+    expect(env.GIT_SSL_CERT).toBeUndefined();
+    expect(env.GIT_SSL_KEY).toBeUndefined();
+  });
+});
+
 // ===== Helpers =====
+
+/** Alive and not a zombie waiting to be reaped. */
+function isRunning(pid: string): boolean {
+  try {
+    const state = execFileSync("ps", ["-o", "stat=", "-p", pid], {
+      encoding: "utf8",
+    }).trim();
+    return state !== "" && !state.startsWith("Z");
+  } catch {
+    return false;
+  }
+}
 
 function restoreEnv(key: string, value: string | undefined) {
   if (value === undefined) delete process.env[key];

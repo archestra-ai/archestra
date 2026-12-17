@@ -2,15 +2,15 @@
 //! does. Each step that changes something runs the program itself as a
 //! child with no window ([`Program`]): a click does what the command does,
 //! and a run that crashes cannot take the tray icon down. Nothing asks
-//! first: the run gets `--yes`, and its end is a notification. A connect, a
+//! first: the run gets `--yes`, and its end shows in the menu. A connect, a
 //! sign-in and a disconnect run with `--events` and show their steps in the
-//! submenu of their app ([`super::status`]); the step that waits for the
-//! person (the code of the approval, the sign-in) is a notification too.
+//! submenu of their app ([`super::status`]), with the step that waits for
+//! the person (the code of the approval, the sign-in). The tray icon shows
+//! no notifications: a notice goes to the log ([`log_notice`]).
 //!
 //! The seams are traits ([`Program`], [`Desktop`], [`AtLogin`]), so that
 //! the tests run every action with recorders on every system.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -65,8 +65,8 @@ pub struct TextQuestion {
     pub note: Option<String>,
     pub yes: String,
     pub no: String,
-    /// What a desktop that has no such window says in a notification: the
-    /// command that does the same.
+    /// What a desktop that has no such window notes in the log: the command
+    /// that does the same.
     pub otherwise: String,
 }
 
@@ -90,8 +90,8 @@ pub struct FileQuestion {
     /// The files it shows: what a person reads, and the pattern of the
     /// names (`*`: every file). The first one is chosen.
     pub filters: Vec<(String, String)>,
-    /// What a desktop that has no such dialog says in a notification: the
-    /// command that does the same.
+    /// What a desktop that has no such dialog notes in the log: the command
+    /// that does the same.
     pub otherwise: String,
 }
 
@@ -106,21 +106,30 @@ pub struct ListQuestion {
     pub rows: Vec<String>,
     pub yes: String,
     pub no: String,
-    /// What a desktop that has no such dialog says in a notification: the
-    /// command that does the same.
+    /// What a desktop that has no such dialog notes in the log: the command
+    /// that does the same.
     pub otherwise: String,
 }
 
-/// A notification.
+/// What the tray icon has to say about a run: a failure, a warning, the
+/// command that does what this desktop cannot. The tray icon shows no
+/// notifications or banners on any system: [`log_notice`] writes each
+/// notice to the log, and the menu shows the state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     pub text: String,
-    /// Something did not work: the notification says so by its icon.
+    /// Something did not work.
     pub failed: bool,
 }
 
+/// Writes `notice` to the log of the tray icon: the one place it goes. The
+/// tray icon shows no notifications or banners.
+pub fn log_notice(notice: &Notice) {
+    tracing::info!(text = %notice.text, failed = notice.failed, "a notice");
+}
+
 impl Notice {
-    /// A notification with a text and nothing more.
+    /// A notice with a text and nothing more.
     pub fn plain(text: String) -> Self {
         Self {
             text,
@@ -140,7 +149,7 @@ impl Notice {
     }
 }
 
-/// The dialogs, the notifications and the browser.
+/// The dialogs, the notices and the browser.
 pub trait Desktop {
     /// A text with an OK button.
     fn tell(&self, text: &str);
@@ -158,12 +167,13 @@ pub trait Desktop {
         self.notify(Notice::plain(question.otherwise.clone()));
         None
     }
+    /// A notice: it goes to the log ([`log_notice`]). No system shows it.
     fn notify(&self, notice: Notice);
     /// Opens an address in the default browser. `false`: it did not open.
     fn open(&self, url: &str) -> bool;
     /// The status of `tracked` changed. The menu shows its steps the next
-    /// time it opens; a step that waits for the person (the code to compare
-    /// with the browser, the sign-in) is a notification ([`Prompts`]).
+    /// time it opens, with the step that waits for the person (the code to
+    /// compare with the browser, the sign-in).
     fn status_changed(&self, tracked: &Arc<Tracked>) {
         let _ = tracked;
     }
@@ -179,33 +189,6 @@ pub trait Desktop {
     fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
         let _ = dialog;
         None
-    }
-}
-
-/// The steps that waited for the person, by run: a desktop whose
-/// notifications cannot be replaced sends each one once.
-#[derive(Debug, Default)]
-pub struct Prompts {
-    sent: Mutex<HashMap<String, String>>,
-}
-
-impl Prompts {
-    /// The notification of the step of `tracked` that waits for the person
-    /// (the code to compare with the browser, the sign-in), when it is new.
-    pub fn notice(&self, tracked: &Tracked) -> Option<Notice> {
-        let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(prompt) = tracked.status().prompt() else {
-            sent.remove(tracked.key());
-            return None;
-        };
-        let text = format!("{}\n{}", prompt.title, prompt.body)
-            .trim_end()
-            .to_owned();
-        if sent.get(tracked.key()) == Some(&text) {
-            return None;
-        }
-        sent.insert(tracked.key().to_owned(), text.clone());
-        Some(Notice::plain(text))
     }
 }
 
@@ -1207,39 +1190,6 @@ fn is_connected(home: &Path, name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The notification of a tray icon that a double-click on the downloaded
-/// program started.
-pub fn set_up_notice(home: &Path) -> Notice {
-    let product = current(home).map_or_else(|| PRODUCT.to_owned(), |context| product_of(&context));
-    Notice {
-        text: format!(
-            "{product} is set up. It is in {}: press Connect on the Connect page, or use the icon.",
-            super::PLACE
-        ),
-        failed: false,
-    }
-}
-
-/// The notification of a tray icon that started from a new program: an
-/// update finished, whichever updater installed it (the tray icon,
-/// `archestra` in the background, `archestra update`). Updates run with no
-/// one watching, so this one notifies though it went well; a run that the
-/// person started and that went well shows only in the menu.
-pub fn updated_notice(home: &Path) -> Notice {
-    let product = current(home).map_or_else(|| PRODUCT.to_owned(), |context| product_of(&context));
-    Notice::plain(End::updated(&product, Some(PROGRAM_VERSION)).text)
-}
-
-/// The notification of a tray icon that a person started again from the
-/// apps of the system while it runs.
-pub fn running_notice(home: &Path) -> Notice {
-    let product = current(home).map_or_else(|| PRODUCT.to_owned(), |context| product_of(&context));
-    Notice {
-        text: format!("{product} is running. Its icon is in {}.", super::PLACE),
-        failed: false,
-    }
-}
-
 /// `archestra connect [<app>] --yes --context <name>`. The end is read from
 /// the receipts: a connect that the person did not approve in the browser
 /// also ends with 0.
@@ -1393,9 +1343,8 @@ fn watched(seams: &Seams<'_>, arguments: &[&str], cancel: &Cancel, tracked: &Arc
     })
 }
 
-/// The end of a run: the menu shows it. Only a run that failed is also a
-/// notification, with the lines of the run: the person started the run,
-/// so one that went well needs no message.
+/// The end of a run: the menu shows it. A run that failed is also a notice
+/// in the log, with the lines of the run.
 fn end(seams: &Seams<'_>, tracked: &Arc<Tracked>, outcome: End, cancelled: bool) {
     let (text, failed) = (outcome.text.clone(), outcome.failed);
     tracked.update(|status| status.finish(outcome, cancelled));
@@ -1410,7 +1359,7 @@ fn failure(tracked: &Tracked) -> Option<String> {
     tracked.status().failure().map(|text| plain(&text))
 }
 
-/// Another run is in work: a notification says so. The menu shows the
+/// Another run is in work: a notice in the log says so. The menu shows the
 /// steps of a run of the app.
 fn busy(seams: &Seams<'_>) {
     seams.desktop.notify(Notice::warning(BUSY.to_owned()));
@@ -1458,8 +1407,7 @@ enum Disconnected {
     Yes,
     /// The app is still connected: why, as the run said it.
     No(Option<String>),
-    /// The person cancelled the run: its notification says what came of
-    /// it.
+    /// The person cancelled the run: its notice says what came of it.
     Cancelled,
 }
 
@@ -1700,7 +1648,7 @@ fn operate(operation: &Operation<'_>, said: Option<Said>, seams: &Seams<'_>) -> 
         .map(|line| plain(line))
         .collect();
     // A connect needs no answer of the deployment when no client moves: it
-    // is the connected one then, and the notification says whether it answers,
+    // is the connected one then, and the end says whether it answers,
     // as the menu says it after the next check. A connect that moved a
     // client had the answer.
     let unanswered = ran.succeeded()
@@ -1786,7 +1734,7 @@ fn keeps_setup(home: &Path, context: &Context, app: &App) -> bool {
 }
 
 /// `archestra bridge start` ([`Job::BridgeStart`]) or `archestra bridge
-/// stop`. A failure is a notification; a success the menu shows.
+/// stop`. A failure is a notice in the log; the menu shows the end.
 ///
 /// A start that the person cancelled is neither: they ended it, and the
 /// menu shows the MCP bridge as it was before. Nothing is taken back: a
@@ -1852,7 +1800,7 @@ pub fn update_pending(
 /// The update that the tray icon starts by itself: `archestra update
 /// --events`, with its steps in the status of the update. When the program
 /// in `~/.archestra/bin` is then another one than this, the tray icon
-/// starts again from it. One that fails is a notification.
+/// starts again from it. One that fails is a notice in the log.
 pub fn update_by_itself(seams: &Seams<'_>) -> After {
     let Some(_running) = seams.runs.begin(Job::Update, Cancel::default()) else {
         return After::Nothing;
@@ -1864,12 +1812,6 @@ pub fn update_by_itself(seams: &Seams<'_>) -> After {
         .put(UPDATE_KEY, RunStatus::update(&product));
     seams.desktop.run_started(&tracked);
     install_update(&tracked, seams)
-}
-
-/// What the tray icon says when an update is installed and it could not
-/// start again from it.
-pub fn restart_to_use(product: &str) -> String {
-    format!("The update is installed. Quit and start {product} again to use it.")
 }
 
 /// Runs the update in its status.
@@ -1885,16 +1827,15 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     if !ran.succeeded() {
         let reason = update_failure(&tracked.status(), &ran);
         if installed_another(seams) {
-            // The program is in place, and what came after it failed. The
-            // next check starts the tray icon again from it: a start now
-            // would take the notification away before it is read.
+            // The program is in place, and what came after it failed: the
+            // tray icon starts again from it now.
             let version = match tracked.status().found() {
                 Some(Found::Newer(version)) => version,
                 _ => None,
             };
             let outcome = End::updated_with_failure(&product, version.as_deref(), reason);
             end(seams, tracked, outcome, false);
-            return After::Nothing;
+            return After::Restart;
         }
         end(seams, tracked, End::update_failed(reason), false);
         return After::AskAgain;
@@ -1934,8 +1875,8 @@ fn update_failure(status: &RunStatus, ran: &Ran) -> Option<String> {
 }
 
 /// Runs `archestra <arguments>`. What it printed names the product of the
-/// current deployment, as every text of the tray icon does: a dialog and a
-/// notification show these lines.
+/// current deployment, as every text of the tray icon does: a dialog and the
+/// log show these lines.
 fn run(seams: &Seams<'_>, arguments: &[&str], cancel: &Cancel) -> Ran {
     run_of(seams, arguments, cancel, None)
 }
@@ -2418,13 +2359,13 @@ fn product_of_app(home: &Path, app: &App) -> String {
         .map_or_else(|| PRODUCT.to_owned(), product_of)
 }
 
-/// A text that the commands also print, for a dialog or a notification:
+/// A text that the commands also print, for a dialog or a notice:
 /// [`plain`], and with the name of the product of the current deployment.
 fn of_a_command(text: &str, home: &Path) -> String {
     branded(&plain(text), &product(home))
 }
 
-/// A text of the commands for a dialog or a notification: without the
+/// A text of the commands for a dialog or a notice: without the
 /// backticks around commands and names.
 fn plain(text: &str) -> String {
     text.replace('`', "")
@@ -5134,9 +5075,6 @@ mod tests {
             &seams,
         );
         perform(&Action::AddContext, &seams);
-        for notice in [set_up_notice(home.path()), running_notice(home.path())] {
-            seams.desktop.notify(notice);
-        }
 
         let mut drawn: Vec<String> = Vec::new();
         for question in person.text_questions.lock().unwrap().iter() {
@@ -5171,7 +5109,6 @@ mod tests {
             "Acme AI did not unlink this device (it did not answer).",
             "Acme AI profile (archestra-context*.json)",
             "The connection was denied in Acme AI. Nothing was changed.",
-            "Acme AI is running.",
         ] {
             assert!(
                 drawn.iter().any(|drawn| drawn.contains(text)),
@@ -5368,9 +5305,9 @@ mod tests {
     }
 
     /// The new program put itself in place, and its start of `archestra` in
-    /// the background failed: the notification says that the program is
-    /// updated, and why the rest failed. The tray icon starts again from
-    /// the new program at its next check, after the person could read it.
+    /// the background failed: the notice says that the program is updated,
+    /// and why the rest failed, and the tray icon starts again from the new
+    /// program at once.
     #[test]
     fn an_update_that_installed_its_program_says_so_when_what_follows_fails() {
         let home = home();
@@ -5397,7 +5334,7 @@ mod tests {
         });
         let person = Person::default();
         let seams = test.seams(&program, &person);
-        assert_eq!(update_by_itself(&seams), After::Nothing);
+        assert_eq!(update_by_itself(&seams), After::Restart);
         assert_eq!(
             person.texts(),
             [
@@ -5548,20 +5485,6 @@ mod tests {
         assert!(runs.quiet());
     }
 
-    /// The first start of a new program says that the update finished,
-    /// with the version of the program, as a notification that is no failure.
-    #[test]
-    fn a_finished_update_is_a_notification_with_the_new_version() {
-        let home = home();
-        assert_eq!(
-            updated_notice(home.path()),
-            Notice {
-                text: format!("Acme AI is updated to version {PROGRAM_VERSION}."),
-                failed: false,
-            }
-        );
-    }
-
     /// What holds a pending update shows in the log once for each change,
     /// and the end of the hold once.
     #[test]
@@ -5676,32 +5599,6 @@ mod tests {
         follow_link("archestra://nothing", &test.seams(&program, &person));
         assert_eq!(person.notices().len(), 1);
         assert!(person.texts()[0].starts_with("archestra cannot open this link: "));
-    }
-
-    #[test]
-    fn the_notices_of_a_new_tray_icon_name_the_product_and_the_version() {
-        let home = home();
-        assert_eq!(
-            set_up_notice(home.path()).text,
-            format!(
-                "Acme AI is set up. It is in {}: press Connect on the Connect page, or use the icon.",
-                super::super::PLACE
-            )
-        );
-        let empty = tempfile::tempdir().expect("home");
-        assert!(
-            set_up_notice(empty.path())
-                .text
-                .starts_with("Archestra is set up.")
-        );
-        // A start from the apps of the system while it runs.
-        assert_eq!(
-            running_notice(home.path()).text,
-            format!(
-                "Acme AI is running. Its icon is in {}.",
-                super::super::PLACE
-            )
-        );
     }
 
     #[test]
@@ -5909,41 +5806,5 @@ mod tests {
             ]
         );
         assert!(person.notices()[0].failed);
-    }
-
-    /// The step that waits for the person is a notification once, and once
-    /// more when it changes or comes again after it was done.
-    #[test]
-    fn a_prompt_is_sent_once_until_it_changes() {
-        const WAITING: &str = r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/approve","code":"ABCD-1234"}"#;
-        let board = Board::default();
-        let prompts = Prompts::default();
-        let tracked = board.put(
-            "claude-code",
-            RunStatus::connect(Some(("claude-code", "Claude Code")), "Acme AI"),
-        );
-        assert_eq!(prompts.notice(&tracked), None, "nothing waits yet");
-        tracked.update(|status| status.apply(WAITING));
-        let notice = prompts.notice(&tracked).expect("the approval");
-        assert!(notice.text.contains("ABCD-1234"), "{}", notice.text);
-        assert!(!notice.failed);
-        assert_eq!(prompts.notice(&tracked), None, "sent once");
-        // The browser did not open: the text names the address now.
-        tracked.update(|status| {
-            status.apply(
-                r#"{"event":"line","level":"say","text":"archestra could not open the browser."}"#,
-            )
-        });
-        let again = prompts.notice(&tracked).expect("the changed text");
-        assert!(
-            again.text.contains("https://acme.example.com/approve"),
-            "{}",
-            again.text
-        );
-        // Approved: nothing waits, and a new wait is sent again.
-        tracked.update(|status| status.apply(r#"{"event":"approval","state":"approved"}"#));
-        assert_eq!(prompts.notice(&tracked), None);
-        tracked.update(|status| status.apply(WAITING));
-        assert!(prompts.notice(&tracked).is_some());
     }
 }

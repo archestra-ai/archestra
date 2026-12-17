@@ -358,7 +358,7 @@ fn on_a_session_bus_the_item_registers_and_draws_the_menu_of_the_model() {
                 .expect("connection");
             let login = AutostartEntry::new(&tray_home, tray_home.join(".archestra/bin/archestra"));
             let listener = Listener::bind(&tray_home).expect("listener");
-            serve(&tray_home, TrayArgs::default(), login, listener, conn, true).await
+            serve(&tray_home, login, listener, conn, true).await
         })
     });
 

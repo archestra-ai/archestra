@@ -510,16 +510,6 @@ pub struct Pixmap {
     pub argb: Vec<u8>,
 }
 
-impl Pixmap {
-    /// The pixels as RGBA, for the `image-data` of a notification.
-    pub fn rgba(&self) -> Vec<u8> {
-        self.argb
-            .chunks_exact(4)
-            .flat_map(|pixel| [pixel[1], pixel[2], pixel[3], pixel[0]])
-            .collect()
-    }
-}
-
 /// The images of a pixmaps file: for each size, the size (2 bytes), the
 /// count of runs (4 bytes), then the runs: a count of equal pixels (1 byte)
 /// and the pixel (A, R, G, B). All numbers big-endian. `None`: not such a
@@ -1507,8 +1497,6 @@ mod tests {
             assert_eq!(pixel(0, 0)[0], 0, "{side}");
             assert_eq!(pixel(side / 2, side / 2)[0], 255, "{side}");
         }
-        let rgba = images[0].rgba();
-        assert_eq!(&rgba[..4], &[0, 0, 0, 0]);
         assert_eq!(
             pixmaps(b"\x00\x02\x00\x00\x00\x01\x03\xff\x00\x00\x00"),
             None

@@ -385,8 +385,8 @@ impl Dialog {
         WindowView { upload }
     }
 
-    /// The person closed the dialog: an upload goes on, and tells its end
-    /// in a notification.
+    /// The person closed the dialog: an upload goes on, and its end goes
+    /// to the log.
     pub fn closed(&mut self) {
         if let Some(upload) = &self.upload {
             let mut shared = lock(upload);

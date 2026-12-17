@@ -36,7 +36,7 @@ export async function listConnectedDevices(params: {
       userId: params.userId,
     }),
     ConnectionSetupModel.listOfGrantsForUser(params),
-    listDesktopDevicesForUser({ userId: params.userId }),
+    listDesktopDevicesForUser(params),
   ]);
 
   const devices: ConnectedDeviceRecord[] = [];

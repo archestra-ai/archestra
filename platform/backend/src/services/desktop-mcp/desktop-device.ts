@@ -53,9 +53,13 @@ export interface DesktopDeviceView {
 /** The devices of a user, with the state of their MCP servers. */
 export async function listDesktopDevicesForUser(params: {
   userId: string;
+  /** Only a device of this organization. */
+  organizationId?: string;
 }): Promise<DesktopDeviceView[]> {
   const device = await DesktopDeviceModel.findByUserId(params.userId);
   if (!device) return [];
+  if (params.organizationId && device.organizationId !== params.organizationId)
+    return [];
   return [await toView(device)];
 }
 

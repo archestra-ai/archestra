@@ -4,7 +4,12 @@ import {
   oauthClientIdOf,
   signedInAgentId,
 } from "@archestra/shared/connection-setup";
-import { ConnectedClientModel, OAuthClientModel } from "@/models";
+import {
+  ConnectedClientModel,
+  ConnectionSetupModel,
+  OAuthClientModel,
+  OAuthRefreshTokenModel,
+} from "@/models";
 import { lastDays } from "@/models/connected-client";
 import { AGENT_RUNTIME_OAUTH_CLIENT_ID } from "@/services/agent-runtime/runtime-contract";
 import type { ConnectedClientRecord } from "@/types";
@@ -101,7 +106,9 @@ export async function listConnectedClients(params: {
         : null);
   }
   return {
-    appSignedIn,
+    // The app holds a token: signed in here only with a live sign-in that
+    // connected in this organization.
+    appSignedIn: appSignedIn && (await appSignedInHere(params)),
     clients: [...byClient.values()].sort(
       (a, b) => b.lastConnectedAt.getTime() - a.lastConnectedAt.getTime(),
     ),
@@ -128,4 +135,22 @@ function signedInSinceReport(
   if (issued > reportedAt) {
     client.signIn = { state: "done", at: new Date(issued).toISOString() };
   }
+}
+
+/** Whether a live sign-in of the app has its setups in this organization. */
+async function appSignedInHere(params: {
+  organizationId: string;
+  userId: string;
+}): Promise<boolean> {
+  const [grants, setups] = await Promise.all([
+    OAuthRefreshTokenModel.listLiveGrants({
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: params.userId,
+    }),
+    ConnectionSetupModel.listOfGrantsForUser(params),
+  ]);
+  const live = new Set(grants.map((grant) => grant.grantId));
+  return setups.some(
+    (setup) => setup.oauthGrantId !== null && live.has(setup.oauthGrantId),
+  );
 }

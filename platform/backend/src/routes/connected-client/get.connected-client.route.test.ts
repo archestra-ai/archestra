@@ -8,6 +8,7 @@ import { createFastifyInstance } from "@/fastify-instance";
 import { ConnectionSetupModel, OAuthRefreshTokenModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import type { User } from "@/types";
+import { signInTestApp } from "../connected-device/connected-device.test-helpers";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -60,6 +61,7 @@ describe("GET /api/connected-clients", () => {
     makeOAuthClient,
     makeUser,
     makeMember,
+    makeOrganization,
   }) => {
     await redeem(user.id, "claude-code");
     await makeOAuthClient({
@@ -74,34 +76,32 @@ describe("GET /api/connected-clients", () => {
     // Another member's app says nothing about the caller.
     const other = await makeUser();
     await makeMember(other.id, organizationId);
-    await OAuthRefreshTokenModel.create({
-      tokenHash: crypto.randomUUID(),
-      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
-      userId: other.id,
-      scopes: ["connect"],
-      expiresAt: new Date(Date.now() + 60_000),
-    });
+    await signInTestApp({ organizationId, userId: other.id, deviceName: "x" });
     expect(await read()).toEqual({
       appSignedIn: false,
       clients: [expect.objectContaining({ clientId: "claude-code" })],
     });
 
-    // A sign-in that expired is one the app no longer holds.
-    const expired = await OAuthRefreshTokenModel.create({
-      tokenHash: crypto.randomUUID(),
-      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+    // Nor does the caller's app signed in to another organization.
+    const elsewhere = await makeOrganization();
+    await signInTestApp({
+      organizationId: elsewhere.id,
       userId: user.id,
-      scopes: ["connect"],
-      expiresAt: new Date(Date.now() + 60_000),
+      deviceName: "laptop",
     });
-    expect(await read()).toEqual({
-      appSignedIn: true,
-      clients: [expect.objectContaining({ clientId: "claude-code" })],
+    expect((await read()).appSignedIn).toBe(false);
+
+    // A sign-in here is; once it expires, the app no longer holds it.
+    const { grantId } = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "laptop",
     });
+    expect((await read()).appSignedIn).toBe(true);
     await db
       .update(schema.oauthRefreshTokensTable)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
-      .where(eq(schema.oauthRefreshTokensTable.id, expired.id));
+      .where(eq(schema.oauthRefreshTokensTable.authorizationCodeId, grantId));
     expect((await read()).appSignedIn).toBe(false);
   });
 

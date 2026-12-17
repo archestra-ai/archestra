@@ -129,6 +129,19 @@ describe("GET /api/connected-devices", () => {
     ).toMatchObject({ name: "old-mini", agents: [] });
   });
 
+  test("lists no device of the caller's from another organization", async ({
+    makeOrganization,
+  }) => {
+    const elsewhere = await makeOrganization();
+    await connectTestDevice({
+      organizationId: elsewhere.id,
+      userId: user.id,
+      name: "old-mini",
+    });
+
+    expect(await read()).toEqual([]);
+  });
+
   test("lists only the caller's computers, and none whose sign-in ended", async ({
     makeUser,
     makeMember,

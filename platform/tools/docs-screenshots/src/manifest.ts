@@ -122,7 +122,7 @@ export const SHOTS: Shot[] = [
   {
     asset: "automated_screenshots/platform-connection_connect-with-ai",
     route: () => "/connection",
-    viewport: { width: 1440, height: 1040 },
+    viewport: { width: 1440, height: 900 },
     // The page as a deployment that serves the app shows it, whatever the
     // captured instance serves.
     beforeNavigate: async (page) => {
@@ -503,7 +503,7 @@ export const SHOTS: Shot[] = [
     route: () => "/agents/new",
     // Tall enough for the third row of runtime cards, which the default 900px
     // frame cuts off.
-    viewport: { width: 1440, height: 1040 },
+    viewport: { width: 1440, height: 900 },
   },
   {
     asset: "automated_screenshots/agents-runtime_runtime-picker",

@@ -8,12 +8,23 @@ import { CircleCheck, Download, Info, Settings } from "lucide-react";
 import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
+import {
+  ButtonGroup,
+  ButtonGroupSeparator,
+} from "@/components/ui/button-group";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { typeRole } from "@/lib/design/type-scale";
+import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
 import { TextButton } from "../connect-page-parts";
 import { PROGRAM_NAME } from "../connect-program.utils";
-import { appDownloadOf, GetAppDialog } from "./get-app-dialog";
+import {
+  appDownloadOf,
+  GetAppDialog,
+  TargetName,
+  TargetSelect,
+} from "./get-app-dialog";
 import type { ConnectOverview } from "./use-connect-overview";
 import { useProgramTarget } from "./use-program-target";
 
@@ -30,11 +41,17 @@ export function AppHero({
 }) {
   const { manifest, appOffered, appSignedIn, apps } = overview;
   const [open, setOpen] = useState(false);
+  // The steps install with the CLI in place of the download.
+  const [terminal, setTerminal] = useState(false);
   const [target, setTarget, processorKnown] = useProgramTarget();
   // The sign-in the reader waited for arrived: the page shows it.
   useEffect(() => {
     if (appSignedIn) setOpen(false);
   }, [appSignedIn]);
+  const openSteps = (withTerminal: boolean) => {
+    setTerminal(withTerminal);
+    setOpen(true);
+  };
 
   const dialog = manifest && appOffered && (
     <GetAppDialog
@@ -47,6 +64,8 @@ export function AppHero({
       processorKnown={processorKnown}
       watching={overview.watching}
       onStarted={overview.watchForApp}
+      terminal={terminal}
+      onTerminalChange={setTerminal}
     />
   );
 
@@ -54,27 +73,25 @@ export function AppHero({
     return (
       <section
         aria-label={`The ${PROGRAM_NAME} app`}
-        className="flex flex-wrap items-center gap-x-6 gap-y-4 rounded-2xl border bg-card px-6 py-5 shadow-xs md:px-8"
+        className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl border bg-card p-4"
       >
         <CircleCheck
           aria-hidden
-          className="size-8 shrink-0 text-emerald-600 dark:text-emerald-400"
+          className="size-5 shrink-0 text-emerald-600 dark:text-emerald-400"
         />
         <div className="min-w-0 flex-1">
-          <h2 className="font-serif text-2xl leading-tight tracking-tight">
+          <h2 className={typeRole({ role: "section-title" })}>
             {`The ${PROGRAM_NAME} app is connected`}
           </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
+          <p className={cn(typeRole({ role: "body" }), "mt-0.5")}>
             {`It connects the agents on your computer to ${appName} by itself and keeps them up to date.`}
           </p>
         </div>
         {dialog && (
-          <TextButton
-            onClick={() => setOpen(true)}
-            className="text-sm text-muted-foreground"
-          >
+          <Button variant="outline" size="sm" onClick={() => openSteps(false)}>
+            <Download />
             Get the app for another computer
-          </TextButton>
+          </Button>
         )}
         {dialog}
       </section>
@@ -84,41 +101,67 @@ export function AppHero({
   return (
     <section
       aria-labelledby="connect-hero-title"
-      className="grid items-center gap-8 rounded-2xl border bg-card p-6 shadow-xs md:p-10 lg:grid-cols-[minmax(0,1fr)_auto]"
+      className="grid items-center gap-6 rounded-xl border bg-card p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_auto]"
     >
       <div className="min-w-0">
-        <p className="text-sm font-semibold text-primary">
-          One app, every agent
-        </p>
+        <p className={typeRole({ role: "label" })}>One app, every agent</p>
         <h2
           id="connect-hero-title"
-          className="mt-4 font-serif text-3xl leading-[1.1] tracking-tight text-balance md:text-4xl"
+          className="mt-2 text-xl font-semibold tracking-tight text-balance"
         >
           {`Bring the agents on your computer into ${appName}`}
         </h2>
-        <p className="mt-4 max-w-2xl text-base leading-relaxed text-foreground/80 md:text-lg">
+        <p className={cn(typeRole({ role: "body" }), "mt-2 max-w-prose")}>
           {`Install the ${PROGRAM_NAME} app once. It connects ${namesOf(apps)} by itself, and keeps them up to date with your organization's MCP servers, skills and guardrails.`}
         </p>
         {file ? (
-          // The click downloads for the reader's system and opens the steps,
-          // where another system is a pick away.
-          <Button asChild size="lg" className="mt-6">
-            <a
-              href={file.href}
-              download={file.fileName}
-              onClick={() => {
-                setOpen(true);
-                overview.watchForApp();
-              }}
+          <>
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+              {/* One button in two parts: its body downloads for the system
+                  named under it and opens the steps, and the arrow after the
+                  line picks another system. */}
+              <ButtonGroup>
+                <Button asChild size="sm">
+                  <a
+                    href={file.href}
+                    download={file.fileName}
+                    onClick={() => {
+                      openSteps(false);
+                      overview.watchForApp();
+                    }}
+                  >
+                    <Download />
+                    <span>{`Get the ${PROGRAM_NAME} app`}</span>
+                  </a>
+                </Button>
+                <ButtonGroupSeparator className="bg-[color-mix(in_oklab,var(--primary-foreground)_30%,var(--primary))]" />
+                <TargetSelect
+                  target={target}
+                  onTargetChange={setTarget}
+                  size="sm"
+                />
+              </ButtonGroup>
+              <TextButton
+                onClick={() => openSteps(true)}
+                className="text-sm text-muted-foreground"
+              >
+                Or install with the CLI
+              </TextButton>
+            </div>
+            <p
+              className={cn(
+                typeRole({ role: "meta" }),
+                "mt-2 flex items-center gap-1.5",
+              )}
             >
-              <Download />
-              <span>{`Get the ${PROGRAM_NAME} app`}</span>
-            </a>
-          </Button>
+              <span>For</span>
+              <TargetName target={target} full />
+            </p>
+          </>
         ) : (
           <InlineNotice
             variant="info"
-            className="mt-6 max-w-2xl"
+            className="mt-4 max-w-2xl"
             action={
               overview.canManage ? (
                 <Button asChild size="xs" variant="outline">
@@ -149,15 +192,15 @@ export function AppHero({
 /** The marks of the agents the app connects, with a word for the rest. */
 function AppMarks({ apps }: { apps: ConnectClient[] }) {
   return (
-    <div className="rounded-2xl border bg-muted/40 p-5 lg:w-[22rem]">
-      <ul aria-label="Agents the app connects" className="flex gap-2.5">
+    <div className="rounded-lg border bg-muted/40 p-4 lg:w-72">
+      <ul aria-label="Agents the app connects" className="flex gap-2">
         {apps.slice(0, DRAWN_APPS).map((app) => (
           <li key={app.id}>
-            <ClientIcon client={app} size={44} />
+            <ClientIcon client={app} size={32} />
           </li>
         ))}
       </ul>
-      <p className="mt-4 text-sm text-muted-foreground">
+      <p className={cn(typeRole({ role: "meta" }), "mt-3")}>
         Connected as soon as they are on your computer
       </p>
     </div>

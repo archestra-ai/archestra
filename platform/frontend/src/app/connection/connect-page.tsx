@@ -13,12 +13,12 @@
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { ChartColumn, Settings } from "lucide-react";
 import Link from "@/components/link";
+import { PageLayout } from "@/components/page-layout";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { readDocumentBoot } from "@/lib/document-boot";
 import { useAppName } from "@/lib/hooks/use-app-name";
-import { usePageTitle } from "@/lib/hooks/use-page-title";
 import { AgentsTable } from "./_parts/agents-table";
 import { AppHero } from "./_parts/app-hero";
 import { FeatureCards } from "./_parts/feature-cards";
@@ -26,7 +26,6 @@ import { ReadyTiles } from "./_parts/ready-tiles";
 import { useConnectOverview } from "./_parts/use-connect-overview";
 
 export function ConnectPage() {
-  usePageTitle("Connect");
   const appName = useAppName();
   const overview = useConnectOverview();
   // Same access as the Usage page it links to.
@@ -35,14 +34,12 @@ export function ConnectPage() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-7xl px-6 pt-10 pb-16 text-foreground md:px-10 lg:px-14 lg:pt-12">
-      <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <h1 className="font-serif text-4xl leading-[1.05] tracking-tight text-balance md:text-5xl">
-          Your <em className="whitespace-nowrap text-primary">cross-AI</em>{" "}
-          workspace
-        </h1>
-        {(overview.canManage || canSeeStatistics) && (
-          <div className="flex gap-2">
+    <PageLayout
+      title="Your cross-AI workspace"
+      documentTitle="Connect"
+      actionButton={
+        (overview.canManage || canSeeStatistics) && (
+          <div className="flex items-center gap-2">
             {canSeeStatistics && (
               <Button asChild variant="outline" size="sm">
                 <Link href="/usage?timeframe=30d&metric=sessions&group=agent&split=person&chart=bars&view=summary&columns=split&sort=total&direction=desc&rows=15">
@@ -60,13 +57,13 @@ export function ConnectPage() {
               </Button>
             )}
           </div>
-        )}
-      </header>
-
+        )
+      }
+    >
       {overview.loading ? (
         <LoadingState />
       ) : (
-        <div className="mt-8 space-y-10">
+        <div className="space-y-8">
           <AppHero overview={overview} appName={appName} />
           <ReadyTiles overview={overview} />
           <AgentsTable overview={overview} />
@@ -77,16 +74,16 @@ export function ConnectPage() {
           />
         </div>
       )}
-    </div>
+    </PageLayout>
   );
 }
 
 function LoadingState() {
   return (
-    <output aria-label="Loading" className="mt-8 block space-y-10">
-      <Skeleton className="h-72 rounded-2xl" />
-      <Skeleton className="h-32 rounded-2xl" />
-      <Skeleton className="h-64 rounded-2xl" />
+    <output aria-label="Loading" className="block space-y-8">
+      <Skeleton className="h-56 rounded-xl" />
+      <Skeleton className="h-28 rounded-xl" />
+      <Skeleton className="h-48 rounded-xl" />
     </output>
   );
 }

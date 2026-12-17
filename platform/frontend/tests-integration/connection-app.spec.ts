@@ -141,7 +141,9 @@ test("the one action downloads the app for this system and opens the steps", asy
   });
 
   // A person who prefers a terminal gets one command, then the login.
-  await dialog.getByRole("button", { name: "Use a terminal instead" }).click();
+  await dialog
+    .getByRole("button", { name: "Install with the CLI instead" })
+    .click();
   await expect(dialog.locator("pre")).toContainText(
     "/api/archestra-cli/install.sh",
   );
@@ -149,6 +151,36 @@ test("the one action downloads the app for this system and opens the steps", asy
   await expect(
     dialog.getByRole("link", { name: /^Download for / }),
   ).toHaveCount(0);
+});
+
+test("the page itself picks the system and offers the CLI install", async ({
+  page,
+  mswControl,
+}) => {
+  await mswControl.use({
+    method: "get",
+    url: "/api/archestra-cli/connect-manifest",
+    body: MANIFEST,
+  });
+  await page.goto("/connection");
+
+  // The system is a pick away on the page, before any download.
+  const get = page.getByRole("link", { name: GET_THE_APP });
+  await page.getByRole("combobox", { name: "Download for" }).click();
+  await page.getByRole("option", { name: "Linux, ARM64" }).click();
+  await expect(get).toHaveAttribute("href", "/api/archestra-cli/linux-arm64");
+  await expect(get).toHaveAttribute("download", "archestra");
+
+  // The CLI install opens its steps and downloads nothing.
+  await page.getByRole("button", { name: "Or install with the CLI" }).click();
+  const dialog = page.getByRole("dialog", { name: GET_THE_APP });
+  await expect(
+    dialog.getByRole("heading", { name: "Install with the CLI" }),
+  ).toBeVisible();
+  await expect(dialog.locator("pre")).toContainText(
+    "/api/archestra-cli/install.sh",
+  );
+  await expect(dialog).toContainText("archestra login");
 });
 
 test("the page shows the app as connected once it signs in, without a reload", async ({

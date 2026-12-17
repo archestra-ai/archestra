@@ -20,7 +20,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ConnectManifest } from "@/lib/connect-program.query";
+import { typeRole } from "@/lib/design/type-scale";
 import { installCliCommand } from "@/lib/mcp/mcp-bridge-command";
+import { cn } from "@/lib/utils/tailwind";
 import { OneOf, ScriptBlock, TextButton, useCopy } from "../connect-page-parts";
 import {
   CONTEXT_FILE_DOWNLOAD_PATH,
@@ -49,6 +51,8 @@ export function GetAppDialog({
   processorKnown,
   watching,
   onStarted,
+  terminal,
+  onTerminalChange,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -63,14 +67,16 @@ export function GetAppDialog({
   watching: boolean;
   /** The reader took a step here: the page watches for the app. */
   onStarted: () => void;
+  /** The steps install with the CLI instead of the download. */
+  terminal: boolean;
+  onTerminalChange: (terminal: boolean) => void;
 }) {
-  const [terminal, setTerminal] = useState(false);
   const os = programTargetOs(target);
   return (
     <StandardDialog
       open={open}
       onOpenChange={onOpenChange}
-      size="medium"
+      size="large"
       title={`Get the ${PROGRAM_NAME} app`}
       description={`It runs on your computer, signs in once and connects your agents to ${appName}.`}
       footer={
@@ -90,12 +96,10 @@ export function GetAppDialog({
       <ol className="space-y-6">
         <Step
           number={1}
-          title={
-            terminal ? "Install it from a terminal" : "Download and open it"
-          }
+          title={terminal ? "Install with the CLI" : "Download and open it"}
           action={
             <TextButton
-              onClick={() => setTerminal(!terminal)}
+              onClick={() => onTerminalChange(!terminal)}
               className="text-sm text-muted-foreground"
             >
               <OneOf
@@ -103,8 +107,8 @@ export function GetAppDialog({
                 className="justify-items-end"
                 shown={terminal ? 1 : 0}
               >
-                <span>Use a terminal instead</span>
-                <span>Download it instead</span>
+                <span>Install with the CLI instead</span>
+                <span>Download the app instead</span>
               </OneOf>
             </TextButton>
           }
@@ -253,6 +257,7 @@ function FirstStart({ appName }: { appName: string }) {
         command={PROGRAM_FIRST_START_COMMAND}
         copied={copied}
         disabled={false}
+        className={WRAPPED_COMMAND}
         onCopy={async () => {
           if (await copy(PROGRAM_FIRST_START_COMMAND)) saveProfile();
         }}
@@ -293,7 +298,7 @@ function TerminalInstall({
         command={command}
         copied={copied}
         disabled={false}
-        className="mt-0"
+        className={cn("mt-0", WRAPPED_COMMAND)}
         onCopy={async () => {
           if (await copy(command)) onCopy();
         }}
@@ -398,7 +403,7 @@ function Step({
       </span>
       <div className="min-w-0 flex-1">
         <div className="mb-3 flex min-h-6 flex-wrap items-center justify-between gap-x-4 gap-y-1">
-          <h3 className="font-medium">{title}</h3>
+          <h3 className={typeRole({ role: "section-title" })}>{title}</h3>
           {action}
         </div>
         {children}
@@ -415,6 +420,10 @@ function Code({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** A command in the dialog wraps at its width, clear of the Copy button. */
+const WRAPPED_COMMAND =
+  "[&>pre]:whitespace-pre-wrap [&>pre]:[overflow-wrap:anywhere]";
+
 /** A link in a line of muted text. */
 const TEXT_LINK =
   "rounded-sm underline decoration-muted-foreground/40 underline-offset-4 hover:text-foreground hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
@@ -424,14 +433,22 @@ const TEXT_LINK =
  * of its name, which stays in the text for a screen reader, and the processor
  * is in words.
  */
-function TargetName({ target }: { target: ProgramTarget }) {
+export function TargetName({
+  target,
+  full,
+}: {
+  target: ProgramTarget;
+  /** The system in words too, where no button around it names the action. */
+  full?: boolean;
+}) {
   const option =
     PROGRAM_TARGETS.find((entry) => entry.id === target) ?? PROGRAM_TARGETS[0];
   return (
     <span className="flex items-center gap-2">
-      <OsLogo os={option.os} className="size-4" />
+      <OsLogo os={option.os} className={full ? "size-3.5" : "size-4"} />
       <span>
-        <span className="sr-only">{option.system},</span> {option.processor}
+        <span className={full ? undefined : "sr-only"}>{option.system},</span>{" "}
+        {option.processor}
       </span>
     </span>
   );
@@ -442,12 +459,15 @@ function TargetName({ target }: { target: ProgramTarget }) {
  * is downloaded for. The system that is picked shows in the body of the
  * button, so here it is in the text for a screen reader only.
  */
-function TargetSelect({
+export function TargetSelect({
   target,
   onTargetChange,
+  size = "default",
 }: {
   target: ProgramTarget;
   onTargetChange: (target: ProgramTarget) => void;
+  /** The size of the button it completes. */
+  size?: "default" | "sm";
 }) {
   return (
     <Select
@@ -455,7 +475,7 @@ function TargetSelect({
       onValueChange={(value) => onTargetChange(value as ProgramTarget)}
     >
       <SelectTrigger asChild aria-label="Download for">
-        <Button>
+        <Button size={size === "sm" ? "icon-sm" : "icon"}>
           <span className="sr-only">
             <SelectValue />
           </span>

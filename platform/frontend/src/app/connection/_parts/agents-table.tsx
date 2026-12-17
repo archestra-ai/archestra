@@ -20,6 +20,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
+import { typeRole } from "@/lib/design/type-scale";
 import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import { CONNECT_CLIENTS, type ConnectClient } from "../clients";
@@ -41,11 +42,11 @@ export function AgentsTable({ overview }: { overview: ConnectOverview }) {
       <SectionTitle id="connect-agents-title">
         {connected || appSignedIn ? "Your agents" : "After you connect"}
       </SectionTitle>
-      <div className="relative mt-3 overflow-hidden rounded-2xl border bg-card shadow-xs">
+      <div className="relative mt-3 overflow-hidden rounded-md border bg-card">
         {connected ? (
           <AgentRows agents={agents} guardrails={overview.guardrails} />
         ) : appSignedIn ? (
-          <p className="px-6 py-10 text-center text-sm text-muted-foreground">
+          <p className="px-4 py-8 text-center text-sm text-muted-foreground">
             No agents yet. The app connects each agent it finds on your
             computer, and any you install later.
           </p>
@@ -63,11 +64,9 @@ function Head() {
   return (
     <TableHeader>
       <TableRow className="hover:bg-transparent">
-        <TableHead className="h-12 w-2/5 pl-6 text-sm">Agent</TableHead>
+        <TableHead className="w-2/5">Agent</TableHead>
         {COLUMNS.map((column) => (
-          <TableHead key={column} className="h-12 text-sm">
-            {column}
-          </TableHead>
+          <TableHead key={column}>{column}</TableHead>
         ))}
       </TableRow>
     </TableHeader>
@@ -82,12 +81,12 @@ function AgentCell({
   where: ReactNode;
 }) {
   return (
-    <TableCell className="py-4 pl-6">
+    <TableCell className="py-3">
       <div className="flex items-center gap-3">
-        <ClientIcon client={client} size={40} />
+        <ClientIcon client={client} size={32} />
         <div className="min-w-0">
-          <p className="truncate font-semibold">{client.label}</p>
-          <p className="truncate text-sm text-muted-foreground">{where}</p>
+          <p className="truncate font-medium">{client.label}</p>
+          <p className={cn(typeRole({ role: "meta" }), "truncate")}>{where}</p>
         </div>
       </div>
     </TableCell>
@@ -275,7 +274,7 @@ function ExampleRows({ apps }: { apps: ConnectClient[] }) {
           </TableBody>
         </Table>
       </div>
-      <p className="absolute top-1/2 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border bg-card px-5 py-2.5 text-center text-base font-medium shadow-sm">
+      <p className="absolute top-1/2 left-1/2 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full border bg-card px-4 py-2 text-center text-sm font-medium shadow-sm">
         Your agents and computers show up here
       </p>
     </>
@@ -284,7 +283,7 @@ function ExampleRows({ apps }: { apps: ConnectClient[] }) {
 
 function ExampleChip({ children }: { children: string }) {
   return (
-    <span className="rounded-md border border-dashed px-2.5 py-0.5 text-sm text-muted-foreground">
+    <span className="rounded-md border border-dashed px-2 py-0.5 text-xs text-muted-foreground">
       {children}
     </span>
   );

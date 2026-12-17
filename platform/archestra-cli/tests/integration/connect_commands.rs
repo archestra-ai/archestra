@@ -177,6 +177,8 @@ struct Machine {
     /// The person cancels the run when its approval page opens.
     cancels_at_the_approval: Option<CancelRequest>,
     installs: Cell<u32>,
+    /// For each install: a person opened the program from the desktop.
+    installs_by_double_click: RefCell<Vec<bool>>,
     updates: Cell<u32>,
     sign_ins: RefCell<Vec<Vec<String>>>,
     /// The sign-ins that ran with no terminal, and how the next ones end
@@ -214,6 +216,10 @@ struct Machine {
     /// The addresses of the record of the program's download: no stream,
     /// no attribute.
     download: Vec<String>,
+    /// What a run asked of the download, in its order: `record` for its
+    /// record, `trash` for the downloaded app to go to the Trash. No app,
+    /// no Trash.
+    download_steps: RefCell<Vec<&'static str>>,
 }
 
 impl System for Machine {
@@ -237,8 +243,11 @@ impl System for Machine {
         true
     }
 
-    fn install_program(&self, _home: &Path) -> io::Result<Installed> {
+    fn install_program(&self, _home: &Path, by_double_click: bool) -> io::Result<Installed> {
         self.installs.set(self.installs.get() + 1);
+        self.installs_by_double_click
+            .borrow_mut()
+            .push(by_double_click);
         Ok(Installed::InPlace)
     }
 
@@ -329,7 +338,12 @@ impl System for Machine {
     }
 
     fn download_record(&self, _home: &Path) -> Vec<String> {
+        self.download_steps.borrow_mut().push("record");
         self.download.clone()
+    }
+
+    fn trash_download(&self, _home: &Path) {
+        self.download_steps.borrow_mut().push("trash");
     }
 }
 

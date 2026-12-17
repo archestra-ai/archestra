@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ARCHESTRA_DEV_LITE_STATE_DIR
 # Settings the developer exported must not decide the checks.
 unset ARCHESTRA_DEV_LITE_KUBECONFIG ARCHESTRA_INTERNAL_API_BASE_URL ARCHESTRA_ORCHESTRATOR_KUBECONFIG \
-  ARCHESTRA_ORCHESTRATOR_ENABLED
+  ARCHESTRA_ORCHESTRATOR_ENABLED ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL
 ARCHESTRA_DEV_LITE_STATE_DIR="$(mktemp -d)"
 trap 'rm -rf "$ARCHESTRA_DEV_LITE_STATE_DIR"' EXIT
 # The checkout's own .env gives a stack its ports and database (the dev VM
@@ -136,12 +136,13 @@ check "e2e: a runtime that runs after a failure counts" grep -q "E2E_UNAVAILABLE
 # the backend it stopped.
 printf 'Stopping previous server...\n' >> "$LOG_DIR/backend.log"
 check "e2e: a word before a start again by the watcher does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
-# Above info the backend does not say that the runtime runs: no failure is
-# the answer, with no wait.
+# Above info the backend does not say that the runtime runs: nothing says
+# it does, so the specs that need it skip, with no wait, and e2e says why.
+printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
 echo "on warn" > "$BACKEND_KUBERNETES_FILE"
-check "e2e: at log level warn no failure means it runs" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
-printf 'Failed to load Kubernetes config\n' >> "$LOG_DIR/backend.log"
-check "e2e: at log level warn a failure counts" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(e2e_output)"
+out="$(log() { echo "→ $*" >&2; }; e2e_output)"
+check "e2e: at log level warn Kubernetes is unavailable" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$out"
+check "and e2e says why" grep -q "ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL=info runs them" <<<"$out"
 echo on > "$BACKEND_KUBERNETES_FILE"
 printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
 # A start again after a crash is a new runtime, with no word yet.
@@ -310,6 +311,10 @@ check "a resume keeps Kubernetes on whatever its caller's environment says" grep
 check "and keeps the kubeconfig" grep -qx "$given_kubeconfig" <<<"$(resume_switched_off)"
 check "also written as KEY: value" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv colon 'ARCHESTRA_ORCHESTRATOR_ENABLED: false')"
 check "also in back quotes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(off_in_dotenv backtick 'ARCHESTRA_ORCHESTRATOR_ENABLED=\`false\`')"
+# Any text in .env, as it is: it goes through the environment, not quotes.
+dotenv_text() { kube_start "dotenv-text-$1" eval 'ENV_FILE=$STATE_DIR/text.env; printf "%s\n" "$DOTENV_TEXT" > "$ENV_FILE"; export ARCHESTRA_DEV_LITE_KUBECONFIG='"$given_kubeconfig"; }
+check "also with its value on the next line, as dotenv reads it" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=\n"false"' dotenv_text next-line)"
+check "an assignment inside a value in quotes is no setting" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=true" <<<"$(DOTENV_TEXT=$'NOTE="a\nARCHESTRA_ORCHESTRATOR_ENABLED=false\nb"' dotenv_text quoted)"
 in_state_kubeconfig() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-own"; mkdir -p "$STATE_DIR"; printf 'apiVersion: v1\n' > "$STATE_DIR/kubeconfig"; ARCHESTRA_DEV_LITE_KUBECONFIG="$STATE_DIR/kubeconfig" lite_kubeconfig >/dev/null; cat "$STATE_DIR/kubeconfig"); }
 check "a kubeconfig kept in the state folder is not written over" grep -qx "apiVersion: v1" <<<"$(in_state_kubeconfig)"
 check "an empty kubeconfig forgets the one kept" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG=)"

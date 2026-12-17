@@ -137,22 +137,29 @@ env_value() {
 # before a comment without the spaces around it. Only for the settings the
 # backend reads: what this script and heavy-lane.ts share stays env_value.
 dotenv_value() {
-  local line
-  # A byte order mark before the first line is no part of it, as for dotenv.
-  line="$(sed $'1s/^\xef\xbb\xbf//' "$ENV_FILE" 2>/dev/null \
-    | grep -E "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*[=:]" | tail -n 1 || true)"
-  line="${line#*[=:]}"
-  line="${line#"${line%%[![:space:]]*}"}"
-  case "$line" in
-    \"*) line="${line#\"}"; line="${line%%\"*}" ;;
-    \'*) line="${line#\'}"; line="${line%%\'*}" ;;
-    \`*) line="${line#\`}"; line="${line%%\`*}" ;;
-    *)
-      line="${line%%#*}"
-      line="${line%"${line##*[![:space:]]}"}"
-      ;;
-  esac
-  printf '%s' "$line"
+  [ -f "$ENV_FILE" ] || return 0
+  # The pattern of a line of dotenv 17, which the backend reads .env with:
+  # a value may start on the next line, a value in quotes may go on over
+  # lines (an assignment inside it is no setting), the last one wins.
+  perl -e '
+    my ($key, $path) = @ARGV;
+    open(my $file, "<", $path) or exit 0;
+    local $/;
+    my $src = <$file>;
+    $src =~ s/^\xEF\xBB\xBF//;
+    $src =~ s/\r\n?/\n/g;
+    my $out;
+    while ($src =~ /^\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*\x27(?:\\\x27|[^\x27])*\x27|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?$/mg) {
+      my ($name, $value) = ($1, defined $2 ? $2 : "");
+      next unless $name eq $key;
+      $value =~ s/^\s+|\s+$//g;
+      my $quote = substr($value, 0, 1);
+      $value =~ s/^([\x27"`])([\s\S]*)\1$/$2/mg;
+      if ($quote eq "\"") { $value =~ s/\\n/\n/g; $value =~ s/\\r/\r/g; }
+      $out = $value;
+    }
+    print $out if defined $out;
+  ' "$1" "$ENV_FILE"
 }
 
 # The value the backend reads for $1: the environment wins over .env, as
@@ -1517,13 +1524,16 @@ kubernetes_state() {
 
 # The runtime runs: it says so within DEV_LITE_KUBERNETES_WAIT seconds
 # (default 60). It connects to the cluster after /ready answers, so e2e
-# right after `up` waits for its word. At a log level above info
-# ($1) the backend does not say that it runs, only that it failed: no
-# failure is the answer then.
+# right after `up` waits for its word. At a log level above info ($1)
+# the backend does not say that it runs, and maybe not that it failed:
+# nothing says it runs, so it counts as unavailable, and e2e says why.
 kubernetes_runs() {
   local level="${1:-info}" waited=0 state
   case "$level" in
-    warn | error | fatal | silent) [ "$(kubernetes_state)" != failed ]; return ;;
+    warn | error | fatal | silent)
+      log "the backend logs at $level, which hides whether its Kubernetes runtime runs: specs that need Kubernetes skip (ARCHESTRA_DEV_LITE_BACKEND_LOG_LEVEL=info runs them)"
+      return 1
+      ;;
   esac
   while :; do
     state="$(kubernetes_state)"

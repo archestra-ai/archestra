@@ -35,6 +35,7 @@ const routes: FastifyPluginAsyncZod = async (app) => {
         organizationId,
         llmSessionId: query.llmSessionId,
         callerId: access.callerId,
+        viewerId: user.id,
       });
       return reply.send({ data });
     },

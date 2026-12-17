@@ -1,7 +1,9 @@
 import { McpToolCallModel, OpenappaLabelChangeModel } from "@/models";
 import { recordedCallId } from "@/openappa/call-id";
 import { openappaCoverageService } from "@/openappa/coverage";
+import { DEFAULT_ENVIRONMENT_KEY } from "@/openappa/environment-key";
 import { withoutTrajectoryStamp } from "@/openappa/trajectory-stamp";
+import { levelAccess } from "@/services/guardrails-policy";
 import type { CoverageRule } from "@/types/openappa-coverage";
 import type { LabelChange } from "@/types/openappa-label-changes";
 
@@ -31,6 +33,8 @@ export async function listSessionLabelChanges(params: {
   organizationId: string;
   llmSessionId: string;
   callerId: string | undefined;
+  /** Who reads them: a rule of an environment's own policy is quoted only to who may read that policy. */
+  viewerId: string;
 }): Promise<LabelChangeView[]> {
   const { organizationId, llmSessionId } = params;
   const changes = await OpenappaLabelChangeModel.findByLlmSession({
@@ -74,6 +78,24 @@ export async function listSessionLabelChanges(params: {
       change.tool && change.event !== "session_start" ? [change.tool] : [],
     ),
   });
+  const environments = [
+    ...new Set(
+      [...rules.values()].flatMap((matched) =>
+        matched?.rule.environment &&
+        matched.rule.environment !== DEFAULT_ENVIRONMENT_KEY
+          ? [matched.rule.environment]
+          : [],
+      ),
+    ),
+  ];
+  const access =
+    environments.length > 0
+      ? await levelAccess({
+          organizationId,
+          userId: params.viewerId,
+          environmentIds: environments,
+        })
+      : null;
   return withTools.map((change) => {
     const matched = change.tool ? rules.get(change.tool) : null;
     return {
@@ -84,7 +106,12 @@ export async function listSessionLabelChanges(params: {
             battery: matched.rule.battery,
             batteryEntry: matched.rule.batteryEntry,
             line: matched.rule.line,
-            text: matched.text,
+            text:
+              matched.rule.environment &&
+              access &&
+              !access.readable(matched.rule.environment)
+                ? null
+                : matched.text,
           }
         : null,
     };

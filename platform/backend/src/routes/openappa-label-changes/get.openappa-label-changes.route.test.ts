@@ -1,11 +1,15 @@
 import { ADMIN_ROLE_NAME, MEMBER_ROLE_NAME } from "@archestra/shared";
+import config from "@/config";
 import db, { schema } from "@/database";
 import {
   createFastifyInstance,
   type FastifyInstanceWithZod,
 } from "@/fastify-instance";
 import { McpToolCallModel } from "@/models";
+import { openappaBatteriesService } from "@/openappa/batteries";
+import { guardrailsPolicyService } from "@/services/guardrails-policy";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
+import { createRestrictedEnvironment } from "@/test/environments";
 import type { User } from "@/types";
 import routes from "./openappa-label-changes.routes";
 
@@ -121,6 +125,92 @@ describe("GET /api/openappa/label-changes", () => {
     expect(
       response.json().data.map((row: { event: string }) => row.event),
     ).toEqual(["session_start"]);
+  });
+
+  test("the rule an environment's own policy holds is quoted only to who may read that environment's policy", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+    makeCustomRole,
+    makeInternalMcpCatalog,
+  }) => {
+    const enabled = config.openappa.enabled;
+    config.openappa.enabled = true;
+    try {
+      const admin = await makeUser();
+      await makeMember(admin.id, organizationId, { role: ADMIN_ROLE_NAME });
+      const launch = await createRestrictedEnvironment({
+        organizationId,
+        data: { name: "Launch" },
+      });
+      await makeInternalMcpCatalog({
+        organizationId,
+        name: "payments_api",
+        environmentId: launch.id,
+      });
+      await guardrailsPolicyService.update({
+        organizationId,
+        userId: admin.id,
+        content:
+          '[policy]\nversion = 2\n[[policy.tool]]\nname = "payments_api__get_invoice"\ndelta = {}\n',
+        expectedRevision: 0,
+      });
+      await guardrailsPolicyService.updateLevel({
+        organizationId,
+        userId: admin.id,
+        environment: launch.id,
+        content:
+          '[[policy.tool]]\nname = "payments_api__refund_payment"\nrequires = { attention = ["blocked"] }\n',
+        expectedRevision: 0,
+      });
+      await openappaBatteriesService.recompileOrganizations([organizationId]);
+      // The call is recorded under the name it was ruled by in Launch.
+      const tool = `payments_api.${launch.id}__refund_payment`;
+      const agent = await makeAgent({ organizationId });
+      await McpToolCallModel.create({
+        agentId: agent.id,
+        mcpServerName: "payments_api",
+        method: "tools/call",
+        toolCall: { id: "t1", name: tool, arguments: {} },
+        toolResult: null,
+        sessionId: "chat-1",
+        llmToolCallId: "toolu_1",
+      });
+      await db.insert(schema.openappaSessionsTable).values({
+        organizationId,
+        actor: "user:a|chat-1",
+        sessionId: "user:a|chat-1",
+        root: "root-1",
+        startDecision: {},
+      });
+      await db
+        .insert(schema.openappaLabelChangesTable)
+        .values(
+          change({ event: "tool_result", at: 1, callId: "call:toolu_1" }),
+        );
+      const quoted = async () =>
+        (await list("chat-1")).json().data[0].rule as {
+          source: string;
+          text: string | null;
+        };
+
+      caller = admin;
+      expect(await quoted()).toMatchObject({
+        source: "root",
+        text: expect.stringContaining("payments_api__refund_payment"),
+      });
+
+      // Reads everyone's Guardrails log, and has no access to Launch.
+      const reader = await makeUser();
+      const role = await makeCustomRole(organizationId, {
+        permission: { guardrailsLog: ["read", "admin"] },
+      });
+      await makeMember(reader.id, organizationId, { role: role.role });
+      caller = reader;
+      expect(await quoted()).toMatchObject({ source: "root", text: null });
+    } finally {
+      config.openappa.enabled = enabled;
+    }
   });
 
   function change(params: {

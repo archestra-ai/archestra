@@ -175,46 +175,6 @@ export function proposalDiff(proposal: DreamerProposal): {
 }
 
 /**
- * The prompt that hands a setup change to the person's coding agent: no
- * Sink applies one, since it often has to be fitted into a settings file.
- * It says where, why and what, and has the agent stop when the change no
- * longer fits.
- */
-export function setupHandoffPrompt(params: {
-  proposal: DreamerProposal;
-  appName: string;
-  pageUrl: string;
-}): string {
-  const { proposal, appName, pageUrl } = params;
-  const { body } = proposal;
-  const { path } = proposalDiff(proposal);
-  const where = proposal.repo
-    ? `${path} in the repository ${proposal.repo} (work in a checkout of it)`
-    : path;
-  const fenced = (text: string) => ["```", text.replace(/\n$/, ""), "```"];
-  const edits = (Array.isArray(body.edits) ? body.edits : []).filter(isRecord);
-  const change = edits.length
-    ? edits.flatMap((edit) => {
-        const old = textField(edit, "old");
-        const added = textField(edit, "new");
-        return old
-          ? ["Replace:", ...fenced(old), "with:", ...fenced(added), ""]
-          : ["Add:", ...fenced(added), ""];
-      })
-    : ["Add:", ...fenced(textField(body, "text")), ""];
-  return [
-    `${appName} Dreamer proposes a setup change. Make it in ${where}.`,
-    "",
-    `Why: ${textField(body, "lesson") || "see the proposal."}`,
-    "",
-    ...change,
-    "Read the file first and fit the change into it as it is now: keep what is there, and in a settings file merge it into the JSON. If it is already there or no longer fits, tell me instead of changing anything. Then say what you changed.",
-    "",
-    `The proposal: ${pageUrl}`,
-  ].join("\n");
-}
-
-/**
  * A pull request's link as `owner/repo#12`; another link as it is.
  */
 export function pullRequestLabel(url: string): string {

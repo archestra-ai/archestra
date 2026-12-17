@@ -14,14 +14,18 @@ import {
 } from "./dreamer-sink";
 
 describe("acceptsPullRequest", () => {
-  test("takes a shared rule, skill edit or new skill with edits to a file of one repo", () => {
-    for (const changeKind of ["rule", "skill_edit", "new_skill"] as const) {
+  test("takes a shared rule, skill edit, new skill or setup change with edits to a file of one repo", () => {
+    for (const changeKind of [
+      "rule",
+      "skill_edit",
+      "new_skill",
+      "setup",
+    ] as const) {
       expect(acceptsPullRequest(proposal({ changeKind }))).toBe(true);
     }
   });
 
-  test("leaves setup changes, personal ones, and ones with no repo, no file or no edits", () => {
-    expect(acceptsPullRequest(proposal({ changeKind: "setup" }))).toBe(false);
+  test("leaves personal ones, and ones with no repo, no file or no edits", () => {
     expect(acceptsPullRequest(proposal({ scope: "personal" }))).toBe(false);
     expect(acceptsPullRequest(proposal({ repo: null }))).toBe(false);
     expect(acceptsPullRequest(proposal({ repo: "archestra" }))).toBe(false);
@@ -143,6 +147,15 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
   expect(skill.title).toBe("chore: add the release-notes skill");
   expect(skill.body).toContain(
     "Adds the `release-notes` skill in `.agents/skills/release-notes`, with 1 reference file.",
+  );
+  const setup = pullRequestText({
+    proposal: proposal({ changeKind: "setup" }),
+    path: ".gitignore",
+    proposalUrl: "https://archestra.example/dreamer/proposals/p1",
+  });
+  expect(setup.title).toBe("chore: update .gitignore");
+  expect(setup.body).toContain(
+    "**Change.** Changes the setup in `.gitignore`.",
   );
 });
 

@@ -13,15 +13,16 @@ import { DreamerSinkError, type DreamerSinkProposal } from "./dreamer-sink";
 
 /**
  * Whether the pull request Sink applies the proposal: a shared rule, skill
- * edit or new skill, with edits, for one repo and a file in it. A setup
- * change or a personal one is not.
+ * edit, new skill or setup change, with edits, for one repo and a file in
+ * it. A personal one is not.
  */
 export function acceptsPullRequest(proposal: DreamerSinkProposal): boolean {
   return (
     proposal.scope === "team" &&
     (proposal.changeKind === "rule" ||
       proposal.changeKind === "skill_edit" ||
-      proposal.changeKind === "new_skill") &&
+      proposal.changeKind === "new_skill" ||
+      proposal.changeKind === "setup") &&
     canonicalOf(proposal.repo) !== null &&
     repoPathOf(proposal.target) !== null &&
     proposal.body.edits.length > 0
@@ -120,16 +121,20 @@ export function pullRequestText(params: {
   const title =
     proposal.changeKind === "rule"
       ? `chore: add a rule to ${path}`
-      : proposal.changeKind === "skill_edit"
-        ? `chore: update the ${skill} skill`
-        : `chore: add the ${skill} skill`;
+      : proposal.changeKind === "setup"
+        ? `chore: update ${path}`
+        : proposal.changeKind === "skill_edit"
+          ? `chore: update the ${skill} skill`
+          : `chore: add the ${skill} skill`;
   const references = change.new_skill?.references.length ?? 0;
   const what =
     proposal.changeKind === "rule"
       ? `Adds this rule to \`${path}\`:\n\n${quote(change.text.trim())}`
-      : proposal.changeKind === "skill_edit"
-        ? `Edits the skill in \`${path}\`.`
-        : `Adds the \`${skill}\` skill in \`${parentOf(path)}\`${references > 0 ? `, with ${countOf(references, "reference file", "reference files")}` : ""}.`;
+      : proposal.changeKind === "setup"
+        ? `Changes the setup in \`${path}\`.`
+        : proposal.changeKind === "skill_edit"
+          ? `Edits the skill in \`${path}\`.`
+          : `Adds the \`${skill}\` skill in \`${parentOf(path)}\`${references > 0 ? `, with ${countOf(references, "reference file", "reference files")}` : ""}.`;
   const sections = [
     `**Change.** ${what}`,
     change.lesson.trim() && `**Why.** ${change.lesson.trim()}`,

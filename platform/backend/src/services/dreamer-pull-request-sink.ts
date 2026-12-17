@@ -187,6 +187,10 @@ async function changedFiles(params: {
       `The skill's file ${path} is not on ${params.branch}.`,
     );
   }
+  // A setup change edits a file of the repo; it never makes one.
+  if (proposal.changeKind === "setup" && file === null) {
+    throw new DreamerSinkError(`${path} is not on ${params.branch}.`);
+  }
   if (proposal.changeKind === "new_skill" && file !== null) {
     throw new DreamerSinkError(`${path} is already on ${params.branch}.`);
   }

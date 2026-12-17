@@ -26,7 +26,6 @@ import {
   ofLabel,
 } from "./dreamer.utils";
 import { listQuery } from "./item-stepper";
-import { SetupHandoff } from "./setup-handoff";
 
 export function ProposalsTab({
   runId,
@@ -147,7 +146,7 @@ const columnsFor = (query: string): ColumnDef<DreamerProposal>[] => [
 /**
  * What can be done with the proposal, as on a psylocibin card. Not applied:
  * Apply (a personal change on the person's computer, a shared one as a pull
- * request, a setup change through a coding agent), Dismiss (labels it Bad,
+ * request), Dismiss (labels it Bad,
  * with why) and Open. Applied: where, with Undo for a change on the
  * person's computer. A click here does not open the row.
  */
@@ -206,9 +205,7 @@ function StatusCell({
         </>
       ) : (
         <>
-          {proposal.changeKind === "setup" ? (
-            <SetupHandoff proposal={proposal} label="Apply" />
-          ) : proposal.sink ? (
+          {proposal.sink ? (
             <Button
               size="sm"
               disabled={busy}

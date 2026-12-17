@@ -233,6 +233,33 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     );
   });
 
+  test("a setup change edits a file of the repo in a pull request, and never makes one", async () => {
+    await chooseGithubApp();
+    const setup = await propose({
+      changeKind: "setup",
+      target: "AGENTS.md",
+      edits: [{ old: "# Agents", new: "# Agents\n\nRun `make check` first." }],
+    });
+    expect((await apply(ctx.member, setup)).json().state).toBe("done");
+    expect(github.written.at(-1)).toEqual({
+      path: "AGENTS.md",
+      content: "# Agents\n\nRun `make check` first.\n",
+    });
+    expect(github.pulls.at(-1)).toMatchObject({
+      title: "chore: update AGENTS.md",
+    });
+
+    const missing = await propose({
+      changeKind: "setup",
+      target: ".gitignore",
+      edits: [{ old: "", new: "dist/\n" }],
+    });
+    expect((await apply(ctx.member, missing)).json()).toMatchObject({
+      state: "failed",
+      error: expect.stringContaining(".gitignore is not on"),
+    });
+  });
+
   test("a personal proposal is not applied, and one the caller can't see is not found", async () => {
     const personal = await propose({
       scope: "personal",

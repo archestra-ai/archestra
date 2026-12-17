@@ -409,6 +409,10 @@ fn sessions(home: &Path, runs: &Runs) -> Option<SessionsLine> {
         first: line.first,
         periodic: line.periodic,
         uploading,
+        checked: line.checked,
+        uploaded: line.uploaded,
+        left_out: line.left_out,
+        failed: line.failed,
     })
 }
 

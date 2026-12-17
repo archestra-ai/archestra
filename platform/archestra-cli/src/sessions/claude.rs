@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 use super::privacy::{self, Run};
 use super::scan;
 use super::skip::SkipList;
-use super::store::{FileHash, Periodic, Store};
+use super::store::{Periodic, Store};
 use super::{SessionsError, current_context, upload};
 use crate::bridge::timestamp;
 use crate::connect::command::{CommandEnv, find_program};
@@ -56,12 +56,14 @@ fn user_path() -> Option<OsString> {
 }
 
 /// What Claude may do with no question: read the transcripts, list the
-/// sessions and leave some out. An upload always asks the person first.
+/// sessions, leave some out and mark the rest checked. An upload always
+/// asks the person first.
 fn allowed_tools(program: &str) -> String {
     [
         "Read(~/.claude/projects/**)".to_owned(),
         format!("Bash({program} sessions list:*)"),
         format!("Bash({program} sessions leave-out:*)"),
+        format!("Bash({program} sessions checked:*)"),
     ]
     .join(",")
 }
@@ -81,7 +83,12 @@ pub(super) fn filter(home: &Path, product: &str) -> Result<ExitCode, SessionsErr
     let claude = claude(path.as_ref())?;
     let program = program_word(home, path.as_ref());
     let status = Command::new(claude)
-        .arg(privacy::prompt(&program, product, Run::Filter))
+        .arg(privacy::prompt(
+            &program,
+            product,
+            Run::Filter,
+            &privacy::list(home),
+        ))
         .arg("--allowedTools")
         .arg(allowed_tools(&program))
         .current_dir(home)
@@ -117,46 +124,60 @@ pub fn take_periodic(home: &Path, now: SystemTime) -> bool {
     store.save_state(&state).is_ok()
 }
 
-/// What a periodic review left.
+/// What a periodic check left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reviewed {
-    /// The sessions Claude read.
+    /// The sessions Claude was to read.
     pub read: usize,
     /// Of those, the ones it left out.
     pub left_out: usize,
-    /// The sessions the next upload sends.
+    /// The checked sessions that wait: "Upload N checked sessions" sends
+    /// them.
     pub ready: usize,
     /// The person uploads them: "Ask before each upload" is on.
     pub ask: bool,
 }
 
-/// The periodic review: Claude reads the sessions that changed since it
-/// last read them and leaves the private ones out. It uploads nothing.
-/// `Ok(None)`: the periodic upload is off.
+/// The periodic check: Claude reads the sessions that changed since it
+/// last checked them, leaves the private ones out and marks the rest
+/// checked (`archestra sessions checked`). It uploads nothing. A session
+/// Claude did not mark stays unchecked, so no upload sends it; when Claude
+/// ends with any left, the check failed and says so in the menu.
+/// `Ok(None)`: the periodic upload is off, or another check runs.
 pub fn review(home: &Path) -> Result<Option<Reviewed>, SessionsError> {
     let context = current_context(home)?;
     let store = Store::of(home, &context);
     let Some(Periodic { ask, .. }) = store.state().periodic else {
         return Ok(None);
     };
+    let Some(_lock) = store.lock_review()? else {
+        return Ok(None);
+    };
     let skip = SkipList::read(home).map_err(SessionsError::SkipList)?;
     let found = scan::scan(home, &store)?;
-    let to_read: Vec<(String, Vec<FileHash>)> = found
+    let to_read: Vec<String> = found
         .iter()
         .filter(|session| {
             session.entry.needs_review() && !skip.skips(home, upload::subject(session))
         })
-        .map(|session| (session.id.clone(), session.entry.scanned.hashes()))
+        .map(|session| session.id.clone())
         .collect();
+    let log_path = store.dir().join("periodic.log");
+    let mut failure = None;
     if !to_read.is_empty() {
         let path = user_path();
         let claude = claude(path.as_ref())?;
         let program = program_word(home, path.as_ref());
         let product = context.app_name.as_deref().unwrap_or("Archestra");
-        let log = fs::File::create(store.dir().join("periodic.log"))?;
+        let log = fs::File::create(&log_path)?;
         let status = Command::new(claude)
             .arg("-p")
-            .arg(privacy::prompt(&program, product, Run::Periodic))
+            .arg(privacy::prompt(
+                &program,
+                product,
+                Run::Periodic,
+                &privacy::list(home),
+            ))
             .arg("--allowedTools")
             .arg(allowed_tools(&program))
             .current_dir(home)
@@ -166,27 +187,43 @@ pub fn review(home: &Path) -> Result<Option<Reviewed>, SessionsError> {
             .stderr(log)
             .status()?;
         if !status.success() {
-            return Err(SessionsError::Claude(format!(
-                "Claude Code ended with {status}. What it said is in {}.",
-                crate::agent_files::tilde(home, &store.dir().join("periodic.log"))
-            )));
+            failure = Some(format!("Claude Code ended with {status}."));
         }
     }
+    let found = scan::scan(home, &store)?;
     let mut left_out = 0;
-    for (id, hashes) in &to_read {
-        let Some(mut entry) = store.entry(id) else {
-            continue;
-        };
-        if entry.left_out.is_some() {
-            left_out += 1;
-        } else {
-            entry.reviewed = hashes.clone();
-            store.save_entry(id, &entry)?;
+    let mut unread = 0;
+    for id in &to_read {
+        match found.iter().find(|session| session.id == *id) {
+            Some(session) if session.entry.left_out.is_some() => left_out += 1,
+            Some(session) if session.entry.needs_review() => unread += 1,
+            _ => {}
         }
     }
-    let ready = scan::scan(home, &store)?
+    if failure.is_none() && unread > 0 {
+        failure = Some(format!(
+            "Claude did not check {unread} of {} sessions.",
+            to_read.len()
+        ));
+    }
+    let mut state = store.state();
+    if let Some(periodic) = state.periodic.as_mut() {
+        periodic.failed = failure.clone();
+        store.save_state(&state)?;
+    }
+    if let Some(failure) = failure {
+        return Err(SessionsError::Claude(format!(
+            "{failure} Nothing was uploaded. What Claude said is in {}.",
+            crate::agent_files::tilde(home, &log_path)
+        )));
+    }
+    let ready = found
         .iter()
-        .filter(|session| session.entry.waits() && !skip.skips(home, upload::subject(session)))
+        .filter(|session| {
+            session.entry.waits()
+                && !session.entry.needs_review()
+                && !skip.skips(home, upload::subject(session))
+        })
         .count();
     Ok(Some(Reviewed {
         read: to_read.len(),
@@ -201,10 +238,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claude_may_read_the_transcripts_and_leave_sessions_out_but_never_upload_unasked() {
+    fn claude_may_read_list_leave_out_and_check_but_never_upload_unasked() {
         assert_eq!(
             allowed_tools("archestra"),
-            "Read(~/.claude/projects/**),Bash(archestra sessions list:*),Bash(archestra sessions leave-out:*)"
+            "Read(~/.claude/projects/**),Bash(archestra sessions list:*),Bash(archestra sessions leave-out:*),Bash(archestra sessions checked:*)"
         );
     }
 }

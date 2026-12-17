@@ -2,8 +2,8 @@
 //! `~/.archestra/contexts/<id>/sessions/`: `state.json` (whether
 //! `archestra connect` offered the upload), one file for each session in
 //! `items/` (what the last scan found and what Archestra has of it), `progress.json`
-//! of the upload that runs or ran last, and `upload.lock`, held while an
-//! upload runs. The files are only the user's to read: they name the
+//! of the upload that runs or ran last, `upload.lock`, held while an
+//! upload runs, and `review.lock`, held while Claude checks the sessions. The files are only the user's to read: they name the
 //! person's folders and the titles of their sessions.
 
 use std::fs;
@@ -185,6 +185,16 @@ pub(crate) struct StoreState {
     /// them ([`super::refresh_waiting`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<usize>,
+    /// Of those, the ones Claude checked as they are: "Upload N checked
+    /// sessions" sends them.
+    #[serde(default)]
+    pub checked: usize,
+    /// The sessions Archestra has as they are here, and the ones left out
+    /// one by one, as the tray icon last counted them.
+    #[serde(default)]
+    pub uploaded: usize,
+    #[serde(default)]
+    pub left_out: usize,
     /// A session of this context went to Archestra once.
     #[serde(default)]
     pub uploaded_any: bool,
@@ -203,6 +213,10 @@ pub(crate) struct Periodic {
     /// When the last periodic review ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run: Option<String>,
+    /// The last check did not finish, and why: nothing went then. The next
+    /// check that finishes clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 /// The folder of one context's files.
@@ -279,6 +293,22 @@ impl Store {
             .truncate(false)
             .write(true)
             .open(self.dir.join("upload.lock"))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    /// Held while Claude checks the sessions for the periodic upload; none
+    /// when another check runs.
+    pub(crate) fn lock_review(&self) -> io::Result<Option<fs::File>> {
+        fs::create_dir_all(&self.dir)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join("review.lock"))?;
         match file.try_lock() {
             Ok(()) => Ok(Some(file)),
             Err(fs::TryLockError::WouldBlock) => Ok(None),

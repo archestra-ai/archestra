@@ -882,3 +882,34 @@ fn the_periodic_upload_runs_once_in_12_hours_and_only_when_on() {
     ));
     assert_eq!(tray_line(home.path()).unwrap().periodic, Some(false));
 }
+
+#[test]
+fn a_checked_session_counts_for_the_menu_until_it_changes() {
+    let home = Home::new("http://127.0.0.1:9", Some("tok"));
+    home.session("s1", "Fix the build");
+    home.session("s2", "Talk about the contract");
+    home.session("s3", "Plan the release");
+    leave_out(
+        home.path(),
+        &home.store(),
+        &["s2".to_owned()],
+        Some("customer contract terms"),
+        false,
+    )
+    .unwrap();
+    checked(home.path(), &home.store(), &["s1".to_owned()]).unwrap();
+    refresh_waiting(home.path()).unwrap();
+    let line = tray_line(home.path()).unwrap();
+    assert_eq!(
+        (line.waiting, line.checked, line.uploaded, line.left_out),
+        (2, 1, 0, 1)
+    );
+
+    // A changed session waits for a new check.
+    let main = home.session("s1", "Fix the build, and more");
+    touch(&main, 200);
+    refresh_waiting(home.path()).unwrap();
+    assert_eq!(tray_line(home.path()).unwrap().checked, 0);
+
+    assert!(checked(home.path(), &home.store(), &["nope".to_owned()]).is_err());
+}

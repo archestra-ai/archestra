@@ -1,10 +1,15 @@
 //! The Claude Code sessions in the tray icon, under "Upload sessions" in
 //! the menu: Upload all runs `archestra sessions upload --now` and says how
 //! it went; Filter out… opens a terminal with `archestra sessions filter`,
-//! where Claude Code leaves the private sessions out and uploads the rest;
-//! and the periodic upload, every 12 hours when it is on, has Claude leave
-//! them out with no one watching ([`sessions::review`]). What goes and what
+//! where Claude Code leaves the private sessions out and asks before it
+//! uploads the rest; Edit privacy prompt… opens the list of what is
+//! private; and the periodic upload, every 12 hours when it is on, has
+//! Claude check them with no one watching ([`sessions::review`]), then
+//! asks before the checked sessions go, or sends them. What goes and what
 //! stays is the work of [`crate::sessions`]; the tray icon only shows it.
+
+use std::ffi::OsStr;
+use std::path::Path;
 
 use super::{Cancel, Job, Notice, Ran, Seams, current, end, no_current, plain, product};
 use crate::sessions::{self, Outcome, Progress, UPLOAD_ARGS, UPLOAD_REVIEWED_ARGS};
@@ -61,6 +66,41 @@ fn upload_with(seams: &Seams<'_>, arguments: &[&str]) {
     end(seams, &tracked, outcome, ran.cancelled);
 }
 
+/// "Upload N checked sessions": the sessions the periodic check kept.
+pub fn upload_checked(seams: &Seams<'_>) {
+    upload_with(seams, &UPLOAD_REVIEWED_ARGS);
+}
+
+/// "Edit privacy prompt…": `~/.archestra/privacy.md` in the text editor,
+/// written with the default list the first time.
+pub fn edit_prompt(seams: &Seams<'_>) {
+    let home = seams.env.home();
+    match sessions::privacy::file_to_edit(home) {
+        Ok(path) => open_text(seams, home, &path),
+        Err(error) => seams.desktop.notify(Notice::warning(format!(
+            "archestra could not write {}: {error}",
+            crate::agent_files::tilde(home, &sessions::privacy::file(home))
+        ))),
+    }
+}
+
+/// "Last check failed · Open log": what Claude said in the last check.
+pub fn open_log(seams: &Seams<'_>) {
+    let home = seams.env.home();
+    if let Some(path) = sessions::periodic_log(home) {
+        open_text(seams, home, &path);
+    }
+}
+
+fn open_text(seams: &Seams<'_>, home: &Path, path: &Path) {
+    if !seams.desktop.open_text(path) {
+        seams.desktop.notify(Notice::plain(format!(
+            "Open {} in a text editor.",
+            crate::agent_files::tilde(home, path)
+        )));
+    }
+}
+
 /// "Stop" of the upload that runs: what went stays, and the next upload
 /// sends the rest.
 pub fn stop(seams: &Seams<'_>) {
@@ -68,16 +108,24 @@ pub fn stop(seams: &Seams<'_>) {
 }
 
 /// "Filter out…": a terminal with `archestra sessions filter`, where Claude
-/// Code reads the sessions, leaves the private ones out and uploads the
-/// rest while the person watches.
+/// Code reads the sessions, leaves the private ones out and, after a yes,
+/// uploads the rest while the person watches.
 pub fn filter(seams: &Seams<'_>) {
     let home = seams.env.home();
     if current(home).is_none() {
         return seams.desktop.notify(no_current(home));
     }
-    if !seams.desktop.open_terminal(home, &["sessions", "filter"]) {
-        seams.desktop.notify(Notice::warning(
-            "No terminal opened. Run `archestra sessions filter` in one.".to_owned(),
+    // The person's shell runs it by its name, as they would type it. On
+    // Windows the terminal takes the name of a program only, with no words.
+    let opened = !cfg!(windows)
+        && seams
+            .desktop
+            .run_in_terminal(OsStr::new("archestra sessions filter"), home)
+            .inspect_err(|error| tracing::warn!(%error, "the terminal of the filter did not open"))
+            .is_ok();
+    if !opened {
+        seams.desktop.notify(Notice::plain(
+            "Run `archestra sessions filter` in a terminal: Claude Code leaves the private sessions out and asks before it uploads the rest.".to_owned(),
         ));
     }
 }
@@ -92,8 +140,10 @@ pub fn set_periodic(seams: &Seams<'_>, on: bool, ask: bool) {
 }
 
 /// The periodic upload, every 12 hours when it is on: Claude leaves the
-/// private sessions out, then the rest goes. With "Ask before each upload"
-/// a notification says what is ready instead, and Upload all sends it.
+/// private sessions out and checks the rest, then the checked ones go.
+/// With "Ask before each upload" a notification says what is ready
+/// instead, and "Upload N checked sessions" at the top of the menu sends
+/// it. A check that did not finish sends nothing.
 pub fn periodic(seams: &Seams<'_>) {
     let home = seams.env.home();
     let product = product(home);
@@ -109,21 +159,23 @@ pub fn periodic(seams: &Seams<'_>) {
         }
         Ok(Some(_)) => upload_with(seams, &UPLOAD_REVIEWED_ARGS),
         Err(error) => seams.desktop.notify(Notice::warning(format!(
-            "The periodic upload did not run: {}",
+            "The periodic check did not finish: {}",
             plain(&error.to_string())
         ))),
     }
 }
 
-/// What a periodic review that asks first says.
+/// What a periodic check that asks first says.
 fn ready_text(reviewed: &sessions::Reviewed, product: &str) -> String {
-    let left_out = match reviewed.left_out {
-        0 => "Claude left none out".to_owned(),
-        n => format!("Claude left {} out", sessions_word(n)),
-    };
     format!(
-        "{} ready to upload to {product}; {left_out}. Choose Upload sessions → Upload all to send them.",
-        sessions_word(reviewed.ready)
+        "Claude checked {}: {} can go to {product}, {} left out. Upload them from the menu: {}.",
+        sessions_word(reviewed.read),
+        reviewed.ready,
+        reviewed.left_out,
+        match reviewed.ready {
+            1 => "Upload 1 checked session".to_owned(),
+            n => format!("Upload {n} checked sessions"),
+        }
     )
 }
 
@@ -280,7 +332,7 @@ mod tests {
         };
         assert_eq!(
             ready_text(&reviewed, "Archestra"),
-            "3 sessions ready to upload to Archestra; Claude left 1 session out. Choose Upload sessions → Upload all to send them."
+            "Claude checked 4 sessions: 3 can go to Archestra, 1 left out. Upload them from the menu: Upload 3 checked sessions."
         );
     }
 }

@@ -19,7 +19,7 @@
 pub(crate) mod api;
 mod claude;
 pub(crate) mod device;
-mod privacy;
+pub mod privacy;
 mod progress;
 mod scan;
 pub mod skip;
@@ -78,8 +78,15 @@ pub enum SessionsCommand {
         why: Option<String>,
         undo: bool,
     },
+    /// Marks sessions as checked by Claude as they are now: the periodic
+    /// upload sends only those.
+    Checked {
+        ids: Vec<String>,
+    },
     /// Claude Code in this terminal, with the privacy prompt.
     Filter,
+    /// Prints the privacy prompt as Claude gets it.
+    Prompt,
     /// Turns the upload every 12 hours on or off. `ask`: Claude only leaves
     /// sessions out, and the person uploads the rest.
     Periodic {
@@ -235,8 +242,25 @@ pub fn run(command: &SessionsCommand) -> Result<ExitCode, SessionsError> {
         SessionsCommand::LeaveOut { ids, why, undo } => {
             leave_out(&home, &store, ids, why.as_deref(), *undo)
         }
+        SessionsCommand::Checked { ids } => checked(&home, &store, ids),
         SessionsCommand::Filter => {
             claude::filter(&home, context.app_name.as_deref().unwrap_or("Archestra"))
+        }
+        SessionsCommand::Prompt => {
+            println!(
+                "{}",
+                privacy::prompt(
+                    "archestra",
+                    context.app_name.as_deref().unwrap_or("Archestra"),
+                    privacy::Run::Filter,
+                    &privacy::list(&home),
+                )
+            );
+            println!(
+                "\nWhat counts as private comes from {}: change it there.",
+                crate::agent_files::tilde(&home, &privacy::file(&home))
+            );
+            Ok(ExitCode::SUCCESS)
         }
         SessionsCommand::Periodic { on, ask } => {
             println!("{}", set_periodic(&home, *on, *ask)?);
@@ -254,6 +278,7 @@ pub fn set_periodic(home: &Path, on: bool, ask: bool) -> Result<&'static str, Se
     state.periodic = on.then(|| Periodic {
         ask,
         last_run: state.periodic.as_ref().and_then(|old| old.last_run.clone()),
+        failed: state.periodic.as_ref().and_then(|old| old.failed.clone()),
     });
     store.save_state(&state)?;
     Ok(periodic_line(state.periodic.as_ref()))
@@ -312,6 +337,24 @@ fn leave_out(
     Ok(ExitCode::SUCCESS)
 }
 
+/// `archestra sessions checked`: Claude read each session as it is now and
+/// kept it, so the periodic upload may send it.
+fn checked(home: &Path, store: &Store, ids: &[String]) -> Result<ExitCode, SessionsError> {
+    let found = scan::scan(home, store)?;
+    for id in ids {
+        let Some(session) = found.iter().find(|session| session.id == *id) else {
+            return Err(SessionsError::LeaveOut(format!(
+                "No Claude Code session {id} on this computer. `archestra sessions list` shows them."
+            )));
+        };
+        let mut entry = session.entry.clone();
+        entry.reviewed = entry.scanned.hashes();
+        store.save_entry(id, &entry)?;
+        println!("Checked {id}");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 /// The sessions in the menu of the tray icon, from what the last
 /// [`refresh_waiting`] found. `None`: no context.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -323,6 +366,13 @@ pub struct TrayLine {
     pub first: bool,
     /// The periodic upload: `Some(ask)` when it is on.
     pub periodic: Option<bool>,
+    /// Of the waiting sessions, the ones Claude checked.
+    pub checked: usize,
+    pub uploaded: usize,
+    /// Left out one by one.
+    pub left_out: usize,
+    /// The last periodic check did not finish.
+    pub failed: bool,
 }
 
 pub fn tray_line(home: &Path) -> Option<TrayLine> {
@@ -332,8 +382,21 @@ pub fn tray_line(home: &Path) -> Option<TrayLine> {
     Some(TrayLine {
         waiting,
         first: waiting > 0 && !state.uploaded_any && state.periodic.is_none(),
-        periodic: state.periodic.map(|periodic| periodic.ask),
+        periodic: state.periodic.as_ref().map(|periodic| periodic.ask),
+        checked: state.checked,
+        uploaded: state.uploaded,
+        left_out: state.left_out,
+        failed: state
+            .periodic
+            .as_ref()
+            .is_some_and(|periodic| periodic.failed.is_some()),
     })
+}
+
+/// The log of the last periodic check: what Claude said.
+pub fn periodic_log(home: &Path) -> Option<std::path::PathBuf> {
+    let context = current_context(home).ok()?;
+    Some(Store::of(home, &context).dir().join("periodic.log"))
 }
 
 /// Counts the sessions the next upload sends, for the menu of the tray
@@ -345,17 +408,36 @@ pub fn refresh_waiting(home: &Path) -> Result<(), SessionsError> {
     migrate(home, &store).map_err(SessionsError::SkipList)?;
     let skip = SkipList::read(home).map_err(SessionsError::SkipList)?;
     let found = scan::scan(home, &store)?;
-    let waiting = found
+    let waits: Vec<_> = found
         .iter()
         .filter(|session| session.entry.waits() && !skip.skips(home, upload::subject(session)))
+        .collect();
+    let waiting = waits.len();
+    let checked = waits
+        .iter()
+        .filter(|session| !session.entry.needs_review())
+        .count();
+    let uploaded = found
+        .iter()
+        .filter(|session| session.entry.state() == SessionState::Uploaded)
+        .count();
+    let left_out = found
+        .iter()
+        .filter(|session| session.entry.left_out.is_some())
         .count();
     let uploaded_any = found
         .iter()
         .any(|session| !session.entry.uploaded.is_empty());
     let mut state = store.state();
-    if state.waiting != Some(waiting) || state.uploaded_any != uploaded_any {
+    if state.waiting != Some(waiting)
+        || state.uploaded_any != uploaded_any
+        || (state.checked, state.uploaded, state.left_out) != (checked, uploaded, left_out)
+    {
         state.waiting = Some(waiting);
         state.uploaded_any = uploaded_any;
+        state.checked = checked;
+        state.uploaded = uploaded;
+        state.left_out = left_out;
         store.save_state(&state)?;
     }
     Ok(())

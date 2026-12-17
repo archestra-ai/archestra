@@ -678,8 +678,10 @@ Actions:
   upload --now      Upload at once. --reviewed sends only the sessions
                     that the periodic upload had Claude read.
   filter            Start Claude Code with the privacy prompt: it reads the
-                    sessions, leaves the private ones out and uploads the
-                    rest.
+                    sessions, leaves the private ones out, and uploads the
+                    rest when you say yes.
+  prompt            Show the privacy prompt as Claude gets it. What counts
+                    as private is the list in ~/.archestra/privacy.md.
   status            Show how many sessions are uploaded, new and left out,
                     and how the last upload went.
   list              Show each session: its id, state, last activity,
@@ -690,10 +692,12 @@ Actions:
   leave-out <id>... --why \"<reason>\"
                     Leave sessions out of every upload. --undo takes them
                     back.
-  periodic on [--ask]
+  checked <id>...   Mark sessions as checked by Claude as they are now: the
+                    periodic upload sends only checked sessions.
+  periodic on [--no-ask]
                     Every 12 hours Claude leaves the private sessions out
-                    and uploads the rest. With --ask it uploads nothing:
-                    the tray icon tells you what is ready.
+                    and marks the rest checked. The tray icon then asks you
+                    before they go; with --no-ask they go at once.
   periodic off      Stop the periodic upload. It is off at first.
 
 Options:
@@ -1067,6 +1071,13 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
         },
         ("status", []) => SessionsCommand::Status,
         ("filter", []) => SessionsCommand::Filter,
+        ("prompt", []) => SessionsCommand::Prompt,
+        ("checked", []) => {
+            return error("Say which sessions: `archestra sessions checked <id>...`".to_owned());
+        }
+        ("checked", ids) if ids.iter().all(|id| !id.starts_with('-')) => {
+            SessionsCommand::Checked { ids: rest.clone() }
+        }
         ("list", []) => SessionsCommand::List {
             new: false,
             unreviewed: false,
@@ -1079,13 +1090,13 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
             new: true,
             unreviewed: true,
         },
-        ("periodic", ["on"]) => SessionsCommand::Periodic {
-            on: true,
-            ask: false,
-        },
-        ("periodic", ["on", "--ask"]) => SessionsCommand::Periodic {
+        ("periodic", ["on"] | ["on", "--ask"]) => SessionsCommand::Periodic {
             on: true,
             ask: true,
+        },
+        ("periodic", ["on", "--no-ask"]) => SessionsCommand::Periodic {
+            on: true,
+            ask: false,
         },
         ("periodic", ["off"]) => SessionsCommand::Periodic {
             on: false,
@@ -1093,11 +1104,11 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
         },
         ("periodic", _) => {
             return error(
-                "`archestra sessions periodic` takes `on`, `on --ask` or `off`".to_owned(),
+                "`archestra sessions periodic` takes `on`, `on --no-ask` or `off`".to_owned(),
             );
         }
         ("leave-out", _) => return parse_leave_out(&rest),
-        ("upload" | "status" | "list" | "filter", [argument, ..]) => {
+        ("upload" | "status" | "list" | "filter" | "prompt" | "checked", [argument, ..]) => {
             return error(format!(
                 "`archestra sessions {action}` does not take {argument}"
             ));
@@ -3717,12 +3728,26 @@ mod tests {
                 },
             ),
             (
-                &["sessions", "periodic", "on", "--ask"],
+                &["sessions", "periodic", "on"],
                 SessionsCommand::Periodic {
                     on: true,
                     ask: true,
                 },
             ),
+            (
+                &["sessions", "periodic", "on", "--no-ask"],
+                SessionsCommand::Periodic {
+                    on: true,
+                    ask: false,
+                },
+            ),
+            (
+                &["sessions", "checked", "s1", "s2"],
+                SessionsCommand::Checked {
+                    ids: vec!["s1".to_owned(), "s2".to_owned()],
+                },
+            ),
+            (&["sessions", "prompt"], SessionsCommand::Prompt),
             (
                 &["sessions", "periodic", "off"],
                 SessionsCommand::Periodic {
@@ -3761,6 +3786,9 @@ mod tests {
             &["sessions", "filter", "--all"],
             &["sessions", "periodic"],
             &["sessions", "periodic", "on", "--every"],
+            &["sessions", "checked"],
+            &["sessions", "checked", "--all"],
+            &["sessions", "prompt", "--edit"],
             &["sessions", "leave-out", "s1"],
             &["sessions", "leave-out", "--why", "x"],
             &["sessions", "leave-out", "s1", "--why", "x", "--undo"],

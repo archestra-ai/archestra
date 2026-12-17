@@ -1,13 +1,23 @@
 //! The hosts window, laid out as a list of System Settings: the hosts in
 //! one rounded group, a hairline between two of them. A row has the sign
-//! of its host (its state in words is the tooltip of the sign), its name
-//! over its address, and on the right a trash button that removes it. A
-//! click on the name edits it in place: Return or a click elsewhere keeps
-//! the new name, Esc puts the old one back. A host connects and
+//! of its host, its name over its address, and on the right a pencil that
+//! renames it and a trash button that removes it. A host connects and
 //! disconnects from its line in the menu, not here. Under the group, where
 //! a new host comes from on the left and "Done" on the right. With no host
 //! the group says so. It draws [`HostsView`], which it reads again on the
 //! timer of the item while it is open, and after each rename or removal.
+//!
+//! A name is a label until a click on it, or on its pencil, makes it a
+//! field: Return or a click elsewhere keeps the new name, Esc puts the old
+//! one back, and the field is a label again. So the window opens with no
+//! name in an edit, and an edit always ends.
+//!
+//! Everything that a pointer can rest on says so: the name and the two
+//! buttons show a rounded backdrop under the pointer (the name also the
+//! text cursor), and each part has a tip in words. The window draws the
+//! tips itself ([`Hover`]), as it tracks the pointer itself: a tooltip of
+//! the system shows only while the app is the active one, and the window
+//! of a menu bar app is often looked at while another app is.
 //!
 //! One window, made once and kept: closing it only hides it. It lives on
 //! the main thread, as all of AppKit; a rename and a removal run on a
@@ -17,18 +27,21 @@ use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, NSObject, ProtocolObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::runtime::{AnyObject, Bool, NSObject, ProtocolObject, Sel};
+use objc2::{
+    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class,
+    msg_send, sel,
+};
 use objc2_app_kit::{
     NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSColor, NSControl,
-    NSControlSize, NSControlTextEditingDelegate, NSEventType, NSFont, NSImage,
+    NSControlSize, NSControlTextEditingDelegate, NSCursor, NSEvent, NSEventType, NSFont, NSImage,
     NSImageSymbolConfiguration, NSImageView, NSLayoutAttribute, NSLayoutConstraintOrientation,
-    NSLineBreakMode, NSStackView, NSStackViewGravity, NSTextAlignment, NSTextField,
-    NSTextFieldDelegate, NSTextView, NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
-    NSWindow, NSWindowStyleMask,
+    NSLineBreakMode, NSResponder, NSStackView, NSStackViewGravity, NSStatusWindowLevel,
+    NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView, NSTitlePosition, NSTrackingArea,
+    NSTrackingAreaOptions, NSUserInterfaceLayoutOrientation, NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSEdgeInsets, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    NSEdgeInsets, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
 };
 
 use super::{Shared, line_picture, lock, to_front, work};
@@ -49,14 +62,36 @@ const TEXT_LEFT: f64 = ROW_INSET_X + super::LINE_PICTURE + ROW_SPACING;
 const ROW_SPACING: f64 = 10.0;
 /// The corners of the group, as those of the panels of the upload window.
 const CORNER: f64 = 8.0;
+/// The backdrop under the pointer: how far it reaches past the name on the
+/// left (the name moves right by as much, and the address with it, so the
+/// texts stand where they would), past an icon on each side, and its
+/// corners.
+const NAME_PAD: f64 = 4.0;
+const ICON_PAD: f64 = 4.0;
+const HOVER_CORNER: f64 = 5.0;
+/// No space in from any edge.
+const NO_INSETS: NSEdgeInsets = NSEdgeInsets {
+    top: 0.0,
+    left: 0.0,
+    bottom: 0.0,
+    right: 0.0,
+};
+/// How long the pointer rests on a part before its tip shows, in seconds.
+const TIP_DELAY: f64 = 0.5;
+/// The space inside a tip, and between it and its part.
+const TIP_PAD_X: f64 = 7.0;
+const TIP_PAD_Y: f64 = 3.0;
+const TIP_GAP: f64 = 4.0;
 
 /// The window, once it was shown.
 struct Open {
     shared: Arc<Shared>,
     window: Retained<NSWindow>,
-    /// What it shows now. The tag of the name and of the trash button of a
-    /// row is the place of its host in `view.hosts`.
+    /// What it shows now. The tag of the name, the pencil and the trash
+    /// button of a row is the place of its host in `view.hosts`.
     view: Option<HostsView>,
+    /// The name of each row, as `view.hosts`: its part and its field.
+    names: Vec<(Retained<Hover>, Retained<NSTextField>)>,
 }
 
 thread_local! {
@@ -66,13 +101,19 @@ thread_local! {
     /// out again until the edit ends, which would take the text from under
     /// the person.
     static EDITING: Cell<Option<isize>> = const { Cell::new(None) };
+    /// The window of the tips, made once, and its text.
+    static TIP: RefCell<Option<(Retained<NSWindow>, Retained<NSTextField>)>> =
+        const { RefCell::new(None) };
+    /// The part under the pointer whose tip shows when the timer fires.
+    static WAITING: RefCell<Option<(Retained<Hover>, Retained<NSTimer>)>> =
+        const { RefCell::new(None) };
 }
 
 define_class!(
     // SAFETY:
     // - `NSObject` has no rules for its subclasses.
-    // - `MainThreadOnly`: the buttons and the fields call it on the main
-    //   thread only.
+    // - `MainThreadOnly`: the buttons, the fields and the timer call it on
+    //   the main thread only.
     // - The class does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -86,25 +127,36 @@ define_class!(
             done();
         }
 
+        /// A click on the pencil of a row.
+        #[unsafe(method(rename:))]
+        fn rename(&self, sender: &NSButton) {
+            start_edit(sender.tag());
+        }
+
         /// A click on the trash button of a row.
         #[unsafe(method(remove:))]
         fn remove(&self, sender: &NSButton) {
             remove(sender.tag());
+        }
+
+        /// The pointer rested on a part long enough: its tip shows.
+        #[unsafe(method(tip:))]
+        fn tip(&self, _timer: &NSTimer) {
+            show_tip();
         }
     }
 
     unsafe impl NSObjectProtocol for Target {}
 
     unsafe impl NSControlTextEditingDelegate for Target {
-        #[unsafe(method(controlTextDidBeginEditing:))]
-        fn began(&self, notification: &NSNotification) {
-            EDITING.set(field(notification).map(|field| field.tag()));
-        }
-
+        /// The edit ended: the field is a label again, and a new name
+        /// renames the host.
         #[unsafe(method(controlTextDidEndEditing:))]
         fn ended(&self, notification: &NSNotification) {
             EDITING.set(None);
             if let Some(field) = field(notification) {
+                field.setEditable(false);
+                field.setSelectable(false);
                 renamed(field.tag(), &field.stringValue().to_string());
             }
         }
@@ -125,6 +177,216 @@ define_class!(
     }
 
     unsafe impl NSTextFieldDelegate for Target {}
+);
+
+/// What a part under the pointer does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// It only has a tip: the sign, the address, "Done".
+    Plain,
+    /// The name of a host: a backdrop and the text cursor, and a click
+    /// edits it.
+    Name,
+    /// A pencil or a trash button: a backdrop, and the icon darkens.
+    Icon,
+}
+
+/// What a [`Hover`] holds.
+struct HoverParts {
+    kind: Kind,
+    /// The row of the part, for a name.
+    tag: isize,
+    /// The tip in words.
+    tip: String,
+    /// Whether a click does something now: no backdrop while it does not.
+    enabled: bool,
+    /// Under the content, shown while the pointer is on it.
+    backdrop: Retained<NSBox>,
+    content: Retained<NSView>,
+}
+
+define_class!(
+    // SAFETY:
+    // - `NSView` has no rules for its subclasses that this one breaks.
+    // - `MainThreadOnly`: AppKit calls a view on the main thread only.
+    // - The class does not implement `Drop`.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ArchestraTrayHostsHover"]
+    #[ivars = HoverParts]
+    struct Hover;
+
+    impl Hover {
+        /// The pointer is followed over the whole part, also while another
+        /// app is the active one.
+        #[unsafe(method(updateTrackingAreas))]
+        fn update_tracking_areas(&self) {
+            for area in self.trackingAreas().iter() {
+                self.removeTrackingArea(&area);
+            }
+            let options = NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveAlways
+                | NSTrackingAreaOptions::InVisibleRect
+                | NSTrackingAreaOptions::CursorUpdate;
+            // SAFETY: the owner is this view; the view removes the area
+            // here, and AppKit drops it with the view.
+            let area = unsafe {
+                NSTrackingArea::initWithRect_options_owner_userInfo(
+                    NSTrackingArea::alloc(),
+                    NSRect::ZERO,
+                    options,
+                    Some(self as &AnyObject),
+                    None,
+                )
+            };
+            self.addTrackingArea(&area);
+            // SAFETY: `updateTrackingAreas` of `NSView` takes no arguments.
+            let _: () = unsafe { msg_send![super(self), updateTrackingAreas] };
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: &NSEvent) {
+            self.hovered(true);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.hovered(false);
+        }
+
+        /// Over a name that a click edits: the text cursor.
+        #[unsafe(method(cursorUpdate:))]
+        fn cursor_update(&self, event: &NSEvent) {
+            if self.editable() {
+                NSCursor::IBeamCursor().set();
+            } else {
+                // SAFETY: `cursorUpdate:` of `NSResponder` takes the event.
+                let _: () = unsafe { msg_send![super(self), cursorUpdate: event] };
+            }
+        }
+
+        /// A name that is not being edited takes the click itself: its
+        /// label would take it and do nothing.
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> *mut NSView {
+            // SAFETY: `hitTest:` of `NSView` takes a point in the
+            // coordinates of the superview.
+            let hit: *mut NSView = unsafe { msg_send![super(self), hitTest: point] };
+            if !hit.is_null() && self.editable() {
+                return self as *const Self as *mut NSView;
+            }
+            hit
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if self.editable() {
+                hide_tip();
+                start_edit(self.ivars().tag);
+            } else {
+                // SAFETY: `mouseDown:` of `NSView` takes the event.
+                let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            }
+        }
+    }
+);
+
+impl Hover {
+    /// `content` with a tip, and for a name or an icon a backdrop under
+    /// the pointer. `pad`: how far the backdrop reaches past the content.
+    fn new(
+        mtm: MainThreadMarker,
+        content: &NSView,
+        kind: Kind,
+        (tag, enabled): (isize, bool),
+        tip: &str,
+        pad: NSEdgeInsets,
+    ) -> Retained<Self> {
+        let backdrop = NSBox::new(mtm);
+        backdrop.setBoxType(NSBoxType::Custom);
+        backdrop.setTitlePosition(NSTitlePosition::NoTitle);
+        backdrop.setBorderWidth(0.0);
+        backdrop.setCornerRadius(HOVER_CORNER);
+        backdrop.setFillColor(&NSColor::labelColor().colorWithAlphaComponent(0.08));
+        backdrop.setHidden(true);
+        let this = Self::alloc(mtm).set_ivars(HoverParts {
+            kind,
+            tag,
+            tip: tip.to_owned(),
+            enabled,
+            backdrop: Retained::clone(&backdrop),
+            content: content.retain(),
+        });
+        // SAFETY: `initWithFrame:` of a view takes a rectangle.
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        this.setTranslatesAutoresizingMaskIntoConstraints(false);
+        backdrop.setTranslatesAutoresizingMaskIntoConstraints(false);
+        content.setTranslatesAutoresizingMaskIntoConstraints(false);
+        this.addSubview(&backdrop);
+        this.addSubview(content);
+        pin(&backdrop, &this, NO_INSETS);
+        pin(content, &this, pad);
+        this
+    }
+
+    /// A name that a click edits now.
+    fn editable(&self) -> bool {
+        let parts = self.ivars();
+        parts.kind == Kind::Name && parts.enabled && EDITING.get() != Some(parts.tag)
+    }
+
+    /// The pointer came onto the part, or left it.
+    fn hovered(&self, inside: bool) {
+        let parts = self.ivars();
+        let lit = inside
+            && match parts.kind {
+                Kind::Plain => false,
+                Kind::Name => self.editable(),
+                Kind::Icon => parts.enabled,
+            };
+        parts.backdrop.setHidden(!lit);
+        if parts.kind == Kind::Icon
+            && let Some(button) = parts.content.downcast_ref::<NSButton>()
+        {
+            let colour = if lit {
+                NSColor::labelColor()
+            } else {
+                NSColor::secondaryLabelColor()
+            };
+            button.setContentTintColor(Some(&colour));
+        }
+        if inside {
+            wait_for_tip(self);
+        } else {
+            hide_tip();
+        }
+    }
+
+    /// The backdrop goes, as when the pointer leaves: the part is being
+    /// edited.
+    fn rest(&self) {
+        self.ivars().backdrop.setHidden(true);
+    }
+}
+
+define_class!(
+    // SAFETY:
+    // - `NSView` has no rules for its subclasses that this one breaks.
+    // - `MainThreadOnly`: AppKit calls a view on the main thread only.
+    // - The class does not implement `Drop`.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ArchestraTrayHostsContent"]
+    struct Content;
+
+    impl Content {
+        /// A click on nothing in the window ends the edit of a name, as a
+        /// click on a page of the system does.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            end_edit();
+        }
+    }
 );
 
 /// The target of the buttons and the delegate of the names, made once.
@@ -172,6 +434,7 @@ pub(super) fn show(mtm: MainThreadMarker, shared: &Arc<Shared>) {
                     shared: Arc::clone(shared),
                     window: Retained::clone(&window),
                     view: None,
+                    names: Vec::new(),
                 });
             });
             window
@@ -184,6 +447,8 @@ pub(super) fn show(mtm: MainThreadMarker, shared: &Arc<Shared>) {
     }
     to_front(mtm);
     window.makeKeyAndOrderFront(None);
+    // Nothing has the keyboard: no name opens in an edit.
+    window.makeFirstResponder(None);
     // Open, it holds the start again after an update; [`refresh`] lets go
     // once it is closed.
     shared.runs.window_shown(true);
@@ -228,10 +493,14 @@ fn render(mtm: MainThreadMarker, shown: bool) {
     if before.as_ref() == Some(&view) {
         return;
     }
-    let content = content(mtm, &view);
+    // The parts under the pointer go: so does a tip of one of them.
+    hide_tip();
+    let mut names = Vec::new();
+    let content = content(mtm, &view, &mut names);
     OPEN.with_borrow_mut(|open| {
         if let Some(open) = open {
             open.view = Some(view);
+            open.names = names;
         }
     });
     let mut size = content.fittingSize();
@@ -240,6 +509,7 @@ fn render(mtm: MainThreadMarker, shown: bool) {
     // touches the edge of the window.
     size.width = size.width.max(WIDTH + 2.0 * MARGIN);
     window.setContentView(Some(&content));
+    window.makeFirstResponder(None);
     let before = window.frame();
     let mut frame = window.frameRectForContentRect(NSRect::new(NSPoint::new(0.0, 0.0), size));
     frame.origin.x = before.origin.x;
@@ -248,8 +518,13 @@ fn render(mtm: MainThreadMarker, shown: bool) {
 }
 
 /// The note when the hosts cannot be read, the group of hosts, then the
-/// footer.
-fn content(mtm: MainThreadMarker, view: &HostsView) -> Retained<NSView> {
+/// footer, on a view that ends an edit when it is clicked. `names` takes
+/// the name of each row.
+fn content(
+    mtm: MainThreadMarker,
+    view: &HostsView,
+    names: &mut Vec<(Retained<Hover>, Retained<NSTextField>)>,
+) -> Retained<NSView> {
     let stack = vertical(mtm, 16.0);
     stack.setEdgeInsets(NSEdgeInsets {
         top: MARGIN,
@@ -265,13 +540,19 @@ fn content(mtm: MainThreadMarker, view: &HostsView) -> Retained<NSView> {
                 .hosts
                 .iter()
                 .enumerate()
-                .map(|(index, host)| host_row(mtm, host, index as isize, view.busy))
+                .map(|(index, host)| host_row(mtm, host, (index as isize, view.busy), names))
                 .collect();
             stack.addArrangedSubview(&group(mtm, &rows));
         }
     }
     stack.addArrangedSubview(&footer(mtm, !view.empty));
-    Retained::into_super(stack)
+    let this = Content::alloc(mtm).set_ivars(());
+    // SAFETY: `initWithFrame:` of a view takes a rectangle.
+    let root: Retained<Content> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+    stack.setTranslatesAutoresizingMaskIntoConstraints(false);
+    root.addSubview(&stack);
+    pin(&stack, &root, NO_INSETS);
+    Retained::into_super(root)
 }
 
 /// The rounded group of the rows, a hairline between two of them.
@@ -296,7 +577,7 @@ fn group(mtm: MainThreadMarker, rows: &[Retained<NSView>]) -> Retained<NSView> {
     for view in [Retained::into_super(backdrop), Retained::into_super(stack)] {
         view.setTranslatesAutoresizingMaskIntoConstraints(false);
         group.addSubview(&view);
-        pin(&view, &group);
+        pin(&view, &group, NO_INSETS);
     }
     group.setTranslatesAutoresizingMaskIntoConstraints(false);
     group
@@ -337,9 +618,14 @@ fn hairline(mtm: MainThreadMarker) -> Retained<NSView> {
 }
 
 /// The row of the host at `index`: its sign, its name over its address,
-/// and the trash button on the right. While a run is in work the name
-/// cannot be edited and the button does nothing.
-fn host_row(mtm: MainThreadMarker, host: &HostRow, index: isize, busy: bool) -> Retained<NSView> {
+/// and the pencil and the trash button on the right. While a run is in
+/// work (`busy`) the name cannot be edited and the buttons do nothing.
+fn host_row(
+    mtm: MainThreadMarker,
+    host: &HostRow,
+    (index, busy): (isize, bool),
+    names: &mut Vec<(Retained<Hover>, Retained<NSTextField>)>,
+) -> Retained<NSView> {
     let row = NSStackView::new(mtm);
     row.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
     row.setSpacing(ROW_SPACING);
@@ -347,14 +633,42 @@ fn host_row(mtm: MainThreadMarker, host: &HostRow, index: isize, busy: bool) -> 
         top: ROW_INSET_Y,
         left: ROW_INSET_X,
         bottom: ROW_INSET_Y,
-        right: ROW_INSET_X - 4.0,
+        right: ROW_INSET_X - ICON_PAD,
     });
     if let Some(picture) = line_picture(Icon::sign(host.sign)) {
         let picture = NSImageView::imageViewWithImage(&picture, mtm);
-        picture.setToolTip(Some(&NSString::from_str(host.state)));
-        row.addView_inGravity(&picture, NSStackViewGravity::Leading);
+        let sign = Hover::new(
+            mtm,
+            &picture,
+            Kind::Plain,
+            (index, true),
+            host.state,
+            NO_INSETS,
+        );
+        row.addView_inGravity(&sign, NSStackViewGravity::Leading);
+        // The backdrop of the name reaches left of its text by as much.
+        row.setCustomSpacing_afterView(ROW_SPACING - NAME_PAD, &sign);
     }
-    let name = name_field(mtm, host, index, !busy);
+    let field = name_field(mtm, host, index);
+    let tip = if busy {
+        "Can't rename while a connection is changing"
+    } else {
+        "Click to rename"
+    };
+    let name = Hover::new(
+        mtm,
+        &field,
+        Kind::Name,
+        (index, !busy),
+        tip,
+        NSEdgeInsets {
+            top: 1.0,
+            left: NAME_PAD,
+            bottom: 1.0,
+            right: NAME_PAD,
+        },
+    );
+    names.push((Retained::clone(&name), field));
     let address = label(
         mtm,
         &host.address,
@@ -362,36 +676,54 @@ fn host_row(mtm: MainThreadMarker, host: &HostRow, index: isize, busy: bool) -> 
         Some(&NSColor::secondaryLabelColor()),
     );
     address.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-    address.setToolTip(Some(&NSString::from_str(&host.address)));
-    let names = vertical(mtm, 2.0);
-    names.addArrangedSubview(&name);
-    names.addArrangedSubview(&address);
-    // The texts give way to the trash button: a long address shortens in
-    // its middle, a long name at its end.
+    let address = Hover::new(
+        mtm,
+        &address,
+        Kind::Plain,
+        (index, true),
+        &host.address,
+        NSEdgeInsets {
+            left: NAME_PAD,
+            ..NO_INSETS
+        },
+    );
+    let texts = vertical(mtm, 1.0);
+    texts.addArrangedSubview(&name);
+    texts.addArrangedSubview(&address);
+    // The texts give way to the buttons: a long address shortens in its
+    // middle, a long name at its end.
     for view in [&*name, &*address] {
         view.setContentCompressionResistancePriority_forOrientation(
             1.0,
             NSLayoutConstraintOrientation::Horizontal,
         );
     }
-    names.setContentCompressionResistancePriority_forOrientation(
+    texts.setContentCompressionResistancePriority_forOrientation(
         1.0,
         NSLayoutConstraintOrientation::Horizontal,
     );
-    row.addView_inGravity(&names, NSStackViewGravity::Leading);
-    let trash = trash_button(mtm, host, index, !busy);
-    row.addView_inGravity(&trash, NSStackViewGravity::Trailing);
+    row.addView_inGravity(&texts, NSStackViewGravity::Leading);
+    let rename = icon_button(
+        mtm,
+        ("pencil", sel!(rename:)),
+        (index, !busy),
+        &format!("Rename {}", host.shown),
+    );
+    let remove = icon_button(
+        mtm,
+        ("trash", sel!(remove:)),
+        (index, !busy),
+        &format!("Remove {}", host.shown),
+    );
+    row.addView_inGravity(&rename, NSStackViewGravity::Trailing);
+    row.addView_inGravity(&remove, NSStackViewGravity::Trailing);
+    row.setCustomSpacing_afterView(0.0, &rename);
     full_width(&row, WIDTH);
     Retained::into_super(row)
 }
 
-/// The name of a host, which a click edits in place.
-fn name_field(
-    mtm: MainThreadMarker,
-    host: &HostRow,
-    index: isize,
-    enabled: bool,
-) -> Retained<NSTextField> {
+/// The name of a host: a label, which [`start_edit`] makes a field.
+fn name_field(mtm: MainThreadMarker, host: &HostRow, index: isize) -> Retained<NSTextField> {
     let field = NSTextField::textFieldWithString(&NSString::from_str(&host.shown), mtm);
     field.setFont(Some(&NSFont::systemFontOfSize_weight(
         NSFont::systemFontSize(),
@@ -400,12 +732,11 @@ fn name_field(
     field.setBordered(false);
     field.setBezeled(false);
     field.setDrawsBackground(false);
-    field.setEditable(enabled);
-    field.setSelectable(enabled);
+    field.setEditable(false);
+    field.setSelectable(false);
     field.setUsesSingleLineMode(true);
     field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     field.setTag(index);
-    field.setToolTip(Some(&NSString::from_str("Click to rename")));
     let target = target(mtm);
     // SAFETY: the target lives for the life of the process, longer than
     // the field, which only keeps a weak reference to it.
@@ -413,40 +744,50 @@ fn name_field(
     field
 }
 
-/// The trash button of the host at `index`: a click removes it, with no
-/// question, as "Remove" did.
-fn trash_button(
+/// A borderless icon of the system, `symbol_name`, whose click sends
+/// `action` with the row `index`, with `tip` under the pointer.
+fn icon_button(
     mtm: MainThreadMarker,
-    host: &HostRow,
-    index: isize,
-    enabled: bool,
-) -> Retained<NSButton> {
+    (symbol_name, action): (&str, Sel),
+    (index, enabled): (isize, bool),
+    tip: &str,
+) -> Retained<Hover> {
     let target = target(mtm);
-    let description = format!("Remove {}", host.shown);
-    // SAFETY: `remove:` is a method of the target that takes the button;
+    // SAFETY: the action is a method of the target that takes the button;
     // a thread-local keeps the target for the life of the process.
     let control = unsafe {
-        match symbol("trash", 14.0, &description) {
-            Some(image) => NSButton::buttonWithImage_target_action(
-                &image,
-                Some(&target),
-                Some(sel!(remove:)),
-                mtm,
-            ),
+        match symbol(symbol_name, 13.0, tip) {
+            Some(image) => {
+                NSButton::buttonWithImage_target_action(&image, Some(&target), Some(action), mtm)
+            }
             None => NSButton::buttonWithTitle_target_action(
-                &NSString::from_str("Remove"),
+                &NSString::from_str(tip),
                 Some(&target),
-                Some(sel!(remove:)),
+                Some(action),
                 mtm,
             ),
         }
     };
     control.setBordered(false);
     control.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    control.setToolTip(Some(&NSString::from_str(&description)));
     control.setTag(index);
     control.setEnabled(enabled);
-    control
+    for dimension in [control.widthAnchor(), control.heightAnchor()] {
+        dimension.constraintEqualToConstant(18.0).setActive(true);
+    }
+    Hover::new(
+        mtm,
+        &control,
+        Kind::Icon,
+        (index, enabled),
+        tip,
+        NSEdgeInsets {
+            top: ICON_PAD,
+            left: ICON_PAD,
+            bottom: ICON_PAD,
+            right: ICON_PAD,
+        },
+    )
 }
 
 /// The group when there is no host: what to do, under a picture of a
@@ -536,6 +877,14 @@ fn footer(mtm: MainThreadMarker, note: bool) -> Retained<NSView> {
     done.widthAnchor()
         .constraintGreaterThanOrEqualToConstant(80.0)
         .setActive(true);
+    let done = Hover::new(
+        mtm,
+        &done,
+        Kind::Plain,
+        (0, true),
+        "Close this window (Esc)",
+        NO_INSETS,
+    );
     row.addView_inGravity(&done, NSStackViewGravity::Trailing);
     full_width(&row, WIDTH);
     Retained::into_super(row)
@@ -594,20 +943,133 @@ fn full_width(row: &NSStackView, width: f64) {
     row.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
 }
 
-/// `view` covers `holder`.
-fn pin(view: &NSView, holder: &NSView) {
-    for (one, other) in [
-        (view.leadingAnchor(), holder.leadingAnchor()),
-        (view.trailingAnchor(), holder.trailingAnchor()),
+/// `view` covers `holder`, `inset` in from each edge.
+fn pin(view: &NSView, holder: &NSView, inset: NSEdgeInsets) {
+    for constraint in [
+        view.leadingAnchor()
+            .constraintEqualToAnchor_constant(&holder.leadingAnchor(), inset.left),
+        holder
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&view.trailingAnchor(), inset.right),
+        view.topAnchor()
+            .constraintEqualToAnchor_constant(&holder.topAnchor(), inset.top),
+        holder
+            .bottomAnchor()
+            .constraintEqualToAnchor_constant(&view.bottomAnchor(), inset.bottom),
     ] {
-        one.constraintEqualToAnchor(&other).setActive(true);
+        constraint.setActive(true);
     }
-    for (one, other) in [
-        (view.topAnchor(), holder.topAnchor()),
-        (view.bottomAnchor(), holder.bottomAnchor()),
-    ] {
-        one.constraintEqualToAnchor(&other).setActive(true);
+}
+
+/// The pointer rests on `part`: its tip shows after [`TIP_DELAY`], unless
+/// the pointer leaves first.
+fn wait_for_tip(part: &Hover) {
+    hide_tip();
+    let mtm = MainThreadMarker::from(part);
+    let target = target(mtm);
+    // SAFETY: `tip:` is a method of the target that takes the timer; a
+    // thread-local keeps the target for the life of the process.
+    let timer = unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+            TIP_DELAY,
+            &target,
+            sel!(tip:),
+            None,
+            false,
+        )
+    };
+    WAITING.with_borrow_mut(|waiting| *waiting = Some((part.retain(), timer)));
+}
+
+/// Shows the tip of the part that the pointer rests on, under it.
+fn show_tip() {
+    let Some((part, _)) = WAITING.with_borrow_mut(Option::take) else {
+        return;
+    };
+    let Some(window) = part.window() else {
+        return;
+    };
+    let mtm = MainThreadMarker::from(&*part);
+    let (tip, text) = TIP.with_borrow_mut(|tip| {
+        let (window, text) = tip.get_or_insert_with(|| tip_window(mtm));
+        (Retained::clone(window), Retained::clone(text))
+    });
+    text.setStringValue(&NSString::from_str(&part.ivars().tip));
+    text.sizeToFit();
+    let size = text.frame().size;
+    let width = size.width + 2.0 * TIP_PAD_X;
+    let height = size.height + 2.0 * TIP_PAD_Y;
+    text.setFrameOrigin(NSPoint::new(TIP_PAD_X, TIP_PAD_Y));
+    let on_screen = window.convertRectToScreen(part.convertRect_toView(part.bounds(), None));
+    let mut origin = NSPoint::new(on_screen.origin.x, on_screen.origin.y - TIP_GAP - height);
+    // Within the screen: above the part when there is no room under it.
+    if let Some(screen) = window.screen() {
+        let room = screen.visibleFrame();
+        let right = room.origin.x + room.size.width;
+        origin.x = origin.x.min(right - width).max(room.origin.x);
+        if origin.y < room.origin.y {
+            origin.y = on_screen.origin.y + on_screen.size.height + TIP_GAP;
+        }
     }
+    tip.setFrame_display(NSRect::new(origin, NSSize::new(width, height)), true);
+    tip.orderFrontRegardless();
+}
+
+/// The tip goes, and the one that was to show does not.
+fn hide_tip() {
+    if let Some((_, timer)) = WAITING.with_borrow_mut(Option::take) {
+        timer.invalidate();
+    }
+    TIP.with_borrow(|tip| {
+        if let Some((window, _)) = tip {
+            window.orderOut(None);
+        }
+    });
+}
+
+/// The window of the tips: no frame, over other windows, and the pointer
+/// goes through it.
+fn tip_window(mtm: MainThreadMarker) -> (Retained<NSWindow>, Retained<NSTextField>) {
+    let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(10.0, 10.0));
+    // SAFETY: a window with no frame, with a buffer; a thread-local keeps
+    // it for the life of the process and it is not released when it
+    // closes.
+    let window = unsafe {
+        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            frame,
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        window.setReleasedWhenClosed(false);
+        window
+    };
+    window.setOpaque(false);
+    window.setBackgroundColor(Some(&NSColor::clearColor()));
+    window.setHasShadow(true);
+    window.setIgnoresMouseEvents(true);
+    window.setLevel(NSStatusWindowLevel);
+    let backdrop = NSBox::new(mtm);
+    backdrop.setBoxType(NSBoxType::Custom);
+    backdrop.setTitlePosition(NSTitlePosition::NoTitle);
+    backdrop.setCornerRadius(HOVER_CORNER);
+    backdrop.setFillColor(&NSColor::windowBackgroundColor());
+    backdrop.setBorderColor(&NSColor::separatorColor());
+    backdrop.setBorderWidth(0.5);
+    backdrop.setTranslatesAutoresizingMaskIntoConstraints(false);
+    let text = label(
+        mtm,
+        "",
+        &NSFont::systemFontOfSize(NSFont::smallSystemFontSize()),
+        None,
+    );
+    let content = NSView::new(mtm);
+    content.addSubview(&backdrop);
+    pin(&backdrop, &content, NO_INSETS);
+    content.addSubview(&text);
+    window.setContentView(Some(&content));
+    (window, text)
 }
 
 /// The host of the row with the tag `tag`, as the window shows it.
@@ -629,6 +1091,34 @@ fn open() -> Option<(Arc<Shared>, Retained<NSWindow>)> {
 /// The name field that a notification of an edit is about.
 fn field(notification: &NSNotification) -> Option<Retained<NSTextField>> {
     notification.object()?.downcast::<NSTextField>().ok()
+}
+
+/// The name of the row with the tag `tag` becomes a field with the
+/// keyboard, its text selected. A name being edited ends first.
+fn start_edit(tag: isize) {
+    let Some((part, field, window)) = OPEN.with_borrow(|open| {
+        let open = open.as_ref()?;
+        let (part, field) = open.names.get(usize::try_from(tag).ok()?)?;
+        Some((
+            Retained::clone(part),
+            Retained::clone(field),
+            Retained::clone(&open.window),
+        ))
+    }) else {
+        return;
+    };
+    if EDITING.get() == Some(tag) {
+        return;
+    }
+    hide_tip();
+    part.rest();
+    field.setEditable(true);
+    field.setSelectable(true);
+    window.makeKeyAndOrderFront(None);
+    window.makeFirstResponder(Some(&field));
+    // The edit counts from here, not from the first key that the person
+    // presses: the window is not laid out again from under the field.
+    EDITING.set(Some(tag));
 }
 
 /// Ends the edit of a name: the field lets go of the keyboard, and its
@@ -677,6 +1167,7 @@ fn renamed(tag: isize, typed: &str) {
 
 /// A click on the trash button of the host with the tag `tag`.
 fn remove(tag: isize) {
+    hide_tip();
     let (Some(host), Some((shared, _))) = (host(tag), open()) else {
         return;
     };
@@ -702,5 +1193,6 @@ fn done() {
             _ => end_edit(),
         }
     }
+    hide_tip();
     window.close();
 }

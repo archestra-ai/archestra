@@ -164,27 +164,35 @@ test("the card picks the system, switches to the CLI install, and connects a com
     page.getByRole("link", { name: "Connect this computer" }),
   ).toHaveAttribute("href", CONNECT_LINK);
 
-  // The CLI's install takes the download's place in the card: no dialog.
-  await page.getByRole("button", { name: "CLI installation" }).click();
-  const install = page.getByRole("region", { name: "CLI installation" });
+  // The CLI's one command takes the download's place in the card: no dialog.
+  const modes = page.getByRole("tablist", { name: "How to install" });
+  const before = await modes.boundingBox();
+  await page.getByRole("tab", { name: "CLI installation" }).click();
+  const prompt = page.getByRole("region", { name: "CLI installation" });
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(get).toHaveCount(0);
-  await expect(install.locator("pre")).toContainText(
+  // It installs the app and signs it in to this deployment.
+  await expect(prompt.locator("pre")).toContainText(
     "/api/archestra-cli/install.sh",
   );
-  await expect(install).toContainText("archestra login");
+  await expect(prompt.locator("pre")).toContainText(
+    /archestra login --url http:\/\/127\.0\.0\.1:\d+/,
+  );
+  // The switch stays where it was.
+  expect(await modes.boundingBox()).toEqual(before);
   await testInfo.attach("cli-installation", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
-  await install.getByRole("tab", { name: "Windows" }).click();
-  await expect(install.locator("pre")).toContainText(
+  await page.getByRole("tab", { name: "Windows" }).click();
+  await expect(prompt.locator("pre")).toContainText(
     "/api/archestra-cli/install.ps1",
   );
 
   // And back to the download.
-  await install.getByRole("button", { name: "Desktop app" }).click();
+  await page.getByRole("tab", { name: "Desktop app" }).click();
   await expect(get).toBeVisible();
+  expect(await modes.boundingBox()).toEqual(before);
 });
 
 test("the page shows the app as connected once it signs in, without a reload", async ({

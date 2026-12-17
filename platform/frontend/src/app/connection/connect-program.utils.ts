@@ -7,7 +7,6 @@
 import {
   CONNECT_LINKS_MIN_PROGRAM_VERSION,
   connectContextFileName,
-  INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION,
   programVersionAtLeast,
 } from "@archestra/shared/connect";
 import type { ConnectManifest } from "@/lib/connect-program.query";
@@ -160,21 +159,6 @@ export function offersProgramLinks(params: {
     programVersionAtLeast(
       manifest.programVersion,
       CONNECT_LINKS_MIN_PROGRAM_VERSION,
-    )
-  );
-}
-
-/**
- * Whether the program this deployment serves adds the deployment as a
- * context at `archestra install --url`: the terminal install is then one
- * line. Without a version (none served, or no manifest) it is not.
- */
-export function installAddsContext(manifest: ConnectManifest | null): boolean {
-  return (
-    manifest?.programVersion != null &&
-    programVersionAtLeast(
-      manifest.programVersion,
-      INSTALL_ADDS_CONTEXT_MIN_PROGRAM_VERSION,
     )
   );
 }

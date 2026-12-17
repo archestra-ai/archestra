@@ -634,34 +634,37 @@ describe("ConnectPage (no connect request)", () => {
     expect(download).toHaveAttribute("download", "archestra");
   });
 
-  it("switches the card to the CLI's install command, and back", async () => {
+  it("switches the card to the CLI's one command, and back", async () => {
     mockApp({ manifest: appManifest() });
     openConnectPage();
 
     await userEvent.click(
-      screen.getByRole("button", { name: "CLI installation" }),
+      screen.getByRole("tab", { name: "CLI installation" }),
     );
 
-    // The command takes the download's place in the card: no dialog.
+    // The command takes the download's place in the card: no dialog, and no
+    // line of text beside it. It installs the app and signs it in to this
+    // deployment, which is also how a computer that has the app connects.
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("link", { name: "Get the Archestra app" }),
     ).not.toBeInTheDocument();
-    const install = screen.getByRole("region", { name: "CLI installation" });
-    expect(within(install).getByText(/install\.sh/)).toBeVisible();
-    expect(within(install).getByText("archestra login")).toBeVisible();
+    expect(screen.queryByText(/Already have the app/)).not.toBeInTheDocument();
+    const prompt = screen.getByRole("region", { name: "CLI installation" });
+    expect(prompt).toHaveTextContent("/api/archestra-cli/install.sh");
+    expect(prompt).toHaveTextContent(
+      `archestra login --url ${window.location.origin}`,
+    );
     // The Windows command is a toggle away.
-    await userEvent.click(
-      within(install).getByRole("tab", { name: "Windows" }),
-    );
-    expect(within(install).getByText(/install\.ps1/)).toBeVisible();
+    await userEvent.click(screen.getByRole("tab", { name: "Windows" }));
+    expect(prompt).toHaveTextContent("/api/archestra-cli/install.ps1");
+    expect(prompt).toHaveTextContent(`login --url ${window.location.origin}`);
 
-    await userEvent.click(
-      within(install).getByRole("button", { name: "Desktop app" }),
-    );
+    await userEvent.click(screen.getByRole("tab", { name: "Desktop app" }));
     expect(
       screen.getByRole("link", { name: "Get the Archestra app" }),
     ).toBeVisible();
+    expect(screen.getByText(/Already have the app/)).toBeVisible();
   });
 
   it("says the app is connected, and lists the reader's agents with what each has", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 // The hero of the Connect page: one action, the app. Before the app signs in
-// it offers the download, with the CLI's install command a switch away in the
+// it offers the download, with the CLI's one command a switch away in the
 // same card; after, it says the app is connected and offers the download for
 // another computer.
 
@@ -16,8 +16,10 @@ import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { ConnectManifest } from "@/lib/connect-program.query";
-import { installCliCommand } from "@/lib/mcp/mcp-bridge-command";
+import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
+import { cn } from "@/lib/utils/tailwind";
 import { ClientIcon } from "../client-icon";
 import type { ConnectClient } from "../clients";
 import { ScriptBlock, useCopy } from "../connect-page-parts";
@@ -25,7 +27,6 @@ import {
   CONTEXT_FILE_DOWNLOAD_PATH,
   connectComputerLink,
   contextFileName,
-  installAddsContext,
   offersProgramLinks,
   PROGRAM_NAME,
   programTargetOs,
@@ -53,6 +54,10 @@ export function AppHero({
   // The card shows the CLI's install command in place of the download.
   const [cli, setCli] = useState(false);
   const [target, setTarget, processorKnown] = useProgramTarget();
+  // The system of the CLI's command: the download's, until the reader picks.
+  const [commandWindows, setCommandWindows] = useState<boolean | null>(null);
+  const windows = commandWindows ?? programTargetOs(target) === "windows";
+  const setWindows = setCommandWindows;
   // The sign-in the reader waited for arrived: the page shows it.
   useEffect(() => {
     if (appSignedIn) setOpen(false);
@@ -127,40 +132,64 @@ export function AppHero({
       </div>
       <div className="min-w-0">
         {file && manifest ? (
-          <>
-            {cli ? (
-              <CliInstall
-                manifest={manifest}
-                windows={programTargetOs(target) === "windows"}
-                onCopy={overview.watchForApp}
-                onLeave={() => setCli(false)}
-              />
-            ) : (
-              // The download for the system beside it, which opens the
-              // steps; or the CLI's install command, here in the card.
-              <div className="mt-6 flex flex-wrap items-center gap-2">
-                <Button asChild>
-                  <a
-                    href={file.href}
-                    download={file.fileName}
-                    onClick={() => {
-                      setOpen(true);
-                      overview.watchForApp();
-                    }}
-                  >
+          <div className="mt-6 max-w-3xl">
+            {/* One row in both modes, with the switch at its end: nothing
+                moves when the reader switches. */}
+            <div className="flex min-h-9 flex-wrap items-center gap-2">
+              {cli ? (
+                <ConnectionPlatformToggle
+                  value={windows ? "windows" : "macos"}
+                  onValueChange={(platform) =>
+                    setWindows(platform === "windows")
+                  }
+                  ariaLabel="System of the command"
+                />
+              ) : (
+                // The download for the system beside it, which opens the
+                // steps.
+                <>
+                  <Button asChild>
+                    <a
+                      href={file.href}
+                      download={file.fileName}
+                      onClick={() => {
+                        setOpen(true);
+                        overview.watchForApp();
+                      }}
+                    >
+                      <Download />
+                      <span>{`Get the ${PROGRAM_NAME} app`}</span>
+                    </a>
+                  </Button>
+                  <PlatformSelect target={target} onTargetChange={setTarget} />
+                </>
+              )}
+              <Tabs
+                value={cli ? "cli" : "app"}
+                onValueChange={(value) => setCli(value === "cli")}
+                className="ml-auto"
+              >
+                <TabsList size="sm" aria-label="How to install">
+                  <TabsTrigger value="app">
                     <Download />
-                    <span>{`Get the ${PROGRAM_NAME} app`}</span>
-                  </a>
-                </Button>
-                <PlatformSelect target={target} onTargetChange={setTarget} />
-                <Button variant="ghost" onClick={() => setCli(true)}>
-                  <SquareTerminal />
-                  CLI installation
-                </Button>
-              </div>
+                    <span>Desktop app</span>
+                  </TabsTrigger>
+                  <TabsTrigger value="cli">
+                    <SquareTerminal />
+                    <span>CLI installation</span>
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </div>
+            {cli ? (
+              <CliPrompt windows={windows} onCopy={overview.watchForApp} />
+            ) : (
+              <AlreadyHaveApp
+                manifest={manifest}
+                onOpen={overview.watchForApp}
+              />
             )}
-            <AlreadyHaveApp manifest={manifest} onOpen={overview.watchForApp} />
-          </>
+          </div>
         ) : (
           <InlineNotice
             variant="info"
@@ -192,60 +221,31 @@ export function AppHero({
 }
 
 /**
- * The CLI's install, in the card where the download was: one command for
- * macOS and Linux, one for PowerShell on Windows, then the login. It installs
- * the app and adds this deployment to it. `windows`: the system picked for
- * the download, the command's first one.
+ * The CLI's prompt, in the card where the download was: one command that
+ * installs the app and signs it in to this deployment, which connects the
+ * agents on the computer. A computer that has the app runs the same command.
  */
-function CliInstall({
-  manifest,
-  windows: windowsTarget,
+function CliPrompt({
+  windows,
   onCopy,
-  onLeave,
 }: {
-  manifest: ConnectManifest;
   windows: boolean;
   onCopy: () => void;
-  /** Back to the download. */
-  onLeave: () => void;
 }) {
-  const [windows, setWindows] = useState(windowsTarget);
   const { copied, copy } = useCopy();
-  const command = installCliCommand(
-    window.location.origin,
-    windows,
-    installAddsContext(manifest),
-  );
+  const command = loginCommand(window.location.origin, windows);
   return (
-    <section aria-label="CLI installation" className="mt-6 max-w-3xl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <ConnectionPlatformToggle
-          value={windows ? "windows" : "macos"}
-          onValueChange={(platform) => setWindows(platform === "windows")}
-          ariaLabel="System of the command"
-        />
-        <Button variant="ghost" size="sm" onClick={onLeave}>
-          <Download />
-          Desktop app
-        </Button>
-      </div>
+    <section aria-label="CLI installation">
       <ScriptBlock
         command={command}
         copied={copied}
         disabled={false}
-        className={WRAPPED_COMMAND}
+        className={cn("mt-3", WRAPPED_COMMAND)}
         onCopy={async () => {
           if (await copy(command)) onCopy();
         }}
         onSelectionCopy={onCopy}
       />
-      <p className="mt-3 text-sm text-muted-foreground">
-        Then run{" "}
-        <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] text-foreground">
-          archestra login
-        </code>{" "}
-        in a new terminal.
-      </p>
     </section>
   );
 }
@@ -265,7 +265,7 @@ function AlreadyHaveApp({
 }) {
   const link = connectComputerLink(window.location.origin);
   return (
-    <p className="mt-4 text-sm text-muted-foreground">
+    <p className="mt-3 text-sm text-muted-foreground">
       <span>Already have the app? </span>
       {offersProgramLinks({ manifest, platform: detectPlatform() }) ? (
         <a

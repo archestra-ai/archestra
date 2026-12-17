@@ -14,6 +14,7 @@ import { McpCatalogIcon } from "@/components/mcp-catalog-icon";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
   TableBody,
@@ -40,11 +41,30 @@ import {
   deviceServersLabel,
 } from "./device-labels";
 import { SectionTitle } from "./ready-tiles";
+import type { ApprovedComputer } from "./sign-in-approval";
 
-/** Nothing while the reader has no device: the page says how to get one. */
-export function DevicesTable() {
+/**
+ * Nothing while the reader has no device: the page says how to get one.
+ *
+ * - `reserve`: the page of a signed-in app. The section keeps its room while
+ *   the devices load, so nothing under it moves when they arrive.
+ * - `connecting`: the computer whose sign-in the person just approved. It
+ *   has a row at once, before its app has signed in.
+ */
+export function DevicesTable({
+  reserve = false,
+  connecting = null,
+}: {
+  reserve?: boolean;
+  connecting?: ApprovedComputer | null;
+}) {
   const appName = useAppName();
-  const devices = useConnectedDevices();
+  const listed = useConnectedDevices().data;
+  // Read every second until the approved computer is listed.
+  const awaited =
+    connecting !== null &&
+    !listed?.some((device) => isComputer(device, connecting));
+  const devices = useConnectedDevices({ soon: awaited });
   const revoke = useRevokeConnectedDevice();
   const [deviceToRevoke, setDeviceToRevoke] = useState<ConnectedDevice | null>(
     null,
@@ -53,7 +73,15 @@ export function DevicesTable() {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
   const rows = devices.data ?? [];
-  if (!devices.isLoadingError && rows.length === 0) return null;
+  if (!devices.isLoadingError && rows.length === 0 && !awaited) {
+    if (!(reserve && devices.isPending)) return null;
+    return (
+      <section aria-labelledby="connect-devices-title" aria-busy>
+        <SectionTitle id="connect-devices-title">Your devices</SectionTitle>
+        <Skeleton className="mt-3 h-[7.75rem] rounded-2xl" />
+      </section>
+    );
+  }
 
   const updateNotice =
     rows.map(deviceProgramUpdateNotice).find((notice) => notice !== null) ??
@@ -112,6 +140,9 @@ export function DevicesTable() {
                 </TableRow>
               </TableHeader>
               <TableBody>
+                {awaited && connecting && (
+                  <ConnectingRow computer={connecting} />
+                )}
                 {rows.map((device) => (
                   <DeviceRow
                     key={device.id}
@@ -144,6 +175,47 @@ export function DevicesTable() {
         }}
       />
     </section>
+  );
+}
+
+/** The same computer, by the name and the system its app reports. */
+function isComputer(
+  device: ConnectedDevice,
+  computer: ApprovedComputer,
+): boolean {
+  return (
+    computer.name !== null &&
+    device.name.trim().toLowerCase() === computer.name.trim().toLowerCase() &&
+    (computer.platform === null || device.platform === computer.platform)
+  );
+}
+
+/** The computer of an approved sign-in, until its app has signed in. */
+function ConnectingRow({ computer }: { computer: ApprovedComputer }) {
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell className="py-4 pl-6 md:pl-6">
+        <div className="flex items-center gap-3">
+          <span className="relative shrink-0">
+            <span className="flex size-10 items-center justify-center rounded-[10px] border bg-muted">
+              {computer.platform && (
+                <OsLogo os={computer.platform} className="size-5" />
+              )}
+            </span>
+            <span
+              aria-hidden
+              className="absolute -right-0.5 -bottom-0.5 size-3 animate-pulse rounded-full bg-amber-500 ring-2 ring-card motion-reduce:animate-none"
+            />
+          </span>
+          <p className="min-w-0 truncate font-semibold">
+            {computer.name ?? "This computer"}
+          </p>
+        </div>
+      </TableCell>
+      <TableCell colSpan={6} className="text-sm text-muted-foreground">
+        Connecting…
+      </TableCell>
+    </TableRow>
   );
 }
 

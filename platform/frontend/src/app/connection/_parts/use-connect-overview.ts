@@ -77,8 +77,12 @@ export interface ConnectOverview {
   appSignedIn: boolean;
   /** The reader's connected agents, newest connect first. */
   agents: ConnectedAgent[];
-  /** Asks again, for a while, whether the app signed in. */
-  watchForApp: () => void;
+  /**
+   * Asks again, for a while, whether the app signed in. `soon`: the person
+   * just approved its sign-in, so the app connects its agents within
+   * seconds: the page asks every second for a short time.
+   */
+  watchForApp: (options?: { soon?: boolean }) => void;
   canManage: boolean;
 }
 
@@ -87,6 +91,9 @@ const NO_SERVERS: GatewayServer[] = [];
 /** How often, and how long, the page asks whether the app signed in. */
 const WATCH_POLL_MS = 3000;
 const WATCH_FOR_MS = 10 * 60_000;
+/** After an approval: the app redeems it and connects its agents. */
+const SOON_POLL_MS = 1000;
+const SOON_FOR_MS = 30_000;
 
 export function useConnectOverview(): ConnectOverview {
   // A fresh read: these settings decide what the app sets up.
@@ -144,9 +151,16 @@ export function useConnectOverview(): ConnectOverview {
 
   // After a download the page asks, for a while, whether the app signed in.
   const [watchUntil, setWatchUntil] = useState(0);
+  const [soonUntil, setSoonUntil] = useState(0);
   const connected = useConnectedClients({
     refetchInterval: (data) =>
-      !data?.appSignedIn && Date.now() < watchUntil ? WATCH_POLL_MS : false,
+      // After an approval the agents arrive one by one, also once the app
+      // is signed in.
+      Date.now() < soonUntil
+        ? SOON_POLL_MS
+        : !data?.appSignedIn && Date.now() < watchUntil
+          ? WATCH_POLL_MS
+          : false,
   });
   const appSignedIn = connected.data?.appSignedIn === true;
   const refresh = useRefreshConnectedClients();
@@ -205,7 +219,10 @@ export function useConnectOverview(): ConnectOverview {
     plugins: pluginsOn && plugins ? plugins.length : null,
     appSignedIn,
     agents,
-    watchForApp: () => setWatchUntil(Date.now() + WATCH_FOR_MS),
+    watchForApp: (options) => {
+      setWatchUntil(Date.now() + WATCH_FOR_MS);
+      if (options?.soon) setSoonUntil(Date.now() + SOON_FOR_MS);
+    },
     canManage: canManage === true,
   };
 }

@@ -27,7 +27,14 @@ import { ClientIcon } from "../client-icon";
 import { SectionTitle } from "./ready-tiles";
 import type { ConnectedAgent, ConnectOverview } from "./use-connect-overview";
 
-export function AgentsTable({ overview }: { overview: ConnectOverview }) {
+export function AgentsTable({
+  overview,
+  connecting = false,
+}: {
+  overview: ConnectOverview;
+  /** The person just approved the app's sign-in: its agents are on the way. */
+  connecting?: boolean;
+}) {
   const { agents } = overview;
   // The computer the agents are on, where they are all on one.
   const computers = [...new Set(agents.flatMap((agent) => agent.deviceNames))];
@@ -43,8 +50,9 @@ export function AgentsTable({ overview }: { overview: ConnectOverview }) {
       <div className="mt-3 overflow-hidden rounded-2xl border bg-card shadow-xs">
         {agents.length === 0 ? (
           <p className="px-6 py-8 text-sm text-muted-foreground">
-            No agents yet. The app connects each agent it finds on your
-            computer, and any you install later.
+            {connecting
+              ? "The app is connecting the agents on your computer…"
+              : "No agents yet. The app connects each agent it finds on your computer, and any you install later."}
           </p>
         ) : (
           <Table>

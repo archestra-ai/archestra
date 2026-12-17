@@ -26,12 +26,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useHasPermissions } from "@/lib/auth/auth.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { usePageTitle } from "@/lib/hooks/use-page-title";
-import { useSearchParams } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { AgentsTable } from "./_parts/agents-table";
 import { AppHero } from "./_parts/app-hero";
 import { type Browse, BrowseDialog } from "./_parts/browse-dialog";
 import { DevicesTable } from "./_parts/devices-table";
 import { ReadyTiles } from "./_parts/ready-tiles";
+import type { ApprovedComputer } from "./_parts/sign-in-approval";
 import { useConnectOverview } from "./_parts/use-connect-overview";
 
 export function ConnectPage() {
@@ -43,10 +44,18 @@ export function ConnectPage() {
   const { data: canSeeStatistics } = useHasPermissions(
     requiredPagePermissionsMap["/usage"] ?? {},
   );
-  // The person approved it here: the app signs in a moment later.
-  const [approved, setApproved] = useState(false);
+  const router = useRouter();
+  // The person approved it here: the app on that computer signs in a moment
+  // later.
+  const [approved, setApproved] = useState<ApprovedComputer | null>(null);
+  const onApproved = (computer: ApprovedComputer) => {
+    setApproved(computer);
+    // The request is answered: the address is the page's own again.
+    router.replace("/connection");
+  };
   const pendingRequest = approved ? null : signInRequest;
-  const signedIn = !pendingRequest && (overview.appSignedIn || approved);
+  const signedIn =
+    !pendingRequest && (overview.appSignedIn || approved !== null);
   // What the reader opened from a tile or from an agent.
   const [browse, setBrowse] = useState<Browse | null>(null);
 
@@ -84,13 +93,13 @@ export function ConnectPage() {
         <div className="mt-8 space-y-10">
           {/* The computers first: the app's sign-in on each is what the
               rest of the page comes from. */}
-          <DevicesTable />
+          <DevicesTable reserve connecting={approved} />
           <ReadyTiles
             overview={overview}
             connected
             onBrowse={(tab) => setBrowse({ tab, agent: null })}
           />
-          <AgentsTable overview={overview} />
+          <AgentsTable overview={overview} connecting={approved !== null} />
         </div>
       ) : (
         <div className="mt-8 space-y-10">
@@ -98,7 +107,7 @@ export function ConnectPage() {
             overview={overview}
             appName={appName}
             signInRequest={pendingRequest}
-            onApproved={() => setApproved(true)}
+            onApproved={onApproved}
           />
           <ReadyTiles
             overview={overview}

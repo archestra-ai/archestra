@@ -41,7 +41,7 @@ import { useGuardrailsDeployment } from "@/lib/guardrails-deployment.query";
 import { useAppName } from "@/lib/hooks/use-app-name";
 import { useLlmProxy } from "@/lib/llm-proxy.query";
 import { useInternalMcpCatalog } from "@/lib/mcp/internal-mcp-catalog.query";
-import { useSearchParams } from "@/lib/navigation";
+import { useRouter, useSearchParams } from "@/lib/navigation";
 import { useOrganization } from "@/lib/organization.query";
 import { usePlugins } from "@/lib/plugins/plugin.query";
 import { useSkillsPaginated } from "@/lib/skills/skill.query";
@@ -107,6 +107,8 @@ vi.mock("@/lib/connected-device.query", () => ({
   useRevokeConnectedDevice: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
+const routerReplace = vi.fn();
+
 function render(ui: ReactElement) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -134,6 +136,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
   vi.mocked(useAppName).mockReturnValue("Example Platform");
+  vi.mocked(useRouter).mockReturnValue({
+    replace: routerReplace,
+  } as unknown as ReturnType<typeof useRouter>);
   mockDevices([]);
   vi.mocked(useHasPermissions).mockReturnValue({
     data: false,
@@ -625,11 +630,22 @@ describe("ConnectPage (the app's sign-in request)", () => {
       within(approval).getByRole("button", { name: "Connect this computer" }),
     );
 
-    // Approved: the page is the reader's agents and devices from here on.
+    // Approved: the address loses the request, and the page is the reader's
+    // agents and devices from here on.
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/connection"),
+    );
     expect(
       await screen.findByRole("region", { name: "Your local agents" }),
     ).toBeVisible();
-    expect(screen.getByRole("region", { name: "Your devices" })).toBeVisible();
+    // The approved computer has its row at once, before its app signed in.
+    const devices = screen.getByRole("region", { name: "Your devices" });
+    expect(
+      within(devices).getByRole("row", { name: /work-laptop/ }),
+    ).toHaveTextContent("Connecting…");
+    expect(
+      screen.getByText("The app is connecting the agents on your computer…"),
+    ).toBeVisible();
     expect(
       screen.queryByRole("region", { name: "Approve the sign-in" }),
     ).not.toBeInTheDocument();

@@ -44,6 +44,12 @@ export function useSignInRequestProblem(
   return null;
 }
 
+/** The computer of a sign-in the person approved, as its request named it. */
+export interface ApprovedComputer {
+  name: string | null;
+  platform: "macos" | "linux" | "windows" | null;
+}
+
 export function SignInApproval({
   requestId,
   headline,
@@ -53,8 +59,11 @@ export function SignInApproval({
   requestId: string;
   /** The card's headline, whose room the code takes. */
   headline: string;
-  /** The person approved: the app signs in and connects its agents. */
-  onApproved: () => void;
+  /**
+   * The person approved: the app on that computer signs in and connects its
+   * agents.
+   */
+  onApproved: (computer: ApprovedComputer) => void;
   onDenied: () => void;
 }) {
   const request = useClientConnection(requestId);
@@ -145,7 +154,10 @@ export function SignInApproval({
                             if (result?.status !== "approved") return;
                             // Tell any other open Connect page, and this one.
                             postConnected();
-                            onApproved();
+                            onApproved({
+                              name: request.data?.deviceName ?? null,
+                              platform: request.data?.platform ?? null,
+                            });
                           },
                         },
                       )

@@ -31,7 +31,11 @@ import { ConnectionPlatformToggle } from "../platform-select";
 import { detectPlatform } from "../platform.utils";
 import { HEADLINE, HeadlineSlot } from "./headline-slot";
 import { openProgramLink, TEXT_LINK, WRAPPED_COMMAND } from "./program-link";
-import { SignInApproval, useSignInRequestProblem } from "./sign-in-approval";
+import {
+  type ApprovedComputer,
+  SignInApproval,
+  useSignInRequestProblem,
+} from "./sign-in-approval";
 import type { ConnectOverview } from "./use-connect-overview";
 import { useProgramTarget } from "./use-program-target";
 
@@ -49,7 +53,7 @@ export function AppHero({
   /** The app's sign-in request that the page was opened for, if any. */
   signInRequest: string | null;
   /** The person approved the request: the app signs in a moment later. */
-  onApproved: () => void;
+  onApproved: (computer: ApprovedComputer) => void;
 }) {
   const { manifest, appOffered, apps } = overview;
   const [denied, setDenied] = useState(false);
@@ -102,9 +106,9 @@ export function AppHero({
           <SignInApproval
             requestId={signInRequest}
             headline={headline}
-            onApproved={() => {
-              overview.watchForApp();
-              onApproved();
+            onApproved={(computer) => {
+              overview.watchForApp({ soon: true });
+              onApproved(computer);
             }}
             onDenied={() => setDenied(true)}
           />

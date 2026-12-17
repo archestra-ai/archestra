@@ -14,11 +14,17 @@ export type ConnectedDevice =
  * every 5 seconds, so the page shows a computer that came online or signed
  * out.
  */
-export function useConnectedDevices(options?: { enabled?: boolean }) {
+export function useConnectedDevices(options?: {
+  enabled?: boolean;
+  /** A computer is about to sign in: read every second until it is listed. */
+  soon?: boolean;
+}) {
   return useQuery({
     queryKey: connectedDevicesQueryKey,
     enabled: options?.enabled ?? true,
-    refetchInterval: CONNECTED_DEVICES_POLL_MS,
+    refetchInterval: options?.soon
+      ? CONNECTED_DEVICES_SOON_POLL_MS
+      : CONNECTED_DEVICES_POLL_MS,
     queryFn: async () => {
       const { data, error } = await archestraApiSdk.getConnectedDevices();
       throwOnApiError(error, { toastOnError: false });
@@ -59,3 +65,4 @@ export function useRevokeConnectedDevice() {
 // ===
 
 const CONNECTED_DEVICES_POLL_MS = 5_000;
+const CONNECTED_DEVICES_SOON_POLL_MS = 1_000;

@@ -320,7 +320,15 @@ test("the app's sign-in is approved in the main card, with no setup options", as
   await approval.getByRole("checkbox").check();
   await approve.click();
 
-  // Approved: the page is the reader's agents from here on.
+  // Approved: the address is the page's own again, with no request in it,
+  // and the computer has its row at once.
+  await expect(page).toHaveURL(/\/connection$/);
+  await expect(
+    page
+      .getByRole("region", { name: "Your devices" })
+      .getByRole("row", { name: /work-laptop/ }),
+  ).toContainText("Connecting…");
+  // The page is the reader's agents from here on.
   await expect(
     page.getByRole("region", { name: /^Your local agents/ }),
   ).toBeVisible();

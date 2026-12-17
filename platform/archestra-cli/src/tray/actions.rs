@@ -318,6 +318,39 @@ impl Cancel {
     }
 }
 
+/// `programs` names the program of `sha256`.
+fn names(programs: &[String], sha256: &str) -> bool {
+    programs
+        .iter()
+        .any(|program| program.eq_ignore_ascii_case(sha256))
+}
+
+/// The key of the status of the run `job` that a Cancel of `id` stops.
+/// `None`: that Cancel is not for it.
+fn cancel_key(job: Job, id: &str) -> Option<&'static str> {
+    match job {
+        // A run of no app of its own stops with the Cancel of any client,
+        // not with the one of the MCP bridge or of the upload of the
+        // sessions.
+        Job::Connect(None) | Job::Switch | Job::Clients | Job::Login
+            if id != model::BRIDGE_KEY && id != sessions::SESSIONS_KEY =>
+        {
+            Some(NO_APP)
+        }
+        Job::Sessions if id == sessions::SESSIONS_KEY => Some(sessions::SESSIONS_KEY),
+        Job::BridgeStart if id == model::BRIDGE_KEY => Some(model::BRIDGE_KEY),
+        Job::Connect(Some(app))
+        | Job::SignIn(app)
+        | Job::Disconnect(app)
+        | Job::Part { app, .. }
+            if app == id =>
+        {
+            Some(app)
+        }
+        _ => None,
+    }
+}
+
 /// A run in work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Job {
@@ -422,7 +455,7 @@ pub struct Runs {
     /// The program of the last update that the tray icon started by itself
     /// ([`update_due`]): its SHA-256, the tries so far and when the last one
     /// started. The next try waits by [`crate::update::RETRY_WAITS`].
-    tried_update: Mutex<Option<(String, u32, Instant)>>,
+    tried_update: Mutex<Option<(Vec<String>, u32, Instant)>>,
     /// The update that [`update_due`] let start: the address of the
     /// Archestra that the check asked, and the SHA-256 of its program. A try
     /// counts once the run got to its install.
@@ -549,29 +582,37 @@ impl Runs {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match tried.as_ref() {
-            Some((program, tries, at)) if program.eq_ignore_ascii_case(sha256) => {
-                crate::update::retry_due(
-                    *tries,
-                    now.checked_duration_since(*at),
-                    &crate::update::RETRY_WAITS,
-                )
-            }
+            Some((programs, tries, at)) if names(programs, sha256) => crate::update::retry_due(
+                *tries,
+                now.checked_duration_since(*at),
+                &crate::update::RETRY_WAITS,
+            ),
             _ => true,
         }
     }
 
-    /// The update to the program of `sha256` got to its install at `now`:
-    /// a try, which the next waits after ([`crate::update::RETRY_WAITS`]).
-    fn record_try_of_update(&self, sha256: &str, now: Instant) {
+    /// The update to the program of each of `programs` got to its install
+    /// at `now`: a try, which the next waits after
+    /// ([`crate::update::RETRY_WAITS`]). They are the SHA-256 that the check
+    /// found and the one that the run chose, which Archestra may name apart
+    /// (a rollout, a cache): a check that finds either waits.
+    fn record_try_of_update(&self, programs: &[&str], now: Instant) {
         let mut tried = self
             .tried_update
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let tries = match tried.as_ref() {
-            Some((program, tries, _)) if program.eq_ignore_ascii_case(sha256) => *tries,
+            Some((before, tries, _)) if programs.iter().any(|program| names(before, program)) => {
+                *tries
+            }
             _ => 0,
         };
-        *tried = Some((sha256.to_owned(), tries.saturating_add(1), now));
+        let mut named: Vec<String> = programs
+            .iter()
+            .map(|program| program.to_lowercase())
+            .collect();
+        named.dedup();
+        *tried = Some((named, tries.saturating_add(1), now));
     }
 
     /// A window of the tray icon on the thread of the GUI opened or closed.
@@ -751,29 +792,29 @@ impl Runs {
     /// and a run over the clients of a deployment, or over the apps that
     /// the run picks ([`NO_APP`]): each line of its clients offers Cancel.
     /// [`model::BRIDGE_KEY`] stops the start of the MCP bridge.
+    /// A Cancel of `id` stops a run with no harm: one that takes itself
+    /// back (`--cancel-on-stdin`), or a sign-in, which ends at once by
+    /// design. A run that does neither (a connect that the tray icon made
+    /// by itself, a sign-out) would stop in the middle of a change.
+    pub fn can_cancel(&self, id: &str) -> bool {
+        self.lock().iter().any(|(job, cancel)| {
+            cancel_key(*job, id).is_some() && (cancel.asks_first() || matches!(job, Job::SignIn(_)))
+        })
+    }
+
+    /// A run of all clients, a switch or a connect of a host, that a Cancel
+    /// of its own stops with no harm, before it works on any client (the
+    /// approval in the browser).
+    pub fn shared_cancellable(&self) -> bool {
+        self.lock().iter().any(|(job, cancel)| {
+            matches!(job, Job::Connect(None) | Job::Switch | Job::Clients) && cancel.asks_first()
+        })
+    }
+
     pub fn cancel(&self, id: &str) {
         for (job, cancel) in self.lock().iter() {
-            // The key of the run's status.
-            let key = match *job {
-                // A run of no app of its own stops with the Cancel of any
-                // client, not with the one of the MCP bridge or of the
-                // upload of the sessions.
-                Job::Connect(None) | Job::Switch | Job::Clients | Job::Login
-                    if id != model::BRIDGE_KEY && id != sessions::SESSIONS_KEY =>
-                {
-                    NO_APP
-                }
-                Job::Sessions if id == sessions::SESSIONS_KEY => sessions::SESSIONS_KEY,
-                Job::BridgeStart if id == model::BRIDGE_KEY => model::BRIDGE_KEY,
-                Job::Connect(Some(app))
-                | Job::SignIn(app)
-                | Job::Disconnect(app)
-                | Job::Part { app, .. }
-                    if app == id =>
-                {
-                    app
-                }
-                _ => continue,
+            let Some(key) = cancel_key(*job, id) else {
+                continue;
             };
             cancel.cancel();
             // A run that takes itself back goes on for a while: its menu
@@ -2015,8 +2056,10 @@ fn install_update(tracked: &Arc<Tracked>, seams: &Seams<'_>) -> After {
     if let Some((_, checked)) = due
         && tracked.status().reached_install()
     {
-        let sha256 = tracked.status().found_sha256().unwrap_or(checked);
-        seams.runs.record_try_of_update(&sha256, Instant::now());
+        let chosen = tracked.status().found_sha256();
+        let mut programs = vec![checked.as_str()];
+        programs.extend(chosen.as_deref());
+        seams.runs.record_try_of_update(&programs, Instant::now());
     }
     // `archestra` in the background took the update first: it installs the
     // program, and the next check starts the tray icon again from it.
@@ -5779,8 +5822,8 @@ mod tests {
     }
 
     /// Archestra served another program at the run than at the check: the
-    /// try counts for the program that the run chose, so the one of the
-    /// check keeps no wait it did not have.
+    /// try counts for both, so a later check of either waits, as Archestra
+    /// may keep naming them apart.
     #[test]
     fn a_try_counts_for_the_program_that_the_update_chose() {
         let home = home();
@@ -5804,8 +5847,12 @@ mod tests {
         let person = Person::default();
         let seams = test.seams(&program, &person);
         assert_eq!(update_by_itself(&seams), After::Nothing);
+        // Both wait: a check that finds the program of the manifest again
+        // ("aa") while Archestra serves the other one ("cc") tries no sooner.
         assert!(!test.runs.try_of_update("cc", Instant::now()));
-        assert!(test.runs.try_of_update("aa", Instant::now()));
+        assert!(!test.runs.try_of_update("aa", Instant::now()));
+        // Another program, later, is tried at once.
+        assert!(test.runs.try_of_update("dd", Instant::now()));
     }
 
     /// The current Archestra changed after the check: the update does not
@@ -5948,7 +5995,7 @@ mod tests {
         assert!(update_due(home.path(), Some(&found), &installed, &runs));
         // One that got to its install and failed is tried again on the
         // schedule of the retries, not at each check.
-        runs.record_try_of_update("bb", Instant::now());
+        runs.record_try_of_update(&["bb"], Instant::now());
         assert!(!update_due(home.path(), Some(&found), &installed, &runs));
         // Another program that Archestra serves later is tried at once.
         assert!(update_due(
@@ -5957,6 +6004,30 @@ mod tests {
             &installed,
             &runs
         ));
+    }
+
+    /// Cancel is for a run that stops with no harm: one that takes itself
+    /// back, or a sign-in, which ends at once by design. A connect that the
+    /// tray icon made by itself, or a sign-out, would stop in the middle.
+    #[test]
+    fn only_a_run_that_stops_with_no_harm_can_be_cancelled() {
+        let runs = Runs::default();
+        let by_itself = runs.begin(Job::Clients, Cancel::default()).expect("free");
+        assert!(!runs.can_cancel("codex"));
+        assert!(!runs.shared_cancellable());
+        drop(by_itself);
+        let all = runs
+            .begin(Job::Connect(None), Cancel::asking())
+            .expect("free");
+        assert!(runs.can_cancel("codex"));
+        assert!(runs.shared_cancellable());
+        drop(all);
+        let sign_in = runs
+            .begin(Job::SignIn("codex"), Cancel::default())
+            .expect("free");
+        assert!(runs.can_cancel("codex"));
+        assert!(!runs.can_cancel("cursor"));
+        drop(sign_in);
     }
 
     /// An update of the tray icon that did not install is tried again in
@@ -5968,7 +6039,7 @@ mod tests {
         let start = Instant::now();
         let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
         // A try counts once its install began.
-        let tried = |minutes: u64| runs.record_try_of_update("bb", at(minutes));
+        let tried = |minutes: u64| runs.record_try_of_update(&["bb"], at(minutes));
         assert!(runs.try_of_update("bb", at(0)));
         tried(0);
         assert!(!runs.try_of_update("bb", at(0)));

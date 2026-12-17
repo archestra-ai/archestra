@@ -864,6 +864,7 @@ mod tests {
                         part: None,
                     }],
                     part_run: None,
+                    cancellable: true,
                 },
                 AppLine {
                     id: "codex",
@@ -872,6 +873,7 @@ mod tests {
                     setup: None,
                     run: Vec::new(),
                     part_run: None,
+                    cancellable: true,
                 },
             ],
             bridge: Bridge::Stopped,
@@ -883,6 +885,7 @@ mod tests {
             chosen_off: Vec::new(),
             host_run: None,
             signs: false,
+            shared_cancel: false,
         }
     }
 

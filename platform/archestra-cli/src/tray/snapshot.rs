@@ -302,6 +302,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 chosen_off: Vec::new(),
                 signs: sources.signs,
                 host_run: None,
+                shared_cancel: false,
             };
         }
     };
@@ -310,7 +311,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         .check
         .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
     let bridge = bridge(home, current, sources);
-    State {
+    let mut state = State {
         product: current
             .and_then(|current| current.app_name.clone())
             .unwrap_or_else(|| PRODUCT.to_owned()),
@@ -344,7 +345,18 @@ pub fn read(sources: &Sources<'_>) -> State {
         chosen_off: crate::connect::choice::off(home),
         signs: sources.signs,
         host_run: runs.host(),
-    }
+        shared_cancel: false,
+    };
+    // A run of all clients that works on none of them yet has its own Cancel.
+    state.shared_cancel = runs.shared_cancellable()
+        && !state.apps.iter().any(|app| {
+            app.cancellable
+                && matches!(
+                    app.status,
+                    AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
+                )
+        });
+    state
 }
 
 /// The sign-in to the current deployment. It is read from this computer
@@ -496,6 +508,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         chosen_off: Vec::new(),
         signs: false,
         host_run: None,
+        shared_cancel: false,
     }
 }
 
@@ -584,6 +597,7 @@ fn apps(listed: &[Listed], check: Option<&Check>, sources: &Sources<'_>) -> Vec<
                 setup,
                 run: run_steps(sources.env.home(), sources.runs, app.id),
                 part_run: sources.runs.part(app.id),
+                cancellable: sources.runs.can_cancel(app.id),
             }
         })
         .collect()
@@ -849,6 +863,7 @@ mod tests {
             setup: None,
             run: run_steps(Path::new("/nowhere"), &runs, id),
             part_run: None,
+            cancellable: false,
         };
         let apps = with_shared_approval(
             vec![
@@ -914,6 +929,7 @@ mod tests {
             setup: None,
             run: Vec::new(),
             part_run: None,
+            cancellable: false,
         };
         let apps = with_failed_run_of_all(
             Path::new("/nowhere"),

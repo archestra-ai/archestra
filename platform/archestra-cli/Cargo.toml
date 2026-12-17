@@ -79,6 +79,9 @@ rustix = { version = "1", features = [
     "system",
     "termios",
 ] }
+# fcntl and close on a number of a file that another program handed on
+# (the lock of the update): asked of the OS before anything owns it.
+libc = "0.2.186"
 
 # Linux: the tray icon on the session bus (a StatusNotifierItem with a
 # `com.canonical.dbusmenu` menu) and the notifications of the desktop

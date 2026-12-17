@@ -544,25 +544,38 @@ fn hand_open_lock(command: &mut Command, fd: i32) {
 /// holds the lock with it, and no program it starts gets it.
 #[cfg(unix)]
 fn handed_lock(home: &Path) -> bool {
-    use std::os::fd::FromRawFd;
-    let Some(fd) = std::env::var(LOCK_FD_VAR)
-        .ok()
-        .and_then(|fd| fd.trim().parse::<i32>().ok())
-        .filter(|fd| *fd > 2)
-    else {
+    std::env::var(LOCK_FD_VAR).is_ok_and(|fd| handed_lock_numbered(home, &fd))
+}
+
+/// [`handed_lock`] for the number `fd` as the environment says it.
+#[cfg(unix)]
+fn handed_lock_numbered(home: &Path, fd: &str) -> bool {
+    use std::os::fd::{FromRawFd, IntoRawFd};
+    let Some(fd) = fd.trim().parse::<i32>().ok().filter(|fd| *fd > 2) else {
         return false;
     };
-    // SAFETY: the file is not closed here: `ManuallyDrop` keeps it open, as
-    // it holds the lock until this process ends.
-    let file = std::mem::ManuallyDrop::new(unsafe { File::from_raw_fd(fd) });
+    // The number comes from the environment: it may name no open file, or
+    // one that something here owns. The OS is asked for a copy of it, with
+    // no claim on it: a number that names nothing gives no copy.
+    // SAFETY: fcntl only asks the OS; the call claims nothing of `fd`.
+    let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+    if copy < 0 {
+        return false;
+    }
+    // SAFETY: `copy` is a new file of this process that nothing else owns.
+    let file = unsafe { File::from_raw_fd(copy) };
     if !is_at(&file, &lock_path(home)) {
+        // Not the file of the lock: only the copy goes.
         return false;
     }
-    let open = std::os::fd::AsFd::as_fd(&*file);
-    if rustix::io::fcntl_setfd(open, rustix::io::FdFlags::CLOEXEC).is_err() {
-        return false;
-    }
-    HELD_FD.store(fd, std::sync::atomic::Ordering::SeqCst);
+    // The copy shares the lock with the number it came from. That one goes:
+    // it is open for the programs this one starts.
+    // SAFETY: it is the file of the lock that the starter handed on for
+    // this, and nothing in this process owns it.
+    unsafe { libc::close(fd) };
+    // Held until this process ends.
+    let held = file.into_raw_fd();
+    HELD_FD.store(held, std::sync::atomic::Ordering::SeqCst);
     HELD_HERE.store(true, std::sync::atomic::Ordering::SeqCst);
     true
 }
@@ -1671,6 +1684,26 @@ mod tests {
         assert!(!is_at(&old, &path));
         let _new = File::create(&path).expect("file");
         assert!(!is_at(&old, &path));
+    }
+
+    /// The number of the lock comes from the environment: one that names no
+    /// open file, or a file that is not the lock, is no lock, and that file
+    /// stays open.
+    #[cfg(unix)]
+    #[test]
+    fn a_handed_number_that_is_not_the_lock_is_no_lock() {
+        use std::os::fd::AsRawFd;
+
+        let home = tempfile::tempdir().expect("home");
+        assert!(!handed_lock_numbered(home.path(), "nothing"));
+        assert!(!handed_lock_numbered(home.path(), "2"));
+        assert!(!handed_lock_numbered(home.path(), "987654"));
+        let other = File::create(home.path().join("other")).expect("file");
+        assert!(!handed_lock_numbered(
+            home.path(),
+            &other.as_raw_fd().to_string()
+        ));
+        assert!(other.metadata().is_ok(), "the file stays open");
     }
 
     /// An installer older than [`LOCK_FD_SINCE`] does not know the open file

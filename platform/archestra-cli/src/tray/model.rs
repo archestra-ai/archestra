@@ -55,6 +55,9 @@ pub struct State {
     /// This desktop has the window of the upload of the Claude Code
     /// sessions: the menu has the line that opens it.
     pub upload: bool,
+    /// A run of all clients waits before it works on any client (the
+    /// approval in the browser), and a Cancel of it stops it with no harm.
+    pub shared_cancel: bool,
     /// The menu of this desktop draws a picture before a line: a line says
     /// its state with its [`Sign`], and not with words. The renderer sets
     /// it; the words are for a menu that draws no picture.
@@ -183,6 +186,9 @@ pub struct AppLine {
     /// A run turns one part of the app's setup on or off. The app keeps its
     /// status and its other parts meanwhile.
     pub part_run: Option<PartRun>,
+    /// A Cancel of the run that works on the app stops it with no harm
+    /// ([`super::actions::Runs::can_cancel`]).
+    pub cancellable: bool,
 }
 
 /// A run that turns one part of an app's setup on or off.
@@ -1114,10 +1120,12 @@ fn clients_entries(state: &State) -> Vec<Entry> {
                 // The run that works on the client stops with Cancel under
                 // it: a sign-in that waits for a browser the person closed,
                 // a connect, a disconnect, or a run of all clients.
-                if matches!(
-                    app.status,
-                    AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
-                ) {
+                if app.cancellable
+                    && matches!(
+                        app.status,
+                        AppStatus::Connecting | AppStatus::Disconnecting | AppStatus::SigningIn
+                    )
+                {
                     entries.push(item(
                         "Cancel".to_owned(),
                         Action::Cancel { app: app.id },
@@ -1144,6 +1152,17 @@ fn clients_entries(state: &State) -> Vec<Entry> {
         entries.push(Entry::Note(NO_CLIENTS.to_owned()));
     }
     entries.extend(alone);
+    // A run of all clients that works on none of them yet (it waits for the
+    // approval in the browser) has its Cancel after them.
+    if state.shared_cancel {
+        entries.push(item(
+            "Cancel".to_owned(),
+            Action::Cancel {
+                app: super::status::NO_APP,
+            },
+            Mark::None,
+        ));
+    }
     entries
 }
 
@@ -1538,6 +1557,7 @@ mod tests {
             setup: None,
             run: Vec::new(),
             part_run: None,
+            cancellable: true,
         }
     }
 
@@ -1563,6 +1583,7 @@ mod tests {
             chosen_off: Vec::new(),
             host_run: None,
             signs: false,
+            shared_cancel: false,
         }
     }
 
@@ -2273,6 +2294,33 @@ mod tests {
                 .expect("the choice")
                 .iter()
                 .all(|line| !line.contains("->"))
+        );
+    }
+
+    /// A run that would stop in the middle of a change has no Cancel under
+    /// its client; a run of all clients that works on none of them yet has
+    /// its Cancel after them.
+    #[test]
+    fn cancel_shows_only_for_a_run_that_stops_with_no_harm() {
+        let mut by_itself = app("codex", "Codex", AppStatus::Connecting);
+        by_itself.cancellable = false;
+        let stopping_in_the_middle = State {
+            apps: vec![by_itself],
+            ..state()
+        };
+        assert!(
+            !clients(&stopping_in_the_middle)
+                .iter()
+                .any(|line| line.starts_with("Cancel"))
+        );
+        let waiting = State {
+            apps: vec![app("codex", "Codex", AppStatus::NotConnected)],
+            shared_cancel: true,
+            ..state()
+        };
+        assert_eq!(
+            clients(&waiting).last().map(String::as_str),
+            Some("Cancel -> Cancel { app: \"\" }")
         );
     }
 

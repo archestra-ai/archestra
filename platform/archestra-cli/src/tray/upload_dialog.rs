@@ -622,10 +622,10 @@ mod tests {
         let cancel = Cancel::default();
         view.watch(&cancel);
         assert_eq!(dialog.buttons().dismiss, STOP);
-        view.line("Sign this computer in to https://a.example to upload the sessions.");
+        view.line("Connect this computer to https://a.example to upload the sessions.");
         assert_eq!(
             dialog.upload_line(),
-            "Sign this computer in to https://a.example to upload the sessions."
+            "Connect this computer to https://a.example to upload the sessions."
         );
         dialog.stop();
         assert!(cancel.is_cancelled());

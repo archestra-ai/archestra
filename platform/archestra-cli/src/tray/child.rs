@@ -46,6 +46,10 @@ impl Program for ChildProgram {
         Some(super::snapshot::answers(base_url))
     }
 
+    fn offers_credential(&self, base_url: &str) -> Option<bool> {
+        super::snapshot::offers_credential(base_url)
+    }
+
     fn run_watched(
         &self,
         arguments: &[String],

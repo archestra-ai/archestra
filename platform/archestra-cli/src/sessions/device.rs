@@ -15,7 +15,7 @@ use crate::contexts::{self, ContextError, same_address};
 pub enum DeviceError {
     #[error(transparent)]
     Context(#[from] ContextError),
-    #[error("archestra could not sign this computer in to {base_url}: {reason}")]
+    #[error("archestra could not connect this computer to {base_url}: {reason}")]
     SignIn { base_url: String, reason: String },
     #[error("archestra could not keep the sign-in of this computer: {0}")]
     Files(String),

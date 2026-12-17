@@ -80,21 +80,26 @@ pub enum HostRun {
     Disconnecting,
 }
 
-/// The sign-in of this computer to the current deployment.
+/// The credential of this computer for the current deployment
+/// (`archestra login`). The menu has no line for it: a connect of a host
+/// with no credential gets one, with one approval in the browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Account {
-    /// The deployment offers no sign-in, or the tray icon does not know
-    /// yet: the menu has no line for it.
+    /// The deployment offers no credential, or the tray icon does not know
+    /// yet.
     NotOffered,
+    /// The deployment offers one, and this computer has none: a click on
+    /// the host connects it.
     SignedOut,
-    /// "Log in" is in work. It waits for the approval in the browser until
-    /// the deployment drops the request, which takes minutes: its lines show
-    /// the code to compare, and Cancel ends the run at once.
+    /// A connect that gets the credential is in work. It waits for the
+    /// approval in the browser until the deployment drops the request,
+    /// which takes minutes: the line of the host shows the code, opens the
+    /// approval page again, and cancels the run.
     LoggingIn {
         /// The code to compare with the browser, once the run has it.
         code: Option<String>,
     },
-    /// The email of who is signed in.
+    /// The email of the person the credential is for.
     SignedIn(String),
 }
 
@@ -249,11 +254,6 @@ pub struct Setup {
     pub needs_person: bool,
 }
 
-/// The item that signs an app in to the MCP gateway: the line of the
-/// sign-in step while it is needed. The notifications send the person to
-/// it.
-pub const SIGN_IN_ITEM: &str = "Sign in to the MCP gateway";
-
 /// The line of the sign-in step once it is done: a part of the connection,
 /// as the parts above it are, with its sign and a check mark.
 pub const GATEWAY_LINE: &str = "MCP gateway";
@@ -396,11 +396,9 @@ pub enum Action {
     /// "Upload sessions": the dialog that uploads the new Claude Code
     /// sessions, with the skip list, and shows how the upload goes.
     UploadSessions,
-    /// "Log in": `archestra login`, one approval in the browser that
-    /// signs this computer in and connects every client.
-    SignInAccount,
-    /// "Log out": `archestra logout`, after a yes.
-    SignOutAccount,
+    /// Opens again the approval page of the connect in work, with the
+    /// code to compare: the person closed it, or lost it.
+    OpenApprovalPage,
     Quit,
 }
 
@@ -570,9 +568,6 @@ pub fn menu(state: &State) -> Vec<Entry> {
         });
     }
     entries.push(Entry::Separator);
-    if current.is_some() {
-        entries.extend(account_entries(state));
-    }
     if let Some(current) = current {
         // A deployment that signs this computer in connects every app on
         // its own. One of before has "Connect all" instead.
@@ -843,15 +838,42 @@ pub const MANAGE_HOSTS: &str = "Manage hosts";
 /// is not drawn disabled then, because a disabled line has its sign in
 /// grey, and the sign is its colour.
 fn host_entry(context: &ContextLine, state: &State) -> Entry {
-    let name = context.name.clone();
-    let action = if context.connected {
-        Action::DisconnectContext { name }
-    } else if context.current {
-        Action::ConnectContext { name }
-    } else {
-        Action::UseContext { name }
-    };
+    let (_, action) = host_action(context, state);
     let (sign, words) = host_state(context, state);
+    // A connect that waits for the approval in the browser: the line says
+    // so, and behind it the code opens the approval page again, and Cancel
+    // ends the run.
+    if let (Some(HostRun::Connecting), Account::LoggingIn { code }) =
+        (host_run(context, state), &state.account)
+    {
+        let mut entries: Vec<Entry> = code
+            .iter()
+            .map(|code| {
+                item(
+                    format!("Approve with code {code}"),
+                    Action::OpenApprovalPage,
+                    Mark::None,
+                )
+            })
+            .collect();
+        entries.push(item(
+            "Cancel".to_owned(),
+            Action::Cancel {
+                app: super::status::NO_APP,
+            },
+            Mark::None,
+        ));
+        return Entry::Submenu {
+            label: if state.signs {
+                format!("Connecting to {}…", context.shown())
+            } else {
+                format!("{} · {words}", context.shown())
+            },
+            detail: None,
+            icon: state.signs.then_some(Icon::sign(sign)),
+            entries,
+        };
+    }
     let label = match (state.signs, sign, host_run(context, state)) {
         (true, _, Some(HostRun::Connecting)) => format!("Connecting to {}", context.shown()),
         (true, _, Some(HostRun::Disconnecting)) => {
@@ -867,8 +889,31 @@ fn host_entry(context: &ContextLine, state: &State) -> Entry {
         mark: Mark::None,
         icon: state.signs.then_some(Icon::sign(sign)),
         // The sign alone does not say which state it is: the words say it
-        // when the pointer rests on the line.
-        help: state.signs.then(|| words.to_owned()),
+        // when the pointer rests on the line, with the person the
+        // credential of the connected host is for.
+        help: state.signs.then(|| match &state.account {
+            Account::SignedIn(who) if context.current && sign == Sign::On => {
+                format!("{words} as {who}")
+            }
+            _ => words.to_owned(),
+        }),
+    }
+}
+
+/// What a click on a host does, in the words of the hosts window: it
+/// connects a host that is not connected, and one that is connected with no
+/// credential while its deployment offers one; it disconnects the connected
+/// host. A connect of a host with no credential gets one first, with one
+/// approval in the browser ([`super::actions`]).
+fn host_action(context: &ContextLine, state: &State) -> (&'static str, Action) {
+    let name = context.name.clone();
+    let needs_credential = context.current && state.account == Account::SignedOut;
+    if context.connected && !needs_credential {
+        ("Disconnect", Action::DisconnectContext { name })
+    } else if context.current {
+        ("Connect", Action::ConnectContext { name })
+    } else {
+        ("Connect", Action::UseContext { name })
     }
 }
 
@@ -886,9 +931,9 @@ pub fn draws_disabled(action: Option<&Action>, icon: Option<Icon>) -> bool {
 /// line by the name of its host takes them off.
 pub const HOST_PREFIXES: [&str; 3] = ["Can't reach ", "Connecting to ", "Disconnecting from "];
 
-/// The state of a host whose Archestra answers while this computer is
-/// signed out of it.
-pub const SIGNED_OUT: &str = "Signed out";
+/// The state of a host whose Archestra answers while this computer has no
+/// credential for it: a click connects it.
+pub const SIGNED_OUT: &str = "Not connected";
 
 /// What a run in work does to the host of `context`, if one does.
 fn host_run(context: &ContextLine, state: &State) -> Option<HostRun> {
@@ -914,12 +959,12 @@ pub fn host_state(context: &ContextLine, state: &State) -> (Sign, &'static str) 
         (false, _) => (Sign::Off, "Disconnected"),
         (true, false) => (Sign::On, "Connected"),
         (true, true) => match (health(state), &state.account) {
-            (Health::Connected, Account::SignedIn(_)) => (Sign::On, "Logged in"),
+            (Health::Connected, Account::SignedIn(_)) => (Sign::On, "Connected"),
             (Health::Connected, Account::SignedOut) => (Sign::Reached, SIGNED_OUT),
+            // The connect waits for the approval in the browser.
+            (Health::Connected, Account::LoggingIn { .. }) => (Sign::Working, "Connecting"),
             // The host offers no login: connected is all it can be.
             (Health::Connected, Account::NotOffered) => (Sign::On, "Connected"),
-            // "Log in" waits for the browser: the person has a step to do.
-            (Health::Connected, Account::LoggingIn { .. }) => (Sign::Needs, "Logging in"),
             (Health::Connecting, _) => (Sign::Working, "Connecting"),
             (Health::Failed, _) => (Sign::Failed, "Can't reach"),
             (Health::NotConnected, _) => (Sign::Off, "Disconnected"),
@@ -951,7 +996,7 @@ fn clients_state(apps: &[AppLine]) -> (Sign, String) {
     };
     let words = match connected.len() {
         _ if busy => "Working".to_owned(),
-        _ if sign_in_needed => "Sign-in needed".to_owned(),
+        _ if sign_in_needed => "Finish connecting".to_owned(),
         0 => "None connected".to_owned(),
         count => format!("{count} connected"),
     };
@@ -989,63 +1034,6 @@ fn connect_all(state: &State) -> Entry {
     match action.filter(|_| !in_work(state)) {
         Some(action) => item("Connect all".to_owned(), action, Mark::None),
         None => Entry::Note("Connect all".to_owned()),
-    }
-}
-
-/// The line of "Log in".
-pub const LOG_IN: &str = "Log in";
-/// The line that ends the "Log in" in work.
-const CANCEL_LOG_IN: &str = "Cancel log in";
-/// The line of "Log out".
-pub const LOG_OUT: &str = "Log out";
-
-/// The sign-in: the address that is logged in and "Log out", or "Log in",
-/// each with its pictogram. None where the deployment offers no sign-in. While a run is
-/// in work the line only says so.
-fn account_entries(state: &State) -> Vec<Entry> {
-    let waits = in_work(state);
-    let line = |label: &str, action: Action, glyph: Glyph| Entry::Item {
-        label: label.to_owned(),
-        action: (!waits).then_some(action),
-        mark: Mark::None,
-        icon: Some(Icon::glyph(glyph)),
-        help: None,
-    };
-    match &state.account {
-        Account::NotOffered => Vec::new(),
-        Account::SignedOut => vec![
-            line(LOG_IN, Action::SignInAccount, Glyph::LogIn),
-            Entry::Separator,
-        ],
-        // These lines act while the run is in work: they are the way out of
-        // it.
-        Account::LoggingIn { code } => {
-            let mut entries: Vec<Entry> = code
-                .iter()
-                .map(|code| Entry::Note(format!("Connection code {code}")))
-                .collect();
-            entries.push(item(
-                CANCEL_LOG_IN.to_owned(),
-                Action::Cancel {
-                    app: super::status::NO_APP,
-                },
-                Mark::None,
-            ));
-            entries.push(Entry::Separator);
-            entries
-        }
-        Account::SignedIn(who) => vec![
-            // Who is logged in: the person and the address, nothing to click.
-            Entry::Item {
-                label: who.clone(),
-                action: None,
-                mark: Mark::None,
-                icon: Some(Icon::glyph(Glyph::Account)),
-                help: None,
-            },
-            line(LOG_OUT, Action::SignOutAccount, Glyph::LogOut),
-            Entry::Separator,
-        ],
     }
 }
 
@@ -1242,9 +1230,13 @@ fn app_help(app: &AppLine, words: &str) -> String {
     lines.join("\n")
 }
 
+/// The line under a connected client that finishes its connection to the
+/// MCP gateway: a click runs it (`connect <app> --sign-in`).
+pub const SIGN_IN_ITEM: &str = "Connect to the MCP gateway";
+
 /// What the line of a client says, when the pointer rests on it, while
-/// the client waits for its sign-in to the MCP gateway.
-const SIGN_IN_HELP: &str = "Sign-in to MCP Gateway";
+/// the client waits for its connection to the MCP gateway.
+const SIGN_IN_HELP: &str = "Not connected to the MCP gateway yet";
 
 /// The sign and the words of the line of a client. `None`: the program
 /// cannot connect it to the current deployment, so the menu does not list
@@ -1258,7 +1250,7 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
         AppStatus::Connected => {
             let sign_in_needed = app.setup.as_ref().is_some_and(|setup| setup.sign_in_needed);
             let words = if sign_in_needed {
-                "Sign-in needed"
+                "Finish connecting"
             } else {
                 "Connected"
             };
@@ -1266,7 +1258,7 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
         }
         AppStatus::EarlierVersion => (Sign::Off, EARLIER_VERSION),
         AppStatus::Connecting => (Sign::Working, "Connecting"),
-        AppStatus::SigningIn => (Sign::Working, "Signing in"),
+        AppStatus::SigningIn => (Sign::Working, "Connecting"),
         AppStatus::Disconnecting => (Sign::Working, "Disconnecting"),
         AppStatus::Cancelling => (Sign::Working, "Cancelling"),
     })
@@ -1327,16 +1319,7 @@ pub fn hosts_view(state: &State) -> HostsView {
         .map(|context| {
             let name = context.name.clone();
             let (sign, words) = host_state(context, state);
-            let toggle = if context.connected {
-                (
-                    "Disconnect",
-                    Action::DisconnectContext { name: name.clone() },
-                )
-            } else if context.current {
-                ("Connect", Action::ConnectContext { name: name.clone() })
-            } else {
-                ("Connect", Action::UseContext { name: name.clone() })
-            };
+            let toggle = host_action(context, state);
             HostRow {
                 shown: context.shown(),
                 address: context.base_url.clone(),
@@ -1739,70 +1722,78 @@ mod tests {
         clients_entries(state)
     }
 
+    /// The credential of the computer has no line of its own: no "Log in",
+    /// no "Log out". The line of the host says it, and its click connects a
+    /// host that has none.
     #[test]
-    fn the_sign_in_stands_under_the_connection() {
-        // The lines between the connection and the clients ("Connect
-        // all" on a host of before, else the first client).
-        let account = |account: Account, busy: bool| {
-            let lines = drawn(&menu(&State {
-                account,
-                busy,
-                ..state()
-            }));
+    fn the_credential_has_no_line_and_the_host_line_says_it() {
+        let with = |account: Account| State { account, ..state() };
+        // Nothing between the line of the hosts and the clients.
+        for account in [
+            Account::NotOffered,
+            Account::SignedOut,
+            Account::SignedIn("ada@example.com".to_owned()),
+            Account::LoggingIn { code: None },
+        ] {
+            let lines = drawn(&menu(&with(account.clone())));
             let top = lines.iter().position(|line| line == "---").unwrap();
-            let all = lines
-                .iter()
-                .position(|line| {
-                    line.starts_with("Connect all") || line.starts_with("[claude-code]")
-                })
-                .unwrap();
-            lines[top + 1..all].to_vec()
+            let next = &lines[top + 1];
+            assert!(
+                next.starts_with("Connect all") || next.starts_with("[claude-code]"),
+                "{account:?}: {lines:?}"
+            );
+        }
+        let host = |state: &State| drawn(&menu(state))[0].clone();
+        // A connected host with a credential: a click disconnects it.
+        assert_eq!(
+            host(&with(Account::SignedIn("ada@example.com".to_owned()))),
+            "acme.example.com · Connected -> DisconnectContext { name: \"acme.example.com\" }"
+        );
+        // One with none, whose deployment gives one: a click connects it.
+        assert_eq!(
+            host(&with(Account::SignedOut)),
+            "acme.example.com · Not connected -> ConnectContext { name: \"acme.example.com\" }"
+        );
+        // With pictures, the person the credential is for is in the words
+        // that show when the pointer rests on the host.
+        let signed = State {
+            signs: true,
+            ..with(Account::SignedIn("ada@example.com".to_owned()))
         };
-        assert!(account(Account::NotOffered, false).is_empty());
-        assert_eq!(
-            account(Account::SignedOut, false),
-            ["[LogIn] Log in -> SignInAccount", "---"]
-        );
-        assert_eq!(
-            account(Account::SignedIn("ada@example.com".to_owned()), false),
-            [
-                "[Account] ada@example.com",
-                "[LogOut] Log out -> SignOutAccount",
-                "---"
-            ]
-        );
-        // While a run is in work, the line only says so.
-        assert_eq!(account(Account::SignedOut, true), ["[LogIn] Log in", "---"]);
-        // "Log in" in work waits for the browser for minutes: the code to
-        // compare, and Cancel, which acts while the run is in work.
-        assert_eq!(
-            account(
-                Account::LoggingIn {
-                    code: Some("ABCD-1234".to_owned()),
-                },
-                true
-            ),
-            [
-                "Connection code ABCD-1234",
-                "Cancel log in -> Cancel { app: \"\" }",
-                "---"
-            ]
-        );
-        // Before the run has the code: Cancel all the same.
-        assert_eq!(
-            account(Account::LoggingIn { code: None }, true),
-            ["Cancel log in -> Cancel { app: \"\" }", "---"]
-        );
-        // With no context there is nothing to sign in to.
-        let lines = drawn(&menu(&State {
-            contexts: Contexts::Ready(Vec::new()),
-            account: Account::SignedOut,
-            chosen_off: Vec::new(),
+        let help = menu(&signed).into_iter().find_map(|entry| match entry {
+            Entry::Item { help, .. } => help,
+            _ => None,
+        });
+        assert_eq!(help.as_deref(), Some("Connected as ada@example.com"));
+
+        // The connect that gets the credential: the line of its host says
+        // "Connecting", and behind it the code opens the approval page
+        // again, and Cancel ends the run.
+        let connecting = |code: Option<&str>, signs: bool| State {
+            account: Account::LoggingIn {
+                code: code.map(str::to_owned),
+            },
+            host_run: Some(("https://acme.example.com".to_owned(), HostRun::Connecting)),
+            busy: true,
+            signs,
             ..state()
-        }));
-        assert!(
-            !lines.iter().any(|line| line.starts_with("Sign")),
-            "{lines:?}"
+        };
+        let lines = drawn(&menu(&connecting(Some("ABCD-1234"), false)));
+        assert_eq!(
+            lines[..3],
+            [
+                "acme.example.com · Connecting >",
+                "    Approve with code ABCD-1234 -> OpenApprovalPage",
+                "    Cancel -> Cancel { app: \"\" }",
+            ]
+        );
+        let lines = drawn(&menu(&connecting(None, true)));
+        assert_eq!(
+            lines[..2],
+            [
+                "[Working] Connecting to acme.example.com… >",
+                "    Cancel -> Cancel { app: \"\" }",
+            ]
         );
     }
 
@@ -2181,7 +2172,7 @@ mod tests {
         for action in [
             Action::ManageHosts,
             Action::UploadSessions,
-            Action::SignInAccount,
+            Action::OpenApprovalPage,
             Action::OpenConnectPage,
             Action::Quit,
         ] {
@@ -2379,7 +2370,7 @@ mod tests {
                             "Run codex mcp login gw and finish the sign-in in your browser."
                                 .to_owned(),
                         ),
-                        ..Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs)
+                        ..Step::of("Connection to the MCP gateway", "Needed", Sign::Needs)
                     },
                 ],
                 sign_in_needed: true,
@@ -2391,21 +2382,21 @@ mod tests {
             help_of(needs.clone()),
             "Plugins: Needs a step\n\
              Skills: Failed\n\
-             Sign-in to MCP Gateway"
+             Not connected to the MCP gateway yet"
         );
         // The sign-in alone: its name is the whole text.
         let sign_in = AppLine {
             setup: Some(Setup {
                 steps: vec![
                     Step::of("Tools", "Connected", Sign::On).for_part("tools"),
-                    Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
+                    Step::of("Connection to the MCP gateway", "Needed", Sign::Needs),
                 ],
                 sign_in_needed: true,
                 needs_person: true,
             }),
             ..app("codex", "Codex", AppStatus::Connected)
         };
-        assert_eq!(help_of(sign_in), "Sign-in to MCP Gateway");
+        assert_eq!(help_of(sign_in), "Not connected to the MCP gateway yet");
         // A setup of before keeps no steps: the sign-in still has its line.
         let no_steps = AppLine {
             setup: Some(Setup {
@@ -2415,7 +2406,7 @@ mod tests {
             }),
             ..app("codex", "Codex", AppStatus::Connected)
         };
-        assert_eq!(help_of(no_steps), "Sign-in to MCP Gateway");
+        assert_eq!(help_of(no_steps), "Not connected to the MCP gateway yet");
         // While a run works on the client, the line says the run: the steps
         // of the setup of before are not what its sign stands for.
         assert_eq!(
@@ -2567,12 +2558,12 @@ mod tests {
     }
 
     /// Each state of a host is its own, in its sign and in its words:
-    /// disconnected, connecting, connected (its Archestra answers and this
-    /// computer is logged out), logged in, disconnecting, and an Archestra
-    /// that does not answer. A host that this computer is logged out of
-    /// does not look logged in.
+    /// disconnected, connecting, connected, not connected (its Archestra
+    /// answers and this computer has no credential for it), disconnecting,
+    /// and an Archestra that does not answer. A host with no credential
+    /// does not look connected.
     #[test]
-    fn a_host_says_whether_it_is_connected_or_logged_in() {
+    fn a_host_says_whether_it_is_connected() {
         let host = |state: &State| {
             let Contexts::Ready(contexts) = &state.contexts else {
                 panic!("contexts");
@@ -2581,14 +2572,14 @@ mod tests {
         };
         let account = |account: Account| State { account, ..state() };
         let signed_in = || account(Account::SignedIn("ada@example.com".to_owned()));
-        assert_eq!(host(&signed_in()), (Sign::On, "Logged in"));
+        assert_eq!(host(&signed_in()), (Sign::On, "Connected"));
         assert_eq!(
             host(&account(Account::SignedOut)),
             (Sign::Reached, SIGNED_OUT)
         );
-        // A host with no login to offer: connected is all it can be.
+        // A host that gives no credential: connected is all it can be.
         assert_eq!(host(&account(Account::NotOffered)), (Sign::On, "Connected"));
-        // Whether the Archestra answers comes before the login.
+        // Whether the Archestra answers comes before the credential.
         let reach = |reach: Reach| State {
             reach,
             ..signed_in()
@@ -2625,7 +2616,7 @@ mod tests {
             host_run: Some(("https://other.example.com".to_owned(), HostRun::Connecting)),
             ..signed_in()
         };
-        assert_eq!(host(&other), (Sign::On, "Logged in"));
+        assert_eq!(host(&other), (Sign::On, "Connected"));
 
         // The menu with pictures: the sign, and the two runs in words too,
         // because both have the sign of work. The line does nothing during
@@ -2638,13 +2629,15 @@ mod tests {
                 .clone()
         };
         let disconnect = " -> DisconnectContext { name: \"acme.example.com\" }";
+        // A host with no credential connects at a click.
+        let connect = " -> ConnectContext { name: \"acme.example.com\" }";
         assert_eq!(
             first(signed_in()),
             format!("[On] acme.example.com{disconnect}")
         );
         assert_eq!(
             first(account(Account::SignedOut)),
-            format!("[Reached] acme.example.com{disconnect}")
+            format!("[Reached] acme.example.com{connect}")
         );
         assert_eq!(
             first(run(HostRun::Disconnecting, signed_in())),
@@ -2658,11 +2651,11 @@ mod tests {
         let worded = |state: State| drawn(&menu(&state))[0].clone();
         assert_eq!(
             worded(signed_in()),
-            format!("acme.example.com · Logged in{disconnect}")
+            format!("acme.example.com · Connected{disconnect}")
         );
         assert_eq!(
             worded(account(Account::SignedOut)),
-            format!("acme.example.com · Signed out{disconnect}")
+            format!("acme.example.com · Not connected{connect}")
         );
         assert_eq!(
             worded(run(HostRun::Disconnecting, signed_in())),
@@ -2681,9 +2674,12 @@ mod tests {
         };
         assert_eq!(
             help(pictured(account(Account::SignedOut))).as_deref(),
-            Some("Signed out")
+            Some("Not connected")
         );
-        assert_eq!(help(pictured(signed_in())).as_deref(), Some("Logged in"));
+        assert_eq!(
+            help(pictured(signed_in())).as_deref(),
+            Some("Connected as ada@example.com")
+        );
         assert_eq!(
             help(pictured(disconnected.clone())).as_deref(),
             Some("Disconnected")
@@ -2699,7 +2695,7 @@ mod tests {
             let view = hosts_view(state);
             (view.hosts[0].sign, view.hosts[0].state)
         };
-        assert_eq!(row(&signed_in()), (Sign::On, "Logged in"));
+        assert_eq!(row(&signed_in()), (Sign::On, "Connected"));
         assert_eq!(
             row(&account(Account::SignedOut)),
             (Sign::Reached, SIGNED_OUT)
@@ -2712,16 +2708,16 @@ mod tests {
             let line = overview(state).deployment.expect("deployment");
             (line.sign, line.state)
         };
-        assert_eq!(deployment(&signed_in()), (Sign::On, "Logged in".to_owned()));
+        assert_eq!(deployment(&signed_in()), (Sign::On, "Connected".to_owned()));
         assert_eq!(
             deployment(&account(Account::SignedOut)),
             (Sign::Reached, SIGNED_OUT.to_owned())
         );
     }
 
-    /// During a run "Log out" does nothing, and is drawn disabled so that
-    /// it does not look as if a click did something. Only a line whose
-    /// picture is a sign keeps its colour then: the host.
+    /// During a run a line that does nothing is drawn disabled, so that it
+    /// does not look as if a click did something. Only a line whose picture
+    /// is a sign keeps its colour then: the host.
     #[test]
     fn a_line_that_does_nothing_is_drawn_disabled_unless_its_picture_is_a_sign() {
         let busy = State {
@@ -2747,11 +2743,9 @@ mod tests {
             assert_eq!(action, None, "{label}");
             draws_disabled(action.as_ref(), icon)
         };
-        assert!(disabled(LOG_OUT));
-        assert!(disabled("ada@example.com"));
         assert!(!disabled("acme.example.com"));
         // A line with an action is never disabled.
-        assert!(!draws_disabled(Some(&Action::SignOutAccount), None));
+        assert!(!draws_disabled(Some(&Action::Quit), None));
         assert!(draws_disabled(None, None));
     }
 
@@ -3159,7 +3153,7 @@ mod tests {
                 Step::of("Tools", "Connected", Sign::On),
                 Step::of("Plugins", "Needs a step", Sign::Needs),
                 Step::of(
-                    "Sign-in to the MCP gateway",
+                    "Connection to the MCP gateway",
                     sign_in,
                     if signed_in { Sign::On } else { Sign::Needs },
                 ),

@@ -20,8 +20,9 @@ use super::transaction::command_env;
 /// waits 30 seconds before it says so.
 pub const CHECK_LIMIT: Duration = Duration::from_secs(20);
 
-/// The name of the sign-in in the lines a person reads.
-pub const SIGN_IN_LABEL: &str = "Sign-in to the MCP gateway";
+/// The name of the connection of an app to the MCP gateway (its sign-in)
+/// in the lines a person reads.
+pub const SIGN_IN_LABEL: &str = "Connection to the MCP gateway";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppStatus {
@@ -144,9 +145,9 @@ pub fn part_line(part: &PartStatus) -> String {
 pub fn sign_in_line(sign_in: &SignInStatus) -> String {
     let how_to = sign_in.how_to.trim();
     match sign_in.state.as_str() {
-        SIGNED_IN => format!("{SIGN_IN_LABEL}: Signed in"),
-        SIGN_IN_FAILED => format!("{SIGN_IN_LABEL}: Did not finish. To sign in: {how_to}"),
-        _ => format!("{SIGN_IN_LABEL}: Needed. To sign in: {how_to}"),
+        SIGNED_IN => format!("{SIGN_IN_LABEL}: Connected"),
+        SIGN_IN_FAILED => format!("{SIGN_IN_LABEL}: Did not finish. To connect: {how_to}"),
+        _ => format!("{SIGN_IN_LABEL}: Needed. To connect: {how_to}"),
     }
     .trim_end()
     .to_owned()
@@ -214,7 +215,7 @@ mod tests {
                 "Tools: Added as \"gw\"",
                 "LLM proxy: Connected",
                 "Plugins: Needs a manual step. Run 'claude plugin install x'.",
-                "Sign-in to the MCP gateway: Needed. To sign in: Start claude, run /mcp, pick \"gw\" and sign in.",
+                "Connection to the MCP gateway: Needed. To connect: Start claude, run /mcp, pick \"gw\" and sign in.",
             ]
         );
         let done = SignInStatus {
@@ -222,11 +223,16 @@ mod tests {
             ..sign_in.clone()
         };
         // No line a person reads says "Done" for a sign-in.
-        assert_eq!(sign_in_line(&done), "Sign-in to the MCP gateway: Signed in");
+        assert_eq!(
+            sign_in_line(&done),
+            "Connection to the MCP gateway: Connected"
+        );
         let failed = SignInStatus {
             state: SIGN_IN_FAILED.to_owned(),
             ..sign_in
         };
-        assert!(sign_in_line(&failed).starts_with("Sign-in to the MCP gateway: Did not finish."));
+        assert!(
+            sign_in_line(&failed).starts_with("Connection to the MCP gateway: Did not finish.")
+        );
     }
 }

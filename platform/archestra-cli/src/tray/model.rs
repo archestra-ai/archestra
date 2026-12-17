@@ -1396,6 +1396,10 @@ pub struct HostsView {
     /// A text over the rows: why there are none, or why the hosts cannot
     /// be read.
     pub note: Option<String>,
+    /// There is no host, and nothing went wrong: a desktop that draws an
+    /// empty state of its own shows [`NO_HOSTS`] and [`NO_HOSTS_HINT`] in
+    /// place of the note.
+    pub empty: bool,
     /// A run is in work: the buttons of the rows and "Add from profile"
     /// do nothing until it ends.
     pub busy: bool,
@@ -1425,6 +1429,7 @@ pub fn hosts_view(state: &State) -> HostsView {
             return HostsView {
                 hosts: Vec::new(),
                 note: Some(reason.clone()),
+                empty: false,
                 busy,
             };
         }
@@ -1455,11 +1460,21 @@ pub fn hosts_view(state: &State) -> HostsView {
             }
         })
         .collect();
-    let note = hosts
-        .is_empty()
-        .then(|| format!("No hosts yet. Add one from its profile. Get it here: {PROFILE_SOURCE}."));
-    HostsView { hosts, note, busy }
+    let empty = hosts.is_empty();
+    let note = empty
+        .then(|| format!("{NO_HOSTS}. Add one from its profile. Get it here: {PROFILE_SOURCE}."));
+    HostsView {
+        hosts,
+        note,
+        empty,
+        busy,
+    }
 }
+
+/// The empty state of the hosts window: its title, and what to do.
+pub const NO_HOSTS: &str = "No hosts yet";
+pub const NO_HOSTS_HINT: &str =
+    "Download a profile from the Connect page of the deployment's web app, then add it here.";
 
 /// Where a person gets the profile of a deployment, as the path of the
 /// clicks. It names no product: the deployment to add has no name here
@@ -3145,6 +3160,7 @@ mod tests {
         };
         let view = hosts_view(&none);
         assert!(view.hosts.is_empty());
+        assert!(view.empty, "macOS draws its empty state");
         assert_eq!(
             view.note.as_deref(),
             Some(
@@ -3157,10 +3173,9 @@ mod tests {
             contexts: Contexts::Unreadable("contexts.json is broken".to_owned()),
             ..state()
         };
-        assert_eq!(
-            hosts_view(&unreadable).note.as_deref(),
-            Some("contexts.json is broken")
-        );
+        let view = hosts_view(&unreadable);
+        assert_eq!(view.note.as_deref(), Some("contexts.json is broken"));
+        assert!(!view.empty, "an error is no empty state");
     }
 
     #[test]

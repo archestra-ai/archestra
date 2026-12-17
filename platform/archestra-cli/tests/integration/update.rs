@@ -11,18 +11,20 @@ use archestra_cli::bridge::config::Config;
 use archestra_cli::bridge::{StartOptions, http_client, prepare};
 use archestra_cli::program;
 use archestra_cli::update::{
-    AutoUpdate, UpdateError, auto_update_loop, download_verified, downloaded_program_path,
-    save_archestra_url, served_program, tried_path,
+    AutoUpdate, UpdateError, UpdateLock, auto_update_loop, download_verified,
+    downloaded_program_path, save_archestra_url, served_program, tried_path,
 };
 
 use crate::harness::TestDir;
 use crate::mock_control_plane::MockControlPlane;
 
 const NEW_PROGRAM: &[u8] = b"the bytes of the new program";
+/// A version newer than this program's: an update by the rule.
+const NEWER: &str = "99.0.0";
 
 fn serve_new_program(mock: &MockControlPlane, auto_update: bool) -> String {
     let sha256 = program::sha256_hex(NEW_PROGRAM);
-    mock.serve_program(NEW_PROGRAM, &sha256, Some("0.2.0"), auto_update);
+    mock.serve_program(NEW_PROGRAM, &sha256, Some(NEWER), auto_update);
     sha256
 }
 
@@ -39,12 +41,24 @@ fn installed_note(home: &Path) -> std::path::PathBuf {
 /// Runs the automatic update in a temp home folder that knows only the
 /// address of the mock Archestra: no MCP bridge, no sign-in.
 fn run_auto_update(mock: &MockControlPlane, home: &Path) -> tokio::task::JoinHandle<()> {
+    static HOUR: [Duration; 1] = [Duration::from_secs(3600)];
+    run_auto_update_with(mock, home, &HOUR)
+}
+
+/// [`run_auto_update`] with these waits before the next try of a program
+/// that did not install.
+fn run_auto_update_with(
+    mock: &MockControlPlane,
+    home: &Path,
+    retry_waits: &'static [Duration],
+) -> tokio::task::JoinHandle<()> {
     save_archestra_url(home, &mock.base_url).expect("save the address");
     let auto_update = AutoUpdate {
         home: home.to_owned(),
         install: note_the_install,
-        // Often: only the count of the tries stops the next one.
+        // Often: only the schedule of the tries stops the next one.
         interval: Duration::from_millis(50),
+        retry_waits,
     };
     tokio::spawn(async move {
         let in_flight = AtomicUsize::new(0);
@@ -72,7 +86,7 @@ async fn archestra_says_which_program_it_serves_for_this_target_with_no_sign_in(
         .expect("the question works")
         .expect("Archestra serves a program");
 
-    assert_eq!(served.version.as_deref(), Some("0.2.0"));
+    assert_eq!(served.version.as_deref(), Some(NEWER));
     assert_eq!(served.sha256, program::sha256_hex(NEW_PROGRAM));
     assert!(served.auto_update);
     assert_eq!(mock.program_info_targets(), [program::target()]);
@@ -148,7 +162,7 @@ async fn a_download_with_another_checksum_changes_nothing() {
     let mock = MockControlPlane::start().await;
     // Archestra names another checksum than the file has.
     let named = program::sha256_hex(b"another program");
-    mock.serve_program(NEW_PROGRAM, &named, Some("0.2.0"), true);
+    mock.serve_program(NEW_PROGRAM, &named, Some(NEWER), true);
     let home = tempfile::tempdir().expect("temp home");
     let http = http_client().expect("client");
 
@@ -183,35 +197,32 @@ async fn a_device_with_no_mcp_bridge_installs_an_update_when_archestra_allows_it
 }
 
 #[tokio::test]
-async fn a_program_is_tried_one_time_in_a_run_and_one_more_time_after_a_new_start() {
+async fn a_program_that_did_not_install_is_tried_again_on_a_schedule_in_the_same_run() {
     let mock = MockControlPlane::start().await;
     serve_new_program(&mock, true);
     let home = tempfile::tempdir().expect("temp home");
     let note = installed_note(home.path());
 
     // Archestra still serves the program after each try: an install that
-    // did not work.
-    let update = run_auto_update(&mock, home.path());
+    // did not work. The checks come every 50 ms; the tries wait 600 ms.
+    static WAITS: [Duration; 1] = [Duration::from_millis(600)];
+    let update = run_auto_update_with(&mock, home.path(), &WAITS);
     wait_for("the first try", || note.exists()).await;
     std::fs::remove_file(&note).expect("remove");
-    // The same run does not try again, however long it runs.
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // Not at each check: the wait holds the next try.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!note.exists());
     assert_eq!(mock.program_downloads().len(), 1);
-    update.abort();
-
-    // A new start (the next login): one more try.
-    let update = run_auto_update(&mock, home.path());
+    // Then the same run tries again by itself: no new start is needed.
     wait_for("the second try", || note.exists()).await;
-    std::fs::remove_file(&note).expect("remove");
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    assert!(!note.exists());
     assert_eq!(mock.program_downloads().len(), 2);
     update.abort();
 
-    // Each later start: no try.
+    // A new start right after a try keeps its wait: the time of the try is
+    // on disk.
+    std::fs::remove_file(&note).expect("remove");
     let update = run_auto_update(&mock, home.path());
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!note.exists());
     assert_eq!(mock.program_downloads().len(), 2);
     update.abort();
@@ -229,6 +240,74 @@ async fn an_update_that_archestra_does_not_allow_is_not_installed() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(mock.program_downloads().is_empty());
     assert!(!installed_note(home.path()).exists());
+    update.abort();
+}
+
+/// The program only moves forward: an Archestra that serves an older
+/// program, or one whose version it does not name, does not take the
+/// computer back. The newer program works with that Archestra, and reads
+/// what it wrote on this computer; an older one could do neither.
+#[tokio::test]
+async fn an_older_program_or_one_of_no_version_is_never_installed() {
+    for version in [Some("0.0.1"), None] {
+        let mock = MockControlPlane::start().await;
+        mock.serve_program(
+            NEW_PROGRAM,
+            &program::sha256_hex(NEW_PROGRAM),
+            version,
+            true,
+        );
+        let home = tempfile::tempdir().expect("temp home");
+
+        let update = run_auto_update(&mock, home.path());
+
+        wait_for("a question", || !mock.program_info_targets().is_empty()).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(mock.program_downloads().is_empty(), "{version:?}");
+        assert!(!installed_note(home.path()).exists(), "{version:?}");
+        update.abort();
+    }
+}
+
+/// Another build of this very version (each build of a developer is one)
+/// is an update.
+#[tokio::test]
+async fn another_build_of_the_same_version_is_installed() {
+    let mock = MockControlPlane::start().await;
+    let version = format!("{}-dev", env!("CARGO_PKG_VERSION"));
+    mock.serve_program(
+        NEW_PROGRAM,
+        &program::sha256_hex(NEW_PROGRAM),
+        Some(&version),
+        true,
+    );
+    let home = tempfile::tempdir().expect("temp home");
+
+    let update = run_auto_update(&mock, home.path());
+
+    wait_for("the install", || installed_note(home.path()).exists()).await;
+    update.abort();
+}
+
+/// The tray icon and `archestra` in the background both update: while one
+/// update is in work, the other does not start.
+#[tokio::test]
+async fn an_update_waits_for_the_one_in_work() {
+    let mock = MockControlPlane::start().await;
+    serve_new_program(&mock, true);
+    let home = tempfile::tempdir().expect("temp home");
+    let other = UpdateLock::try_acquire(home.path())
+        .expect("lock")
+        .expect("free");
+
+    let update = run_auto_update(&mock, home.path());
+
+    wait_for("a question", || !mock.program_info_targets().is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(mock.program_downloads().is_empty());
+    // The other one ended without installing: this one does it.
+    drop(other);
+    wait_for("the install", || installed_note(home.path()).exists()).await;
     update.abort();
 }
 
@@ -252,7 +331,7 @@ async fn the_program_that_runs_is_not_installed_again() {
 async fn a_wrong_download_is_not_installed_and_not_remembered() {
     let mock = MockControlPlane::start().await;
     let named = program::sha256_hex(b"another program");
-    mock.serve_program(NEW_PROGRAM, &named, Some("0.2.0"), true);
+    mock.serve_program(NEW_PROGRAM, &named, Some(NEWER), true);
     let home = tempfile::tempdir().expect("temp home");
 
     let update = run_auto_update(&mock, home.path());

@@ -99,6 +99,9 @@ pub(super) fn show(shared: &Arc<Shared>) {
     drop(open);
     let shared = Arc::clone(shared);
     std::thread::spawn(move || {
+        // Open, the window holds the start again after an update: its
+        // thread runs until it closes.
+        let _open = shared.runs.work();
         if let Err(error) = run(&shared) {
             warn!(%error, "the hosts window could not be shown");
         }

@@ -354,7 +354,13 @@ impl Menu {
             "clicked" => {
                 let _ = self.shared.events.send(Event::Click(id));
             }
-            "opened" if id == ROOT => self.shared.changed(),
+            // The open menu holds the start again after an update; a panel
+            // that never says "closed" holds it a bounded time only.
+            "opened" if id == ROOT => {
+                self.shared.runs.menu_opened(true);
+                self.shared.changed();
+            }
+            "closed" if id == ROOT => self.shared.runs.menu_opened(false),
             _ => {}
         }
     }

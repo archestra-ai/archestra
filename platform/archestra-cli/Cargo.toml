@@ -98,8 +98,21 @@ zbus = { version = "6.6", default-features = false, features = [
 # with only the classes that the program uses, and the main queue of Grand
 # Central Dispatch.
 [target.'cfg(target_os = "macos")'.dependencies]
+# The completion handlers of the notifications of macOS.
+block2 = "0.6"
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2 = "0.6"
+# The notifications of macOS (Notification Center), for an app that keeps
+# its Developer ID signature; the banner of the tray icon is the fallback.
+objc2-user-notifications = { version = "0.3", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std",
     "objc2-core-foundation",
@@ -162,9 +175,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSAppleEventManager",
     "NSArray",
     "NSAttributedString",
+    "NSBundle",
     "NSDate",
     "NSDictionary",
     "NSEnumerator",
+    "NSError",
     "NSGeometry",
     "NSIndexSet",
     "NSNotification",

@@ -91,6 +91,7 @@ pub fn run() -> Result<ExitCode, UninstallError> {
     for path in [
         layout::archestra_url_path(&home),
         crate::update::tried_path(&home),
+        crate::update::lock_path(&home),
     ] {
         let _ = std::fs::remove_file(path);
     }

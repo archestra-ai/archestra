@@ -20,14 +20,18 @@
 //! ([`snapshot::check`]) and the connected apps for their sign-in
 //! ([`snapshot::ask`]).
 //!
-//! Notifications are banners of the tray icon's own ([`banner`]): the
-//! Notification Center takes none from an app signed on this computer, and
-//! those of `osascript` belong to Script Editor, which a click on one opens.
+//! Notifications are the notifications of macOS where it takes them
+//! ([`native_notification`]: an app that keeps its Developer ID signature,
+//! once the person allowed them), else banners of the tray icon's own
+//! ([`banner`]): the Notification Center takes none from an app signed on
+//! this computer, and those of `osascript` belong to Script Editor, which a
+//! click on one opens.
 //! A notice of a run that failed, with lines to read, is an alert with
 //! those lines.
 
 mod banner;
 mod hosts_window;
+mod native_notification;
 mod review_window;
 
 use std::cell::RefCell;
@@ -461,6 +465,10 @@ fn show(
     if args.after_setup {
         notify(&shared, actions::set_up_notice(home));
     }
+    // The first start of a new program: an update finished by itself.
+    if super::instance::updated_at_start() {
+        notify(&shared, actions::updated_notice(home));
+    }
     // SAFETY: the controller has the method `refresh:` with one `NSTimer`
     // argument, and the timer keeps a strong reference to its target. The
     // run loop keeps the timer. In the common modes: it fires while the
@@ -545,7 +553,8 @@ fn take_message(message: Message) {
 /// switch of the context, and then about every minute, or sooner after no
 /// answer, each wait with its jitter ([`snapshot::check_wait`]), and
 /// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]). The badge
+/// ([`super::instance::restart_for_installed`]), or installs the update
+/// that the check found ([`actions::update_due`]). The badge
 /// of the item follows the network. The connected apps are asked whether
 /// they are signed in at the start, after a switch, and every ten minutes:
 /// that runs their commands.
@@ -556,15 +565,24 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
-            *lock(&shared.check) = check;
+            let running = super::instance::at_start(&shared.home);
             // An update installed another program while the tray icon ran:
-            // it starts again from it, when no run or dialog is open.
-            if super::instance::restart_for_installed(
-                &shared.home,
-                super::instance::at_start(&shared.home),
-                shared.runs.quiet(),
-            ) {
+            // it starts again from it once the tray icon is ready (no run,
+            // window or open menu holds it).
+            let ready = shared.runs.quiet();
+            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
+            // Else the program that the check found is installed now, by
+            // itself: the menu has no line that updates.
+            let update = !restarting
+                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
+            shared.runs.note_pending(
+                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
+            );
+            *lock(&shared.check) = check;
+            if restarting {
                 DispatchQueue::main().exec_async(restart);
+            } else if update {
+                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
@@ -757,11 +775,13 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
     });
 }
 
-/// Notes whether the menu is open.
+/// Notes whether the menu is open. An open menu holds the start again
+/// after an update ([`actions::Runs::quiet`]).
 fn set_open(open: bool) {
     TRAY.with_borrow_mut(|tray| {
         if let Some(tray) = tray {
             tray.open = open;
+            tray.shared.runs.menu_opened(open);
         }
     });
 }
@@ -1168,16 +1188,25 @@ fn quit() {
     }
 }
 
-/// A notification: a banner of the tray icon's own.
+/// A notification: one of macOS where it takes it, else a banner of the
+/// tray icon's own.
 fn notify(shared: &Arc<Shared>, notice: Notice) {
     // In the log too: a notification that was missed can be read there.
     info!(text = %notice.text, failed = notice.failed, "a notification");
     let title = shared.product();
-    DispatchQueue::main().exec_async(move || {
-        if let Some(mtm) = MainThreadMarker::new() {
-            banner::show(mtm, &title, &notice.text, notice.failed);
-        }
-    });
+    let banner_title = title.clone();
+    let text = notice.text.clone();
+    native_notification::post(
+        &title,
+        &notice.text,
+        Box::new(move || {
+            DispatchQueue::main().exec_async(move || {
+                if let Some(mtm) = MainThreadMarker::new() {
+                    banner::show(mtm, &banner_title, &text, notice.failed);
+                }
+            });
+        }),
+    );
 }
 
 /// Opens the menu of the item, as a click on it does: a click on a banner.

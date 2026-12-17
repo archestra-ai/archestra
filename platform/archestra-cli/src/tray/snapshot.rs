@@ -12,6 +12,7 @@ use super::model::{
     AppLine, AppStatus, Bridge, ContextLine, Contexts, Health, PRODUCT, Reach, Setup, State, Step,
 };
 use super::status::{NO_APP, setup_needs_person, setup_steps};
+use crate::bridge::Update;
 use crate::bridge::control_plane::ServedProgram;
 use crate::bridge::state_file;
 use crate::connect::apps::APPS;
@@ -22,7 +23,7 @@ use crate::connect::receipt::{self, Receipt};
 use crate::connect::remote::Remote;
 use crate::connect::status::{self as setup, AppStatus as SetupStatus};
 use crate::contexts::{self, BridgeControl, Listed, host_of};
-use crate::{layout, program, update};
+use crate::update;
 
 /// How long the check waits for Archestra: it runs again soon.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -60,9 +61,10 @@ pub struct Check {
     pub base_url: String,
     /// It answered.
     pub reachable: bool,
-    /// It serves another program than the one in `~/.archestra/bin`: its
-    /// version, when it names one.
-    pub update: Option<Option<String>>,
+    /// The program that it serves is an update of the one in
+    /// `~/.archestra/bin` ([`update::update_of`]): the tray icon installs it
+    /// by itself ([`super::actions::update_due`]).
+    pub update: Option<Update>,
     /// The apps that it lets this program connect. `None`: not known.
     pub offered: Option<Vec<String>>,
     /// The apps that it shows on its Connect page and has no plan for.
@@ -97,12 +99,10 @@ pub fn check(home: &Path, base_url: &str) -> Check {
                 sha256,
                 auto_update: false,
             });
-            let installed = program::file_sha256(&layout::program_path(home)).ok();
             Check {
                 base_url: base_url.to_owned(),
                 reachable: true,
-                update: update::update_of(served, installed.as_deref())
-                    .map(|update| update.version),
+                update: update::update_of(served, update::Own::installed(home).as_ref()),
                 offered: Some(
                     manifest
                         .apps
@@ -261,9 +261,7 @@ pub fn read(sources: &Sources<'_>) -> State {
                 reach: Reach::Unknown,
                 apps: Vec::new(),
                 bridge: Bridge::NotLinked,
-                update: None,
                 updating: runs.updating(),
-                checking: runs.checking(),
                 switching: runs.switching(),
                 busy: runs.busy(),
                 at_login: sources.at_login,
@@ -277,12 +275,6 @@ pub fn read(sources: &Sources<'_>) -> State {
         .check
         .filter(|check| current.is_some_and(|current| current.base_url == check.base_url));
     let bridge = bridge(home, current, sources);
-    let update = match &bridge {
-        // The MCP bridge that runs says it first.
-        Bridge::Running { .. } => bridge_update(home),
-        _ => None,
-    }
-    .or_else(|| check.and_then(|check| check.update.clone()));
     State {
         product: current
             .and_then(|current| current.app_name.clone())
@@ -301,9 +293,7 @@ pub fn read(sources: &Sources<'_>) -> State {
         reach: reach(check),
         apps: apps(&listed, check, sources),
         bridge,
-        update,
         updating: runs.updating(),
-        checking: runs.checking(),
         switching: runs.switching(),
         busy: runs.busy(),
         at_login: sources.at_login,
@@ -424,9 +414,7 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         contexts: Contexts::Ready(contexts),
         apps: Vec::new(),
         bridge: Bridge::NotLinked,
-        update: None,
         updating: false,
-        checking: false,
         switching: false,
         busy: false,
         at_login: false,
@@ -549,10 +537,16 @@ fn run_steps(runs: &Runs, app: &str) -> Vec<Step> {
 /// The MCP bridge of the current context, as `archestra bridge status`
 /// says it.
 fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridge {
+    let linked = current.is_some_and(|current| current.bridge);
+    // A start has Cancel: the one of a computer that is not linked waits
+    // for the person in the browser.
+    if sources.runs.bridge_starting() {
+        return Bridge::Starting { linked };
+    }
     if sources.runs.bridge() || sources.runs.switching() {
         return Bridge::Busy;
     }
-    if !current.is_some_and(|current| current.bridge) {
+    if !linked {
         return Bridge::NotLinked;
     }
     let status = sources.bridge.status(home).unwrap_or_else(|error| {
@@ -574,11 +568,6 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
     Bridge::Running { servers }
 }
 
-/// The update that the MCP bridge that runs knows of.
-fn bridge_update(home: &Path) -> Option<Option<String>> {
-    state(home)?.update.map(|update| update.version)
-}
-
 /// The state file of the MCP bridge of the current context.
 fn state(home: &Path) -> Option<state_file::StateFile> {
     let config = contexts::current_bridge_config(home)?;
@@ -597,6 +586,7 @@ mod tests {
     use crate::connect::plan::PROGRAM_VERSION;
     use crate::connect::receipt::{RECEIPT_FORMAT, Receipt};
     use crate::contexts::Contexts as Store;
+    use crate::layout;
     use crate::tray::model::Sign;
 
     /// Finds the commands named, and runs nothing.
@@ -755,8 +745,6 @@ mod tests {
                 servers: Some(vec![("files".to_owned(), "running".to_owned())]),
             }
         );
-        // The MCP bridge that runs knows of the update.
-        assert_eq!(state.update, Some(Some("0.3.1".to_owned())));
         // No check ended yet.
         assert_eq!(state.reach, Reach::Unknown);
         assert!(state.at_login);
@@ -831,7 +819,7 @@ mod tests {
         let check = Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: false,
-            update: Some(None),
+            update: None,
             offered: Some(vec!["claude-code".to_owned(), "opencode".to_owned()]),
             page_only: vec!["cursor".to_owned(), "chatgpt".to_owned()],
         };
@@ -841,7 +829,6 @@ mod tests {
         };
         let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
         assert_eq!(state.reach, Reach::Unreachable);
-        assert_eq!(state.update, Some(None));
         let status = |state: &State, id: &str| {
             state
                 .apps

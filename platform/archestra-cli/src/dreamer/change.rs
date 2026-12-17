@@ -22,8 +22,8 @@ pub(crate) struct Proposal {
     /// A new skill's files in `references/` beside its SKILL.md.
     #[serde(default)]
     pub references: Vec<Reference>,
-    pub sessions_n: u32,
-    pub sessions_m: u32,
+    pub support_pieces: u32,
+    pub corpus_pieces: u32,
     /// The proposal's page.
     pub url: String,
     pub apply: Option<Apply>,
@@ -227,8 +227,8 @@ mod tests {
                 })
                 .collect(),
             references: Vec::new(),
-            sessions_n: 3,
-            sessions_m: 12,
+            support_pieces: 3,
+            corpus_pieces: 12,
             url: "https://archestra.example/dreamer/proposals/3f2a9c1e".into(),
             apply: None,
         }

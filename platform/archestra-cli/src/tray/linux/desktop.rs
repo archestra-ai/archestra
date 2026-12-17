@@ -622,28 +622,26 @@ pub(in crate::tray) fn follow_here(home: &Path, link: &str) -> bool {
 /// A terminal window with `archestra link --from-os <link>`: where nothing
 /// else can show the run, it runs there. `false`: no terminal was found.
 pub(in crate::tray) fn open_terminal(link: &str) -> bool {
-    let Ok(program) = std::env::current_exe() else {
-        return false;
-    };
-    run_in_terminal(&program, &["link", "--from-os", link])
-}
-
-/// A terminal window with `<program> <arguments>`. `false`: no terminal was
-/// found.
-pub(in crate::tray) fn run_in_terminal(program: &Path, words: &[&str]) -> bool {
     if !in_a_desktop() {
         return false;
     }
+    let Ok(program) = std::env::current_exe() else {
+        return false;
+    };
     for (terminal, before) in freedesktop::TERMINALS {
         let Some(path) = on_path(terminal) else {
             continue;
         };
         let mut arguments: Vec<OsString> = before.iter().map(OsString::from).collect();
-        arguments.push(program.as_os_str().to_owned());
-        arguments.extend(words.iter().map(OsString::from));
+        arguments.extend([
+            program.clone().into_os_string(),
+            "link".into(),
+            "--from-os".into(),
+            link.into(),
+        ]);
         match crate::bridge::autostart::spawn_detached(&path, &arguments) {
             Ok(_) => {
-                info!(terminal, "a terminal window opened");
+                info!(terminal, "a terminal window opened for the link");
                 return true;
             }
             Err(error) => warn!(%error, terminal, "the terminal did not start"),

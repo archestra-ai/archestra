@@ -302,8 +302,6 @@ pub struct Sources<'a> {
     pub check: Option<&'a Check>,
     /// What the apps said of their setups the last time they were asked.
     pub asked: &'a [Asked],
-    /// The tray icon starts at login.
-    pub at_login: bool,
     /// The menu of this desktop draws a picture before a line
     /// ([`State::signs`]).
     pub signs: bool,
@@ -327,12 +325,12 @@ pub fn read(sources: &Sources<'_>) -> State {
                 checking: runs.checking(),
                 switching: runs.switching(),
                 busy: runs.busy(),
-                at_login: sources.at_login,
                 sessions: None,
                 account: Account::NotOffered,
                 chosen_off: Vec::new(),
                 proposals: Vec::new(),
                 signs: sources.signs,
+                host_run: None,
             };
         }
     };
@@ -370,7 +368,6 @@ pub fn read(sources: &Sources<'_>) -> State {
         checking: runs.checking(),
         switching: runs.switching(),
         busy: runs.busy(),
-        at_login: sources.at_login,
         sessions: sessions(home, runs),
         account: account(
             home,
@@ -382,6 +379,7 @@ pub fn read(sources: &Sources<'_>) -> State {
             .map(|check| check.proposals.clone())
             .unwrap_or_default(),
         signs: sources.signs,
+        host_run: runs.host(),
     }
 }
 
@@ -499,8 +497,8 @@ pub fn face(home: &Path, check: Option<&Check>, leaving: Option<&str>) -> Face {
 }
 
 /// The hosts window now: each host with its state, as the menu has it
-/// ([`super::model::hosts_view`]). It reads the contexts only, so the window
-/// can follow them every few seconds.
+/// ([`super::model::hosts_view`]). It reads the contexts and the login of
+/// this computer only, so the window can follow them every few seconds.
 pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::HostsView {
     let state = match contexts::list(home) {
         Ok(listed) => {
@@ -510,6 +508,12 @@ pub fn hosts(home: &Path, check: Option<&Check>, runs: &Runs) -> super::model::H
             State {
                 busy: !runs.idle(),
                 switching: runs.switching(),
+                account: account(
+                    home,
+                    current.map(|current| current.base_url.as_str()),
+                    check,
+                ),
+                host_run: runs.host(),
                 ..blank(
                     PRODUCT.to_owned(),
                     reach(check),
@@ -547,12 +551,12 @@ fn blank(product: String, reach: Reach, contexts: Vec<ContextLine>) -> State {
         checking: false,
         switching: false,
         busy: false,
-        at_login: false,
         sessions: None,
         account: Account::NotOffered,
         chosen_off: Vec::new(),
         proposals: Vec::new(),
         signs: false,
+        host_run: None,
     }
 }
 
@@ -678,10 +682,7 @@ fn bridge(home: &Path, current: Option<&Listed>, sources: &Sources<'_>) -> Bridg
     }
     let status = sources.bridge.status(home).unwrap_or_else(|error| {
         tracing::debug!(%error, "the MCP bridge could not be asked how it runs");
-        crate::bridge::autostart::Status {
-            running: false,
-            auto_start: false,
-        }
+        crate::bridge::autostart::Status { running: false }
     });
     if !status.running {
         return Bridge::Stopped;
@@ -741,12 +742,6 @@ mod tests {
     impl BridgeControl for BridgeAnswer {
         fn status(&self, _home: &Path) -> Result<Status, String> {
             Ok(self.0.get())
-        }
-        fn disable(&self, _: &Path) -> Result<bool, String> {
-            unreachable!()
-        }
-        fn enable(&self, _: &Path) -> Result<(), String> {
-            unreachable!()
         }
         fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
             unreachable!()
@@ -815,15 +810,11 @@ mod tests {
             runs,
             check,
             asked,
-            at_login: true,
             signs: false,
         })
     }
 
-    const RUNNING: Status = Status {
-        running: true,
-        auto_start: true,
-    };
+    const RUNNING: Status = Status { running: true };
 
     #[test]
     fn the_state_comes_from_the_contexts_the_receipts_and_the_bridge() {
@@ -879,7 +870,6 @@ mod tests {
         assert_eq!(state.update, Some(Some("0.3.1".to_owned())));
         // No check ended yet.
         assert_eq!(state.reach, Reach::Unknown);
-        assert!(state.at_login);
     }
 
     /// The steps of a setup come from `connect::status`: what the app said
@@ -958,10 +948,7 @@ mod tests {
             outdated: Vec::new(),
             proposals: Vec::new(),
         };
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let state = read_with(home.path(), stopped, Some(&check), &Runs::default());
         assert_eq!(state.reach, Reach::Unreachable);
         assert_eq!(state.update, Some(None));
@@ -1010,10 +997,7 @@ mod tests {
     #[test]
     fn the_sign_in_of_the_current_deployment() {
         let home = home();
-        let stopped = Status {
-            running: false,
-            auto_start: false,
-        };
+        let stopped = Status { running: false };
         let check = |sign_in: bool| Check {
             base_url: "https://acme.example.com".to_owned(),
             reachable: true,
@@ -1027,9 +1011,18 @@ mod tests {
         let account = |check: Option<&Check>| {
             read_with(home.path(), stopped, check, &Runs::default()).account
         };
+        // The hosts window says the same of the current host as the menu.
+        let host = |check: &Check| {
+            let view = hosts(home.path(), Some(check), &Runs::default());
+            (view.hosts[0].sign, view.hosts[0].state)
+        };
         assert_eq!(account(None), Account::NotOffered);
         assert_eq!(account(Some(&check(false))), Account::NotOffered);
         assert_eq!(account(Some(&check(true))), Account::SignedOut);
+        assert_eq!(
+            host(&check(true)),
+            (Sign::Reached, super::super::model::SIGNED_OUT)
+        );
         // A sign-in to another deployment is not this one's.
         crate::grant::sign_in_for_tests(
             home.path(),
@@ -1042,6 +1035,7 @@ mod tests {
             account(None),
             Account::SignedIn("ada@example.com".to_owned())
         );
+        assert_eq!(host(&check(true)), (Sign::On, "Logged in"));
     }
 
     #[test]

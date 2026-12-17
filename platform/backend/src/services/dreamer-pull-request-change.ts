@@ -138,7 +138,7 @@ export function pullRequestText(params: {
   const sections = [
     `**Change.** ${what}`,
     change.lesson.trim() && `**Why.** ${change.lesson.trim()}`,
-    `Seen in ${proposal.sessionsN} of ${countOf(proposal.sessionsM, "session", "sessions")}, by ${countOf(proposal.peopleCount, "person", "people")}.`,
+    `Seen in ${proposal.supportPieces} of the ${countOf(proposal.corpusPieces, "piece", "pieces")} the run looked at, by ${countOf(proposal.peopleCount, "person", "people")}.`,
     atEndNote(params.atEnd ?? []),
     `[The proposal in Dreamer](${params.proposalUrl})`,
   ];

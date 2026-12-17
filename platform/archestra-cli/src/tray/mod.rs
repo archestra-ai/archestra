@@ -13,7 +13,7 @@
 //! - [`handover`]: how `archestra link`, a setup and `archestra uninstall`
 //!   reach the tray icon that runs.
 //! - [`status`]: the window of a run: its steps, from the events of the run.
-//! - [`login`]: its start at login.
+//! - [`login`]: takes it out of the start at login of older programs.
 //! - [`look`]: light, dark or high contrast, and the sizes at a scale.
 //! - [`brand`]: the name and the icon of the current deployment.
 //! - `app_icons`: the logos of the apps, for their lines of the menu.
@@ -69,8 +69,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-use self::actions::AtLogin;
 use self::handover::Message;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use self::instance::TrayLock;
@@ -110,7 +108,8 @@ const START_WAIT: Duration = Duration::from_secs(10);
 /// The options of `archestra tray`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TrayArgs {
-    /// Keep the tray icon in this process: what the start at login runs.
+    /// Keep the tray icon in this process, instead of starting it in the
+    /// background.
     pub foreground: bool,
     /// A double-click set the computer up: the tray icon says so.
     pub after_setup: bool,
@@ -378,16 +377,16 @@ pub fn launched() -> Launched {
 pub struct TrayRemoval {
     /// A tray icon ran and ended.
     pub stopped: bool,
-    /// Its start at login was there and is gone.
+    /// The start at login of an older program was there and is gone.
     pub login_removed: bool,
 }
 
-/// For `archestra uninstall`: ends the tray icon and removes its start at
-/// login and its folder.
+/// For `archestra uninstall`: ends the tray icon and removes its folder,
+/// and the start at login of an older program.
 pub fn remove(home: &Path) -> io::Result<TrayRemoval> {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     {
-        remove_with(home, || login::of_this_user(home).remove())
+        remove_with(home, || login::remove(home))
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
@@ -442,6 +441,38 @@ fn tell_the_one_that_runs(home: &Path, args: TrayArgs) {
     }
 }
 
+/// After the tray icon has its lock: the MCP bridge of the connected
+/// deployment runs while the tray icon does, also when `archestra bridge
+/// stop` turned it off. In a thread of its own: the start may copy the
+/// program and ask the OS. A computer that is not linked, or a deployment
+/// that is disconnected, has no MCP bridge to start.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn start_the_bridge(home: &Path) {
+    use crate::contexts::{BridgeControl, OsBridge};
+
+    let home = home.to_owned();
+    std::thread::spawn(move || {
+        let Some(config) =
+            crate::contexts::bridge_config_to_run(&home).filter(|config| config.is_file())
+        else {
+            return;
+        };
+        if let Err(error) = OsBridge.start(&home, &config) {
+            tracing::warn!(%error, "the MCP bridge did not start with the tray icon");
+        }
+    });
+}
+
+/// Takes the tray icon and `archestra` in the background out of the start
+/// at login where an older program put them: nothing starts at login.
+/// `true`: one of them was there.
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+fn leave_the_start_at_login(home: &Path) -> io::Result<bool> {
+    let tray = login::remove(home);
+    let bridge = crate::bridge::autostart::remove_login(home).map_err(io::Error::other);
+    Ok(tray? | bridge?)
+}
+
 /// After the tray icon has its lock: the entry among the apps of the
 /// system, in a thread of its own, so that the icon does not wait for it.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
@@ -454,8 +485,7 @@ fn list_among_the_apps(home: &Path) {
 /// icon of the current deployment: the entry among the apps, and the name
 /// that the system shows when a browser asks to open a link. The tray icon
 /// calls it at its start and at each change of the name or the icon. On
-/// macOS the app is the entry of the links too, and the start at login
-/// names its program.
+/// macOS the app is the entry of the links too.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn name_the_entries(home: &Path) {
     launcher::ensure(home);
@@ -463,24 +493,22 @@ fn name_the_entries(home: &Path) {
     if let Err(error) = crate::links::register::rename(home, &program_to_start(home)) {
         tracing::warn!(%error, "the name of the links stays as it is");
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    if let Err(error) = login::of_this_user(home).rename() {
-        tracing::warn!(%error, "the name of the start at login stays as it is");
-    }
 }
 
-/// Takes the lock of the tray icon. The first start of the tray icon on
-/// this computer (no lock file yet) also turns on its start at login. Not
-/// the folder: the log file of this start is already in it. `None`: another
-/// tray icon runs.
+/// Takes the lock of the tray icon, then takes it out of the start at
+/// login of an older program (`remove_login`). Not the folder: the log file
+/// of this start is already in it. `None`: another tray icon runs.
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-fn prepare(home: &Path, wait: Duration, at_login: &dyn AtLogin) -> io::Result<Option<TrayLock>> {
-    let first = !layout::tray_lock_path(home).exists();
+fn prepare(
+    home: &Path,
+    wait: Duration,
+    remove_login: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<Option<TrayLock>> {
     let Some(lock) = TrayLock::acquire(home, wait)? else {
         return Ok(None);
     };
-    if first && let Err(error) = at_login.set(true) {
-        tracing::warn!(%error, "the tray icon is not in the start at login");
+    if let Err(error) = remove_login() {
+        tracing::warn!(%error, "the start at login of an older tray icon stays");
     }
     Ok(Some(lock))
 }
@@ -498,6 +526,31 @@ pub(super) fn auto_connect_due(
     let env = crate::connect::paths::Environment::of_this_process(home);
     let waiting = actions::waiting_apps(&env, &crate::connect::SystemRunner, check);
     (!waiting.is_empty()).then(|| check.clone())
+}
+
+/// At each check, while the tray icon is quiet: what an earlier version of
+/// this program left of a setup from before receipts, and that keeps an app
+/// from starting, is taken out ([`crate::connect::leftover`]). So an update
+/// of the program puts such an app right by itself. A run that holds the
+/// app is not waited for: the next check tries again.
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
+pub(super) fn sweep_leftovers(home: &Path, quiet: bool) {
+    use crate::connect::{Engine, Options, Quiet, SystemRunner, apps, leftover};
+    if !quiet {
+        return;
+    }
+    // The sweep starts no program: no wait for the `PATH` of the user's
+    // shell.
+    let env = crate::connect::paths::Environment::of_this_process_now(home);
+    let engine = Engine {
+        env: &env,
+        runner: &SystemRunner,
+        progress: &Quiet,
+        options: Options::default(),
+    };
+    for app in apps::APPS {
+        leftover::sweep(&engine, &app.spec());
+    }
 }
 
 /// The program that the tray icon starts from: the one in
@@ -657,48 +710,65 @@ impl io::Write for LazyLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::autostart::MemoryRunKey;
-    use crate::tray::login::TrayLogin;
-
-    fn login(home: &Path) -> TrayLogin<MemoryRunKey> {
-        TrayLogin::new(MemoryRunKey::default(), home.join("archestra.exe"))
-    }
+    use std::cell::Cell;
 
     #[test]
-    fn the_first_start_turns_on_the_start_at_login_and_a_later_one_keeps_it() {
+    fn a_start_takes_the_lock_and_leaves_the_start_at_login_of_before() {
         let home = tempfile::tempdir().expect("home");
-        let login = login(home.path());
+        let removed = Cell::new(0);
+        let remove_login = || {
+            removed.set(removed.get() + 1);
+            Ok(true)
+        };
         // The log file of the start comes first.
         instance::make_folder(&layout::tray_dir(home.path())).expect("folder");
         std::fs::write(layout::tray_log_path(home.path()), "").expect("log");
-        let lock = prepare(home.path(), Duration::ZERO, &login)
+        let lock = prepare(home.path(), Duration::ZERO, remove_login)
             .expect("prepare")
             .expect("the lock");
-        assert!(login.is_on());
-        // A second tray icon ends at once.
+        assert_eq!(removed.get(), 1);
+        // A second tray icon ends at once, and changes nothing.
         assert!(
-            prepare(home.path(), Duration::ZERO, &login)
+            prepare(home.path(), Duration::ZERO, remove_login)
                 .expect("prepare")
                 .is_none()
         );
+        assert_eq!(removed.get(), 1);
         drop(lock);
 
-        login.set(false).expect("off");
-        let _lock = prepare(home.path(), START_WAIT, &login)
+        // A failure to remove it does not stop the start.
+        let _lock = prepare(home.path(), START_WAIT, || Err(io::Error::other("denied")))
             .expect("prepare")
             .expect("the lock");
-        assert!(!login.is_on(), "the person turned it off");
+    }
+
+    /// `config.toml` of Codex as a version from before left it: the block
+    /// of the old setup names a model list that is gone, and Codex does
+    /// not start.
+    #[test]
+    fn a_check_takes_out_what_keeps_codex_from_starting() {
+        let home = tempfile::tempdir().expect("home");
+        let config = home.path().join(".codex").join("config.toml");
+        std::fs::create_dir_all(config.parent().expect("parent")).expect("folder");
+        let broken = "model = \"gpt-5.1-codex\"\n# >>> archestra:codex-direct:root >>>\n# original: model_catalog_json = \"archestra-direct-model-catalog.json\"\nweb_search = \"disabled\"\nmodel_catalog_json = \"archestra-direct-model-catalog.json\"\n# <<< archestra:codex-direct:root <<<\n\n[features]\nhooks = true\n";
+        std::fs::write(&config, broken).expect("config");
+        // A run or a dialog is open: not now.
+        sweep_leftovers(home.path(), false);
+        assert_eq!(std::fs::read_to_string(&config).expect("read"), broken);
+        sweep_leftovers(home.path(), true);
+        assert_eq!(
+            std::fs::read_to_string(&config).expect("read"),
+            "model = \"gpt-5.1-codex\"\n\n[features]\nhooks = true\n"
+        );
     }
 
     #[test]
     fn the_uninstall_leaves_no_tray_entry_and_no_folder() {
         let home = tempfile::tempdir().expect("home");
-        let login = login(home.path());
-        drop(prepare(home.path(), Duration::ZERO, &login).expect("prepare"));
-        assert!(login.is_on());
+        drop(prepare(home.path(), Duration::ZERO, || Ok(false)).expect("prepare"));
         assert!(layout::tray_dir(home.path()).is_dir());
 
-        let removal = remove_with(home.path(), || login.remove()).expect("remove");
+        let removal = remove_with(home.path(), || Ok(true)).expect("remove");
         assert_eq!(
             removal,
             TrayRemoval {
@@ -706,10 +776,9 @@ mod tests {
                 login_removed: true,
             }
         );
-        assert!(!login.is_on());
         assert!(!layout::tray_dir(home.path()).exists());
         // Again: nothing there, no error.
-        let again = remove_with(home.path(), || login.remove()).expect("remove");
+        let again = remove_with(home.path(), || Ok(false)).expect("remove");
         assert_eq!(
             again,
             TrayRemoval {

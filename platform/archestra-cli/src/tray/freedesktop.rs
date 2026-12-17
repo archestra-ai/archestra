@@ -7,7 +7,6 @@
 //! - the icon as the pixmaps of a StatusNotifierItem ([`pixmaps`]);
 //! - the dialogs of the desktop's own helper, `zenity` or `kdialog`
 //!   ([`Helper`]);
-//! - the start at login, an XDG autostart entry ([`autostart_entry`]);
 //! - the terminals that a link opens where nothing else can ask
 //!   ([`TERMINALS`]).
 //!
@@ -19,7 +18,6 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use super::app_icons;
 use super::model::{Action, Entry, Icon, Mark};
-use crate::links::register::exec_word;
 
 /// The id of the root of the menu.
 pub const ROOT: i32 = 0;
@@ -112,6 +110,15 @@ impl Node {
             return Some(self);
         }
         self.children.iter().find_map(|child| child.find(id))
+    }
+
+    /// The id of the menu, or the submenu, that holds the item with this
+    /// id, in this tree.
+    pub fn parent_of(&self, id: i32) -> Option<i32> {
+        if self.children.iter().any(|child| child.id == id) {
+            return Some(self.id);
+        }
+        self.children.iter().find_map(|child| child.parent_of(id))
     }
 }
 
@@ -247,16 +254,20 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.separator = true;
                 node
             }
+            // The menu of these desktops shows no text for a line that the
+            // pointer rests on: the help of the line is not drawn.
             Entry::Item {
                 label,
                 action,
                 mark,
                 icon,
+                ..
             } => {
                 // A host keeps its id when it connects or disconnects, and
                 // during a run, when it has no action: it is named by the
                 // name that its line shows, which stays when its state
-                // changes ("prod · Connected", "Can't reach prod").
+                // changes ("prod · Connected", "Can't reach prod",
+                // "Connecting to prod").
                 let host = match action {
                     None
                     | Some(
@@ -267,14 +278,24 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                         let named = label
                             .split_once(" · ")
                             .map_or(label.as_str(), |(name, _)| name);
-                        Some(named.strip_prefix("Can't reach ").unwrap_or(named))
+                        Some(
+                            super::model::HOST_PREFIXES
+                                .iter()
+                                .find_map(|prefix| named.strip_prefix(prefix))
+                                .unwrap_or(named),
+                        )
                     }
                     Some(_) => None,
                 };
-                let name = match (host, action) {
-                    (Some(named), _) => format!("{parent}/host {named}"),
-                    (None, Some(action)) => format!("{parent}/{}", action_key(action)),
-                    (None, None) => unreachable!("a line with no action is a host"),
+                // A client is named by its app: its label has its state,
+                // and its line is one of a state while a run works on it
+                // ([`Entry::Stated`], the same name).
+                let app = icon.and_then(|icon| icon.app);
+                let name = match (app, host, action) {
+                    (Some(app), ..) => format!("{parent}/app {app}"),
+                    (None, Some(named), _) => format!("{parent}/host {named}"),
+                    (None, None, Some(action)) => format!("{parent}/{}", action_key(action)),
+                    (None, None, None) => unreachable!("a line with no action is a host"),
                 };
                 let mut node = Node::new(ids.of(key(name)));
                 node.label = label_text(label);
@@ -284,8 +305,11 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                     Mark::None => None,
                 };
                 node.icon = *icon;
-                // A line with no action (a host during a run) is greyed.
-                node.enabled = action.is_some();
+                // A line with no action is greyed ("Log out" during a
+                // run), but not one with a sign (a host during a run): a
+                // desktop draws the picture of a disabled line in grey,
+                // and the sign is its colour.
+                node.enabled = !super::model::draws_disabled(action.as_ref(), *icon);
                 node
             }
             Entry::Submenu {
@@ -296,8 +320,8 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
             } => {
                 // By place when its label says a state: the line of the
                 // connection keeps its id when the state changes. A label
-                // with a state after its name ("Clients · 1 connected")
-                // keeps its id by the name.
+                // with a state after its name ("Name · Working") keeps its
+                // id by the name.
                 let named = label
                     .split_once(" · ")
                     .map_or(label.as_str(), |(name, _)| name);
@@ -353,11 +377,23 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.action = Some(action.clone());
                 node
             }
-            Entry::Stated { label, sign } => {
-                // By its label: its sign changes with the state.
-                let mut node = Node::new(ids.of(key(format!("{parent}/stated {label}"))));
+            // The menu of these desktops shows no text for a line that the
+            // pointer rests on: the help of the line is not drawn.
+            Entry::Stated { label, icon, .. } => {
+                // By its name: its sign changes with the state, and so do
+                // the words after the name on a desktop with no pictures
+                // ("Codex · Connected").
+                let named = label
+                    .split_once(" · ")
+                    .map_or(label.as_str(), |(name, _)| name);
+                // A client by its app, as its line that opens it is.
+                let name = match icon.app {
+                    Some(app) => format!("{parent}/app {app}"),
+                    None => format!("{parent}/stated {named}"),
+                };
+                let mut node = Node::new(ids.of(key(name)));
                 node.label = label_text(label);
-                node.icon = Some(Icon::sign(*sign));
+                node.icon = Some(*icon);
                 // Not disabled: a desktop draws the picture of a disabled
                 // line in grey, and the sign is its colour. The line has
                 // no action, so a click does nothing.
@@ -371,7 +407,6 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
 /// switch, which keeps its id when it is turned on or off.
 fn action_key(action: &Action) -> String {
     match action {
-        Action::AtLogin { .. } => "AtLogin".to_owned(),
         Action::TogglePart { app, part, .. } => format!("TogglePart {app} {part}"),
         action => format!("{action:?}"),
     }
@@ -401,8 +436,8 @@ pub const MENU_ICON_SIZE: u32 = 32;
 
 /// Whether the menu of the desktop that `XDG_CURRENT_DESKTOP` names shows
 /// the logos. The AppIndicator extension of GNOME draws no image on a line
-/// that opens a submenu, and the line of each client opens one. So a menu
-/// on GNOME has none.
+/// that opens a submenu, such as the MCP bridge's. So a menu on GNOME has
+/// none, and every line keeps its state in words.
 pub fn shows_logos(current_desktop: Option<&str>) -> bool {
     !current_desktop.is_some_and(|desktops| {
         desktops
@@ -790,32 +825,6 @@ pub fn helper_locale(values: [Option<&str>; 3]) -> Option<&'static str> {
     (!utf8).then_some("C.UTF-8")
 }
 
-/// The XDG autostart entry that starts the tray icon of `program` at login.
-/// `name`: what the current deployment calls the desktop app, for the
-/// desktops that list what starts at login. `None`: the path cannot be
-/// written in an entry.
-pub fn autostart_entry(program: &Path, name: &str) -> Option<String> {
-    let name = super::launcher::entry_name(name);
-    let program = program
-        .to_str()
-        .filter(|text| !text.contains(['\n', '\r', '\0']))?;
-    let exec: Vec<String> = [program, "tray", "--foreground"]
-        .into_iter()
-        .map(exec_word)
-        .collect();
-    Some(format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name={name}\n\
-         Comment=The tray icon of {name}\n\
-         Exec={}\n\
-         Terminal=false\n\
-         NoDisplay=true\n\
-         X-GNOME-Autostart-enabled=true\n",
-        exec.join(" ")
-    ))
-}
-
 /// The terminals a link opens where nothing else can show the run, in
 /// the order they are tried, with the words before the command.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -881,11 +890,11 @@ mod tests {
             checking: false,
             switching: false,
             busy: false,
-            at_login: true,
             sessions: None,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
             proposals: Vec::new(),
+            host_run: None,
             signs: false,
         }
     }
@@ -923,6 +932,39 @@ mod tests {
     /// A host keeps its id when a run starts and ends and when it connects
     /// or disconnects, also when the name that its line shows is not the
     /// name of its context: the panel changes the line in place.
+    /// A switch of "Choose what to connect" is in its submenu: the desktop
+    /// is asked to open that one again after the click.
+    #[test]
+    fn a_switch_names_the_menu_that_holds_it() {
+        // No run in work: the switches have their actions.
+        let state = State {
+            account: Account::SignedOut,
+            apps: Vec::new(),
+            ..state()
+        };
+        let tree = layout(&model::menu(&state), &mut Ids::default());
+        let id_of = |wanted: &Action| {
+            fn walk(node: &Node, wanted: &Action) -> Option<i32> {
+                if node.action.as_ref() == Some(wanted) {
+                    return Some(node.id);
+                }
+                node.children.iter().find_map(|child| walk(child, wanted))
+            }
+            walk(&tree, wanted).expect("the switch")
+        };
+        let skills = id_of(&Action::ChooseParts {
+            part: "skills",
+            on: false,
+        });
+        let choose = tree
+            .children
+            .iter()
+            .find(|node| node.label == model::CHOOSE)
+            .expect("Choose what to connect");
+        assert_eq!(tree.parent_of(skills), Some(choose.id));
+        assert_eq!(tree.parent_of(ROOT), None);
+    }
+
     #[test]
     fn a_host_keeps_its_id_through_a_run_and_a_switch() {
         let host = |connected: bool| ContextLine {
@@ -1037,23 +1079,27 @@ mod tests {
                 "  4  [type=separator]",
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
-                "  7 Clients · Working [children-display=submenu]",
-                "    8 Claude Code · Connecting [enabled=false icon-data=claude-code]",
-                "    9 Codex · Not connected [enabled=false icon-data=codex]",
-                "  10 Local MCP bridge [children-display=submenu]",
+                "  7 Claude Code · Connecting [icon-data=claude-code]",
+                "  8 Codex · Not connected [icon-data=codex]",
+                "  9  [type=separator]",
+                "  10 Local MCPs [children-display=submenu]",
                 "    11 Stopped [enabled=false]",
                 "    12 Start []",
                 "  13  [type=separator]",
                 "  14 Check for updates []",
-                "  15 Start at login [toggle-type=checkmark toggle-state=1]",
-                "  16 Quit []",
+                "  15 Quit []",
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
-        // and the lines of the apps; the hosts window opens all the same.
-        for id in [1, 2, 5, 8, 9, 11] {
+        // and the line of the app that the run works on; the hosts window
+        // opens all the same, and a click on another app opens it.
+        for id in [1, 2, 5, 7, 11] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
+        assert_eq!(
+            tree.find(8).and_then(|node| node.action.clone()),
+            Some(Action::Open { app: "codex" })
+        );
         assert_eq!(
             tree.find(3).and_then(|node| node.action.clone()),
             Some(Action::ManageHosts)
@@ -1102,7 +1148,7 @@ mod tests {
                 "",
                 "Connect all",
                 "",
-                "Clients · 1 connected"
+                "Claude Code · Connected"
             ]
         );
 
@@ -1119,7 +1165,7 @@ mod tests {
     fn the_line_of_an_app_has_its_logo_in_every_state() {
         let mut ids = Ids::default();
         let before = layout(&model::menu(&state()), &mut ids);
-        let codex = before.find(9).expect("the line of Codex");
+        let codex = before.find(8).expect("the line of Codex");
         assert_eq!(codex.icon, Some(Icon::app("codex")));
         let png = menu_icon(Icon::app("codex")).expect("a logo");
         assert!(
@@ -1135,7 +1181,7 @@ mod tests {
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes { changed, lost, .. } = changes(&before, &after);
         assert_eq!(
-            after.find(9).expect("the same line").icon,
+            after.find(8).expect("the same line").icon,
             Some(Icon::app("codex"))
         );
         assert!(
@@ -1180,9 +1226,9 @@ mod tests {
     }
 
     /// With signs, each line with a state has the picture of it and no
-    /// word for it: a client its logo with the sign, a deployment and a
-    /// step the sign alone. The line of a step is not disabled, which
-    /// would grey its sign, and has no action: a click does nothing. The
+    /// word for it: a client its logo with the sign, a deployment the sign
+    /// alone. The line of a client is not disabled, which would grey its
+    /// logo and its sign, and has no action: a click does nothing. The
     /// picture changes with the state, and the line keeps its id.
     #[test]
     fn a_line_with_a_state_has_the_picture_of_its_sign() {
@@ -1220,16 +1266,17 @@ mod tests {
             sign: Some(Sign::Off),
             ..Icon::app("codex")
         };
-        // The hosts do nothing during the run: greyed, with their sign.
+        // The hosts do nothing during the run, and are not greyed: their
+        // sign keeps its colour.
         assert_eq!(
             found,
             [
-                ("prod", Icon::sign(Sign::On), false),
-                ("my__staging", Icon::sign(Sign::Off), false),
-                // An app's line says its state only: nothing to click.
-                ("Claude Code", working, false),
-                ("Codex", off, false),
-                ("Local MCP bridge", Icon::sign(Sign::Off), true),
+                ("prod", Icon::sign(Sign::On), true),
+                ("my__staging", Icon::sign(Sign::Off), true),
+                // An app's line says its state only: nothing to click,
+                // and not greyed, in a run too.
+                ("Claude Code", working, true),
+                ("Codex", off, true),
             ]
         );
 
@@ -1239,6 +1286,7 @@ mod tests {
         for sign in [
             Sign::On,
             Sign::Off,
+            Sign::Reached,
             Sign::Working,
             Sign::Needs,
             Sign::Failed,
@@ -1400,7 +1448,7 @@ mod tests {
             .action
             .clone()
             .expect("an action");
-        let quit = 16;
+        let quit = 15;
 
         let mut changed = state();
         changed.apps.remove(0);
@@ -1418,16 +1466,9 @@ mod tests {
         assert_eq!(find(&start_bridge), Some(12));
         assert_eq!(find(&Action::Quit), Some(quit));
         // The line of Claude Code is gone, and its id is no other item.
-        assert!(after.find(8).is_none());
+        assert!(after.find(7).is_none());
         // The update is a new item with a new id.
         assert!(find(&Action::Update).is_some_and(|id| id > quit));
-
-        // A switch keeps its id when it turns off.
-        changed.at_login = false;
-        let after = layout(&model::menu(&changed), &mut ids);
-        let switch = after.find(15).expect("the start at login");
-        assert_eq!(switch.action, Some(Action::AtLogin { on: true }));
-        assert_eq!(switch.toggle, Some(Toggle::Check(false)));
     }
 
     /// The items that stay get their new properties apart from the layout;
@@ -1438,7 +1479,6 @@ mod tests {
         let before = layout(&model::menu(&state()), &mut ids);
 
         let mut changed = state();
-        changed.at_login = false;
         changed.apps[1].status = model::AppStatus::Connecting;
         let after = layout(&model::menu(&changed), &mut ids);
         let Changes {
@@ -1449,13 +1489,11 @@ mod tests {
         let app = before
             .children
             .iter()
-            .flat_map(|node| &node.children)
             .find(|node| node.label.starts_with("Codex"))
             .expect("the line of the app");
         let label = after.find(app.id).expect("the same line").label.clone();
         assert!(label.contains("Connecting"), "{label}");
         assert!(new.contains(&(app.id, vec![("label", Property::Text(label))])));
-        assert!(new.contains(&(15, vec![("toggle-state", Property::Number(0))])));
         // Items that the layout brings are not among them.
         assert!(new.iter().all(|(id, _)| before.find(*id).is_some()));
         assert_eq!(lost, Vec::new());
@@ -1475,12 +1513,12 @@ mod tests {
             .filter(|node| node.submenu)
             .map(|node| node.id)
             .collect();
-        assert_eq!(submenus, [7, 10]);
+        assert_eq!(submenus, [10]);
         assert_eq!(unread_submenus(&tree, 1), submenus);
         assert_eq!(unread_submenus(&tree, -1), Vec::<i32>::new());
         assert_eq!(unread_submenus(&tree, 0), Vec::<i32>::new());
-        // The apps are lines of the clients, with nothing behind them, as
-        // the hosts are lines of the top.
+        // The apps are lines of the top, with nothing behind them, as the
+        // hosts are.
         assert_eq!(unread_submenus(&tree, 2), Vec::<i32>::new());
     }
 
@@ -1693,35 +1731,5 @@ mod tests {
             Some("C.UTF-8")
         );
         assert_eq!(helper_locale([None, Some("POSIX"), None]), Some("C.UTF-8"));
-    }
-
-    #[test]
-    fn the_autostart_entry_runs_the_tray_icon_with_no_terminal() {
-        assert_eq!(
-            autostart_entry(Path::new("/home/a b/.archestra/bin/archestra"), "Archestra")
-                .expect("entry"),
-            "[Desktop Entry]\n\
-             Type=Application\n\
-             Name=Archestra\n\
-             Comment=The tray icon of Archestra\n\
-             Exec=\"/home/a b/.archestra/bin/archestra\" tray --foreground\n\
-             Terminal=false\n\
-             NoDisplay=true\n\
-             X-GNOME-Autostart-enabled=true\n"
-        );
-        assert_eq!(autostart_entry(Path::new("/a\nb"), "Archestra"), None);
-    }
-
-    /// A deployment with a name of its own: the desktops that list what
-    /// starts at login show that name, in one line.
-    #[test]
-    fn the_autostart_entry_has_the_name_of_the_product() {
-        let entry = autostart_entry(Path::new("/bin/archestra"), "Acme\nAI").expect("entry");
-        assert!(entry.contains("\nName=Acme AI\n"), "{entry}");
-        assert!(
-            entry.contains("\nComment=The tray icon of Acme AI\n"),
-            "{entry}"
-        );
-        assert!(!entry.contains("Archestra"), "{entry}");
     }
 }

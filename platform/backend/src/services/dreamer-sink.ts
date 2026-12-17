@@ -42,9 +42,9 @@ export interface DreamerSinkProposal {
   /** The file it changes, relative to the repo's root, as the Curator resolved it. */
   target: string;
   body: DreamerProposalChange;
-  /** It rests on `sessionsN` of the `sessionsM` sessions the Curator weighed. */
-  sessionsN: number;
-  sessionsM: number;
+  /** It rests on `supportPieces` of the `corpusPieces` pieces the run looked at. */
+  supportPieces: number;
+  corpusPieces: number;
   peopleCount: number;
 }
 

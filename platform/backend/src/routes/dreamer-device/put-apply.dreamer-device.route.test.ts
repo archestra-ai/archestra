@@ -178,7 +178,7 @@ describe("PUT /api/dreamer-device/proposals/:id/apply", () => {
       url: `/api/dreamer/proposals/${id}/apply`,
       headers: ctx.as(ctx.bob),
     });
-    expect(bobs.statusCode).toBe(404);
+    expect(bobs.statusCode).toBe(400);
 
     await expect(
       dreamerService.applyProposal({

@@ -182,7 +182,7 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
       title: "chore: add the release-notes skill",
     });
     expect(github.pulls[0].body).toContain(
-      "Seen in 2 of 5 sessions, by 2 people.",
+      "Seen in 2 of the 5 pieces the run looked at, by 2 people.",
     );
     expect(github.pulls[0].body).not.toContain("Alice");
 
@@ -260,14 +260,14 @@ describe("POST /api/dreamer/proposals/:id/apply", () => {
     });
   });
 
-  test("a personal proposal is not applied, and one the caller can't see is not found", async () => {
+  test("a personal proposal is applied by no one but the person it comes from", async () => {
     const personal = await propose({
       scope: "personal",
       target: "AGENTS.md",
       edits: [{ old: "", new: "- Mine.\n" }],
     });
     expect((await apply(ctx.alice, personal)).statusCode).toBe(400);
-    expect((await apply(ctx.member, personal)).statusCode).toBe(404);
+    expect((await apply(ctx.member, personal)).statusCode).toBe(400);
     expect(await getProposal(ctx.alice, personal)).toMatchObject({
       sink: null,
       apply: null,

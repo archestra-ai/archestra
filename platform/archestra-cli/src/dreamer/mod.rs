@@ -297,14 +297,14 @@ pub(crate) fn menu_label(proposal: &Proposal) -> String {
     format!("{} to {}", kind(proposal), proposal.target)
 }
 
-/// `3f2a9c1e  rule to ~/.claude/CLAUDE.md, from 3 of 12 sessions`.
+/// `3f2a9c1e  rule to ~/.claude/CLAUDE.md, from 3 of 12 pieces`.
 fn head_line(proposal: &Proposal, id: &str) -> String {
     format!(
-        "{id}  {} to {}, from {} of {} sessions",
+        "{id}  {} to {}, from {} of {} pieces",
         kind(proposal),
         proposal.target,
-        proposal.sessions_n,
-        proposal.sessions_m
+        proposal.support_pieces,
+        proposal.corpus_pieces
     )
 }
 
@@ -401,8 +401,8 @@ mod tests {
                 },
             ],
             references: Vec::new(),
-            sessions_n: 3,
-            sessions_m: 12,
+            support_pieces: 3,
+            corpus_pieces: 12,
             url: format!("https://archestra.example/dreamer/proposals/{id}"),
             apply: None,
         }
@@ -421,11 +421,11 @@ mod tests {
             text,
             "2 personal proposals to apply:\n\
              \n\
-             3f2a9c1e  rule to ~/.claude/CLAUDE.md, from 3 of 12 sessions\n  \
+             3f2a9c1e  rule to ~/.claude/CLAUDE.md, from 3 of 12 pieces\n  \
              Why: Pushes went out unasked.\n  \
              Page: https://archestra.example/dreamer/proposals/3f2a9c1e-0000-4000-8000-000000000001\n\
              \n\
-             7b0c55aa  rule to ~/.claude/CLAUDE.md, from 3 of 12 sessions\n  \
+             7b0c55aa  rule to ~/.claude/CLAUDE.md, from 3 of 12 pieces\n  \
              Why: Pushes went out unasked.\n  \
              Page: https://archestra.example/dreamer/proposals/7b0c55aa-0000-4000-8000-000000000002\n  \
              The last apply failed: ~/.claude/CLAUDE.md does not exist.\n\

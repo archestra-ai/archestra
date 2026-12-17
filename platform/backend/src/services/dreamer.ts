@@ -8,7 +8,11 @@ import DreamerApplyModel, {
   type DreamerApplyRow,
 } from "@/models/dreamer-apply";
 import { dreamerEvidence, dreamerPieceId } from "@/models/dreamer-evidence";
-import { sameIntentByPieces } from "@/models/dreamer-feedback";
+import {
+  type DreamerIntentEvidence,
+  intentPromptsOf,
+  sameIntent,
+} from "@/models/dreamer-feedback";
 import DreamerInsightModel from "@/models/dreamer-insight";
 import DreamerLabelModel from "@/models/dreamer-label";
 import DreamerLessonModel from "@/models/dreamer-lesson";
@@ -42,6 +46,7 @@ import type {
   DreamerEntry,
   DreamerInsight,
   DreamerInsightDetail,
+  DreamerInsightQuote,
   DreamerInsightSummary,
   DreamerLabel,
   DreamerLabelTarget,
@@ -75,8 +80,8 @@ type EntryRef = { recordId: string; entryId: string };
  * Dreamer: each person's CLI sends one record per coding session; a server
  * job (not part of this service yet) groups their tasks and problems into
  * insights, finds lessons in them and writes proposals. This service stores
- * the records and serves the chain to the people allowed to see it; the
- * visibility rule itself lives in `models/dreamer-visibility.ts`.
+ * the records and serves the chain to the organization; the visibility rule
+ * itself lives in `models/dreamer-visibility.ts`.
  */
 class DreamerService {
   /** Turned on per deployment. */
@@ -277,22 +282,29 @@ class DreamerService {
     const viewer = params.caller;
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
-    const [[insight], proposalRows] = await Promise.all([
-      this.insightDetails({ viewer, rows: [row], team: row.team }),
+    const [[insight], proposalRows, newest] = await Promise.all([
+      this.insightDetails({ viewer, rows: [row] }),
       DreamerProposalModel.findAll({ viewer, insightId: row.id }),
+      DreamerLessonModel.findNewestOfInsight({
+        organizationId: viewer.organizationId,
+        insightId: row.id,
+      }),
     ]);
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
     return {
       ...counted,
       proposals: await this.proposalsOf(viewer, proposalRows),
+      noChange:
+        newest?.changeKind === "none" && newest.whyNone !== null
+          ? { reason: newest.whyNone, category: newest.whyNoneCategory }
+          : null,
     };
   }
 
   /**
    * With a run, its proposals. Without, what is up for review: the last
    * finished run's proposals, and the proposals of earlier runs nobody has
-   * labeled yet that no newer proposal supersedes. Only proposals the viewer
-   * may see supersede: one they may not see never hides one they may.
+   * labeled yet that no newer proposal supersedes.
    */
   async listProposals(params: {
     caller: DreamerCaller;
@@ -354,11 +366,7 @@ class DreamerService {
     const refs = await DreamerLessonModel.findEntryRefs(
       lessonRows.map((lesson) => lesson.id),
     );
-    const entries = await this.resolveEntries({
-      viewer,
-      refs,
-      team: row.scope === "team",
-    });
+    const entries = await this.resolveEntries({ viewer, refs });
     const lessons = lessonRows.map(({ insightIds, ...lesson }) => ({
       insightIds,
       lesson: {
@@ -372,16 +380,11 @@ class DreamerService {
     const insightIds = [
       ...new Set(lessonRows.flatMap((lesson) => lesson.insightIds)),
     ];
-    const team = row.scope === "team";
-    // An insight the viewer may not see on its own would name other
-    // people's work and repos: it stays out, behind a team proposal too (its
-    // other insights may keep it the team's after one went personal).
     const insights = await this.insightsWithLabels(
       viewer,
       await DreamerInsightModel.findByIds({
         organizationId: viewer.organizationId,
         ids: insightIds,
-        viewer,
       }),
     );
     const insightEntries = await this.resolveEntries({
@@ -389,7 +392,6 @@ class DreamerService {
       refs: await DreamerInsightModel.findEntryRefs(
         insights.map((insight) => insight.id),
       ),
-      team,
     });
     return {
       ...proposal,
@@ -811,27 +813,41 @@ class DreamerService {
   }
 
   /**
-   * Insights with their entries. Entries are shown as an item of the given
-   * scope lets the viewer see them (the item the viewer opened).
+   * Insights with their entries, and the quotes of those entries: a quote
+   * of an entry the viewer may not see, or one that left, is not shown.
    */
   private async insightDetails(params: {
     viewer: DreamerViewer;
     rows: InsightRow[];
-    team: boolean;
-  }): Promise<Array<DreamerInsight & { entries: DreamerEntry[] }>> {
-    const { viewer, rows, team } = params;
+  }): Promise<
+    Array<
+      DreamerInsight & {
+        entries: DreamerEntry[];
+        quotes: DreamerInsightQuote[];
+      }
+    >
+  > {
+    const { viewer, rows } = params;
     const insights = await this.insightsWithLabels(viewer, rows);
     const refs = await DreamerInsightModel.findEntryRefs(
       rows.map((row) => row.id),
     );
-    const entries = await this.resolveEntries({ viewer, refs, team });
-    return insights.map((insight) => ({
-      ...insight,
-      entries: pickEntries(
+    const entries = await this.resolveEntries({ viewer, refs });
+    const quotesOf = new Map(rows.map((row) => [row.id, row.quotes]));
+    return insights.map((insight) => {
+      const own = pickEntries(
         entries,
         refs.filter((ref) => ref.insightId === insight.id),
-      ),
-    }));
+      );
+      const shown = new Set(own.map(entryKey));
+      return {
+        ...insight,
+        entries: own,
+        quotes: (quotesOf.get(insight.id) ?? []).filter((quote) =>
+          shown.has(entryKey(quote)),
+        ),
+      };
+    });
   }
 
   /** The insights, each with what the insights list counts of it. */
@@ -841,10 +857,7 @@ class DreamerService {
   ): Promise<Array<T & Omit<DreamerInsightSummary, keyof DreamerInsight>>> {
     const counts = await DreamerInsightModel.findCounts({
       viewer,
-      insights: insights.map(({ id, scope }) => ({
-        id,
-        team: scope === "team",
-      })),
+      ids: insights.map(({ id }) => id),
     });
     return insights.map((insight) => {
       const found = counts.get(insight.id);
@@ -860,23 +873,21 @@ class DreamerService {
     return this.withLabels(
       viewer,
       "insight",
-      rows.map(({ team, ...row }) => ({
+      rows.map(({ team, quotes: _quotes, ...row }) => ({
         ...row,
         scope: team ? ("team" as const) : ("personal" as const),
       })),
     );
   }
 
-  /** The tasks and problems the refs name, from records the viewer may see. */
+  /** The tasks and problems the refs name. */
   private async resolveEntries(params: {
     viewer: DreamerViewer;
     refs: EntryRef[];
-    team: boolean;
   }): Promise<Map<string, DreamerEntry>> {
     const records = await DreamerRecordModel.findEntrySources({
       viewer: params.viewer,
       ids: [...new Set(params.refs.map((ref) => ref.recordId))],
-      team: params.team,
     });
     const entries = new Map<string, DreamerEntry>();
     for (const ref of params.refs) {
@@ -898,8 +909,9 @@ class DreamerService {
       targetType,
       targetIds: items.map((item) => item.id),
     });
+    const byTarget = new Map(labels.map((label) => [label.targetId, label]));
     return items.map((item) => {
-      const found = labels.find((label) => label.targetId === item.id);
+      const found = byTarget.get(item.id);
       return {
         ...item,
         label: found
@@ -982,8 +994,8 @@ function toDeviceProposal(proposal: DreamerProposal): DreamerDeviceProposal {
     why: change.lesson,
     edits: change.edits,
     references: change.new_skill?.references ?? [],
-    sessionsN: proposal.sessionsN,
-    sessionsM: proposal.sessionsM,
+    supportPieces: proposal.supportPieces,
+    corpusPieces: proposal.corpusPieces,
     url: new URL(
       `/dreamer/proposals/${proposal.id}`,
       config.frontendBaseUrl,
@@ -999,8 +1011,8 @@ function toSinkProposal(row: {
   repo: string | null;
   target: string;
   body: Record<string, unknown>;
-  sessionsN: number;
-  sessionsM: number;
+  supportPieces: number;
+  corpusPieces: number;
   peopleCount: number;
 }): DreamerSinkProposal {
   return {
@@ -1010,8 +1022,8 @@ function toSinkProposal(row: {
     repo: row.repo,
     target: row.target,
     body: DreamerProposalChangeSchema.parse(row.body),
-    sessionsN: row.sessionsN,
-    sessionsM: row.sessionsM,
+    supportPieces: row.supportPieces,
+    corpusPieces: row.corpusPieces,
     peopleCount: row.peopleCount,
   };
 }
@@ -1076,9 +1088,10 @@ const RUN_STALE_AFTER_MS = 60 * 60_000;
  * Whether the proposal at an index is superseded by one of a later run that
  * proposes what it does: of the same kind, scope and canonical repo (and,
  * for personal ones, the same people), with the same intent or fingerprint,
- * or citing mostly the same pieces (which catches a change re-proposed under
- * another name). Indexed by group, intent, fingerprint and piece, so only
- * proposals that share a piece are compared.
+ * or resting mostly on the same prompts, else pieces (`sameIntent`, which
+ * catches a change re-proposed under another name). Indexed by group,
+ * intent, fingerprint, piece and prompt, so only proposals that share one
+ * are compared.
  */
 function supersededAmong(
   identities: DreamerProposalIdentity[],
@@ -1090,9 +1103,14 @@ function supersededAmong(
       identity.canonicalRepo,
       identity.scope === "team" ? null : identity.citedPeople,
     ]);
-  const pieces = identities.map((identity) =>
-    identity.pieces.map(dreamerPieceId),
-  );
+  const evidence: DreamerIntentEvidence[] = identities.map((identity) => ({
+    pieces: identity.pieces.map(dreamerPieceId),
+    prompts: intentPromptsOf(identity.pieces),
+  }));
+  // A piece or a prompt the proposal rests on: a session cut anew names its
+  // pieces otherwise, but not its prompts.
+  const keysOf = ({ pieces, prompts }: DreamerIntentEvidence) =>
+    new Set([...pieces, ...(prompts ?? [])]);
   // The newest run of each (group, intent) and (group, fingerprint), and the
   // proposals of each (group, piece).
   const newest = new Map<string, number>();
@@ -1105,7 +1123,7 @@ function supersededAmong(
       note(`${group}\nintent\n${identity.intentKey}`, identity.runSeq);
     if (identity.fingerprint !== null)
       note(`${group}\nfingerprint\n${identity.fingerprint}`, identity.runSeq);
-    for (const piece of new Set(pieces[index])) {
+    for (const piece of keysOf(evidence[index])) {
       const key = `${group}\n${piece}`;
       citing.set(key, [...(citing.get(key) ?? []), index]);
     }
@@ -1124,12 +1142,14 @@ function supersededAmong(
       return true;
     }
     const sharing = new Set(
-      pieces[index].flatMap((piece) => citing.get(`${group}\n${piece}`) ?? []),
+      [...keysOf(evidence[index])].flatMap(
+        (piece) => citing.get(`${group}\n${piece}`) ?? [],
+      ),
     );
     return [...sharing].some(
       (other) =>
         identities[other].runSeq > identity.runSeq &&
-        sameIntentByPieces(pieces[other], pieces[index]),
+        sameIntent(evidence[other], evidence[index]),
     );
   };
 }

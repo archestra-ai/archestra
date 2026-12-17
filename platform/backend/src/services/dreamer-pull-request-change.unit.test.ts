@@ -114,7 +114,7 @@ test("pullRequestText has the change, why, counts and link, and names edits to m
     [
       "**Change.** Edits the skill in `.agents/skills/ci-debug/SKILL.md`.",
       "**Why.** People asked before every push.",
-      "Seen in 2 of 5 sessions, by 2 people.",
+      "Seen in 2 of the 5 pieces the run looked at, by 2 people.",
       "**To move by hand.** Edits 2 and 3: the text to replace is no longer in the file, so the new text is added at its end. Move it to where it belongs.",
       "[The proposal in Dreamer](https://archestra.example/dreamer/proposals/p1)",
     ].join("\n\n"),
@@ -177,8 +177,8 @@ function proposal(
     scope: "team",
     repo: "github.com/archestra-ai/archestra",
     target: "AGENTS.md",
-    sessionsN: 2,
-    sessionsM: 5,
+    supportPieces: 2,
+    corpusPieces: 5,
     peopleCount: 2,
     ...rest,
     body: DreamerProposalChangeSchema.parse({

@@ -1609,21 +1609,6 @@ The backend does not start when a window is set without an Enterprise license. E
   - Default: `0` (keep forever)
   - While [audit export](/docs/admin/deployment/configuration#ARCHESTRA_AUDIT_LOG_OTEL_ENABLED) is on, records the collector has not accepted yet are kept until it does.
 
-## Dreamer
-
-Admins set the repositories the dreamer's curator may read on the Dreamer settings page. The GitHub App configured there reads only the repositories on the allowlist; with an empty allowlist it reads none, and the curator reads public github.com repositories anonymously. Everyone in the organization can see the proposals derived from a listed repository.
-
-During the rolling deploy that upgrades to this version, the database accepts dreamer records and insight links from upgraded pods only. On pods still running the older version, a dreamer run mines no sessions and fails when it stores its output (or, with nothing to store, ends with nothing new), and uploading or deleting a dreamer record returns an error. Nothing is half written: once the rollout finishes, start the run again and retry the upload or deletion.
-
-- **`ARCHESTRA_DREAMER_CURATOR_ISOLATION`** - How the dreamer's curator agent is confined while it reads a repository and drafts proposals.
-  - Default: `process`. The agent runs as a child process of the worker with no secrets in its environment, and its file tools are confined to the repository checkout. The process itself keeps the worker's full OS-level network and filesystem access, so `process` does not contain a compromised agent.
-  - Values: `process`, `sandbox`. `sandbox` also runs it in [bubblewrap](https://github.com/containers/bubblewrap) with no network and a read-only view of the repository. It needs Linux with `bwrap` installed in the worker image and user namespaces allowed. The images Archestra ships do not include `bwrap`, so `sandbox` needs a custom image that adds it. If `bwrap` cannot start, curation fails rather than run unconfined. Other values stop startup.
-- **`ARCHESTRA_DREAMER_REPO_CACHE_DIR`** - Where the dreamer keeps the read-only repository checkouts its curator reads, one per repository commit.
-  - Default: `archestra-dreamer-repos` in the system temp directory. With the Helm chart's read-only root filesystem, that is the `/tmp` emptyDir. Point it at a larger volume if checkouts of big repositories fill it.
-  - Give each backend process its own directory. Processes that share one can remove a checkout while another process is reading it.
-- **`ARCHESTRA_DREAMER_REPO_CACHE_MAX_BYTES`** - The most bytes the cached repository checkouts may hold.
-  - Default: `5368709120` (5 GiB). Past it, the least recently used checkouts that no curator run is reading are removed.
-
 ## Guardrails
 
 [Guardrails](/docs/agents/guardrails) are available on every deployment. Enforcement is a separate switch on the Guardrails page and starts off.

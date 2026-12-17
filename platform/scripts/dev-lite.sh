@@ -144,7 +144,7 @@ dotenv_value() {
   perl -e '
     use Encode qw(decode encode);
     my ($key, $path) = @ARGV;
-    open(my $file, "<:raw", $path) or exit 0;
+    open(my $file, "<:raw", $path) or exit 3;
     local $/;
     # Read as the text it is, with the white space of JavaScript, as
     # dotenv reads it: a no-break space around a value is no part of it.
@@ -317,8 +317,14 @@ database_url() {
 # one of .env with its port replaced (its scheme, host and path stay), else
 # the loopback address.
 internal_api_url() {
-  local url scheme rest authority tail host
-  url="$(effective_value ARCHESTRA_INTERNAL_API_BASE_URL)"
+  local url
+  url="$(effective_value ARCHESTRA_INTERNAL_API_BASE_URL)" || url=""
+  with_backend_port "$url"
+}
+
+# The URL $1 with the port of this stack's backend, or the loopback with it.
+with_backend_port() {
+  local url="$1" scheme rest authority tail host
   if [[ "$url" =~ ^([A-Za-z][A-Za-z0-9+.-]*://)(.*)$ ]]; then
     scheme="${BASH_REMATCH[1]}"
     rest="${BASH_REMATCH[2]}"
@@ -732,7 +738,8 @@ start_backend() {
   # the stack's, whatever the environment of whoever resumes it says.
   local internal
   if [ "${STACK_AS_KEPT:-0}" = 1 ] && [ -s "$STATE_DIR/internal-api-url" ]; then
-    internal="$(cat "$STATE_DIR/internal-api-url")"
+    # Its host and path; the port is the backend's, which the stack has.
+    internal="$(with_backend_port "$(cat "$STATE_DIR/internal-api-url")")"
   else
     internal="$(internal_api_url)"
   fi
@@ -746,13 +753,19 @@ start_backend() {
   # backend gets every setting of the orchestrator in its start command, so
   # neither .env nor the environment of the tmux server can say another
   # thing; e2e reads the same decision.
-  local kubeconfig
+  local kubeconfig switch
   kubeconfig="$(lite_kubeconfig)"
+  # A switch that cannot be read (no perl to read .env with) is off: the
+  # stack never turns on what may have been turned off.
+  if ! switch="$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)"; then
+    log "ARCHESTRA_ORCHESTRATOR_ENABLED in $ENV_FILE cannot be read: Kubernetes stays off"
+    switch=false
+  fi
   # A switch turned off by hand, in the environment or in .env, stays off.
   # A resume keeps the decision of the stack: the kubeconfig kept is there
   # only while Kubernetes was on, whatever its caller's environment says.
   if ! on_shared_machine && [ -n "$kubeconfig" ] && [ -f "$kubeconfig" ] \
-    && { [ "${STACK_AS_KEPT:-0}" = 1 ] || [ "$(effective_value ARCHESTRA_ORCHESTRATOR_ENABLED)" != false ]; }; then
+    && { [ "${STACK_AS_KEPT:-0}" = 1 ] || [ "$switch" != false ]; }; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=true ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$kubeconfig") ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER=false"
     # The path only, in a file of its own name: a kubeconfig the developer
     # keeps in the state folder is never written over.
@@ -1524,12 +1537,12 @@ available_cpus() {
 # The last word of the Kubernetes runtime of the running backend in its
 # log: "running", "failed", or empty while it has said nothing since its
 # start. The log is this start's (start_session begins a new one). A
-# backend that the watcher ("Stopping previous server...") or the loop of
-# start_backend ("backend exited (") started again says its own. awk reads
-# the whole log, so no pipe ends early.
+# backend that the watcher ("Starting server...", once the one before
+# ended) or the loop of start_backend ("backend exited (") started again
+# says its own. awk reads the whole log, so no pipe ends early.
 kubernetes_state() {
   [ -f "$LOG_DIR/backend.log" ] || return 0
-  awk '/backend exited \(|Stopping previous server\.\.\./ { state = "" }
+  awk '/backend exited \(|Starting server\.\.\./ { state = "" }
     /MCP Server Runtime is running/ { state = "running" }
     /Failed to load Kubernetes config|Failed to initialize MCP Server Runtime/ { state = "failed" }
     END { print state }' "$LOG_DIR/backend.log"

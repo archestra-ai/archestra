@@ -132,9 +132,9 @@ check "e2e: not when the runtime failed since" grep -q "E2E_UNAVAILABLE=kubernet
 # the new runtime wins.
 printf 'MCP Server Runtime is running\n' >> "$LOG_DIR/backend.log"
 check "e2e: a runtime that runs after a failure counts" grep -q "E2E_UNAVAILABLE=keycloak " <<<"$(e2e_output)"
-# The watcher stops the backend and starts it again: the word before is of
-# the backend it stopped.
-printf 'Stopping previous server...\n' >> "$LOG_DIR/backend.log"
+# The watcher stops the backend and starts it again: the word before the
+# new start is of the backend it stopped, which may say it late.
+printf 'Stopping previous server...\nMCP Server Runtime is running\nStarting server...\n' >> "$LOG_DIR/backend.log"
 check "e2e: a word before a start again by the watcher does not count" grep -q "E2E_UNAVAILABLE=kubernetes,keycloak " <<<"$(DEV_LITE_KUBERNETES_WAIT=0 e2e_output)"
 # Above info the backend does not say that the runtime runs: nothing says
 # it does, so the specs that need it skip, with no wait, and e2e says why.
@@ -318,6 +318,9 @@ check "an assignment inside a value in quotes is no setting" grep -q "ARCHESTRA_
 check "a no-break space before a comment is white space, as for dotenv" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(DOTENV_TEXT=$'ARCHESTRA_ORCHESTRATOR_ENABLED=false\xc2\xa0# off here' dotenv_text no-break)"
 resume_internal() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-internal"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 backend_start lazy >/dev/null); unset ARCHESTRA_INTERNAL_API_BASE_URL; STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_INTERNAL_API_BASE_URL=[^ ]*"); }
 check "a resume keeps the internal API address of the stack" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:$BACKEND_PORT" <<<"$(resume_internal)"
+resume_moved() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-moved"; mkdir -p "$STATE_DIR"; BACKEND_KUBERNETES_FILE="$STATE_DIR/kubernetes"; (ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:9000 backend_start lazy >/dev/null); unset ARCHESTRA_INTERNAL_API_BASE_URL; BACKEND_PORT=45678 STACK_AS_KEPT=1 backend_start lazy | grep -o "ARCHESTRA_INTERNAL_API_BASE_URL=[^ ]*"); }
+check "with the port of the backend that the stack has now" grep -q "ARCHESTRA_INTERNAL_API_BASE_URL=http://host.docker.internal:45678" <<<"$(resume_moved)"
+check "a switch that cannot be read keeps Kubernetes off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start unreadable eval 'ENV_FILE=$STATE_DIR/unread.env; printf "OTHER=1\n" > "$ENV_FILE"; perl() { return 2; }; export ARCHESTRA_DEV_LITE_KUBECONFIG='"$given_kubeconfig")"
 in_state_kubeconfig() { (STATE_DIR="$ARCHESTRA_DEV_LITE_STATE_DIR/kube-own"; mkdir -p "$STATE_DIR"; printf 'apiVersion: v1\n' > "$STATE_DIR/kubeconfig"; ARCHESTRA_DEV_LITE_KUBECONFIG="$STATE_DIR/kubeconfig" lite_kubeconfig >/dev/null; cat "$STATE_DIR/kubeconfig"); }
 check "a kubeconfig kept in the state folder is not written over" grep -qx "apiVersion: v1" <<<"$(in_state_kubeconfig)"
 check "an empty kubeconfig forgets the one kept" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(kube_start given export ARCHESTRA_DEV_LITE_KUBECONFIG=)"

@@ -8,7 +8,7 @@ import {
   OFFLINE_ACCESS_OAUTH_SCOPE,
 } from "@archestra/shared";
 import config from "@/config";
-import { withDbTransaction } from "@/database";
+import { type Transaction, withDbTransaction } from "@/database";
 import {
   AgentModel,
   ConnectionSetupModel,
@@ -446,7 +446,16 @@ export async function refreshArchestraCliGrant(params: {
   });
 }
 
-export async function revokeArchestraCliGrant(grantId: string) {
+/**
+ * Revokes a CLI grant: its setups, access tokens and refresh tokens, in one
+ * transaction. `alsoInTransaction` runs in that same transaction, so work
+ * that belongs to the revoke (the computer's desktop device) commits with
+ * it or not at all.
+ */
+export async function revokeArchestraCliGrant(
+  grantId: string,
+  alsoInTransaction?: (tx: Transaction) => Promise<void>,
+) {
   const result = await withDbTransaction(async (tx) => {
     // A token exchange, refresh or join in flight finishes first, so the
     // deletes below see the tokens it issued; one that starts now finds its
@@ -469,6 +478,7 @@ export async function revokeArchestraCliGrant(grantId: string) {
       grantId,
       tx,
     });
+    await alsoInTransaction?.(tx);
     return { revokedLinks, accessTokensDeleted, refreshTokensDeleted };
   });
   for (const id of result.revokedLinks) dropRevokedSkillShareLinkRepo(id);

@@ -309,7 +309,12 @@ describe("ConnectPage (no connect request)", () => {
     expect(
       screen.getByText("The Archestra app is not available here yet"),
     ).toBeVisible();
-    expect(screen.getByText("Ask an admin to turn it on.")).toBeVisible();
+    expect(
+      screen.getByText("This deployment does not offer its download."),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("link", { name: "Settings" }),
+    ).not.toBeInTheDocument();
   });
 
   it("offers no download where the deployment serves no program", () => {

@@ -7,9 +7,8 @@
 // under it brings the download back. When the app opened the page for its
 // sign-in, the card asks to approve it, in the same three lines.
 
-import { Download, Info, LogIn, Settings, SquareTerminal } from "lucide-react";
+import { Download, Info, LogIn, SquareTerminal } from "lucide-react";
 import { useState } from "react";
-import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { UnstyledButton } from "@/components/ui/unstyled-button";
@@ -174,26 +173,11 @@ export function AppHero({
                 )}
               </div>
             ) : (
-              <InlineNotice
-                variant="info"
-                className="mt-6 max-w-2xl"
-                action={
-                  overview.canManage ? (
-                    <Button asChild size="xs" variant="outline">
-                      <Link href="/settings/connection">
-                        <Settings />
-                        Settings
-                      </Link>
-                    </Button>
-                  ) : undefined
-                }
-              >
+              <InlineNotice variant="info" className="mt-6 max-w-2xl">
                 <Info />
                 <span className="font-medium">{`The ${PROGRAM_NAME} app is not available here yet`}</span>
                 <InlineNoticeText>
-                  {overview.canManage
-                    ? "Turn it on in the connection settings."
-                    : "Ask an admin to turn it on."}
+                  This deployment does not offer its download.
                 </InlineNoticeText>
               </InlineNotice>
             )}

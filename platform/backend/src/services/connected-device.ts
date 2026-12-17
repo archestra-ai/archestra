@@ -1,5 +1,6 @@
 import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import { connectAgentLabel } from "@archestra/shared/connection-setup";
+import type { Transaction } from "@/database";
 import { ConnectionSetupModel, OAuthRefreshTokenModel } from "@/models";
 import DesktopDeviceModel from "@/models/desktop-device";
 import { revokeArchestraCliGrant } from "@/services/archestra-cli-grant";
@@ -107,12 +108,21 @@ export async function revokeConnectedDevice(params: {
     (candidate) => candidate.id === params.id,
   );
   if (!device) return false;
-  if (device.grantId) await revokeArchestraCliGrant(device.grantId);
-  if (device.desktopDeviceId) {
+  const { desktopDeviceId } = device;
+  const deleteDesktopDevice = async (tx?: Transaction) => {
+    if (!desktopDeviceId) return;
     await DesktopDeviceModel.deleteForUser({
-      id: device.desktopDeviceId,
+      id: desktopDeviceId,
       userId: params.userId,
+      tx,
     });
+  };
+  // One transaction: a failure leaves the computer signed in and listed,
+  // so the person can revoke it again.
+  if (device.grantId) {
+    await revokeArchestraCliGrant(device.grantId, deleteDesktopDevice);
+  } else {
+    await deleteDesktopDevice();
   }
   return true;
 }

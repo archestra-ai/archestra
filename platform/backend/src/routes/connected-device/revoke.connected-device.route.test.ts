@@ -94,6 +94,35 @@ describe("DELETE /api/connected-devices/:id", () => {
     });
   });
 
+  test("a revoke that fails half way changes nothing, and the computer can be revoked again", async () => {
+    const { grantId, connectToken } = await signInTestApp({
+      organizationId,
+      userId: user.id,
+      deviceName: "work-laptop",
+    });
+    const { device } = await connectTestDevice({
+      organizationId,
+      userId: user.id,
+      name: "work-laptop",
+    });
+    const failing = vi
+      .spyOn(DesktopDeviceModel, "deleteForUser")
+      .mockRejectedValueOnce(new Error("connection lost"));
+
+    expect((await revoke(grantId)).statusCode).toBe(500);
+    failing.mockRestore();
+    // The sign-in and the device are both still there.
+    await expect(
+      authenticateArchestraCliConnectToken(connectToken),
+    ).resolves.toBeTruthy();
+    expect(await DesktopDeviceModel.findById(device.id)).not.toBeNull();
+    expect(await list()).toMatchObject([{ id: grantId }]);
+
+    expect((await revoke(grantId)).statusCode).toBe(200);
+    expect(await DesktopDeviceModel.findById(device.id)).toBeNull();
+    expect(await list()).toEqual([]);
+  });
+
   test("leaves the user's other computers signed in", async () => {
     const laptop = await signInTestApp({
       organizationId,

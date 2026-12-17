@@ -1393,12 +1393,13 @@ async function noteServerDeletion(params: {
 }) {
   const key = serverDeletionsKey(params.organizationId);
   try {
-    const listed = (await cacheManager.get<string[]>(key)) ?? [];
-    await cacheManager.set(
+    // Appended in one statement, so that two deletions noted at once both
+    // stay listed.
+    await cacheManager.appendToList({
       key,
-      [...new Set([...listed, params.catalogId])],
-      MOVE_PROGRESS_TTL,
-    );
+      value: params.catalogId,
+      ttl: MOVE_PROGRESS_TTL,
+    });
   } catch (error) {
     logger.warn(
       { organizationId: params.organizationId, error },
@@ -1420,7 +1421,7 @@ export async function pendingServerDeletions(
   const listed = await cacheManager.get<string[]>(key).catch(() => undefined);
   if (!listed?.length) return [];
   const followed = await Promise.all(
-    listed.map(async (catalogId) => ({
+    [...new Set(listed)].map(async (catalogId) => ({
       catalogId,
       progress: await followServerGuardrailsMove({
         ...params,

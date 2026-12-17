@@ -152,8 +152,8 @@ impl System for ThisComputer {
         open_url::open_url(url)
     }
 
-    fn install_program(&self, home: &Path) -> io::Result<Installed> {
-        install::install(home)
+    fn install_program(&self, home: &Path, by_double_click: bool) -> io::Result<Installed> {
+        install::install(home, by_double_click)
     }
 
     fn update_program(
@@ -259,6 +259,70 @@ impl System for ThisComputer {
         }
         record
     }
+
+    fn trash_download(&self, home: &Path) {
+        #[cfg(target_os = "macos")]
+        trash_installed_download(home);
+        #[cfg(not(target_os = "macos"))]
+        let _ = home;
+    }
+}
+
+/// Moves the downloaded app that runs to the Trash when the person put it
+/// among the apps ([`installed_download`]), and only while the app of this
+/// user is there: the person keeps one Archestra among the apps, never
+/// none. The Trash, not a delete: the person can take the app back.
+#[cfg(target_os = "macos")]
+fn trash_installed_download(home: &Path) {
+    use crate::tray::launcher;
+
+    let Ok(program) = std::env::current_exe() else {
+        return;
+    };
+    let Some(download) = installed_download(&program, home) else {
+        return;
+    };
+    let own = launcher::app_path(home);
+    // A link to the app of this user is that app under another path.
+    if !launcher::app_program(&own).is_file() || install::same_file(&download, &own) {
+        return;
+    }
+    match launcher::move_to_trash(&download) {
+        Ok(()) => tracing::info!(
+            app = %download.display(),
+            "the downloaded app is in the Trash: the app of this user is the one among the apps"
+        ),
+        Err(error) => tracing::warn!(
+            %error,
+            app = %download.display(),
+            "the downloaded app is not in the Trash: the apps list it beside the app of this user"
+        ),
+    }
+}
+
+/// The downloaded app of `program` that a person put among the apps: an
+/// app directly in `/Applications`, or in `~/Applications` under another
+/// name than the app of this user ([`crate::tray::launcher::app_path`]).
+/// The setup makes the app of this user and starts the tray icon from it,
+/// so this one is a second Archestra in Launchpad and Spotlight from then
+/// on. `None`: the program of no app, the app of this user itself, and an
+/// app that is not among the apps: on the disk image (a volume that cannot
+/// be written), in the folder of its download, or run by macOS from a
+/// folder of its own (App Translocation).
+#[cfg(any(target_os = "macos", test))]
+fn installed_download(program: &Path, home: &Path) -> Option<PathBuf> {
+    use crate::tray::launcher;
+
+    let app = launcher::app_of_program(program)?;
+    let translocated = app
+        .components()
+        .any(|part| part.as_os_str() == "AppTranslocation");
+    if translocated || app == launcher::app_path(home) {
+        return None;
+    }
+    let folder = app.parent()?;
+    (folder == Path::new("/Applications") || folder == home.join("Applications"))
+        .then(|| app.to_path_buf())
 }
 
 /// The folder where the download of `program` has its context file
@@ -339,6 +403,76 @@ mod tests {
         assert_eq!(
             folder_of_download(&installed, home),
             Some(home.join("Applications"))
+        );
+    }
+
+    /// Only a downloaded app that the person put among the apps goes to
+    /// the Trash after its setup: never the app of this user, the app on
+    /// the disk image, one that macOS runs from a folder of its own, or a
+    /// program of no app.
+    #[test]
+    fn only_a_download_among_the_apps_goes_to_the_trash() {
+        use super::installed_download;
+
+        let home = Path::new("/Users/me");
+        let program = |app: &str| PathBuf::from(app).join("Contents/MacOS/archestra");
+        let download = |app: &str| installed_download(&program(app), home);
+
+        // Dragged to Applications, under any name.
+        assert_eq!(
+            download("/Applications/Archestra.app"),
+            Some(PathBuf::from("/Applications/Archestra.app"))
+        );
+        assert_eq!(
+            download("/Applications/Archestra 2.app"),
+            Some(PathBuf::from("/Applications/Archestra 2.app"))
+        );
+        // A second app beside the app of this user.
+        assert_eq!(
+            download("/Users/me/Applications/Archestra copy.app"),
+            Some(PathBuf::from("/Users/me/Applications/Archestra copy.app"))
+        );
+
+        // The app of this user: the tray icon runs from it.
+        assert_eq!(download("/Users/me/Applications/Archestra.app"), None);
+        // On the disk image, which cannot be written, and in the folder of
+        // a download.
+        assert_eq!(download("/Volumes/Archestra/Archestra.app"), None);
+        assert_eq!(
+            download("/Volumes/Archestra/Applications/Archestra.app"),
+            None
+        );
+        assert_eq!(download("/Users/me/Downloads/Archestra.app"), None);
+        assert_eq!(
+            download("/Users/me/Downloads/Applications/Archestra.app"),
+            None
+        );
+        // Deeper in Applications: a folder that the person made.
+        assert_eq!(download("/Applications/Tools/Archestra.app"), None);
+        // The apps of another user are not this person's.
+        assert_eq!(download("/Users/other/Applications/Archestra.app"), None);
+        // Run by macOS from a folder of its own (App Translocation).
+        assert_eq!(
+            download("/private/var/folders/ab/T/AppTranslocation/0A1B/d/Archestra.app"),
+            None
+        );
+        // Wherever that folder is: also with a home folder inside it.
+        let inside = Path::new("/private/var/AppTranslocation/0A1B");
+        assert_eq!(
+            installed_download(
+                &program("/private/var/AppTranslocation/0A1B/Applications/Archestra 2.app"),
+                inside
+            ),
+            None
+        );
+        // A program of no app: the file in `~/.archestra/bin`, a build.
+        assert_eq!(
+            installed_download(Path::new("/Applications/archestra"), home),
+            None
+        );
+        assert_eq!(
+            installed_download(Path::new("/Users/me/.archestra/bin/archestra"), home),
+            None
         );
     }
 

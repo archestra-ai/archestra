@@ -231,7 +231,7 @@ fn run(args: &ConnectArgs, host: &mut Host<'_>, handed_over: &mut bool) -> Resul
         },
     };
 
-    match system.install_program(&home) {
+    match system.install_program(&home, false) {
         Ok(installed) => {
             // The links open the installed program from now on.
             if matches!(installed, Installed::Copied { .. }) {

@@ -627,6 +627,22 @@ pub(crate) fn app_of_this_user(home: &Path, program: PathBuf) -> AppBundle<Syste
     )
 }
 
+/// Moves the app at `app` to the Trash of the user, as the Finder does:
+/// nothing is deleted, and the person can put it back from there. An app
+/// that runs goes on from the Trash.
+#[cfg(target_os = "macos")]
+pub(crate) fn move_to_trash(app: &Path) -> io::Result<()> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+
+    let path = app
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "its path is not UTF-8"))?;
+    let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(path), true);
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| io::Error::other(error.localizedDescription().to_string()))
+}
+
 /// An `.icns` file of the PNG images of an `.ico` file that macOS takes as
 /// the images of an icon: the sizes from 16 to 1024 pixels. `None`: the
 /// icon has none of 128 pixels or more, which the Finder shows.

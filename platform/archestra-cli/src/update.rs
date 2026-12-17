@@ -321,10 +321,18 @@ impl Own {
         })
     }
 
-    /// The program in `~/.archestra/bin`. `None`: there is none. Its version
-    /// is that of this program when it is this program, else what it says
-    /// for `--version`, asked once for each file.
+    /// The program in `~/.archestra/bin`. `None`: there is none, or it did
+    /// not say its version in time (it may be newer, so it is no reason to
+    /// update; the next check asks again). Its version is that of this
+    /// program when it is this program, else what it says for `--version`,
+    /// asked once for each file that answered.
     pub fn installed(home: &Path) -> Option<Self> {
+        Self::installed_within(home, crate::connect::install::VERSION_WAIT)
+    }
+
+    /// [`Own::installed`], with `wait` for the answer to `--version`.
+    fn installed_within(home: &Path, wait: Duration) -> Option<Self> {
+        use crate::connect::install::{Probe, probe_version_within};
         let path = layout::program_path(home);
         let sha256 = program::file_sha256(&path).ok()?;
         if program::own_sha256().is_some_and(|own| own.eq_ignore_ascii_case(&sha256)) {
@@ -338,14 +346,23 @@ impl Own {
         let mut asked = ASKED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let version = match asked.as_ref() {
-            Some((asked_sha256, version)) if *asked_sha256 == sha256 => *version,
-            _ => {
-                let version = crate::connect::install::program_version(&path);
-                *asked = Some((sha256.clone(), version));
-                version
-            }
+        if let Some((asked_sha256, version)) = asked.as_ref()
+            && *asked_sha256 == sha256
+        {
+            return Some(Self {
+                version: *version,
+                sha256,
+            });
+        }
+        let version = match probe_version_within(&path, wait) {
+            Probe::Named(version) => Some(version),
+            // From before `--version`: older than every program that names
+            // a version.
+            Probe::Unnamed => None,
+            // No answer: not remembered, and no update this time.
+            Probe::Broken | Probe::Unknown => return None,
         };
+        *asked = Some((sha256.clone(), version));
         Some(Self { version, sha256 })
     }
 }
@@ -752,7 +769,8 @@ fn run_with(args: &UpdateArgs, report: &Report) -> Result<ExitCode, UpdateComman
     // The program in `~/.archestra/bin/` is the one that runs in the
     // background, also when this command runs from another copy.
     let installed = Own::installed(&home);
-    let nothing = nothing_to_update(served.as_ref(), installed.as_ref());
+    let present = layout::program_path(&home).is_file();
+    let nothing = nothing_to_update(served.as_ref(), installed.as_ref(), present);
     let update = update_of(served, installed.as_ref());
     report.done(Step::Check);
     report.found(update.as_ref());
@@ -855,11 +873,20 @@ fn installed_is(home: &Path, sha256: &str) -> bool {
 /// Why [`update_of`] found no update, in the words `archestra update` says:
 /// each case its own, so the message never claims more than it knows. An
 /// Archestra from before the program route (1.6.0-rc.1) names no program.
-fn nothing_to_update(served: Option<&ServedProgram>, installed: Option<&Own>) -> &'static str {
+/// `present`: there is a program file in `~/.archestra/bin`, also when it
+/// did not say its version ([`Own::installed`] is `None` then).
+fn nothing_to_update(
+    served: Option<&ServedProgram>,
+    installed: Option<&Own>,
+    present: bool,
+) -> &'static str {
     let Some(served) = served else {
         return "Archestra names no program for this device: nothing to update.";
     };
     let Some(installed) = installed else {
+        if present {
+            return "The program on this device did not say its version in time, so it may be newer than the one that Archestra serves: nothing to update now. The next check asks again.";
+        }
         return "The program is not in ~/.archestra/bin: nothing to update.";
     };
     if served.sha256.eq_ignore_ascii_case(&installed.sha256) {
@@ -1014,6 +1041,27 @@ mod tests {
         assert_eq!(Own::installed(home.path()), Own::this_program());
     }
 
+    /// The installed program that does not say its version in time is no
+    /// reason to update: it may be newer. The failed answer is not kept, so
+    /// a later check asks again and gets the version.
+    #[cfg(unix)]
+    #[test]
+    fn an_installed_program_that_does_not_answer_is_asked_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().expect("temp home");
+        let path = layout::program_path(home.path());
+        std::fs::create_dir_all(path.parent().expect("bin")).expect("mkdir");
+        std::fs::write(&path, "#!/bin/sh\nsleep 1\necho 'archestra 9.9.9'\n").expect("program");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        assert_eq!(
+            Own::installed_within(home.path(), Duration::from_millis(200)),
+            None
+        );
+        let asked = Own::installed_within(home.path(), Duration::from_secs(10)).expect("answered");
+        assert_eq!(asked.version, Some((9, 9, 9)));
+        assert_eq!(update_of(Some(served("bb", true)), None), None);
+    }
+
     #[test]
     fn one_update_at_a_time() {
         let home = tempfile::tempdir().expect("temp home");
@@ -1036,11 +1084,14 @@ mod tests {
     fn archestra_update_says_why_there_is_nothing_to_update() {
         let installed = own(Some("0.3.0"), "aa");
         let said = |served: Option<ServedProgram>, installed: Option<&Own>| {
-            nothing_to_update(served.as_ref(), installed)
+            nothing_to_update(served.as_ref(), installed, installed.is_some())
         };
         // An Archestra from before the program route names none.
         assert!(said(None, Some(&installed)).starts_with("Archestra names no program"));
         assert!(said(Some(served("bb", true)), None).starts_with("The program is not in"));
+        // A program that is there and did not say its version may be newer.
+        let unasked = nothing_to_update(Some(&served("bb", true)), None, true);
+        assert!(unasked.contains("did not say its version"), "{unasked}");
         assert!(
             said(Some(served_as(Some("0.3.0"), "aa", true)), Some(&installed))
                 .contains("is the one that Archestra serves")

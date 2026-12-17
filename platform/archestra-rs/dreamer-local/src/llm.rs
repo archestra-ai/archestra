@@ -52,20 +52,9 @@ pub struct ChatRequest {
     pub messages: Vec<WireMessage>,
     pub tools: Vec<WireTool>,
     pub tool_choice: Option<WireToolChoice>,
-    pub cache: PromptCache,
-}
-
-/// What of a request the provider's prompt cache should keep. Markers go only to the upstream
-/// that caches behind them; the others cache prefixes on their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PromptCache {
-    /// The system message and the last one: the next turn of the conversation reads it all back.
-    Conversation,
-    /// Only the system message: a one-shot call's data is new each time, and a marker after it
-    /// would write it at the cache-write price and never be read.
-    System,
-    /// Nothing: a compaction summary is asked once and its prefix is never sent again.
-    None,
+    /// Where the provider's prompt-cache breakpoints go. Markers go only to the upstream that
+    /// caches behind them; the others cache prefixes on their own.
+    pub cache: CacheBreakpoints,
 }
 
 impl ChatRequest {
@@ -83,7 +72,9 @@ impl ChatRequest {
             ],
             tools: Vec::new(),
             tool_choice: None,
-            cache: PromptCache::System,
+            // A one-shot call's data is new each time: a marker after it would be written at the
+            // cache-write price and never read.
+            cache: CacheBreakpoints::System,
         }
     }
 }
@@ -306,11 +297,7 @@ impl Llm for OpenRouter {
 pub fn completion(request: ChatRequest) -> Result<Completion, LlmError> {
     let cache_breakpoints = match request.model.starts_with(CACHE_MARKED_UPSTREAM) {
         false => CacheBreakpoints::None,
-        true => match request.cache {
-            PromptCache::Conversation => CacheBreakpoints::SystemAndLast,
-            PromptCache::System => CacheBreakpoints::System,
-            PromptCache::None => CacheBreakpoints::None,
-        },
+        true => request.cache,
     };
     let mut messages = request.messages.into_iter().peekable();
     let preamble = match messages.next_if(|m| matches!(m, WireMessage::System { .. })) {
@@ -651,7 +638,7 @@ mod tests {
 
     fn turn(model: &str) -> ChatRequest {
         let mut request = one_shot(model);
-        request.cache = PromptCache::Conversation;
+        request.cache = CacheBreakpoints::SystemAndLast;
         request.messages.extend([
             WireMessage::Assistant {
                 content: String::new(),
@@ -692,7 +679,7 @@ mod tests {
         let unmarked = completion(turn("openai/gpt-5-mini")).unwrap();
         assert_eq!(unmarked.cache_breakpoints, CacheBreakpoints::None);
         let mut summary = turn("anthropic/claude-sonnet-4.5");
-        summary.cache = PromptCache::None;
+        summary.cache = CacheBreakpoints::None;
         assert_eq!(
             completion(summary).unwrap().cache_breakpoints,
             CacheBreakpoints::None

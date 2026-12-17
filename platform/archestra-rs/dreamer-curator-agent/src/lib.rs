@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nitpicker_agent::AgentBuilder;
-use nitpicker_agent::llm::LLMClient;
+use nitpicker_agent::llm::{CacheBreakpoints, LLMClient};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -184,6 +184,8 @@ pub async fn run(input: CuratorInput) -> Result<CuratorOutput, CuratorError> {
         RelayClient::new(Arc::clone(&link)).into_arc(),
     )
     .max_turns(input.max_turns.get())
+    // Each turn extends the last one's prefix; nitpicker's summaries go unmarked.
+    .cache_breakpoints(CacheBreakpoints::SystemAndLast)
     .compact_threshold(compact_threshold(input.context_window_tokens.map(NonZeroU64::get)).get())
     .build();
     config.terminal_tools = vec![FINISH_TOOL.to_owned()];

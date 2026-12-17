@@ -104,6 +104,26 @@ const ProviderMetaSchema = z.strictObject({
 export type ProviderMeta = z.infer<typeof ProviderMetaSchema>;
 
 /**
+ * Which messages carry a prompt-cache breakpoint, at the 5-minute TTL: calls
+ * follow one another within seconds to minutes and each read refreshes the
+ * entry for free, so a 1-hour write (2x input, not 1.25x) would buy nothing.
+ * nitpicker's `CacheBreakpoints`, which the Curator agent sends per turn:
+ * - `system_and_last`: the system prompt and the last message, for an agent
+ *   loop whose next turn extends this one's prefix;
+ * - `system`: the system prompt alone, for a one-shot stage (Miner, Grouper)
+ *   whose instructions repeat while its data is new each call;
+ * - `none`: nothing, for a summary that is never read back.
+ */
+const DreamerCacheBreakpointsSchema = z.enum([
+  "none",
+  "system",
+  "system_and_last",
+]);
+export type DreamerCacheBreakpoints = z.infer<
+  typeof DreamerCacheBreakpointsSchema
+>;
+
+/**
  * What a model turn is for. A compaction turn that fails does not end the
  * scope: the agent goes on with its history uncompacted.
  */
@@ -112,6 +132,8 @@ const TurnPurposeSchema = z.enum(["agent", "compaction"]);
 export const ChatTurnRequestSchema = z.strictObject({
   token: z.string(),
   purpose: TurnPurposeSchema,
+  /** Where the agent's nitpicker put the turn's cache breakpoints. */
+  cache: DreamerCacheBreakpointsSchema,
   messages: z.array(WireMessageSchema),
   tools: z.array(WireToolSchema),
   toolChoice: WireToolChoiceSchema.optional(),

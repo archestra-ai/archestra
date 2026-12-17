@@ -25,6 +25,7 @@ import { metrics } from "@/observability";
 import { startActiveLlmSpan } from "@/observability/tracing/llm";
 import { applyPromptCacheBreakpoints } from "@/routes/chat/normalization/apply-prompt-cache";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
+import type { DreamerCacheBreakpoints } from "@/services/dreamer-curator-ipc";
 import {
   decodeOpenAiCodexCredential,
   type OpenAiCodexCredential,
@@ -122,19 +123,7 @@ export interface DreamerTurnInput {
   messages: ModelMessage[];
   tools?: ToolSet;
   toolChoice?: ToolChoice<ToolSet>;
-  /**
-   * Where the provider's cache breakpoints go, at the 5-minute TTL: calls
-   * follow one another within seconds to minutes and each read refreshes the
-   * entry for free, so a 1-hour write (2x input, not 1.25x) would buy nothing.
-   * - `conversation` marks the system prompt, the newest message and the user
-   *   turn before it: for the Curator, whose every turn resends the
-   *   conversation so far.
-   * - `system` marks the system prompt only: for one-shot stages (Miner,
-   *   Grouper), whose instructions are the system prompt and the same for
-   *   every call, while the user message is new each call and never read back.
-   * - `none` (the default) marks nothing.
-   */
-  promptCache?: "none" | "system" | "conversation";
+  cache: DreamerCacheBreakpoints;
 }
 
 /**
@@ -490,8 +479,8 @@ function chatgptModel(params: {
 }
 
 /**
- * The turn's messages behind the system prompt; with `promptCache`, with
- * cache breakpoints where the provider needs explicit ones (Anthropic,
+ * The turn's messages behind the system prompt, with breakpoints on the
+ * messages `cache` names where the provider needs explicit ones (Anthropic,
  * OpenRouter's `anthropic/*`), so the resent prefix is read from the cache
  * instead of billed again. A copy per request: the kept history carries no
  * markers, so they never pile up past the provider's cap.
@@ -502,26 +491,32 @@ function withPromptCache(
   baseUrl: string | null,
 ): ModelMessage[] {
   const system: ModelMessage = { role: "system", content: params.system };
-  const marked = (messages: ModelMessage[]) =>
+  const { messages } = params;
+  // Marked alone, a message is the last one, which the helper always marks
+  // when the provider takes markers.
+  const mark = (message: ModelMessage) =>
     applyPromptCacheBreakpoints({
       provider: params.provider,
       model: params.modelName,
-      messages,
+      messages: [message],
       anthropicNativeEndpoint: isAnthropicNativeEndpoint({
         provider: params.provider,
         model: params.modelName,
         baseUrl,
       }),
       oneHourTtl: false,
-    });
-  switch (params.promptCache ?? "none") {
+    })[0];
+  switch (params.cache) {
     case "none":
-      return [system, ...params.messages];
-    // Marked alone, the system prompt is the last (so marked) message.
+      return [system, ...messages];
     case "system":
-      return [...marked([system]), ...params.messages];
-    case "conversation":
-      return marked([system, ...params.messages]);
+      return [mark(system), ...messages];
+    case "system_and_last":
+      return [
+        mark(system),
+        ...messages.slice(0, -1),
+        ...messages.slice(-1).map(mark),
+      ];
   }
 }
 

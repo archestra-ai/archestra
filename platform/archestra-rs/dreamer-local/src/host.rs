@@ -15,8 +15,7 @@ use dreamer_core::sink::{
 use dreamer_core::{CanonicalRepo, sha256_hex};
 use dreamer_curator_agent::ipc::{
     self, BearerToken, ChatTurnReply, ChatTurnRequest, HostToolName, HostToolRequest,
-    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, TurnPurpose,
-    WireUsage,
+    ResolveTargetArgs, ResolveTargetResult, SubmitProposalArgs, SubmitProposalResult, WireUsage,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -24,7 +23,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 use crate::artifacts::Artifacts;
-use crate::llm::{ChatRequest, Llm, Metered, PromptCache, Stage};
+use crate::llm::{ChatRequest, Llm, Metered, Stage};
 use crate::local::Snapshot;
 
 /// A frame larger than this is not read: a model turn with the whole history stays far below.
@@ -374,11 +373,7 @@ fn turn_request(model: &str, request: ChatTurnRequest) -> ChatRequest {
         messages: request.messages,
         tools: request.tools,
         tool_choice: request.tool_choice,
-        // A summary is never read back: only an agent turn is the next one's prefix.
-        cache: match request.purpose {
-            TurnPurpose::Agent => PromptCache::Conversation,
-            TurnPurpose::Compaction => PromptCache::None,
-        },
+        cache: request.cache,
     }
 }
 
@@ -481,10 +476,11 @@ mod tests {
     use crate::llm::completion;
 
     /// A turn frame as the agent sends it over the socket.
-    fn frame(purpose: &str) -> ChatTurnRequest {
+    fn frame(purpose: &str, cache: &str) -> ChatTurnRequest {
         serde_json::from_value(json!({
             "token": "t",
             "purpose": purpose,
+            "cache": cache,
             "messages": [
                 {"role": "system", "content": "curate"},
                 {"role": "user", "content": "brief"},
@@ -495,15 +491,22 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_turn_marks_the_system_and_the_last_message_and_a_compaction_nothing() {
+    fn a_turn_takes_the_breakpoints_its_frame_names_on_anthropic_alone() {
         let model = "anthropic/claude-sonnet-4.5";
-        let agent = completion(turn_request(model, frame("agent"))).unwrap();
+        let agent = completion(turn_request(model, frame("agent", "system_and_last"))).unwrap();
         assert_eq!(agent.cache_breakpoints, CacheBreakpoints::SystemAndLast);
         assert_eq!(agent.additional_params, None);
-        let summary = completion(turn_request(model, frame("compaction"))).unwrap();
+        let summary = completion(turn_request(model, frame("compaction", "none"))).unwrap();
         assert_eq!(summary.cache_breakpoints, CacheBreakpoints::None);
         assert_eq!(summary.additional_params, None);
-        let other = completion(turn_request("openai/gpt-5-mini", frame("agent"))).unwrap();
+        // The frame decides, not the purpose.
+        let unmarked = completion(turn_request(model, frame("agent", "none"))).unwrap();
+        assert_eq!(unmarked.cache_breakpoints, CacheBreakpoints::None);
+        let other = completion(turn_request(
+            "openai/gpt-5-mini",
+            frame("agent", "system_and_last"),
+        ))
+        .unwrap();
         assert_eq!(other.cache_breakpoints, CacheBreakpoints::None);
     }
 }

@@ -219,7 +219,7 @@ describe("dreamerChatTurn", () => {
     const first = await dreamerChatTurn({
       ...codexTurnParams([userMessage()]),
       tools,
-      promptCache: "conversation",
+      cache: "system_and_last",
     });
     expect(first).toMatchObject({
       finishReason: "tool_calls",
@@ -248,7 +248,7 @@ describe("dreamerChatTurn", () => {
         },
       ]),
       tools,
-      promptCache: "conversation",
+      cache: "system_and_last",
     });
 
     expect(second.content).toBe("done");
@@ -319,49 +319,43 @@ describe("dreamerChatTurn", () => {
     {
       provider: "openrouter" as const,
       modelName: "anthropic/claude-sonnet-4.5",
-      promptCache: "conversation" as const,
-      marked: { system: true, newest: true },
+      cache: "system_and_last" as const,
+      marked: [true, false, false, true],
     },
     // A one-shot stage (Miner, Grouper): its instructions, not its data.
     {
       provider: "openrouter" as const,
       modelName: "anthropic/claude-sonnet-4.5",
-      promptCache: "system" as const,
-      marked: { system: true, newest: false },
+      cache: "system" as const,
+      marked: [true, false, false, false],
     },
     {
       provider: "openrouter" as const,
       modelName: "anthropic/claude-sonnet-4.5",
-      promptCache: "none" as const,
-      marked: { system: false, newest: false },
-    },
-    {
-      provider: "openrouter" as const,
-      modelName: "anthropic/claude-sonnet-4.5",
-      promptCache: undefined,
-      marked: { system: false, newest: false },
+      cache: "none" as const,
+      marked: [false, false, false, false],
     },
     {
       provider: "openrouter" as const,
       modelName: "openai/gpt-5-mini",
-      promptCache: "conversation" as const,
-      marked: { system: false, newest: false },
+      cache: "system_and_last" as const,
+      marked: [false, false, false, false],
     },
     {
       provider: "openai" as const,
       modelName: MODEL,
-      promptCache: "conversation" as const,
-      marked: { system: false, newest: false },
+      cache: "system_and_last" as const,
+      marked: [false, false, false, false],
     },
     {
       provider: "openai" as const,
       modelName: MODEL,
-      promptCache: "system" as const,
-      marked: { system: false, newest: false },
+      cache: "system" as const,
+      marked: [false, false, false, false],
     },
   ])(
-    "$provider $modelName, $promptCache: cache markers on the system prompt and the newest message: $marked",
-    async ({ provider, modelName, promptCache, marked }) => {
+    "$provider $modelName, $cache: cache markers $marked",
+    async ({ provider, modelName, cache, marked }) => {
       const served = serveAnswers(() => completion({ content: "answer" }));
       const history: ModelMessage[] = [
         userMessage(),
@@ -371,19 +365,21 @@ describe("dreamerChatTurn", () => {
 
       await dreamerChatTurn({
         ...turnParams(history, { provider, modelName }),
-        promptCache,
+        cache,
       });
 
       const [body] = served.bodies;
-      const withMarker = body.messages.map((message) =>
-        JSON.stringify(message).includes('"cache_control"'),
-      );
-      expect(body.messages[0]).toMatchObject({ role: "system" });
-      expect(withMarker[0]).toBe(marked.system);
-      expect(withMarker.at(-1)).toBe(marked.newest);
-      if (!marked.system && !marked.newest) {
-        expect(JSON.stringify(body)).not.toContain("cache_control");
-      }
+      expect(body.messages.map(({ role }) => role)).toEqual([
+        "system",
+        "user",
+        "assistant",
+        "user",
+      ]);
+      expect(
+        body.messages.map((message) =>
+          JSON.stringify(message).includes('"cache_control"'),
+        ),
+      ).toEqual(marked);
       // The caller's history is left without markers.
       expect(JSON.stringify(history)).not.toContain("cache");
     },
@@ -410,7 +406,7 @@ describe("dreamerChatTurn", () => {
 
     const turn = await dreamerChatTurn({
       ...anthropicTurnParams(history),
-      promptCache: "conversation",
+      cache: "system_and_last",
     });
 
     const [body] = served.bodies;
@@ -418,9 +414,15 @@ describe("dreamerChatTurn", () => {
       ...body.system,
       ...body.messages.flatMap(({ content }) => content),
     ].flatMap(({ cache_control }) => (cache_control ? [cache_control] : []));
-    // A model that takes the 1-hour TTL still gets the 5-minute one.
-    expect(markers.length).toBeGreaterThan(0);
-    expect(markers).toEqual(markers.map(() => ({ type: "ephemeral" })));
+    // The system prompt and the last message, at the 5-minute TTL even on a
+    // model that takes the 1-hour one.
+    expect(markers).toEqual([{ type: "ephemeral" }, { type: "ephemeral" }]);
+    expect(body.system.at(-1)?.cache_control).toEqual({ type: "ephemeral" });
+    expect(
+      body.messages.map(({ content }) =>
+        content.some(({ cache_control }) => cache_control !== undefined),
+      ),
+    ).toEqual([false, false, true]);
     // The turn reports the whole prompt; the row splits it as the proxy does.
     expect(turn.usage).toEqual({ inputTokens: 1_200_010, outputTokens: 5 });
     const [row] = await dreamerRows();
@@ -605,6 +607,7 @@ function turnParams(
     system: "system",
     abortSignal: new AbortController().signal,
     messages,
+    cache: "none" as const,
   };
 }
 
@@ -624,6 +627,7 @@ function codexTurnParams(messages: ModelMessage[]) {
     system: "system",
     abortSignal: new AbortController().signal,
     messages,
+    cache: "none" as const,
   };
 }
 

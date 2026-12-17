@@ -10,6 +10,7 @@ use std::fmt;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 
+use nitpicker_agent::llm::CacheBreakpoints;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -151,6 +152,8 @@ impl SkipReason {
 pub struct ChatTurnRequest {
     pub token: BearerToken,
     pub purpose: TurnPurpose,
+    /// Where the turn's prompt-cache breakpoints go, as nitpicker chose them for this request.
+    pub cache: CacheBreakpoints,
     pub messages: Vec<WireMessage>,
     pub tools: Vec<WireTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -474,6 +477,26 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_turn_frame_carries_its_cache_breakpoints() {
+        let frame = json!({
+            "token": "t",
+            "purpose": "agent",
+            "cache": "system_and_last",
+            "messages": [{"role": "user", "content": "brief"}],
+            "tools": [],
+        });
+        let request: ChatTurnRequest = serde_json::from_value(frame.clone()).unwrap();
+        assert_eq!(request.cache, CacheBreakpoints::SystemAndLast);
+        assert_eq!(serde_json::to_value(&request).unwrap(), frame);
+        let mut unknown = frame.clone();
+        unknown["cache"] = json!("conversation");
+        assert!(serde_json::from_value::<ChatTurnRequest>(unknown).is_err());
+        let mut missing = frame;
+        missing.as_object_mut().unwrap().remove("cache");
+        assert!(serde_json::from_value::<ChatTurnRequest>(missing).is_err());
     }
 
     #[test]

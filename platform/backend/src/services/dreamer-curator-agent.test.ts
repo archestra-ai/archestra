@@ -191,6 +191,44 @@ describe("runCuratorAgent", () => {
     expect((await curatorRows()).map(({ failed }) => failed)).toEqual([true]);
   });
 
+  test("on an Anthropic route the agent's turns mark the system prompt and the last message", async () => {
+    const provider = serveAnswers(
+      () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
+      () =>
+        toolCalls([
+          call("call-2", "finish_curation", {
+            skipped: [
+              {
+                insight_id: "i-1",
+                category: "already_covered",
+                detail: "already documented",
+              },
+            ],
+          }),
+        ]),
+    );
+
+    const result = await runCuratorAgent(
+      runParams(
+        stubHostTools(),
+        chatParams({
+          provider: "openrouter",
+          modelName: "anthropic/claude-sonnet-4.5",
+        }),
+      ),
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    expect(provider.bodies).toHaveLength(2);
+    for (const body of provider.bodies) {
+      const marked = markedMessages(body);
+      expect(body.messages[0]).toMatchObject({ role: "system" });
+      expect(marked).toEqual(
+        marked.map((_, i) => i === 0 || i === marked.length - 1),
+      );
+    }
+  });
+
   test("stdout outside the contract is rejected", async () => {
     const script = path.join(fixture.dir, "extra-field-agent.sh");
     await writeFile(
@@ -237,6 +275,127 @@ describe("startCuratorRelay", () => {
   });
 });
 
+describe("startCuratorRelay, cache breakpoints", () => {
+  const anthropic = {
+    provider: "openrouter" as const,
+    modelName: "anthropic/claude-sonnet-4.5",
+  };
+  const conversation = [
+    { role: "system", content: "You curate." },
+    { role: "user", content: "the brief" },
+    { role: "user", content: "the newest message" },
+  ];
+
+  test.each([
+    {
+      route: anthropic,
+      purpose: "agent",
+      cache: "system_and_last",
+      marked: [true, false, true],
+    },
+    {
+      route: anthropic,
+      purpose: "compaction",
+      cache: "none",
+      marked: [false, false, false],
+    },
+    // The frame decides, not the purpose.
+    {
+      route: anthropic,
+      purpose: "agent",
+      cache: "none",
+      marked: [false, false, false],
+    },
+    {
+      route: anthropic,
+      purpose: "compaction",
+      cache: "system_and_last",
+      marked: [true, false, true],
+    },
+    {
+      route: anthropic,
+      purpose: "agent",
+      cache: "system",
+      marked: [true, false, false],
+    },
+    {
+      route: {
+        provider: "openrouter" as const,
+        modelName: "openai/gpt-5-mini",
+      },
+      purpose: "agent",
+      cache: "system_and_last",
+      marked: [false, false, false],
+    },
+    {
+      route: { provider: "openai" as const, modelName: MODEL },
+      purpose: "agent",
+      cache: "system_and_last",
+      marked: [false, false, false],
+    },
+  ])(
+    "$route.modelName, $purpose frame with cache $cache: markers $marked",
+    async ({ route, purpose, cache, marked }) => {
+      const provider = serveAnswers(() => summaryAnswer("done", "stop"));
+      const relay = await startCuratorRelay({
+        chat: chatParams(route),
+        hostTools: stubHostTools(),
+        abortSignal: new AbortController().signal,
+      });
+      try {
+        await sendFrame(relay.socketPath, {
+          token: relay.token,
+          purpose,
+          cache,
+          messages: conversation,
+          tools: [],
+        });
+
+        expect(relay.failure()).toBeUndefined();
+        const [body] = provider.bodies;
+        expect(body.messages.map(({ role }) => role)).toEqual([
+          "system",
+          "user",
+          "user",
+        ]);
+        expect(markedMessages(body)).toEqual(marked);
+      } finally {
+        await relay.close();
+      }
+    },
+  );
+
+  test.each([{ cache: "conversation" }, {}])(
+    "a frame with cache %o is refused before any model call",
+    async (field) => {
+      const provider = serveAnswers();
+      const relay = await startCuratorRelay({
+        chat: chatParams(anthropic),
+        hostTools: stubHostTools(),
+        abortSignal: new AbortController().signal,
+      });
+      try {
+        const reply = await sendFrame(relay.socketPath, {
+          token: relay.token,
+          purpose: "agent",
+          ...field,
+          messages: conversation,
+          tools: [],
+        });
+
+        expect(reply).toHaveProperty("error");
+        expect(relay.failure()).toEqual({
+          kind: "protocol",
+          detail: "invalid model turn frame",
+        });
+        expect(provider.bodies).toEqual([]);
+      } finally {
+        await relay.close();
+      }
+    },
+  );
+});
+
 describe("startCuratorRelay, turn by turn", () => {
   test("the provider's own messages of a turn stay with the relay and go back to the provider", async () => {
     const provider = serveAnswers(
@@ -256,6 +415,7 @@ describe("startCuratorRelay, turn by turn", () => {
       const first = await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "agent",
+        cache: "system_and_last",
         messages: opening,
         tools: [],
       });
@@ -263,6 +423,7 @@ describe("startCuratorRelay, turn by turn", () => {
       const second = await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "agent",
+        cache: "system_and_last",
         messages: [
           ...opening,
           {
@@ -344,14 +505,27 @@ describe("startCuratorRelay, turn by turn", () => {
       },
     ];
     const conversation = (token: string) => [
-      { token, purpose: "agent", messages: opening, tools: [] },
+      {
+        token,
+        purpose: "agent",
+        cache: "system_and_last",
+        messages: opening,
+        tools: [],
+      },
       {
         token,
         purpose: "compaction",
+        cache: "none",
         messages: [...afterRead, { role: "user", content: "summarize" }],
         tools: [],
       },
-      { token, purpose: "agent", messages: afterRead, tools: [] },
+      {
+        token,
+        purpose: "agent",
+        cache: "system_and_last",
+        messages: afterRead,
+        tools: [],
+      },
     ];
     const replies = async () => {
       const relay = await startCuratorRelay({
@@ -432,18 +606,21 @@ describe("startCuratorRelay, turn by turn", () => {
       await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "agent",
+        cache: "system_and_last",
         messages: opening,
         tools: [],
       });
       await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "compaction",
+        cache: "none",
         messages: [...opening, { role: "user", content: "summarize" }],
         tools: [],
       });
       const after = await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "agent",
+        cache: "system_and_last",
         messages: [
           { role: "user", content: "summary: read" },
           { role: "user", content: "continue" },
@@ -478,6 +655,7 @@ describe("startCuratorRelay, turn by turn", () => {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "compaction",
+        cache: "none",
         messages: [{ role: "user", content: "summarize" }],
         tools: [],
       });
@@ -520,6 +698,7 @@ describe("startCuratorRelay, turn by turn", () => {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "compaction",
+        cache: "none",
         messages: [{ role: "user", content: "summarize" }],
         tools: [],
       });
@@ -546,6 +725,7 @@ describe("startCuratorRelay, turn by turn", () => {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "agent",
+        cache: "system_and_last",
         messages: [
           { role: "user", content: "the brief" },
           { role: "assistant", content: "made up", toolCalls: [] },
@@ -588,6 +768,7 @@ describe("startCuratorRelay, turn by turn", () => {
         const reply = await sendFrame(relay.socketPath, {
           token: relay.token,
           purpose: "agent",
+          cache: "system_and_last",
           messages: [{ role: "user", content: "the brief" }],
           tools: [],
         });
@@ -663,6 +844,7 @@ describe("startCuratorRelay, turn by turn", () => {
       const reply = await sendFrame(relay.socketPath, {
         token: relay.token,
         purpose: "agent",
+        cache: "system_and_last",
         messages: [{ role: "user", content: "the brief" }],
         tools: [],
       });
@@ -732,17 +914,22 @@ function scopeInput(): CuratorScopeInput {
   };
 }
 
-function chatParams() {
+function chatParams(
+  route: { provider: "openai" | "openrouter"; modelName: string } = {
+    provider: "openai",
+    modelName: MODEL,
+  },
+) {
   return {
     source: "dreamer:run" as const,
-    provider: "openai" as const,
+    provider: route.provider,
     model: createDirectLLMModel({
-      provider: "openai",
+      provider: route.provider,
       apiKey: "test-key",
-      modelName: MODEL,
+      modelName: route.modelName,
       baseUrl: BASE_URL,
     }),
-    modelName: MODEL,
+    modelName: route.modelName,
     route: {
       kind: "direct" as const,
       baseUrl: BASE_URL,
@@ -751,14 +938,24 @@ function chatParams() {
   };
 }
 
-function runParams(hostTools: CuratorHostTools) {
+function runParams(
+  hostTools: CuratorHostTools,
+  chat: ReturnType<typeof chatParams> = chatParams(),
+) {
   return {
     binaryPath,
     isolation: "process" as const,
     input: scopeInput(),
-    chat: chatParams(),
+    chat,
     hostTools,
   };
+}
+
+/** Whether each message of a provider body carries a cache marker. */
+function markedMessages(body: ProviderBody) {
+  return body.messages.map((message) =>
+    JSON.stringify(message).includes('"cache_control"'),
+  );
 }
 
 /** Host tools that abstain and remember what they were asked. */

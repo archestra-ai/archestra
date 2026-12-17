@@ -644,9 +644,7 @@ async function relayChatTurn(
     tools,
     toolChoice,
     abortSignal,
-    // An agent turn's conversation is the next turn's prefix; a summary
-    // has its own system prompt and is never read back.
-    promptCache: request.purpose === "agent" ? "conversation" : "none",
+    cache: request.cache,
   });
   if (turn.finishReason === "length") throw new TruncatedTurn(turn.usage);
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {

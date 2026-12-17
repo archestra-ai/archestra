@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { CuratorOutputSchema } from "./dreamer-curator-ipc";
+import {
+  ChatTurnRequestSchema,
+  CuratorOutputSchema,
+} from "./dreamer-curator-ipc";
 
 describe("CuratorOutputSchema", () => {
   test("a skip carries one of the known categories and a detail", () => {
@@ -21,5 +24,31 @@ describe("CuratorOutputSchema", () => {
     expect(CuratorOutputSchema.safeParse({ skipped: [skip] }).success).toBe(
       false,
     );
+  });
+});
+
+describe("ChatTurnRequestSchema", () => {
+  const frame = {
+    token: "t",
+    purpose: "agent",
+    cache: "system_and_last",
+    messages: [{ role: "user", content: "brief" }],
+    tools: [],
+  };
+
+  test.each(["none", "system", "system_and_last"])(
+    "takes the cache breakpoints %s",
+    (cache) => {
+      expect(ChatTurnRequestSchema.parse({ ...frame, cache }).cache).toBe(
+        cache,
+      );
+    },
+  );
+
+  test("rejects an unknown or a missing cache field", () => {
+    const { cache: _, ...missing } = frame;
+    for (const turn of [{ ...frame, cache: "conversation" }, missing]) {
+      expect(ChatTurnRequestSchema.safeParse(turn).success).toBe(false);
+    }
   });
 });

@@ -1225,7 +1225,7 @@ async function resolveModel(
       ...chat,
       system: prompt.system,
       messages: [{ role: "user", content: prompt.user }],
-      promptCache: "system",
+      cache: "system",
       abortSignal: AbortSignal.any([
         signal,
         AbortSignal.timeout(CALL_TIMEOUT_MS),

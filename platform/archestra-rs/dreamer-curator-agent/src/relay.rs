@@ -230,6 +230,7 @@ impl LLMClient for RelayClient {
         let request = ChatTurnRequest {
             token: self.link.token.clone(),
             purpose,
+            cache: completion.cache_breakpoints,
             messages: wire_messages(&completion)?,
             tools: completion.tools.iter().map(wire_tool).collect(),
             tool_choice: completion.tool_choice.as_ref().map(wire_tool_choice),

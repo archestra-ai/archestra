@@ -55,14 +55,15 @@ Audio calls, and Azure image calls and file uploads, have no price. Archestra do
 
 ### Block Unpriced Models
 
-The estimate keeps requests running, but it can be far from what a model really costs. If you would rather nothing runs on a guess, go to **Settings → LLM** and turn on **Block unpriced models**. It is off by default.
+To refuse requests instead of estimating, turn on **Settings → LLM → Block unpriced models** (off by default). The LLM proxy then rejects requests to a model with no input or output price with `403 Forbidden`, before they reach the provider. To allow the model again, set its price under **Models**; `0` works for a free model.
 
-When it is on, the LLM proxy refuses a request to a model with no input or output price with `403 Forbidden`, before the request reaches the provider. The error names the model and says that an administrator must set its price. To let the model through, set its price under **Models**. A price of `0` is fine for a free model.
+Not blocked:
 
-- **Ollama models** are priced at `$0` until you set a price, so they are not blocked. **vLLM models** with no price are blocked.
-- **OpenRouter's routers** (`openrouter/auto` and other `openrouter/` models) are not blocked. Each of their requests is charged at the cost OpenRouter reports, or as the model that answered. Other providers' routers are blocked until you give them a price.
-- **Model pools** skip a member whose model has no price and try the next one. A pool with no priced member is refused.
-- **Media calls** (images, audio, file uploads) are not affected. Their prices work differently, as described above.
+- Ollama models, which are priced at `$0` until you set a price.
+- OpenRouter's routers (`openrouter/` models), charged at the cost OpenRouter reports.
+- Media calls (images, audio, file uploads).
+
+Model pools skip unpriced members. A pool with no priced member is refused.
 
 ## Recompute Past Costs After a Price Change
 

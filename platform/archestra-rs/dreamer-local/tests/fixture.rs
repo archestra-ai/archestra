@@ -152,15 +152,27 @@ impl Llm for Scripted {
                             }),
                         )],
                     ),
+                    // One person is not enough for the repository: their own setup takes it.
                     3 => reply(
                         "",
                         vec![call(
                             "c3",
+                            "resolve_target",
+                            json!({
+                                "target": {"kind": "personal_rule"},
+                                "citations": cites,
+                            }),
+                        )],
+                    ),
+                    4 => reply(
+                        "",
+                        vec![call(
+                            "c4",
                             "submit_proposal",
                             json!({
                                 "insight_ids": ["I001"],
                                 "change": "rule",
-                                "target": {"kind": "repo_file", "rel_path": "AGENTS.md"},
+                                "target": {"kind": "personal_rule"},
                                 "edits": [{"old": "", "new": format!("{SENTINEL}\n")}],
                                 "citations": cites,
                                 "grounding": [{"kind": "env", "value": "DEMO_STRICT_MODE"}],
@@ -170,7 +182,7 @@ impl Llm for Scripted {
                     ),
                     _ => reply(
                         "",
-                        vec![call("c4", "finish_curation", json!({"skipped": []}))],
+                        vec![call("c5", "finish_curation", json!({"skipped": []}))],
                     ),
                 }
             }
@@ -180,7 +192,7 @@ impl Llm for Scripted {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_local_run_routes_a_grounded_rule_and_abstains_on_a_host_path() {
+async fn a_local_run_routes_one_persons_rule_to_their_own_setup_and_abstains_on_a_host_path() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("demo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -199,9 +211,10 @@ async fn a_local_run_routes_a_grounded_rule_and_abstains_on_a_host_path() {
         &repo,
         &now.minus(2).to_string(),
     );
-    // An empty home: the run reads no real personal setup.
+    // A home of its own with only a personal rule file: the run reads no real personal setup.
     let home = tmp.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join(".claude/CLAUDE.md"), "# Notes\n").unwrap();
 
     let config = Config {
         sessions: SessionQuery {
@@ -239,7 +252,7 @@ async fn a_local_run_routes_a_grounded_rule_and_abstains_on_a_host_path() {
         ("insights", 1),
         ("scopes", 1),
         ("scope_failures", 0),
-        ("resolve_abstained", 1),
+        ("resolve_abstained", 2),
         ("proposals_routed", 1),
         ("proposals_rejected", 0),
     ];
@@ -247,17 +260,15 @@ async fn a_local_run_routes_a_grounded_rule_and_abstains_on_a_host_path() {
         assert_eq!(counts[name], json!(n), "{name} in {counts}");
     }
     assert_eq!(report["stages"]["miner"]["calls"], json!(2));
-    assert_eq!(report["stages"]["curator"]["calls"], json!(4));
+    assert_eq!(report["stages"]["curator"]["calls"], json!(5));
 
     let scope = &report["scopes"][0];
     assert_eq!(scope["scope"], json!("repo:github.com/acme/demo"));
     assert_eq!(scope["abstained"][0]["code"], json!("invalid_path"));
+    assert_eq!(scope["abstained"][1]["code"], json!("too_few_people"));
     let routed = &scope["routed"][0];
     assert_eq!(routed["audience"], json!("personal"));
-    assert_eq!(
-        routed["destination"],
-        json!({"kind": "repo", "repo": "github.com/acme/demo", "path": "AGENTS.md"})
-    );
+    assert_eq!(routed["destination"]["kind"], json!("personal"));
 
     let markdown = std::fs::read_to_string(md_path).unwrap();
     assert!(markdown.lines().any(|l| l == format!("+{SENTINEL}")));

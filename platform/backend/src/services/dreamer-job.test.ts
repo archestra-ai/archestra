@@ -928,9 +928,9 @@ describe("handleDreamerRun", () => {
       makeLlmProviderApiKey,
     });
     await threeSessions(world);
-    // Enough sessions for a rule without Bob's.
+    // Enough people for a rule without Bob.
     await world.record({
-      user: world.alice,
+      user: await makeUser({ name: "Carol" }),
       sessionId: "dddd4444-0004",
       day: daysAgo(13),
       what: "The deploy login expired on Friday",
@@ -1360,21 +1360,19 @@ describe("handleDreamerRun", () => {
         .from(schema.dreamerProposalsTable),
     ).toEqual(proposals.map(() => ({ citations })));
     expect(await db.select().from(schema.dreamerLabelsTable)).toHaveLength(2);
-    // Alice still sees all three, with their labels; Bob none.
-    const seen = (userId: string) =>
-      dreamerService.listProposals({
+    // Everyone still sees all three, with their labels.
+    for (const userId of [world.alice.id, world.bob.id]) {
+      const seen = await dreamerService.listProposals({
         caller: { organizationId: world.organization.id, userId },
       });
-    expect(
-      (await seen(world.alice.id))
-        .map(({ target, label }) => [target, label?.label ?? null])
-        .sort(),
-    ).toEqual([
-      ["accepted", "good"],
-      ["dismissed", "bad"],
-      ["pending", null],
-    ]);
-    expect(await seen(world.bob.id)).toEqual([]);
+      expect(
+        seen.map(({ target, label }) => [target, label?.label ?? null]).sort(),
+      ).toEqual([
+        ["accepted", "good"],
+        ["dismissed", "bad"],
+        ["pending", null],
+      ]);
+    }
   });
 
   test("a session its person deleted is not sent to the Miner again", async ({
@@ -2023,7 +2021,7 @@ describe("the Curator stage", () => {
     expect(String(resolved.reason)).toMatch(/^ineligible\b.*dismissed/);
   });
 
-  test("personal insights of different people in one repository go to separate agents: none reads another group's evidence", async ({
+  test("one person's finding in a repository stays out of it: the repository's agent can only take it to their own setup", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -2035,68 +2033,79 @@ describe("the Curator stage", () => {
       makeSecret,
       makeLlmProviderApiKey,
     });
-    const carol = await makeUser({ name: "Carol" });
-    const dave = await makeUser({ name: "Dave" });
-    const settings = await DreamerSettingsModel.find(world.organization.id);
-    if (!settings) throw new Error("no settings");
-    // Two people are not yet the team: each pair's insight stays theirs.
-    await DreamerSettingsModel.put({
-      organizationId: world.organization.id,
-      minerLlmApiKeyId: settings.minerLlmApiKeyId,
-      minerModelId: settings.minerModelId,
-      runLlmApiKeyId: settings.runLlmApiKeyId,
-      runModelId: settings.runModelId,
-      grouperModelId: settings.grouperModelId,
-      minerBatch: settings.minerBatch,
-      thresholds: {
-        ...(await getDreamerSettings(world.organization.id)).defaultThresholds,
-        teamPeople: 3,
-      },
+    const text = "# Deploy\n\nRun deploy.sh.\n";
+    await AgentSetupItemModel.replace({
+      owner: { organizationId: world.organization.id, userId: world.alice.id },
+      items: [
+        {
+          kind: "skill",
+          path: "~/.claude/skills/deploy/SKILL.md",
+          label: "deploy",
+          name: "deploy",
+          scope: "personal",
+          description: "",
+          sha256: sha256(text),
+          text,
+        },
+      ],
     });
-    const pairs = [
-      { people: [world.alice, world.bob], sessions: ["aaaa1111", "bbbb2222"] },
-      { people: [carol, dave], sessions: ["cccc3333", "dddd4444"] },
-    ];
-    for (const [k, { people, sessions }] of pairs.entries()) {
-      for (const [n, user] of people.entries()) {
-        await world.record({
-          user,
-          sessionId: `${sessions[n]}-000${2 * k + n + 1}`,
-          day: daysAgo(16 - 2 * k - n),
-          what:
-            k === 0 ? "The deploy login expired" : "The test database is down",
-        });
-      }
+    // Alice alone works in the repository.
+    for (const [sessionId, days] of [
+      ["aaaa1111-0001", 16],
+      ["bbbb2222-0002", 15],
+    ] as const) {
+      await world.record({
+        user: world.alice,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+      });
     }
-    const grouped = JSON.stringify({
-      into: [],
-      new: pairs.map(({ sessions }, k) => ({
-        what:
-          k === 0 ? "The deploy login expires" : "The test database is down",
-        ids: sessions.map((session) => `${session}:p0`),
-      })),
-    });
+    const repoSkill = {
+      kind: "repo_skill",
+      skill_path: ".agents/skills/deploy",
+    };
+    const ownSkill = { kind: "personal_skill", name: "deploy" };
     const model = serveModel(
-      (_, modelName) => (modelName === GROUPER_MODEL ? grouped : undefined),
-      () => [FINISH],
+      undefined,
+      ({ n, brief }) =>
+        [
+          [resolve(brief, repoSkill), resolve(brief, ownSkill)],
+          [
+            submit(brief, {
+              change: "skill_edit",
+              target: ownSkill,
+              edits: [
+                {
+                  old: "Run deploy.sh.",
+                  new: "Run login.sh, then deploy.sh.",
+                },
+              ],
+              grounding: [{ kind: "script", value: "deploy.sh" }],
+            }),
+          ],
+        ][n] ?? [FINISH],
     );
 
     const id = await world.run();
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
-    const briefs = model.turns
-      .filter(({ n }) => n === 0)
-      .map(({ brief }) =>
-        brief.insights.map(({ what, evidence }) => [what, evidence.length]),
-      )
-      .sort();
-    expect(briefs).toEqual([
-      [["The deploy login expires", 2]],
-      [["The test database is down", 2]],
+    expect(model.turns[0]?.brief.canonical_repo).toBe(CANONICAL);
+    const [toRepo, toOwn] = model.turns[1]?.results ?? [];
+    expect(toRepo).toMatchObject({ status: "abstain" });
+    expect(String(toRepo?.reason)).toMatch(/^too_few_people\b/);
+    expect(toOwn).toMatchObject({ status: "resolved" });
+    const proposals = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposals).toEqual([
+      expect.objectContaining({
+        changeKind: "skill_edit",
+        scope: "personal",
+        target: "~/.claude/skills/deploy/SKILL.md",
+      }),
     ]);
   });
 
-  test("agents of different audiences share one fit ledger per file: the second overlapping edit is rejected", async ({
+  test("two people's finding in a repository goes to the repository, and one agent reads a repository's insights whatever their people", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -2110,21 +2119,6 @@ describe("the Curator stage", () => {
     });
     const carol = await makeUser({ name: "Carol" });
     const dave = await makeUser({ name: "Dave" });
-    const settings = await DreamerSettingsModel.find(world.organization.id);
-    if (!settings) throw new Error("no settings");
-    await DreamerSettingsModel.put({
-      organizationId: world.organization.id,
-      minerLlmApiKeyId: settings.minerLlmApiKeyId,
-      minerModelId: settings.minerModelId,
-      runLlmApiKeyId: settings.runLlmApiKeyId,
-      runModelId: settings.runModelId,
-      grouperModelId: settings.grouperModelId,
-      minerBatch: settings.minerBatch,
-      thresholds: {
-        ...(await getDreamerSettings(world.organization.id)).defaultThresholds,
-        teamPeople: 3,
-      },
-    });
     const pairs = [
       { people: [world.alice, world.bob], sessions: ["aaaa1111", "bbbb2222"] },
       { people: [carol, dave], sessions: ["cccc3333", "dddd4444"] },
@@ -2147,20 +2141,23 @@ describe("the Curator stage", () => {
       })),
     });
     const skill = { kind: "repo_skill", skill_path: ".agents/skills/deploy" };
+    const first = (brief: AgentBrief) => ({
+      ...brief,
+      insights: brief.insights.slice(0, 1),
+    });
     const model = serveModel(
       (_, modelName) => (modelName === GROUPER_MODEL ? grouped : undefined),
       ({ n, brief }) =>
         [
-          [resolve(brief, skill)],
-          // Both agents edit the same heading, each for its own people.
+          [resolve(first(brief), skill)],
           [
-            submit(brief, {
+            submit(first(brief), {
               change: "skill_edit",
               target: skill,
               edits: [
                 {
-                  old: "# Deploy\n",
-                  new: `# Deploy\n\n${brief.insights[0]?.what}: run \`make deploy-login\`.\n`,
+                  old: "Run `make deploy`.",
+                  new: "Run `make deploy-login`, then `make deploy`.",
                 },
               ],
             }),
@@ -2171,18 +2168,15 @@ describe("the Curator stage", () => {
     const id = await world.run();
 
     expect(await runRow(id)).toMatchObject({ status: "done" });
-    const submitted = model.turns
-      .filter(({ n }) => n === 2)
-      .map(({ results }) => results[1]);
-    expect(submitted.map((r) => r?.status).sort()).toEqual([
-      "accepted",
-      "rejected",
-    ]);
-    const rejected = submitted.find((r) => r?.status === "rejected");
-    expect(String(rejected?.reason)).toMatch(/^fit\b.*overlaps_accepted/);
-    expect(await db.select().from(schema.dreamerProposalsTable)).toHaveLength(
-      1,
-    );
+    const briefs = model.turns.filter(({ n }) => n === 0);
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]?.brief.insights).toHaveLength(2);
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposal).toMatchObject({
+      changeKind: "skill_edit",
+      scope: "team",
+      repo: CANONICAL,
+    });
   });
 
   test("a repository the organization does not allow is not cloned: its scope abstains", async ({
@@ -2565,7 +2559,7 @@ describe("the Curator stage, failing", () => {
 });
 
 describe("the Curator stage, resumed", () => {
-  test("a resumed scope whose rejected proposal is no longer the team's is told nothing of it, from its first call", async ({
+  test("a resumed scope whose rejected proposal is no longer rejected is told nothing of it, from its first call", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -2620,22 +2614,14 @@ describe("the Curator stage, resumed", () => {
       state as { curator?: { scopes: Array<{ rejected: unknown[] }> } }
     ).curator?.scopes;
     expect(kept?.map(({ rejected }) => rejected.length)).toEqual([1]);
-    // Three people make the team now: the two-person proposal is personal,
-    // and its rejection no longer goes to the team's agent.
-    const settings = await DreamerSettingsModel.find(world.organization.id);
-    if (!settings) throw new Error("no settings");
-    await DreamerSettingsModel.put({
+    // Someone takes the rejection back.
+    await DreamerLabelModel.upsert({
       organizationId: world.organization.id,
-      minerLlmApiKeyId: settings.minerLlmApiKeyId,
-      minerModelId: settings.minerModelId,
-      runLlmApiKeyId: settings.runLlmApiKeyId,
-      runModelId: settings.runModelId,
-      grouperModelId: settings.grouperModelId,
-      minerBatch: settings.minerBatch,
-      thresholds: {
-        ...(await getDreamerSettings(world.organization.id)).defaultThresholds,
-        teamPeople: 3,
-      },
+      targetType: "proposal",
+      targetId: first.id,
+      label: "good",
+      feedback: "",
+      userId: world.bob.id,
     });
     const calls = model.models.length;
 

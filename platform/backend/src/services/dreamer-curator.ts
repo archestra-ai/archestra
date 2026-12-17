@@ -32,7 +32,6 @@ import type {
   DreamerChangeKind,
   DreamerCitation,
   DreamerLessonChangeKind,
-  DreamerPieceRef,
   DreamerProposalBody,
   DreamerScope,
 } from "@/types/dreamer";
@@ -83,7 +82,7 @@ export async function runCuratorStage(params: {
   }
   const progress = state.curator;
   const save = serialized(checkpoint);
-  const ledgerWrites = new Map<string, Promise<unknown>>();
+  const ledgerWrites: { last: Promise<unknown> } = { last: Promise.resolve() };
   // The first scope that fails the attempt stops the others.
   const stop = new AbortController();
   const signal = AbortSignal.any([params.signal, stop.signal]);
@@ -238,9 +237,8 @@ export function curatorDependencies(
 /**
  * Check a restored plan's scopes before any of them asks the model again:
  * each rejected feedback item an unfinished scope's agent is told is looked
- * up again, by the same rules that chose it (still rejected, still the
- * team's in a team scope, still the owner's alone in a person's, resting on
- * the same records). A scope with one that no longer qualifies loses it and
+ * up again, by the same rules that chose it (still rejected, resting on the
+ * same records). A scope with one that no longer qualifies loses it and
  * its turns and receipts: its agent starts over from the input it may read
  * now. Whether a scope changed.
  */
@@ -255,12 +253,11 @@ async function revalidateScopes(
     const kept: RejectedFeedback[] = [];
     for (const item of scope.rejected) {
       const { from } = item;
-      const now = (await feedback.get(from.scope, from.repo)).rejected.find(
+      const now = (await feedback.get(from.repo)).rejected.find(
         (r) => r.targetType === from.targetType && r.targetId === from.targetId,
       );
       const stands =
         now !== undefined &&
-        (scope.owner === null || ownedBy(now.pieces, scope.owner)) &&
         now.feedback === item.wire.feedback &&
         from.recordIds.every((id) => now.recordIds.includes(id));
       if (stands) kept.push(item);
@@ -340,8 +337,7 @@ type InsightPlan = {
 
 type ScopeProgress = {
   /**
-   * `repo:<host/owner/repo>|team`, `repo:<host/owner/repo>|people:<user ids>`
-   * (D49: one audience per scope), or `personal:<user id>`.
+   * `repo:<host/owner/repo>` or `personal:<user id>`.
    */
   key: string;
   repo: string | null;
@@ -402,7 +398,6 @@ type RejectedFeedback = {
     feedback: string;
   };
   from: {
-    scope: DreamerScope;
     repo: string | null;
     targetType: DreamerDismissedIntent["targetType"];
     targetId: string;
@@ -438,8 +433,6 @@ type SinkContext = {
   corpus: { eligible_pieces: number; uploaders: number };
   weight: Record<string, never>;
   team_people: number;
-  /** D49: a personal scope's people, each of whose evidence every proposal cites. */
-  people?: string[];
   batch_budget: number;
   dismissals: DismissedIntent[];
   dismissed_fingerprints: string[];
@@ -695,7 +688,6 @@ async function planScopes(params: {
     {
       repo: string | null;
       owner: string | null;
-      people: string[] | null;
       stats: CorpusAnswer["stats"];
       insights: InsightEvidence[];
     }
@@ -708,7 +700,6 @@ async function planScopes(params: {
       owner: string | null;
       scope: CorpusScope;
       workflow: "repo_scoped" | "personal_only";
-      feedback: Array<[DreamerScope, string | null]>;
     }> = [];
     if (insight.repo) {
       candidates.push({
@@ -717,10 +708,6 @@ async function planScopes(params: {
         owner: null,
         scope: { repo: insight.repo },
         workflow: "repo_scoped",
-        feedback: [
-          ["team", insight.repo],
-          ["personal", insight.repo],
-        ],
       });
     }
     if (insight.owners.length === 1) {
@@ -730,7 +717,6 @@ async function planScopes(params: {
         owner: insight.owners[0],
         scope: { personal: insight.owners[0] },
         workflow: "personal_only",
-        feedback: [["personal", insight.repo]],
       });
     }
     let plan: InsightPlan | null = null;
@@ -751,16 +737,10 @@ async function planScopes(params: {
       ) as { weight: number; budget: number };
       // A dismissed proposal leaves other changes of the insight open: the
       // sink holds that intent back at resolve_target.
-      const dismissed = (
-        await Promise.all(
-          candidate.feedback.map(([scope, repo]) => feedback.get(scope, repo)),
-        )
-      ).some((f) =>
-        f.dismissed.some(
-          (d) =>
-            d.targetType === "insight" &&
-            sameIntentByPieces(d.pieces.map(dreamerPieceId), insight.pieces),
-        ),
+      const dismissed = (await feedback.get(insight.repo)).dismissed.some(
+        (d) =>
+          d.targetType === "insight" &&
+          sameIntentByPieces(d.pieces.map(dreamerPieceId), insight.pieces),
       );
       const verdict = JSON.parse(
         eligibility(
@@ -778,31 +758,22 @@ async function planScopes(params: {
         ),
       ) as { eligible: Audience } | { ineligible: string };
       if ("eligible" in verdict) {
-        // D49: one agent per audience, so none reads evidence of people
-        // outside the audience of what it writes: the team's insights
-        // together, each group of people's personal ones on their own.
-        const people =
-          verdict.eligible === "team" ? null : [...insight.owners].sort();
-        const audience = people ? `people:${people.join(",")}` : "team";
-        const key =
-          candidate.workflow === "personal_only"
-            ? candidate.key
-            : `${candidate.key}|${audience}`;
+        // D50: one agent per repository, whatever its insights' people;
+        // the sink keeps a change of too few people out of the repository.
         plan = {
           weight: weighed.weight,
           budget: weighed.budget,
           audience: verdict.eligible,
-          scope: key,
+          scope: candidate.key,
         };
-        const scope = scopes.get(key) ?? {
+        const scope = scopes.get(candidate.key) ?? {
           repo: candidate.repo,
           owner: candidate.owner,
-          people,
           stats: answer.stats,
           insights: [],
         };
         scope.insights.push(insight);
-        scopes.set(key, scope);
+        scopes.set(candidate.key, scope);
         break;
       }
       plan ??= {
@@ -829,7 +800,6 @@ async function planScopes(params: {
     const fed = await scopeFeedback({
       feedback,
       repo: scope.repo,
-      owner: scope.owner,
       insights: scope.insights,
     });
     const { kept, dropped } = withinInputBudget(scope.insights, plans);
@@ -857,12 +827,20 @@ async function planScopes(params: {
         };
       }
     }
-    const personal = scope.owner
-      ? await personalSetup({
-          organizationId: run.organizationId,
-          owner: scope.owner,
-        })
-      : null;
+    // A repository scope's insights of too few people for the team can
+    // still go to their person's own setup.
+    const owners = scope.owner
+      ? [scope.owner]
+      : unique(
+          kept
+            .filter((insight) => plans[insight.id].audience === "personal")
+            .flatMap((insight) => insight.owners),
+        ).sort();
+    const setups = await Promise.all(
+      owners.map((owner) =>
+        personalSetup({ organizationId: run.organizationId, owner }),
+      ),
+    );
     const budget = Math.max(
       0,
       ...kept.map((insight) => plans[insight.id].budget),
@@ -890,15 +868,15 @@ async function planScopes(params: {
         },
         weight: {},
         team_people: teamPeople,
-        ...(scope.people ? { people: scope.people } : {}),
         batch_budget: budget,
         dismissals: fed.dismissals,
         dismissed_fingerprints: [],
         checkout: null,
-        personal:
-          personal && scope.owner ? { [scope.owner]: personal.inventory } : {},
+        personal: Object.fromEntries(
+          owners.map((owner, k) => [owner, setups[k].inventory]),
+        ),
         documented: [],
-        frozen: personal?.frozen ?? [],
+        frozen: setups.flatMap((setup) => setup.frozen),
       },
       input: {
         corpus_stats: {
@@ -974,8 +952,8 @@ function withinInputBudget(
     );
     let cut = insight;
     while (size(cut) > limit) {
-      // The oldest evidence goes first, but never a person's last: a scope
-      // of people takes drafts that cite each of them.
+      // The oldest evidence goes first, but never a person's last: how many
+      // people it comes from decides where a change of it may go.
       const at = newest.findLastIndex((entry, k) =>
         newest.some((other, j) => j !== k && other.person === entry.person),
       );
@@ -1001,22 +979,21 @@ type CorpusAnswer = {
   frictions: Array<{ tool_errors: number; user_interruptions: number }>;
 };
 
-/** The labels of the organization, fetched once per (scope, repo). */
+/** The labels of the organization, fetched once per canonical repo. */
 class FeedbackCache {
   private readonly cache = new Map<string, Promise<DreamerCuratorFeedback>>();
   constructor(
     private readonly organizationId: string,
-    /** Rejected edits kept per (scope, repo); the default when absent. */
+    /** Rejected edits kept per repo; the default when absent. */
     private readonly limit?: number,
   ) {}
 
-  get(scope: DreamerScope, repo: string | null) {
-    const key = `${scope}|${repo ?? ""}`;
+  get(repo: string | null) {
+    const key = repo ?? "";
     let found = this.cache.get(key);
     if (!found) {
       found = dreamerFeedback.forCuratorScope({
         organizationId: this.organizationId,
-        scope,
         canonicalRepo: repo,
         limit: this.limit,
       });
@@ -1027,37 +1004,28 @@ class FeedbackCache {
 }
 
 /**
- * The scope's dismissals for the sink and its rejected edits for the agent.
- * A repository scope reads the team's feedback on the repository; a person's
- * scope only feedback on items that cite that person's pieces alone, so no
- * one's personal findings reach another person's curator.
+ * The scope's dismissals for the sink and its rejected edits for the agent:
+ * the organization's feedback on the scope's repository, or on the
+ * repositories (or none) of a person's insights.
  */
 async function scopeFeedback(params: {
   feedback: FeedbackCache;
   repo: string | null;
-  owner: string | null;
   insights: InsightEvidence[];
 }) {
-  const { feedback, repo, owner, insights } = params;
-  const sources: Array<[DreamerScope, string | null]> = repo
-    ? [
-        ["team", repo],
-        ["personal", repo],
-      ]
-    : unique(insights.map((insight) => insight.repo ?? "")).map((r) => [
-        "personal",
-        r || null,
-      ]);
-  const ownedByOwner = (pieces: DreamerPieceRef[]) =>
-    owner !== null && ownedBy(pieces, owner);
+  const { feedback, repo, insights } = params;
+  const sources = repo
+    ? [repo]
+    : unique(insights.map((insight) => insight.repo ?? "")).map(
+        (r) => r || null,
+      );
 
   const dismissals: DismissedIntent[] = [];
   const rejected: RejectedFeedback[] = [];
   const dismissedInsights: string[] = [];
-  for (const [scope, sourceRepo] of sources) {
-    const found = await feedback.get(scope, sourceRepo);
+  for (const sourceRepo of sources) {
+    const found = await feedback.get(sourceRepo);
     for (const item of found.dismissed) {
-      if (owner !== null && !ownedByOwner(item.pieces)) continue;
       // A dismissed insight stands for every kind of change.
       const kinds = item.changeKind ? [item.changeKind] : [...CHANGE_KINDS];
       const destination = dismissedDestination(item, sourceRepo);
@@ -1071,11 +1039,7 @@ async function scopeFeedback(params: {
       }
       if (item.targetType === "insight") dismissedInsights.push(item.targetId);
     }
-    // The model reads only the team's reasons in a repository, and only the
-    // owner's own in a person's scope.
-    if (owner === null && scope !== "team") continue;
     for (const item of found.rejected) {
-      if (owner !== null && !ownedByOwner(item.pieces)) continue;
       rejected.push({
         wire: {
           change: item.changeKind,
@@ -1083,7 +1047,6 @@ async function scopeFeedback(params: {
           feedback: item.feedback,
         },
         from: {
-          scope,
           repo: sourceRepo,
           targetType: item.targetType,
           targetId: item.targetId,
@@ -1097,11 +1060,6 @@ async function scopeFeedback(params: {
     rejected,
     dismissedInsights: unique(dismissedInsights),
   };
-}
-
-/** The pieces are all the person's, and there is one. */
-function ownedBy(pieces: DreamerPieceRef[], owner: string): boolean {
-  return pieces.length > 0 && pieces.every((piece) => piece.userId === owner);
 }
 
 /**
@@ -1189,8 +1147,8 @@ async function curateScope(params: {
   chat: CuratorChatParams;
   save: () => Promise<void>;
   signal: AbortSignal;
-  /** The submission in flight per shared ledger: one at a time each. */
-  ledgerWrites: Map<string, Promise<unknown>>;
+  /** The run's last submission: one at a time, on the shared ledger. */
+  ledgerWrites: { last: Promise<unknown> };
 }): Promise<void> {
   const { run, scope, save } = params;
   if (!scope.repo) return runScopeAgent(params, null);
@@ -1338,7 +1296,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
         index: CheckoutIndexJson;
       } | null;
       save: () => Promise<void>;
-      ledgerWrites: Map<string, Promise<unknown>>;
+      ledgerWrites: { last: Promise<unknown> };
     },
   ) {}
 
@@ -1390,7 +1348,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     args: ResolveTargetArgs,
     call: HostToolCall,
   ): Promise<ResolveTargetResult> {
-    const target = this.sinkTarget(args.target);
+    const target = this.sinkTarget(args.target, args.citations);
     // A target is frozen in memory only: a resumed run reads it again at
     // the pinned commit, so a later submission checks against its base.
     const unreadable =
@@ -1479,7 +1437,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const reject = (reason: string) =>
       finish({ status: "rejected", reason }, null, null);
 
-    const target = this.sinkTarget(args.target);
+    const target = this.sinkTarget(args.target, args.citations);
     if (typeof target === "string") return reject(target);
     // A resumed run may reach a submission before it names the target again.
     await this.freeze(target);
@@ -1502,8 +1460,8 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     };
     const unsearched = await this.lookUp(draft.grounding);
     if (unsearched) return reject(unsearched);
-    // Scopes of other audiences may edit the same files: their accepted
-    // edits count against this one until its receipt is kept.
+    // Other scopes may edit the same files: their accepted edits count
+    // against this one until its receipt is kept.
     return this.writingLedger(async () => {
       const before = this.ledger();
       const outcome = JSON.parse(
@@ -1587,10 +1545,23 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     );
   }
 
-  /** The agent names a target; the scope says whose repository or home it is in. */
-  private sinkTarget(target: ResolveTargetArgs["target"]): CoreTarget | string {
+  /**
+   * The agent names a target; the scope says whose repository it is in, and
+   * a person's scope whose home. In a repository scope a personal target is
+   * the home of the one person the citations come from.
+   */
+  private sinkTarget(
+    target: ResolveTargetArgs["target"],
+    citations: string[],
+  ): CoreTarget | string {
     const { scope, repo } = this.params;
     const inRepo = scope.repo && repo ? scope.repo : null;
+    const cited = unique(
+      citations.flatMap((piece) => scope.context.citations[piece]?.owner ?? []),
+    );
+    const owner = scope.owner ?? (cited.length === 1 ? cited[0] : null);
+    const noOwner =
+      "foreign_evidence: a personal target cites one person's evidence only";
     switch (target.kind) {
       case "repo_file":
         return inRepo
@@ -1601,17 +1572,15 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
           ? { kind: "repo_skill", repo: inRepo, skill_path: target.skill_path }
           : "no_checkout: this scope has no repository";
       case "personal_settings":
-        return scope.owner
-          ? { kind: "personal_settings", owner: scope.owner, path: target.path }
-          : "no_personal_inventory: personal targets belong to a person's own scope";
+        return owner
+          ? { kind: "personal_settings", owner, path: target.path }
+          : noOwner;
       case "personal_skill":
-        return scope.owner
-          ? { kind: "personal_skill", owner: scope.owner, name: target.name }
-          : "no_personal_inventory: personal targets belong to a person's own scope";
+        return owner
+          ? { kind: "personal_skill", owner, name: target.name }
+          : noOwner;
       case "personal_rule":
-        return scope.owner
-          ? { kind: "personal_rule", owner: scope.owner }
-          : "no_personal_inventory: personal targets belong to a person's own scope";
+        return owner ? { kind: "personal_rule", owner } : noOwner;
     }
   }
 
@@ -1702,9 +1671,7 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       ...scope.context,
       // Older states pinned no insights: every insight of the scope stands.
       insights: scope.context.insights ?? insightPieces(scope.input),
-      citations: scope.owner
-        ? withEvidence(scope.context.citations, scope.input)
-        : scope.context.citations,
+      citations: withEvidence(scope.context.citations, scope.input),
       checkout: repo
         ? { ...repo.index.checkout, facts: [...this.facts] }
         : null,
@@ -1714,41 +1681,26 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   }
 
   /**
-   * The fit ledger of every scope that writes to this scope's files: the
-   * scopes of one repository at one commit, whatever their audience. Each
-   * keeps only its own accepted edits, so a resumed or replayed scope adds
-   * exactly what its kept receipts accepted. The other scopes' edits only
-   * count against the budget and the anchors; their text never reaches this
-   * agent.
+   * The fit ledger of the run's scopes together: a person's own files can
+   * take edits from their scope and from a repository's. Each scope keeps
+   * only its own accepted edits, so a resumed or replayed scope adds exactly
+   * what its kept receipts accepted. The other scopes' edits only count
+   * against the budget and the anchors; their text never reaches this agent.
    */
   private ledger(): CoreLedger {
     const { state, scope } = this.params;
-    const sharing =
-      scope.repo && scope.checkout
-        ? (state.curator?.scopes ?? []).filter(
-            (other) =>
-              other.repo === scope.repo &&
-              other.checkout?.commitSha === scope.checkout?.commitSha,
-          )
-        : [scope];
-    return mergedLedger(sharing.map(scopeLedger));
+    return mergedLedger((state.curator?.scopes ?? [scope]).map(scopeLedger));
   }
 
   private ownLedger(): CoreLedger {
     return scopeLedger(this.params.scope);
   }
 
-  /** `work`, after every earlier submission to the same shared ledger. */
+  /** `work`, after every earlier submission to the shared ledger. */
   private writingLedger<T>(work: () => Promise<T>): Promise<T> {
-    const { scope, ledgerWrites } = this.params;
-    const key =
-      scope.repo && scope.checkout
-        ? `${scope.repo}@${scope.checkout.commitSha}`
-        : scope.key;
-    const next = (ledgerWrites.get(key) ?? Promise.resolve())
-      .catch(() => {})
-      .then(work);
-    ledgerWrites.set(key, next);
+    const { ledgerWrites } = this.params;
+    const next = ledgerWrites.last.catch(() => {}).then(work);
+    ledgerWrites.last = next;
     return next;
   }
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, type SQL, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import type {
   DreamerChangeKind,
@@ -7,25 +7,15 @@ import type {
   DreamerScope,
 } from "@/types/dreamer";
 import { type DreamerPieceId, proposalRecordIds } from "./dreamer-evidence";
-import { insightTeam, proposalTeam } from "./dreamer-visibility";
 
 /**
- * What people said `bad` to, for the Curator of one (scope, canonical repo).
- * It is the organization's, never one person's: everyone's dismissals in that
- * scope count. A label from before labels kept their item's scope is left
- * out: where it belongs is unknown.
- *
- * The text of a rejection (the item's and the reason) reaches the Curator's
- * agent, whose proposal others read: in the `team` scope it is kept only
- * while its item is still the team's now (`insightTeam`, `proposalTeam`),
- * not as it was when labeled. An item that became personal (its evidence was
- * withdrawn) or is gone gives none; its dismissal, which carries pieces
- * only, still counts.
+ * What people said `bad` to on one canonical repo (or on none), for the
+ * Curator: the organization's, never one person's. A label from before
+ * labels kept what their item was is left out: where it belongs is unknown.
  */
 export const dreamerFeedback = {
   async forCuratorScope(params: {
     organizationId: string;
-    scope: DreamerScope;
     canonicalRepo: string | null;
     /** How many rejected edits to keep, the newest first. */
     limit?: number;
@@ -33,11 +23,10 @@ export const dreamerFeedback = {
     const labels = schema.dreamerLabelsTable;
     const proposals = schema.dreamerProposalsTable;
     const insights = schema.dreamerInsightsTable;
-    // A legacy label (scope null) matches no scope.
     const inScope = and(
       eq(labels.organizationId, params.organizationId),
       eq(labels.label, "bad"),
-      eq(labels.scope, params.scope),
+      isNotNull(labels.scope),
       sameRepo(labels.canonicalRepo, params.canonicalRepo),
     );
     const rows = await db
@@ -50,10 +39,6 @@ export const dreamerFeedback = {
         changeKind: proposals.changeKind,
         proposalTarget: proposals.target,
         insightWhat: insights.what,
-        targetTeam: sql<boolean>`coalesce(case ${labels.targetType}
-          when 'insight' then ${insights.id} is not null and ${insightTeam()}
-          when 'proposal' then ${proposals.id} is not null and ${proposalTeam()}
-        end, false)`,
         recordIds: sql<string[]>`coalesce(case ${labels.targetType}
           when 'insight' then (
             select array_agg(distinct fie.record_id::text order by fie.record_id::text)
@@ -108,7 +93,6 @@ export const dreamerFeedback = {
           : [],
       ),
       rejected: rows
-        .filter((row) => params.scope !== "team" || row.targetTeam)
         .slice(0, params.limit ?? REJECTED_EDITS_LIMIT)
         .map((row) => ({
           targetType: row.targetType,
@@ -180,9 +164,9 @@ export type DreamerRejectedEdit = {
 };
 
 export type DreamerCuratorFeedback = {
-  /** Every dismissal of the scope that cites pieces. */
+  /** Every dismissal on the repo that cites pieces. */
   dismissed: DreamerDismissedIntent[];
-  /** The newest rejections of the scope (all with `limit` Infinity), the newest first. */
+  /** The newest rejections on the repo (all with `limit` Infinity), the newest first. */
   rejected: DreamerRejectedEdit[];
 };
 

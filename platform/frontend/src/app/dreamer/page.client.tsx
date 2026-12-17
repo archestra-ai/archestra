@@ -61,11 +61,11 @@ export default function DreamerPage() {
     (tab === "proposals" ? pickedRunId !== undefined : runId !== latestRunId);
   const clearFilters = () => setFilters({ owner: null, run: null });
   // A person to pick is offered only to a dreamer admin; a record is never
-  // shared, so the records tab has no Shared.
+  // the team's, so the records tab has no Team.
   const ownerItems = [
     { value: OWNER_ALL, label: "All" },
     { value: "mine", label: "Mine" },
-    ...(tab === "records" ? [] : [{ value: "shared", label: "Shared" }]),
+    ...(tab === "records" ? [] : [{ value: "shared", label: "Team" }]),
     ...(admin
       ? (people.data?.people ?? [])
           .filter((person) => person.userId !== people.data?.userId)

@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { dreamerFeedback } from "@/models/dreamer-feedback";
-import { dreamerService } from "@/services/dreamer";
 import { describe, expect, test } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 import type {
@@ -216,19 +215,10 @@ describe("proposals up for review, and what their labels feed back", () => {
         citations: [cite(ctx.bob, "b1")],
       });
 
-      expect(await ids(ctx.alice)).toEqual([hers]);
-      expect(await ids(ctx.bob)).toEqual([his]);
-      // A dreamer admin sees both: each still stands.
-      const forAdmin = await dreamerService.listProposals({
-        caller: {
-          userId: ctx.admin.id,
-          organizationId: ctx.organizationId,
-          admin: true,
-        },
-      });
-      expect(forAdmin.map((item) => item.id).sort()).toEqual(
-        [hers, his].sort(),
-      );
+      // Each still stands, for everyone.
+      for (const user of [ctx.alice, ctx.carol]) {
+        expect(await ids(user)).toEqual([hers, his].sort());
+      }
     });
 
     test("the owner filter narrows what is up for review", async () => {
@@ -250,7 +240,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       });
 
       expect(await ids(ctx.alice, "/api/dreamer/proposals?owner=mine")).toEqual(
-        [mine],
+        [newer, mine].sort(),
       );
       expect(
         await ids(ctx.alice, "/api/dreamer/proposals?owner=shared"),
@@ -292,7 +282,7 @@ describe("proposals up for review, and what their labels feed back", () => {
         pieces: snapshot([ctx.bob, "b1"], [ctx.alice, "s1"]),
       });
 
-      // Bob's piece is withdrawn: the proposal is Alice's alone now.
+      // Bob's piece is withdrawn: the proposal rests on Alice's alone now.
       await db.insert(schema.dreamerTombstonesTable).values({
         organizationId: ctx.organizationId,
         userId: ctx.bob.id,
@@ -304,7 +294,7 @@ describe("proposals up for review, and what their labels feed back", () => {
           .statusCode,
       ).toBe(200);
       expect(await stored(proposal)).toEqual({
-        scope: "personal",
+        scope: "team",
         canonicalRepo: REPO,
         pieces: snapshot([ctx.alice, "s1"]),
       });
@@ -353,7 +343,7 @@ describe("proposals up for review, and what their labels feed back", () => {
   });
 
   describe("dreamerFeedback", () => {
-    test("feeds back the bad labels of the scope and repo asked for, of everyone, the newest first", async () => {
+    test("feeds back the bad labels on the repo asked for, of every scope and everyone, the newest first", async () => {
       await sendSessions();
       await ctx.send(ctx.alice, [
         { sessionId: "o1", repo: "git@github.com:acme/other.git" },
@@ -413,7 +403,6 @@ describe("proposals up for review, and what their labels feed back", () => {
 
       const feedback = await dreamerFeedback.forCuratorScope({
         organizationId: ctx.organizationId,
-        scope: "team",
         canonicalRepo: REPO,
       });
 
@@ -441,6 +430,16 @@ describe("proposals up for review, and what their labels feed back", () => {
         },
         {
           targetType: "proposal",
+          targetId: personal,
+          changeKind: "rule",
+          target: "CLAUDE.md",
+          feedback: "Mine, and wrong",
+          pieces: pieces([ctx.alice, "s3"]),
+          recordIds: await recordIds([ctx.alice, "s3"]),
+          labeledAt: expect.any(Date),
+        },
+        {
+          targetType: "proposal",
           targetId: rejected,
           changeKind: "rule",
           target: "CLAUDE.md",
@@ -460,67 +459,19 @@ describe("proposals up for review, and what their labels feed back", () => {
         },
         {
           targetType: "proposal",
+          targetId: personal,
+          changeKind: "rule",
+          target: "CLAUDE.md",
+          pieces: pieces([ctx.alice, "s3"]),
+        },
+        {
+          targetType: "proposal",
           targetId: rejected,
           changeKind: "rule",
           target: "CLAUDE.md",
           pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
         },
       ]);
-
-      const personalFeedback = await dreamerFeedback.forCuratorScope({
-        organizationId: ctx.organizationId,
-        scope: "personal",
-        canonicalRepo: REPO,
-      });
-      expect(personalFeedback.rejected.map((item) => item.targetId)).toEqual([
-        personal,
-      ]);
-    });
-
-    test("a team rejection reaches the team's Curator only while its item is still the team's", async () => {
-      await sendSessions();
-      const runId = await run();
-      const proposal = await propose({
-        runId,
-        changeKind: "rule",
-        citations: [cite(ctx.alice, "s1"), cite(ctx.bob, "b1")],
-      });
-      const insight = await ctx.makeInsight({
-        runId,
-        what: "Bob rebuilds his preview stack by hand",
-        entries: [
-          { recordId: await ctx.recordId(ctx.alice, "s2"), entryId: "p0" },
-          { recordId: await ctx.recordId(ctx.bob, "b2"), entryId: "p0" },
-        ],
-      });
-      await label(ctx.carol, "proposal", proposal, "bad", "Too vague");
-      await label(ctx.carol, "insight", insight, "bad", "Not a pattern");
-      const teamFeedback = () =>
-        dreamerFeedback.forCuratorScope({
-          organizationId: ctx.organizationId,
-          scope: "team",
-          canonicalRepo: REPO,
-        });
-      expect(
-        (await teamFeedback()).rejected.map((item) => item.targetId).sort(),
-      ).toEqual([insight, proposal].sort());
-
-      // Alice withdraws her evidence: both items are Bob's alone now.
-      for (const sessionId of ["s1", "s2"]) {
-        const deleted = await ctx.app.inject({
-          method: "DELETE",
-          url: `/api/dreamer/records/${await ctx.recordId(ctx.alice, sessionId)}`,
-          headers: ctx.as(ctx.alice),
-        });
-        expect(deleted.statusCode, deleted.body).toBe(200);
-      }
-
-      const feedback = await teamFeedback();
-      expect(feedback.rejected).toEqual([]);
-      // Their dismissals, which carry pieces only, still count.
-      expect(feedback.dismissed.map((item) => item.targetId).sort()).toEqual(
-        [insight, proposal].sort(),
-      );
     });
 
     test("an exact repeat is found by fingerprint in the organization and scope, whatever its label", async ({

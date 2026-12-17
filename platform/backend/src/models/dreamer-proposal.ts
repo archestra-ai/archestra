@@ -15,14 +15,13 @@ import {
   proposalPeople,
   proposalPeopleCount,
   proposalPieces,
-  proposalTeam,
   qualified,
 } from "./dreamer-visibility";
 
 class DreamerProposalModel {
   /**
-   * The proposals of the run (or of every run) the viewer may see. With an
-   * insight, those made from it: a lesson of theirs came from it.
+   * The proposals of the run (or of every run). With an insight, those made
+   * from it: a lesson of theirs came from it.
    */
   static async findAll(params: {
     viewer: DreamerViewer;
@@ -58,8 +57,7 @@ class DreamerProposalModel {
   }
 
   /**
-   * Every proposal of the organization's finished runs the viewer may see,
-   * with what tells whether a newer one supersedes it: its run's number, its
+   * Every proposal of the organization's finished runs, with what tells whether a newer one supersedes it: its run's number, its
    * intent and fingerprint, and its live citations' one canonical repo,
    * pieces and people. The owner filter does not narrow the rows (a proposal
    * the filter leaves out still supersedes); `ownerKept` says whether it
@@ -118,7 +116,7 @@ class DreamerProposalModel {
     );
   }
 
-  /** The proposal, when the viewer may see it. */
+  /** The proposal, when it is of the viewer's organization. */
   static async findById(params: { viewer: DreamerViewer; id: string }) {
     const [proposal] = await db
       .select(proposalColumns())
@@ -140,7 +138,6 @@ export default DreamerProposalModel;
 export type DreamerProposalIdentity = {
   runSeq: number;
   changeKind: DreamerChangeKind;
-  /** As it is read now. */
   scope: DreamerScope;
   /** The one canonical repo its live citations bind to, or null. */
   canonicalRepo: string | null;
@@ -155,10 +152,9 @@ export type DreamerProposalIdentity = {
 // === internal ===
 
 /**
- * A proposal as it is read: its scope is its audience now (see
- * `dreamerVisibility`), its repo only when all its citations bind to one,
- * and its body says that scope and holds no entry ids of the people it
- * cites.
+ * A proposal as it is read: its repo only when all its live citations bind
+ * to one, and its body says its scope and holds no entry ids of the people
+ * it cites.
  */
 function asRead<
   T extends {
@@ -186,7 +182,7 @@ function proposalColumns() {
     id: table.id,
     runId: table.runId,
     changeKind: table.changeKind,
-    scope: sql<DreamerScope>`case when ${proposalTeam()} then 'team' else 'personal' end`,
+    scope: table.scope,
     repo: table.repo,
     oneRepo: proposalOneRepo(),
     target: table.target,

@@ -1611,7 +1611,7 @@ The backend does not start when a window is set without an Enterprise license. E
 
 ## Dreamer
 
-Admins set the repositories the dreamer's curator may read on the Dreamer settings page. The GitHub App configured there reads only the repositories on the allowlist; with an empty allowlist it reads none, and the curator reads public github.com repositories anonymously. Anyone in the organization whose sessions mention a listed repository can see proposals derived from it.
+Admins set the repositories the dreamer's curator may read on the Dreamer settings page. The GitHub App configured there reads only the repositories on the allowlist; with an empty allowlist it reads none, and the curator reads public github.com repositories anonymously. Everyone in the organization can see the proposals derived from a listed repository.
 
 During the rolling deploy that upgrades to this version, the database accepts dreamer records and insight links from upgraded pods only. On pods still running the older version, a dreamer run mines no sessions and fails when it stores its output (or, with nothing to store, ends with nothing new), and uploading or deleting a dreamer record returns an error. Nothing is half written: once the rollout finishes, start the run again and retry the upload or deletion.
 

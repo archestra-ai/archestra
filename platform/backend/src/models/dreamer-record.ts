@@ -106,14 +106,10 @@ class DreamerRecordModel {
     return record?.pieceKey ?? null;
   }
 
-  /**
-   * The records among `ids` whose entries the viewer may see inside an item
-   * of the given scope.
-   */
+  /** The records among `ids` that items of the viewer's organization quote. */
   static async findEntrySources(params: {
     viewer: DreamerViewer;
     ids: string[];
-    team: boolean;
   }) {
     if (params.ids.length === 0) return [];
     return db
@@ -130,7 +126,6 @@ class DreamerRecordModel {
             schema.dreamerRecordsTable.organizationId,
             params.viewer.organizationId,
           ),
-          dreamerVisibility.entrySource(params.viewer, { team: params.team }),
         ),
       );
   }

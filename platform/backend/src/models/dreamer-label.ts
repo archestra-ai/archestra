@@ -11,7 +11,6 @@ import {
   insightTeam,
   proposalCanonicalRepo,
   proposalPieces,
-  proposalTeam,
 } from "./dreamer-visibility";
 
 /** One label per item, shared by everyone: the last writer's stands. */
@@ -125,9 +124,7 @@ function itemSnapshot(
         where ${schema.dreamerProposalsTable.id} = ${targetId}
       )`;
       return {
-        scope: sql<DreamerScope>`${proposal(
-          sql`case when ${proposalTeam()} then 'team' else 'personal' end`,
-        )}`,
+        scope: sql<DreamerScope>`${proposal(sql`${schema.dreamerProposalsTable.scope}`)}`,
         canonicalRepo: proposal(proposalCanonicalRepo()),
         pieces: proposal(proposalPieces({ promptHashes: true })),
       };

@@ -59,16 +59,8 @@ class DreamerInsightModel {
     return insight ?? null;
   }
 
-  /**
-   * Insights of a lesson or proposal the viewer already may see: they come
-   * with it, whatever their own scope. With a viewer, only those the viewer
-   * may see on their own (the insights behind a personal proposal).
-   */
-  static async findByIds(params: {
-    organizationId: string;
-    ids: string[];
-    viewer?: DreamerViewer;
-  }) {
+  /** The insights of the organization with these ids. */
+  static async findByIds(params: { organizationId: string; ids: string[] }) {
     if (params.ids.length === 0) return [];
     return db
       .select(insightColumns())
@@ -77,7 +69,6 @@ class DreamerInsightModel {
         and(
           inArray(schema.dreamerInsightsTable.id, params.ids),
           eq(schema.dreamerInsightsTable.organizationId, params.organizationId),
-          params.viewer ? dreamerVisibility.insight(params.viewer) : undefined,
         ),
       )
       .orderBy(
@@ -87,20 +78,19 @@ class DreamerInsightModel {
   }
 
   /**
-   * What the insights list shows of each insight, as the viewer may see it:
-   * its tasks, problems and sessions among the entries the viewer may see
-   * (as on the insight's page), the proposals made from it that the viewer
-   * may see, the sessions the run that last changed it went through, and
-   * the people all its entries come from. An insight with a `repo` is a team insight.
+   * What the insights list shows of each insight: its tasks, problems and
+   * sessions (as on the insight's page), the proposals made from it, the
+   * sessions the run that last changed it went through, and the people its
+   * entries come from.
    */
   static async findCounts(params: {
     viewer: DreamerViewer;
-    insights: Array<{ id: string; team: boolean }>;
+    ids: string[];
   }): Promise<Map<string, InsightCounts>> {
-    const { viewer, insights } = params;
+    const { viewer, ids } = params;
     const counts = new Map<string, InsightCounts>(
-      insights.map((insight) => [
-        insight.id,
+      ids.map((id) => [
+        id,
         {
           taskCount: 0,
           problemCount: 0,
@@ -111,11 +101,7 @@ class DreamerInsightModel {
         },
       ]),
     );
-    if (insights.length === 0) return counts;
-    const ids = insights.map((insight) => insight.id);
-    const teamIds = insights
-      .filter((insight) => insight.team)
-      .map((insight) => insight.id);
+    if (ids.length === 0) return counts;
 
     const entries = schema.dreamerInsightEntriesTable;
     const records = schema.dreamerRecordsTable;
@@ -148,12 +134,6 @@ class DreamerInsightModel {
           and(
             inArray(entries.insightId, ids),
             eq(records.organizationId, viewer.organizationId),
-            dreamerVisibility.entrySource(viewer, {
-              team:
-                teamIds.length === 0
-                  ? false
-                  : inArray(entries.insightId, teamIds),
-            }),
           ),
         )
         .groupBy(entries.insightId),
@@ -218,10 +198,7 @@ class DreamerInsightModel {
     return counts;
   }
 
-  /**
-   * The insight each entry of the record is in, among those the viewer may
-   * see: the oldest one when it is in several.
-   */
+  /** The insight each entry of the record is in: the oldest when several. */
   static async findForRecordEntries(params: {
     viewer: DreamerViewer;
     recordId: string;

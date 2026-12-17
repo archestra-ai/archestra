@@ -7,7 +7,7 @@ describe("GET /api/dreamer/insights", () => {
   const get = (user: { id: string }, url: string) =>
     ctx.app.inject({ method: "GET", url, headers: ctx.as(user) });
 
-  test("an insight from two people is shared (team); from one, personal and its person's only", async () => {
+  test("an insight from two people is the team's; from one, personal; everyone sees both", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
@@ -36,12 +36,18 @@ describe("GET /api/dreamer/insights", () => {
     ).toEqual({ [team]: "team", [personal]: "personal" });
 
     const carols = await get(ctx.carol, "/api/dreamer/insights");
-    expect(carols.json().map((item: { id: string }) => item.id)).toEqual([
-      team,
-    ]);
     expect(
-      (await get(ctx.carol, `/api/dreamer/insights/${personal}`)).statusCode,
-    ).toBe(404);
+      carols
+        .json()
+        .map((item: { id: string }) => item.id)
+        .sort(),
+    ).toEqual([team, personal].sort());
+    const read = await get(ctx.carol, `/api/dreamer/insights/${personal}`);
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json()).toMatchObject({
+      scope: "personal",
+      entries: [expect.objectContaining({ entryId: "p0", userName: "Alice" })],
+    });
   });
 
   test("a shared insight shows another person's entries to everyone in the organization", async () => {
@@ -103,7 +109,7 @@ describe("GET /api/dreamer/insights", () => {
     return { insightId, team, personal };
   }
 
-  test("the list counts the tasks, problems, sessions and proposals each viewer may see, and the people behind it", async () => {
+  test("the list counts the tasks, problems, sessions and proposals, and the people behind it", async () => {
     const { insightId } = await seedCountedInsight();
     const counts = async (user: { id: string }) => {
       const response = await get(user, "/api/dreamer/insights");
@@ -121,21 +127,18 @@ describe("GET /api/dreamer/insights", () => {
       };
     };
 
-    // The insight is shared, so everyone counts all its entries. The
-    // proposals' run went through 5 sessions (makeProposal). Its entries come
-    // from Alice and Bob.
-    const all = {
-      taskCount: 2,
-      problemCount: 1,
-      sessionsN: 2,
-      sessionsM: 5,
-      peopleCount: 2,
-    };
-    // Alice's and Bob's entries are behind both proposals.
-    expect(await counts(ctx.alice)).toEqual({ ...all, proposalCount: 2 });
-    expect(await counts(ctx.bob)).toEqual({ ...all, proposalCount: 2 });
-    // Carol has no entry in it: she counts only the team proposal.
-    expect(await counts(ctx.carol)).toEqual({ ...all, proposalCount: 1 });
+    // The proposals' run went through 5 sessions (makeProposal). Its entries
+    // come from Alice and Bob; Carol, who has none in it, counts the same.
+    for (const user of [ctx.alice, ctx.carol]) {
+      expect(await counts(user)).toEqual({
+        taskCount: 2,
+        problemCount: 1,
+        sessionsN: 2,
+        sessionsM: 5,
+        proposalCount: 2,
+        peopleCount: 2,
+      });
+    }
   });
 
   test("an insight whose run made no proposal has no session total", async () => {
@@ -158,7 +161,7 @@ describe("GET /api/dreamer/insights", () => {
     });
   });
 
-  test("an insight's page lists the proposals made from it that the viewer may see", async () => {
+  test("an insight's page lists the proposals made from it", async () => {
     const { insightId, team, personal } = await seedCountedInsight();
     const read = async (user: { id: string }) => {
       const response = await get(user, `/api/dreamer/insights/${insightId}`);
@@ -177,8 +180,7 @@ describe("GET /api/dreamer/insights", () => {
       body: { rule: "Check the runner image before rerunning CI." },
       label: null,
     });
-    expect(proposalIds(await read(ctx.carol))).toEqual([team]);
-    expect(proposalIds(await read(ctx.bob))).toEqual([team, personal].sort());
+    expect(proposalIds(await read(ctx.carol))).toEqual([team, personal].sort());
   });
 
   test("a run lists the insights it touched", async () => {
@@ -202,7 +204,7 @@ describe("GET /api/dreamer/insights", () => {
     );
   });
 
-  test("a person's filter keeps the insights that come from them alone", async () => {
+  test("a person's filter keeps the insights with an entry of theirs; shared keeps the team's", async () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.send(ctx.bob, [{ sessionId: "s2" }]);
     const s1 = await ctx.recordId(ctx.alice, "s1");
@@ -219,13 +221,15 @@ describe("GET /api/dreamer/insights", () => {
         { recordId: s2, entryId: "t0" },
       ],
     });
-    const idsFor = async (owner: string) =>
-      (await get(ctx.alice, `/api/dreamer/insights?owner=${owner}`))
+    const idsFor = async (user: { id: string }, owner: string) =>
+      (await get(user, `/api/dreamer/insights?owner=${owner}`))
         .json()
-        .map((item: { id: string }) => item.id);
+        .map((item: { id: string }) => item.id)
+        .sort();
 
-    expect(await idsFor("mine")).toEqual([alone]);
-    expect(await idsFor(ctx.alice.id)).toEqual([alone]);
-    expect(await idsFor("shared")).toEqual([together]);
+    expect(await idsFor(ctx.alice, "mine")).toEqual([alone, together].sort());
+    expect(await idsFor(ctx.carol, ctx.bob.id)).toEqual([together]);
+    expect(await idsFor(ctx.carol, "mine")).toEqual([]);
+    expect(await idsFor(ctx.carol, "shared")).toEqual([together]);
   });
 });

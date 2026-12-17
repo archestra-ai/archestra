@@ -43,7 +43,7 @@ export function itemHeader(params: {
     title: (
       <HeaderFact
         label="Type"
-        hint="Shared: for the whole team. Personal: for one person."
+        hint="Team: enough people back it for a change to a repository. Personal: for one person's own setup."
       >
         {SCOPE_LABELS[params.scope]} {params.kind}
       </HeaderFact>

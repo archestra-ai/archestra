@@ -1,6 +1,11 @@
 //! The sink: where a Curator's destination-agnostic `ProposalDraft` gets a destination, an
 //! audience and a budget, or is turned away. One validator for every scope.
 //!
+//! D50: how many people the cited evidence comes from decides where it may go, not who may read
+//! it. A repository change needs `team_people` of them: what fewer people showed is likely their
+//! own environment or habit, so it goes to their own setup (a personal destination, which only
+//! ever cites its owner) or nowhere.
+//!
 //! Two phases, so the paid write turn only starts on a valid destination:
 //! 1. `resolve(target, citations)`: bind the cited evidence to one repo (or one owner), compute
 //!    `w` and `B` from the live citations, apply eligibility and dismissals, and validate the
@@ -379,13 +384,8 @@ pub struct BatchContext {
     pub insights: BTreeMap<InsightId, BTreeSet<PieceKey>>,
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
-    /// Read as at least 2.
+    /// The people a repository change rests on, read as at least 2.
     pub team_people: u32,
-    /// D49: the people a personal scope was planned for, when it was. Its agent read their
-    /// evidence together, so whatever it writes goes to exactly them: a proposal to fewer could
-    /// carry what only the others' evidence showed.
-    #[serde(default)]
-    pub people: Option<BTreeSet<OwnerId>>,
     /// `max(B)` over the batch's insights: the cumulative cap per target.
     pub batch_budget: LineBudget,
     #[serde(default)]
@@ -598,9 +598,9 @@ pub enum Abstain {
     #[error("not eligible: {reason:?}")]
     Ineligible { reason: IneligibleReason },
     #[error(
-        "this scope's proposals go to exactly its people: cite each one's evidence, and only theirs"
+        "a repository change needs evidence of {needed} people, this has {people}: propose it to the person's own setup (a personal target citing only their evidence), or skip it"
     )]
-    NotScopePeople,
+    TooFewPeople { people: u32, needed: u32 },
     #[error("invalid context: {message}")]
     InvalidContext { message: String },
 }
@@ -649,8 +649,10 @@ pub enum Rejected {
     CitationOutsideInsights { piece: PieceKey },
     #[error("insight {insight:?} has no cited piece")]
     InsightNotCited { insight: InsightId },
-    #[error("insight {insight:?} has other people's evidence than the proposal's audience")]
-    MixedAudience { insight: InsightId },
+    #[error(
+        "insight {insight:?}: its cited evidence comes from too few people for a repository change"
+    )]
+    InsightTooFewPeople { insight: InsightId },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -771,6 +773,13 @@ pub fn resolve(
         },
     };
     let owners: BTreeSet<OwnerId> = pieces.iter().map(|(_, p)| p.owner.clone()).collect();
+    let needed = team_floor(ctx);
+    if let (Destination::Repo { .. }, true) = (&place.destination, count(owners.len()) < needed) {
+        return Err(Abstain::TooFewPeople {
+            people: count(owners.len()),
+            needed,
+        });
+    }
     let days: BTreeSet<Day> = pieces.iter().map(|(_, p)| p.day).collect();
     let support = Support {
         supporting: pieces.len() as u64,
@@ -837,11 +846,6 @@ pub fn resolve(
         Audience::Team => ScopeKey::Team,
         Audience::Personal => ScopeKey::Personal { owners },
     };
-    match (&ctx.people, &scope) {
-        (None, _) => {}
-        (Some(people), ScopeKey::Personal { owners }) if owners == people => {}
-        (Some(_), _) => return Err(Abstain::NotScopePeople),
-    }
     Ok(Resolved {
         target: target.clone(),
         destination: place.destination,
@@ -1101,6 +1105,11 @@ fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
+/// One person is never a team.
+fn team_floor(ctx: &BatchContext) -> u32 {
+    ctx.team_people.max(2)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Phase 2
 
@@ -1247,9 +1256,9 @@ pub fn submit(
 }
 
 /// The draft acts on named insights of the scope, with their evidence only: every cited piece
-/// is a named insight's, every named insight has a cited piece, and each named insight reaches
-/// the proposal's audience on its own cited pieces, so no one reads a proposal resting on an
-/// insight whose evidence is not theirs to see. The named insights, each once, in draft order.
+/// is a named insight's, every named insight has a cited piece, and for a repository change
+/// each named insight's own cited pieces come from enough people, so one person's quirk does not
+/// ride along a team's finding. The named insights, each once, in draft order.
 fn check_insights(
     draft: &ProposalDraft,
     fresh: &Resolved,
@@ -1289,18 +1298,17 @@ fn check_insights(
             piece: (*piece).clone(),
         });
     }
-    let team_floor = usize::try_from(ctx.team_people.max(2)).unwrap_or(usize::MAX);
+    // A personal destination cites its owner alone (`personal_inventory`).
+    if let ScopeKey::Personal { .. } = fresh.scope {
+        return Ok(ids);
+    }
     for (id, own) in per_insight {
         let owners: BTreeSet<&OwnerId> = own
             .iter()
             .filter_map(|p| ctx.citations.get(*p).map(|l| &l.owner))
             .collect();
-        let same = match &fresh.scope {
-            ScopeKey::Team => owners.len() >= team_floor,
-            ScopeKey::Personal { owners: all } => owners.len() == all.len(),
-        };
-        if !same {
-            return Err(Rejected::MixedAudience {
+        if count(owners.len()) < team_floor(ctx) {
+            return Err(Rejected::InsightTooFewPeople {
                 insight: id.clone(),
             });
         }
@@ -1745,7 +1753,6 @@ mod tests {
             },
             weight: WeightConfig::default(),
             team_people: 2,
-            people: None,
             batch_budget: LineBudget(60),
             dismissals: vec![],
             dismissed_fingerprints: BTreeSet::new(),
@@ -2131,34 +2138,81 @@ mod tests {
         );
     }
 
+    /// D50: one person's evidence never changes a repository, even one only they work in; it
+    /// may change their own setup.
     #[test]
-    fn single_user_evidence_is_personal() {
+    fn single_person_evidence_routes_only_to_their_own_setup() {
         let solo = BatchContext {
             corpus: CorpusStats {
                 eligible_pieces: 20,
                 uploaders: 1,
             },
+            insights: BTreeMap::from([(InsightId("i-a".into()), keyset(&["a1", "a2"]))]),
             ..ctx()
         };
-        let d = ProposalDraft {
+        let alices = |target: TargetRef, grounding: Vec<Grounding>| ProposalDraft {
             citations: keys(&["a1", "a2"]),
-            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
+            insight_ids: vec![InsightId("i-a".into())],
+            grounding,
+            ..draft(ChangeKind::Setup, target, append("x\n"))
         };
-        let routed = route(&d, &mut SinkLedger::default(), &solo).unwrap();
+        let to_repo = alices(
+            repo_file(".gitignore"),
+            ground(GroundingKind::Command, "pnpm enqueue"),
+        );
+        for ctx in [&solo, &ctx()] {
+            assert_eq!(
+                abstained(route(&to_repo, &mut SinkLedger::default(), ctx)),
+                Abstain::TooFewPeople {
+                    people: 1,
+                    needed: 2
+                }
+            );
+        }
+        let to_settings = alices(
+            TargetRef::PersonalSettings {
+                owner: owner("alice"),
+                path: "~/.claude/settings.json".into(),
+            },
+            ground(GroundingKind::Path, "~/.claude/settings.json"),
+        );
+        let routed = route(&to_settings, &mut SinkLedger::default(), &solo).unwrap();
         assert_eq!(routed.audience, Audience::Personal);
         assert_eq!(
-            resolve(&d.target, &d.citations, &SinkLedger::default(), &solo)
-                .unwrap()
-                .scope,
-            ScopeKey::Personal {
-                owners: BTreeSet::from([owner("alice")])
+            routed.destination,
+            Destination::Personal {
+                owner: owner("alice"),
+                path: pp("~/.claude/settings.json")
             }
         );
-        // In a shared repo, one person is not enough.
+    }
+
+    /// D50: the same edit is a team change once two people's evidence backs it, and stays out of
+    /// the repository with three people to a team.
+    #[test]
+    fn two_people_reach_the_repo_at_the_team_threshold() {
+        let d = ProposalDraft {
+            citations: keys(&["a1", "b1"]),
+            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx()).unwrap();
+        assert_eq!(routed.audience, Audience::Team);
         assert_eq!(
-            abstained(route(&d, &mut SinkLedger::default(), &ctx())),
-            Abstain::Ineligible {
-                reason: IneligibleReason::TooFewUsers
+            routed.destination,
+            Destination::Repo {
+                repo: repo(),
+                path: rp(".gitignore")
+            }
+        );
+        let three = BatchContext {
+            team_people: 3,
+            ..ctx()
+        };
+        assert_eq!(
+            abstained(route(&d, &mut SinkLedger::default(), &three)),
+            Abstain::TooFewPeople {
+                people: 2,
+                needed: 3
             }
         );
     }
@@ -2351,8 +2405,8 @@ mod tests {
         );
     }
 
-    /// Alice+Bob's insight is personal with three people to a team; naming it beside a real
-    /// team insight, or citing Carol's piece for it, never makes it a team proposal.
+    /// Alice+Bob's insight is short of a team with three people to one; naming it beside a real
+    /// team insight, or citing Carol's piece for it, never makes it a repository change.
     #[test]
     fn citations_bind_to_the_named_insights() {
         let mut ctx = ctx();
@@ -2363,6 +2417,7 @@ mod tests {
         ctx.insights = BTreeMap::from([
             (InsightId("ab".into()), keyset(&["a1", "b1"])),
             (InsightId("abc".into()), keyset(&["a2", "b1", "c1"])),
+            (InsightId("a".into()), keyset(&["a1"])),
         ]);
         let d = |ids: &[&str], cited: &[&str]| ProposalDraft {
             insight_ids: ids.iter().map(|i| InsightId((*i).into())).collect(),
@@ -2383,14 +2438,14 @@ mod tests {
         );
         assert_eq!(
             at(d(&["ab", "abc"], &["a2", "b1", "c1"])),
-            Err(Rejected::MixedAudience {
+            Err(Rejected::InsightTooFewPeople {
                 insight: InsightId("ab".into())
             })
         );
         assert_eq!(
-            at(d(&["ab", "abc"], &["a2", "c1"])),
+            at(d(&["abc", "a"], &["a2", "b1", "c1"])),
             Err(Rejected::InsightNotCited {
-                insight: InsightId("ab".into())
+                insight: InsightId("a".into())
             })
         );
         let team = at(d(&["abc"], &["a2", "b1", "c1"])).unwrap();
@@ -2551,35 +2606,6 @@ mod tests {
         // A lone name that no folder has is a fact of this repository.
         let env = rule(GroundingKind::Env, "ARCHESTRA_MIGRATION_BASE_REF");
         assert!(route(&env, &mut SinkLedger::default(), &ctx).is_ok());
-    }
-
-    /// D49 with four people to a team: an Alice+Bob+Carol insight has a scope of its own, and
-    /// what its agent writes goes to all three, never to two of them.
-    #[test]
-    fn a_people_scope_proposes_to_exactly_its_people() {
-        let mut ctx = ctx();
-        ctx.team_people = 4;
-        ctx.corpus.uploaders = 3;
-        ctx.citations
-            .insert(key("c1"), piece("carol", "2026-12-15", REPO_REMOTE));
-        ctx.insights = BTreeMap::from([(InsightId("abc".into()), keyset(&["a2", "b1", "c1"]))]);
-        ctx.people = Some(BTreeSet::from([
-            owner("alice"),
-            owner("bob"),
-            owner("carol"),
-        ]));
-        let d = |cited: &[&str]| ProposalDraft {
-            insight_ids: vec![InsightId("abc".into())],
-            citations: keys(cited),
-            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
-        };
-        assert_eq!(
-            abstained(route(&d(&["a2", "b1"]), &mut SinkLedger::default(), &ctx)),
-            Abstain::NotScopePeople
-        );
-        let all = route(&d(&["a2", "b1", "c1"]), &mut SinkLedger::default(), &ctx).unwrap();
-        assert_eq!(all.audience, Audience::Personal);
-        assert_eq!(all.citations.len(), 3);
     }
 
     #[test]

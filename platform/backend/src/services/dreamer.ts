@@ -52,8 +52,8 @@ type EntryRef = { recordId: string; entryId: string };
  * Dreamer: each person's CLI sends one record per coding session; a server
  * job (not part of this service yet) groups their tasks and problems into
  * insights, finds lessons in them and writes proposals. This service stores
- * the records and serves the chain to the people allowed to see it; the
- * visibility rule itself lives in `models/dreamer-visibility.ts`.
+ * the records and serves the chain to the organization; the visibility rule
+ * itself lives in `models/dreamer-visibility.ts`.
  */
 class DreamerService {
   /** Turned on per deployment. */
@@ -255,7 +255,7 @@ class DreamerService {
     const row = await DreamerInsightModel.findById({ viewer, id: params.id });
     if (!row) throw new ApiError(404, "Insight not found");
     const [[insight], proposalRows] = await Promise.all([
-      this.insightDetails({ viewer, rows: [row], team: row.team }),
+      this.insightDetails({ viewer, rows: [row] }),
       DreamerProposalModel.findAll({ viewer, insightId: row.id }),
     ]);
     const [counted] = await this.insightsWithCounts(viewer, [insight]);
@@ -268,8 +268,7 @@ class DreamerService {
   /**
    * With a run, its proposals. Without, what is up for review: the last
    * finished run's proposals, and the proposals of earlier runs nobody has
-   * labeled yet that no newer proposal supersedes. Only proposals the viewer
-   * may see supersede: one they may not see never hides one they may.
+   * labeled yet that no newer proposal supersedes.
    */
   async listProposals(params: {
     caller: DreamerCaller;
@@ -327,11 +326,7 @@ class DreamerService {
     const refs = await DreamerLessonModel.findEntryRefs(
       lessonRows.map((lesson) => lesson.id),
     );
-    const entries = await this.resolveEntries({
-      viewer,
-      refs,
-      team: row.scope === "team",
-    });
+    const entries = await this.resolveEntries({ viewer, refs });
     const lessons = lessonRows.map(({ insightIds, ...lesson }) => ({
       insightIds,
       lesson: {
@@ -345,16 +340,11 @@ class DreamerService {
     const insightIds = [
       ...new Set(lessonRows.flatMap((lesson) => lesson.insightIds)),
     ];
-    const team = row.scope === "team";
-    // An insight the viewer may not see on its own would name other
-    // people's work and repos: it stays out, behind a team proposal too (its
-    // other insights may keep it the team's after one went personal).
     const insights = await this.insightsWithLabels(
       viewer,
       await DreamerInsightModel.findByIds({
         organizationId: viewer.organizationId,
         ids: insightIds,
-        viewer,
       }),
     );
     const insightEntries = await this.resolveEntries({
@@ -362,7 +352,6 @@ class DreamerService {
       refs: await DreamerInsightModel.findEntryRefs(
         insights.map((insight) => insight.id),
       ),
-      team,
     });
     return {
       ...proposal,
@@ -430,21 +419,17 @@ class DreamerService {
     }
   }
 
-  /**
-   * Insights with their entries. Entries are shown as an item of the given
-   * scope lets the viewer see them (the item the viewer opened).
-   */
+  /** Insights with their entries. */
   private async insightDetails(params: {
     viewer: DreamerViewer;
     rows: InsightRow[];
-    team: boolean;
   }): Promise<Array<DreamerInsight & { entries: DreamerEntry[] }>> {
-    const { viewer, rows, team } = params;
+    const { viewer, rows } = params;
     const insights = await this.insightsWithLabels(viewer, rows);
     const refs = await DreamerInsightModel.findEntryRefs(
       rows.map((row) => row.id),
     );
-    const entries = await this.resolveEntries({ viewer, refs, team });
+    const entries = await this.resolveEntries({ viewer, refs });
     return insights.map((insight) => ({
       ...insight,
       entries: pickEntries(
@@ -461,10 +446,7 @@ class DreamerService {
   ): Promise<Array<T & Omit<DreamerInsightSummary, keyof DreamerInsight>>> {
     const counts = await DreamerInsightModel.findCounts({
       viewer,
-      insights: insights.map(({ id, scope }) => ({
-        id,
-        team: scope === "team",
-      })),
+      ids: insights.map(({ id }) => id),
     });
     return insights.map((insight) => {
       const found = counts.get(insight.id);
@@ -487,16 +469,14 @@ class DreamerService {
     );
   }
 
-  /** The tasks and problems the refs name, from records the viewer may see. */
+  /** The tasks and problems the refs name. */
   private async resolveEntries(params: {
     viewer: DreamerViewer;
     refs: EntryRef[];
-    team: boolean;
   }): Promise<Map<string, DreamerEntry>> {
     const records = await DreamerRecordModel.findEntrySources({
       viewer: params.viewer,
       ids: [...new Set(params.refs.map((ref) => ref.recordId))],
-      team: params.team,
     });
     const entries = new Map<string, DreamerEntry>();
     for (const ref of params.refs) {

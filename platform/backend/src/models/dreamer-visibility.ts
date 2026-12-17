@@ -12,12 +12,10 @@ import {
 } from "./dreamer-evidence";
 
 /**
- * Which items a list keeps: the shared ones ("shared"; no record is), or the
- * viewer's ("mine") or one person's (their user id). An insight is a
- * person's when all its entries are theirs: one shared with others is under
- * "shared", not under each of them. A proposal is under "shared" when its
- * audience is the team, else under each person it cites. A record is its
- * person's.
+ * Which items a list keeps: the team's ("shared"), or the viewer's ("mine")
+ * or one person's (their user id). An insight or a proposal is the team's
+ * when it is of the `team` scope, and a person's when it cites them. A
+ * record is its person's.
  */
 export type DreamerOwnerFilter = "mine" | "shared" | (string & {});
 
@@ -26,38 +24,27 @@ export type DreamerViewer = {
   userId: string;
   organizationId: string;
   /**
-   * One of `ARCHESTRA_DREAMER_ADMIN`: sees every record, insight and
-   * proposal, with other people's names anonymized.
+   * One of `ARCHESTRA_DREAMER_ADMIN`: sees every record, with other
+   * people's names anonymized.
    */
   admin?: boolean;
 };
 
 /**
- * What a viewer may see of dreamer data is decided here, and only here, by
- * whose records it comes from and by an item's scope; there are no dreamer
- * permissions and no teams.
+ * What a viewer may see of dreamer data is decided here, and only here
+ * (D50). The sessions it comes from are the team's already, so how many
+ * people an item rests on decides where a change may go (the sink), not who
+ * may read it.
  *
- * - A record is visible to the person whose session it is.
- * - A personal insight is visible to the people its entries (the tasks and
- *   problems it cites) come from; inside it each of them sees their own
- *   entries. A `team` (shared) one is visible to everyone in the
- *   organization, with all its entries. An insight's scope is `team` when
- *   its entries come from at least the organization's `teamPeople` threshold
- *   of people (the dreamer settings, read as at least 2).
- * - A proposal's audience comes from its citations as written (the
- *   snapshot), less the pieces retracted since; one not snapshotted yet reads
- *   them from its links, as the snapshot would. It is the team when they all
- *   bind to one known canonical repo and come from at least `teamPeople`
- *   people (at least 2); otherwise it is personal, visible only to the people
- *   it cites. The scope a proposal was stored with is not read: a team
- *   proposal of one person is that person's. Every read of a proposal (list,
- *   count, page, the proposals of an insight, its scope, its body) goes
- *   through `proposalTeam` and `proposalCites`.
- * - A dreamer admin (`ARCHESTRA_DREAMER_ADMIN`) sees every record, and every
- *   insight and proposal as if it were shared; the service anonymizes the
- *   names of other people for them.
- * - Lessons are read only inside a proposal, so the proposal's rule covers
- *   them.
+ * - A record is visible to the person whose session it is, and to a dreamer
+ *   admin (`ARCHESTRA_DREAMER_ADMIN`); the service anonymizes other people's
+ *   names for the admin.
+ * - Every insight, proposal and lesson of the organization, with all its
+ *   entries, is visible to everyone in it. Lessons are read only inside a
+ *   proposal.
+ * - A proposal's citations are read as written (the snapshot), less the
+ *   pieces withdrawn since; one not snapshotted yet reads them from its
+ *   links, as the snapshot would.
  */
 export const dreamerVisibility = {
   /** A row of the records table the viewer may read as a record. */
@@ -90,10 +77,11 @@ export const dreamerVisibility = {
   ): SQL | undefined {
     if (owner === undefined) return undefined;
     if (owner === "shared") return insightTeam();
-    return onlyRecordsOf(
-      insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
-      owner === "mine" ? viewer.userId : owner,
-    );
+    return sql`exists (
+      select 1 from ${schema.dreamerRecordsTable} orr
+      where orr.id in (${insightRecordIds(qualified(schema.dreamerInsightsTable.id))})
+        and orr.user_id = ${owner === "mine" ? viewer.userId : owner}
+    )`;
   },
 
   /** A row of the proposals table that the owner filter keeps. */
@@ -102,77 +90,37 @@ export const dreamerVisibility = {
     owner?: DreamerOwnerFilter,
   ): SQL | undefined {
     if (owner === undefined) return undefined;
-    if (owner === "shared") return proposalTeam();
-    return sql`(not ${proposalTeam()} and ${proposalCites(
-      owner === "mine" ? viewer.userId : owner,
-    )})`;
-  },
-
-  /**
-   * A row of the records table whose entries the viewer may see inside an
-   * item of the given scope. `team` may be a condition on the joined item
-   * row, for a query over items of both scopes.
-   */
-  entrySource(viewer: DreamerViewer, params: { team: boolean | SQL }): SQL {
-    const team =
-      typeof params.team === "boolean"
-        ? params.team
-          ? sql`true`
-          : sql`false`
-        : params.team;
-    return entryOwnerVisible(viewer, {
-      owner: qualified(schema.dreamerRecordsTable.userId),
-      team,
-    });
+    if (owner === "shared")
+      return eq(schema.dreamerProposalsTable.scope, "team");
+    return proposalCites(owner === "mine" ? viewer.userId : owner);
   },
 
   /** A row of the insights table the viewer may see. */
-  insight(viewer: DreamerViewer): SQL | undefined {
-    return and(
-      eq(schema.dreamerInsightsTable.organizationId, viewer.organizationId),
-      itemHasVisibleEntry(viewer, {
-        recordIds: insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
-        team: insightTeam(),
-      }),
+  insight(viewer: DreamerViewer): SQL {
+    return eq(
+      schema.dreamerInsightsTable.organizationId,
+      viewer.organizationId,
     );
   },
 
   /** A row of the proposals table the viewer may see. */
-  proposal(viewer: DreamerViewer): SQL | undefined {
-    return and(
-      eq(schema.dreamerProposalsTable.organizationId, viewer.organizationId),
-      viewer.admin
-        ? undefined
-        : sql`(${proposalTeam()} or ${proposalCites(viewer.userId)})`,
+  proposal(viewer: DreamerViewer): SQL {
+    return eq(
+      schema.dreamerProposalsTable.organizationId,
+      viewer.organizationId,
     );
   },
 };
 
 /**
  * Whether the insights row is a team insight: its entries come from at least
- * the organization's `teamPeople` threshold of people.
+ * the organization's `teamPeople` threshold of people, enough for a change
+ * to a repository.
  */
 export function insightTeam(): SQL<boolean> {
   return sql<boolean>`(${insightPeopleCount()} >= ${teamPeople(
     qualified(schema.dreamerInsightsTable.organizationId),
   )})`;
-}
-
-/**
- * Whether the proposals row's audience is the team: it was made for the team,
- * and its live citations still all bind to one known canonical repo and come
- * from at least `teamPeople` people (at least 2). Reading only ever narrows
- * the stored scope: a personal proposal stays personal.
- */
-export function proposalTeam(): SQL<boolean> {
-  return sql<boolean>`(${qualified(schema.dreamerProposalsTable.scope)} = 'team' and coalesce((
-    select count(distinct pc.user_id) >= ${teamPeople(
-      qualified(schema.dreamerProposalsTable.organizationId),
-    )}
-      and count(distinct pc.canonical_repo) = 1
-      and bool_and(pc.canonical_repo is not null)
-    from (${proposalCitations()}) pc
-  ), false))`;
 }
 
 /** Whether one of the proposals row's live citations is the person's. */
@@ -240,20 +188,14 @@ export function insightRepo(): SQL<string | null> {
   )`;
 }
 
-/**
- * How many people the entries of the insights row come from: all its
- * entries, not only those the viewer may see.
- */
+/** How many people the entries of the insights row come from. */
 export function insightPeopleCount(): SQL<number> {
   return peopleCount(
     insightRecordIds(qualified(schema.dreamerInsightsTable.id)),
   );
 }
 
-/**
- * How many people the proposals row's live citations come from: all of
- * them, not only those the viewer may see.
- */
+/** How many people the proposals row's live citations come from. */
 export function proposalPeopleCount(): SQL<number> {
   return sql<number>`(
     select count(distinct pc.user_id)::int from (${proposalCitations()}) pc
@@ -320,40 +262,6 @@ function proposalCitations(): SQL {
         pieceKey: sql`plr.session_id`,
         promptHashes: sql`plr.prompt_hashes`,
       })}`;
-}
-
-/** The item is shared, or one of the records among `recordIds` is the viewer's. */
-function itemHasVisibleEntry(
-  viewer: DreamerViewer,
-  params: { recordIds: SQL; team: SQL },
-): SQL {
-  return sql`(${params.team} or ${viewer.admin ? sql`true` : sql`false`} or exists (
-    select 1 from ${schema.dreamerRecordsTable} vr
-    where vr.id in (${params.recordIds})
-      and vr.user_id = ${viewer.userId}
-  ))`;
-}
-
-/**
- * An entry whose record belongs to `owner` is visible through an item when
- * the record is the viewer's or the item is shared (`team`).
- */
-function entryOwnerVisible(
-  viewer: DreamerViewer,
-  params: { owner: SQL; team: SQL },
-): SQL {
-  return sql`(${params.owner} = ${viewer.userId} or ${params.team} or ${viewer.admin ? sql`true` : sql`false`})`;
-}
-
-/** The records among `recordIds` all belong to `userId`, and there is one. */
-function onlyRecordsOf(recordIds: SQL, userId: string): SQL {
-  return sql`(exists (
-    select 1 from ${schema.dreamerRecordsTable} orr
-    where orr.id in (${recordIds}) and orr.user_id = ${userId}
-  ) and not exists (
-    select 1 from ${schema.dreamerRecordsTable} orr
-    where orr.id in (${recordIds}) and orr.user_id <> ${userId}
-  ))`;
 }
 
 /** How many people the records among `recordIds` belong to. */

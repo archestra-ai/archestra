@@ -85,7 +85,7 @@ const THRESHOLDS: { key: keyof DreamerThresholds; label: string }[] = [
   { key: "setupSessions", label: "Sessions a fix by a coding agent needs" },
   { key: "skillSessions", label: "Sessions a new skill needs" },
   { key: "skillDays", label: "Days a new skill needs" },
-  { key: "teamPeople", label: "People a shared change needs" },
+  { key: "teamPeople", label: "People a team change needs" },
 ];
 
 function SettingsForm({ settings }: { settings: DreamerSettings }) {

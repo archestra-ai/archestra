@@ -17,7 +17,7 @@ export const CHANGE_KIND_LABELS: Record<DreamerChangeKind, string> = {
 
 export const SCOPE_LABELS: Record<DreamerScope, string> = {
   personal: "Personal",
-  team: "Shared",
+  team: "Team",
 };
 
 /** The scopes in the order the UI lists them. */
@@ -168,7 +168,7 @@ export function proposalDiff(proposal: DreamerProposal): {
 
 /**
  * Which items a Dreamer list shows: all, "mine" (with an entry of mine),
- * "shared", or the user id of one person (a dreamer admin's pick).
+ * the team's ("shared"), or the user id of one person (a dreamer admin's pick).
  */
 export const OWNER_ALL = "all";
 
@@ -183,7 +183,7 @@ export function ownerQuery(
   tab: "records" | "items",
 ): string | undefined {
   if (owner === OWNER_ALL) return undefined;
-  // A record is never shared: that pick shows all records.
+  // A record is never the team's: that pick shows all records.
   if (tab === "records" && owner === "shared") return undefined;
   return owner;
 }

@@ -208,7 +208,8 @@ pub struct HostToolReply<R> {
     pub result: R,
 }
 
-/// Where a change would land. The host fills in the repo and the owner from the scope.
+/// Where a change would land. The host fills in the repo from the scope, and a personal
+/// target's owner from the scope or from the one person the citations come from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TargetRef {

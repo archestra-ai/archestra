@@ -376,31 +376,32 @@ function toolsSteps(
 /**
  * Codex keeps its sign-in in the keyring, or in a file when there is none.
  * `codex mcp logout` clears both, but fails on a Linux computer with no
- * keyring even when Codex holds no sign-in: there the file store alone is
- * cleared by a second step, and the first one's warning is all that shows.
+ * keyring even when Codex holds no sign-in. On Linux a step first clears
+ * the file store alone; then the keyring's step has no part, so its
+ * expected failure there is a line of the run and does not mark the tools
+ * as waiting for a step by hand.
  */
 function ownSignInSteps(
   ctx: SetupScriptContext,
   mcp: SetupScriptMcpSection,
 ): ConnectStep[] {
   const name = mcp.serverName;
-  const steps: ConnectStep[] = [
-    {
-      id: "codex.mcp.own-sign-in",
-      part: "tools",
-      type: "command",
-      argv: ["codex", "mcp", "logout", name],
-      onFailure: {
-        warn:
-          ctx.platform === "linux"
-            ? `Codex found no keyring to clear a sign-in to "${name}" from. A sign-in it keeps in a file is cleared next.`
-            : `Codex could not clear its own sign-in to "${name}". If Codex asks you to sign in, run codex mcp logout ${name}.`,
+  const byHand = (command: string) =>
+    `Codex could not clear its own sign-in to "${name}". If Codex asks you to sign in, run ${command}.`;
+  if (ctx.platform !== "linux") {
+    return [
+      {
+        id: "codex.mcp.own-sign-in",
+        part: "tools",
+        type: "command",
+        argv: ["codex", "mcp", "logout", name],
+        onFailure: { warn: byHand(`codex mcp logout ${name}`) },
+        undo: {},
       },
-      undo: {},
-    },
-  ];
-  if (ctx.platform === "linux") {
-    steps.push({
+    ];
+  }
+  return [
+    {
       id: "codex.mcp.own-sign-in.file",
       part: "tools",
       type: "command",
@@ -413,12 +414,22 @@ function ownSignInSteps(
         name,
       ],
       onFailure: {
-        warn: `Codex could not clear its own sign-in to "${name}". If Codex asks you to sign in, run codex -c mcp_oauth_credentials_store=file mcp logout ${name}.`,
+        warn: byHand(
+          `codex -c mcp_oauth_credentials_store=file mcp logout ${name}`,
+        ),
       },
       undo: {},
-    });
-  }
-  return steps;
+    },
+    {
+      id: "codex.mcp.own-sign-in",
+      type: "command",
+      argv: ["codex", "mcp", "logout", name],
+      onFailure: {
+        warn: `Codex found no keyring here to clear a sign-in to "${name}" from.`,
+      },
+      undo: {},
+    },
+  ];
 }
 
 function proxySteps(proxy: SetupScriptProxySection): ConnectStep[] {

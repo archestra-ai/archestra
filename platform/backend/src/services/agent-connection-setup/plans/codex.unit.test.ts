@@ -343,18 +343,22 @@ describe("buildCodexPlan", () => {
     expect(ids).not.toContain("codex.mcp.own-sign-in.file");
     // On Linux a desktop with a keyring keeps the sign-in there, and a
     // computer with no keyring keeps it in a file, where `codex mcp logout`
-    // fails as it reaches for the keyring: a second step clears the file.
+    // fails as it reaches for the keyring. A step of the tools clears the
+    // file; the keyring's step has no part, so that failure does not mark
+    // the tools as waiting for a step by hand.
     const linux = plan(context({ platform: "linux" }), {
       appVersion: "0.177.1",
     });
     const linuxIds = linux.steps.map((s) => s.id);
     expect(linuxIds.indexOf("codex.mcp.own-sign-in.file")).toBe(
-      linuxIds.indexOf("codex.mcp.own-sign-in") + 1,
+      linuxIds.indexOf("codex.mcp") + 1,
     );
-    const keyring = step(linux, "codex.mcp.own-sign-in", "command");
-    expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
-    expect(keyring.onFailure?.warn).toContain("cleared next");
-    expect(step(linux, "codex.mcp.own-sign-in.file", "command").argv).toEqual([
+    expect(linuxIds.indexOf("codex.mcp.own-sign-in")).toBe(
+      linuxIds.indexOf("codex.mcp.own-sign-in.file") + 1,
+    );
+    const file = step(linux, "codex.mcp.own-sign-in.file", "command");
+    expect(file.part).toBe("tools");
+    expect(file.argv).toEqual([
       "codex",
       "-c",
       "mcp_oauth_credentials_store=file",
@@ -362,6 +366,10 @@ describe("buildCodexPlan", () => {
       "logout",
       "prod_gateway",
     ]);
+    const keyring = step(linux, "codex.mcp.own-sign-in", "command");
+    expect(keyring.part).toBeUndefined();
+    expect(keyring.argv).toEqual(["codex", "mcp", "logout", "prod_gateway"]);
+    expect(keyring.onFailure?.warn).toContain("no keyring");
     // Without a grant Codex's own sign-in is the one in use.
     expect(plan(context()).steps.map((s) => s.id)).not.toContain(
       "codex.mcp.own-sign-in",

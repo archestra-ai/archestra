@@ -163,6 +163,14 @@ RUN apk add --no-cache \
    apk upgrade --no-cache bind openssl zlib expat sqlite-libs && \
    # CVE-2026-111497: libcurl links the shared Brotli decoder.
    apk add --no-cache --upgrade "brotli-libs>=1.2.1-r0" && \
+   # CVE-2026-119373, CVE-2026-119374: SQLite FTS5 overflows (HIGH) fixed in
+   # 3.54.1-r0. Alpine 3.23's aarch64 repository has not published that build
+   # yet, so fall back to edge's sqlite-libs. Without --upgrade, apk takes only
+   # sqlite-libs from edge (it needs only libc.musl) and keeps 3.23's musl.
+   { apk add --no-cache --upgrade "sqlite-libs>=3.54.1-r0" || \
+     apk add --no-cache \
+       --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main \
+       "sqlite-libs>=3.54.1-r0"; } && \
    # The pinned build can keep bind 9.20.26-r0 after Alpine publishes security
    # fixes. Require 9.20.30-r0 for CVE-2026-94300, CVE-2026-97313,
    # CVE-2026-96888 and CVE-2026-19630, invalidating the cached package layer.

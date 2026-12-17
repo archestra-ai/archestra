@@ -1,13 +1,15 @@
 "use client";
 
-// The last row of the reader's devices: the way to one more. In its order:
-// connect this computer, which has the app, then get the app, as a
-// download or with the CLI's one command.
+// The last row of the reader's devices: the way to one more. "Connect new
+// device" is a button that connects this computer, which has the app. At
+// the right the row gets the app: as a download, or with the CLI's one
+// command.
 
 import { Download, Plus, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { UnstyledButton } from "@/components/ui/unstyled-button";
 import { loginCommand } from "@/lib/mcp/mcp-bridge-command";
 import { cn } from "@/lib/utils/tailwind";
 import { ScriptBlock, useCopy } from "../connect-page-parts";
@@ -25,26 +27,33 @@ export function NewDeviceRow({ overview }: { overview: ConnectOverview }) {
     window.location.origin,
     programTargetOs(target) === "windows",
   );
+  const label = (
+    <>
+      {/* Where a device has its logo. */}
+      <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] border border-dashed text-muted-foreground">
+        <Plus aria-hidden className="size-5" />
+      </span>
+      <span className="font-semibold">Connect new device</span>
+    </>
+  );
   return (
     <TableRow className="hover:bg-transparent">
       <TableCell colSpan={2} className="px-6 py-4 md:px-6">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {/* Where a device has its logo. */}
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] border border-dashed text-muted-foreground">
-            <Plus aria-hidden className="size-5" />
-          </span>
-          <p className="font-semibold">Connect new device</p>
+          {connectLink ? (
+            // The row's own action: it connects this computer, which has
+            // the app. Its box shows only under the pointer, and it is as
+            // large as the row's content, which stays where a device's is.
+            <UnstyledButton
+              onClick={connect}
+              className="-m-2 flex items-center gap-3 rounded-xl border border-transparent p-2 pr-4 text-left transition-colors hover:border-border hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              {label}
+            </UnstyledButton>
+          ) : (
+            <div className="flex items-center gap-3">{label}</div>
+          )}
           <div className="ml-auto flex flex-wrap items-center gap-1">
-            {connectLink && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="mr-1"
-                onClick={connect}
-              >
-                Connect this computer
-              </Button>
-            )}
             {file && (
               <Button asChild variant="ghost" size="sm">
                 <a

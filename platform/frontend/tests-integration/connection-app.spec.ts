@@ -472,13 +472,15 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
     contentType: "image/png",
   });
 
-  // One more computer: the last row of the table. Connect this computer
-  // first, then the app as a download or with the CLI's command.
+  // One more computer: the last row of the table. Its button connects
+  // this computer; then the app as a download or with the CLI's command.
   const newDevice = devices.getByRole("row").last();
-  await expect(newDevice).toContainText("Connect new device");
+  await expect(
+    newDevice.getByRole("button", { name: "Connect new device" }),
+  ).toBeVisible();
   await expect(
     newDevice.getByRole("button", { name: "Connect this computer" }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(
     newDevice.getByRole("link", { name: "Download app" }),
   ).toHaveAttribute("href", "/api/archestra-cli/windows-x86_64");

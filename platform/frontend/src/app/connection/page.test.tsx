@@ -418,7 +418,7 @@ describe("ConnectPage (no connect request)", () => {
     expect(cells[1]).toHaveTextContent("Needs a step");
   });
 
-  it("ends the devices with a row for a new device: connect this computer first, then the app as a download or with the CLI", async () => {
+  it("ends the devices with a row for a new device: its button connects this computer, then the app as a download or with the CLI", async () => {
     mockApp({ manifest: appManifest() });
     mockConnected({ appSignedIn: true, clients: [] });
     mockDevices(["work-laptop"]);
@@ -446,7 +446,17 @@ describe("ConnectPage (no connect request)", () => {
             : 1,
         )
         .map((control) => control.textContent),
-    ).toEqual(["Connect this computer", "Download app", "CLI install"]);
+    ).toEqual(["Connect new device", "Download app", "CLI install"]);
+    // "Connect new device" connects this computer, which has the app.
+    await userEvent.click(
+      within(last).getByRole("button", { name: "Connect new device" }),
+    );
+    expect(
+      document.querySelector('iframe[src^="archestra://connect?url="]'),
+    ).not.toBeNull();
+    expect(
+      within(last).queryByRole("button", { name: "Connect this computer" }),
+    ).not.toBeInTheDocument();
     expect(
       within(last).getByRole("link", { name: "Download app" }),
     ).toHaveAttribute("href", "/api/archestra-cli/darwin-arm64/app");

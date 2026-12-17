@@ -27,6 +27,7 @@ pub mod grant;
 pub mod install;
 pub mod layout;
 pub mod links;
+pub(crate) mod pipes;
 pub mod program;
 pub mod rooms;
 pub mod sessions;

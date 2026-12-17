@@ -2,8 +2,9 @@
 //! to it, and `ok` back.
 //!
 //! - `archestra link` hands it a link that the OS gave;
-//! - a double-click that set up the computer asks it for the notification
-//!   of the setup;
+//! - a double-click that set up the computer tells it of the setup (a
+//!   tray icon of an earlier version shows a notification for it; this
+//!   one shows none);
 //! - `archestra uninstall` asks it to quit.
 //!
 //! Windows: a named pipe that takes no remote client. Its name has a random
@@ -22,10 +23,11 @@ use crate::layout;
 pub enum Message {
     /// An `archestra://` link to follow.
     Link(String),
-    /// Show the notification of a setup.
+    /// A setup ended. A tray icon of an earlier version shows a
+    /// notification for it; this one shows none.
     SetUp,
-    /// Say where the tray icon is: a person started it again while it
-    /// runs.
+    /// A person started the tray icon again while it runs. A tray icon of
+    /// an earlier version says where it is; this one shows nothing.
     Show,
     Quit,
 }

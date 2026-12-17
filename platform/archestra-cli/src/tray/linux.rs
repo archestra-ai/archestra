@@ -36,7 +36,7 @@ use zbus::{Connection, MatchRule, MessageStream, OwnedVariant};
 use self::desktop::Screen;
 pub(super) use self::desktop::{follow_here, open_terminal, tell};
 use self::menu::{ITEM_PATH, Item, MENU_PATH, Menu, MenuState, Update};
-use super::actions::{self, After, Desktop, Notice, Runs, Seams};
+use super::actions::{self, After, Runs, Seams};
 use super::badge;
 use super::brand;
 use super::child::ChildProgram;
@@ -163,7 +163,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
     };
     super::list_among_the_apps(home);
     super::start_the_bridge(home);
-    match show(home, args) {
+    match show(home) {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS
@@ -372,7 +372,7 @@ fn changed(changing: &AtomicBool, events: &UnboundedSender<Event>) {
 }
 
 /// Puts the icon on the bus and runs until Quit.
-fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
+fn show(home: &Path) -> io::Result<()> {
     let listener = Listener::bind(home)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -383,7 +383,7 @@ fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
         let conn = Connection::session().await.map_err(io::Error::other)?;
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").ok();
         let logos = freedesktop::shows_logos(desktop.as_deref());
-        serve(home, args, listener, conn, logos).await
+        serve(home, listener, conn, logos).await
     });
     // The runs in work go on as processes of their own.
     runtime.shutdown_timeout(Duration::from_secs(1));
@@ -391,20 +391,14 @@ fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
 }
 
 /// The tray icon on the bus of `conn`, until Quit.
-async fn serve(
-    home: &Path,
-    args: TrayArgs,
-    listener: Listener,
-    conn: Connection,
-    logos: bool,
-) -> io::Result<()> {
+async fn serve(home: &Path, listener: Listener, conn: Connection, logos: bool) -> io::Result<()> {
     let (events, mut inbox) = tokio::sync::mpsc::unbounded_channel();
     let changing = Arc::new(AtomicBool::new(false));
     let on_change = {
         let (changing, events) = (Arc::clone(&changing), events.clone());
         Box::new(move || changed(&changing, &events))
     };
-    let screen = Arc::new(Screen::of_tray(home, &conn, on_change).await);
+    let screen = Arc::new(Screen::of_tray(home, on_change));
     let sessions = screen.has_helper().then(|| {
         let events = events.clone();
         Watch::start(home, move || {
@@ -476,9 +470,6 @@ async fn serve(
     register(&conn, &name).await;
     listen(listener, events.clone());
     check_now_and_then(Arc::clone(&shared), woken);
-    if args.after_setup {
-        notify(&shared, actions::set_up_notice(home));
-    }
     info!("the tray icon runs");
 
     let mut timer = tokio::time::interval(REFRESH_INTERVAL);
@@ -521,8 +512,11 @@ async fn handle(shared: &Arc<Shared>, conn: &Connection, event: Event) -> bool {
             actions::follow_link(&link, seams);
             After::Nothing
         }),
-        Event::Message(Message::SetUp) => notify(shared, actions::set_up_notice(&shared.home)),
-        Event::Message(Message::Show) => notify(shared, actions::running_notice(&shared.home)),
+        // Programs of other versions still ask the tray icon to show
+        // itself: it runs, in the tray, and shows no notification.
+        Event::Message(Message::SetUp | Message::Show) => {
+            info!("asked to show itself: the tray icon runs");
+        }
         Event::Message(Message::Quit) | Event::Quit => return false,
         Event::Click(id) => match shared.action_of(id) {
             Some(Action::Quit) => return false,
@@ -659,7 +653,8 @@ fn listen(mut listener: Listener, events: UnboundedSender<Event>) {
 /// switch of the context, and then about every minute, or sooner after no
 /// answer, each wait with its jitter ([`snapshot::check_wait`]), and
 /// starts again from a program that an update installed meanwhile
-/// ([`super::instance::restart_for_installed`]). The badge
+/// ([`super::instance::restart_for_installed`]), or installs the update
+/// that the check found ([`actions::update_due`]). The badge
 /// of the icon follows the network.
 /// The connected apps are asked whether they are signed in at the start,
 /// after a switch, and every ten minutes: that runs their commands.
@@ -680,18 +675,27 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                     After::Nothing
                 });
             }
-            *lock(&shared.check) = check;
+            let running = super::instance::at_start(&shared.home);
             // What an earlier version left of an old setup, and that keeps
             // an app from starting, goes.
             super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
-            // it starts again from it, when no run or dialog is open.
-            if super::instance::restart_for_installed(
-                &shared.home,
-                super::instance::at_start(&shared.home),
-                shared.runs.quiet(),
-            ) {
+            // it starts again from it once the tray icon is ready (no run,
+            // dialog or open menu holds it).
+            let ready = shared.runs.quiet();
+            let restarting = super::instance::restart_for_installed(&shared.home, running, ready);
+            // Else the program that the check found is installed now, by
+            // itself: the menu has no line that updates.
+            let update = !restarting
+                && actions::update_due(&shared.home, check.as_ref(), running, &shared.runs);
+            shared.runs.note_pending(
+                !ready && actions::update_pending(&shared.home, check.as_ref(), running),
+            );
+            *lock(&shared.check) = check;
+            if restarting {
                 let _ = shared.events.send(Event::Restart);
+            } else if update {
+                work(&shared, actions::update_by_itself);
             }
             if asked_apps.is_none_or(|at| at.elapsed() >= snapshot::ASK_APPS_INTERVAL) {
                 shared.ask_apps();
@@ -756,12 +760,6 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
     });
 }
 
-/// A notification, off the main loop: it waits for the bus.
-fn notify(shared: &Arc<Shared>, notice: Notice) {
-    let shared = Arc::clone(shared);
-    std::thread::spawn(move || shared.screen.notify(notice));
-}
-
 /// Starts the tray icon again from the program in `~/.archestra/bin`.
 /// `true`: it started, and this one ends; the new one waits for its lock.
 fn restart(shared: &Arc<Shared>) -> bool {
@@ -772,9 +770,7 @@ fn restart(shared: &Arc<Shared>) -> bool {
     ) {
         Ok(_) => true,
         Err(error) => {
-            warn!(%error, "the tray icon did not start again");
-            let text = actions::restart_to_use(&shared.product());
-            notify(shared, Notice::warning(text));
+            warn!(%error, "the tray icon did not start again: it goes on with the program it runs");
             false
         }
     }

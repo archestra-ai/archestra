@@ -190,14 +190,7 @@ fn main() -> ExitCode {
             } else if (args.all || args.again) && shown == Shown::Terminal {
                 cancel.listen_for_interrupt();
             }
-            // A run that asks the person: after it connected an app, it
-            // asks once whether to choose the sessions to upload.
-            let asks = shown == Shown::Terminal && !args.list && !args.yes && !args.cancel_on_stdin;
-            let code = for_the_apps(shown, cancel, |host| commands::connect(&args, host));
-            if asks && code == ExitCode::SUCCESS {
-                sessions::offer_after_connect();
-            }
-            code
+            for_the_apps(shown, cancel, |host| commands::connect(&args, host))
         }
         Command::Logout(args) => {
             for_the_apps_with(Shown::Terminal, |host| commands::logout(&args, host))

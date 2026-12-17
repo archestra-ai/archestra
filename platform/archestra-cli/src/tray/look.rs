@@ -40,8 +40,6 @@ impl Look {
                 content: Paint::Window,
                 text: Paint::WindowText,
                 secondary: Paint::GrayText,
-                panel: Paint::Window,
-                panel_text: Paint::WindowText,
                 footer: Paint::ButtonFace,
                 field: Paint::Window,
                 field_active: Paint::Window,
@@ -62,8 +60,6 @@ impl Look {
                 content: Paint::Rgb(0x2b, 0x2b, 0x2b),
                 text: Paint::Rgb(0xff, 0xff, 0xff),
                 secondary: Paint::Rgb(0xc5, 0xc5, 0xc5),
-                panel: Paint::Rgb(0x1e, 0x1e, 0x1e),
-                panel_text: Paint::Rgb(0xff, 0xff, 0xff),
                 footer: Paint::Rgb(0x20, 0x20, 0x20),
                 // A text field of Windows 11 in dark: a little lighter than
                 // the window, and darker while the person types in it.
@@ -101,9 +97,6 @@ pub struct Palette {
     pub text: Paint,
     /// The second text of a window: the lines under the main ones.
     pub secondary: Paint,
-    /// The grey panel of the upload window of the sessions: the prompt.
-    pub panel: Paint,
-    pub panel_text: Paint,
     pub footer: Paint,
     /// The field of a dialog that asks for a text, and the same while the
     /// person types in it.
@@ -514,240 +507,9 @@ pub fn hosts_layout(
     }
 }
 
-/// A text of the upload dialog of the sessions, to measure. A text that is
-/// not there measures 0.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UploadPiece {
-    Heading,
-    /// Under the skip list: where it is kept.
-    Note,
-    /// Why the skip list is not valid.
-    Error,
-    /// Under the bar: how far the upload is.
-    Status,
-}
-
-/// What the upload dialog shows under its heading.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct UploadParts {
-    /// The check box "Leave some sessions out".
-    pub choice: bool,
-    /// The prompt and the skip list under it.
-    pub skip_list: bool,
-    /// The bar of the upload and its line.
-    pub progress: bool,
-}
-
-/// Where everything of the upload dialog goes: the heading, the parts
-/// that it shows one under the other, then the strip with the buttons. A
-/// part that it does not show is `None`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UploadLayout {
-    pub width: i32,
-    pub height: i32,
-    pub heading: Area,
-    pub leave_out: Option<Area>,
-    /// "Ask Claude in any session", with Copy at the right of its row.
-    pub ask: Option<Area>,
-    pub copy: Option<Area>,
-    pub prompt: Option<Area>,
-    pub skip_label: Option<Area>,
-    /// The frame of the skip list, as the field of a dialog has it.
-    pub skip_list: Option<Area>,
-    pub note: Option<Area>,
-    pub error: Option<Area>,
-    pub bar: Option<Area>,
-    pub status: Option<Area>,
-    pub footer_top: i32,
-    pub buttons: Vec<Area>,
-}
-
-/// The height of the prompt and of the skip list at 100%: a few lines
-/// each, and they scroll.
-const PROMPT_HEIGHT: i32 = 104;
-const SKIP_LIST_HEIGHT: i32 = 136;
-
-/// The layout of the upload dialog at `dpi`. `line`: the height of a line
-/// of the font. `copy`: the width of the text of Copy; `buttons`: of the
-/// texts of the buttons of the strip. `measure` gives the height of a
-/// text at a width.
-pub fn upload_layout(
-    dpi: u32,
-    parts: UploadParts,
-    line: i32,
-    (copy, buttons): (i32, &[i32]),
-    measure: impl Fn(UploadPiece, i32) -> i32,
-) -> UploadLayout {
-    let px = |value: i32| scaled(value, dpi);
-    let width = px(560);
-    let padding = px(PADDING);
-    let inner = width - 2 * padding;
-    let mut bottom = px(22);
-    // The next part: `gap` under the one before, as wide as the text.
-    let mut next = |gap: i32, height: i32| {
-        let area = Area {
-            left: padding,
-            top: bottom + px(gap),
-            right: width - padding,
-            bottom: bottom + px(gap) + height,
-        };
-        bottom = area.bottom;
-        area
-    };
-    let heading = next(0, measure(UploadPiece::Heading, inner).max(line));
-    let leave_out = parts.choice.then(|| next(16, line.max(px(20))));
-    let mut layout = UploadLayout {
-        width,
-        height: 0,
-        heading,
-        leave_out,
-        ask: None,
-        copy: None,
-        prompt: None,
-        skip_label: None,
-        skip_list: None,
-        note: None,
-        error: None,
-        bar: None,
-        status: None,
-        footer_top: 0,
-        buttons: Vec::new(),
-    };
-    if parts.choice && parts.skip_list {
-        let button_height = px(26);
-        let row = next(16, button_height);
-        let copy_width = px(BUTTON_WIDTH).max(copy + 2 * px(BUTTON_TEXT_INSET));
-        let label_top = row.top + (button_height - line) / 2;
-        layout.copy = Some(Area {
-            left: row.right - copy_width,
-            ..row
-        });
-        layout.ask = Some(Area {
-            top: label_top,
-            right: row.right - copy_width - px(8),
-            bottom: label_top + line,
-            ..row
-        });
-        layout.prompt = Some(next(8, px(PROMPT_HEIGHT)));
-        layout.skip_label = Some(next(16, line));
-        layout.skip_list = Some(next(8, px(SKIP_LIST_HEIGHT)));
-        layout.note = Some(next(8, measure(UploadPiece::Note, inner).max(line)));
-        let error = measure(UploadPiece::Error, inner);
-        layout.error = (error > 0).then(|| next(6, error));
-    }
-    if parts.progress {
-        layout.bar = Some(next(16, px(16)));
-        // Two lines: the sign-in of this computer has its address.
-        layout.status = Some(next(8, measure(UploadPiece::Status, inner).max(2 * line)));
-    }
-    layout.footer_top = bottom + padding;
-    (layout.buttons, layout.height) = footer(dpi, width, layout.footer_top, buttons, padding);
-    layout
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The upload dialog: the heading and the check box; checked, the
-    /// prompt with Copy at the right of its label and the skip list grow
-    /// it; the upload has the bar and its line. At 200% everything is
-    /// twice as large.
-    #[test]
-    fn the_upload_dialog_grows_with_the_skip_list() {
-        let measure = |piece, width| {
-            assert_eq!(width, 512);
-            match piece {
-                UploadPiece::Heading => 40,
-                UploadPiece::Note => 16,
-                UploadPiece::Error | UploadPiece::Status => 0,
-            }
-        };
-        let choice = UploadParts {
-            choice: true,
-            ..UploadParts::default()
-        };
-        let small = upload_layout(96, choice, 16, (40, &[0, 0]), measure);
-        assert_eq!(small.width, 560);
-        assert_eq!((small.heading.top, small.heading.bottom), (22, 62));
-        let check = small.leave_out.expect("the check box");
-        assert_eq!((check.top, check.bottom), (78, 98));
-        assert_eq!(
-            (small.prompt, small.skip_list, small.bar),
-            (None, None, None)
-        );
-        assert_eq!(small.footer_top, 98 + 24);
-        assert_eq!(small.height, small.footer_top + 50);
-        assert_eq!(small.buttons[1].right, 560 - 24);
-
-        let grown = upload_layout(
-            96,
-            UploadParts {
-                skip_list: true,
-                ..choice
-            },
-            16,
-            (40, &[0, 0]),
-            measure,
-        );
-        assert_eq!(
-            (grown.heading, grown.leave_out),
-            (small.heading, small.leave_out)
-        );
-        let copy = grown.copy.expect("Copy");
-        let ask = grown.ask.expect("the label of the prompt");
-        assert_eq!((copy.left, copy.right, copy.top), (560 - 24 - 88, 536, 114));
-        assert_eq!((ask.top, ask.bottom), (119, 135), "in the middle of Copy");
-        assert_eq!(ask.right, copy.left - 8);
-        let prompt = grown.prompt.expect("the prompt");
-        assert_eq!((prompt.top, prompt.bottom), (148, 148 + PROMPT_HEIGHT));
-        let label = grown.skip_label.expect("the label of the skip list");
-        let list = grown.skip_list.expect("the skip list");
-        let note = grown.note.expect("the note");
-        assert!(prompt.bottom < label.top && label.bottom < list.top && list.bottom < note.top);
-        assert_eq!(grown.error, None);
-        assert_eq!(grown.footer_top, note.bottom + 24);
-
-        // An error goes under the note, and the strip moves down.
-        let wrong = upload_layout(
-            96,
-            UploadParts {
-                skip_list: true,
-                ..choice
-            },
-            16,
-            (40, &[0, 0]),
-            |piece, _| if piece == UploadPiece::Error { 32 } else { 16 },
-        );
-        let error = wrong.error.expect("the error");
-        assert_eq!(error.bottom - error.top, 32);
-        assert_eq!(wrong.footer_top, error.bottom + 24);
-
-        // The upload: no check box, and two lines under the bar.
-        let upload = upload_layout(
-            96,
-            UploadParts {
-                progress: true,
-                ..UploadParts::default()
-            },
-            16,
-            (40, &[0]),
-            measure,
-        );
-        assert_eq!(upload.leave_out, None);
-        let bar = upload.bar.expect("the bar");
-        let status = upload.status.expect("the line under the bar");
-        assert_eq!((bar.top, status.top, status.bottom), (78, 102, 134));
-        assert_eq!(upload.buttons.len(), 1);
-
-        let double = upload_layout(192, choice, 32, (80, &[0, 0]), |piece, _| {
-            2 * measure(piece, 512)
-        });
-        assert_eq!(
-            (double.width, double.height),
-            (2 * small.width, 2 * small.height)
-        );
-    }
 
     #[test]
     fn the_look_follows_the_choice_for_apps_and_high_contrast_wins() {
@@ -809,8 +571,6 @@ mod tests {
                 palette.content,
                 palette.text,
                 palette.secondary,
-                palette.panel,
-                palette.panel_text,
                 palette.footer,
             ]
             .iter()
@@ -828,7 +588,6 @@ mod tests {
         // High contrast: no grey of ours, the text of the theme.
         assert_eq!(Look::HighContrast.palette().secondary, Paint::WindowText);
         assert_eq!(Look::Light.palette().secondary, Paint::GrayText);
-        assert!(light_on_dark(dark.panel_text, dark.panel));
         assert_ne!(dark.content, dark.footer, "the strip of the buttons shows");
     }
 

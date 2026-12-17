@@ -1,100 +1,37 @@
-//! The Claude Code sessions in the tray icon: "Upload sessions" in the menu
-//! opens their dialog ([`crate::tray::upload_dialog`]). It counts the new
-//! sessions, lets the person leave some out with the skip list, runs the
-//! upload as `archestra sessions upload --now` and shows how it goes. The
-//! dialog shows an upload that runs when it opens. What goes and what stays
-//! is the work of [`crate::sessions`]; the tray icon only shows it.
+//! The Claude Code sessions in the tray icon, under "Upload sessions" in
+//! the menu: Upload all runs `archestra sessions upload --now` and says how
+//! it went; Filter out… opens a terminal with `archestra sessions filter`,
+//! where Claude Code leaves the private sessions out and uploads the rest;
+//! and the periodic upload, every 12 hours when it is on, has Claude leave
+//! them out with no one watching ([`sessions::review`]). What goes and what
+//! stays is the work of [`crate::sessions`]; the tray icon only shows it.
 
-use std::path::PathBuf;
-
-use super::{Cancel, Job, Ran, Seams, current, end, no_current, plain, product, product_of};
-use crate::sessions::{self, Outcome, Pending, Progress, UPLOAD_ARGS};
-use crate::tray::model::UPLOAD_SESSIONS;
+use super::{Cancel, Job, Notice, Ran, Seams, current, end, no_current, plain, product};
+use crate::sessions::{self, Outcome, Progress, UPLOAD_ARGS, UPLOAD_REVIEWED_ARGS};
 use crate::tray::status::{End, RunStatus};
 
-/// The key of the status window of the upload among the windows of the
-/// runs.
+/// The key of the status of the upload among the statuses of the runs.
 pub const SESSIONS_KEY: &str = "claude-code-sessions";
 
 /// The line that an upload prints before each session
-/// (`archestra sessions upload`): its window shows the last one.
+/// (`archestra sessions upload`): its status shows the last one.
 const UPLOADING: &str = "Uploading ";
 
-/// What the dialog of the upload needs.
-pub struct UploadDialog {
-    /// The title of the dialog: the product.
-    pub title: String,
-    /// The Archestra the sessions go to: the product.
-    pub target: String,
-    /// The home folder, where the skip list is.
-    pub home: PathBuf,
-    /// Reads the sessions that would go. The dialog calls it off its own
-    /// thread, once: the first read hashes every file of the sessions.
-    /// `Err`: why it could not, for a person.
-    pub load: Box<dyn FnOnce() -> Result<Pending, String> + Send>,
-    /// How far the upload is now ([`sessions::current_progress`]).
-    pub progress: Box<dyn Fn() -> Option<Progress> + Send>,
-}
-
-/// Upload was pressed: the dialog, which shows the upload from now on.
-pub struct Confirmed {
-    pub view: Box<dyn UploadView>,
-}
-
-/// The dialog as it shows the upload.
-pub trait UploadView: Send {
-    /// The Stop button of the dialog stops the upload with this.
-    fn watch(&self, cancel: &Cancel);
-    /// A line that the upload printed.
-    fn line(&self, text: &str);
-    /// The upload ended, or did not start.
-    fn ended(&self, end: &End);
-    /// The person has not closed the dialog.
-    fn is_open(&self) -> bool;
-}
-
-/// "Upload sessions": the dialog. When the person presses Upload, the
-/// sessions go at once and the dialog shows how. The dialog itself shows
-/// an upload that runs when it opens, and comes to the front when it is
-/// open already.
+/// "Upload all": every session that waits goes at once. The menu shows how
+/// far it is, with Stop; a notification tells the end.
 pub fn upload(seams: &Seams<'_>) {
-    let home = seams.env.home();
-    let Some(context) = current(home) else {
-        return seams.desktop.notify(no_current(home));
-    };
-    let product = product_of(&context);
-    let read_home = home.to_owned();
-    let dialog = UploadDialog {
-        title: product.clone(),
-        target: product.clone(),
-        home: home.to_owned(),
-        load: Box::new(move || {
-            sessions::pending(&read_home).map_err(|error| plain(&error.to_string()))
-        }),
-        progress: {
-            let home = home.to_owned();
-            Box::new(move || sessions::current_progress(&home))
-        },
-    };
-    let Some(Confirmed { view }) = seams.desktop.upload_sessions(dialog) else {
-        return;
-    };
-    upload_in(seams, view.as_ref());
+    upload_with(seams, &UPLOAD_ARGS);
 }
 
-/// The upload, in the dialog: Stop ends it where it is, what went stays,
-/// and the next upload sends the rest. With the dialog closed, a
-/// notification tells the end.
-fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
+fn upload_with(seams: &Seams<'_>, arguments: &[&str]) {
     let home = seams.env.home();
+    if current(home).is_none() {
+        return seams.desktop.notify(no_current(home));
+    }
     let cancel = Cancel::default();
-    view.watch(&cancel);
     let Some(_running) = seams.runs.begin(Job::Sessions, cancel.clone()) else {
-        return view.ended(&End::operation_failed(
-            "Another upload runs".to_owned(),
-            Some(format!(
-                "Close this dialog and choose {UPLOAD_SESSIONS} again to see how far it is."
-            )),
+        return seams.desktop.notify(Notice::plain(
+            "An upload of the sessions runs already: the menu shows how far it is.".to_owned(),
         ));
     };
     let product = product(home);
@@ -105,7 +42,8 @@ fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
             &product,
         ),
     );
-    let arguments: Vec<String> = UPLOAD_ARGS.iter().map(|word| (*word).to_owned()).collect();
+    seams.desktop.run_started(&tracked);
+    let arguments: Vec<String> = arguments.iter().map(|word| (*word).to_owned()).collect();
     let ran = seams.program.run_watched(&arguments, &cancel, &mut |line| {
         tracked.update(|status| {
             status.apply(&line.text);
@@ -113,18 +51,80 @@ fn upload_in(seams: &Seams<'_>, view: &dyn UploadView) {
                 status.set_progress(line.text.trim());
             }
         });
-        view.line(&line.text);
         seams.desktop.status_changed(&tracked);
     });
     let progress = sessions::current_progress(home);
     let outcome = upload_end(&ran, progress.as_ref(), &tracked.status(), &product);
-    view.ended(&outcome);
-    if view.is_open() {
-        tracked.update(|status| status.finish(outcome, ran.cancelled));
-        seams.desktop.status_changed(&tracked);
-    } else {
-        end(seams, &tracked, outcome, ran.cancelled);
+    if !outcome.failed {
+        seams.desktop.notify(Notice::plain(outcome.text.clone()));
     }
+    end(seams, &tracked, outcome, ran.cancelled);
+}
+
+/// "Stop" of the upload that runs: what went stays, and the next upload
+/// sends the rest.
+pub fn stop(seams: &Seams<'_>) {
+    seams.runs.cancel(SESSIONS_KEY);
+}
+
+/// "Filter out…": a terminal with `archestra sessions filter`, where Claude
+/// Code reads the sessions, leaves the private ones out and uploads the
+/// rest while the person watches.
+pub fn filter(seams: &Seams<'_>) {
+    let home = seams.env.home();
+    if current(home).is_none() {
+        return seams.desktop.notify(no_current(home));
+    }
+    if !seams.desktop.open_terminal(home, &["sessions", "filter"]) {
+        seams.desktop.notify(Notice::warning(
+            "No terminal opened. Run `archestra sessions filter` in one.".to_owned(),
+        ));
+    }
+}
+
+/// "Periodic upload" and "Ask before each upload": `on` with `ask`.
+pub fn set_periodic(seams: &Seams<'_>, on: bool, ask: bool) {
+    if let Err(error) = sessions::set_periodic(seams.env.home(), on, ask) {
+        seams
+            .desktop
+            .notify(Notice::warning(plain(&error.to_string())));
+    }
+}
+
+/// The periodic upload, every 12 hours when it is on: Claude leaves the
+/// private sessions out, then the rest goes. With "Ask before each upload"
+/// a notification says what is ready instead, and Upload all sends it.
+pub fn periodic(seams: &Seams<'_>) {
+    let home = seams.env.home();
+    let product = product(home);
+    match sessions::review(home) {
+        Ok(None) => {}
+        Ok(Some(reviewed)) if reviewed.ready == 0 => {}
+        Ok(Some(reviewed)) if reviewed.ask => {
+            if reviewed.read > 0 {
+                seams
+                    .desktop
+                    .notify(Notice::plain(ready_text(&reviewed, &product)));
+            }
+        }
+        Ok(Some(_)) => upload_with(seams, &UPLOAD_REVIEWED_ARGS),
+        Err(error) => seams.desktop.notify(Notice::warning(format!(
+            "The periodic upload did not run: {}",
+            plain(&error.to_string())
+        ))),
+    }
+}
+
+/// What a periodic review that asks first says.
+fn ready_text(reviewed: &sessions::Reviewed, product: &str) -> String {
+    let left_out = match reviewed.left_out {
+        0 => "Claude left none out".to_owned(),
+        n => format!("Claude left {} out", sessions_word(n)),
+    };
+    format!(
+        "{} ready to upload to {product}; {left_out}. Choose Upload sessions → Upload all to send them.",
+        sessions_word(reviewed.ready)
+    )
 }
 
 /// What the window of an upload says at its end.
@@ -167,48 +167,12 @@ fn without_program(text: &str) -> String {
     plain(text.strip_prefix("archestra: ").unwrap_or(text))
 }
 
-/// How an upload ended that the window watched without running it: one
-/// from a terminal, as its progress says.
-pub fn watched_end(progress: Option<&Progress>, product: &str) -> End {
-    let sent = progress.map_or(0, |progress| progress.sessions_done);
-    let outcome = progress.and_then(|progress| progress.outcome);
-    if outcome == Some(Outcome::SomeFailed) {
-        return End::operation_failed(
-            "Not every session was uploaded".to_owned(),
-            Some(format!("{} went to {product}.", sessions_word(sent))),
-        );
-    }
-    let (title, body) = match (outcome, sent) {
-        (Some(Outcome::Done), 0) => ("Nothing waited for the upload".to_owned(), None),
-        (Some(Outcome::Done), sent) => (
-            format!("{} uploaded to {product}", sessions_word(sent)),
-            None,
-        ),
-        _ => (
-            "The upload stopped".to_owned(),
-            Some(format!(
-                "{} went to {product}. The next upload sends the rest.",
-                sessions_word(sent)
-            )),
-        ),
-    };
-    End::operation(title, body, &RunStatus::operation("", product))
-}
-
 /// "1 session", "3 sessions".
 fn sessions_word(count: usize) -> String {
     match count {
         1 => "1 session".to_owned(),
         count => format!("{count} sessions"),
     }
-}
-
-/// At the first start of the tray icon with a context, and once for each
-/// context: the upload dialog opens, with no question first
-/// ([`sessions::take_offer`] says when). Nothing goes before the person
-/// presses Upload.
-pub fn offer(seams: &Seams<'_>) {
-    upload(seams);
 }
 
 #[cfg(test)]
@@ -307,19 +271,16 @@ mod tests {
     }
 
     #[test]
-    fn an_upload_from_a_terminal_ends_in_the_window_as_its_progress_says() {
-        let done = watched_end(Some(&progress(2, Some(Outcome::Done))), "Archestra");
-        assert_eq!(done.title, "2 sessions uploaded to Archestra");
-        assert!(!done.failed);
-        let some = watched_end(Some(&progress(1, Some(Outcome::SomeFailed))), "Archestra");
-        assert_eq!(some.title, "Not every session was uploaded");
-        assert!(some.failed);
-        let stopped = watched_end(Some(&progress(1, Some(Outcome::Stopped))), "Archestra");
-        assert_eq!(stopped.title, "The upload stopped");
+    fn a_periodic_upload_that_asks_says_what_is_ready_and_what_claude_left_out() {
+        let reviewed = sessions::Reviewed {
+            read: 4,
+            left_out: 1,
+            ready: 3,
+            ask: true,
+        };
         assert_eq!(
-            stopped.body.as_deref(),
-            Some("1 session went to Archestra. The next upload sends the rest.")
+            ready_text(&reviewed, "Archestra"),
+            "3 sessions ready to upload to Archestra; Claude left 1 session out. Choose Upload sessions → Upload all to send them."
         );
-        assert!(!stopped.failed);
     }
 }

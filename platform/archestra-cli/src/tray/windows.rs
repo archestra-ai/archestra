@@ -29,7 +29,6 @@ mod menu_icons;
 mod menu_tip;
 mod open_menu;
 mod theme;
-mod upload_window;
 
 use std::cell::RefCell;
 use std::io;
@@ -88,20 +87,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_VISIBLE,
 };
 
-use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{
-    self, After, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
+    self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
 use super::badge;
 use super::brand;
 use super::child::ChildProgram;
 use super::handover::{Listener, Message};
+use super::login::{self, TrayLogin};
 use super::look::{self, Look, Paint};
 use super::model::{self, Action, Entry, Health, Icon, Mark, PRODUCT};
 use super::sessions_watch::Watch;
 use super::snapshot::{self, Asked, Check, Face, Sources};
 use super::status::Tracked;
 use super::{START_WAIT, TrayArgs};
+use crate::bridge::autostart::SystemRunKey;
 use crate::bridge::win32::wide;
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
@@ -117,8 +117,8 @@ const INBOX_MESSAGE: u32 = WM_APP + 2;
 const RESTART_MESSAGE: u32 = WM_APP + 3;
 /// A worker asks the tray icon to end.
 const QUIT_MESSAGE: u32 = WM_APP + 4;
-/// The watch of the sessions asks to offer their upload.
-const OFFER_SESSIONS_MESSAGE: u32 = WM_APP + 5;
+/// The watch of the sessions asks for the periodic upload.
+const PERIODIC_UPLOAD_MESSAGE: u32 = WM_APP + 5;
 /// A run changed or ended: the menu that is open shows it.
 const MENU_CHANGED_MESSAGE: u32 = WM_APP + 6;
 /// A run started or ended: the icon is brought up to date now, not at the
@@ -168,6 +168,7 @@ struct Shared {
     window: Window,
     icons: Mutex<TrayIcons>,
     runs: Runs,
+    login: TrayLogin<SystemRunKey>,
     /// The last check of the current Archestra.
     check: Mutex<Option<Check>>,
     /// The program that the runs start: this one.
@@ -181,8 +182,8 @@ struct Shared {
     asked: Mutex<Vec<Asked>>,
     /// Wakes the check of the current Archestra.
     wake: Mutex<Sender<()>>,
-    /// Offers the upload of the Claude Code sessions, once for each
-    /// context.
+    /// Counts the Claude Code sessions to upload, and starts the periodic
+    /// upload.
     sessions: Arc<Watch>,
     /// What the tray icon connected on its own lately.
     auto: actions::AutoConnect,
@@ -317,17 +318,17 @@ thread_local! {
 /// Runs `archestra tray --foreground`: the tray icon in this process, until
 /// Quit.
 pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
-    // Started with no terminal (a link, a double-click, the Run key of an
-    // older program), the program got a console window of its own: close
-    // it. A console that it shares (a terminal) stays.
+    // Started by the Run key, the program got a console window of its own:
+    // close it. A console that it shares (a terminal) stays.
     crate::bridge::win32::close_own_console();
 
+    let login = login::of_this_user(home);
     let wait = if args.after_update {
         START_WAIT
     } else {
         Duration::ZERO
     };
-    let lock = match super::prepare(home, wait, || super::leave_the_start_at_login(home)) {
+    let lock = match super::prepare(home, wait, &login) {
         Ok(Some(lock)) => lock,
         Ok(None) => {
             info!("a tray icon runs already");
@@ -340,8 +341,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
         }
     };
     super::list_among_the_apps(home);
-    super::start_the_bridge(home);
-    match show(home, args) {
+    match show(home, args, login) {
         Ok(()) => {
             drop(lock);
             ExitCode::SUCCESS
@@ -354,7 +354,7 @@ pub fn run(home: &Path, args: TrayArgs) -> ExitCode {
 }
 
 /// Shows the icon and runs the message loop until Quit.
-fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
+fn show(home: &Path, args: TrayArgs, login: TrayLogin<SystemRunKey>) -> io::Result<()> {
     let listener = Listener::bind(home)?;
     let window = make_window(CLASS_NAME, Some(window_procedure))?;
     // Before the first menu: menus take the theme when they are made.
@@ -372,6 +372,7 @@ fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
             theme::taskbar_is_dark(),
         )),
         runs: Runs::default(),
+        login,
         check: Mutex::new(None),
         program: std::env::current_exe()?,
         prompts: Prompts::default(),
@@ -380,14 +381,14 @@ fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
         wake: Mutex::new(wake),
         sessions: Watch::start(home, {
             let window = Window::of(window);
-            move || window.post(OFFER_SESSIONS_MESSAGE)
+            move || window.post(PERIODIC_UPLOAD_MESSAGE)
         }),
 
         auto: actions::AutoConnect::default(),
     });
     let (inbox_sender, inbox) = mpsc::channel();
     let face = face_now(&shared);
-    // The taskbar may not be there yet: the timer tries again.
+    // At login the taskbar may not be there yet: the timer tries again.
     let shown = notify_icon(&shared, NIM_ADD, &face)
         .inspect_err(|error| warn!(%error, "the tray icon is not in the taskbar yet"))
         .is_ok();
@@ -411,6 +412,9 @@ fn show(home: &Path, args: TrayArgs) -> io::Result<()> {
     }
     // SAFETY: the window is ours; no timer procedure: WM_TIMER comes to it.
     unsafe { SetTimer(window, TIMER_ID, REFRESH_INTERVAL.as_millis() as u32, None) };
+    // One "Start at login" for everything: a tray icon of before left the
+    // MCP bridge with a switch of its own.
+    actions::keep_bridge_login(home, shared.login.is_on(), &OsBridge, &shared.runs);
     info!("the tray icon runs");
 
     let mut message = MSG::default();
@@ -473,9 +477,6 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
                 });
             }
             *shared.check.lock().unwrap_or_else(PoisonError::into_inner) = check;
-            // What an earlier version left of an old setup, and that keeps
-            // an app from starting, goes.
-            super::sweep_leftovers(&shared.home, shared.runs.quiet());
             // An update installed another program while the tray icon ran:
             // it starts again from it, when no run or dialog is open.
             if super::instance::restart_for_installed(
@@ -574,10 +575,7 @@ unsafe extern "system" fn window_procedure(
             }
         }
         // The selection of the open menu moved: the tooltip follows it.
-        WM_MENUSELECT => {
-            open_menu::selected(wparam, lparam);
-            menu_tip::selected(wparam, lparam);
-        }
+        WM_MENUSELECT => menu_tip::selected(wparam, lparam),
         ICON_MESSAGE => {
             // The low word of `lparam` is the mouse message on the icon.
             let event = (lparam & 0xffff) as u32;
@@ -587,10 +585,10 @@ unsafe extern "system" fn window_procedure(
         }
         INBOX_MESSAGE => take_messages(),
         MENU_CHANGED_MESSAGE => menu_changed(window),
-        OFFER_SESSIONS_MESSAGE => {
+        PERIODIC_UPLOAD_MESSAGE => {
             if let Some(shared) = with_shared(Arc::clone) {
                 work(shared, |seams| {
-                    actions::sessions::offer(seams);
+                    actions::sessions::periodic(seams);
                     After::Nothing
                 });
             }
@@ -727,8 +725,7 @@ fn take_messages() {
 
 /// Builds the menu from the state, shows it at the pointer, and does what
 /// the person picked. A menu whose lines changed while it was open opens
-/// again at the same point, and so does one whose switch turned with a
-/// click that [`open_menu`] did not take ([`Action::keeps_menu_open`]).
+/// again at the same point.
 fn show_menu(window: HWND) {
     let Some(shared) = with_shared(Arc::clone) else {
         return;
@@ -737,14 +734,7 @@ fn show_menu(window: HWND) {
     let action = loop {
         let entries = menu_entries(&shared);
         match popup(window, entries, at) {
-            open_menu::Closed::Picked(action, point) if action.keeps_menu_open() => {
-                // The open menu shows the end of the run.
-                work(Arc::clone(&shared), move |seams| {
-                    actions::perform(&action, seams)
-                });
-                at = Some(point);
-            }
-            open_menu::Closed::Picked(action, _) => break action,
+            open_menu::Closed::Picked(action) => break action,
             open_menu::Closed::Reopen(point) => at = Some(point),
             open_menu::Closed::Nothing => return,
         }
@@ -757,14 +747,6 @@ fn show_menu(window: HWND) {
     }
 }
 
-/// A switch of the open menu turned ([`open_menu`]): its run starts, and
-/// the menu stays open.
-fn turned(action: Action) {
-    if let Some(shared) = with_shared(Arc::clone) {
-        work(shared, move |seams| actions::perform(&action, seams));
-    }
-}
-
 /// The state may have changed: the menu that is open shows it now.
 fn menu_changed(window: HWND) {
     let Some(point) = open_menu::point() else {
@@ -774,15 +756,14 @@ fn menu_changed(window: HWND) {
         return;
     };
     let entries = menu_entries(&shared);
-    let mut stated = Vec::new();
     let changed = open_menu::change(entries, tray_dpi(window), |entries| {
         let mut actions = Vec::new();
         let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-        let menu = build_menu(entries, &mut actions, &mut icons, &mut stated)?;
+        let menu = build_menu(entries, &mut actions, &mut icons)?;
         Some((menu, actions, icons))
     });
     if let Some(actions) = changed {
-        menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
+        menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
     }
 }
 
@@ -802,7 +783,7 @@ fn menu_entries(shared: &Shared) -> Vec<Entry> {
         runs: &shared.runs,
         check: check.as_ref(),
         asked: &asked,
-        upload: true,
+        at_login: shared.login.is_on(),
         // A menu of Windows draws a bitmap before any line.
         signs: true,
     });
@@ -824,6 +805,7 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
             runner: &SystemRunner,
             program: &program,
             desktop: &desktop,
+            at_login: &shared.login,
             runs: &shared.runs,
         };
         let after = job(&seams);
@@ -831,9 +813,11 @@ fn work(shared: Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'sta
         // open shows its end.
         shared.window.post(REFRESH_MESSAGE);
         shared.window.post(MENU_CHANGED_MESSAGE);
+        // One "Start at login" for everything: the MCP bridge follows the
+        // tray icon, after a run that put it there and after the switch.
+        actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
-        // them as they are now, and a new context may offer the upload of
-        // the sessions.
+        // them as they are now, and the sessions as an upload left them.
         shared.ask_apps();
         shared.window.post(MENU_CHANGED_MESSAGE);
         shared.sessions.wake();
@@ -859,12 +843,11 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
     // The logos of the apps, at the scale of the screen where the menu
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-    let mut stated = Vec::new();
-    let Some(menu) = build_menu(&entries, &mut actions, &mut icons, &mut stated) else {
+    let Some(menu) = build_menu(&entries, &mut actions, &mut icons) else {
         return open_menu::Closed::Nothing;
     };
-    menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
-    open_menu::opened(menu, window, point, entries, actions, icons);
+    menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
+    open_menu::opened(menu, point, entries, actions, icons);
     // SAFETY: the menu and the window are valid. The window must be in the
     // foreground, or the menu does not close when the person clicks
     // elsewhere; the WM_NULL after it is the documented companion of that.
@@ -889,30 +872,22 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
 
 /// The lines with a help text, by their ids: the menu tells the window its
 /// selection, and the tooltip of such a line shows when the selection rests
-/// on it. `stated`: the lines of a state, as [`build_menu`] lists them.
-fn tips_of(actions: &[Action], stated: Vec<(u32, String)>) -> Vec<(u32, String)> {
+/// on it.
+fn tips_of(actions: &[Action]) -> Vec<(u32, String)> {
     actions
         .iter()
         .zip(1u32..)
         .filter_map(|(action, id)| Some((id, model::help(action)?)))
-        .chain(stated)
         .collect()
 }
 
-/// The first id of a line of a state with a help text. Such an id is no
-/// action's: the ids of the actions count up from 1 and never come near
-/// it, so a click on the line picks nothing.
-const STATED_IDS: usize = 0x4000;
-
 /// A menu of the entries, its submenus included. The id of an item is its
 /// place in `actions`, plus 1. The line of an app has its logo before its
-/// label, from `icons`. `stated` gets the help text of each line of a
-/// state that has one, with the id of the line.
+/// label, from `icons`.
 fn build_menu(
     entries: &[Entry],
     actions: &mut Vec<Action>,
     icons: &mut menu_icons::MenuIcons,
-    stated: &mut Vec<(u32, String)>,
 ) -> Option<HMENU> {
     // SAFETY: plain call; null is the failure.
     let menu = unsafe { CreatePopupMenu() };
@@ -935,37 +910,21 @@ fn build_menu(
                 action,
                 mark,
                 icon,
-                help,
             } => {
                 let id = match action {
                     Some(action) => {
                         actions.push(action.clone());
                         actions.len()
                     }
-                    // A line with no action and a help text: an id that is
-                    // no action's, by which the menu says that the
-                    // selection rests on the line.
-                    None if help.is_some() => STATED_IDS + stated.len(),
                     None => 0,
                 };
-                if let Some(help) = help {
-                    stated.push((id as u32, help.replace('\n', "\r\n")));
-                }
                 let checked = if *mark == Mark::Check(true) {
                     MF_CHECKED
                 } else {
                     0
                 };
-                // A line with no action is greyed ("Log out" during a
-                // run), but not one with a sign (a host during a run):
-                // Windows 11 draws the bitmap of a greyed line in grey, and
-                // the sign is its colour. With no id, a click on it closes
-                // the menu and does nothing.
-                let greyed = if model::draws_disabled(action.as_ref(), *icon) {
-                    MF_GRAYED
-                } else {
-                    0
-                };
+                // A line with no action (a host during a run) is greyed.
+                let greyed = if action.is_none() { MF_GRAYED } else { 0 };
                 append(MF_STRING | checked | greyed, id, Some(&menu_text(label)));
                 if let Some(icon) = icon {
                     icons.set_on_last(menu, *icon);
@@ -977,7 +936,7 @@ fn build_menu(
                 icon,
                 entries,
             } => {
-                let Some(submenu) = build_menu(entries, actions, icons, stated) else {
+                let Some(submenu) = build_menu(entries, actions, icons) else {
                     continue;
                 };
                 let text = match detail {
@@ -1026,23 +985,13 @@ fn build_menu(
                 append(MF_STRING, actions.len(), Some(&menu_text(label)));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
-            Entry::Stated { label, icon, help } => {
+            Entry::Stated { label, sign } => {
                 // Not greyed and not disabled: Windows 11 draws the
                 // bitmap and the text of both in grey, and the sign is its
-                // colour. A line with no id, or with one that is no
-                // action's, by which the menu says that the selection rests
-                // on it: a click on it closes the menu and does nothing.
-                let id = match help {
-                    Some(help) => {
-                        let id = STATED_IDS + stated.len();
-                        // A tooltip of Windows starts a line at "\r\n".
-                        stated.push((id as u32, help.replace('\n', "\r\n")));
-                        id
-                    }
-                    None => 0,
-                };
-                append(MF_STRING, id, Some(&menu_text(label)));
-                icons.set_on_last(menu, *icon);
+                // colour. A line with no id: a click on it closes the menu
+                // and does nothing.
+                append(MF_STRING, 0, Some(&menu_text(label)));
+                icons.set_on_last(menu, Icon::sign(*sign));
             }
         }
     }
@@ -1228,12 +1177,6 @@ impl Desktop for WinDesktop {
         self.status_changed(tracked);
         self.shared.window.post(REFRESH_MESSAGE);
     }
-
-    /// The dialog of the upload, on a thread of its own; this worker waits
-    /// for the person to press Upload.
-    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
-        upload_window::open(dialog)
-    }
 }
 
 /// A dialog of a run that has no tray icon: its end, with OK.
@@ -1304,10 +1247,6 @@ struct Colours {
     /// The second text of a dialog: the notes, and the texts that need
     /// nothing of the person.
     secondary: COLORREF,
-    /// The grey panel of the upload window: the prompt, and the track of
-    /// its bar.
-    panel: Fill,
-    panel_text: COLORREF,
     footer: Fill,
     /// The field of a dialog that asks for a text, and the same while the
     /// person types in it.
@@ -1337,8 +1276,6 @@ impl Colours {
             content: Fill::of(palette.content),
             text: colour(palette.text),
             secondary: colour(palette.secondary),
-            panel: Fill::of(palette.panel),
-            panel_text: colour(palette.panel_text),
             footer: Fill::of(palette.footer),
             field: Fill::of(palette.field),
             field_active: Fill::of(palette.field_active),
@@ -1350,13 +1287,7 @@ impl Colours {
     }
 
     fn release(&self) {
-        for fill in [
-            &self.content,
-            &self.panel,
-            &self.footer,
-            &self.field,
-            &self.field_active,
-        ] {
+        for fill in [&self.content, &self.footer, &self.field, &self.field_active] {
             if fill.own {
                 // SAFETY: a brush that `Fill::of` made; nothing uses it now.
                 unsafe { DeleteObject(fill.brush as _) };

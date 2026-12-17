@@ -172,13 +172,10 @@ pub trait Desktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
     }
-    /// The dialog that uploads the Claude Code sessions
-    /// ([`sessions::UploadDialog`]). It returns when the person presses
-    /// Upload, with the dialog, which stays open for the upload. `None`:
-    /// they closed the dialog, or this desktop has none.
-    fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
-        let _ = dialog;
-        None
+    /// A terminal window that runs `archestra <arguments>`. `false`: none
+    /// opened.
+    fn open_terminal(&self, home: &Path, arguments: &[&str]) -> bool {
+        super::terminal::open(&super::program_to_start(home), arguments)
     }
 }
 
@@ -488,6 +485,11 @@ impl Runs {
         self.has(Job::Update)
     }
 
+    /// An upload of the sessions is in work.
+    pub fn uploading(&self) -> bool {
+        self.has(Job::Sessions)
+    }
+
     /// "Check for updates" is in work.
     pub fn checking(&self) -> bool {
         self.has(Job::Check)
@@ -780,6 +782,9 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         Action::Update => return update(seams),
         Action::CheckForUpdates => return check_for_updates(seams),
         Action::UploadSessions => sessions::upload(seams),
+        Action::StopUpload => sessions::stop(seams),
+        Action::FilterSessions => sessions::filter(seams),
+        Action::PeriodicUpload { on, ask } => sessions::set_periodic(seams, *on, *ask),
         Action::OpenProposal { url } => open_page(url, seams),
         Action::AtLogin { on } => {
             if let Err(error) = seams.at_login.set(*on) {
@@ -2464,42 +2469,8 @@ mod tests {
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
         drawn: Mutex<Vec<View>>,
-        /// The person presses Upload in the dialog of the sessions; else
-        /// they close it.
-        presses_upload: bool,
-        /// The sessions the dialog read, when it opened.
-        dialog_read: Mutex<Option<usize>>,
-        /// What the dialog showed of the upload.
-        upload_seen: Arc<Mutex<Vec<String>>>,
-        /// The person closes the dialog as the upload starts.
-        closes_dialog: bool,
-    }
-
-    /// The dialog as it shows the upload, which keeps what it shows.
-    struct SeenUpload {
-        seen: Arc<Mutex<Vec<String>>>,
-        open: bool,
-    }
-
-    impl sessions::UploadView for SeenUpload {
-        fn watch(&self, _: &Cancel) {
-            self.seen.lock().unwrap().push("watch".to_owned());
-        }
-
-        fn line(&self, text: &str) {
-            self.seen.lock().unwrap().push(format!("line: {text}"));
-        }
-
-        fn ended(&self, end: &crate::tray::status::End) {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(format!("end: {}", end.title));
-        }
-
-        fn is_open(&self) -> bool {
-            self.open
-        }
+        /// The arguments of each terminal window that opened.
+        terminals: Mutex<Vec<String>>,
     }
 
     impl Person {
@@ -2595,18 +2566,9 @@ mod tests {
             self.drawn.lock().unwrap().push(tracked.status().view());
         }
 
-        fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
-            let pending = (dialog.load)().expect("the sessions");
-            *self.dialog_read.lock().unwrap() = Some(pending.sessions.len());
-            if !self.presses_upload {
-                return None;
-            }
-            Some(sessions::Confirmed {
-                view: Box::new(SeenUpload {
-                    seen: Arc::clone(&self.upload_seen),
-                    open: !self.closes_dialog,
-                }),
-            })
+        fn open_terminal(&self, _: &Path, arguments: &[&str]) -> bool {
+            self.terminals.lock().unwrap().push(arguments.join(" "));
+            true
         }
     }
 
@@ -2970,7 +2932,7 @@ mod tests {
     }
 
     #[test]
-    fn upload_in_the_dialog_runs_the_upload_and_shows_it_there() {
+    fn upload_all_runs_the_upload_and_a_notification_tells_the_end() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
@@ -2983,51 +2945,64 @@ mod tests {
                 ],
             )
         });
-        let person = Person {
-            presses_upload: true,
-            ..Person::default()
-        };
+        let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
         assert_eq!(program.runs(), ["sessions upload --now"]);
-        assert_eq!(
-            *person.upload_seen.lock().unwrap(),
-            [
-                "watch",
-                "line: Sign this computer in to https://acme.example.com to upload the sessions.",
-                "line: Uploading 1 of 1: Fix the login",
-                // The scripted upload wrote no progress.
-                "end: Nothing waited for the upload",
-            ]
+        assert_eq!(*person.windows.lock().unwrap(), [sessions::SESSIONS_KEY]);
+        assert!(
+            person
+                .drawn
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|view| { view.body.as_deref() == Some("Uploading 1 of 1: Fix the login") })
         );
-        // The dialog shows the upload: no other window, and no notification
-        // while it is open.
-        assert!(person.windows.lock().unwrap().is_empty());
-        assert!(person.notices().is_empty());
+        // The scripted upload wrote no progress.
+        assert_eq!(person.texts(), ["Nothing waited for the upload."]);
         assert!(test.runs.idle());
 
-        // Closed during the upload: a notification tells the end.
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
-        let person = Person {
-            presses_upload: true,
-            closes_dialog: true,
-            ..Person::default()
-        };
+        let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
         assert_eq!(person.texts(), ["no network"]);
     }
 
     #[test]
-    fn a_dialog_closed_before_upload_runs_nothing() {
+    fn filter_out_opens_claude_in_a_terminal_and_the_switches_keep_the_periodic_upload() {
         let home = home();
-        write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path());
         let person = Person::default();
-        perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
+        perform(&Action::FilterSessions, &test.seams(&program, &person));
+        assert_eq!(*person.terminals.lock().unwrap(), ["sessions filter"]);
         assert!(program.runs().is_empty());
-        assert!(person.upload_seen.lock().unwrap().is_empty());
+
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            None
+        );
+        perform(
+            &Action::PeriodicUpload {
+                on: true,
+                ask: true,
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            Some(true)
+        );
+        perform(
+            &Action::PeriodicUpload {
+                on: false,
+                ask: false,
+            },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            crate::sessions::tray_line(home.path()).unwrap().periodic,
+            None
+        );
         assert!(person.notices().is_empty());
     }
 

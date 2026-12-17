@@ -882,7 +882,7 @@ mod tests {
             switching: false,
             busy: false,
             at_login: true,
-            upload: false,
+            sessions: None,
             account: Account::NotOffered,
             chosen_off: Vec::new(),
             proposals: Vec::new(),

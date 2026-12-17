@@ -375,6 +375,7 @@ impl Home {
             &self.context,
             &FAST,
             upload::SignIn::Never,
+            false,
             &mut |_| {},
         )
         .await
@@ -541,6 +542,7 @@ async fn a_skip_list_that_is_not_valid_sends_nothing() {
         &home.context,
         &FAST,
         upload::SignIn::Never,
+        false,
         &mut |_| {},
     )
     .await
@@ -650,6 +652,7 @@ async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
         &home.context,
         &FAST,
         upload::SignIn::Never,
+        false,
         &mut |_| {},
     )
     .await
@@ -667,6 +670,7 @@ async fn a_computer_with_no_key_signs_in_and_keeps_the_bridge_off() {
         upload::SignIn::Allowed {
             open_browser: false,
         },
+        false,
         &mut |_| {},
     )
     .await
@@ -695,6 +699,7 @@ async fn a_refused_key_signs_in_again_and_keeps_the_bridge() {
         upload::SignIn::Allowed {
             open_browser: false,
         },
+        false,
         &mut |_| {},
     )
     .await
@@ -795,45 +800,85 @@ impl Home {
 }
 
 #[tokio::test]
-async fn the_prompt_names_what_the_scan_found_and_the_files_that_go_along() {
+async fn a_left_out_session_stays_out_when_it_changes_and_an_upload_keeps_its_time() {
     let (url, mock) = mock_archestra(&["tok"]).await;
     let home = Home::new(&url, Some("tok"));
     home.session("s1", "Fix the build");
-    home.session("s2", "And the tests");
-    let found = pending(home.path()).unwrap();
-    let prompt = agent_prompt(home.path(), "Acme", &found);
-    let sep = std::path::MAIN_SEPARATOR;
-    assert!(
-        prompt.starts_with(&format!(
-            "Look through my Claude Code sessions in ~{sep}.claude{sep}projects. Find the ones I shouldn't upload to Acme:"
-        )),
-        "{prompt}"
-    );
-    assert!(
-        prompt.contains(&format!(
-            "The upload sends 2 sessions from these projects:\n- no repo: 2 sessions, run in ~{sep}work; transcripts in ~{sep}.claude{sep}projects{sep}-work"
-        )),
-        "{prompt}"
-    );
-    assert!(
-        prompt.contains(&format!("`file: <folder>/**`:\n- {}\n\n", personal_rules())),
-        "{prompt}"
-    );
-    // It ends with where the agent saves the list, and in which form.
-    assert!(
-        prompt.contains(&format!(
-            "Save the skip list to ~{sep}.archestra{sep}config.yaml in this format:"
-        )),
-        "{prompt}"
-    );
-    assert!(
-        prompt.ends_with("  - file: <rule file or skill>    # why"),
-        "{prompt}"
-    );
+    home.session("s2", "Talk about the contract");
+    home.session("s3", "Plan my holiday");
+    home.skip_list("skip:\n  - session: s3\n");
+    leave_out(
+        home.path(),
+        &home.store(),
+        &["s2".to_owned()],
+        Some("customer contract terms"),
+        false,
+    )
+    .unwrap();
 
-    // A file line keeps the rule file out of the upload.
-    home.skip_list(&format!("- file: {}\n", personal_rules()));
-    home.upload().await;
+    // The skip list and the mark both keep a session out.
+    let progress = home.upload().await;
+    assert_eq!(progress.sessions_done, 1, "{progress:?}");
     assert!(lock(&mock).files.contains_key("s1"));
-    assert!(lock(&mock).setup.is_empty());
+    assert!(!lock(&mock).files.contains_key("s2"));
+    assert!(!lock(&mock).files.contains_key("s3"));
+    let sent = home.store().entry("s1").unwrap();
+    assert!(sent.uploaded_at.is_some());
+    let kept = home.store().entry("s2").unwrap().left_out.unwrap();
+    assert_eq!(kept.why, "customer contract terms");
+
+    // A changed session that was left out stays out.
+    let main = home.session("s2", "Talk about the contract, and more");
+    touch(&main, 200);
+    home.upload().await;
+    assert!(!lock(&mock).files.contains_key("s2"));
+
+    // Taken back, it goes with the next upload.
+    leave_out(home.path(), &home.store(), &["s2".to_owned()], None, true).unwrap();
+    home.upload().await;
+    assert!(lock(&mock).files.contains_key("s2"));
+
+    // An id this computer does not have, or no reason, is refused.
+    assert!(
+        leave_out(
+            home.path(),
+            &home.store(),
+            &["nope".to_owned()],
+            Some("x"),
+            false
+        )
+        .is_err()
+    );
+    assert!(leave_out(home.path(), &home.store(), &["s1".to_owned()], None, false).is_err());
+}
+
+#[test]
+fn the_periodic_upload_runs_once_in_12_hours_and_only_when_on() {
+    let home = Home::new("http://127.0.0.1:9", Some("tok"));
+    let now = std::time::SystemTime::now();
+    assert!(!take_periodic(home.path(), now), "off at first");
+    set_periodic(home.path(), true, true).unwrap();
+    assert!(take_periodic(home.path(), now));
+    assert!(!take_periodic(
+        home.path(),
+        now + Duration::from_secs(11 * 60 * 60)
+    ));
+    assert!(take_periodic(
+        home.path(),
+        now + Duration::from_secs(12 * 60 * 60)
+    ));
+    // "Ask before each upload" keeps when it last ran; turned off and on
+    // again, it runs at once.
+    set_periodic(home.path(), true, false).unwrap();
+    assert!(!take_periodic(
+        home.path(),
+        now + Duration::from_secs(13 * 60 * 60)
+    ));
+    set_periodic(home.path(), false, false).unwrap();
+    set_periodic(home.path(), true, false).unwrap();
+    assert!(take_periodic(
+        home.path(),
+        now + Duration::from_secs(13 * 60 * 60)
+    ));
+    assert_eq!(tray_line(home.path()).unwrap().periodic, Some(false));
 }

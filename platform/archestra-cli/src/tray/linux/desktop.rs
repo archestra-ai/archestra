@@ -20,7 +20,6 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 use zbus::{Connection, OwnedVariant, Structure};
 
-use super::super::actions::sessions::{Confirmed, UploadDialog};
 use super::super::actions::{
     self, Desktop, FileQuestion, ListQuestion, Notice, Runs, Seams, TextQuestion,
 };
@@ -29,7 +28,7 @@ use super::super::child::ChildProgram;
 use super::super::freedesktop::{self, Helper, Pixmap};
 use super::super::product;
 use super::super::status::Tracked;
-use super::{PIXMAPS, in_a_desktop, upload_dialogs};
+use super::{PIXMAPS, in_a_desktop};
 use crate::connect::SystemRunner;
 use crate::connect::paths::Environment;
 
@@ -301,11 +300,6 @@ impl Screen {
         notifier.clone()
     }
 
-    /// The desktop has a helper for dialogs: "Upload sessions" needs it.
-    pub(super) fn has_helper(&self) -> bool {
-        self.helper.is_some()
-    }
-
     /// Something can show the run: the helper, or notifications.
     fn can_show(&self) -> bool {
         self.helper.is_some() || self.notifier().is_some()
@@ -458,13 +452,6 @@ impl Desktop for Screen {
     /// notification the one that waits for the person.
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
-    }
-
-    /// "Upload sessions" in the dialogs of the helper; this worker waits
-    /// until the person presses Upload or closes them. With no helper there
-    /// are none: the menu has no "Upload sessions" then.
-    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
-        upload_dialogs::open(self.helper?, dialog)
     }
 }
 
@@ -635,26 +622,28 @@ pub(in crate::tray) fn follow_here(home: &Path, link: &str) -> bool {
 /// A terminal window with `archestra link --from-os <link>`: where nothing
 /// else can show the run, it runs there. `false`: no terminal was found.
 pub(in crate::tray) fn open_terminal(link: &str) -> bool {
-    if !in_a_desktop() {
-        return false;
-    }
     let Ok(program) = std::env::current_exe() else {
         return false;
     };
+    run_in_terminal(&program, &["link", "--from-os", link])
+}
+
+/// A terminal window with `<program> <arguments>`. `false`: no terminal was
+/// found.
+pub(in crate::tray) fn run_in_terminal(program: &Path, words: &[&str]) -> bool {
+    if !in_a_desktop() {
+        return false;
+    }
     for (terminal, before) in freedesktop::TERMINALS {
         let Some(path) = on_path(terminal) else {
             continue;
         };
         let mut arguments: Vec<OsString> = before.iter().map(OsString::from).collect();
-        arguments.extend([
-            program.clone().into_os_string(),
-            "link".into(),
-            "--from-os".into(),
-            link.into(),
-        ]);
+        arguments.push(program.as_os_str().to_owned());
+        arguments.extend(words.iter().map(OsString::from));
         match crate::bridge::autostart::spawn_detached(&path, &arguments) {
             Ok(_) => {
-                info!(terminal, "a terminal window opened for the link");
+                info!(terminal, "a terminal window opened");
                 return true;
             }
             Err(error) => warn!(%error, terminal, "the terminal did not start"),

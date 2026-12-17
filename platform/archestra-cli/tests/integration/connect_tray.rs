@@ -13,7 +13,8 @@ use archestra_cli::contexts::Contexts;
 use archestra_cli::contexts::commands::ContextCommand;
 use archestra_cli::links::commands::{self as link_commands, HANDED_TO_TRAY, PRESS_ENTER};
 use archestra_cli::tray::actions::{
-    self, Cancel, Desktop, FileQuestion, Line, Notice, Program, Ran, Runs, Seams, TextQuestion,
+    self, AtLogin, Cancel, Desktop, FileQuestion, Line, Notice, Program, Ran, Runs, Seams,
+    TextQuestion,
 };
 use archestra_cli::tray::model::{self, Action, AppStatus, Entry};
 use archestra_cli::tray::snapshot::{self, Sources};
@@ -278,6 +279,21 @@ impl Desktop for Screen {
     }
 }
 
+/// The start at login of the tray icon, in memory.
+#[derive(Default)]
+struct Login(Cell<bool>);
+
+impl AtLogin for Login {
+    fn is_on(&self) -> bool {
+        self.0.get()
+    }
+
+    fn set(&self, on: bool) -> Result<(), String> {
+        self.0.set(on);
+        Ok(())
+    }
+}
+
 impl World {
     /// The contexts of the tray tests: `(name, address)`, the first one
     /// current.
@@ -295,11 +311,13 @@ impl World {
         let env = self.computer.env(false);
         let program = InProcess::new(self, machine);
         let runs = Runs::default();
+        let login = Login::default();
         let seams = Seams {
             env: &env,
             runner: &SystemRunner,
             program: &program,
             desktop: screen,
+            at_login: &login,
             runs: &runs,
         };
         assert_eq!(actions::perform(action, &seams), actions::After::Nothing);
@@ -318,7 +336,7 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
+            at_login: false,
             signs: false,
         });
         assert_eq!(
@@ -343,25 +361,25 @@ impl World {
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
+            at_login: false,
             signs: false,
         });
-        // The apps are lines of the menu itself, each with its logo.
-        model::menu(&state)
+        // The apps are behind the line of the clients.
+        let clients = model::menu(&state)
             .into_iter()
             .find_map(|entry| match entry {
-                // A line of a state while a run works on the app, else the
-                // line that opens it.
-                Entry::Stated {
-                    label: line,
-                    icon: model::Icon { app: Some(_), .. },
-                    ..
+                Entry::Submenu { label, entries, .. } if label.starts_with("Clients · ") => {
+                    Some(entries)
                 }
-                | Entry::Item {
-                    label: line,
-                    icon: Some(model::Icon { app: Some(_), .. }),
-                    ..
-                } if line.starts_with(&format!("{label} · ")) => Some(line),
+                _ => None,
+            })
+            .unwrap_or_default();
+        clients
+            .into_iter()
+            .find_map(|entry| match entry {
+                Entry::Item { label: line, .. } if line.starts_with(&format!("{label} · ")) => {
+                    Some(line)
+                }
                 _ => None,
             })
             .unwrap_or_default()
@@ -682,7 +700,7 @@ fn the_menu_adds_a_deployment_from_its_profile_and_removes_one_with_its_apps() {
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        upload: false,
+        at_login: false,
         signs: false,
     });
     assert!(matches!(
@@ -700,7 +718,7 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
     let machine = Machine::default();
     let env = world.computer.env(false);
     let program = InProcess::new(&world, &machine);
-    let runs = Runs::default();
+    let (runs, login) = (Runs::default(), Login::default());
     let encoded = world.mock.base_url.replace(':', "%3A").replace('/', "%2F");
     let link = format!("archestra://context?url={encoded}");
     let host = world.mock.base_url.trim_start_matches("http://").to_owned();
@@ -712,6 +730,7 @@ fn a_context_link_adds_the_deployment_of_the_page_and_uses_it() {
                 runner: &SystemRunner,
                 program: &program,
                 desktop: screen,
+                at_login: &login,
                 runs: &runs,
             },
         );
@@ -766,7 +785,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             runs: &Runs::default(),
             check: None,
             asked: &[],
-            upload: false,
+            at_login: false,
             signs: false,
         });
         let menu = model::menu(&state);
@@ -922,7 +941,7 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
         runs: &Runs::default(),
         check: None,
         asked: &[],
-        upload: false,
+        at_login: false,
         signs: false,
     });
     let menu = model::menu(&state);
@@ -935,17 +954,13 @@ fn the_disconnect_of_a_deployment_takes_its_clients_off_and_its_connect_brings_t
             }),
             mark: model::Mark::None,
             icon: None,
-            help: None,
         }
     );
     assert_eq!(model::health(&state), model::Health::NotConnected);
     assert!(
         !menu.iter().any(|entry| matches!(
             entry,
-            Entry::Item {
-                icon: Some(model::Icon { app: Some(_), .. }),
-                ..
-            }
+            Entry::Submenu { label, .. } if label.starts_with("Clients")
         )),
         "no client has a line with no deployment"
     );
@@ -961,7 +976,7 @@ fn a_link_handed_over_runs_the_connect_of_its_context() {
     let machine = Machine::default();
     let env = world.computer.env(false);
     let program = InProcess::new(&world, &machine);
-    let (screen, runs) = (Screen::default(), Runs::default());
+    let (screen, runs, login) = (Screen::default(), Runs::default(), Login::default());
     let encoded = world.mock.base_url.replace(':', "%3A").replace('/', "%2F");
     actions::follow_link(
         &format!("archestra://connect?url={encoded}&app=claude-code"),
@@ -970,6 +985,7 @@ fn a_link_handed_over_runs_the_connect_of_its_context() {
             runner: &SystemRunner,
             program: &program,
             desktop: &screen,
+            at_login: &login,
             runs: &runs,
         },
     );
@@ -992,7 +1008,7 @@ fn a_link_with_a_run_runs_the_connect_with_the_run() {
     let machine = Machine::default();
     let env = world.computer.env(false);
     let program = InProcess::new(&world, &machine);
-    let (screen, runs) = (Screen::default(), Runs::default());
+    let (screen, runs, login) = (Screen::default(), Runs::default(), Login::default());
     let encoded = world.mock.base_url.replace(':', "%3A").replace('/', "%2F");
     actions::follow_link(
         &format!("archestra://connect?url={encoded}&run={RUN}"),
@@ -1001,6 +1017,7 @@ fn a_link_with_a_run_runs_the_connect_with_the_run() {
             runner: &SystemRunner,
             program: &program,
             desktop: &screen,
+            at_login: &login,
             runs: &runs,
         },
     );
@@ -1407,7 +1424,7 @@ fn a_double_click_that_starts_the_tray_icon_closes_its_window_by_itself() {
 
 /// Where there is no tray (Linux with no desktop session, as here with no
 /// variables) the real program says so, ends with 0 and touches nothing:
-/// no lock, no log file.
+/// no lock, no log file, no start at login.
 #[cfg(target_os = "linux")]
 #[test]
 fn the_real_program_has_no_tray_icon_on_this_system() {

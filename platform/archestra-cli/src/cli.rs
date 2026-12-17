@@ -670,15 +670,31 @@ sessions out, for this upload and the later ones:
     - folder: ~/personal/**   # a folder; /** adds its subfolders
     - session: 7c1e9a52-4b0d-4f8e-9a61-2d3b5c8e0f17
 
+A session left out with `leave-out` stays out too, even when it changes.
+
 Actions:
-  upload            Show how many sessions go and a prompt for your agent
-                    that writes the skip list, then upload when you press
+  upload            Show how many sessions go, then upload when you press
                     Enter. An upload that stops goes on at the next one.
-  upload --now      Upload at once, with the skip list as it is.
+  upload --now      Upload at once. --reviewed sends only the sessions
+                    that the periodic upload had Claude read.
+  filter            Start Claude Code with the privacy prompt: it reads the
+                    sessions, leaves the private ones out and uploads the
+                    rest.
   status            Show how many sessions are uploaded, new and left out,
                     and how the last upload went.
   list              Show each session: its id, state, last activity,
-                    project, folder, size and title.
+                    project, folder, size and title, and when it was
+                    uploaded or why it was left out.
+  list --new        Show what the next upload sends, with the path of each
+                    transcript.
+  leave-out <id>... --why \"<reason>\"
+                    Leave sessions out of every upload. --undo takes them
+                    back.
+  periodic on [--ask]
+                    Every 12 hours Claude leaves the private sessions out
+                    and uploads the rest. With --ask it uploads nothing:
+                    the tray icon tells you what is ready.
+  periodic off      Stop the periodic upload. It is off at first.
 
 Options:
   -h, --help        Show this text.";
@@ -983,6 +999,41 @@ pub fn parse(
     }
 }
 
+/// `archestra sessions leave-out <id>... (--why <reason> | --undo)`.
+fn parse_leave_out(rest: &[String]) -> Result<Invocation, CliError> {
+    let error = |text: &str| Err(CliError::Sessions(text.to_owned()));
+    let mut ids = Vec::new();
+    let mut why = None;
+    let mut undo = false;
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--why" => match words.next() {
+                Some(reason) => why = Some(reason.clone()),
+                None => return error("`--why` needs the reason"),
+            },
+            "--undo" => undo = true,
+            flag if flag.starts_with('-') => {
+                return Err(CliError::Sessions(format!(
+                    "`archestra sessions leave-out` does not take {flag}"
+                )));
+            }
+            id => ids.push(id.to_owned()),
+        }
+    }
+    if ids.is_empty() {
+        return error("`archestra sessions leave-out` needs the id of a session");
+    }
+    if undo == why.is_some() {
+        return error(
+            "`archestra sessions leave-out` takes either `--why \"<reason>\"` or `--undo`",
+        );
+    }
+    Ok(Invocation::Run(Command::Sessions(
+        SessionsCommand::LeaveOut { ids, why, undo },
+    )))
+}
+
 /// `archestra sessions <action> [--now]`.
 fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocation, CliError> {
     let error = |text: String| Err(CliError::Sessions(text));
@@ -1000,12 +1051,53 @@ fn parse_sessions(mut arguments: impl Iterator<Item = String>) -> Result<Invocat
     {
         return Ok(Invocation::Help(Help::Sessions));
     }
-    let command = match (action.as_str(), rest.as_slice()) {
-        ("upload", []) => SessionsCommand::Upload { now: false },
-        ("upload", [now]) if now == "--now" => SessionsCommand::Upload { now: true },
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let command = match (action.as_str(), words.as_slice()) {
+        ("upload", []) => SessionsCommand::Upload {
+            now: false,
+            reviewed: false,
+        },
+        ("upload", ["--now"]) => SessionsCommand::Upload {
+            now: true,
+            reviewed: false,
+        },
+        ("upload", ["--now", "--reviewed"]) => SessionsCommand::Upload {
+            now: true,
+            reviewed: true,
+        },
         ("status", []) => SessionsCommand::Status,
-        ("list", []) => SessionsCommand::List,
-        ("upload" | "status" | "list", [argument, ..]) => {
+        ("filter", []) => SessionsCommand::Filter,
+        ("list", []) => SessionsCommand::List {
+            new: false,
+            unreviewed: false,
+        },
+        ("list", ["--new"]) => SessionsCommand::List {
+            new: true,
+            unreviewed: false,
+        },
+        ("list", ["--new", "--unreviewed"] | ["--unreviewed", "--new"]) => SessionsCommand::List {
+            new: true,
+            unreviewed: true,
+        },
+        ("periodic", ["on"]) => SessionsCommand::Periodic {
+            on: true,
+            ask: false,
+        },
+        ("periodic", ["on", "--ask"]) => SessionsCommand::Periodic {
+            on: true,
+            ask: true,
+        },
+        ("periodic", ["off"]) => SessionsCommand::Periodic {
+            on: false,
+            ask: false,
+        },
+        ("periodic", _) => {
+            return error(
+                "`archestra sessions periodic` takes `on`, `on --ask` or `off`".to_owned(),
+            );
+        }
+        ("leave-out", _) => return parse_leave_out(&rest),
+        ("upload" | "status" | "list" | "filter", [argument, ..]) => {
             return error(format!(
                 "`archestra sessions {action}` does not take {argument}"
             ));
@@ -3573,14 +3665,71 @@ mod tests {
         for (words, command) in [
             (
                 &["sessions", "upload"][..],
-                SessionsCommand::Upload { now: false },
+                SessionsCommand::Upload {
+                    now: false,
+                    reviewed: false,
+                },
             ),
             (
                 &["sessions", "upload", "--now"],
-                SessionsCommand::Upload { now: true },
+                SessionsCommand::Upload {
+                    now: true,
+                    reviewed: false,
+                },
             ),
             (&["sessions", "status"], SessionsCommand::Status),
-            (&["sessions", "list"], SessionsCommand::List),
+            (&["sessions", "filter"], SessionsCommand::Filter),
+            (
+                &["sessions", "list"],
+                SessionsCommand::List {
+                    new: false,
+                    unreviewed: false,
+                },
+            ),
+            (
+                &["sessions", "list", "--new"],
+                SessionsCommand::List {
+                    new: true,
+                    unreviewed: false,
+                },
+            ),
+            (
+                &[
+                    "sessions",
+                    "leave-out",
+                    "s1",
+                    "s2",
+                    "--why",
+                    "customer data",
+                ],
+                SessionsCommand::LeaveOut {
+                    ids: vec!["s1".to_owned(), "s2".to_owned()],
+                    why: Some("customer data".to_owned()),
+                    undo: false,
+                },
+            ),
+            (
+                &["sessions", "leave-out", "--undo", "s1"],
+                SessionsCommand::LeaveOut {
+                    ids: vec!["s1".to_owned()],
+                    why: None,
+                    undo: true,
+                },
+            ),
+            (
+                &["sessions", "periodic", "on", "--ask"],
+                SessionsCommand::Periodic {
+                    on: true,
+                    ask: true,
+                },
+            ),
+            (
+                &["sessions", "periodic", "off"],
+                SessionsCommand::Periodic {
+                    on: false,
+                    ask: false,
+                },
+            ),
         ] {
             assert_eq!(parse_strs(words), sessions(command), "{words:?}");
         }
@@ -3609,6 +3758,12 @@ mod tests {
             &["sessions", "upload", "--all"],
             &["sessions", "status", "--json"],
             &["sessions", "list", "s1"],
+            &["sessions", "filter", "--all"],
+            &["sessions", "periodic"],
+            &["sessions", "periodic", "on", "--every"],
+            &["sessions", "leave-out", "s1"],
+            &["sessions", "leave-out", "--why", "x"],
+            &["sessions", "leave-out", "s1", "--why", "x", "--undo"],
         ] {
             let error = parse_strs(wrong).expect_err("not a command");
             assert!(matches!(error, CliError::Sessions(_)), "{wrong:?}");

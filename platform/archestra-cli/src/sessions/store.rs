@@ -86,11 +86,33 @@ pub(crate) struct Entry {
     pub scanned: Scanned,
     /// The files Archestra confirmed, at their hashes.
     pub uploaded: Vec<FileHash>,
+    /// When this program last uploaded it.
+    #[serde(
+        default,
+        rename = "uploadedAt",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub uploaded_at: Option<String>,
+    /// Left out of every upload, by the person or their agent
+    /// (`archestra sessions leave-out`), even after it changes.
+    #[serde(default, rename = "leftOut", skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<LeftOut>,
+    /// Its files when the periodic upload last had it reviewed: a session
+    /// is reviewed again only once it changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reviewed: Vec<FileHash>,
     /// What a review of an older program decided, read once to move the
     /// sessions it left out to the skip list ([`super::migrate`]). Kept as
     /// it is, so that nothing that saves the entry first loses it.
     #[serde(default, rename = "decision", skip_serializing_if = "Option::is_none")]
     pub legacy_decision: Option<serde_json::Value>,
+}
+
+/// Why and when a session was left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct LeftOut {
+    pub why: String,
+    pub at: String,
 }
 
 /// Where a session stands, from its entry.
@@ -115,6 +137,17 @@ impl Entry {
         }
     }
 
+    /// Neither uploaded as it is, nor left out: the next upload sends it,
+    /// unless the skip list leaves it out.
+    pub(crate) fn waits(&self) -> bool {
+        self.left_out.is_none() && self.state() != SessionState::Uploaded
+    }
+
+    /// It waits, and the periodic upload did not have it reviewed as it is.
+    pub(crate) fn needs_review(&self) -> bool {
+        self.waits() && sorted(&self.reviewed) != self.scanned.hashes()
+    }
+
     /// A review of an older program left it out.
     pub(crate) fn was_left_out(&self) -> bool {
         self.legacy_decision
@@ -137,9 +170,6 @@ fn sorted(files: &[FileHash]) -> Vec<FileHash> {
 pub(crate) struct StoreState {
     #[serde(default)]
     pub format: u64,
-    /// `archestra connect` or the tray icon asked once whether to upload.
-    #[serde(default)]
-    pub offered: bool,
     /// The projects and folders that a review of an older program left
     /// out: moved to the skip list once ([`super::migrate`]).
     #[serde(default)]
@@ -151,6 +181,28 @@ pub(crate) struct StoreState {
     /// What older reviews left out is in the skip list.
     #[serde(default)]
     pub skip_list_migrated: bool,
+    /// The sessions the next upload sends, as the tray icon last counted
+    /// them ([`super::refresh_waiting`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<usize>,
+    /// A session of this context went to Archestra once.
+    #[serde(default)]
+    pub uploaded_any: bool,
+    /// The upload every 12 hours, when it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub periodic: Option<Periodic>,
+}
+
+/// The upload every 12 hours: Claude leaves the private sessions out first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Periodic {
+    /// Claude only leaves sessions out; the person uploads the rest.
+    #[serde(default)]
+    pub ask: bool,
+    /// When the last periodic review ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<String>,
 }
 
 /// The folder of one context's files.
@@ -172,6 +224,10 @@ impl Store {
         Self {
             dir: dir.to_path_buf(),
         }
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
     }
 
     pub(crate) fn progress_path(&self) -> PathBuf {
@@ -295,7 +351,7 @@ pub(crate) mod tests {
                 ..Scanned::default()
             },
             uploaded: uploaded.iter().map(|(p, h)| hash(p, h)).collect(),
-            legacy_decision: None,
+            ..Entry::default()
         }
     }
 
@@ -341,14 +397,14 @@ pub(crate) mod tests {
         store.save_entry("s1", &kept).unwrap();
         store
             .save_state(&StoreState {
-                offered: true,
+                skip_list_migrated: true,
                 ..StoreState::default()
             })
             .unwrap();
         assert!(store.save_entry("../x", &kept).is_err());
 
         assert_eq!(store.entry("s1"), Some(kept));
-        assert!(store.state().offered);
+        assert!(store.state().skip_list_migrated);
         assert_eq!(store.state().format, FORMAT);
         #[cfg(unix)]
         {

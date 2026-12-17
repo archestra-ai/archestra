@@ -1,7 +1,8 @@
 import { GithubAppConfigModel } from "@/models";
+import AuditLogModel from "@/models/audit-log";
 import DreamerSettingsModel from "@/models/dreamer-settings";
 import GithubPatModel from "@/models/github-pat";
-import { describe, expect, test } from "@/test";
+import { describe, expect, test, vi } from "@/test";
 import { useDreamerTestApp } from "@/test/dreamer-route-app";
 
 describe("PUT /api/dreamer/settings/repo-access", () => {
@@ -50,9 +51,24 @@ describe("PUT /api/dreamer/settings/repo-access", () => {
     };
     expect(response.json()).toEqual(expected);
     expect(await read()).toEqual(expected);
+    await vi.waitFor(async () => {
+      const rows = await AuditLogModel.findPaginated({
+        organizationId: ctx.organizationId,
+        limit: 20,
+        offset: 0,
+      });
+      expect(
+        rows.data.some(
+          (row) =>
+            row.action === "organization.updated" &&
+            row.resourceId === ctx.organizationId &&
+            row.after?.githubAppConfigId === app.id,
+        ),
+      ).toBe(true);
+    });
   });
 
-  test("an empty allowlist lets the App read any repository", async () => {
+  test("an empty allowlist is stored as none", async () => {
     const app = await makeApp(ctx.organizationId);
 
     const response = await put(ctx.admin, {

@@ -165,6 +165,83 @@ describe("materializeRepoCheckout", () => {
     expect(result).toEqual({ kind: "abstain", reason: "not_allowlisted" });
   });
 
+  test("never uses the App for a repository the admin did not list", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { app } = await makeGithubApp(organizationId);
+    const contacted: RepoRemote[] = [];
+    // MSW fails the test on any request to the GitHub API: no token is minted.
+
+    const enterprise = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: "ghe.corp.example/acme/widgets" as CanonicalRepo,
+        settings: { githubAppConfigId: app, repoAllowlist: null },
+      },
+      {
+        cacheDir,
+        remoteUrlOf: (remote) => {
+          contacted.push(remote);
+          return "file:///nonexistent";
+        },
+      },
+    );
+    const publicClone = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: WIDGETS,
+        settings: { githubAppConfigId: app, repoAllowlist: null },
+      },
+      {
+        cacheDir,
+        remoteUrlOf: (remote) => {
+          contacted.push(remote);
+          return "file:///nonexistent";
+        },
+      },
+    );
+
+    expect(enterprise).toEqual({ kind: "abstain", reason: "unsupported_host" });
+    // Anonymous, from github.com: the one host that needs no App.
+    expect(publicClone).toEqual({ kind: "abstain", reason: "clone_failed" });
+    expect(contacted).toEqual([
+      { webOrigin: "https://github.com", owner: "acme", name: "widgets" },
+    ]);
+  });
+
+  test("evicts the least recently used checkouts over the byte bound, never a leased one", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const source = await sourceRepo(1);
+    const checkout = async () => {
+      const result = await materializeRepoCheckout(
+        { organizationId, repo: WIDGETS, settings: NO_ACCESS },
+        { cacheDir, cacheMaxBytes: 1, remoteUrlOf: localRemote(source) },
+      );
+      if (result.kind !== "checkout") throw new Error(result.reason);
+      return result;
+    };
+
+    const first = await checkout();
+    commit(source, "2");
+    // The first stays leased, so the bound cannot take it.
+    const second = await checkout();
+    expect((await stat(first.repoRoot)).isDirectory()).toBe(true);
+    expect((await stat(second.repoRoot)).isDirectory()).toBe(true);
+
+    first.release();
+    second.release();
+    commit(source, "3");
+    const third = await checkout();
+
+    // Both released ones went; the third is leased and the cache's newest.
+    await expect(access(first.repoRoot)).rejects.toThrow();
+    await expect(access(second.repoRoot)).rejects.toThrow();
+    expect((await stat(third.repoRoot)).isDirectory()).toBe(true);
+  });
+
   test("reads through the App with a token narrowed to the repository and read-only contents", async ({
     makeOrganization,
   }) => {
@@ -196,7 +273,7 @@ describe("materializeRepoCheckout", () => {
       {
         organizationId,
         repo: WIDGETS,
-        settings: { githubAppConfigId: app, repoAllowlist: null },
+        settings: { githubAppConfigId: app, repoAllowlist: [WIDGETS] },
       },
       { cacheDir, remoteUrlOf: localRemote(source) },
     );

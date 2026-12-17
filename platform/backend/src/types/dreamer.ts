@@ -325,15 +325,17 @@ export type DreamerSettings = z.infer<typeof DreamerSettingsSchema>;
 
 /**
  * What the Curator may read beyond public github.com repositories: the
- * organization's GitHub App, and the repositories it may read at all. Only
+ * organization's GitHub App, and the repositories it may read with it. Only
  * organization admins read or change it.
  */
 export const DreamerRepoAccessSchema = z.object({
   /** A GitHub App config of the organization; null reads public repos only. */
   githubAppConfigId: z.string().uuid().nullable(),
   /**
-   * The only repositories read, as canonical `host/owner/repo`; null for
-   * any. An empty list is stored as null.
+   * The only repositories the App reads, as canonical `host/owner/repo`; a
+   * session can name any repo, so the App never reads one not listed. Null
+   * or empty (stored as null): public github.com repositories only,
+   * anonymously.
    */
   repoAllowlist: z
     .array(z.string().min(1).max(NAME_MAX))

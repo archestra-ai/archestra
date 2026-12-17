@@ -365,8 +365,11 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
     >
       <h2 className="text-base font-semibold">Repository access</h2>
       <p className="text-sm text-muted-foreground">
-        The Curator reads a repository to check its proposals. Without a GitHub
-        App it reads public github.com repositories only.
+        The Curator reads a repository to check its proposals. Only the
+        repositories listed below are read with the GitHub App. Anyone in the
+        organization whose sessions mention a listed repository can see
+        proposals derived from it. With no list, the Curator reads public
+        github.com repositories only, anonymously.
       </p>
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="dreamer-github-app">GitHub App</Label>
@@ -393,7 +396,8 @@ function RepoAccessForm({ access }: { access: DreamerRepoAccess }) {
           placeholder="github.com/owner/repo"
         />
         <p className="text-xs text-muted-foreground">
-          One per line, as host/owner/repo. Empty: every repository.
+          One per line, as host/owner/repo. Empty: no repository is read with
+          the App.
         </p>
       </div>
       <div className="flex gap-2">

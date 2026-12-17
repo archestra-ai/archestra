@@ -203,7 +203,7 @@ const dreamerRoutes: FastifyPluginAsyncZod = async (fastify) => {
         operationId: RouteId.PutDreamerRepoAccess,
         hide: true,
         description:
-          "Replace the GitHub App the Curator reads private repositories with (a GitHub App config of the organization; null reads public repositories only), and the repositories it may read (canonical host/owner/repo; null or empty for any).",
+          "Replace the GitHub App the Curator reads private repositories with (a GitHub App config of the organization; null reads public repositories only), and the repositories it may read with the App (canonical host/owner/repo; null or empty: the App reads none, public github.com repositories are read anonymously).",
         tags: ["Dreamer"],
         body: DreamerRepoAccessSchema,
         response: constructResponseSchema(DreamerRepoAccessSchema),

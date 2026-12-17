@@ -241,7 +241,7 @@ export const AUDIT_DECISIONS = {
   dreamerSettingsTable: {
     audited: false,
     reason:
-      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer",
+      "internal dreamer, off unless the deployment turns it on; the models and thresholds of its pipeline, open to every member like the rest of the dreamer; its repository-access columns are audited through the repo-access route",
   },
   dreamerSetupsTable: {
     audited: false,

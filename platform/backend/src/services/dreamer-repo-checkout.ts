@@ -10,8 +10,9 @@ import {
   rename,
   rm,
   stat,
+  utimes,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { getGithubWebOrigin } from "@archestra/shared";
 import config from "@/config";
 import {
@@ -39,6 +40,11 @@ export type RepoCheckout = {
   commitSha: string;
   historyDepth: typeof HISTORY_DEPTH;
   historyComplete: boolean;
+  /**
+   * Lets the cache evict this checkout again. Call it once the scope that
+   * reads the checkout is done; until then the checkout is never evicted.
+   */
+  release: () => void;
 };
 
 /** Why the curator works on a repository without reading it. */
@@ -53,7 +59,11 @@ export type RepoAbstain = { kind: "abstain"; reason: RepoAbstainReason };
 /** The dreamer settings that decide which repositories may be read, and how. */
 export type RepoAccessSettings = {
   githubAppConfigId: string | null;
-  /** The only repos read, with or without the App; null for any. */
+  /**
+   * The only repos read with the App. A session can name any repo, so
+   * without an entry here the App's token is never used for it; null reads
+   * public github.com repos anonymously only.
+   */
   repoAllowlist: readonly string[] | null;
 };
 
@@ -63,12 +73,12 @@ export type RepoRemote = { webOrigin: string; owner: string; name: string };
 const HISTORY_DEPTH = 50;
 
 /**
- * Check out `repo` for the curator, or say why not. Reads only what the
- * organization allows (its allowlist, when set): a repository through its GitHub App,
- * with a token narrowed to that repository and read-only contents, or a
- * repository on github.com anonymously. No other host is ever contacted,
- * so a repo name from a session cannot point the backend at an internal
- * service. Without `commitSha`, the default branch's commit is checked out;
+ * Check out `repo` for the curator, or say why not. A repository on the
+ * allowlist is read through the GitHub App, with a token narrowed to that
+ * repository and read-only contents; any other repository only anonymously
+ * on github.com (it must also be on the allowlist, when one is set). No
+ * other host is ever contacted, so a repo name from a session cannot point
+ * the backend at an internal service or spend the App's access. Without `commitSha`, the default branch's commit is checked out;
  * a run that resumes passes the commit it pinned.
  */
 export async function materializeRepoCheckout(
@@ -80,6 +90,7 @@ export async function materializeRepoCheckout(
   },
   options: {
     cacheDir?: string;
+    cacheMaxBytes?: number;
     /** Tests clone from a local repository instead of the host. */
     remoteUrlOf?: (remote: RepoRemote) => string;
   } = {},
@@ -90,15 +101,18 @@ export async function materializeRepoCheckout(
     (entry) => canonicalRepoOf(entry) ?? entry.trim().toLowerCase(),
   );
   if (allowlist && !allowlist.includes(repo)) return abstain("not_allowlisted");
+  // A forged session can name any repo: only an admin's entry lends it the App.
+  const appMayRead = allowlist !== undefined && allowlist.length > 0;
   const parsed = parseGithubRepo(repo);
   if (!parsed) return abstain("unsupported_host");
 
-  const app = settings.githubAppConfigId
-    ? await loadGithubApp({
-        organizationId,
-        githubAppConfigId: settings.githubAppConfigId,
-      })
-    : null;
+  const app =
+    appMayRead && settings.githubAppConfigId
+      ? await loadGithubApp({
+          organizationId,
+          githubAppConfigId: settings.githubAppConfigId,
+        })
+      : null;
   const onAppHost = app !== null && new URL(app.webOrigin).host === parsed.host;
   if (!onAppHost && parsed.host !== GITHUB_DOT_COM_HOST)
     return abstain("unsupported_host");
@@ -151,6 +165,7 @@ export async function materializeRepoCheckout(
   try {
     return await checkoutAt({
       cacheDir: options.cacheDir ?? config.dreamer.repoCacheDir,
+      maxBytes: options.cacheMaxBytes ?? config.dreamer.repoCacheMaxBytes,
       repo,
       url,
       commitSha,
@@ -320,6 +335,7 @@ function parseHeadSha(lsRemote: string): string {
  */
 async function checkoutAt(params: {
   cacheDir: string;
+  maxBytes: number;
   repo: CanonicalRepo;
   url: string;
   commitSha: string;
@@ -332,6 +348,41 @@ async function checkoutAt(params: {
     createHash("sha256").update(params.repo).digest("hex").slice(0, 32),
   );
   const repoRoot = join(repoDir, commitSha);
+  // Leased before the existence check, so an eviction cannot slip between.
+  const release = leaseCheckout(repoRoot);
+  try {
+    await ensureCheckout({ ...params, repoDir, repoRoot });
+    // Recency for the cache's eviction order.
+    const now = new Date();
+    await utimes(repoRoot, now, now);
+    const shallow = await git(
+      ["-C", repoRoot, "rev-parse", "--is-shallow-repository"],
+      { timeoutMs: LOCAL_GIT_TIMEOUT_MS },
+    );
+    await evictOverBudget(params.cacheDir, params.maxBytes).catch((error) =>
+      logger.warn({ err: error }, "[dreamer] Could not trim the repo cache"),
+    );
+    return {
+      kind: "checkout",
+      repoRoot,
+      commitSha,
+      historyDepth: HISTORY_DEPTH,
+      historyComplete: shallow.trim() === "false",
+      release,
+    };
+  } catch (error) {
+    release();
+    throw error;
+  }
+}
+
+async function ensureCheckout(
+  params: Parameters<typeof checkoutAt>[0] & {
+    repoDir: string;
+    repoRoot: string;
+  },
+): Promise<void> {
+  const { commitSha, repoDir, repoRoot } = params;
   if (!(await isDirectory(repoRoot))) {
     await mkdir(repoDir, { recursive: true });
     const staging = join(
@@ -350,17 +401,90 @@ async function checkoutAt(params: {
     }
     await makeReadOnly(repoRoot);
   }
-  const shallow = await git(
-    ["-C", repoRoot, "rev-parse", "--is-shallow-repository"],
-    { timeoutMs: LOCAL_GIT_TIMEOUT_MS },
-  );
-  return {
-    kind: "checkout",
-    repoRoot,
-    commitSha,
-    historyDepth: HISTORY_DEPTH,
-    historyComplete: shallow.trim() === "false",
+}
+
+/** Checkouts some scope of this process is reading, by root. */
+const leases = new Map<string, number>();
+/** A cached checkout never changes, so its size is measured once. */
+const checkoutBytes = new Map<string, number>();
+
+function leaseCheckout(root: string): () => void {
+  leases.set(root, (leases.get(root) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const left = (leases.get(root) ?? 1) - 1;
+    if (left <= 0) leases.delete(root);
+    else leases.set(root, left);
   };
+}
+
+/**
+ * Removes the least recently used checkouts until the cache fits `maxBytes`,
+ * skipping the ones leased. Leased checkouts may keep it above the bound.
+ */
+async function evictOverBudget(
+  cacheDir: string,
+  maxBytes: number,
+): Promise<void> {
+  const cached: { root: string; usedAtMs: number; bytes: number }[] = [];
+  for (const repoEntry of await readdir(cacheDir, { withFileTypes: true })) {
+    if (!repoEntry.isDirectory()) continue;
+    const repoDir = join(cacheDir, repoEntry.name);
+    for (const entry of await readdir(repoDir, { withFileTypes: true })) {
+      // Staging clones are dot-prefixed; only complete checkouts are named by sha.
+      if (!entry.isDirectory() || !COMMIT_SHA.test(entry.name)) continue;
+      const root = join(repoDir, entry.name);
+      let bytes = checkoutBytes.get(root);
+      if (bytes === undefined) {
+        bytes = await treeBytes(root);
+        checkoutBytes.set(root, bytes);
+      }
+      cached.push({ root, usedAtMs: (await stat(root)).mtimeMs, bytes });
+    }
+  }
+  let total = cached.reduce((sum, { bytes }) => sum + bytes, 0);
+  for (const entry of cached.sort((a, b) => a.usedAtMs - b.usedAtMs)) {
+    if (total <= maxBytes) return;
+    if (leases.has(entry.root)) continue;
+    await removeCheckout(entry.root);
+    checkoutBytes.delete(entry.root);
+    total -= entry.bytes;
+  }
+}
+
+async function treeBytes(root: string): Promise<number> {
+  let bytes = 0;
+  const pending = [root];
+  while (pending.length > 0) {
+    const directory = pending.pop() as string;
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) pending.push(path);
+      else bytes += (await lstat(path)).size;
+    }
+  }
+  return bytes;
+}
+
+/** Checkouts are read-only; give write back to the directories to unlink. */
+async function removeCheckout(root: string): Promise<void> {
+  // Renamed first, so a crash mid-removal never leaves a partial checkout
+  // under its cache key.
+  const doomed = join(
+    dirname(root),
+    `.evicting.${randomBytes(6).toString("hex")}`,
+  );
+  await rename(root, doomed);
+  const pending = [doomed];
+  while (pending.length > 0) {
+    const directory = pending.pop() as string;
+    await chmod(directory, 0o700);
+    for (const entry of await readdir(directory, { withFileTypes: true }))
+      if (entry.isDirectory()) pending.push(join(directory, entry.name));
+  }
+  await rm(doomed, { recursive: true, force: true });
 }
 
 /**

@@ -40,6 +40,14 @@ class DreamerSettingsModel {
     return row;
   }
 
+  static async findRepoAccessForAudit(organizationId: string) {
+    const row = await DreamerSettingsModel.find(organizationId);
+    return {
+      githubAppConfigId: row?.githubAppConfigId ?? null,
+      repoAllowlist: row?.repoAllowlist ?? null,
+    };
+  }
+
   static async putRepoAccess(params: {
     organizationId: string;
     githubAppConfigId: string | null;

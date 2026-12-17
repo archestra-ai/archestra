@@ -526,6 +526,14 @@ export async function deleteEnvironment(params: {
     );
   }
 
+  // Under Git sync, a moved server's rules are in this environment's folder
+  // until the pull request that carries them merges, and the folder goes
+  // with the environment.
+  const leaving = await (
+    await port("environmentFolders")
+  ).environmentRulesLeaving({ organizationId, environmentId: id });
+  if (leaving) throw new ApiError(409, leaving);
+
   const playwrightCatalog =
     await PlaywrightRuntimeModel.findCatalogForEnvironment(id);
   if (playwrightCatalog) {

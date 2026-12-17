@@ -105,6 +105,8 @@ export function environmentFoldersSoon(organizationId: string): Promise<void> {
   return soonLooks.schedule(organizationId);
 }
 
+export { environmentRulesLeaving } from "@/services/openappa-server-carry-over";
+
 /**
  * An environment was just deleted: the policy is composed again without its
  * own rules, and its folder is looked at soon. Never fails.

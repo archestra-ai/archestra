@@ -147,6 +147,14 @@ export interface EnvironmentFoldersPort {
     organizationId: string,
   ) => Promise<AppaEnvironmentFolders | undefined>;
   environmentFoldersSoon: (organizationId: string) => Promise<void>;
+  /**
+   * Why an environment cannot be deleted yet: a pull request still carries a
+   * moved server's rules out of its folder. Null when nothing does.
+   */
+  environmentRulesLeaving: (params: {
+    organizationId: string;
+    environmentId: string;
+  }) => Promise<string | null>;
   /** An environment was deleted: compose the policy again, then look at its folder. */
   environmentDeleted: (organizationId: string) => Promise<void>;
   getEnvironmentFoldersState: (

@@ -1182,6 +1182,116 @@ async function recordMoveProgress(params: {
     );
 }
 
+/** A server whose rules a pull request carries out of an environment's folder. */
+type RulesLeaving = {
+  catalogId: string;
+  name: string;
+  prefix: string;
+  /** The pull request that carries them. */
+  number: number;
+};
+
+/** How long an environment remembers the pull requests that carry rules out of its folder. */
+const RULES_LEAVING_TTL = 30 * 24 * 60 * 60 * 1000;
+
+/** Where the servers whose rules are leaving an environment's folder are listed. */
+function rulesLeavingKey(
+  organizationId: string,
+  environmentId: string,
+): AllowedCacheKey {
+  return `${CacheKey.OpenAppaPolicyCheck}-rules-leaving-${organizationId}-${environmentKey(environmentId)}`;
+}
+
+async function noteRulesLeaving(params: {
+  organizationId: string;
+  environmentId: string;
+  leaving: RulesLeaving;
+}) {
+  const key = rulesLeavingKey(params.organizationId, params.environmentId);
+  try {
+    const listed = (await cacheManager.get<RulesLeaving[]>(key)) ?? [];
+    await cacheManager.set(
+      key,
+      [
+        ...listed.filter(
+          (entry) => entry.catalogId !== params.leaving.catalogId,
+        ),
+        params.leaving,
+      ],
+      RULES_LEAVING_TTL,
+    );
+  } catch (error) {
+    logger.warn(
+      { organizationId: params.organizationId, error },
+      "OpenAPPA could not note a pull request that carries rules out of an environment's folder",
+    );
+  }
+}
+
+/**
+ * Why an environment cannot be deleted yet, under Git sync: a pull request
+ * still carries a moved server's Guardrails rules out of its folder, which
+ * goes with the environment. Null once each has merged, or its server is
+ * back, or the folder holds none of its rules any more. Each pull request is
+ * checked, merged and pulled now, as a form that follows it would.
+ */
+export async function environmentRulesLeaving(params: {
+  organizationId: string;
+  environmentId: string;
+}): Promise<string | null> {
+  if (!enterpriseTier.isOpenappaActive()) return null;
+  const { organizationId, environmentId } = params;
+  const key = rulesLeavingKey(organizationId, environmentId);
+  const listed = await cacheManager
+    .get<RulesLeaving[]>(key)
+    .catch(() => undefined);
+  if (!listed?.length) return null;
+  const source = await OpenAppaGithubSyncModel.find(organizationId);
+  const repo = source?.interval ? source.repo : null;
+  let reason: string | null = null;
+  const waiting: RulesLeaving[] = [];
+  if (source && repo)
+    for (const entry of listed) {
+      const catalog = await InternalMcpCatalogModel.findById(entry.catalogId, {
+        expandSecrets: false,
+      });
+      // Deleted, or back in this environment, it takes nothing out of it.
+      if (
+        !catalog ||
+        environmentKey(catalog.environmentId) === environmentKey(environmentId)
+      )
+        continue;
+      const landed = await landCarryOver({
+        organizationId,
+        source: { ...source, repo },
+        number: entry.number,
+        wait: 0,
+      }).catch(() => null);
+      if (landed?.state === "merged" || landed?.state === "applied") continue;
+      if (
+        landed?.state === "closed" &&
+        !(await environmentHolds({
+          organizationId,
+          source,
+          environmentId,
+          prefix: entry.prefix,
+        }).catch(() => true))
+      )
+        continue;
+      waiting.push(entry);
+      reason ??=
+        landed?.state === "closed"
+          ? `Pull request #${entry.number}, which carried ${entry.name}'s Guardrails rules out of this environment's folder, was closed without merging, so they are still there. Move ${entry.name} back to this environment, or move its rules in the policy repository, then delete the environment.`
+          : `Pull request #${entry.number} carries ${entry.name}'s Guardrails rules out of this environment's folder, which goes with the environment. Delete the environment once it has merged.`;
+    }
+  await (
+    waiting.length > 0
+      ? cacheManager.set(key, waiting, RULES_LEAVING_TTL)
+      : cacheManager.delete(key)
+  ).catch(() => undefined);
+  return reason;
+}
+
 /** Where the servers whose deletion opened a pull request lately are listed. */
 function serverDeletionsKey(organizationId: string): AllowedCacheKey {
   return `${CacheKey.OpenAppaPolicyCheck}-server-deletions-${organizationId}`;
@@ -1284,7 +1394,7 @@ export async function moveServerGuardrails(
         }))
       )
         return null;
-      return await carryThroughRepository({
+      const carried = await carryThroughRepository({
         ...params,
         kind: "move",
         mode: "move",
@@ -1293,6 +1403,20 @@ export async function moveServerGuardrails(
         source,
         catalogId: server.catalogId,
       });
+      // Until its pull request merges, the rules are in the folder of the
+      // environment it left: that one is not deleted meanwhile.
+      if (carried?.state === "pending" && server.environmentId)
+        await noteRulesLeaving({
+          organizationId,
+          environmentId: server.environmentId,
+          leaving: {
+            catalogId: server.catalogId,
+            name: server.name,
+            prefix: server.prefix,
+            number: carried.pullRequest.number,
+          },
+        });
+      return carried;
     }
     const here = environmentKey(server.environmentId);
     const there = environmentKey(params.environmentId);

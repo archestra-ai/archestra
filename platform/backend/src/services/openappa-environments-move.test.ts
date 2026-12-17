@@ -2600,7 +2600,7 @@ test("an environment deleted with its servers moved to another one takes their r
   ).toEqual([]);
 });
 
-test("an environment deleted while the pull request that carries a moved server's rules has not merged stays, since its folder still holds them: the server has moved, and once the pull request merges the environment is deleted", async ({
+test("an environment deleted while the pull request that carries a moved server's rules has not merged stays, since its folder still holds them, however often the delete is tried: the server has moved, and once the pull request merges the environment is deleted", async ({
   makeOrganization,
   makeAdmin,
   makeMember,
@@ -2649,6 +2649,15 @@ test("an environment deleted while the pull request that carries a moved server'
       expandSecrets: false,
     }),
   ).toMatchObject({ environmentId: launch.id });
+
+  // Tried again before it merges, the delete finds no server left to move,
+  // and is still refused: the folder holds the rules the pull request carries.
+  await expect(remove()).rejects.toMatchObject({
+    statusCode: 409,
+    message: `Pull request #${carryOvers()[0]?.number} carries payments_api's Guardrails rules out of this environment's folder, which goes with the environment. Delete the environment once it has merged.`,
+  });
+  expect(await EnvironmentModel.findById(explore.id)).not.toBeNull();
+  expect(carryOvers()).toHaveLength(1);
 
   // Merged by hand, the rules are in Launch's folder, and the environment goes.
   const [pull] = carryOvers();

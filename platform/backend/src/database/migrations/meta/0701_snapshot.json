@@ -12199,6 +12199,26 @@
           "primaryKey": false,
           "notNull": true
         },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "quotes": {
+          "name": "quotes",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
         "created_run_id": {
           "name": "created_run_id",
           "type": "uuid",
@@ -12287,7 +12307,12 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "dreamer_insights_kind_check": {
+          "name": "dreamer_insights_kind_check",
+          "value": "\"dreamer_insights\".\"kind\" in ('problem', 'chore')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.dreamer_labels": {
@@ -12656,6 +12681,12 @@
         },
         "why_none": {
           "name": "why_none",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "why_none_category": {
+          "name": "why_none_category",
           "type": "text",
           "primaryKey": false,
           "notNull": false

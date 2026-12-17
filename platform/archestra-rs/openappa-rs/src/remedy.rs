@@ -931,8 +931,30 @@ pub(crate) fn remedy_operation(input: &Input) -> napi::Result<String> {
         // but no later result is inferred from a fabricated transport id.
         None => Ok(format!(
             "remedy:untracked:{}",
-            sha256_hex(serde_json::to_vec(&remedy_fingerprint(input)?).map_err(invariant)?)
+            sha256_hex(
+                serde_json::to_vec(&sorted_keys(remedy_fingerprint(input)?)).map_err(invariant)?
+            )
         )),
+    }
+}
+
+/// `value` with every object's keys in sorted order, as serde_json writes them
+/// without its `preserve_order` feature. A workspace build in which another crate
+/// turns that feature on (Cargo unifies features) must not change remedy ids.
+fn sorted_keys(value: Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            Value::Object(
+                entries
+                    .into_iter()
+                    .map(|(key, value)| (key, sorted_keys(value)))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(sorted_keys).collect()),
+        other => other,
     }
 }
 

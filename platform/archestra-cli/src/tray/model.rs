@@ -403,11 +403,16 @@ pub enum Entry {
         icon: Option<Icon>,
         entries: Vec<Entry>,
     },
-    /// A line that only says the state of something, with a picture: its
-    /// sign before its label. Greyed, as a note is.
+    /// A line that only says the state of something, with a picture before
+    /// its label: the sign of the state, or the logo of an app with the sign
+    /// as its badge. A click does nothing. No desktop draws it disabled: a
+    /// disabled line has a grey picture, and the sign is its colour.
+    /// `help`: what the sign stands for, in words, when the pointer rests on
+    /// the line, on a desktop whose menu shows such a text.
     Stated {
         label: String,
-        sign: Sign,
+        icon: Icon,
+        help: Option<String>,
     },
     /// A part of an app's setup that a click turns on or off: its sign
     /// before its label, and a check mark while it is on. `None`: the check
@@ -1033,27 +1038,63 @@ pub fn chosen_label(part: crate::connect::plan::Part) -> &'static str {
 }
 
 /// The line of a client that is on this computer: its logo with the sign
-/// of its state, and nothing to click. `None`: not installed, or the
-/// program cannot connect it to the current deployment.
+/// of its state, and nothing to click. A line of a state, not an item with
+/// no action: the desktops draw such an item disabled, and its sign in grey.
+/// `None`: not installed, or the program cannot connect it to the current
+/// deployment.
 fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
     if app.status == AppStatus::NotInstalled {
         return None;
     }
     let (sign, words) = app_face(app)?;
-    Some(Entry::Item {
+    Some(Entry::Stated {
         label: if signs {
             app.label.to_owned()
         } else {
             format!("{} · {words}", app.label)
         },
-        action: None,
-        mark: Mark::None,
-        icon: Some(Icon {
+        icon: Icon {
             sign: signs.then_some(sign),
             ..Icon::app(app.id)
-        }),
+        },
+        help: Some(app_help(app, words)),
     })
 }
+
+/// What the line of a client says when the pointer rests on it: what is
+/// wrong with the client, in a few words, because the sign alone does not
+/// say why it is amber or red. Each step of its setup that needs the
+/// person or failed is one line. A client with nothing wrong says its
+/// state.
+fn app_help(app: &AppLine, words: &str) -> String {
+    let Some(setup) = app
+        .setup
+        .as_ref()
+        .filter(|_| app.status == AppStatus::Connected)
+    else {
+        return words.to_owned();
+    };
+    let mut lines: Vec<String> = setup
+        .steps
+        .iter()
+        .filter(|step| matches!(step.sign, Sign::Needs | Sign::Failed))
+        .map(|step| match (step.label.as_str(), step.sign) {
+            (crate::connect::status::SIGN_IN_LABEL, Sign::Needs) => SIGN_IN_HELP.to_owned(),
+            _ => format!("{}: {}", step.label, step.state),
+        })
+        .collect();
+    if setup.sign_in_needed && !lines.iter().any(|line| line == SIGN_IN_HELP) {
+        lines.insert(0, SIGN_IN_HELP.to_owned());
+    }
+    if lines.is_empty() {
+        return words.to_owned();
+    }
+    lines.join("\n")
+}
+
+/// What the line of a client says, when the pointer rests on it, while
+/// the client waits for its sign-in to the MCP gateway.
+const SIGN_IN_HELP: &str = "Sign-in to MCP Gateway";
 
 /// The sign and the words of the line of a client. `None`: the program
 /// cannot connect it to the current deployment, so the menu does not list
@@ -1218,7 +1259,8 @@ fn bridge_entries(bridge: &Bridge, current: &ContextLine, signs: bool) -> Vec<En
                 entries.push(if signs {
                     Entry::Stated {
                         label: name.clone(),
-                        sign: server_sign(state),
+                        icon: Icon::sign(server_sign(state)),
+                        help: None,
                     }
                 } else {
                     Entry::Note(format!("{name}: {}", server_words(state)))
@@ -1430,8 +1472,11 @@ mod tests {
                     lines.push(format!("{indent}{icon}{label}{detail} >"));
                     draw(entries, &format!("{indent}    "), lines);
                 }
-                Entry::Stated { label, sign } => {
-                    lines.push(format!("{indent}[{sign:?}] {label}"));
+                Entry::Stated { label, icon, .. } => {
+                    // As on an item: "[On] ", "[codex On] ", "[codex] ".
+                    let sign = icon.sign.map(|sign| format!("{sign:?}"));
+                    let parts: Vec<&str> = icon.app.into_iter().chain(sign.as_deref()).collect();
+                    lines.push(format!("{indent}[{}] {label}", parts.join(" ")));
                 }
                 Entry::Switch {
                     label,
@@ -2006,6 +2051,96 @@ mod tests {
     }
 
     #[test]
+    fn the_line_of_a_client_says_what_its_sign_stands_for_when_the_pointer_rests_on_it() {
+        let help_of = |app: AppLine| {
+            let state = State {
+                signs: true,
+                apps: vec![app],
+                ..state()
+            };
+            match &clients_menu(&state).1[..] {
+                [Entry::Stated { help, .. }] => help.clone().expect("help"),
+                other => panic!("{other:?}"),
+            }
+        };
+        // A client with nothing to do: its state.
+        assert_eq!(
+            help_of(app("codex", "Codex", AppStatus::Connected)),
+            "Connected"
+        );
+        assert_eq!(
+            help_of(app("codex", "Codex", AppStatus::NotConnected)),
+            "Not connected"
+        );
+        // An amber or red sign: each step behind it, by its name. A step
+        // that is done is not named, and neither is the state of the
+        // client: the lines say it.
+        let needs = AppLine {
+            setup: Some(Setup {
+                steps: vec![
+                    Step::of("Tools", "Connected", Sign::On).for_part("tools"),
+                    Step {
+                        note: Some("Run 'codex plugin add x'.".to_owned()),
+                        ..Step::of("Plugins", "Needs a step", Sign::Needs).for_part("plugins")
+                    },
+                    Step {
+                        note: Some("The marketplace did not answer.".to_owned()),
+                        ..Step::of("Skills", "Failed", Sign::Failed).for_part("skills")
+                    },
+                    Step {
+                        note: Some(
+                            "Run codex mcp login gw and finish the sign-in in your browser."
+                                .to_owned(),
+                        ),
+                        ..Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs)
+                    },
+                ],
+                sign_in_needed: true,
+                needs_person: true,
+            }),
+            ..app("codex", "Codex", AppStatus::Connected)
+        };
+        assert_eq!(
+            help_of(needs.clone()),
+            "Plugins: Needs a step\n\
+             Skills: Failed\n\
+             Sign-in to MCP Gateway"
+        );
+        // The sign-in alone: its name is the whole text.
+        let sign_in = AppLine {
+            setup: Some(Setup {
+                steps: vec![
+                    Step::of("Tools", "Connected", Sign::On).for_part("tools"),
+                    Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs),
+                ],
+                sign_in_needed: true,
+                needs_person: true,
+            }),
+            ..app("codex", "Codex", AppStatus::Connected)
+        };
+        assert_eq!(help_of(sign_in), "Sign-in to MCP Gateway");
+        // A setup of before keeps no steps: the sign-in still has its line.
+        let no_steps = AppLine {
+            setup: Some(Setup {
+                steps: Vec::new(),
+                sign_in_needed: true,
+                needs_person: true,
+            }),
+            ..app("codex", "Codex", AppStatus::Connected)
+        };
+        assert_eq!(help_of(no_steps), "Sign-in to MCP Gateway");
+        // While a run works on the client, the line says the run: the steps
+        // of the setup of before are not what its sign stands for.
+        assert_eq!(
+            help_of(AppLine {
+                status: AppStatus::Connecting,
+                ..needs
+            }),
+            "Connecting"
+        );
+    }
+
+    #[test]
     fn the_clients_are_the_apps_on_this_computer_with_their_state_only() {
         let with = |apps: Vec<AppLine>| State {
             account: Account::SignedOut,
@@ -2028,12 +2163,42 @@ mod tests {
                 "[codex] Codex · Not connected"
             ]
         );
-        // No line does anything.
+        // No line does anything, and each is a line of a state: an item
+        // with no action is drawn disabled, with its logo and sign in grey.
         assert!(
             clients_menu(&state)
                 .1
                 .iter()
-                .all(|entry| matches!(entry, Entry::Item { action: None, .. }))
+                .all(|entry| matches!(entry, Entry::Stated { .. }))
+        );
+        // With pictures, the sign is the badge of the logo, in every state.
+        let signed = State {
+            signs: true,
+            ..with(vec![
+                app("claude-code", "Claude Code", AppStatus::Connected),
+                app("codex", "Codex", AppStatus::Connecting),
+            ])
+        };
+        assert_eq!(
+            clients_menu(&signed).1,
+            [
+                Entry::Stated {
+                    label: "Claude Code".to_owned(),
+                    icon: Icon {
+                        sign: Some(Sign::On),
+                        ..Icon::app("claude-code")
+                    },
+                    help: Some("Connected".to_owned()),
+                },
+                Entry::Stated {
+                    label: "Codex".to_owned(),
+                    icon: Icon {
+                        sign: Some(Sign::Working),
+                        ..Icon::app("codex")
+                    },
+                    help: Some("Connecting".to_owned()),
+                },
+            ]
         );
         // None on this computer.
         let none = with(vec![app("cursor", "Cursor", AppStatus::NotInstalled)]);

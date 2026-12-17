@@ -353,11 +353,18 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                 node.action = Some(action.clone());
                 node
             }
-            Entry::Stated { label, sign } => {
-                // By its label: its sign changes with the state.
-                let mut node = Node::new(ids.of(key(format!("{parent}/stated {label}"))));
+            // The menu of these desktops shows no text for a line that the
+            // pointer rests on: the help of the line is not drawn.
+            Entry::Stated { label, icon, .. } => {
+                // By its name: its sign changes with the state, and so do
+                // the words after the name on a desktop with no pictures
+                // ("Codex · Connected").
+                let named = label
+                    .split_once(" · ")
+                    .map_or(label.as_str(), |(name, _)| name);
+                let mut node = Node::new(ids.of(key(format!("{parent}/stated {named}"))));
                 node.label = label_text(label);
-                node.icon = Some(Icon::sign(*sign));
+                node.icon = Some(*icon);
                 // Not disabled: a desktop draws the picture of a disabled
                 // line in grey, and the sign is its colour. The line has
                 // no action, so a click does nothing.
@@ -1037,8 +1044,8 @@ mod tests {
                 "  5 Connect all [enabled=false]",
                 "  6  [type=separator]",
                 "  7 Clients · Working [children-display=submenu]",
-                "    8 Claude Code · Connecting [enabled=false icon-data=claude-code]",
-                "    9 Codex · Not connected [enabled=false icon-data=codex]",
+                "    8 Claude Code · Connecting [icon-data=claude-code]",
+                "    9 Codex · Not connected [icon-data=codex]",
                 "  10 Local MCP bridge [children-display=submenu]",
                 "    11 Stopped [enabled=false]",
                 "    12 Start []",
@@ -1179,9 +1186,9 @@ mod tests {
     }
 
     /// With signs, each line with a state has the picture of it and no
-    /// word for it: a client its logo with the sign, a deployment and a
-    /// step the sign alone. The line of a step is not disabled, which
-    /// would grey its sign, and has no action: a click does nothing. The
+    /// word for it: a client its logo with the sign, a deployment the sign
+    /// alone. The line of a client is not disabled, which would grey its
+    /// logo and its sign, and has no action: a click does nothing. The
     /// picture changes with the state, and the line keeps its id.
     #[test]
     fn a_line_with_a_state_has_the_picture_of_its_sign() {
@@ -1225,9 +1232,10 @@ mod tests {
             [
                 ("prod", Icon::sign(Sign::On), false),
                 ("my__staging", Icon::sign(Sign::Off), false),
-                // An app's line says its state only: nothing to click.
-                ("Claude Code", working, false),
-                ("Codex", off, false),
+                // An app's line says its state only: nothing to click,
+                // and not greyed, in a run too.
+                ("Claude Code", working, true),
+                ("Codex", off, true),
                 ("Local MCP bridge", Icon::sign(Sign::Off), true),
             ]
         );

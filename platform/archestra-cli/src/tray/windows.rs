@@ -758,14 +758,15 @@ fn menu_changed(window: HWND) {
         return;
     };
     let entries = menu_entries(&shared);
+    let mut stated = Vec::new();
     let changed = open_menu::change(entries, tray_dpi(window), |entries| {
         let mut actions = Vec::new();
         let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-        let menu = build_menu(entries, &mut actions, &mut icons)?;
+        let menu = build_menu(entries, &mut actions, &mut icons, &mut stated)?;
         Some((menu, actions, icons))
     });
     if let Some(actions) = changed {
-        menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
+        menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
     }
 }
 
@@ -847,10 +848,11 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
     // The logos of the apps, at the scale of the screen where the menu
     // opens. They outlive the menu, which does not delete them.
     let mut icons = menu_icons::MenuIcons::at(point, tray_dpi(window));
-    let Some(menu) = build_menu(&entries, &mut actions, &mut icons) else {
+    let mut stated = Vec::new();
+    let Some(menu) = build_menu(&entries, &mut actions, &mut icons, &mut stated) else {
         return open_menu::Closed::Nothing;
     };
-    menu_tip::begin(window, &tips_of(&actions), tray_dpi(window));
+    menu_tip::begin(window, &tips_of(&actions, stated), tray_dpi(window));
     open_menu::opened(menu, point, entries, actions, icons);
     // SAFETY: the menu and the window are valid. The window must be in the
     // foreground, or the menu does not close when the person clicks
@@ -876,22 +878,30 @@ fn popup(window: HWND, entries: Vec<Entry>, at: Option<POINT>) -> open_menu::Clo
 
 /// The lines with a help text, by their ids: the menu tells the window its
 /// selection, and the tooltip of such a line shows when the selection rests
-/// on it.
-fn tips_of(actions: &[Action]) -> Vec<(u32, String)> {
+/// on it. `stated`: the lines of a state, as [`build_menu`] lists them.
+fn tips_of(actions: &[Action], stated: Vec<(u32, String)>) -> Vec<(u32, String)> {
     actions
         .iter()
         .zip(1u32..)
         .filter_map(|(action, id)| Some((id, model::help(action)?)))
+        .chain(stated)
         .collect()
 }
 
+/// The first id of a line of a state with a help text. Such an id is no
+/// action's: the ids of the actions count up from 1 and never come near
+/// it, so a click on the line picks nothing.
+const STATED_IDS: usize = 0x4000;
+
 /// A menu of the entries, its submenus included. The id of an item is its
 /// place in `actions`, plus 1. The line of an app has its logo before its
-/// label, from `icons`.
+/// label, from `icons`. `stated` gets the help text of each line of a
+/// state that has one, with the id of the line.
 fn build_menu(
     entries: &[Entry],
     actions: &mut Vec<Action>,
     icons: &mut menu_icons::MenuIcons,
+    stated: &mut Vec<(u32, String)>,
 ) -> Option<HMENU> {
     // SAFETY: plain call; null is the failure.
     let menu = unsafe { CreatePopupMenu() };
@@ -940,7 +950,7 @@ fn build_menu(
                 icon,
                 entries,
             } => {
-                let Some(submenu) = build_menu(entries, actions, icons) else {
+                let Some(submenu) = build_menu(entries, actions, icons, stated) else {
                     continue;
                 };
                 let text = match detail {
@@ -989,13 +999,23 @@ fn build_menu(
                 append(MF_STRING, actions.len(), Some(&menu_text(label)));
                 icons.set_on_last(menu, Icon::sign(*sign));
             }
-            Entry::Stated { label, sign } => {
+            Entry::Stated { label, icon, help } => {
                 // Not greyed and not disabled: Windows 11 draws the
                 // bitmap and the text of both in grey, and the sign is its
-                // colour. A line with no id: a click on it closes the menu
-                // and does nothing.
-                append(MF_STRING, 0, Some(&menu_text(label)));
-                icons.set_on_last(menu, Icon::sign(*sign));
+                // colour. A line with no id, or with one that is no
+                // action's, by which the menu says that the selection rests
+                // on it: a click on it closes the menu and does nothing.
+                let id = match help {
+                    Some(help) => {
+                        let id = STATED_IDS + stated.len();
+                        // A tooltip of Windows starts a line at "\r\n".
+                        stated.push((id as u32, help.replace('\n', "\r\n")));
+                        id
+                    }
+                    None => 0,
+                };
+                append(MF_STRING, id, Some(&menu_text(label)));
+                icons.set_on_last(menu, *icon);
             }
         }
     }

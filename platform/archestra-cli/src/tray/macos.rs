@@ -1008,12 +1008,19 @@ fn line_of(
             item.setEnabled(true);
             item
         }
-        Entry::Stated { label, sign } => {
-            // Not disabled, which would make the sign faint: a line
-            // with no action, its text in the secondary colour.
+        Entry::Stated { label, icon, help } => {
+            // Not disabled, which would make the picture faint: a line
+            // with no action. A detail (a server of the MCP bridge) has
+            // its text in the secondary colour; the line of an app is a
+            // line of the menu as the others are.
             let item = titled(mtm, label);
-            item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
-            if let Some(picture) = line_picture(Icon::sign(*sign)) {
+            if let Some(help) = help {
+                item.setToolTip(Some(&NSString::from_str(help)));
+            }
+            if icon.app.is_none() {
+                item.setAttributedTitle(Some(&coloured(label, &NSColor::secondaryLabelColor())));
+            }
+            if let Some(picture) = line_picture(*icon) {
                 item.setImage(Some(&picture));
             }
             item.setEnabled(true);

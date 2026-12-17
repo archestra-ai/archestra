@@ -379,7 +379,7 @@ impl World {
         clients
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Item { label: line, .. } if line.starts_with(&format!("{label} · ")) => {
+                Entry::Stated { label: line, .. } if line.starts_with(&format!("{label} · ")) => {
                     Some(line)
                 }
                 _ => None,

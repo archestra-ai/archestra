@@ -10,10 +10,10 @@ routes render inside their claim transaction, and tests assert exact output.
 
 ## Flow
 
-1. **Bootstrap.** The user runs the Connect page's terminal command, which runs
-   the Node.js installer from `GET /api/client-connections/installer`
-   (`bootstrap/client-connection-installer.ts`). It holds no deployment
-   credentials. It starts a connection request and opens the approval page.
+1. **Bootstrap.** The Node.js installer (`bootstrap/client-connection-installer.ts`)
+   holds no deployment credentials. No route serves it now and the Connect
+   page gives no terminal command: it is kept to be ported to the Archestra
+   app. It starts a connection request and opens the approval page.
 2. **Approval.** The user signs in, checks the displayed code, and approves in
    the browser. The protocol is described in
    `routes/client-connection/README.md`.

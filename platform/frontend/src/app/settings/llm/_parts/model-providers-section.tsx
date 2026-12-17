@@ -17,7 +17,7 @@ import {
   subscriptionKindForProvider,
 } from "@archestra/shared";
 import { Pencil } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   CollectionFilters,
   FilterBar,
@@ -33,6 +33,7 @@ import {
 import { SubscriptionBrandIcon } from "@/components/subscription-brand-icon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import {
   useOrganization,
@@ -152,7 +153,7 @@ export function ModelProvidersSection() {
                     No providers match “{search}”.
                   </p>
                 ) : (
-                  <div className="overflow-hidden rounded-lg border bg-card">
+                  <ScrollingList>
                     <ul className="divide-y" aria-label="Model providers">
                       {visible.map((card) => {
                         const { provider, plan } = card;
@@ -183,7 +184,7 @@ export function ModelProvidersSection() {
                         );
                       })}
                     </ul>
-                  </div>
+                  </ScrollingList>
                 )}
               </div>
             );
@@ -198,6 +199,53 @@ export function ModelProvidersSection() {
         onCancel={() => setDraft(savedDraft)}
       />
     </>
+  );
+}
+
+/**
+ * The bordered list, about nine rows tall, scrolling inside itself so every
+ * provider does not push the rest of the page down. A fade at an edge says
+ * there are more rows that way.
+ */
+function ScrollingList({ children }: { children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ above: false, below: false });
+  const measure = () => {
+    const viewport = root.current?.querySelector<HTMLElement>(
+      "[data-slot=scroll-area-viewport]",
+    );
+    if (!viewport) return;
+    const { scrollTop, scrollHeight, clientHeight } = viewport;
+    const above = scrollTop > 1;
+    const below = scrollTop + clientHeight < scrollHeight - 1;
+    setMore((prev) =>
+      prev.above === above && prev.below === below ? prev : { above, below },
+    );
+  };
+  // The rows change with the search, so measure after every render.
+  useEffect(measure);
+
+  return (
+    <div className="relative overflow-hidden rounded-lg border bg-card">
+      <ScrollArea
+        ref={root}
+        type="auto"
+        onScrollCapture={measure}
+        className="[&_[data-slot=scroll-area-viewport]]:max-h-[470px] [&_[data-slot=scroll-area-viewport]>div]:!block"
+      >
+        {children}
+      </ScrollArea>
+      <div
+        aria-hidden="true"
+        data-visible={more.above}
+        className="pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-card to-transparent opacity-0 transition-opacity data-[visible=true]:opacity-100"
+      />
+      <div
+        aria-hidden="true"
+        data-visible={more.below}
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-card to-transparent opacity-0 transition-opacity data-[visible=true]:opacity-100"
+      />
+    </div>
   );
 }
 
@@ -267,7 +315,7 @@ function ProviderRow({
     <li
       data-testid={`model-provider-row-${id}`}
       data-hidden={!available}
-      className="group flex items-center gap-3 py-2.5 pl-3 pr-3"
+      className="group flex items-center gap-3 py-2.5 pl-3 pr-4"
     >
       <span className="flex size-7 shrink-0 items-center justify-center transition-opacity group-data-[hidden=true]:opacity-50">
         {isPersonalCard(card) ? (

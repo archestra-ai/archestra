@@ -13,8 +13,8 @@
 //!   process of the owner file is gone and takes the lock at once, with no
 //!   wait for the folder to go stale.
 //! - The grant lock (`~/.archestra/grants/<key>.lock`) names its holder the
-//!   same way ([`OwnedLock`]), but nothing refreshes it: a holder that hangs
-//!   (on a deployment that does not answer) loses it once it is stale.
+//!   same way ([`OwnedLock`]), but nothing refreshes it: a holder that waits
+//!   on the credential store of the system loses it once it is stale.
 
 use std::fs;
 use std::io;
@@ -471,7 +471,7 @@ mod tests {
     }
 
     /// The grant's lock: a holder that was ended (a token helper killed
-    /// mid-refresh) gives it up at once; one that lives and
+    /// while the Keychain asked) gives it up at once; one that lives and
     /// waits is never refreshed, so its lock goes stale.
     #[test]
     fn an_owned_lock_of_an_ended_holder_is_taken_at_once_and_a_live_one_goes_stale() {

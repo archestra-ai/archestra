@@ -109,8 +109,10 @@ pub(super) struct Shared {
     home: PathBuf,
     /// The program that the runs start: the installed one, not the copy
     /// in `Archestra.app` that runs the icon. The copy is signed again for
-    /// this computer, so to macOS it is another app; the apps' token helpers
-    /// and the updates run the installed one.
+    /// this computer, so to the macOS Keychain it is another app: a run of
+    /// it that reads the sign-in would make macOS ask the person, and a
+    /// sign-in it stored would make macOS ask each time an app's token
+    /// helper (the installed program) reads it.
     program: PathBuf,
     runs: Runs,
     login: LaunchAgent,

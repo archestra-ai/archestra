@@ -461,10 +461,15 @@ start_postgres() {
     log "postgres already running"
   else
     # A single developer's database: small buffers, no durability guarantees.
+    # The time zone is UTC, as in a deployment: initdb takes the machine's,
+    # and the columns without a zone hold UTC, so on a machine in another
+    # zone every `now()` the server compares them with is hours off (a setup
+    # made a moment ago reads as expired, and its approval is refused).
     pg_ctl -D "$PGDATA" -w -t 90 -l "$LOG_DIR/db.log" -o "-p $DB_PORT -k $STATE_DIR \
       -c listen_addresses=127.0.0.1 -c shared_buffers=${ARCHESTRA_DEV_LITE_PG_SHARED_BUFFERS:-64MB} \
       -c max_connections=${ARCHESTRA_DEV_LITE_PG_MAX_CONNECTIONS:-60} -c fsync=off -c synchronous_commit=off \
-      -c full_page_writes=off -c log_min_messages=warning -c log_checkpoints=off" start >> "$LOG_DIR/db-ctl.log" 2>&1 7>&-
+      -c full_page_writes=off -c log_min_messages=warning -c log_checkpoints=off \
+      -c timezone=UTC -c log_timezone=UTC" start >> "$LOG_DIR/db-ctl.log" 2>&1 7>&-
   fi
   psql -h 127.0.0.1 -p "$DB_PORT" -U "$DB_USER" -d postgres -tAc \
     "select 1 from pg_database where datname='$DB_NAME'" | grep -qx 1 \

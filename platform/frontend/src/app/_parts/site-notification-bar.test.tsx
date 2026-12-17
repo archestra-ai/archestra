@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { usePublicConfig } from "@/lib/config/config.query";
 import {
   EnvSiteNotificationBar,
+  ReleaseCandidateNotificationBar,
   SiteNotificationBar,
 } from "./site-notification-bar";
 
@@ -155,4 +156,36 @@ describe("SiteNotificationBar", () => {
       "https://example.com",
     );
   });
+
+  it("warns on a release candidate, and shows again on the next one after dismissal", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ReleaseCandidateNotificationBar version="v1.6.0-rc.3" />,
+    );
+    expect(
+      screen.getByText(
+        "This is a release candidate (v1.6.0-rc.3). It's unstable: features may change or break between releases.",
+      ),
+    ).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Dismiss notification" }),
+    );
+    expect(screen.queryByText(/release candidate/)).not.toBeInTheDocument();
+
+    rerender(<ReleaseCandidateNotificationBar version="v1.6.0-rc.4" />);
+    expect(
+      screen.getByText(/This is a release candidate \(v1\.6\.0-rc\.4\)/),
+    ).toBeInTheDocument();
+  });
+
+  it.each(["v1.6.0", "1.5.12", "dev", undefined])(
+    "shows no release-candidate warning on %s",
+    (version) => {
+      const { container } = render(
+        <ReleaseCandidateNotificationBar version={version} />,
+      );
+      expect(container).toBeEmptyDOMElement();
+    },
+  );
 });

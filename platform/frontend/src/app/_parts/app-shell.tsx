@@ -22,7 +22,6 @@ import {
   NavigationStatusProvider,
   useNavigationStatus,
 } from "@/components/navigation-status-provider";
-import { ReleaseCandidateBanner } from "@/components/release-candidate-banner";
 import {
   SidebarCircleToggle,
   SidebarPlaceholder,
@@ -60,6 +59,7 @@ import {
 } from "./sidebar-resize-handle";
 import {
   EnvSiteNotificationBar,
+  ReleaseCandidateNotificationBar,
   SiteNotificationBar,
 } from "./site-notification-bar";
 
@@ -249,7 +249,7 @@ function AppShellSurface({
                   dismissible={notification.dismissible}
                 />
               )}
-              <ReleaseCandidateBanner version={appConfig?.version} />
+              <ReleaseCandidateNotificationBar version={appConfig?.version} />
               <ImpersonationBanner />
               <header className="h-14 border-b border-border flex md:hidden items-center justify-between gap-4 px-4 bg-card/50 backdrop-blur supports-backdrop-filter:bg-card/50">
                 <NavAwareSidebarTrigger />

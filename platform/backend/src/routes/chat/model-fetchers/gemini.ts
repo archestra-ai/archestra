@@ -3,21 +3,33 @@ import type { GoogleGenAI } from "@google/genai";
 import {
   createVertexClientForLocation,
   isVertexModelReachable,
+  resolveVertexConfiguredLocation,
   resolveVertexLocation,
   VERTEX_GLOBAL_LOCATION,
 } from "@/clients/gemini-client";
+import { isVertexAiEnabled } from "@/clients/gemini-vertex-ai";
 import config from "@/config";
 import { VERTEX_MULTIMODAL_EMBEDDING_MODELS } from "@/knowledge-base/embedding-clients/vertex-models";
 import logger from "@/logging";
-import type { Gemini } from "@/types";
+import type { Gemini, VertexAiSettings } from "@/types";
 import { joinBaseUrl } from "@/utils/base-url";
-import { type ModelInfo, modelFetchError } from "./types";
+import {
+  type ModelFetchOptions,
+  type ModelInfo,
+  modelFetchError,
+} from "./types";
 
 export async function fetchGeminiModels(
   apiKey: string,
   baseUrlOverride?: string | null,
   extraHeaders?: Record<string, string> | null,
+  options?: ModelFetchOptions,
 ): Promise<ModelInfo[]> {
+  // On Vertex AI a connection has no API key: it lists what its own project
+  // and location serve, signed in with its own (or the deployment's) identity.
+  if (isVertexAiEnabled() && !apiKey) {
+    return fetchGeminiModelsViaVertexAi(options?.vertexAiSettings);
+  }
   const baseUrl = baseUrlOverride || config.llm.gemini.baseUrl;
 
   // The catalog is paginated. Read every page, or models past the first page
@@ -97,17 +109,29 @@ export async function fetchGeminiModels(
   return [...chatAndEmbedding, ...decisions];
 }
 
-export async function fetchGeminiModelsViaVertexAi(): Promise<ModelInfo[]> {
-  const { project, location, allowGlobalEndpoint } = config.llm.gemini.vertexAi;
+/**
+ * Every Gemini model a Vertex AI project can invoke: the deployment's, or the
+ * project, location and identity a connection names in `vertexAiSettings`.
+ */
+export async function fetchGeminiModelsViaVertexAi(
+  vertexAiSettings?: VertexAiSettings | null,
+): Promise<ModelInfo[]> {
+  const { allowGlobalEndpoint } = config.llm.gemini.vertexAi;
 
   logger.debug(
-    { project, location, allowGlobalEndpoint },
+    {
+      project: vertexAiSettings?.project || config.llm.gemini.vertexAi.project,
+      location: resolveVertexConfiguredLocation(vertexAiSettings),
+      allowGlobalEndpoint,
+      workloadIdentityProvider:
+        vertexAiSettings?.workloadIdentityProvider ?? null,
+    },
     "Fetching Gemini models via Vertex AI SDK",
   );
 
-  const clientForModel = createVertexClientResolver();
+  const clientForModel = createVertexClientResolver(vertexAiSettings);
   const { models: discoveredModels, listingError } =
-    await listVertexGeminiModels();
+    await listVertexGeminiModels(vertexAiSettings);
 
   logger.debug(
     { modelCount: discoveredModels.length },
@@ -144,11 +168,23 @@ export async function fetchGeminiModelsViaVertexAi(): Promise<ModelInfo[]> {
   if (listingError !== undefined && candidateModels.length === 0) {
     throw listingError;
   }
-  const reachableModels = filterToConfiguredVertexLocations(candidateModels);
-  const accessibleModels = await filterToAccessibleVertexModels({
-    clientForModel,
-    models: reachableModels,
-  });
+  const reachableModels = filterToConfiguredVertexLocations(
+    candidateModels,
+    vertexAiSettings,
+  );
+  const { models: accessibleModels, deniedError } =
+    await filterToAccessibleVertexModels({
+      clientForModel,
+      models: reachableModels,
+      vertexAiSettings,
+    });
+  // The catalog is public, so listing succeeds for any signed-in identity.
+  // When no model answered and the project denied at least one call, the
+  // identity cannot use Vertex AI there: fail instead of listing models that
+  // every request would be refused.
+  if (deniedError !== undefined) {
+    throw deniedError;
+  }
 
   logger.info(
     {
@@ -190,11 +226,13 @@ type LocationListing = {
  * that resolves to it. Two at most — the configured location and `global` — so
  * a refresh does not rebuild an authenticated client per model.
  */
-function createVertexClientResolver(): VertexClientResolver {
+function createVertexClientResolver(
+  vertexAiSettings?: VertexAiSettings | null,
+): VertexClientResolver {
   const clientsByLocation = new Map<string, GoogleGenAI>();
 
   return (modelId: string) => {
-    const location = resolveVertexLocation(modelId);
+    const location = resolveVertexLocation(modelId, vertexAiSettings);
     const existing = clientsByLocation.get(location);
     if (existing) {
       return existing;
@@ -204,6 +242,8 @@ function createVertexClientResolver(): VertexClientResolver {
       location,
       "[ChatModels]",
       modelId,
+      undefined,
+      vertexAiSettings,
     );
     clientsByLocation.set(location, client);
     return client;
@@ -219,11 +259,14 @@ function createVertexClientResolver(): VertexClientResolver {
  * `listingError` is the first location's error, set only when every location
  * failed to list.
  */
-async function listVertexGeminiModels(): Promise<{
+async function listVertexGeminiModels(
+  vertexAiSettings?: VertexAiSettings | null,
+): Promise<{
   models: ModelInfo[];
   listingError?: unknown;
 }> {
-  const { location, allowGlobalEndpoint } = config.llm.gemini.vertexAi;
+  const location = resolveVertexConfiguredLocation(vertexAiSettings);
+  const { allowGlobalEndpoint } = config.llm.gemini.vertexAi;
   const locations = new Set([location]);
   if (allowGlobalEndpoint) {
     locations.add(VERTEX_GLOBAL_LOCATION);
@@ -234,6 +277,9 @@ async function listVertexGeminiModels(): Promise<{
       const client = createVertexClientForLocation(
         vertexLocation,
         "[ChatModels]",
+        undefined,
+        undefined,
+        vertexAiSettings,
       );
       const models: ModelInfo[] = [];
       try {
@@ -276,12 +322,15 @@ async function listVertexGeminiModels(): Promise<{
  * exists to avoid. Logged by name, because "the new Gemini models are missing"
  * is otherwise indistinguishable from a broken key.
  */
-function filterToConfiguredVertexLocations(models: ModelInfo[]): ModelInfo[] {
+function filterToConfiguredVertexLocations(
+  models: ModelInfo[],
+  vertexAiSettings?: VertexAiSettings | null,
+): ModelInfo[] {
   const reachable: ModelInfo[] = [];
   const globalOnly: string[] = [];
 
   for (const model of models) {
-    if (isVertexModelReachable(model.id)) {
+    if (isVertexModelReachable(model.id, vertexAiSettings)) {
       reachable.push(model);
     } else {
       globalOnly.push(model.id);
@@ -292,7 +341,7 @@ function filterToConfiguredVertexLocations(models: ModelInfo[]): ModelInfo[] {
     logger.info(
       {
         modelIds: globalOnly,
-        configuredLocation: config.llm.gemini.vertexAi.location,
+        configuredLocation: resolveVertexConfiguredLocation(vertexAiSettings),
       },
       "Skipping Vertex AI Gemini models that only the global endpoint serves; " +
         "set ARCHESTRA_GEMINI_VERTEX_AI_ALLOW_GLOBAL_ENDPOINT=true to use them",
@@ -452,8 +501,11 @@ async function fetchVertexMultimodalEmbeddingModels(params: {
 async function filterToAccessibleVertexModels(params: {
   clientForModel: VertexClientResolver;
   models: ModelInfo[];
-}): Promise<ModelInfo[]> {
-  const { clientForModel, models } = params;
+  vertexAiSettings?: VertexAiSettings | null;
+}): Promise<{ models: ModelInfo[]; deniedError?: unknown }> {
+  const { clientForModel, models, vertexAiSettings } = params;
+  let answered = false;
+  let deniedError: unknown;
 
   const probed = await Promise.all(
     models.map(async (model) => {
@@ -462,11 +514,18 @@ async function filterToAccessibleVertexModels(params: {
           model: model.id,
           contents: "access probe",
         });
+        answered = true;
         return model;
       } catch (error) {
+        if (isVertexAccessDeniedError(error)) {
+          deniedError ??= error;
+        }
         if (isVertexModelInaccessibleError(error)) {
           logger.info(
-            { modelId: model.id, location: resolveVertexLocation(model.id) },
+            {
+              modelId: model.id,
+              location: resolveVertexLocation(model.id, vertexAiSettings),
+            },
             "Dropping Vertex AI Gemini model the project cannot access",
           );
           return null;
@@ -476,7 +535,19 @@ async function filterToAccessibleVertexModels(params: {
     }),
   );
 
-  return probed.filter((model): model is ModelInfo => model !== null);
+  return {
+    models: probed.filter((model): model is ModelInfo => model !== null),
+    deniedError: answered ? undefined : deniedError,
+  };
+}
+
+/** The project refused the identity: not signed in, or no permission. */
+function isVertexAccessDeniedError(error: unknown): boolean {
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status === "number") {
+    return status === 401 || status === 403;
+  }
+  return error instanceof Error && /"code"\s*:\s*40[13]/.test(error.message);
 }
 
 function isVertexModelInaccessibleError(error: unknown): boolean {

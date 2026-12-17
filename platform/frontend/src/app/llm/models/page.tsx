@@ -6,9 +6,9 @@ import {
 } from "@archestra/shared";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  ArrowLeftRight,
   Boxes,
   Brain,
+  CircleDollarSign,
   Eye,
   EyeOff,
   Fingerprint,
@@ -16,7 +16,6 @@ import {
   Plus,
   RefreshCw,
   Scale,
-  Server,
   Trash2,
   UserRoundCheck,
   Users,
@@ -105,15 +104,18 @@ import {
   formatMediaPricing,
   formatPricePerMillion,
 } from "@/lib/model-price-format";
+import { useModelStatistics } from "@/lib/statistics.query";
 import { formatContextLength } from "@/lib/utils/format-context-length";
 import { formatThousands } from "@/lib/utils/format-thousands";
 import { EditModelDialog } from "./_parts/edit-model-dialog";
+import { ModelSourceCell, ModelSourceIcon } from "./_parts/model-source-cell";
+import { UnpricedModelBadge } from "./_parts/unpriced-model-badge";
 import {
   canFilterFreeModelsForApiKey,
   filterModelsForPage,
+  isUnpricedModel,
   type ModelsPageModelTypeFilter,
-  OBSERVED_MODEL_SOURCE_DESCRIPTION,
-  OBSERVED_MODEL_SOURCE_LABEL,
+  type ModelsPagePricingFilter,
   resolveDisplayContextLength,
   resolveDisplayOutputLength,
 } from "./models-page-utils";
@@ -174,6 +176,23 @@ export default function ModelsPage() {
       ? modelTypeParam
       : "all";
   const freeOnly = searchParams.get("freeOnly") === "true";
+  const { data: canReadUsage } = useHasPermissions({ usage: ["read"] });
+  const pricingParam = searchParams.get("pricing");
+  const pricingFilter: ModelsPagePricingFilter =
+    pricingParam === "unpriced" || (pricingParam === "used" && canReadUsage)
+      ? pricingParam
+      : "all";
+  // Traffic is looked up only for the filter that needs it.
+  const { data: modelStatistics, isPending: isModelStatisticsPending } =
+    useModelStatistics({
+      timeframe: RECENT_TRAFFIC_TIMEFRAME,
+      enabled: pricingFilter === "used",
+    });
+  const recentRequests = useMemo(
+    () =>
+      new Map((modelStatistics ?? []).map((row) => [row.model, row.requests])),
+    [modelStatistics],
+  );
   const labelsFilter = searchParams.get("labels") ?? "";
   const editId = searchParams.get("edit");
   const modelFromUrl = useMemo(
@@ -211,6 +230,8 @@ export default function ModelsPage() {
       modelTypeFilter,
       freeOnly,
       canFilterFreeModels,
+      pricingFilter,
+      recentRequests,
     });
     // Labels narrow the selected instance's catalog in the browser.
     if (!selectedLabels) return byPageFilters;
@@ -228,6 +249,8 @@ export default function ModelsPage() {
     modelTypeFilter,
     freeOnly,
     canFilterFreeModels,
+    pricingFilter,
+    recentRequests,
     selectedLabels,
   ]);
 
@@ -256,6 +279,7 @@ export default function ModelsPage() {
       apiKeyFilter,
       modelTypeFilter,
       freeOnly,
+      pricingFilter,
       labelsFilter,
       access,
       sharedWith,
@@ -268,6 +292,7 @@ export default function ModelsPage() {
     apiKeyFilter !== "all" ||
     modelTypeFilter !== "all" ||
     (canFilterFreeModels && freeOnly) ||
+    pricingFilter !== "all" ||
     labelsFilter ||
     hasActiveScopeFilters,
   );
@@ -277,6 +302,7 @@ export default function ModelsPage() {
       apiKey: null,
       modelType: null,
       freeOnly: null,
+      pricing: null,
       labels: null,
       ...Object.fromEntries(
         RESOURCE_ACCESS_FILTER_PARAMS.map((param) => [param, null]),
@@ -330,8 +356,12 @@ export default function ModelsPage() {
       {
         accessorKey: "modelId",
         header: "Model ID",
-        cell: ({ row }) => {
+        cell: ({ row, table }) => {
           const { modelId, provider, isFree, description } = row.original;
+          // A narrow table drops the Source column; the source then folds
+          // into this cell as an icon, so it is never lost.
+          const isSourceColumnHidden =
+            table.getColumn("apiKeys")?.getIsVisible() === false;
           const isLatestAlias = isOpenRouterLatestAlias(provider, modelId);
           // The provider icon sits inline before the model ID (as the knowledge
           // connectors table does) rather than in its own column, saving the
@@ -351,6 +381,12 @@ export default function ModelsPage() {
               <div className="min-w-0 space-y-2">
                 <span className="flex items-center gap-2 font-mono text-sm">
                   <span className="truncate">{modelId}</span>
+                  {isSourceColumnHidden && (
+                    <ModelSourceIcon
+                      apiKeys={row.original.apiKeys}
+                      discoveredViaLlmProxy={row.original.discoveredViaLlmProxy}
+                    />
+                  )}
                   <LabelTags labels={row.original.labels} />
                 </span>
                 {description && description !== modelId && (
@@ -427,53 +463,16 @@ export default function ModelsPage() {
       },
       {
         accessorKey: "apiKeys",
-        size: 160,
+        // Wide enough for a typical key name and its "+N" on one line; the
+        // model ID beside it absorbs the rest of the width.
+        size: 208,
         header: "Source",
-        cell: ({ row }) => {
-          const apiKeys = row.original.apiKeys;
-          if (apiKeys.length === 0) {
-            if (row.original.discoveredViaLlmProxy) {
-              return (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      {/* Bounded like the API-key badges beside it: this
-                          label is the longest thing the column ever renders,
-                          and unbounded it spilled over the next column. */}
-                      <Badge
-                        variant="secondary"
-                        className="text-xs gap-1 max-w-full"
-                      >
-                        <ArrowLeftRight className="h-3 w-3 shrink-0" />
-                        <span className="truncate">
-                          {OBSERVED_MODEL_SOURCE_LABEL}
-                        </span>
-                      </Badge>
-                    </TooltipTrigger>
-                    <TooltipContent className="max-w-xs">
-                      <p>{OBSERVED_MODEL_SOURCE_DESCRIPTION}</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              );
-            }
-            return <span className="text-sm text-muted-foreground">-</span>;
-          }
-          return (
-            <div className="flex flex-wrap gap-1">
-              {apiKeys.map((apiKey) => (
-                <Badge
-                  key={apiKey.id}
-                  variant={apiKey.isSystem ? "secondary" : "outline"}
-                  className="text-xs gap-1 max-w-full"
-                >
-                  {apiKey.isSystem && <Server className="h-3 w-3 shrink-0" />}
-                  <span className="truncate">{apiKey.name}</span>
-                </Badge>
-              ))}
-            </div>
-          );
-        },
+        cell: ({ row }) => (
+          <ModelSourceCell
+            apiKeys={row.original.apiKeys}
+            discoveredViaLlmProxy={row.original.discoveredViaLlmProxy}
+          />
+        ),
       },
       {
         id: "pricingInputOutput",
@@ -495,8 +494,24 @@ export default function ModelsPage() {
               </span>
             );
           }
+          const unpricedBadge = isUnpricedModel(row.original) ? (
+            <UnpricedModelBadge
+              pricePerMillionInput={pricePerMillionInput}
+              pricePerMillionOutput={pricePerMillionOutput}
+              recentRequests={
+                pricingFilter === "used"
+                  ? (recentRequests.get(row.original.modelId) ?? 0)
+                  : undefined
+              }
+            />
+          ) : null;
           if (!pricePerMillionInput && !pricePerMillionOutput) {
-            return <span className="text-sm text-muted-foreground">-</span>;
+            return (
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm text-muted-foreground">-</span>
+                {unpricedBadge}
+              </div>
+            );
           }
           const input = pricePerMillionInput
             ? `$${formatPricePerMillion(pricePerMillionInput)}`
@@ -506,7 +521,10 @@ export default function ModelsPage() {
             : "-";
           return (
             <div className="space-y-1">
-              <span className="text-sm font-mono">{`${input} / ${output}`}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="whitespace-nowrap text-sm font-mono">{`${input} / ${output}`}</span>
+                {unpricedBadge}
+              </div>
               {(row.original.longContextThreshold ??
                 row.original.syncedLongContextPricing?.threshold) != null && (
                 <div className="text-xs text-muted-foreground">
@@ -675,6 +693,8 @@ export default function ModelsPage() {
       canUpdateModel,
       baseCanUpdate,
       iacManagedLabel,
+      pricingFilter,
+      recentRequests,
     ],
   );
 
@@ -842,6 +862,28 @@ export default function ModelsPage() {
                   },
                 ]}
               />
+              <FilterSelect
+                value={pricingFilter}
+                onValueChange={(v) =>
+                  setFilters({ pricing: v === "all" ? null : v })
+                }
+                placeholder="Pricing"
+                items={[
+                  { value: "all", label: "All prices" },
+                  { value: "unpriced", label: "Unpriced" },
+                  ...(canReadUsage
+                    ? [{ value: "used", label: "Unpriced, used in 30 days" }]
+                    : []),
+                ].map((item) => {
+                  const node = (
+                    <span className="flex items-center gap-2">
+                      <CircleDollarSign className="h-4 w-4 text-muted-foreground" />
+                      <span>{item.label}</span>
+                    </span>
+                  );
+                  return { ...item, content: node, selectedContent: node };
+                })}
+              />
               {canFilterFreeModels && (
                 <div className="flex items-center gap-2">
                   <Switch
@@ -919,7 +961,9 @@ export default function ModelsPage() {
             row.ignored ? "opacity-60 [&_td]:text-muted-foreground" : undefined
           }
           hideSelectedCount
-          isLoading={isFetching}
+          isLoading={
+            isFetching || (pricingFilter === "used" && isModelStatisticsPending)
+          }
           hasActiveFilters={hasActiveFilters}
           filteredEmptyMessage="No models match your filters"
           onClearFilters={clearFilters}
@@ -1037,3 +1081,6 @@ function hasUnknownCapabilities(model: ModelWithApiKeys): boolean {
     !hasPricing
   );
 }
+
+/** The window the "used" pricing filter looks for traffic in. */
+const RECENT_TRAFFIC_TIMEFRAME = "30d";

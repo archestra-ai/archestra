@@ -17,7 +17,11 @@ import LlmProviderApiKeyModel from "@/models/llm-provider-api-key";
 import ModelModel from "@/models/model";
 import TeamModel from "@/models/team";
 import { getSecretValueForLlmProviderApiKey } from "@/secrets-manager";
-import type { AzureIdentity, LlmProviderApiKey } from "@/types";
+import type {
+  AzureIdentity,
+  LlmProviderApiKey,
+  VertexAiSettings,
+} from "@/types";
 import { ApiError } from "@/types/api";
 import {
   type ProviderKeySelection,
@@ -31,6 +35,8 @@ interface ResolvedProviderApiKey {
   baseUrl: string | null;
   /** Azure AI Foundry only: the identity the resolved connection signs in as. */
   azureIdentity?: AzureIdentity | null;
+  /** Gemini on Vertex AI only: the resolved connection's own project, location and identity. */
+  vertexAiSettings?: VertexAiSettings | null;
   /**
    * Set when apiKey is undefined BECAUSE the acting user must connect their
    * own per-user credential: resolution landed on a subscription key they don't
@@ -87,6 +93,7 @@ export async function resolveProviderApiKey(params: {
     baseUrl: string | null;
     inferenceBaseUrl: string | null;
     azureIdentity: AzureIdentity | null;
+    vertexAiSettings: VertexAiSettings | null;
   } | null = null;
   let userTeamIds: string[] = [];
 
@@ -217,6 +224,7 @@ export async function resolveProviderApiKey(params: {
           chatApiKeyId: resolvedApiKey.id,
           baseUrl: resolvedApiKey.inferenceBaseUrl ?? resolvedApiKey.baseUrl,
           azureIdentity: resolvedApiKey.azureIdentity,
+          vertexAiSettings: resolvedApiKey.vertexAiSettings,
         };
       }
     }
@@ -236,6 +244,7 @@ export async function resolveProviderApiKey(params: {
         chatApiKeyId: resolvedApiKey.id,
         baseUrl: resolvedApiKey.inferenceBaseUrl ?? resolvedApiKey.baseUrl,
         azureIdentity: resolvedApiKey.azureIdentity,
+        vertexAiSettings: resolvedApiKey.vertexAiSettings,
       };
     }
   }

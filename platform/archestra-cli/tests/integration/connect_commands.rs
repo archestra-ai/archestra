@@ -742,7 +742,6 @@ fn a_plugin_that_does_not_install_needs_a_manual_step_in_the_summary() {
             ("proxy", "done"),
             ("skills", "done"),
             ("plugins", "needs_step"),
-            ("launch", "done"),
         ]
         .map(|(part, state)| (part.to_owned(), state.to_owned()))
     );
@@ -752,7 +751,7 @@ fn a_plugin_that_does_not_install_needs_a_manual_step_in_the_summary() {
         "{text}"
     );
     assert!(
-        person.has_line("  Launch check: Runs each time you start claude"),
+        !person.has_line("  Launch check: Runs each time you start claude"),
         "{text}"
     );
     // The setup is in place: the other plugin is installed.

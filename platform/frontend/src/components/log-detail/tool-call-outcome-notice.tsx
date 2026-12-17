@@ -1,9 +1,5 @@
 import { CircleStop, ShieldX, TriangleAlert } from "lucide-react";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import type { McpToolCallOutcomeStatus } from "@/lib/mcp-logs/tool-call-content";
 
 /**
@@ -23,13 +19,11 @@ export function ToolCallOutcomeNotice({
     return (
       <InlineNotice variant="warning">
         <ShieldX />
-        <InlineNoticeBody>
-          <span className="font-medium">Blocked, not run</span>
-          <InlineNoticeText className="break-words whitespace-pre-wrap">
-            {message ??
-              "The platform refused this call before it reached the server."}
-          </InlineNoticeText>
-        </InlineNoticeBody>
+        <span className="font-medium">Blocked, not run</span>
+        <InlineNoticeText className="break-words whitespace-pre-wrap">
+          {message ??
+            "The platform refused this call before it reached the server."}
+        </InlineNoticeText>
       </InlineNotice>
     );
   }
@@ -37,12 +31,10 @@ export function ToolCallOutcomeNotice({
     return (
       <InlineNotice variant="error">
         <TriangleAlert />
-        <InlineNoticeBody>
-          <span className="font-medium">The call failed</span>
-          <InlineNoticeText className="line-clamp-6 break-words whitespace-pre-wrap">
-            {message ?? "The result was marked as an error."}
-          </InlineNoticeText>
-        </InlineNoticeBody>
+        <span className="font-medium">The call failed</span>
+        <InlineNoticeText className="line-clamp-6 break-words whitespace-pre-wrap">
+          {message ?? "The result was marked as an error."}
+        </InlineNoticeText>
       </InlineNotice>
     );
   }
@@ -50,12 +42,10 @@ export function ToolCallOutcomeNotice({
     return (
       <InlineNotice variant="neutral">
         <CircleStop />
-        <InlineNoticeBody>
-          <span className="font-medium">Cancelled</span>
-          <InlineNoticeText className="break-words whitespace-pre-wrap">
-            {message ?? "The call was stopped before it finished."}
-          </InlineNoticeText>
-        </InlineNoticeBody>
+        <span className="font-medium">Cancelled</span>
+        <InlineNoticeText className="break-words whitespace-pre-wrap">
+          {message ?? "The call was stopped before it finished."}
+        </InlineNoticeText>
       </InlineNotice>
     );
   }

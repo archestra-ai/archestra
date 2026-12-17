@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use super::instance::RunningProgram;
 use super::model::{self, Action, AppStatus, PRODUCT, PROFILE_SOURCE, PartRun, branded};
+use super::snapshot::Check;
 use super::status::{self, Board, End, Found, NO_APP, RunStatus, Tracked};
 use crate::connect::apps::{self, APPS, App};
 use crate::connect::cancel::CANCEL_OPTION;
@@ -27,7 +28,9 @@ use crate::connect::paths::Environment;
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
-use crate::contexts::{self, BridgeControl, Context, ContextError, context_file, names};
+use crate::contexts::{
+    self, BridgeControl, Context, ContextError, context_file, names, same_address,
+};
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
@@ -169,12 +172,12 @@ pub trait Desktop {
     fn run_started(&self, tracked: &Arc<Tracked>) {
         self.status_changed(tracked);
     }
-    /// The wizard that reviews the Claude Code sessions to upload
-    /// ([`sessions::ReviewWindow`]). It gives the review as the person
-    /// confirmed it, with the window, which stays open for the upload.
-    /// `None`: they closed the window, or this desktop has none.
-    fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
-        let _ = window;
+    /// The dialog that uploads the Claude Code sessions
+    /// ([`sessions::UploadDialog`]). It returns when the person presses
+    /// Upload, with the dialog, which stays open for the upload. `None`:
+    /// they closed the dialog, or this desktop has none.
+    fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
+        let _ = dialog;
         None
     }
 }
@@ -831,6 +834,11 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 toggle_part(app, part, *on, seams);
             }
         }
+        Action::ChooseParts { part, on } => {
+            if let Some(part) = crate::connect::plan::Part::from_name(part) {
+                choose_part(part, *on, seams);
+            }
+        }
         Action::UseContext { name } | Action::ConnectContext { name } => {
             if let Some(context) = known(home, name) {
                 operate(&Operation::Connect(&context), None, seams);
@@ -877,7 +885,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 open_page(&format!("{base_url}/connection"), seams);
             }
         }
-        Action::UploadSessions => sessions::review(seams),
+        Action::UploadSessions => sessions::upload(seams),
         Action::AtLogin { on } => {
             if let Err(error) = seams.at_login.set(*on) {
                 let change = if *on { "on" } else { "off" };
@@ -886,9 +894,221 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 )));
             }
         }
+        Action::SignInAccount => match current(home) {
+            // Its window shows the approval and then each client.
+            Some(context) => {
+                operate(&Operation::SignIn(&context), None, seams);
+            }
+            None => seams.desktop.notify(no_current(home)),
+        },
+        Action::SignOutAccount => match current(home) {
+            Some(context) => sign_out(&context, seams),
+            None => seams.desktop.notify(no_current(home)),
+        },
         Action::Quit => return After::Quit,
     }
     After::Nothing
+}
+
+/// "Log out": `archestra logout`. The clients of the sign-in come off, and
+/// the sign-in ends in the deployment too.
+fn sign_out(context: &Context, seams: &Seams<'_>) {
+    let product = product_of(context);
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return seams.desktop.notify(Notice::warning(BUSY.to_owned()));
+    };
+    let ran = run(seams, &["logout", "--context", &context.name], &cancel);
+    if ran.succeeded() {
+        seams
+            .desktop
+            .notify(Notice::plain(format!("Logged out of {product}.")));
+    } else {
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("The logout of {product} did not finish."),
+        ));
+    }
+}
+
+/// "Choose what to connect": the part on or off for every app, now and at
+/// each connect.
+fn choose_part(part: crate::connect::plan::Part, on: bool, seams: &Seams<'_>) {
+    let label = super::model::chosen_label(part);
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return busy(seams);
+    };
+    let home = seams.env.home();
+    let mut arguments = vec!["parts", if on { "on" } else { "off" }, part.name()];
+    let context = current(home);
+    if let Some(context) = &context {
+        arguments.extend(["--context", &context.name]);
+    }
+    // Never an approval in the browser from a switch.
+    arguments.push("--grant-only");
+    let ran = run(seams, &arguments, &cancel);
+    let state = if on { "on" } else { "off" };
+    if ran.succeeded() {
+        seams.desktop.notify(Notice::plain(format!(
+            "{label} is {state} for every client."
+        )));
+    } else {
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("{label} is {state} from now on, but not every client took it."),
+        ));
+    }
+}
+
+/// What the tray icon connected on its own lately: a set of apps whose
+/// connect did not finish is not tried again at every check.
+#[derive(Debug, Default)]
+pub struct AutoConnect {
+    tried: Mutex<Option<(Vec<&'static str>, Instant)>>,
+}
+
+/// How long a set of apps whose connect did not finish waits before the
+/// tray icon tries it again.
+const AUTO_CONNECT_RETRY: Duration = Duration::from_secs(10 * 60);
+
+/// The apps that a signed-in computer connects on its own now: on this
+/// computer, offered by the connected deployment, and neither connected nor
+/// kept by it (a client that the person disconnected stays off), or
+/// connected by an earlier revision of their setup. None while the
+/// deployment does not answer, offers no sign-in, or this computer is not
+/// signed in to it.
+pub fn waiting_apps(
+    env: &Environment,
+    runner: &dyn CommandRunner,
+    check: &Check,
+) -> Vec<&'static str> {
+    let home = env.home();
+    if !check.reachable || !check.sign_in {
+        return Vec::new();
+    }
+    let Ok(contexts) = contexts::load(home).ready() else {
+        return Vec::new();
+    };
+    let Some(context) = contexts
+        .connected()
+        .filter(|context| same_address(&context.base_url, &check.base_url))
+    else {
+        return Vec::new();
+    };
+    if crate::grant::signed_in(home, &crate::connect::remote::origin_of(&check.base_url)).is_none()
+    {
+        return Vec::new();
+    }
+    let offered = check.offered.as_deref().unwrap_or_default();
+    apps::APPS
+        .iter()
+        .filter(|app| offered.iter().any(|id| id == app.id))
+        .filter(|app| match receipt::load(home, app.id) {
+            Ok(Some(_)) => check.outdated.iter().any(|id| id == app.id),
+            Ok(None) => {
+                remembered::load(home, context, app.id).is_none()
+                    && crate::connect::legacy::find(app.id, env).is_none()
+                    && app.is_found(env, runner)
+            }
+            Err(_) => false,
+        })
+        .map(|app| app.id)
+        .collect()
+}
+
+/// Connects the [`waiting_apps`] with the sign-in, with no question and no
+/// approval, when no run is in work. `true`: it ran.
+pub fn auto_connect(check: &Check, memory: &AutoConnect, seams: &Seams<'_>) -> bool {
+    let waiting = waiting_apps(seams.env, seams.runner, check);
+    // The caller dispatches it only while the tray icon is quiet: here no
+    // run of its own may have started since.
+    if waiting.is_empty() || !seams.runs.idle() {
+        return false;
+    }
+    {
+        let tried = memory.tried.lock().unwrap_or_else(PoisonError::into_inner);
+        if tried
+            .as_ref()
+            .is_some_and(|(apps, at)| *apps == waiting && at.elapsed() < AUTO_CONNECT_RETRY)
+        {
+            return false;
+        }
+    }
+    let home = seams.env.home();
+    let Some(context) = current(home) else {
+        return false;
+    };
+    let cancel = Cancel::default();
+    let Some(_running) = seams.runs.begin(Job::Clients, cancel.clone()) else {
+        return false;
+    };
+    tracing::info!(apps = ?waiting, "the tray icon connects the apps that wait, with the sign-in");
+    // Each app that waits by its name: `--all` would also bring back an app
+    // that the person disconnected.
+    let mut ran = None;
+    for id in &waiting {
+        let one = run(
+            seams,
+            &[
+                "connect",
+                id,
+                "--yes",
+                "--grant-only",
+                "--no-open",
+                "--context",
+                &context.name,
+            ],
+            &cancel,
+        );
+        // The first run that failed is the one the notice tells about.
+        if ran.as_ref().is_none_or(|kept: &Ran| kept.succeeded()) {
+            ran = Some(one);
+        }
+    }
+    let Some(ran) = ran else {
+        return false;
+    };
+    let connected: Vec<&str> = waiting
+        .iter()
+        .filter(|id| {
+            receipt::load(home, id)
+                .ok()
+                .flatten()
+                .is_some_and(|receipt| {
+                    same_address(&receipt.base_url, &check.base_url)
+                        && !check.outdated.iter().any(|outdated| outdated == *id)
+                })
+        })
+        .filter_map(|id| apps::find(id).map(|app| app.label))
+        .collect();
+    let product = product_of(&context);
+    if ran.succeeded() {
+        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        if !connected.is_empty() {
+            seams.desktop.notify(Notice::plain(format!(
+                "Connected {} to {product}.",
+                names_of(&connected)
+            )));
+        }
+    } else {
+        *memory.tried.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((waiting, Instant::now()));
+        seams.desktop.notify(Notice::failed(
+            &ran,
+            &format!("A new client did not connect to {product}."),
+        ));
+    }
+    true
+}
+
+/// "A", "A and B", "A, B and C".
+fn names_of(labels: &[&str]) -> String {
+    match labels {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// Follows an `archestra://` link that `archestra link` handed over, as
@@ -1350,14 +1570,18 @@ enum Operation<'a> {
     Disconnect(&'a Context),
     /// `archestra connect --all`.
     ConnectAll(&'a Context),
+    /// `archestra login`: one approval that signs this computer in and
+    /// connects every client.
+    SignIn(&'a Context),
 }
 
 impl Operation<'_> {
     fn context(&self) -> &Context {
         match self {
-            Self::Connect(context) | Self::Disconnect(context) | Self::ConnectAll(context) => {
-                context
-            }
+            Self::Connect(context)
+            | Self::Disconnect(context)
+            | Self::ConnectAll(context)
+            | Self::SignIn(context) => context,
         }
     }
 
@@ -1376,6 +1600,7 @@ impl Operation<'_> {
             Self::Connect(_) => vec!["context", "use", name],
             Self::Disconnect(_) => vec!["context", "disconnect", name],
             Self::ConnectAll(_) => vec!["connect", "--all", "--yes", "--context", name],
+            Self::SignIn(_) => vec!["login", "--context", name],
         };
         arguments.extend(["--events", CANCEL_OPTION]);
         arguments
@@ -1387,6 +1612,7 @@ impl Operation<'_> {
             Self::Connect(_) => format!("Connecting to {name}"),
             Self::Disconnect(_) => format!("Disconnecting from {name}"),
             Self::ConnectAll(_) => format!("Connecting your clients to {product}"),
+            Self::SignIn(_) => format!("Logging in to {product}"),
         }
     }
 
@@ -1403,6 +1629,7 @@ impl Operation<'_> {
             Self::Connect(_) => Some(format!("Connected to {name}")),
             Self::Disconnect(_) => Some(format!("Disconnected from {name}")),
             Self::ConnectAll(_) => of(status.connected(), "connected to"),
+            Self::SignIn(_) => Some(format!("Logged in to {product}")),
         }
     }
 
@@ -1428,6 +1655,7 @@ impl Operation<'_> {
             Self::Disconnect(_) => format!("{name} is still connected"),
             Self::ConnectAll(_) if some => "Not every client is connected".to_owned(),
             Self::ConnectAll(_) => "Your clients are not connected".to_owned(),
+            Self::SignIn(_) => format!("You are not logged in to {name}"),
         }
     }
 }
@@ -2345,19 +2573,18 @@ mod tests {
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
         drawn: Mutex<Vec<View>>,
-        /// The review window of the sessions: the person confirms the
-        /// review after this change of it. `None`: they close the window.
-        review: Mutex<Option<ReviewChange>>,
-        /// What the last step of the review window showed of the upload.
+        /// The person presses Upload in the dialog of the sessions; else
+        /// they close it.
+        presses_upload: bool,
+        /// The sessions the dialog read, when it opened.
+        dialog_read: Mutex<Option<usize>>,
+        /// What the dialog showed of the upload.
         upload_seen: Arc<Mutex<Vec<String>>>,
-        /// The person closes the review window as the upload starts.
-        closes_review: bool,
+        /// The person closes the dialog as the upload starts.
+        closes_dialog: bool,
     }
 
-    /// What the person changes in the review window before they confirm.
-    type ReviewChange = Box<dyn FnOnce(&mut crate::sessions::Review) + Send>;
-
-    /// The last step of the review window, which keeps what it shows.
+    /// The dialog as it shows the upload, which keeps what it shows.
     struct SeenUpload {
         seen: Arc<Mutex<Vec<String>>>,
         open: bool,
@@ -2477,15 +2704,16 @@ mod tests {
             self.drawn.lock().unwrap().push(tracked.status().view());
         }
 
-        fn review_sessions(&self, window: sessions::ReviewWindow) -> Option<sessions::Confirmed> {
-            let change = self.review.lock().unwrap().take()?;
-            let mut review = (window.load)().expect("the sessions");
-            change(&mut review);
+        fn upload_sessions(&self, dialog: sessions::UploadDialog) -> Option<sessions::Confirmed> {
+            let pending = (dialog.load)().expect("the sessions");
+            *self.dialog_read.lock().unwrap() = Some(pending.sessions.len());
+            if !self.presses_upload {
+                return None;
+            }
             Some(sessions::Confirmed {
-                review,
                 view: Box::new(SeenUpload {
                     seen: Arc::clone(&self.upload_seen),
-                    open: !self.closes_review,
+                    open: !self.closes_dialog,
                 }),
             })
         }
@@ -2599,6 +2827,215 @@ mod tests {
         assert!(person.notices().is_empty());
     }
 
+    /// What the check of the tray icon found at `acme`: a deployment that
+    /// signs this computer in and offers Claude Code.
+    fn signing_in_check() -> Check {
+        Check {
+            base_url: "https://acme.example.com".to_owned(),
+            reachable: true,
+            update: None,
+            offered: Some(vec!["claude-code".to_owned()]),
+            page_only: Vec::new(),
+            sign_in: true,
+            outdated: Vec::new(),
+        }
+    }
+
+    /// Claude Code is on the computer of `home`.
+    fn with_claude_code(home: &Path) {
+        let program = home.join(".local/bin/claude");
+        std::fs::create_dir_all(program.parent().expect("a folder")).expect("folder");
+        std::fs::write(&program, "").expect("claude");
+    }
+
+    /// A signed-in computer connects an app that is new on it with the
+    /// sign-in, with no question and no approval, and says so once.
+    #[test]
+    fn a_new_app_connects_on_its_own_with_the_sign_in() {
+        let home = home();
+        with_claude_code(home.path());
+        let check = signing_in_check();
+        let test = Test::new(home.path());
+        // Not signed in: nothing waits, a connect would need the browser.
+        assert!(waiting_apps(&test.env, &NoCommands, &check).is_empty());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        assert_eq!(
+            waiting_apps(&test.env, &NoCommands, &check),
+            ["claude-code"]
+        );
+        // A deployment that does not sign in, or does not answer: none.
+        for other in [
+            Check {
+                sign_in: false,
+                ..signing_in_check()
+            },
+            Check {
+                reachable: false,
+                ..signing_in_check()
+            },
+        ] {
+            assert!(waiting_apps(&test.env, &NoCommands, &other).is_empty());
+        }
+
+        let program = Scripted::new(home.path()).then(|home, _| {
+            write_receipt(home, "claude-code", "https://acme.example.com", "setup");
+            said(0, &[])
+        });
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        assert!(auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(
+            program.runs(),
+            ["connect claude-code --yes --grant-only --no-open --context acme"]
+        );
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.clone()),
+            Some("Connected Claude Code to Acme AI.".to_owned())
+        );
+        // Connected: nothing waits any more.
+        assert!(!auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs().len(), 1);
+    }
+
+    /// An app that the person disconnected stays off: the deployment keeps
+    /// its setup, and only a connect of the person brings it back. A setup
+    /// of an earlier revision is brought up to date.
+    #[test]
+    fn a_kept_app_stays_off_and_an_earlier_setup_is_brought_up_to_date() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").clone();
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup",
+        );
+        let receipt = receipt::load(home.path(), "claude-code")
+            .expect("a receipt")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &remembered::Remembered::of(&receipt))
+            .expect("remembered");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "claude-code")).expect("off");
+        assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
+
+        write_receipt(
+            home.path(),
+            "claude-code",
+            "https://acme.example.com",
+            "setup",
+        );
+        assert!(waiting_apps(&test.env, &NoCommands, &signing_in_check()).is_empty());
+        let outdated = Check {
+            outdated: vec!["claude-code".to_owned()],
+            ..signing_in_check()
+        };
+        assert_eq!(
+            waiting_apps(&test.env, &NoCommands, &outdated),
+            ["claude-code"]
+        );
+    }
+
+    /// A new app connects by its name, and an app that the person
+    /// disconnected stays off beside it: the run names no other app.
+    #[test]
+    fn an_auto_connect_names_only_the_apps_that_wait() {
+        let home = home();
+        with_claude_code(home.path());
+        std::fs::create_dir_all(home.path().join(".codex")).expect("codex");
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let contexts = contexts::load(home.path()).ready().expect("contexts");
+        let acme = contexts.find("acme").expect("acme").clone();
+        write_receipt(home.path(), "codex", "https://acme.example.com", "setup");
+        let receipt = receipt::load(home.path(), "codex")
+            .expect("a receipt")
+            .expect("a receipt");
+        remembered::save(home.path(), &acme, &remembered::Remembered::of(&receipt))
+            .expect("remembered");
+        std::fs::remove_file(receipt::receipt_path(home.path(), "codex")).expect("off");
+        let check = Check {
+            offered: Some(vec!["claude-code".to_owned(), "codex".to_owned()]),
+            ..signing_in_check()
+        };
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        assert!(auto_connect(
+            &check,
+            &AutoConnect::default(),
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(
+            program.runs(),
+            ["connect claude-code --yes --grant-only --no-open --context acme"]
+        );
+    }
+
+    /// A connect of its own that did not finish is not tried again at the
+    /// next check, but after a while.
+    #[test]
+    fn an_auto_connect_that_failed_waits_before_it_tries_again() {
+        let home = home();
+        with_claude_code(home.path());
+        crate::grant::sign_in_for_tests(home.path(), "https://acme.example.com", "ada@example.com");
+        let test = Test::new(home.path());
+        let program =
+            Scripted::new(home.path()).then(|_, _| said(1, &["!The deployment said no."]));
+        let person = Person::default();
+        let memory = AutoConnect::default();
+        let check = signing_in_check();
+        assert!(auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert!(person.notices().last().is_some_and(|notice| notice.failed));
+        assert!(!auto_connect(
+            &check,
+            &memory,
+            &test.seams(&program, &person)
+        ));
+        assert_eq!(program.runs().len(), 1);
+    }
+
+    /// "Choose what to connect" turns a part off and on for every client,
+    /// with no question and no approval in the browser.
+    #[test]
+    fn a_choice_turns_a_part_off_and_on_for_every_client() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        for on in [false, true] {
+            perform(
+                &Action::ChooseParts { part: "proxy", on },
+                &test.seams(&program, &person),
+            );
+        }
+        assert_eq!(
+            program.runs(),
+            [
+                "parts off proxy --context acme --grant-only",
+                "parts on proxy --context acme --grant-only"
+            ]
+        );
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.clone()),
+            Some("LLM proxy is on for every client.".to_owned())
+        );
+    }
+
     /// A home folder with the contexts `acme` (current, named "Acme AI")
     /// and `staging`.
     fn home() -> tempfile::TempDir {
@@ -2640,7 +3077,7 @@ mod tests {
     }
 
     #[test]
-    fn a_review_keeps_the_choice_and_shows_the_upload_in_its_window() {
+    fn upload_in_the_dialog_runs_the_upload_and_shows_it_there() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
@@ -2654,11 +3091,12 @@ mod tests {
             )
         });
         let person = Person {
-            review: Mutex::new(Some(Box::new(|_| {}))),
+            presses_upload: true,
             ..Person::default()
         };
         perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert_eq!(program.runs(), ["sessions upload"]);
+        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
+        assert_eq!(program.runs(), ["sessions upload --now"]);
         assert_eq!(
             *person.upload_seen.lock().unwrap(),
             [
@@ -2669,18 +3107,17 @@ mod tests {
                 "end: Nothing waited for the upload",
             ]
         );
-        // The review window shows the upload: no other window, and no
-        // notification while it is open.
+        // The dialog shows the upload: no other window, and no notification
+        // while it is open.
         assert!(person.windows.lock().unwrap().is_empty());
         assert!(person.notices().is_empty());
-        assert_eq!(crate::sessions::overview(home.path()).unwrap().waiting, 1);
         assert!(test.runs.idle());
 
         // Closed during the upload: a notification tells the end.
         let program = Scripted::new(home.path()).then(|_, _| said(1, &["archestra: no network"]));
         let person = Person {
-            review: Mutex::new(Some(Box::new(|_| {}))),
-            closes_review: true,
+            presses_upload: true,
+            closes_dialog: true,
             ..Person::default()
         };
         perform(&Action::UploadSessions, &test.seams(&program, &person));
@@ -2688,28 +3125,16 @@ mod tests {
     }
 
     #[test]
-    fn a_review_that_approves_nothing_keeps_it_and_uploads_nothing() {
+    fn a_dialog_closed_before_upload_runs_nothing() {
         let home = home();
         write_session(home.path(), "s1", "Fix the login");
         let test = Test::new(home.path());
         let program = Scripted::new(home.path());
-        let person = Person {
-            review: Mutex::new(Some(Box::new(|review| review.select_projects(false)))),
-            ..Person::default()
-        };
-        perform(&Action::UploadSessions, &test.seams(&program, &person));
-        assert!(program.runs().is_empty());
-        assert_eq!(
-            *person.upload_seen.lock().unwrap(),
-            ["end: Your choice is kept"]
-        );
-        let overview = crate::sessions::overview(home.path()).unwrap();
-        assert_eq!((overview.excluded, overview.reviewed), (1, true));
-
-        // Closed before the second step: nothing changes, nothing runs.
         let person = Person::default();
         perform(&Action::UploadSessions, &test.seams(&program, &person));
+        assert_eq!(*person.dialog_read.lock().unwrap(), Some(1));
         assert!(program.runs().is_empty());
+        assert!(person.upload_seen.lock().unwrap().is_empty());
         assert!(person.notices().is_empty());
     }
 
@@ -3622,6 +4047,50 @@ mod tests {
             .status()
             .view();
         assert_eq!(view.title, "acme is still connected");
+    }
+
+    /// "Log in" is one run of `archestra login` in its window; "Log out"
+    /// runs `archestra logout`. Neither asks first.
+    #[test]
+    fn log_in_and_log_out_run_the_program() {
+        let home = home();
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path())
+            .then(|_, _| {
+                said(
+                    0,
+                    &[
+                        r#"{"event":"approval","state":"waiting","url":"https://acme.example.com/a","code":"ABCD-1234"}"#,
+                        r#"{"event":"approval","state":"approved"}"#,
+                        r#"{"event":"line","level":"say","text":"Signed in as ada@example.com."}"#,
+                        r#"{"event":"end","code":0}"#,
+                    ],
+                )
+            })
+            .then(|_, _| said(0, &["archestra is signed out of acme.example.com."]));
+        let person = Person::default();
+        let seams = test.seams(&program, &person);
+        perform(&Action::SignInAccount, &seams);
+        perform(&Action::SignOutAccount, &seams);
+        assert_eq!(
+            program.runs(),
+            [
+                format!("login --context acme --events {CANCEL_OPTION}"),
+                "logout --context acme".to_owned(),
+            ]
+        );
+        let view = test
+            .runs
+            .statuses()
+            .get(NO_APP)
+            .expect("kept")
+            .status()
+            .view();
+        assert_eq!(view.title, "Logged in to Acme AI");
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Logged out of Acme AI.")
+        );
     }
 
     /// "Connect all" is one run for the current deployment, with no
@@ -4967,6 +5436,8 @@ mod tests {
             }),
             offered: None,
             page_only: Vec::new(),
+            sign_in: false,
+            outdated: Vec::new(),
         }
     }
 

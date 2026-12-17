@@ -608,7 +608,7 @@ export async function executeA2AMessage(
     });
 
     // Send the per-model generation parameters (num_ctx,
-    // num_predict, top_k, think, …) on native Ollama turns, mirroring the
+    // num_predict, top_k, …) on native Ollama turns, mirroring the
     // interactive chat route. Ollama reads the output cap from
     // `options.num_predict`; the top-level `maxOutputTokens` above is discarded
     // by the native endpoint, so the budget has to be folded in here too.
@@ -785,9 +785,6 @@ export async function executeA2AMessage(
         ? {
             maxOutputTokens,
             providerOptions: ollamaTurn.providerOptions,
-            // Carries the explicit-thinking marker to the fetch wrapper, which
-            // strips it before the request leaves this process.
-            ...(ollamaTurn.headers ? { headers: ollamaTurn.headers } : {}),
           }
         : provider === "openai" && !requiresOpenAiResponsesApi(selectedModel)
           ? {

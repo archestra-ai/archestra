@@ -9,11 +9,9 @@ import {
   sessionPieces,
   systemPrompt,
 } from "@archestra/dreamer-rs";
-import { createDirectLLMModel } from "@/clients/llm-client";
-import { resolveApiKeyFromChatApiKey } from "@/knowledge-base/kb-llm-client";
 import CodingSessionModel from "@/models/coding-session";
 import DreamerRecordModel from "@/models/dreamer-record";
-import { dreamerGenerateText } from "@/services/dreamer-llm";
+import { dreamerGenerateText, dreamerModel } from "@/services/dreamer-llm";
 import {
   coreThresholds,
   resolveDreamerModel,
@@ -23,10 +21,6 @@ import type {
   CodingSessionMinerState,
   CodingSessionPieceState,
 } from "@/types/session-upload";
-import {
-  defaultMaxOutputTokens,
-  resolveModelOutputBudget,
-} from "@/utils/llm-resolution";
 
 /**
  * The Miner: the dreamer's review of an uploaded coding session, with the
@@ -244,34 +238,18 @@ function toProblem(problem: CoreRecord["problems"][number]): DreamerProblem {
 export async function resolveMiner(organizationId: string): Promise<MinerAsk> {
   const chosen = await resolveDreamerModel(organizationId, "miner");
   if (!chosen) throw new MinerModelError(NO_MODEL);
-  const { keyId, model } = chosen;
-  const resolved = await resolveApiKeyFromChatApiKey(keyId);
-  if (!resolved) throw new MinerModelError(NO_MODEL);
-  const llm = createDirectLLMModel({
-    provider: resolved.provider,
-    apiKey: resolved.apiKey ?? undefined,
-    modelName: model.modelId,
-    baseUrl: resolved.baseUrl,
-    chatApiKeyId: keyId,
+  const llm = await dreamerModel({
+    keyId: chosen.keyId,
+    modelName: chosen.model.modelId,
   });
-  const maxOutputTokens = defaultMaxOutputTokens(
-    resolved.provider,
-    await resolveModelOutputBudget({
-      provider: resolved.provider,
-      modelName: model.modelId,
-      chatApiKeyId: keyId,
-    }),
-  );
+  if (!llm) throw new MinerModelError(NO_MODEL);
   const system = systemPrompt();
   return ({ prompt, signal }) =>
     dreamerGenerateText({
       source: "dreamer:miner",
-      provider: resolved.provider,
       model: llm,
-      modelName: model.modelId,
       system,
       prompt,
-      maxOutputTokens,
       abortSignal: AbortSignal.any([
         signal,
         AbortSignal.timeout(CALL_TIMEOUT_MS),

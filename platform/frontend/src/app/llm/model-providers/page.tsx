@@ -170,6 +170,7 @@ export default function ApiKeysPage() {
 
   const azureOpenAiEntraIdEnabled = useFeature("azureOpenAiEntraIdEnabled");
   const anthropicKeylessAuthEnabled = useFeature("anthropicKeylessAuthEnabled");
+  const geminiVertexAiEnabled = useFeature("geminiVertexAiEnabled");
   const agentRuntimeEnabled = useFeature("agentRuntime") === true;
   const canConnectClaudeCode =
     providerCatalog.canAddPersonalSubscription("anthropic");
@@ -597,6 +598,7 @@ export default function ApiKeysPage() {
               provider: row.original.provider,
               azureEntraIdEnabled: azureOpenAiEntraIdEnabled === true,
               anthropicKeylessAuthEnabled: anthropicKeylessAuthEnabled === true,
+              geminiVertexAiEnabled: geminiVertexAiEnabled === true,
             }) ? (
               <>
                 <CheckCircle2 className="h-4 w-4 text-green-500" />
@@ -673,6 +675,7 @@ export default function ApiKeysPage() {
       getKeyUsage,
       azureOpenAiEntraIdEnabled,
       anthropicKeylessAuthEnabled,
+      geminiVertexAiEnabled,
       providerCatalog,
       isOwnSubscriptionCredential,
       organization?.iacManagedLabel,

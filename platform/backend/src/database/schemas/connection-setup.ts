@@ -111,11 +111,12 @@ const connectionSetupsTable = pgTable(
       },
     ),
     /**
-     * sha256 hex of the revoke token the `archestra` program gets with the
-     * setup's plan. The token can only revoke this one setup; null for setups
-     * redeemed as a script.
+     * sha256 hex of a legacy setup token. New CLI grants use oauthGrantId
+     * instead; null for scripts and grant-owned setups.
      */
     revokeTokenHash: text("revoke_token_hash"),
+    /** Stable lineage id of the CLI grant that owns this setup. */
+    oauthGrantId: text("oauth_grant_id"),
     /**
      * What the `archestra` program reported about the setup on the computer:
      * the parts with their states and the gateway sign-in, merged report by
@@ -136,6 +137,7 @@ const connectionSetupsTable = pgTable(
     // The Connect page lists one user's setups.
     index("connection_setups_user_id_idx").on(table.userId),
     index("connection_setups_token_start_idx").on(table.tokenStart),
+    index("connection_setups_oauth_grant_id_idx").on(table.oauthGrantId),
   ],
 );
 

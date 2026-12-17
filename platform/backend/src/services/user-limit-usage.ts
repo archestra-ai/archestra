@@ -242,6 +242,7 @@ export async function listUserLimitUsage(params: {
   // default when there is one, otherwise no limit at all.
   const idleCount = Math.max(0, memberCount - rows.length);
   const idleSource = globalDefault ? "organization_default" : "none";
+  const idleFilter = globalDefault ? "default" : "none";
 
   const summary: UserLimitUsageSummary = {
     total: rows.length + idleCount,
@@ -254,6 +255,12 @@ export async function listUserLimitUsage(params: {
     organizationDefault:
       rows.filter((row) => row.source === "organization_default").length +
       (idleSource === "organization_default" ? idleCount : 0),
+    organizationDefaultAt: rows.filter(
+      (row) => row.source === "organization_default" && row.status === "at",
+    ).length,
+    organizationDefaultNear: rows.filter(
+      (row) => row.source === "organization_default" && row.status === "near",
+    ).length,
     environmentDefault: rows.filter(
       (row) => row.source === "environment_default",
     ).length,
@@ -296,8 +303,7 @@ export async function listUserLimitUsage(params: {
   const matching = rows.filter((row) => matchesStatus(row, query.status));
   const idleMatches =
     idleCount > 0 &&
-    (query.status === undefined ||
-      (query.status === "none" && idleSource === "none"));
+    (query.status === undefined || query.status === idleFilter);
   // Rows that rank like an idle member (nothing spent, same percent) sort among
   // them by name; everyone else ranks above them.
   const idlePercent = idleSource === "none" ? -1 : 0;
@@ -432,6 +438,8 @@ function matchesStatus(
       return row.status === status;
     case "custom":
       return row.source === "custom";
+    case "default":
+      return row.source === "organization_default";
     case "none":
       return row.source === "none";
     default:

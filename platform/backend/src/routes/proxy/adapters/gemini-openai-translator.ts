@@ -19,6 +19,7 @@ import {
   normalizeOpenAiContentParts,
   parseDataUrl,
   parseJsonObject,
+  REASONING_EFFORT_THINKING_BUDGET_TOKENS,
   stringifyTextContent,
 } from "./openai-translator-utils";
 
@@ -274,10 +275,15 @@ export function openaiToGemini(req: OpenAiRequest): {
   };
 }
 
-// OpenAI compatibility uses different effort semantics from internal Chat's
-// depth selector: low stays low on Gemini 3, and 2.5 uses token budgets.
-// https://ai.google.dev/gemini-api/docs/openai#thinking
-function openaiEffortToGeminiThinkingConfig(
+/**
+ * The Gemini `thinkingConfig` for an OpenAI `reasoning_effort`; a model's
+ * default effort is sent the same way.
+ *
+ * OpenAI compatibility uses different effort semantics from internal Chat's
+ * depth selector: low stays low on Gemini 3, and 2.5 uses token budgets.
+ * https://ai.google.dev/gemini-api/docs/openai#thinking
+ */
+export function openaiEffortToGeminiThinkingConfig(
   modelId: string,
   effort: OpenAiRequest["reasoning_effort"],
 ):
@@ -300,11 +306,7 @@ function openaiEffortToGeminiThinkingConfig(
   const level = effort as GeminiThinkingLevel;
   const family = geminiFamily(modelId);
   if (family?.startsWith("gemini-2.5-")) {
-    return {
-      thinkingBudget: { minimal: 1024, low: 1024, medium: 8192, high: 24576 }[
-        level
-      ],
-    };
+    return { thinkingBudget: REASONING_EFFORT_THINKING_BUDGET_TOKENS[level] };
   }
   const thinkingLevel =
     level === "minimal" &&

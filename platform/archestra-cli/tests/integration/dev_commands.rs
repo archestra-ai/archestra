@@ -74,7 +74,7 @@ fn apply_plan_and_undo_carry_out_each_plan_and_take_it_off_again() {
         let (code, out, err) = run(&home, &path, &["dev", "apply-plan", &plan_arg]);
         assert_eq!(code, Some(0), "{name}\n{out}\n{err}");
         let (label, id) = match plan.client_id.as_str() {
-            "codex" => ("Codex      ", "codex"),
+            "codex" => ("Codex", "codex"),
             _ => ("Claude Code", "claude-code"),
         };
         assert!(

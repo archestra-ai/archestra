@@ -1,6 +1,7 @@
 import {
   priceBillingUsage,
   resolvePricingQuote,
+  servedBillingModel,
 } from "@/services/billable-usage";
 import { ThroughputError } from "@/services/llm-throughput";
 import type { AutoRoutingRequestContext } from "@/types/auto-routing";
@@ -101,6 +102,29 @@ export function shouldForwardAnthropicBeta(
   baseUrlOverridden: boolean,
 ): boolean {
   return isNativeAnthropicModelShape(model, baseUrlOverridden);
+}
+
+/**
+ * Client headers that ask the upstream to route a conversation's requests to
+ * the same replica. Providers such as Fireworks read them to keep a session
+ * on one prompt cache. They carry an opaque session ID, no credential, so
+ * every route forwards them to every upstream, whatever its wire format.
+ */
+const SESSION_AFFINITY_HEADERS = [
+  "x-claude-code-session-id",
+  "x-session-affinity",
+] as const;
+
+/** The inbound session-affinity headers to forward upstream. */
+export function pickSessionAffinityHeaders(
+  headers: Record<string, unknown>,
+): Record<string, string> {
+  const picked: Record<string, string> = {};
+  for (const name of SESSION_AFFINITY_HEADERS) {
+    const value = headers[name];
+    if (typeof value === "string" && value.length > 0) picked[name] = value;
+  }
+  return picked;
 }
 
 /**
@@ -407,6 +431,8 @@ export interface InteractionBaseline {
  */
 export async function calculateInteractionCosts(params: {
   actualModel: string;
+  /** The model the provider's reply names, which a router model resolves to. */
+  responseModel?: string;
   usage: UsageView;
   providerName: SupportedProvider;
   providerApiKeyId?: string;
@@ -429,14 +455,25 @@ export async function calculateInteractionCosts(params: {
       cacheReadSavings: undefined,
     };
   }
-  const billingUsage = await priceBillingUsage({
-    model: params.actualModel,
+  const pricing = {
     usage: params.usage,
     provider: params.providerName,
-    mode: "enforce",
     providerApiKeyId: params.providerApiKeyId,
     billingEndpoint: params.billingEndpoint,
     requestedModel: params.requestedModel,
+  };
+  const model = await servedBillingModel({
+    ...pricing,
+    model: params.actualModel,
+    responseModel: params.responseModel,
+  });
+  const billingUsage = await priceBillingUsage({
+    ...pricing,
+    model,
+    mode: "enforce",
+    ...(model === params.actualModel
+      ? {}
+      : { routedFrom: params.actualModel, requestedModel: undefined }),
   });
   const actualCost = Number(billingUsage.cost);
   const componentsCache = billingUsage.components.map(componentCacheCosts);

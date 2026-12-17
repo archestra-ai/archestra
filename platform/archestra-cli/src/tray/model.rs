@@ -61,6 +61,22 @@ pub struct State {
     /// its state with its [`Sign`], and not with words. The renderer sets
     /// it; the words are for a menu that draws no picture.
     pub signs: bool,
+    /// The sign-in of this computer to the current deployment
+    /// (`archestra login`).
+    pub account: Account,
+    /// The parts chosen off for every app ("Choose what to connect").
+    pub chosen_off: Vec<crate::connect::plan::Part>,
+}
+
+/// The sign-in of this computer to the current deployment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Account {
+    /// The deployment offers no sign-in, or the tray icon does not know
+    /// yet: the menu has no line for it.
+    NotOffered,
+    SignedOut,
+    /// The email of who is signed in.
+    SignedIn(String),
 }
 
 /// What the last check of the current context's Archestra said.
@@ -297,6 +313,12 @@ pub enum Action {
         part: &'static str,
         on: bool,
     },
+    /// A switch of "Choose what to connect": the part on or off for every
+    /// app, `parts on|off <part>`.
+    ChooseParts {
+        part: &'static str,
+        on: bool,
+    },
     /// The sign-in of an app that is set up: `connect <app> --sign-in`.
     SignIn {
         app: &'static str,
@@ -344,9 +366,14 @@ pub enum Action {
     AtLogin {
         on: bool,
     },
-    /// "Dreamer upload": the window of the Claude Code sessions, which
-    /// chooses them, uploads them and shows how the upload goes.
+    /// "Upload sessions": the dialog that uploads the new Claude Code
+    /// sessions, with the skip list, and shows how the upload goes.
     UploadSessions,
+    /// "Log in": `archestra login`, one approval in the browser that
+    /// signs this computer in and connects every client.
+    SignInAccount,
+    /// "Log out": `archestra logout`, after a yes.
+    SignOutAccount,
     Quit,
 }
 
@@ -414,6 +441,19 @@ pub struct Icon {
     /// The id of the app whose logo it is.
     pub app: Option<&'static str>,
     pub sign: Option<Sign>,
+    /// A pictogram of what the line does, drawn in the colour of the text.
+    pub glyph: Option<Glyph>,
+}
+
+/// The pictogram of a line that does something to the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Glyph {
+    /// An arrow that goes into a door.
+    LogIn,
+    /// An arrow that leaves a door.
+    LogOut,
+    /// A person: the account that is logged in.
+    Account,
 }
 
 impl Icon {
@@ -421,6 +461,7 @@ impl Icon {
         Self {
             app: Some(app),
             sign: None,
+            glyph: None,
         }
     }
 
@@ -428,6 +469,15 @@ impl Icon {
         Self {
             app: None,
             sign: Some(sign),
+            glyph: None,
+        }
+    }
+
+    pub fn glyph(glyph: Glyph) -> Self {
+        Self {
+            app: None,
+            sign: None,
+            glyph: Some(glyph),
         }
     }
 }
@@ -457,23 +507,37 @@ pub fn menu(state: &State) -> Vec<Entry> {
         .iter()
         .map(|context| host_entry(context, state))
         .collect();
+    // What to connect, for every app: over the line of the hosts, on a
+    // host that signs this computer in.
+    if current.is_some() && state.account != Account::NotOffered {
+        entries.push(Entry::Submenu {
+            label: CHOOSE.to_owned(),
+            detail: None,
+            icon: None,
+            entries: choose_entries(state),
+        });
+    }
     entries.push(item(
         MANAGE_HOSTS.to_owned(),
         Action::ManageHosts,
         Mark::None,
     ));
     entries.push(Entry::Separator);
+    if current.is_some() {
+        entries.extend(account_entries(state));
+    }
     if let Some(current) = current {
-        // "Connect all" stands at the top, beside the line of the clients
-        // and not behind it: it is there so that nobody opens the clients
-        // one by one.
-        entries.push(connect_all(state));
-        entries.push(Entry::Separator);
+        // A deployment that signs this computer in connects every app on
+        // its own. One of before has "Connect all" instead.
+        if state.account == Account::NotOffered {
+            entries.push(connect_all(state));
+            entries.push(Entry::Separator);
+        }
         // Every app, behind one line: the list is long. What the line says
         // of them all is in its label, not at the right edge: a menu is as
         // wide as its widest label plus its widest detail, and the widest
         // label here (the connection) has none.
-        let (clients_sign, clients_words) = clients_state(&state.apps);
+        let (_, clients_words) = clients_state(&state.apps);
         entries.push(Entry::Submenu {
             label: if state.signs {
                 CLIENTS.to_owned()
@@ -481,7 +545,8 @@ pub fn menu(state: &State) -> Vec<Entry> {
                 format!("{CLIENTS} · {clients_words}")
             },
             detail: None,
-            icon: state.signs.then_some(Icon::sign(clients_sign)),
+            // Each client says its state: the line of them all has no sign.
+            icon: None,
             entries: clients_entries(state),
         });
         entries.push(Entry::Submenu {
@@ -492,10 +557,10 @@ pub fn menu(state: &State) -> Vec<Entry> {
                 .then_some(Icon::sign(bridge_sign(&state.bridge, current))),
             entries: bridge_entries(&state.bridge, current, state.signs),
         });
-        // One line for the upload: its window does the rest.
+        // One line for the upload: its dialog does the rest.
         if state.upload && current.connected {
             entries.push(item(
-                DREAMER_UPLOAD.to_owned(),
+                UPLOAD_SESSIONS.to_owned(),
                 Action::UploadSessions,
                 Mark::None,
             ));
@@ -849,6 +914,42 @@ fn connect_all(state: &State) -> Entry {
     }
 }
 
+/// The line of "Log in".
+pub const LOG_IN: &str = "Log in";
+/// The line of "Log out".
+pub const LOG_OUT: &str = "Log out";
+
+/// The sign-in: the address that is logged in and "Log out", or "Log in",
+/// each with its pictogram. None where the deployment offers no sign-in. While a run is
+/// in work the line only says so.
+fn account_entries(state: &State) -> Vec<Entry> {
+    let waits = in_work(state);
+    let line = |label: &str, action: Action, glyph: Glyph| Entry::Item {
+        label: label.to_owned(),
+        action: (!waits).then_some(action),
+        mark: Mark::None,
+        icon: Some(Icon::glyph(glyph)),
+    };
+    match &state.account {
+        Account::NotOffered => Vec::new(),
+        Account::SignedOut => vec![
+            line(LOG_IN, Action::SignInAccount, Glyph::LogIn),
+            Entry::Separator,
+        ],
+        Account::SignedIn(who) => vec![
+            // Who is logged in: the person and the address, nothing to click.
+            Entry::Item {
+                label: who.clone(),
+                action: None,
+                mark: Mark::None,
+                icon: Some(Icon::glyph(Glyph::Account)),
+            },
+            line(LOG_OUT, Action::SignOutAccount, Glyph::LogOut),
+            Entry::Separator,
+        ],
+    }
+}
+
 /// A client is there to connect. Only once a check of the deployment got an
 /// answer: until then the menu does not know which clients it sets up on
 /// its Connect page only, and "Connect all" would find nothing to do.
@@ -890,267 +991,69 @@ fn any_in_work(apps: &[AppLine]) -> bool {
 /// the current deployment has no line: one that the deployment does not
 /// offer, and one that it sets up on its Connect page only.
 fn clients_entries(state: &State) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = state
+    let entries: Vec<Entry> = state
         .apps
         .iter()
-        .filter_map(|app| app_entry(app, state.signs))
+        .filter_map(|app| app_line(app, state.signs))
         .collect();
-    if !entries.is_empty() {
-        entries.push(Entry::Separator);
+    if entries.is_empty() {
+        return vec![Entry::Note(NO_CLIENTS.to_owned())];
     }
-    entries.push(item(
-        MORE_CLIENTS.to_owned(),
-        Action::OpenConnectPage,
-        Mark::None,
-    ));
     entries
 }
 
-/// The last line of the clients: it opens the Connect page of the current
-/// context.
-pub const MORE_CLIENTS: &str = "More clients";
+/// What the clients say with no app on this computer to connect.
+pub const NO_CLIENTS: &str = "No supported app on this computer";
 
-/// The line of a client. `None`: the program cannot connect it to the
-/// current deployment, so the menu does not list it. With `signs`, the
-/// state is the badge on the logo, and the line has no words for it.
-fn app_entry(app: &AppLine, signs: bool) -> Option<Entry> {
-    let action = |label: &str, action: Action| item(label.to_owned(), action, Mark::None);
-    let connect = |label: &str| action(label, Action::Connect { app: app.id });
-    let disconnect = || action("Disconnect", Action::Disconnect { app: app.id });
-    let cancel = || action("Cancel", Action::Cancel { app: app.id });
-    let mut entries = Vec::new();
-    let (sign, detail) = app_face(app)?;
-    if let Some(part_run) = &app.part_run {
-        // A run turns one part on or off: the other parts stay as they
-        // are, and Cancel stops the run. The last part that turns off
-        // takes the app off before the run ends: its receipt is gone, and
-        // the line still shows the run and its Cancel until it ends.
-        let setup = app.setup.as_ref();
-        let steps = setup
-            .map(|setup| setup.steps.as_slice())
-            .unwrap_or_default();
-        let sign_in_needed = setup.is_some_and(|setup| setup.sign_in_needed);
-        entries.extend(part_run_entries(
-            app,
-            steps,
-            sign_in_needed,
-            part_run,
-            signs,
-        ));
-        if !part_run.cancelling {
-            if !entries.is_empty() {
-                entries.push(Entry::Separator);
+/// The line of "Choose what to connect".
+pub const CHOOSE: &str = "Choose what to connect";
+
+/// The lines of "Choose what to connect": each part on or off for every
+/// app, with a check mark while it is on. Greyed while a run is in work.
+fn choose_entries(state: &State) -> Vec<Entry> {
+    crate::connect::choice::CHOOSABLE
+        .into_iter()
+        .map(|part| {
+            let on = !state.chosen_off.contains(&part);
+            Entry::Item {
+                label: chosen_label(part).to_owned(),
+                action: (!in_work(state)).then_some(Action::ChooseParts {
+                    part: part.name(),
+                    on: !on,
+                }),
+                mark: Mark::Check(on),
+                icon: None,
             }
-            entries.push(cancel());
-        }
-        let (sign, detail) = if app.status == AppStatus::Connected {
-            (sign, detail)
-        } else {
-            (Sign::Working, "Disconnecting")
-        };
-        return Some(client_submenu(app, signs, sign, detail, entries));
-    }
-    match &app.status {
-        // A deployment that keeps the setup (Disconnected) connects it
-        // again with no approval.
-        AppStatus::NotConnected | AppStatus::Remembered => {
-            entries.push(connect("Connect"));
-        }
-        AppStatus::NotInstalled => {
-            entries.push(action("Install", Action::Install { app: app.id }));
-        }
-        AppStatus::Disabled | AppStatus::PageOnly => return None,
-        AppStatus::ConnectedElsewhere(context) => {
-            // Not connected to the current context. Its lines say where
-            // it is connected: Connect replaces that setup, Disconnect
-            // removes it. The steps of that setup show under its context.
-            entries.push(Entry::Note(format!("Connected to {context}")));
-            entries.push(Entry::Separator);
-            entries.push(connect("Connect"));
-            entries.push(disconnect());
-        }
-        AppStatus::Connected => {
-            // The steps of the setup and their states, then what to do.
-            let setup = app.setup.as_ref();
-            let steps = setup
-                .map(|setup| setup.steps.as_slice())
-                .unwrap_or_default();
-            let sign_in_needed = setup.is_some_and(|setup| setup.sign_in_needed);
-            entries.extend(
-                steps
-                    .iter()
-                    .map(|step| switch_entry(app.id, step, signs, sign_in_needed)),
-            );
-            if !steps.is_empty() {
-                entries.push(Entry::Separator);
-            } else if sign_in_needed {
-                // A setup of before keeps no steps: the sign-in has its own
-                // line.
-                entries.push(action(SIGN_IN_ITEM, Action::SignIn { app: app.id }));
-            }
-            entries.push(disconnect());
-        }
-        AppStatus::EarlierVersion => {
-            // The sign says "not connected" only: a note says the rest.
-            if signs {
-                entries.push(Entry::Note(EARLIER_VERSION.to_owned()));
-                entries.push(Entry::Separator);
-            }
-            entries.push(connect("Connect"));
-            entries.push(disconnect());
-        }
-        AppStatus::Connecting => {
-            entries.extend(run_entries(&app.run, signs));
-            entries.push(cancel());
-        }
-        AppStatus::SigningIn => {
-            entries.extend(run_entries(&app.run, signs));
-            entries.push(cancel());
-        }
-        AppStatus::Disconnecting => {
-            entries.extend(run_entries(&app.run, signs));
-            entries.push(cancel());
-        }
-        AppStatus::Cancelling => {
-            entries.extend(run_entries(&app.run, signs));
-        }
-    }
-    Some(client_submenu(app, signs, sign, detail, entries))
+        })
+        .collect()
 }
 
-/// The line of a client that opens its `entries`.
-fn client_submenu(
-    app: &AppLine,
-    signs: bool,
-    sign: Sign,
-    detail: &str,
-    entries: Vec<Entry>,
-) -> Entry {
-    Entry::Submenu {
-        label: app.label.to_owned(),
-        detail: (!signs).then(|| detail.to_owned()),
+/// The words of a part in "Choose what to connect".
+pub fn chosen_label(part: crate::connect::plan::Part) -> &'static str {
+    crate::connect::choice::label(part)
+}
+
+/// The line of a client that is on this computer: its logo with the sign
+/// of its state, and nothing to click. `None`: not installed, or the
+/// program cannot connect it to the current deployment.
+fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
+    if app.status == AppStatus::NotInstalled {
+        return None;
+    }
+    let (sign, words) = app_face(app)?;
+    Some(Entry::Item {
+        label: if signs {
+            app.label.to_owned()
+        } else {
+            format!("{} · {words}", app.label)
+        },
+        action: None,
+        mark: Mark::None,
         icon: Some(Icon {
             sign: signs.then_some(sign),
             ..Icon::app(app.id)
         }),
-        entries,
-    }
-}
-
-/// The steps of a connected app while a run turns one of its parts on or
-/// off. The part in work has the sign of the run and its check mark as it
-/// will be, with what the run says under it. The other steps keep their
-/// states, and their clicks wait for the end of the run. Before them: what
-/// the run does that the setup does not show, such as the approval in the
-/// browser.
-fn part_run_entries(
-    app: &AppLine,
-    steps: &[Step],
-    sign_in_needed: bool,
-    work: &PartRun,
-    signs: bool,
-) -> Vec<Entry> {
-    // A step of the run and a step of the setup are one step: the same
-    // part, or the same label with no part.
-    let same = |one: &Step, other: &Step| match (&one.part, &other.part) {
-        (Some(one), Some(other)) => one == other,
-        (None, None) => one.label == other.label,
-        _ => false,
-    };
-    let in_work = |step: &Step| step.part.as_deref() == Some(work.part);
-    let notes = |row: Option<&Step>| row.and_then(|row| row.note.clone()).map(Entry::Note);
-    let mut entries = Vec::new();
-    for row in app
-        .run
-        .iter()
-        .filter(|row| !steps.iter().any(|step| same(step, row)))
-    {
-        if in_work(row) {
-            entries.push(part_in_work(app.id, &row.label, Some(row), work, signs));
-        } else if row.sign != Sign::Off {
-            entries.push(step_entry(row, signs));
-        } else {
-            continue;
-        }
-        entries.extend(notes(Some(row)));
-    }
-    for step in steps {
-        let row = app.run.iter().find(|row| same(step, row));
-        if in_work(step) {
-            entries.push(part_in_work(app.id, &step.label, row, work, signs));
-            entries.extend(notes(row));
-            continue;
-        }
-        // A step with no part that the run works on, such as the sign-in:
-        // the run says its state.
-        let active = row.filter(|row| {
-            row.part.is_none() && matches!(row.sign, Sign::Working | Sign::Needs | Sign::Failed)
-        });
-        if let Some(row) = active {
-            entries.push(step_entry(row, signs));
-            entries.extend(notes(Some(row)));
-            continue;
-        }
-        // The other lines wait for the end of the run: a part keeps its
-        // check mark, greyed, and a sign-in that is needed only says so.
-        entries.push(match switch_entry(app.id, step, signs, sign_in_needed) {
-            Entry::Switch {
-                label,
-                sign,
-                on,
-                action,
-                ..
-            } => Entry::Switch {
-                label,
-                sign,
-                on,
-                action,
-                enabled: false,
-            },
-            Entry::Act { label, sign, .. } if signs => Entry::Stated { label, sign },
-            Entry::Act { label, .. } => Entry::Note(label),
-            other => other,
-        });
-    }
-    entries
-}
-
-/// The line of the part that a run turns on or off: the sign of work, or
-/// the one of a step that needs the person or failed, and its check mark as
-/// the run will leave it (as it was, once the person cancelled the run).
-fn part_in_work(
-    app: &'static str,
-    label: &str,
-    row: Option<&Step>,
-    work: &PartRun,
-    signs: bool,
-) -> Entry {
-    let sign = match row.map(|row| row.sign) {
-        Some(sign @ (Sign::Needs | Sign::Failed)) => sign,
-        _ => Sign::Working,
-    };
-    let state = match (work.cancelling, work.on) {
-        (true, _) => "Cancelling",
-        (false, true) => "Turning on",
-        (false, false) => "Turning off",
-    };
-    Entry::Switch {
-        label: if signs {
-            label.to_owned()
-        } else {
-            format!("{label}\t{state}")
-        },
-        sign,
-        // Cancel takes back what the run did: the part goes back to where
-        // it was.
-        on: work.on != work.cancelling,
-        action: Some(Action::TogglePart {
-            app,
-            part: work.part,
-            on: !work.on,
-        }),
-        enabled: false,
-    }
+    })
 }
 
 /// The sign and the words of the line of a client. `None`: the program
@@ -1180,86 +1083,6 @@ pub fn app_face(app: &AppLine) -> Option<(Sign, &'static str)> {
 }
 
 const EARLIER_VERSION: &str = "Set up by an earlier version";
-
-/// A step and its state: its sign before its label, or its state in words
-/// at the right edge.
-fn step_entry(step: &Step, signs: bool) -> Entry {
-    if signs {
-        Entry::Stated {
-            label: step.label.clone(),
-            sign: step.sign,
-        }
-    } else {
-        Entry::Note(format!("{}\t{}", step.label, step.state))
-    }
-}
-
-/// A step of a connected app's setup: a part turns on or off by a click.
-/// The sign-in signs in by a click while it is needed. Once it is done,
-/// it is the MCP gateway part: checked, and a click does nothing.
-fn switch_entry(app: &'static str, step: &Step, signs: bool, sign_in_needed: bool) -> Entry {
-    let Some(part) = step
-        .part
-        .as_deref()
-        .and_then(crate::connect::plan::Part::from_name)
-    else {
-        if step.label == crate::connect::status::SIGN_IN_LABEL {
-            if sign_in_needed {
-                return Entry::Act {
-                    label: if signs {
-                        SIGN_IN_ITEM.to_owned()
-                    } else {
-                        format!("{SIGN_IN_ITEM}\t{}", step.state)
-                    },
-                    sign: step.sign,
-                    action: Action::SignIn { app },
-                };
-            }
-            return Entry::Switch {
-                label: if signs {
-                    GATEWAY_LINE.to_owned()
-                } else {
-                    format!("{GATEWAY_LINE}\t{}", step.state)
-                },
-                sign: step.sign,
-                on: true,
-                action: None,
-                enabled: true,
-            };
-        }
-        return step_entry(step, signs);
-    };
-    let on = step.sign != Sign::Off;
-    Entry::Switch {
-        label: if signs {
-            step.label.clone()
-        } else {
-            format!("{}\t{}", step.label, step.state)
-        },
-        sign: step.sign,
-        on,
-        action: Some(Action::TogglePart {
-            app,
-            part: part.name(),
-            on: !on,
-        }),
-        enabled: true,
-    }
-}
-
-/// The steps of a run in work, each with what is under it, then a
-/// separator.
-fn run_entries(steps: &[Step], signs: bool) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    for step in steps {
-        entries.push(step_entry(step, signs));
-        entries.extend(step.note.clone().map(Entry::Note));
-    }
-    if !entries.is_empty() {
-        entries.push(Entry::Separator);
-    }
-    entries
-}
 
 /// The button of the hosts window that adds a host, from the profile that
 /// its Connect page downloads.
@@ -1490,9 +1313,9 @@ fn quit() -> Entry {
     item("Quit".to_owned(), Action::Quit, Mark::None)
 }
 
-/// The line that opens the window of the upload of the sessions, which
+/// The line that opens the dialog of the upload of the sessions, which
 /// the Dreamer of the deployment reads.
-pub const DREAMER_UPLOAD: &str = "Dreamer upload";
+pub const UPLOAD_SESSIONS: &str = "Upload sessions";
 
 fn item(label: String, action: Action, mark: Mark) -> Entry {
     Entry::Item {
@@ -1546,6 +1369,8 @@ mod tests {
             busy: false,
             at_login: true,
             upload: false,
+            account: Account::NotOffered,
+            chosen_off: Vec::new(),
             signs: false,
         }
     }
@@ -1578,9 +1403,20 @@ mod tests {
                         .as_ref()
                         .map(|action| format!(" -> {action:?}"))
                         .unwrap_or_default();
+                    // As a submenu's: "[On] ", "[codex Off] ", and a
+                    // pictogram by its name: "[LogIn] ".
                     let icon = icon
-                        .and_then(|icon| icon.sign)
-                        .map(|sign| format!("[{sign:?}] "))
+                        .map(|icon| {
+                            let sign = icon.sign.map(|sign| format!("{sign:?}"));
+                            let glyph = icon.glyph.map(|glyph| format!("{glyph:?}"));
+                            let parts: Vec<&str> = icon
+                                .app
+                                .into_iter()
+                                .chain(sign.as_deref())
+                                .chain(glyph.as_deref())
+                                .collect();
+                            format!("[{}] ", parts.join(" "))
+                        })
                         .unwrap_or_default();
                     lines.push(format!("{indent}{icon}{label}{mark}{action}"));
                 }
@@ -1637,29 +1473,14 @@ mod tests {
     }
 
     /// What the line of the clients says, and the lines of the clients
-    /// under it, without the last one, which opens the Connect page (and
-    /// the separator over it).
+    /// under it.
     fn clients(state: &State) -> (String, Vec<String>) {
-        let (detail, mut entries) = clients_menu(state);
-        let last = entries.pop().expect("the line of the Connect page");
-        assert!(
-            matches!(
-                &last,
-                Entry::Item {
-                    action: Some(Action::OpenConnectPage),
-                    ..
-                }
-            ),
-            "{last:?}"
-        );
-        if entries.last() == Some(&Entry::Separator) {
-            entries.pop();
-        }
+        let (detail, entries) = clients_menu(state);
         (detail, drawn(&entries))
     }
 
     #[test]
-    fn the_top_of_the_menu_has_the_dreamer_upload_and_no_client_has_it() {
+    fn the_top_of_the_menu_has_the_upload_of_sessions_and_no_client_has_it() {
         let mut state = state();
         assert!(
             !top(&state)
@@ -1672,10 +1493,10 @@ mod tests {
             .iter()
             .position(|line| line.starts_with("Local MCP bridge"))
             .expect("the line of the bridge");
-        assert_eq!(lines[bridge + 1], "Dreamer upload -> UploadSessions");
+        assert_eq!(lines[bridge + 1], "Upload sessions -> UploadSessions");
         // The upload needs no client connected.
         state.apps[0].status = AppStatus::NotConnected;
-        assert!(top(&state).contains(&"Dreamer upload -> UploadSessions".to_owned()));
+        assert!(top(&state).contains(&"Upload sessions -> UploadSessions".to_owned()));
         let (_, clients) = clients(&state);
         assert!(!clients.iter().any(|line| line.contains("UploadSessions")));
     }
@@ -1732,6 +1553,51 @@ mod tests {
     }
 
     #[test]
+    fn the_sign_in_stands_under_the_connection() {
+        // The lines between the connection and the line for all the
+        // clients ("Connect all" on a host of before, else the clients).
+        let account = |account: Account, busy: bool| {
+            let lines = drawn(&menu(&State {
+                account,
+                busy,
+                ..state()
+            }));
+            let top = lines.iter().position(|line| line == "---").unwrap();
+            let all = lines
+                .iter()
+                .position(|line| line.starts_with("Connect all") || line.starts_with("Clients"))
+                .unwrap();
+            lines[top + 1..all].to_vec()
+        };
+        assert!(account(Account::NotOffered, false).is_empty());
+        assert_eq!(
+            account(Account::SignedOut, false),
+            ["[LogIn] Log in -> SignInAccount", "---"]
+        );
+        assert_eq!(
+            account(Account::SignedIn("ada@example.com".to_owned()), false),
+            [
+                "[Account] ada@example.com",
+                "[LogOut] Log out -> SignOutAccount",
+                "---"
+            ]
+        );
+        // While a run is in work, the line only says so.
+        assert_eq!(account(Account::SignedOut, true), ["[LogIn] Log in", "---"]);
+        // With no context there is nothing to sign in to.
+        let lines = drawn(&menu(&State {
+            contexts: Contexts::Ready(Vec::new()),
+            account: Account::SignedOut,
+            chosen_off: Vec::new(),
+            ..state()
+        }));
+        assert!(
+            !lines.iter().any(|line| line.starts_with("Sign")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
     fn one_context_with_an_app_connected_and_the_bridge_running() {
         assert_eq!(
             drawn(&menu(&state())),
@@ -1742,12 +1608,8 @@ mod tests {
                 "Connect all -> ConnectAll",
                 "---",
                 "Clients · 1 connected >",
-                "    [claude-code] Claude Code | Connected >",
-                "        Disconnect -> Disconnect { app: \"claude-code\" }",
-                "    [codex] Codex | Not connected >",
-                "        Connect -> Connect { app: \"codex\" }",
-                "    ---",
-                "    More clients -> OpenConnectPage",
+                "    [claude-code] Claude Code · Connected",
+                "    [codex] Codex · Not connected",
                 "Local MCP bridge >",
                 "    Running · 1 local MCP server",
                 "    files: running",
@@ -2024,10 +1886,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "[claude-code] Claude Code | Disconnected >",
-                "    Connect -> Connect { app: \"claude-code\" }",
-                "[codex] Codex | Not connected >",
-                "    Connect -> Connect { app: \"codex\" }",
+                "[claude-code] Claude Code · Disconnected",
+                "[codex] Codex · Not connected",
             ]
         );
         // "Connect all" connects it with every client; a click on the
@@ -2085,134 +1945,110 @@ mod tests {
     /// them again, and no line disconnects them all: the click on the host
     /// does.
     #[test]
-    fn the_lines_for_all_clients_are_always_at_the_top() {
-        let with = |apps: Vec<AppLine>| State { apps, ..state() };
+    fn a_host_that_signs_in_has_no_connect_all_and_a_choice_of_parts() {
         let connected = || app("claude-code", "Claude Code", AppStatus::Connected);
-        // The lines for all the clients, which stand over the line of the
-        // clients.
-        let all = |state: &State| -> Vec<String> {
-            let top = top(state);
-            let at = top
-                .iter()
-                .position(|line| line.starts_with("Connect all"))
-                .expect("the lines for all the clients");
-            let lines: Vec<String> = top[at..]
-                .iter()
-                .take_while(|line| *line != "---")
-                .cloned()
-                .collect();
-            assert!(
-                top[at + lines.len() + 1].starts_with("Clients · "),
-                "{top:?}"
-            );
-            lines
+        let with = |account: Account, apps: Vec<AppLine>| State {
+            account,
+            apps,
+            ..state()
         };
-        let connect_all = |state: &State| {
-            assert_eq!(all(state).len(), 1);
-            all(state)[0] == "Connect all -> ConnectAll"
-        };
-        // The line of the connected host only disconnects it.
-        let repeats = |state: &State| {
-            drawn(&menu(state))[0]
-                != "acme.example.com · Connected -> DisconnectContext { name: \"acme.example.com\" }"
-        };
-        // Every client is connected: nothing to connect, whether its setup
-        // is whole or a step of it needs the person, and no line that
-        // connects it again.
-        let state = with(vec![connected()]);
-        assert_eq!(all(&state), ["Connect all"]);
-        assert!(!repeats(&state));
-        let unfinished = with(vec![AppLine {
-            setup: Some(setup("Signed in", true)),
-            ..connected()
-        }]);
-        assert!(!connect_all(&unfinished) && !repeats(&unfinished));
-        assert!(
-            !drawn(&menu(&unfinished))
+        let has_connect_all = |state: &State| {
+            drawn(&menu(state))
                 .iter()
-                .any(|line| line.contains("Reconnect")),
-            "{:?}",
-            drawn(&menu(&unfinished))
+                .any(|line| line.starts_with("Connect all"))
+        };
+        let choose = |state: &State| -> Option<Vec<String>> {
+            let lines = drawn(&menu(state));
+            let at = lines
+                .iter()
+                .position(|line| line == &format!("{CHOOSE} >"))?;
+            Some(
+                lines[at + 1..]
+                    .iter()
+                    .take_while(|line| line.starts_with("    "))
+                    .map(|line| line.trim_start().to_owned())
+                    .collect(),
+            )
+        };
+        // A host of before: "Connect all", and no choice.
+        let before = with(
+            Account::NotOffered,
+            vec![app("codex", "Codex", AppStatus::NotConnected)],
         );
-        // None is connected, and the deployment remembers none.
-        let state = with(vec![app("codex", "Codex", AppStatus::NotConnected)]);
-        assert_eq!(all(&state), ["Connect all -> ConnectAll"]);
-        assert!(!repeats(&state));
-        // Until a check of the deployment answers, the menu does not know
-        // which clients it sets up on its Connect page only: such a client
-        // looks unconnected, and "Connect all" would find nothing to do.
-        for reach in [Reach::Unknown, Reach::Unreachable] {
-            assert!(
-                !connect_all(&State {
-                    reach,
-                    ..state.clone()
-                }),
-                "{reach:?}"
+        assert!(has_connect_all(&before));
+        assert_eq!(choose(&before), None);
+        // A host that signs this computer in connects every app itself.
+        for account in [
+            Account::SignedOut,
+            Account::SignedIn("ada@example.com".to_owned()),
+        ] {
+            let state = with(account, vec![connected()]);
+            assert!(!has_connect_all(&state));
+            assert_eq!(
+                choose(&state).expect("the choice"),
+                [
+                    "LLM proxy [x] -> ChooseParts { part: \"proxy\", on: false }",
+                    "MCP gateway [x] -> ChooseParts { part: \"tools\", on: false }",
+                    "Skills [x] -> ChooseParts { part: \"skills\", on: false }",
+                    "Plugins [x] -> ChooseParts { part: \"plugins\", on: false }",
+                ]
             );
         }
-        // One that the deployment remembers connects with the others.
-        let state = with(vec![app("codex", "Codex", AppStatus::Remembered)]);
-        assert!(connect_all(&state) && !repeats(&state));
-        // Nothing to connect for any.
-        let nothing = with(vec![
+        // A part chosen off: its switch is off, and a click turns it on.
+        let off = State {
+            chosen_off: vec![crate::connect::plan::Part::Proxy],
+            ..with(Account::SignedOut, vec![connected()])
+        };
+        assert_eq!(
+            choose(&off).expect("the choice")[0],
+            "LLM proxy [ ] -> ChooseParts { part: \"proxy\", on: true }"
+        );
+        // While a run is in work, the switches only say the state.
+        let busy = State {
+            busy: true,
+            ..with(Account::SignedOut, vec![connected()])
+        };
+        assert!(
+            choose(&busy)
+                .expect("the choice")
+                .iter()
+                .all(|line| !line.contains("->"))
+        );
+    }
+
+    #[test]
+    fn the_clients_are_the_apps_on_this_computer_with_their_state_only() {
+        let with = |apps: Vec<AppLine>| State {
+            account: Account::SignedOut,
+            apps,
+            ..state()
+        };
+        // Not installed, not offered, or set up on the Connect page only:
+        // no line.
+        let state = with(vec![
+            app("claude-code", "Claude Code", AppStatus::Connected),
+            app("codex", "Codex", AppStatus::NotConnected),
             app("cursor", "Cursor", AppStatus::NotInstalled),
             app("pi", "Pi", AppStatus::Disabled),
             app("goose", "Goose", AppStatus::PageOnly),
         ]);
-        assert!(!connect_all(&nothing) && !repeats(&nothing));
-        // A greyed "Connect all" stands over no client that it could not
-        // connect: the menu lists none of those.
-        let page_only = with(vec![
-            connected(),
-            app("cursor", "Cursor", AppStatus::PageOnly),
-            app("pi", "Pi", AppStatus::Disabled),
-        ]);
-        assert!(!connect_all(&page_only));
         assert_eq!(
-            clients(&page_only).1[0],
-            "[claude-code] Claude Code | Connected >"
+            clients(&state).1,
+            [
+                "[claude-code] Claude Code · Connected",
+                "[codex] Codex · Not connected"
+            ]
         );
+        // No line does anything.
         assert!(
-            !drawn(&clients_menu(&page_only).1)
+            clients_menu(&state)
+                .1
                 .iter()
-                .any(|line| line.contains("Cursor") || line.contains("Pi")),
+                .all(|entry| matches!(entry, Entry::Item { action: None, .. }))
         );
-        // The lines of the clients are the clients only.
-        assert_eq!(
-            clients(&with(vec![connected()])).1[0],
-            "[claude-code] Claude Code | Connected >"
-        );
-        // While a run is in work, no line for all the clients does
-        // anything.
-        for in_work in [
-            State {
-                busy: true,
-                ..with(vec![app("codex", "Codex", AppStatus::NotConnected)])
-            },
-            State {
-                switching: true,
-                ..with(vec![app("codex", "Codex", AppStatus::NotConnected)])
-            },
-            with(vec![
-                app("claude-code", "Claude Code", AppStatus::NotConnected),
-                app("codex", "Codex", AppStatus::Cancelling),
-            ]),
-        ] {
-            assert_eq!(all(&in_work), ["Connect all"]);
-        }
-    }
-
-    /// A client of a run that the person cancelled has no second Cancel:
-    /// the run takes back what it did, and ends by itself.
-    #[test]
-    fn a_client_of_a_cancelled_run_has_no_second_cancel() {
-        let state = State {
-            apps: vec![app("codex", "Codex", AppStatus::Cancelling)],
-            ..state()
-        };
-        let (detail, lines) = clients(&state);
-        assert_eq!(detail, "Working");
-        assert_eq!(lines, ["[codex] Codex | Cancelling >",]);
+        // None on this computer.
+        let none = with(vec![app("cursor", "Cursor", AppStatus::NotInstalled)]);
+        assert_eq!(clients(&none).1, [NO_CLIENTS]);
     }
 
     /// "Add from profile" says where a profile comes from, for a desktop
@@ -2332,7 +2168,7 @@ mod tests {
     }
 
     #[test]
-    fn each_status_of_an_app_has_its_line_and_its_actions() {
+    fn each_status_of_an_app_has_its_line_and_no_actions() {
         let state = State {
             apps: vec![
                 app(
@@ -2351,18 +2187,10 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "[claude-code] Claude Code | Not connected >",
-                "    Connected to staging",
-                "    ---",
-                "    Connect -> Connect { app: \"claude-code\" }",
-                "    Disconnect -> Disconnect { app: \"claude-code\" }",
-                "[codex] Codex | Connecting >",
-                "    Cancel -> Cancel { app: \"codex\" }",
-                "[cursor] Cursor | Disconnecting >",
-                "    Cancel -> Cancel { app: \"cursor\" }",
-                "[pi] Pi | Set up by an earlier version >",
-                "    Connect -> Connect { app: \"pi\" }",
-                "    Disconnect -> Disconnect { app: \"pi\" }",
+                "[claude-code] Claude Code · Not connected",
+                "[codex] Codex · Connecting",
+                "[cursor] Cursor · Disconnecting",
+                "[pi] Pi · Set up by an earlier version",
             ]
         );
     }
@@ -2385,16 +2213,8 @@ mod tests {
         };
         let (detail, lines) = clients(&state);
         assert_eq!(detail, "None connected");
-        assert_eq!(
-            lines[..5],
-            [
-                "[claude-code] Claude Code | Not connected >",
-                "    Connected to 127.0.0.1:3611",
-                "    ---",
-                "    Connect -> Connect { app: \"claude-code\" }",
-                "    Disconnect -> Disconnect { app: \"claude-code\" }",
-            ]
-        );
+        // Connected to another host: here, not connected.
+        assert_eq!(lines[0], "[claude-code] Claude Code · Not connected");
     }
 
     /// A context with its default name shows as the address has it; its
@@ -2457,13 +2277,9 @@ mod tests {
                 "---",
                 "Connect all -> ConnectAll",
                 "---",
-                "[On] Clients >",
-                "    [claude-code On] Claude Code >",
-                "        Disconnect -> Disconnect { app: \"claude-code\" }",
-                "    [codex Off] Codex >",
-                "        Connect -> Connect { app: \"codex\" }",
-                "    ---",
-                "    More clients -> OpenConnectPage",
+                "Clients >",
+                "    [claude-code On] Claude Code",
+                "    [codex Off] Codex",
                 "[On] Local MCP bridge >",
                 "    [On] files",
                 "    Stop -> StopBridge",
@@ -2536,23 +2352,23 @@ mod tests {
         let of = |clients: &str, client: &str| (clients.to_owned(), client.to_owned());
         assert_eq!(
             line(AppStatus::Connected, None),
-            of("[On] Clients >", "[codex On] Codex >")
+            of("Clients >", "[codex On] Codex")
         );
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Needed", false))),
-            of("[Needs] Clients >", "[codex Needs] Codex >")
+            of("Clients >", "[codex Needs] Codex")
         );
         // A step that needs the person, with the sign-in done: the client
         // is no greener than its steps. A step that failed is red.
         assert_eq!(
             line(AppStatus::Connected, Some(setup("Signed in", true))),
-            of("[Needs] Clients >", "[codex Needs] Codex >")
+            of("Clients >", "[codex Needs] Codex")
         );
         let mut failed = setup("Signed in", true);
         failed.steps[0] = Step::of("Tools", "Failed", Sign::Failed);
         assert_eq!(
             line(AppStatus::Connected, Some(failed)),
-            of("[Failed] Clients >", "[codex Failed] Codex >")
+            of("Clients >", "[codex Failed] Codex")
         );
         for status in [
             AppStatus::NotConnected,
@@ -2560,14 +2376,12 @@ mod tests {
             AppStatus::ConnectedElsewhere("staging".to_owned()),
             AppStatus::EarlierVersion,
         ] {
-            assert_eq!(
-                line(status, None),
-                of("[Off] Clients >", "[codex Off] Codex >")
-            );
+            assert_eq!(line(status, None), of("Clients >", "[codex Off] Codex"));
         }
+        // Not on this computer: no line.
         assert_eq!(
             line(AppStatus::NotInstalled, None),
-            of("[Off] Clients >", "[codex Missing] Codex >")
+            of("Clients >", NO_CLIENTS)
         );
         for status in [
             AppStatus::Connecting,
@@ -2575,10 +2389,7 @@ mod tests {
             AppStatus::SigningIn,
             AppStatus::Disconnecting,
         ] {
-            assert_eq!(
-                line(status, None),
-                of("[Working] Clients >", "[codex Working] Codex >")
-            );
+            assert_eq!(line(status, None), of("Clients >", "[codex Working] Codex"));
         }
 
         // The steps of a setup, and of a run with what is under a step.
@@ -2602,42 +2413,10 @@ mod tests {
         assert_eq!(
             clients(&steps).1,
             [
-                "[claude-code Needs] Claude Code >",
-                "    [On] Tools",
-                "    [Needs] Plugins",
-                "    [Needs] Sign in to the MCP gateway -> SignIn { app: \"claude-code\" }",
-                "    ---",
-                "    Disconnect -> Disconnect { app: \"claude-code\" }",
-                "[codex Working] Codex >",
-                "    [Working] Approval in the browser",
-                "    Check that the page shows the code ABCD-1234.",
-                "    ---",
-                "    Cancel -> Cancel { app: \"codex\" }",
-                // The sign says "not connected" only: a note says the rest.
-                "[cursor Off] Cursor >",
-                "    Set up by an earlier version",
-                "    ---",
-                "    Connect -> Connect { app: \"cursor\" }",
-                "    Disconnect -> Disconnect { app: \"cursor\" }",
-            ]
-        );
-
-        // A sign-in that is done is the MCP gateway part: its sign and a
-        // check mark, as the parts above it, and a click does nothing.
-        let signed_in = signed(State {
-            apps: vec![AppLine {
-                setup: Some(setup("Signed in", true)),
-                ..app("claude-code", "Claude Code", AppStatus::Connected)
-            }],
-            ..state()
-        });
-        assert_eq!(
-            clients(&signed_in).1[..4],
-            [
-                "[claude-code Needs] Claude Code >",
-                "    [On] Tools",
-                "    [Needs] Plugins",
-                "    [x] [On] MCP gateway",
+                // Each client is one line: its sign says its state.
+                "[claude-code Needs] Claude Code",
+                "[codex Working] Codex",
+                "[cursor Off] Cursor",
             ]
         );
 
@@ -2687,8 +2466,8 @@ mod tests {
     /// The clients are the ones that the program connects to the current
     /// deployment. One that this computer does not have opens the page
     /// that installs it. One that the deployment does not offer, or sets up
-    /// on its Connect page only, has no line: the last line opens the
-    /// Connect page, where the other clients are set up.
+    /// on its Connect page only, has no line, and neither has one that is
+    /// not on this computer.
     #[test]
     fn a_client_that_the_program_cannot_connect_here_has_no_line() {
         let state = State {
@@ -2705,18 +2484,10 @@ mod tests {
         assert_eq!(detail, "None connected");
         assert_eq!(
             drawn(&entries),
-            [
-                "[claude-code] Claude Code | Not connected >",
-                "    Connect -> Connect { app: \"claude-code\" }",
-                "[opencode] OpenCode | Not installed >",
-                "    Install -> Install { app: \"opencode\" }",
-                "---",
-                "More clients -> OpenConnectPage",
-            ]
+            ["[claude-code] Claude Code · Not connected",]
         );
 
-        // No client that the program connects here: the line of the
-        // Connect page alone, under no separator.
+        // No client that the program connects here: a line that says so.
         let none = State {
             product: PRODUCT.to_owned(),
             apps: vec![
@@ -2725,10 +2496,7 @@ mod tests {
             ],
             ..state
         };
-        assert_eq!(
-            drawn(&clients_menu(&none).1),
-            ["More clients -> OpenConnectPage"]
-        );
+        assert_eq!(drawn(&clients_menu(&none).1), [NO_CLIENTS]);
     }
 
     /// A setup whose sign-in has the word `sign_in`; `signed_in` says
@@ -2747,277 +2515,6 @@ mod tests {
             sign_in_needed: !signed_in,
             needs_person: true,
         }
-    }
-
-    /// Each part of a connected app's setup is a switch: a click on a part
-    /// that is on turns it off, and one on a part that is off turns it on.
-    /// The sign-in is no part: once done, it is the MCP gateway, checked,
-    /// and a click does nothing. The overview that `archestra status`
-    /// prints has the same lines.
-    #[test]
-    fn the_parts_of_a_connected_app_turn_on_and_off_by_a_click() {
-        let connected = State {
-            apps: vec![AppLine {
-                setup: Some(Setup {
-                    steps: vec![
-                        Step::of("Tools", "Connected", Sign::On).for_part("tools"),
-                        Step::of("LLM proxy", "Off", Sign::Off).for_part("proxy"),
-                        Step::of("Sign-in to the MCP gateway", "Signed in", Sign::On),
-                    ],
-                    ..Setup::default()
-                }),
-                ..app("claude-code", "Claude Code", AppStatus::Connected)
-            }],
-            ..state()
-        };
-        assert_eq!(
-            clients(&connected).1[..4],
-            [
-                "[claude-code] Claude Code | Connected >",
-                "    [x] [On] Tools\tConnected -> TogglePart { app: \"claude-code\", part: \"tools\", on: false }",
-                "    [ ] [Off] LLM proxy\tOff -> TogglePart { app: \"claude-code\", part: \"proxy\", on: true }",
-                "    [x] [On] MCP gateway\tSigned in",
-            ]
-        );
-
-        let overview = overview(&connected);
-        let claude = &overview.clients.as_ref().expect("clients").lines[0];
-        assert_eq!(
-            (claude.id, claude.state.as_str()),
-            (Some("claude-code"), "Connected")
-        );
-        let steps: Vec<(&str, &str, Sign, Option<&str>)> = claude
-            .lines
-            .iter()
-            .map(|line| {
-                (
-                    line.label.as_str(),
-                    line.state.as_str(),
-                    line.sign,
-                    line.part.as_deref(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            steps,
-            [
-                ("Tools", "Connected", Sign::On, Some("tools")),
-                ("LLM proxy", "Off", Sign::Off, Some("proxy")),
-                ("Sign-in to the MCP gateway", "Signed in", Sign::On, None),
-            ]
-        );
-    }
-
-    /// A run that turns one part on or off leaves the app connected: its
-    /// line keeps the sign of its setup, and its other parts keep their
-    /// states and check marks. The part in work has the sign of work and
-    /// its check mark as the run will leave it. The other parts wait for
-    /// the end of the run, and Cancel takes the place of Disconnect.
-    #[test]
-    fn a_part_in_work_leaves_the_rest_of_the_app_as_it_is() {
-        let steps = vec![
-            Step::of("Tools", "Connected", Sign::On).for_part("tools"),
-            Step::of("LLM proxy", "Connected", Sign::On).for_part("proxy"),
-            Step::of("Skills", "Off", Sign::Off).for_part("skills"),
-            Step::of("Launch check", "Connected", Sign::On).for_part("launch"),
-            Step::of("Sign-in to the MCP gateway", "Signed in", Sign::On),
-        ];
-        // What the run says of its steps: the ones that it does not do wait.
-        let run = vec![
-            Step::of("Tools", "Connected", Sign::On).for_part("tools"),
-            Step::of("LLM proxy", "Connected", Sign::On).for_part("proxy"),
-            Step {
-                note: Some("Approve it in the browser.".to_owned()),
-                ..Step::of("Skills", "Connecting", Sign::Working).for_part("skills")
-            },
-            Step::of("Launch check", "Waiting", Sign::Off).for_part("launch"),
-            Step::of("Sign-in to the MCP gateway", "Waiting", Sign::Off),
-        ];
-        let turning_on = |cancelling: bool| State {
-            apps: vec![AppLine {
-                setup: Some(Setup {
-                    steps: steps.clone(),
-                    ..Setup::default()
-                }),
-                run: run.clone(),
-                part_run: Some(PartRun {
-                    part: "skills",
-                    on: true,
-                    cancelling,
-                }),
-                ..app("claude-code", "Claude Code", AppStatus::Connected)
-            }],
-            ..state()
-        };
-        assert_eq!(
-            clients(&turning_on(false)).1,
-            [
-                "[claude-code] Claude Code | Connected >",
-                "    [x] [On] Tools\tConnected (waits)",
-                "    [x] [On] LLM proxy\tConnected (waits)",
-                "    [x] [Working] Skills\tTurning on (waits)",
-                "    Approve it in the browser.",
-                "    [x] [On] Launch check\tConnected (waits)",
-                "    [x] [On] MCP gateway\tSigned in (waits)",
-                "    ---",
-                "    Cancel -> Cancel { app: \"claude-code\" }",
-            ]
-        );
-        // Cancelled: the run takes itself back, with no second Cancel, and
-        // the part shows the state that it goes back to.
-        assert_eq!(
-            clients(&turning_on(true)).1[3..],
-            [
-                "    [ ] [Working] Skills\tCancelling (waits)",
-                "    Approve it in the browser.",
-                "    [x] [On] Launch check\tConnected (waits)",
-                "    [x] [On] MCP gateway\tSigned in (waits)",
-            ]
-        );
-        // A cancelled turn-off goes back to on.
-        let mut turning_off = turning_on(true);
-        let off = turning_off.apps[0].part_run.as_mut().expect("the run");
-        (off.part, off.on) = ("proxy", false);
-        assert_eq!(
-            clients(&turning_off).1[2],
-            "    [x] [Working] LLM proxy\tCancelling (waits)"
-        );
-        // The last part that turns off takes the app off before the run
-        // ends: with no receipt, the line still shows the run and Cancel.
-        let last = State {
-            apps: vec![AppLine {
-                run: vec![Step::of("Tools", "Disconnecting", Sign::Working).for_part("tools")],
-                part_run: Some(PartRun {
-                    part: "tools",
-                    on: false,
-                    cancelling: false,
-                }),
-                ..app("claude-code", "Claude Code", AppStatus::NotConnected)
-            }],
-            ..state()
-        };
-        assert_eq!(
-            clients(&last).1,
-            [
-                "[claude-code] Claude Code | Disconnecting >",
-                "    [ ] [Working] Tools\tTurning off (waits)",
-                "    ---",
-                "    Cancel -> Cancel { app: \"claude-code\" }",
-            ]
-        );
-        // A sign-in that is needed only says so until the run ends: its
-        // click waits, as the parts do.
-        let mut needed = turning_on(false);
-        let setup = needed.apps[0].setup.as_mut().expect("the setup");
-        setup.sign_in_needed = true;
-        setup.steps[4] = Step::of("Sign-in to the MCP gateway", "Needed", Sign::Needs);
-        assert_eq!(clients(&needed).1[6], format!("    {SIGN_IN_ITEM}\tNeeded"));
-        // With pictures: the logo keeps the sign of the connected app.
-        let mut pictured = turning_on(false);
-        pictured.signs = true;
-        let (_, entries) = clients_menu(&pictured);
-        let Some(Entry::Submenu { icon, .. }) = entries.first() else {
-            panic!("the line of the client: {entries:?}");
-        };
-        assert_eq!(icon.and_then(|icon| icon.sign), Some(Sign::On));
-        // The line of the clients says that a run is in work.
-        assert_eq!(clients(&turning_on(false)).0, "Working");
-    }
-
-    /// The menu of a connected app lists each step of its setup with its
-    /// state. The line of the sign-in signs in while it is not done: no
-    /// second line offers it.
-    #[test]
-    fn a_connected_app_shows_its_steps_and_the_sign_in_that_is_needed() {
-        let connected = State {
-            apps: vec![
-                AppLine {
-                    setup: Some(setup("Needed", false)),
-                    ..app("claude-code", "Claude Code", AppStatus::Connected)
-                },
-                AppLine {
-                    setup: Some(setup("Signed in", true)),
-                    ..app("codex", "Codex", AppStatus::Connected)
-                },
-                AppLine {
-                    setup: Some(setup("Failed", false)),
-                    ..app(
-                        "cursor",
-                        "Cursor",
-                        AppStatus::ConnectedElsewhere("staging".to_owned()),
-                    )
-                },
-            ],
-            ..state()
-        };
-        let (detail, lines) = clients(&connected);
-        assert_eq!(detail, "Sign-in needed");
-        assert_eq!(
-            lines[..16],
-            [
-                "[claude-code] Claude Code | Sign-in needed >",
-                "    Tools\tConnected",
-                "    Plugins\tNeeds a step",
-                "    [Needs] Sign in to the MCP gateway\tNeeded -> SignIn { app: \"claude-code\" }",
-                "    ---",
-                "    Disconnect -> Disconnect { app: \"claude-code\" }",
-                "[codex] Codex | Connected >",
-                "    Tools\tConnected",
-                "    Plugins\tNeeds a step",
-                "    [x] [On] MCP gateway\tSigned in",
-                "    ---",
-                "    Disconnect -> Disconnect { app: \"codex\" }",
-                "[cursor] Cursor | Not connected >",
-                "    Connected to staging",
-                "    ---",
-                "    Connect -> Connect { app: \"cursor\" }",
-            ]
-        );
-
-        // A setup with every step done: its lines say it all.
-        let done = State {
-            apps: vec![AppLine {
-                setup: Some(Setup {
-                    steps: vec![Step::of("Tools", "Connected", Sign::On)],
-                    ..Setup::default()
-                }),
-                ..app("claude-code", "Claude Code", AppStatus::Connected)
-            }],
-            ..state()
-        };
-        assert_eq!(
-            clients(&done).1,
-            [
-                "[claude-code] Claude Code | Connected >",
-                "    Tools\tConnected",
-                "    ---",
-                "    Disconnect -> Disconnect { app: \"claude-code\" }",
-            ]
-        );
-
-        // A setup of before keeps no steps.
-        let others = State {
-            apps: vec![
-                AppLine {
-                    setup: Some(Setup::default()),
-                    ..app("claude-code", "Claude Code", AppStatus::Connected)
-                },
-                app("codex", "Codex", AppStatus::NotConnected),
-                app("cursor", "Cursor", AppStatus::SigningIn),
-            ],
-            ..state()
-        };
-        assert_eq!(
-            clients(&others).1,
-            [
-                "[claude-code] Claude Code | Connected >",
-                "    Disconnect -> Disconnect { app: \"claude-code\" }",
-                "[codex] Codex | Not connected >",
-                "    Connect -> Connect { app: \"codex\" }",
-                "[cursor] Cursor | Signing in >",
-                "    Cancel -> Cancel { app: \"cursor\" }",
-            ]
-        );
     }
 
     #[test]

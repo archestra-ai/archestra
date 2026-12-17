@@ -299,33 +299,6 @@
           "Acme Review@acme-skills"
         ]
       }
-    },
-    {
-      "id": "claude-code.startup.descriptor",
-      "part": "launch",
-      "type": "fileWrite",
-      "path": {
-        "base": "archestraDir",
-        "rel": "connect/startup/claude-code.json"
-      },
-      "content": "{\n  \"format\": 1,\n  \"clientId\": \"claude-code\",\n  \"label\": \"Claude Code\",\n  \"command\": \"claude\",\n  \"promptName\": \"Claude\",\n  \"appName\": \"Archestra\",\n  \"origin\": \"https://archestra.example.com\",\n  \"toolPrefix\": \"archestra__\",\n  \"utilitySubcommands\": [\n    \"auth\",\n    \"mcp\",\n    \"plugin\",\n    \"plugins\",\n    \"install\",\n    \"uninstall\",\n    \"update\",\n    \"upgrade\",\n    \"doctor\",\n    \"setup-token\",\n    \"completion\",\n    \"completions\",\n    \"config\",\n    \"login\",\n    \"logout\",\n    \"stop\",\n    \"help\"\n  ],\n  \"nonInteractiveArgs\": [\n    \"-p\",\n    \"--print\"\n  ],\n  \"resources\": [\n    {\n      \"part\": \"proxy\",\n      \"label\": \"LLM proxy (Anthropic)\",\n      \"failName\": \"LLM proxy (profile-123)\",\n      \"query\": \"llm\",\n      \"ref\": \"profile-123\"\n    },\n    {\n      \"part\": \"tools\",\n      \"label\": \"MCP gateway (prod_gateway)\",\n      \"failName\": \"MCP gateway (prod-gateway)\",\n      \"query\": \"mcp\",\n      \"ref\": \"prod-gateway\"\n    },\n    {\n      \"part\": \"skills\",\n      \"label\": \"Skills + plugins marketplace (acme-skills)\",\n      \"failName\": \"Skills + plugins marketplace (acme-skills)\",\n      \"query\": null,\n      \"ref\": null\n    }\n  ],\n  \"prompt\": {\n    \"skipSubcommands\": [\n      \"auth\",\n      \"mcp\",\n      \"plugin\",\n      \"plugins\",\n      \"install\",\n      \"uninstall\",\n      \"update\",\n      \"upgrade\",\n      \"doctor\",\n      \"setup-token\",\n      \"completion\",\n      \"completions\",\n      \"config\",\n      \"agents\",\n      \"login\",\n      \"logout\",\n      \"mcp-server\",\n      \"app-server\",\n      \"remote-control\",\n      \"app\",\n      \"sandbox\",\n      \"debug\",\n      \"apply\",\n      \"a\",\n      \"archive\",\n      \"delete\",\n      \"unarchive\",\n      \"cloud\",\n      \"exec-server\",\n      \"features\",\n      \"help\"\n    ],\n    \"skipFlags\": [\n      \"--system-prompt\",\n      \"--system-prompt-file\",\n      \"--append-system-prompt\",\n      \"--append-system-prompt-file\",\n      \"--help\",\n      \"-h\",\n      \"--version\",\n      \"-v\"\n    ]\n  },\n  \"instructions\": {\n    \"url\": \"https://archestra.example.com/v1/connection-instructions\",\n    \"token\": \"cmi1_instructions_token\"\n  },\n  \"refresh\": {\n    \"marketplace\": \"acme-skills\",\n    \"plugins\": [\n      \"acme-skills\",\n      \"acme-tools\",\n      \"Acme Review\"\n    ]\n  },\n  \"permissions\": {\n    \"serverName\": \"prod_gateway\",\n    \"toolNames\": [\n      \"run_tool\",\n      \"get_remedy_plans\",\n      \"execute_remedy_plan\",\n      \"list_peer_messages\",\n      \"read_peer_message\",\n      \"yell\",\n      \"ask_user\"\n    ],\n    \"stepId\": \"claude-code.permissions\"\n  }\n}\n",
-      "mode": "private"
-    },
-    {
-      "id": "claude-code.startup.wrapper",
-      "part": "launch",
-      "type": "profileBlock",
-      "block": "claude-code-startup-check",
-      "shells": {
-        "powershell": "# Starts Claude Code with the archestra startup check. archestra connect wrote this block,\n# and archestra disconnect claude-code removes it.\nfunction claude {\n  $archUtility = $args.Count -gt 0 -and $args[0] -in @('auth', 'mcp', 'plugin', 'plugins', 'install', 'uninstall', 'update', 'upgrade', 'doctor', 'setup-token', 'completion', 'completions', 'config', 'login', 'logout', 'stop', 'help', '--help', '-h', '--version', '-v')\n  $archReal = Get-Command -Name claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1\n  if (-not $archReal) {\n    $archReal = Get-Command -Name claude -ErrorAction SilentlyContinue |\n      Where-Object { $_.CommandType -in @('Application', 'ExternalScript') } |\n      Select-Object -First 1\n  }\n  if (-not $archReal) { Write-Error 'claude executable not found on PATH'; return }\n  if ($archUtility) { & $archReal.Source @args; return }\n  $archBin = Join-Path $env:USERPROFILE '.archestra\\bin\\archestra.exe'\n  $archRun = $false; $archPre = @(); $archPost = @()\n  if (Test-Path -LiteralPath $archBin -PathType Leaf) {\n    try {\n      $archTty = @()\n      if (-not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) { $archTty = @('--tty') }\n      $archAnswer = & $archBin startup-check run claude-code --shell powershell --protocol 1 @archTty '--' @args 2>$null | Select-Object -Last 1\n      if ($archAnswer) {\n        $archPlan = $archAnswer | ConvertFrom-Json\n        foreach ($archLine in @($archPlan.messages)) { if ($archLine) { [Console]::Error.WriteLine($archLine) } }\n        if ($archPlan.run -eq $true) {\n          $archRun = $true\n          $archPre = @($archPlan.prepend | Where-Object { $null -ne $_ })\n          $archPost = @($archPlan.append | Where-Object { $null -ne $_ })\n        }\n      }\n    } catch { $archRun = $false }\n  }\n  # Windows PowerShell (and the Legacy mode, and a batch file in the Windows\n  # mode) puts an argument with spaces in quotes but leaves the quotes in it\n  # as they are, so the app would not get `-c key=\"a \\\"b\\\"\"` as one\n  # TOML value. The program's own arguments get their quotes escaped here;\n  # PowerShell adds the outer quotes (and doubles a trailing backslash).\n  $archLegacy = $PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy' -or ($PSNativeCommandArgumentPassing -eq 'Windows' -and $archReal.Source -match '\\.(cmd|bat)$')\n  if ($archRun -and $archLegacy) {\n    $archEscape = { param($a) $a -replace '(\\\\*)\"', '$1$1\\\"' }\n    $archPre = @($archPre | ForEach-Object { & $archEscape $_ })\n    $archPost = @($archPost | ForEach-Object { & $archEscape $_ })\n  }\n  if ($archRun) { & $archReal.Source @archPre @args @archPost } else { & $archReal.Source @args }\n  $archStatus = $LASTEXITCODE\n  if (Test-Path -LiteralPath $archBin -PathType Leaf) {\n    try { & $archBin startup-check after-exit claude-code --shell powershell --protocol 1 '--' @args *> $null } catch { }\n  }\n  $global:LASTEXITCODE = $archStatus\n}\n"
-      }
-    },
-    {
-      "id": "claude-code.startup.notice",
-      "part": "launch",
-      "type": "note",
-      "level": "ok",
-      "text": "Launch check added. It runs each time you start claude."
     }
   ],
   "ending": {
@@ -341,10 +314,6 @@
       {
         "name": "Skills, plugins",
         "detail": "Installed from \"acme-skills\""
-      },
-      {
-        "name": "Launch check",
-        "detail": "Runs each time you start claude"
       }
     ],
     "signIn": {

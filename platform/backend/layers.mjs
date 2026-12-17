@@ -275,6 +275,7 @@ const layerTable = [
       "src/services/azure-model-capabilities.ts",
       "src/services/billable-usage.ts",
       "src/services/fireworks-model.ts",
+      "src/services/github-copilot-model.ts",
       "src/routes/proxy/utils/cost-optimization.ts",
       "src/routes/chat/normalization/apply-prompt-cache.ts",
     ],
@@ -691,6 +692,14 @@ const layerTable = [
     // Business operations that do not invoke MCP execution or route handlers.
     name: "services-support",
     files: [
+      // The CLI grant and the connection setups it builds, which the client
+      // connection service and the refresh shield use.
+      "src/services/archestra-cli-grant.ts",
+      "src/services/connection-base-urls.ts",
+      "src/services/connection-setup-access.ts",
+      "src/services/connection-setup-create.ts",
+      "src/services/connection-setup-defaults.ts",
+      "src/services/connection-setup-revocation.ts",
       "src/hooks/hook-run-parts.ts",
       "src/openappa/runtime-tool-proof.ts",
       "src/plugins/delivery-budget.ts",
@@ -861,6 +870,7 @@ const layerTable = [
         files: [
           "src/routes/proxy/utils/grok-deferred-tools.ts",
           "src/routes/proxy/utils/reasoning-effort.ts",
+          "src/routes/proxy/utils/default-reasoning-effort.ts",
           "src/routes/proxy/image-edit-handler.ts",
           "src/routes/proxy/llm-proxy-auth.ts",
           "src/routes/proxy/llm-proxy-handler.ts",

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  type archestraApiTypes,
   INPUT_MODALITY_OPTIONS,
   type ModelInputModality,
   type ModelOutputModality,
@@ -60,10 +59,14 @@ import { formatThousands } from "@/lib/utils/format-thousands";
 import {
   buildConfiguredParameters,
   type ConfiguredParametersFormValues,
+  type EditModelEmbeddingDimensionsValue,
   getConfiguredParameterDefaults,
+  getEmbeddingDimensionsString,
+  getEmbeddingDimensionsValue,
   isKnowledgeBaseEmbeddingModel,
   type OLLAMA_NATIVE_PARAM_RULES,
   parseCustomTokenLimit,
+  REASONING_EFFORT_LABELS,
   validateConfiguredParameter,
   validateCustomTokenLimit,
 } from "../models-page-utils";
@@ -128,23 +131,7 @@ function DialogSection({
   );
 }
 
-type UpdateModelBody = archestraApiTypes.UpdateModelData["body"];
-type UpdateModelEmbeddingDimensions = NonNullable<
-  UpdateModelBody["embeddingDimensions"]
->;
-
-const EMBEDDING_DIMENSION_MAP = {
-  "384": 384,
-  "768": 768,
-  "1024": 1024,
-  "1536": 1536,
-  "3072": 3072,
-} satisfies Record<string, UpdateModelEmbeddingDimensions>;
 const NOT_EMBEDDING_MODEL_VALUE = "none";
-
-type EditModelEmbeddingDimensionsValue =
-  | ""
-  | keyof typeof EMBEDDING_DIMENSION_MAP;
 
 // "user" shares the model with named individuals — the finer-grained peer of a
 // team restriction. Stored as grants beside the team list, not as a scope.
@@ -314,6 +301,11 @@ export function EditModelDialog({
     }
   }, [open, model, form]);
 
+  // Native Ollama keeps its own on/off Thinking control below.
+  const takesReasoningEffort =
+    model.provider !== "ollama-native" &&
+    model.defaultReasoningEffortLevels.length > 0;
+
   const handleSubmit = async (values: EditModelFormValues) => {
     // Taken now: the range can still change while the update is in flight.
     const startBackfill = backfillStart.current;
@@ -364,12 +356,12 @@ export function EditModelDialog({
         : {
             outputModalities: values.outputModalities as ModelOutputModality[],
           }),
-      // Configured parameters are only applied by the native Ollama provider;
-      // for other providers leave the field untouched. Sent only when actually
-      // edited: the update replaces the object wholesale, so including it on an
-      // unrelated save (a price tweak) would rewrite parameters the form no
-      // longer renders — `seed` among them.
-      ...(model.provider === "ollama-native" &&
+      // Native Ollama takes every configured parameter, other providers only
+      // the default reasoning effort. Sent only when actually edited: the
+      // update replaces the object wholesale, so including it on an unrelated
+      // save (a price tweak) would rewrite parameters the form no longer
+      // renders — `seed` among them.
+      ...((model.provider === "ollama-native" || takesReasoningEffort) &&
       form.formState.dirtyFields.configuredParameters
         ? {
             configuredParameters: buildConfiguredParameters(
@@ -391,10 +383,12 @@ export function EditModelDialog({
     form.setValue("customPricePerMillionCacheWrite", "");
   };
 
-  // Parameters are Ollama-only: the native transport sends them, and the
-  // OpenAI-compatible one reports the defaults this page displays.
+  // Native Ollama takes its generation parameters, the OpenAI-compatible
+  // Ollama transport reports the defaults this page displays, and any model
+  // that takes a reasoning effort can have a default one.
   const showsParameters =
     model.provider === "ollama-native" ||
+    takesReasoningEffort ||
     (model.provider === "ollama" &&
       !!model.defaultParameters &&
       Object.keys(model.defaultParameters).length > 0);
@@ -947,6 +941,41 @@ export function EditModelDialog({
       </DialogSection>
 
       <DialogSection id="parameters" activeSection={activeSection}>
+        {takesReasoningEffort && (
+          <FormField
+            control={form.control}
+            name="configuredParameters.reasoning_effort"
+            render={({ field }) => (
+              <FormItem className="max-w-xs">
+                <FormLabel>Default reasoning effort</FormLabel>
+                <Select
+                  value={field.value || "default"}
+                  onValueChange={(value) =>
+                    field.onChange(value === "default" ? "" : value)
+                  }
+                >
+                  <FormControl>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent>
+                    <SelectItem value="default">Model default</SelectItem>
+                    {model.defaultReasoningEffortLevels.map((level) => (
+                      <SelectItem key={level} value={level}>
+                        {REASONING_EFFORT_LABELS[level]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Used when a request does not set a reasoning effort.
+                </p>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        )}
         {model.provider === "ollama" &&
           model.defaultParameters &&
           Object.keys(model.defaultParameters).length > 0 && (
@@ -1235,27 +1264,6 @@ function getDefaults(model: ModelWithApiKeys): EditModelFormValues {
     outputModalities: model.outputModalities ?? [],
     configuredParameters: getConfiguredParameterDefaults(model),
   };
-}
-
-function getEmbeddingDimensionsString(
-  value: UpdateModelEmbeddingDimensions,
-): EditModelEmbeddingDimensionsValue {
-  if (value === 384) return "384";
-  if (value === 768) return "768";
-  if (value === 1024) return "1024";
-  if (value === 1536) return "1536";
-  if (value === 3072) return "3072";
-  return "";
-}
-
-function getEmbeddingDimensionsValue(
-  value: EditModelEmbeddingDimensionsValue,
-): UpdateModelEmbeddingDimensions | null {
-  if (!value) {
-    return null;
-  }
-
-  return EMBEDDING_DIMENSION_MAP[value];
 }
 
 function shouldRequireOutputModalities(

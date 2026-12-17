@@ -53,11 +53,11 @@ mod macos;
 mod menu_bar;
 pub mod model;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
-mod review_wizard;
 #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod sessions_watch;
 pub mod snapshot;
 pub mod status;
+mod upload_dialog;
 #[cfg(windows)]
 mod windows;
 
@@ -481,6 +481,21 @@ fn prepare(home: &Path, wait: Duration, at_login: &dyn AtLogin) -> io::Result<Op
         tracing::warn!(%error, "the tray icon is not in the start at login");
     }
     Ok(Some(lock))
+}
+
+/// After a check of the current deployment: the check, when the apps that
+/// wait for a connect with the sign-in are there and the tray icon is quiet
+/// ([`actions::auto_connect`] connects them on a worker).
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+pub(super) fn auto_connect_due(
+    home: &Path,
+    check: Option<&snapshot::Check>,
+    quiet: bool,
+) -> Option<snapshot::Check> {
+    let check = check.filter(|check| quiet && check.reachable && check.sign_in)?;
+    let env = crate::connect::paths::Environment::of_this_process(home);
+    let waiting = actions::waiting_apps(&env, &crate::connect::SystemRunner, check);
+    (!waiting.is_empty()).then(|| check.clone())
 }
 
 /// The program that the tray icon starts from: the one in

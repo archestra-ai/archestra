@@ -38,6 +38,7 @@ const providerKey = {
   inferenceBaseUrl: null,
   extraHeaders: null,
   azureIdentity: null,
+  vertexAiSettings: null,
   isSystem: false,
   isPrimary: false,
   createdAt: "2026-08-27T12:00:00.000Z",
@@ -107,6 +108,7 @@ const model = {
   isFree: false,
   effectiveContextLength: 200_000,
   embeddingClientImageCapable: null,
+  defaultReasoningEffortLevels: [],
   labels: [],
 } satisfies archestraApiTypes.GetModelsWithApiKeysResponses["200"][number];
 
@@ -884,6 +886,67 @@ describe("ModelsPage", () => {
       expect(screen.getByText("$2.00 / $8.00")).toBeVisible();
       expect(screen.getByText("$0.50 / -")).toBeVisible();
     });
+  });
+
+  it("marks default-priced models and lists the ones that served requests", async () => {
+    keyCreated = true;
+    vi.mocked(useHasPermissions).mockReturnValue({
+      data: true,
+      isPending: false,
+    } as unknown as ReturnType<typeof useHasPermissions>);
+    vi.mocked(useSearchParams).mockReturnValue(
+      new URLSearchParams("pricing=used") as unknown as ReturnType<
+        typeof useSearchParams
+      >,
+    );
+    const unpriced = (id: string) => ({
+      ...model,
+      id,
+      externalId: `anthropic/${id}`,
+      modelId: id,
+      pricePerMillionInput: "50.00",
+      pricePerMillionOutput: "50.00",
+      priceSource: "default" as const,
+    });
+    server.use(
+      http.get(`${API_ORIGIN}/api/llm-models`, () =>
+        HttpResponse.json([model, unpriced("router-used"), unpriced("idle")]),
+      ),
+      http.get(`${API_ORIGIN}/api/statistics/models`, () =>
+        HttpResponse.json(
+          ["router-used", model.modelId].map((name) => ({
+            model: name,
+            requests: 1234,
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            totalTokens: 0,
+            cost: 0,
+            percentage: 0,
+            timeSeries: [],
+          })),
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    expect(await screen.findByText("router-used")).toBeVisible();
+    // Priced models and unpriced ones without traffic are filtered out.
+    expect(screen.queryByText(model.modelId)).not.toBeInTheDocument();
+    expect(screen.queryByText("idle")).not.toBeInTheDocument();
+
+    // The marker sits on the price's line; its details live in the tooltip.
+    const marker = screen.getByRole("button", {
+      name: "Unpriced: charged at the default estimate of $50.00 / $50.00 per 1M tokens. 1,234 requests in 30 days.",
+    });
+    await user.hover(marker);
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(
+      /default estimate of \$50\.00 \/ \$50\.00 per 1M tokens/,
+    );
+    expect(tooltip).toHaveTextContent("1,234 requests in 30 days.");
   });
 
   it("hydrates filter state from the URL query params", async () => {

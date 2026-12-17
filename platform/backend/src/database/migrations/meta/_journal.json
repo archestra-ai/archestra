@@ -4873,6 +4873,34 @@
       "when": 1797414677434,
       "tag": "0695_woozy_romulus",
       "breakpoints": true
+    },
+    {
+      "idx": 696,
+      "version": "7",
+      "when": 1797450345193,
+      "tag": "0696_remove-orphaned-user-grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 697,
+      "version": "7",
+      "when": 1797455431916,
+      "tag": "0697_chunky_rocket_raccoon",
+      "breakpoints": true
+    },
+    {
+      "idx": 698,
+      "version": "7",
+      "when": 1797459542144,
+      "tag": "0698_outgoing_madripoor",
+      "breakpoints": true
+    },
+    {
+      "idx": 699,
+      "version": "7",
+      "when": 1797464958505,
+      "tag": "0699_military_spirit",
+      "breakpoints": true
     }
   ]
 }

@@ -32,7 +32,7 @@
 mod banner;
 mod hosts_window;
 mod native_notification;
-mod review_window;
+mod upload_window;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -59,7 +59,7 @@ use objc2_foundation::{
 };
 use tracing::{debug, info, warn};
 
-use super::actions::sessions::{Confirmed, ReviewWindow};
+use super::actions::sessions::{Confirmed, UploadDialog};
 use super::actions::{
     self, After, AtLogin, Desktop, FileQuestion, Notice, Prompts, Runs, Seams, TextQuestion,
 };
@@ -111,7 +111,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// What the main thread and the workers share.
 pub(super) struct Shared {
     home: PathBuf,
-    /// The program that the runs start: this one.
+    /// The program that the runs start: the installed one, not the copy
+    /// in `Archestra.app` that runs the icon. The copy is signed again for
+    /// this computer, so to the macOS Keychain it is another app: a run of
+    /// it that reads the sign-in would make macOS ask the person, and a
+    /// sign-in it stored would make macOS ask each time an app's token
+    /// helper (the installed program) reads it.
     program: PathBuf,
     runs: Runs,
     login: LaunchAgent,
@@ -123,9 +128,11 @@ pub(super) struct Shared {
     wake: Mutex<Sender<()>>,
     /// The steps that waited for the person, notified once each.
     prompts: Prompts,
-    /// Offers the review of the Claude Code sessions, once for each
+    /// Opens the upload of the Claude Code sessions, once for each
     /// context.
     sessions: Arc<Watch>,
+    /// What the tray icon connected on its own lately.
+    auto: actions::AutoConnect,
 }
 
 impl Shared {
@@ -439,7 +446,7 @@ fn show(
     let (wake, woken) = mpsc::channel();
     let shared = Arc::new(Shared {
         home: home.to_owned(),
-        program: std::env::current_exe()?,
+        program: super::program_to_start(home),
         runs: Runs::default(),
         login,
         check: Mutex::new(None),
@@ -447,6 +454,7 @@ fn show(
         prompts: Prompts::default(),
         wake: Mutex::new(wake),
         sessions: Watch::start(home, || DispatchQueue::main().exec_async(offer_sessions)),
+        auto: actions::AutoConnect::default(),
     });
     TRAY.with_borrow_mut(|tray| {
         *tray = Some(Tray {
@@ -565,6 +573,16 @@ fn check_now_and_then(shared: Arc<Shared>, woken: Receiver<()>) {
             let check = current_base_url(&shared.home)
                 .map(|base_url| snapshot::check(&shared.home, &base_url));
             let wait = snapshot::check_wait(check.as_ref(), fastrand::f64());
+            // A new app on this computer, signed in: it connects on its own.
+            if let Some(due) =
+                super::auto_connect_due(&shared.home, check.as_ref(), shared.runs.quiet())
+            {
+                let worker = Arc::clone(&shared);
+                work(&shared, move |seams| {
+                    actions::auto_connect(&due, &worker.auto, seams);
+                    After::Nothing
+                });
+            }
             let running = super::instance::at_start(&shared.home);
             // An update installed another program while the tray icon ran:
             // it starts again from it once the tray icon is ready (no run,
@@ -733,7 +751,12 @@ fn line_picture(icon: Icon) -> Option<Retained<NSImage>> {
             Some((logo.size as usize, logo.rgba))
         })
         .collect();
-    image_of(&images, LINE_PICTURE)
+    let image = image_of(&images, LINE_PICTURE)?;
+    // A pictogram takes the colour of the text, as a symbol of the system.
+    if icon.glyph.is_some() {
+        image.setTemplate(true);
+    }
+    Some(image)
 }
 
 /// Builds the menu from the state of the computer, as it opens, and while
@@ -754,7 +777,7 @@ fn build(mtm: MainThreadMarker, menu: &NSMenu, always: bool) {
         check: check.as_ref(),
         asked: &asked,
         at_login: shared.login.is_on(),
-        // "Dreamer upload" opens the review window of the sessions.
+        // "Upload sessions" opens the dialog of the upload.
         upload: true,
         // A line of a menu of macOS has an image before its title.
         signs: true,
@@ -1137,7 +1160,7 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
         // tray icon, after a run that put it there and after the switch.
         actions::keep_bridge_login(&shared.home, shared.login.is_on(), &OsBridge, &shared.runs);
         // A run may have changed a setup or the context: the menu shows
-        // them as they are now, and a new context may offer the review of
+        // them as they are now, and a new context may open the upload of
         // the sessions.
         shared.ask_apps();
         menu_changed_soon();
@@ -1151,8 +1174,8 @@ fn work(shared: &Arc<Shared>, job: impl FnOnce(&Seams<'_>) -> After + Send + 'st
     });
 }
 
-/// Asks once for each context whether to choose the Claude Code sessions
-/// to upload ([`actions::sessions::offer`]), on a worker.
+/// Asks once for each context whether to upload the Claude Code sessions
+/// ([`actions::sessions::offer`]), on a worker.
 fn offer_sessions() {
     if let Some(shared) = with_shared(Arc::clone) {
         work(&shared, |seams| {
@@ -1353,11 +1376,11 @@ impl Desktop for MacDesktop {
         refresh_now();
     }
 
-    /// The review window of the sessions, on the main thread; this worker
-    /// waits for the person to confirm it.
-    fn review_sessions(&self, window: ReviewWindow) -> Option<Confirmed> {
+    /// The dialog of the upload, on the main thread; this worker waits for
+    /// the person to press Upload.
+    fn upload_sessions(&self, dialog: UploadDialog) -> Option<Confirmed> {
         let (send, receive) = mpsc::channel();
-        run_on_main(move |mtm| review_window::open(mtm, window, send));
+        run_on_main(move |mtm| upload_window::open(mtm, dialog, send));
         receive.recv().ok().flatten()
     }
 }

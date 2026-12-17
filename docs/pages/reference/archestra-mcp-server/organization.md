@@ -218,6 +218,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `allowChatFileUploads` | `boolean` | No |  |
 | `allowUnauthenticatedLlmProxyRequests` | `boolean` | No |  |
 | `keepMediaInLogs` | `boolean` | No |  |
+| `blockUnpricedModels` | `boolean` | No | Refuse LLM proxy requests to models with no price (the ones charged at the default estimate) with a 403, until an administrator sets the model's price. |
 | `newAppsDisabledByDefault` | `boolean` | No |  |
 | `newAppsLockedByDefault` | `boolean` | No |  |
 | `allowToolAutoAssignment` | `boolean` | No |  |
@@ -465,7 +466,7 @@ Required RBAC permission: [`environment:delete`](/docs/reference/permissions#env
 
 | Tool | Description | Permission |
 |------|-------------|--------------------------|
-| [`update_llm_model`](#update_llm_model) | Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, generation parameters (Ollama only), labels, or whether it is hidden. | None |
+| [`update_llm_model`](#update_llm_model) | Change an LLM model's custom prices, context and output limits, modalities, embedding dimensions, default reasoning effort (configuredParameters.reasoning_effort, sent when a request sets none), ot... | None |
 | [`delete_llm_model`](#delete_llm_model) | Remove an unconfigured model entry that proxy requests discovered. | [`llmModel:update`](/docs/reference/permissions#llmModel:update) |
 | [`list_llm_provider_keys`](#list_llm_provider_keys) | List the LLM provider API keys you can see: the credentials the LLM proxy, agents and virtual keys call providers with. | None |
 | [`get_llm_provider_key`](#get_llm_provider_key) | Read one LLM provider API key you can see. | None |
@@ -515,7 +516,7 @@ Required RBAC permission: None
 | `changes.configuredParameters.stop` | `string[]` | No |  |
 | `changes.configuredParameters.num_ctx` | `integer` | No |  |
 | `changes.configuredParameters.num_predict` | `integer` | No |  |
-| `changes.configuredParameters.reasoning_effort` | `"none" \| "low" \| "medium" \| "high"` | No |  |
+| `changes.configuredParameters.reasoning_effort` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | No |  |
 | `changes.teamIds` | `any` | No |  |
 | `changes.labels` | `object[]` | No |  |
 | `changes.labels[].key` | `string` | Yes |  |

@@ -2,6 +2,7 @@ import { gzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
 import { HttpResponse, http } from "msw";
 import { vi } from "vitest";
+import config from "@/config";
 import db, { schema } from "@/database";
 import {
   LlmProviderApiKeyModelLinkModel,
@@ -13,6 +14,7 @@ import {
   signedInDevice,
   sha256,
 } from "@/routes/session-upload/session-upload.test-helpers";
+import { encodeOpenAiCodexCredential } from "@/services/openai-codex-credentials";
 import { describe, expect, test } from "@/test";
 import { useMswServer } from "@/test/msw";
 import { mineSession, resolveMiner } from "./session-upload-dreamer";
@@ -153,6 +155,47 @@ describe("mineSession", () => {
     );
     expect(records).toHaveLength(2);
   });
+  test("reviews a session with a ChatGPT subscription key on its Codex backend", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const owner = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+      apiKey: encodeOpenAiCodexCredential({
+        refreshToken: "refresh-token",
+        accessToken: "access-token",
+        accessTokenExpiresAtMs: Date.now() + 3_600_000,
+        accountId: "account-1",
+      }),
+    });
+    const codex = serveCodex(
+      '{"tasks": [{"id": "", "did": "built the page"}]}',
+    );
+    const id = await upload({ ...owner, prompts: 3 });
+
+    await mine(id);
+
+    const [record] = await db.select().from(schema.dreamerRecordsTable);
+    expect(record.tasks).toMatchObject([{ did: "built the page" }]);
+    expect(codex.calls).toHaveLength(1);
+    const [{ body, headers }] = codex.calls;
+    expect(headers.get("authorization")).toBe("Bearer access-token");
+    expect(headers.get("chatgpt-account-id")).toBe("account-1");
+    expect(body).toMatchObject({ model: MODEL, stream: true, store: false });
+    expect(
+      body,
+      "the Codex backend refuses max_output_tokens",
+    ).not.toHaveProperty("max_output_tokens");
+    expect(
+      body.input[0].role,
+      "the system prompt goes as a developer message",
+    ).toBe("developer");
+  });
 });
 
 // === helpers ===
@@ -199,7 +242,10 @@ function serveModel(content: string) {
   return { prompts };
 }
 
-/** An organization with a default model, and a person with a connected client. */
+/**
+ * An organization with a default model, and a person with a connected client.
+ * The model's key holds `apiKey`, a test key unless given.
+ */
 async function setup(fixtures: {
   makeOrganization: () => Promise<{ id: string }>;
   makeUser: () => Promise<{ id: string }>;
@@ -211,10 +257,13 @@ async function setup(fixtures: {
     secretId: string,
     input: { provider: "openai"; baseUrl: string },
   ) => Promise<{ id: string }>;
+  apiKey?: string;
 }) {
   const organizationId = (await fixtures.makeOrganization()).id;
   const userId = (await fixtures.makeUser()).id;
-  const secret = await fixtures.makeSecret({ secret: { apiKey: "test-key" } });
+  const secret = await fixtures.makeSecret({
+    secret: { apiKey: fixtures.apiKey ?? "test-key" },
+  });
   const key = await fixtures.makeLlmProviderApiKey(organizationId, secret.id, {
     provider: "openai",
     baseUrl: BASE_URL,
@@ -234,6 +283,69 @@ async function setup(fixtures: {
   });
   const { deviceId } = await signedInDevice({ organizationId, userId });
   return { organizationId, userId, deviceId };
+}
+
+/**
+ * The Codex backend of a ChatGPT subscription, streaming the same answer to
+ * every call.
+ */
+function serveCodex(content: string) {
+  const calls: Array<{
+    body: { input: Array<{ role: string }> } & Record<string, unknown>;
+    headers: Headers;
+  }> = [];
+  server.use(
+    http.post(
+      `${config.llm.openai.codex.apiBaseUrl}/responses`,
+      async ({ request }) => {
+        calls.push({
+          body: (await request.json()) as (typeof calls)[number]["body"],
+          headers: request.headers,
+        });
+        const message = {
+          type: "message",
+          id: "msg_test",
+          role: "assistant",
+          status: "completed",
+          content: [{ type: "output_text", text: content, annotations: [] }],
+        };
+        const response = {
+          id: "resp_test",
+          object: "response",
+          created_at: 1,
+          model: MODEL,
+          status: "completed",
+          output: [message],
+          usage: { input_tokens: 10, output_tokens: 5 },
+        };
+        const events = [
+          {
+            type: "response.created",
+            response: { ...response, status: "in_progress", output: [] },
+          },
+          {
+            type: "response.output_item.added",
+            output_index: 0,
+            item: { ...message, content: [] },
+          },
+          {
+            type: "response.output_text.delta",
+            item_id: "msg_test",
+            output_index: 0,
+            content_index: 0,
+            delta: content,
+          },
+          { type: "response.output_item.done", output_index: 0, item: message },
+          { type: "response.completed", response },
+        ];
+        return new HttpResponse(
+          events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      },
+    ),
+  );
+  return { calls };
 }
 
 /**

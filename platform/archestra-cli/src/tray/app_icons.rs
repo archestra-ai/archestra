@@ -15,7 +15,7 @@
 const LOGOS: &[u8] = include_bytes!("../../assets/app-logos.pixmaps");
 
 use super::badge;
-use super::model::{Icon, Sign};
+use super::model::{Glyph, Icon, Sign};
 
 /// One image of a logo: `size` × `size` pixels from the top row down, each
 /// R, G, B, A, the colour not multiplied by the alpha.
@@ -84,8 +84,15 @@ fn images_of<'f>(file: &'f [u8], app: &str) -> Option<&'f [u8]> {
 pub fn picture(icon: Icon, size: u32) -> Option<Logo> {
     match icon {
         Icon {
+            glyph: Some(glyph), ..
+        } => Some(Logo {
+            size,
+            rgba: glyph_image(size as usize, glyph),
+        }),
+        Icon {
             app: Some(app),
             sign,
+            ..
         } => {
             let mut logo = logo(app, size)?.fitted(size);
             if let Some(sign) = sign {
@@ -96,12 +103,96 @@ pub fn picture(icon: Icon, size: u32) -> Option<Logo> {
         Icon {
             app: None,
             sign: Some(sign),
+            ..
         } if sign != Sign::Missing => Some(Logo {
             size,
             rgba: badge::sign_image(size as usize, sign),
         }),
         Icon { app: None, .. } => None,
     }
+}
+
+/// The grey of a pictogram: readable on a light menu and on a dark one.
+/// macOS draws it as a template, in the colour of the text.
+const GLYPH_GREY: [u8; 3] = [0x80, 0x80, 0x80];
+
+/// A pictogram at `size` pixels, R, G, B, A from the top row down, in lines
+/// with soft edges: a door (an open frame on the right) and an arrow, into
+/// it for the log in and out of it, to the left, for the log out; a person
+/// for the account.
+pub fn glyph_image(size: usize, glyph: Glyph) -> Vec<u8> {
+    let s = size as f32;
+    let at = |x: f32, y: f32| (x * s, y * s);
+    let mut segments: Vec<((f32, f32), (f32, f32))> = Vec::new();
+    // Rings: a centre and a radius.
+    let mut rings: Vec<((f32, f32), f32)> = Vec::new();
+    match glyph {
+        Glyph::LogIn | Glyph::LogOut => {
+            // The frame of the door: its top, its side and its bottom.
+            segments.extend([
+                (at(0.55, 0.18), at(0.82, 0.18)),
+                (at(0.82, 0.18), at(0.82, 0.82)),
+                (at(0.82, 0.82), at(0.55, 0.82)),
+            ]);
+            // The arrow: its shaft and its head, at the end it points to.
+            let (from, to) = if glyph == Glyph::LogIn {
+                (0.14, 0.62)
+            } else {
+                (0.62, 0.14)
+            };
+            let head = if to > from { -0.16 } else { 0.16 };
+            segments.extend([
+                (at(from, 0.5), at(to, 0.5)),
+                (at(to, 0.5), at(to + head, 0.34)),
+                (at(to, 0.5), at(to + head, 0.66)),
+            ]);
+        }
+        Glyph::Account => {
+            // A head, and the curve of the shoulders under it.
+            rings.push((at(0.5, 0.33), 0.15 * s));
+            let steps = 12;
+            let point = |i: usize| {
+                let angle = std::f32::consts::PI * i as f32 / steps as f32;
+                at(0.5 - 0.3 * angle.cos(), 0.84 - 0.28 * angle.sin())
+            };
+            segments.extend((0..steps).map(|i| (point(i), point(i + 1))));
+        }
+    }
+    let half = (s * 0.055).max(0.75);
+    let mut rgba = vec![0u8; size * size * 4];
+    for y in 0..size {
+        for x in 0..size {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            let to_rings = rings.iter().map(|(centre, radius)| {
+                (((p.0 - centre.0).powi(2) + (p.1 - centre.1).powi(2)).sqrt() - radius).abs()
+            });
+            let distance = segments
+                .iter()
+                .map(|(a, b)| to_segment(p, *a, *b))
+                .chain(to_rings)
+                .fold(f32::MAX, f32::min);
+            let cover = (half + 0.5 - distance).clamp(0.0, 1.0);
+            if cover > 0.0 {
+                let i = (y * size + x) * 4;
+                rgba[i..i + 3].copy_from_slice(&GLYPH_GREY);
+                rgba[i + 3] = (cover * 255.0).round() as u8;
+            }
+        }
+    }
+    rgba
+}
+
+/// The distance from `p` to the segment from `a` to `b`.
+fn to_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length = dx * dx + dy * dy;
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / length).clamp(0.0, 1.0)
+    };
+    let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+    ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt()
 }
 
 impl Logo {
@@ -381,6 +472,7 @@ mod tests {
             }
         }
         let none = Icon {
+            glyph: None,
             app: None,
             sign: None,
         };
@@ -427,6 +519,33 @@ mod tests {
         assert!(
             !rows.is_empty() && rows.iter().all(|row| *row >= 10),
             "{rows:?}"
+        );
+    }
+
+    /// Each pictogram has lines and soft edges, and no two are the same:
+    /// the arrow of the log in points into the door, the log out's away.
+    #[test]
+    fn the_pictograms_are_drawn_and_tell_apart() {
+        let size = 32;
+        let images: Vec<Vec<u8>> = [Glyph::LogIn, Glyph::LogOut, Glyph::Account]
+            .into_iter()
+            .map(|glyph| glyph_image(size, glyph))
+            .collect();
+        for image in &images {
+            let alphas: Vec<u8> = image.chunks(4).map(|pixel| pixel[3]).collect();
+            assert!(alphas.contains(&255));
+            assert!(alphas.iter().any(|alpha| *alpha > 0 && *alpha < 255));
+        }
+        assert_ne!(images[0], images[1]);
+        assert_ne!(images[1], images[2]);
+        // The tip of each arrow is where its lines meet: inside the door
+        // (right of the middle) for the log in, at the left for the log out.
+        let alpha = |image: &[u8], x: usize, y: usize| image[(y * size + x) * 4 + 3];
+        assert!(alpha(&images[0], 19, 16) > alpha(&images[0], 5, 11));
+        assert!(alpha(&images[1], 5, 16) > alpha(&images[1], 19, 11));
+        assert_eq!(
+            picture(Icon::glyph(Glyph::Account), 16).map(|logo| logo.size),
+            Some(16)
         );
     }
 }

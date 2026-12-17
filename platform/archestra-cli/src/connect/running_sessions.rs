@@ -32,8 +32,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::edit::with_suffix;
 use super::files;
 use super::json_text::Document;
+use super::lock::DirLock;
 
 /// The variables whose value a session must not keep: where its model
 /// requests go, and what they carry for the LLM proxy.
@@ -110,11 +112,12 @@ impl Watch {
             .as_ref()
             .is_some_and(|document| document.get(&[ENV.to_owned()]).is_some());
         let blank = Value::String(String::new());
-        let written = edit(&file, after, |mut document| {
+        let written = edit(&file, |current| {
+            let mut document = current.unwrap_or_else(Document::empty);
             for key in &gone {
-                document = document.set(&at(key), &blank).ok()?;
+                document = document.set(&at(key), &blank).map_err(not_json)?;
             }
-            Some(document)
+            Ok(Change::Write(Box::new(document)))
         });
         if let Err(error) = written {
             tracing::warn!(
@@ -127,36 +130,41 @@ impl Watch {
         std::thread::sleep(wait);
         // Only what is still the empty text: a value that the person or
         // another run wrote meanwhile stays. A file that cannot be read now
-        // (an editor saved it half done) is left as it is.
-        let removed = read(&file).and_then(|current| {
-            edit(&file, current, |mut document| {
-                for key in &gone {
-                    if document.get(&at(key)) == Some(&blank) {
-                        document = document.remove(&at(key)).ok()?;
-                    }
+        // (an editor saved it half done), or that is gone, is left as it is.
+        let removed = edit(&file, |current| {
+            let Some(mut document) = current else {
+                return Ok(Change::Keep);
+            };
+            let mut changed = false;
+            for key in &gone {
+                if document.get(&at(key)) == Some(&blank) {
+                    document = document.remove(&at(key)).map_err(not_json)?;
+                    changed = true;
                 }
-                let env = [ENV.to_owned()];
-                let env_is_empty = document
-                    .get(&env)
-                    .and_then(Value::as_object)
-                    .is_some_and(serde_json::Map::is_empty);
-                if !env_was_there && env_is_empty {
-                    document = document.remove(&env).ok()?;
-                }
-                Some(document)
-            })
-        });
-        match removed {
-            Ok(document) if !file_was_there && document.is_empty_object() => {
-                // The run had removed the file: it is gone again.
-                let _ = std::fs::remove_file(&file);
             }
-            Ok(_) => {}
-            Err(error) => tracing::warn!(
+            if !changed {
+                return Ok(Change::Keep);
+            }
+            let env = [ENV.to_owned()];
+            let env_is_empty = document
+                .get(&env)
+                .and_then(Value::as_object)
+                .is_some_and(serde_json::Map::is_empty);
+            if !env_was_there && env_is_empty {
+                document = document.remove(&env).map_err(not_json)?;
+            }
+            // The run had removed the file: it is gone again.
+            if !file_was_there && document.is_empty_object() {
+                return Ok(Change::Delete);
+            }
+            Ok(Change::Write(Box::new(document)))
+        });
+        if let Err(error) = removed {
+            tracing::warn!(
                 %error,
                 file = %file.display(),
                 "an empty variable stays in Claude Code's settings"
-            ),
+            );
         }
         gone
     }
@@ -192,20 +200,72 @@ fn set_in(document: &Document) -> Vec<&'static str> {
         .collect()
 }
 
-/// Writes the file as `change` makes it, in the place of the old one, with
-/// its mode. `current`: what the file holds, the empty object for none.
+/// What [`edit`] does with the file it read.
+enum Change {
+    Keep,
+    Write(Box<Document>),
+    Delete,
+}
+
+/// Changes the file as every other edit of Claude Code's settings does:
+/// read it, write the change to a temporary file, then, holding Claude
+/// Code's lock (`<file>.lock`), check that the file is still the bytes read
+/// and put the change in its place. A file that changed meanwhile is read
+/// again. `change` gets `None` for no file; a file that is not a JSON
+/// object is an error, and nothing is written.
 fn edit(
     file: &Path,
-    current: Option<Document>,
-    change: impl FnOnce(Document) -> Option<Document>,
-) -> std::io::Result<Document> {
-    let not_json = || std::io::Error::other("the file is not a JSON object that can be changed");
-    let changed = change(current.unwrap_or_else(Document::empty)).ok_or_else(not_json)?;
-    let mode = std::fs::metadata(file).map_or(0o600, |metadata| files::mode_of(&metadata));
-    let temporary = files::write_temporary(file, changed.text().as_bytes(), mode)?;
-    files::rename_into_place(&temporary, file)?;
-    Ok(changed)
+    mut change: impl FnMut(Option<Document>) -> std::io::Result<Change>,
+) -> std::io::Result<()> {
+    for _ in 0..EDIT_TRIES {
+        let snapshot = files::Snapshot::read(file)?;
+        let current = match snapshot.bytes() {
+            None => None,
+            Some(bytes) => Some(Document::parse(bytes).map_err(not_json)?),
+        };
+        let temporary = match change(current)? {
+            Change::Keep => return Ok(()),
+            Change::Write(document) => {
+                let mode =
+                    std::fs::metadata(file).map_or(0o600, |metadata| files::mode_of(&metadata));
+                Some(files::write_temporary(
+                    file,
+                    document.text().as_bytes(),
+                    mode,
+                )?)
+            }
+            Change::Delete => None,
+        };
+        let _lock = DirLock::acquire(&with_suffix(file, ".lock"), LOCK_WAIT, LOCK_STALE, None)
+            .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
+        if !snapshot.still_at(file) {
+            if let Some(temporary) = &temporary {
+                let _ = std::fs::remove_file(temporary);
+            }
+            continue;
+        }
+        match temporary {
+            Some(temporary) => files::rename_into_place(&temporary, file)?,
+            None => match std::fs::remove_file(file) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            },
+        }
+        return Ok(());
+    }
+    Err(std::io::Error::other("the file kept changing"))
 }
+
+fn not_json<E>(_: E) -> std::io::Error {
+    std::io::Error::other("the file is not a JSON object that can be changed")
+}
+
+/// How often [`edit`] reads a file that changed under it again.
+const EDIT_TRIES: usize = 3;
+/// Claude Code's lock, as the other edits of its settings take it.
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_STALE: Duration = Duration::from_secs(20);
 
 #[cfg(test)]
 mod tests {
@@ -377,6 +437,65 @@ mod tests {
         std::fs::write(&file, "not json").expect("the run");
         assert!(watch.settle(Duration::from_millis(10)).is_empty());
         assert_eq!(std::fs::read_to_string(&file).expect("read"), "not json");
+    }
+
+    /// A file that the person deleted while the file waited is not made
+    /// again.
+    #[test]
+    fn a_file_deleted_meanwhile_stays_deleted() {
+        let (_dir, file) =
+            settings(r#"{"env":{"ANTHROPIC_BASE_URL":"https://a.example.com/v1/anthropic"}}"#);
+        let watch = Watch::of(file.clone());
+        std::fs::write(&file, "{}").expect("the run");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(120));
+                std::fs::remove_file(&file).expect("the person");
+            });
+            watch.settle(Duration::from_millis(400));
+        });
+        assert!(!file.exists());
+    }
+
+    /// A save that Claude Code makes under its lock while the settle waits
+    /// for that lock is kept: the settle reads the file again.
+    #[test]
+    fn a_save_under_claude_codes_lock_is_kept() {
+        let (_dir, file) = settings(
+            r#"{"model":"opus","env":{"ANTHROPIC_BASE_URL":"https://a.example.com/v1/anthropic"}}"#,
+        );
+        let lock = super::with_suffix(&file, ".lock");
+        let watch = Watch::of(file.clone());
+        std::fs::write(&file, r#"{"model":"opus"}"#).expect("the run");
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                // Once the settle wrote the empty text, Claude Code takes its
+                // lock and saves while the settle waits.
+                while std::fs::read(&file)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    .is_none_or(|v| v["env"]["ANTHROPIC_BASE_URL"] != "")
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                // The settle lets go of the lock just after its rename.
+                while let Err(error) = std::fs::create_dir(&lock) {
+                    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                // What Claude Code read under its lock, saved a moment later.
+                let mut saved = value(&file);
+                std::thread::sleep(Duration::from_millis(500));
+                saved["theme"] = Value::String("dark".to_owned());
+                std::fs::write(&file, saved.to_string()).expect("Claude Code saves");
+                std::fs::remove_dir(&lock).expect("Claude Code lets go");
+            });
+            watch.settle(Duration::from_millis(300));
+        });
+        let end = value(&file);
+        assert_eq!(end["theme"], "dark");
+        assert_eq!(end["model"], "opus");
+        assert!(end.get("env").is_none(), "{end}");
     }
 
     /// A settings file that is a link (dotfiles) stays a link: the writes

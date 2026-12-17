@@ -205,11 +205,7 @@ import {
 } from "@/components/ui/collapsible";
 import { ExpandableText } from "@/components/ui/expandable-text";
 import { FieldDescription } from "@/components/ui/field-description";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -4364,7 +4360,7 @@ export function AgentForm({
       />
       {defaultModelCannotRun && (
         <InlineNotice role="status" aria-live="polite" variant="warning" plain>
-          <InfoIcon className="mt-0.5" aria-hidden="true" />
+          <InfoIcon aria-hidden="true" />
           <InlineNoticeText>
             The organization&apos;s default model,{" "}
             {organizationDefaultModel.model?.displayName}, cannot run on this
@@ -5578,16 +5574,14 @@ export function AgentForm({
               >
                 {canConfigureRuntime === false && (
                   <InlineNotice variant="info">
-                    <InfoIcon className="size-4 shrink-0" />
-                    <InlineNoticeBody>
-                      <span className="font-medium">
-                        Runtime settings are read-only
-                      </span>
-                      <InlineNoticeText>
-                        You don't have permission to use this agent's runtime.
-                        Existing settings are preserved.
-                      </InlineNoticeText>
-                    </InlineNoticeBody>
+                    <InfoIcon />
+                    <span className="font-medium">
+                      Runtime settings are read-only
+                    </span>
+                    <InlineNoticeText>
+                      You don't have permission to use this agent's runtime.
+                      Existing settings are preserved.
+                    </InlineNoticeText>
                   </InlineNotice>
                 )}
                 {canConfigureRuntime && runtimeSettingsReadOnlyBy && (
@@ -6091,78 +6085,80 @@ export function AgentForm({
       {/* Environment warnings appear above the form, below the page tabs. */}
       <PageHeaderBanner>
         {!readOnly && environmentConflicts.conflicts.length > 0 && (
-          <InlineNotice floating className="flex-nowrap items-start gap-x-3">
-            <AlertTriangle className="mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <span className="block font-medium">
-                {environmentConflicts.conflicts.length} MCP server
-                {environmentConflicts.conflicts.length === 1 ? null : (
-                  <span>s</span>
-                )}{" "}
-                not in this environment
-              </span>
-              <InlineNoticeText className="mt-1 block">
-                Tools from{" "}
-                <McpConflictServerList
-                  names={environmentConflicts.conflicts.map((c) => c.name)}
-                />{" "}
-                stop working once it moves.
-              </InlineNoticeText>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="shrink-0 self-center bg-background/80"
-              disabled={environmentConflicts.isRemoving || isSaving}
-              onClick={() => void handleRemoveEnvironmentConflicts()}
-            >
-              <span>{removeConflictingToolsLabel}</span>
-            </Button>
+          <InlineNotice
+            floating
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="bg-background/80"
+                disabled={environmentConflicts.isRemoving || isSaving}
+                onClick={() => void handleRemoveEnvironmentConflicts()}
+              >
+                <span>{removeConflictingToolsLabel}</span>
+              </Button>
+            }
+          >
+            <AlertTriangle />
+            <span className="font-medium">
+              {environmentConflicts.conflicts.length} MCP server
+              {environmentConflicts.conflicts.length === 1 ? null : (
+                <span>s</span>
+              )}{" "}
+              not in this environment
+            </span>
+            <InlineNoticeText>
+              Tools from{" "}
+              <McpConflictServerList
+                names={environmentConflicts.conflicts.map((c) => c.name)}
+              />{" "}
+              stop working once it moves.
+            </InlineNoticeText>
           </InlineNotice>
         )}
         {!readOnly &&
           environmentConflicts.blocksSave &&
           environmentConflicts.conflicts.length === 0 && (
-            <InlineNotice floating className="flex-nowrap items-start gap-x-3">
-              <AlertTriangle className="mt-0.5" />
-              <div className="min-w-0 flex-1">
-                <InlineNoticeText>
-                  {environmentConflicts.isVerifying
-                    ? "Checking which of this agent's tools work in the new environment…"
-                    : "Could not check which of this agent's tools work in the new environment, so the change cannot be saved yet."}
-                </InlineNoticeText>
-              </div>
+            <InlineNotice floating>
+              <AlertTriangle />
+              <InlineNoticeText>
+                {environmentConflicts.isVerifying
+                  ? "Checking which of this agent's tools work in the new environment…"
+                  : "Could not check which of this agent's tools work in the new environment, so the change cannot be saved yet."}
+              </InlineNoticeText>
             </InlineNotice>
           )}
         {!readOnly && mcpEnvConflicts.length > 0 && (
-          <InlineNotice floating className="flex-nowrap items-start gap-x-3">
-            <AlertTriangle className="mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <span className="block font-medium">
-                {mcpEnvConflicts.length} MCP server
-                {mcpEnvConflicts.length === 1 ? null : <span>s</span>} not in
-                this environment
-              </span>
-              <InlineNoticeText className="mt-1 block">
-                Remove {mcpEnvConflicts.length === 1 ? "it" : "them"} or change
-                the environment before saving:{" "}
-                <McpConflictServerList
-                  names={mcpEnvConflicts.map((c) => c.name)}
-                />
-              </InlineNoticeText>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              className="shrink-0 self-center bg-background/80"
-              onClick={() =>
-                agentToolsEditorRef.current?.removeIncompatibleTools()
-              }
-            >
-              Remove incompatible
-            </Button>
+          <InlineNotice
+            floating
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="bg-background/80"
+                onClick={() =>
+                  agentToolsEditorRef.current?.removeIncompatibleTools()
+                }
+              >
+                Remove incompatible
+              </Button>
+            }
+          >
+            <AlertTriangle />
+            <span className="font-medium">
+              {mcpEnvConflicts.length} MCP server
+              {mcpEnvConflicts.length === 1 ? null : <span>s</span>} not in this
+              environment
+            </span>
+            <InlineNoticeText>
+              Remove {mcpEnvConflicts.length === 1 ? "it" : "them"} or change
+              the environment before saving:{" "}
+              <McpConflictServerList
+                names={mcpEnvConflicts.map((c) => c.name)}
+              />
+            </InlineNoticeText>
           </InlineNotice>
         )}
       </PageHeaderBanner>

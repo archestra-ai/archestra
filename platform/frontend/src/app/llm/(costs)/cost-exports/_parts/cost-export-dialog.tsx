@@ -12,11 +12,7 @@ import {
   DialogForm,
   DialogStickyFooter,
 } from "@/components/ui/dialog";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PermissionButton } from "@/components/ui/permission-button";
@@ -204,12 +200,10 @@ export function CostExportDialog({
           {failure && (
             <InlineNotice variant="error" ref={noticeRef}>
               <AlertTriangle />
-              <InlineNoticeBody>
-                <span className="font-medium">Couldn't save</span>
-                <InlineNoticeText className="break-words">
-                  {failure}
-                </InlineNoticeText>
-              </InlineNoticeBody>
+              <span className="font-medium">Couldn't save</span>
+              <InlineNoticeText className="break-words">
+                {failure}
+              </InlineNoticeText>
             </InlineNotice>
           )}
         </DialogBody>

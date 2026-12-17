@@ -755,69 +755,65 @@ function ToolCallsNotice({
   return (
     <div className="space-y-2 border-b px-4 py-2">
       {failed ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetry}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <span className="font-medium">Tool calls didn't load</span>
           <InlineNoticeText>
             The requests are complete; the MCP tool calls between them are
             missing.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetry}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {requestLookupFailed ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetryRequestLookup}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <InlineNoticeText>
             Couldn't find the page that holds the linked request.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetryRequestLookup}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {toolCallLookupFailed ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetryToolCallLookup}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <InlineNoticeText>
             Couldn't find the page that holds the linked tool call.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetryToolCallLookup}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {sessionStartFailed ? (
-        <InlineNotice variant="neutral">
+        <InlineNotice
+          variant="neutral"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetrySessionStart}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <InlineNoticeText>
             Times on the axis count from this page's first request: the
             session's start didn't load.
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetrySessionStart}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {/* A cap, not a problem: one quiet line. */}
@@ -863,33 +859,36 @@ function ToolCallsNotice({
         </p>
       ) : null}
       {failedRuns.length > 0 ? (
-        <InlineNotice variant="error">
+        <InlineNotice
+          variant="error"
+          action={
+            <Button variant="outline" size="xs" onClick={onRetryFailedRuns}>
+              <span>Retry</span>
+            </Button>
+          }
+        >
           <TriangleAlert />
           <span className="font-medium">Agent Runtime records didn't load</span>
           <InlineNoticeText>
             {`${failedRuns.map((run) => run.agentName).join(", ")}: ${failedRuns.length === 1 ? "its" : "their"} requests and tool calls are missing from this trace.`}
           </InlineNoticeText>
-          <Button
-            variant="outline"
-            size="xs"
-            className="ml-auto"
-            onClick={onRetryFailedRuns}
-          >
-            <span>Retry</span>
-          </Button>
         </InlineNotice>
       ) : null}
       {missingToolCallId ? (
-        <InlineNotice variant="neutral">
+        <InlineNotice
+          variant="neutral"
+          action={
+            <Button variant="outline" size="xs" asChild>
+              <Link href={`/mcp/logs/${missingToolCallId}`}>
+                <span>Open tool call</span>
+                <ArrowUpRight />
+              </Link>
+            </Button>
+          }
+        >
           <InlineNoticeText>
             The linked tool call isn't among this page's records.
           </InlineNoticeText>
-          <Button variant="outline" size="xs" className="ml-auto" asChild>
-            <Link href={`/mcp/logs/${missingToolCallId}`}>
-              <span>Open tool call</span>
-              <ArrowUpRight />
-            </Link>
-          </Button>
         </InlineNotice>
       ) : null}
       {missingRequest ? (

@@ -7,11 +7,7 @@ import { StandardFormDialog } from "@/components/standard-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  InlineNotice,
-  InlineNoticeBody,
-  InlineNoticeText,
-} from "@/components/ui/inline-notice";
+import { InlineNotice, InlineNoticeText } from "@/components/ui/inline-notice";
 import { InlineNoticeDetails } from "@/components/ui/inline-notice-details";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -311,13 +307,11 @@ export function RemoteServerInstallDialog({
       {installError && (
         <InlineNotice variant="error">
           <AlertTriangle aria-hidden />
-          <InlineNoticeBody>
-            <span className="font-medium">Connection failed</span>
-            <InlineNoticeText>
-              Check the server credentials and provider configuration, then try
-              again.
-            </InlineNoticeText>
-          </InlineNoticeBody>
+          <span className="font-medium">Connection failed</span>
+          <InlineNoticeText>
+            Check the server credentials and provider configuration, then try
+            again.
+          </InlineNoticeText>
           <InlineNoticeDetails label="diagnostics">
             {installError}
           </InlineNoticeDetails>

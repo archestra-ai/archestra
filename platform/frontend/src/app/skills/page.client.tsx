@@ -1096,29 +1096,33 @@ function SkillsList() {
             <>
               <CollectionFilters>
                 {hasImportFilter && (
-                  <InlineNotice variant="info" className="-mt-2">
+                  <InlineNotice
+                    variant="info"
+                    className="-mt-2"
+                    action={
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          const params = new URLSearchParams(
+                            searchParams.toString(),
+                          );
+                          params.delete("imported");
+                          params.delete("page");
+                          router.push(`${pathname}?${params.toString()}`, {
+                            scroll: false,
+                          });
+                        }}
+                      >
+                        <span>Show all skills</span>
+                      </Button>
+                    }
+                  >
                     <Info />
                     <span className="font-medium">Just imported</span>
                     <InlineNoticeText>
                       Showing only the skills created by this import.
                     </InlineNoticeText>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="ml-auto"
-                      onClick={() => {
-                        const params = new URLSearchParams(
-                          searchParams.toString(),
-                        );
-                        params.delete("imported");
-                        params.delete("page");
-                        router.push(`${pathname}?${params.toString()}`, {
-                          scroll: false,
-                        });
-                      }}
-                    >
-                      <span>Show all skills</span>
-                    </Button>
                   </InlineNotice>
                 )}
                 <FilterBar

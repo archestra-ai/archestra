@@ -195,26 +195,29 @@ export function EditCatalogContent({
     <>
       {showApproveBanner && (
         <div className="px-6 pt-6 pb-2">
-          <InlineNotice className="gap-y-2">
+          <InlineNotice
+            action={
+              <Button
+                size="sm"
+                onClick={() =>
+                  approveImage.mutate(item.id, {
+                    onSuccess: () => setApprovedNow(true),
+                  })
+                }
+                disabled={approveImage.isPending}
+              >
+                <Check className="h-4 w-4" />
+                {approveImage.isPending ? "Approving..." : "Approve"}
+              </Button>
+            }
+          >
             <ShieldAlert />
             <span className="font-medium">This image needs approval</span>
-            <InlineNoticeText className="w-full">
+            <InlineNoticeText>
               <span className="font-mono">{item.localConfig?.dockerImage}</span>{" "}
               is not in the trusted image registries for this environment.
               Review the configuration below, then approve to allow installs.
             </InlineNoticeText>
-            <Button
-              size="sm"
-              onClick={() =>
-                approveImage.mutate(item.id, {
-                  onSuccess: () => setApprovedNow(true),
-                })
-              }
-              disabled={approveImage.isPending}
-            >
-              <Check className="h-4 w-4" />
-              {approveImage.isPending ? "Approving..." : "Approve"}
-            </Button>
           </InlineNotice>
         </div>
       )}

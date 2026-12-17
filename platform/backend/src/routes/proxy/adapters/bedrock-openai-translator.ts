@@ -326,6 +326,12 @@ export function mapStopReason(
  * Stateful: holds back the finish_reason chunk until formatEnd / formatCompleteText
  * so it's never emitted before late-stage refusal content. See plan, "finish-reason
  * hold-back".
+ *
+ * Usage is held back too. Converse reports it in the `metadata` event after
+ * `messageStop`, while the turn's tool calls and finish reason are still held
+ * for the proxy's policy check; OpenAI streams it as the last chunk before
+ * `[DONE]`, after the finish reason, and only when the client asked for it
+ * with `stream_options.include_usage`.
  */
 export interface ConverseToOpenaiSseEncoder {
   encodeBedrockEvent(event: BedrockStreamEvent): Uint8Array | null;
@@ -356,6 +362,7 @@ export function createConverseToOpenaiSseEncoder(
   const toolBlocksWithInput = new Set<number>();
   let nextToolIndex = 0;
   let pendingFinishReason: OpenAi.Types.FinishReason | null = null;
+  let pendingUsage: OpenAiStreamUsage | null = null;
   let rolePrepended = false;
 
   function envelope(delta: Loose, finishReason: Loose = null): Loose {
@@ -460,22 +467,16 @@ export function createConverseToOpenaiSseEncoder(
     }
 
     if (e.metadata?.usage && ctx.includeUsageInStream) {
+      // Held for formatEnd: see the hold-back note on the interface.
       const u = e.metadata.usage;
-      return sse({
-        id: ctx.chatcmplId,
-        object: "chat.completion.chunk",
-        created: ctx.createdUnix,
-        model: ctx.requestedModel,
-        choices: [],
-        usage: converseUsageToOpenai({
-          uncachedInputTokens: Number(u.inputTokens ?? 0),
-          outputTokens: Number(u.outputTokens ?? 0),
-          cacheReadTokens: Number(u.cacheReadInputTokens ?? 0),
-          cacheWriteTokens: Number(u.cacheWriteInputTokens ?? 0),
-          cacheWrite1hTokens: (u.cacheDetails ?? [])
-            .filter((d: Loose) => d.ttl === "1h")
-            .reduce((sum: number, d: Loose) => sum + (d.inputTokens ?? 0), 0),
-        }),
+      pendingUsage = converseUsageToOpenai({
+        uncachedInputTokens: Number(u.inputTokens ?? 0),
+        outputTokens: Number(u.outputTokens ?? 0),
+        cacheReadTokens: Number(u.cacheReadInputTokens ?? 0),
+        cacheWriteTokens: Number(u.cacheWriteInputTokens ?? 0),
+        cacheWrite1hTokens: (u.cacheDetails ?? [])
+          .filter((d: Loose) => d.ttl === "1h")
+          .reduce((sum: number, d: Loose) => sum + (d.inputTokens ?? 0), 0),
       });
     }
 
@@ -487,6 +488,19 @@ export function createConverseToOpenaiSseEncoder(
     if (pendingFinishReason !== null) {
       parts.push(sse(envelope({}, pendingFinishReason)));
       pendingFinishReason = null;
+    }
+    if (pendingUsage !== null) {
+      parts.push(
+        sse({
+          id: ctx.chatcmplId,
+          object: "chat.completion.chunk",
+          created: ctx.createdUnix,
+          model: ctx.requestedModel,
+          choices: [],
+          usage: pendingUsage,
+        }),
+      );
+      pendingUsage = null;
     }
     parts.push(ENCODER.encode("data: [DONE]\n\n"));
     return concat(parts);

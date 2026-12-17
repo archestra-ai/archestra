@@ -1,4 +1,5 @@
 import {
+  anthropicSupportsThinkingEffort,
   bedrockOpenAiReasoningEfforts,
   CACHE_PRICE_MULTIPLIERS,
   geminiAcceptedReasoningEfforts,
@@ -1853,6 +1854,37 @@ class ModelModel {
       cachePriceSource: pricing.cacheSource,
       mediaPricing: mediaPricingFor(model.provider, model.modelId),
     };
+  }
+
+  /**
+   * The levels a model's default reasoning effort
+   * (`configuredParameters.reasoning_effort`) may be set to, and that the LLM
+   * proxy will send. Empty when the model takes none.
+   *
+   * The model catalogue's own list decides for most providers. Two answer
+   * differently:
+   * - `anthropic`: the catalogue answers `[]` because the Unified Model API's
+   *   translation sends no reasoning setting, but the Messages API takes
+   *   `output_config.effort` on the models the chat composer offers depths for.
+   * - `ollama-native`: Ollama's `think` is on/off, so any level is accepted and
+   *   `none` turns it off; the Models page offers only On and Off.
+   *
+   * Azure deployments answer `[]` here: their levels come from the backing
+   * model on a key's deployment link, which a model row does not carry.
+   */
+  static defaultReasoningEffortLevels(
+    model: ProviderPricedModel,
+  ): ReasoningEffortLevel[] {
+    switch (model.provider) {
+      case "ollama-native":
+        return ["none", ...THINKING_EFFORTS];
+      case "anthropic":
+        return anthropicSupportsThinkingEffort(model.modelId)
+          ? [...THINKING_EFFORTS]
+          : [];
+      default:
+        return ModelModel.toCapabilities(model).supportedReasoningEfforts ?? [];
+    }
   }
 
   static supportsTextChat(

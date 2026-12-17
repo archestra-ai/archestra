@@ -429998,9 +429998,12 @@
                             "type": "string",
                             "enum": [
                               "none",
+                              "minimal",
                               "low",
                               "medium",
-                              "high"
+                              "high",
+                              "xhigh",
+                              "max"
                             ]
                           }
                         },
@@ -430252,6 +430255,21 @@
                       "embeddingClientImageCapable": {
                         "nullable": true,
                         "type": "boolean"
+                      },
+                      "defaultReasoningEffortLevels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "minimal",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max"
+                          ]
+                        }
                       }
                     },
                     "required": [
@@ -430307,7 +430325,8 @@
                       "mediaPricing",
                       "isFree",
                       "effectiveContextLength",
-                      "embeddingClientImageCapable"
+                      "embeddingClientImageCapable",
+                      "defaultReasoningEffortLevels"
                     ],
                     "additionalProperties": false
                   }
@@ -431934,9 +431953,12 @@
                         "type": "string",
                         "enum": [
                           "none",
+                          "minimal",
                           "low",
                           "medium",
-                          "high"
+                          "high",
+                          "xhigh",
+                          "max"
                         ]
                       }
                     }
@@ -432320,9 +432342,12 @@
                           "type": "string",
                           "enum": [
                             "none",
+                            "minimal",
                             "low",
                             "medium",
-                            "high"
+                            "high",
+                            "xhigh",
+                            "max"
                           ]
                         }
                       },

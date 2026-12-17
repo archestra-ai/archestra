@@ -273,6 +273,7 @@ import {
   withClientModelNameInSse,
 } from "./utils/client-model-name";
 import { consumeClientRuntimeEvidence } from "./utils/client-runtime-evidence";
+import { withDefaultReasoningEffort } from "./utils/default-reasoning-effort";
 import {
   type EncryptedChatAuditDisposition,
   redactEncryptedChatInteraction,
@@ -2769,11 +2770,35 @@ async function handleObservedLLMProxy<
 
     // A connection probe is not an agent task. This is request-local and does
     // not alter the client's model, sandbox, approval policy or configuration.
-    const finalRequest = (
+    const probeRequest = (
       connectionVerification
         ? { ...asRecord(providerRequest), tool_choice: "none" }
         : providerRequest
     ) as TRequest;
+
+    // The model's default reasoning effort, when the caller chose none. A pool
+    // or an automatic route picks its model later, so only a request for one
+    // catalog model gets it.
+    const defaultReasoningEffort =
+      catalogModel?.configuredParameters?.reasoning_effort;
+    const defaultEffortModel =
+      catalogModel &&
+      defaultReasoningEffort !== undefined &&
+      !modelPoolPlan &&
+      !autoRoutedMember
+        ? await ModelModel.findById(catalogModel.id)
+        : null;
+    const finalRequest = defaultEffortModel
+      ? withDefaultReasoningEffort({
+          interactionType: provider.interactionType,
+          clientRequest: request.body,
+          request: probeRequest,
+          modelId: actualModel,
+          effort: defaultReasoningEffort,
+          acceptedEfforts:
+            ModelModel.defaultReasoningEffortLevels(defaultEffortModel),
+        })
+      : probeRequest;
 
     if (modelPoolPlan && poolWire) {
       // Bedrock-only pools keep their existing parsed native request path.

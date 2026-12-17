@@ -12,6 +12,7 @@
  */
 
 import { ArchestraInternalErrorCode } from "@archestra/shared";
+import type { ReasoningEffortLevel } from "@archestra/shared/model-constants";
 import { get } from "lodash-es";
 import OpenAIProvider from "openai";
 import type {
@@ -43,7 +44,6 @@ import type {
   StreamAccumulatorState,
 } from "@/types";
 import { ApiError } from "@/types";
-import type { ReasoningEffort } from "@/types/model";
 import { streamChatCompletionChunks } from "./chat-completions-stream";
 import {
   makeOpenAiCompatibleEmbeddingsAdapterFactory,
@@ -528,7 +528,7 @@ export function getAzureClientForRequest(
  * builds or new snapshots the legacy `medium` merely because they are DeepSeek;
  * without a confirmed value, the provider controls the effort and output shape.
  */
-const AZURE_CHAT_REASONING_DEFAULTS = new Map<string, ReasoningEffort>([
+const AZURE_CHAT_REASONING_DEFAULTS = new Map<string, ReasoningEffortLevel>([
   ["deepseek-r1", "medium"],
   ["mai-ds-r1", "medium"],
   ["deepseek-v4.1-flash", "low"],
@@ -538,7 +538,7 @@ const AZURE_CHAT_REASONING_DEFAULTS = new Map<string, ReasoningEffort>([
 function defaultAzureReasoningEffort(
   request: AzureRequest,
   backingModel: string | undefined,
-): { reasoning_effort?: ReasoningEffort } {
+): { reasoning_effort?: ReasoningEffortLevel } {
   if (request.reasoning_effort !== undefined || !backingModel) return {};
   const effort = AZURE_CHAT_REASONING_DEFAULTS.get(backingModel.toLowerCase());
   return effort ? { reasoning_effort: effort } : {};

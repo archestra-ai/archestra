@@ -902,6 +902,8 @@ function toModelWithApiKeysResponse(params: {
     // when Ollama enforces a smaller window, so the resolved one rides along.
     effectiveContextLength: capabilities.contextLength,
     embeddingClientImageCapable: embeddingClientImageCapable(model),
+    defaultReasoningEffortLevels:
+      ModelModel.defaultReasoningEffortLevels(model),
     pricePerMillionInput: capabilities.pricePerMillionInput,
     pricePerMillionOutput: capabilities.pricePerMillionOutput,
     isCustomPrice: capabilities.isCustomPrice,

@@ -692,6 +692,53 @@ describe("CreateVirtualKeyDialog", () => {
     });
   });
 
+  it("adds several keys of a provider whose keys are separate endpoints", async () => {
+    const user = userEvent.setup();
+    renderDialog("standard", {
+      parentableKeys: AZURE_KEYS,
+      initialProviderApiKeys: null,
+    });
+    const providers = screen.getByRole("region", { name: "Providers" });
+    expect(providers).toHaveTextContent("Foundry 1P");
+    const picker = () =>
+      screen.getByRole("combobox", {
+        name: "Add a provider, model pool or auto router",
+      });
+
+    // The picker still offers the provider's other keys.
+    await user.click(picker());
+    expect(
+      screen.queryByRole("option", { name: /^Azure AI Foundry\s*Foundry 1P/ }),
+    ).not.toBeInTheDocument();
+    await user.click(
+      await screen.findByRole("option", {
+        name: /^Azure AI Foundry\s*Foundry 3P/,
+      }),
+    );
+    expect(providers).toHaveTextContent("2 keys: Foundry 1P, Foundry 3P");
+
+    await user.click(picker());
+    await user.click(
+      await screen.findByRole("option", {
+        name: /^Azure AI Foundry\s*Foundry dev/,
+      }),
+    );
+    expect(providers).toHaveTextContent(
+      "3 keys: Foundry 1P, Foundry 3P, Foundry dev",
+    );
+
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        providerApiKeys: [
+          { provider: "azure", providerApiKeyId: "azure-1p" },
+          { provider: "azure", providerApiKeyId: "azure-3p" },
+          { provider: "azure", providerApiKeyId: "azure-dev" },
+        ],
+      }),
+    });
+  });
+
   it("blocks Create when no provider is used until one is picked", async () => {
     const user = userEvent.setup();
     renderDialog("standard", {
@@ -894,6 +941,12 @@ describe("CreateVirtualKeyDialog", () => {
 async function createFromAnyStep(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Create key" }));
 }
+
+const AZURE_KEYS = [
+  { id: "azure-1p", name: "Foundry 1P", provider: "azure", isPrimary: true },
+  { id: "azure-3p", name: "Foundry 3P", provider: "azure", isPrimary: false },
+  { id: "azure-dev", name: "Foundry dev", provider: "azure", isPrimary: false },
+] as never[];
 
 const SEVERAL_KEYS = [
   {

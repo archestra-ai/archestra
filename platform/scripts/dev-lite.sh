@@ -296,14 +296,22 @@ ensure_env() {
   else
     set_env_kv ARCHESTRA_DATABASE_URL "$(database_url)"
   fi
-  # Without a cluster the MCP server runtime would probe the default
-  # kubeconfig every 30 s and log a warning each time. A kubeconfig path that
-  # does not exist makes it disable itself once at startup. In the dev VM the
-  # .env is also the worktree's Tilt stack's, which has a cluster: there the
-  # lite backend is told in its own environment instead (start_backend).
+  # Without a cluster the Kubernetes orchestrator is off
+  # (ARCHESTRA_ORCHESTRATOR_ENABLED=false). A kubeconfig path that does not
+  # exist does not turn it off: the backend waits for that file, as the
+  # quickstart's does for its cluster, and /ready answers 503 until it
+  # appears, so `up` would never see the stack ready. In the dev VM the .env
+  # is also the worktree's Tilt stack's, which has a cluster: there the lite
+  # backend is told in its own environment instead (start_backend).
   if ! on_shared_machine; then
-    set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "${ARCHESTRA_DEV_LITE_KUBECONFIG:-$STATE_DIR/no-kubernetes.kubeconfig}"
     set_env_kv ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER false
+    if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
+      set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "$ARCHESTRA_DEV_LITE_KUBECONFIG"
+      unset_env_key ARCHESTRA_ORCHESTRATOR_ENABLED
+    else
+      unset_env_key ARCHESTRA_ORCHESTRATOR_KUBECONFIG
+      set_env_kv ARCHESTRA_ORCHESTRATOR_ENABLED false
+    fi
   fi
   email="${ARCHESTRA_DEV_AUTO_LOGIN_EMAIL-admin@example.com}"
   if [ -n "$email" ]; then
@@ -630,7 +638,10 @@ start_backend() {
   # It serves the frontend too: the build in build and e2e mode, the Vite dev
   # server's pages in dev and lazy mode. In lazy mode it also starts that
   # server, at the first page request.
-  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT"
+  # The backend also listens on the port of ARCHESTRA_INTERNAL_API_BASE_URL
+  # (the API's former port): a .env copied from another checkout names 9000,
+  # which another stack may hold. Each stack gets its own.
+  local serves=built frontend_env="ARCHESTRA_PORT=$FRONTEND_PORT ARCHESTRA_DEPRECATED_API_PORT=$BACKEND_PORT ARCHESTRA_INTERNAL_API_BASE_URL=http://127.0.0.1:$BACKEND_PORT"
   if dev_server_mode "$(frontend_mode)"; then
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"

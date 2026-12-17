@@ -372,7 +372,7 @@ impl Action {
     /// page and no approval, and the menu shows what it did. The menu
     /// stays open then, on a system whose menu can.
     pub fn keeps_menu_open(&self) -> bool {
-        matches!(self, Self::ChooseParts { .. } | Self::AtLogin { .. })
+        matches!(self, Self::ChooseParts { .. })
     }
 }
 
@@ -1902,8 +1902,8 @@ mod tests {
         }
     }
 
-    /// A click on a switch of the menu ("Start at login", a part of "Choose
-    /// what to connect") leaves the menu open; every other click opens a
+    /// A click on a switch of the menu (a part of "Choose what to
+    /// connect") leaves the menu open; every other click opens a
     /// window, a page or a run that the menu cannot show, or ends the tray
     /// icon, and closes it. The lines with a check mark are those switches.
     #[test]
@@ -1935,16 +1935,7 @@ mod tests {
         };
         let (mut kept, mut checked) = (Vec::new(), Vec::new());
         walk(&menu(&state), &mut kept, &mut checked);
-        assert_eq!(
-            kept,
-            [
-                "LLM proxy",
-                "MCP gateway",
-                "Skills",
-                "Plugins",
-                "Start at login"
-            ]
-        );
+        assert_eq!(kept, ["LLM proxy", "MCP gateway", "Skills", "Plugins"]);
         assert_eq!(checked, kept);
         for action in [
             Action::ManageHosts,

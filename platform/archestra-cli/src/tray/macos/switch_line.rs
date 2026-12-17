@@ -1,6 +1,5 @@
-//! A line of the menu that turns a switch and leaves the menu open: "Start
-//! at login" and the parts of "Choose what to connect"
-//! ([`Action::keeps_menu_open`]).
+//! A line of the menu that turns a switch and leaves the menu open: the
+//! parts of "Choose what to connect" ([`Action::keeps_menu_open`]).
 //!
 //! AppKit closes a menu at the click on a line with an action, and it has no
 //! setting to keep one open. A line with a view of its own takes the click
@@ -216,7 +215,7 @@ fn metrics(mtm: MainThreadMarker) -> Metrics {
 /// A menu with no check mark has as much space before a title as after it;
 /// the column of check marks makes it wider by its own width.
 fn measure(mtm: MainThreadMarker) -> Metrics {
-    const TITLE: &str = "Start at login";
+    const TITLE: &str = "MCP gateway";
     let mark = check_mark();
     let size = |lines: usize, checked: bool| {
         let menu = NSMenu::new(mtm);

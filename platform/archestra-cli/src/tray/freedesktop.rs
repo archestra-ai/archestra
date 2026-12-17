@@ -904,9 +904,8 @@ mod tests {
     /// A host keeps its id when a run starts and ends and when it connects
     /// or disconnects, also when the name that its line shows is not the
     /// name of its context: the panel changes the line in place.
-    /// A switch of "Choose what to connect" is in its submenu, and "Start at
-    /// login" in the menu itself: the desktop is asked to open that one
-    /// again after the click.
+    /// A switch of "Choose what to connect" is in its submenu: the desktop
+    /// is asked to open that one again after the click.
     #[test]
     fn a_switch_names_the_menu_that_holds_it() {
         // No run in work: the switches have their actions.
@@ -925,10 +924,6 @@ mod tests {
             }
             walk(&tree, wanted).expect("the switch")
         };
-        let at_login = id_of(&Action::AtLogin {
-            on: !state.at_login,
-        });
-        assert_eq!(tree.parent_of(at_login), Some(ROOT));
         let skills = id_of(&Action::ChooseParts {
             part: "skills",
             on: false,

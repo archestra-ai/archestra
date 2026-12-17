@@ -59,10 +59,10 @@ struct Cli {
     /// Proposals shown in proposals.md
     #[arg(long, default_value_t = 20)]
     top: usize,
-    #[arg(long, default_value = "30")]
+    #[arg(long, default_value = "200")]
     curator_max_turns: NonZeroUsize,
     /// Seconds per curator scope
-    #[arg(long, default_value = "900")]
+    #[arg(long, default_value = "2400")]
     curator_timeout: NonZeroU64,
 }
 

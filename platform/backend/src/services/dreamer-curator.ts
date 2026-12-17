@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -17,7 +16,11 @@ import {
 import config from "@/config";
 import logger from "@/logging";
 import AgentSetupItemModel from "@/models/agent-setup-item";
-import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
+import {
+  type DreamerPieceId,
+  dreamerPieceId,
+  sha256,
+} from "@/models/dreamer-evidence";
 import {
   type DreamerCuratorFeedback,
   type DreamerDismissedIntent,
@@ -59,7 +62,11 @@ import {
   isolatedGitEnv,
   materializeRepoCheckout,
 } from "./dreamer-repo-checkout";
-import { DreamerRunError, serialized } from "./dreamer-run-support";
+import {
+  DreamerRunError,
+  eachLimited,
+  serialized,
+} from "./dreamer-run-support";
 import { coreThresholds, getDreamerRepoAccess } from "./dreamer-settings";
 
 /**
@@ -102,7 +109,7 @@ export async function runCuratorStage(params: {
         stop.abort();
       }
     });
-  await inBatches(work, SCOPE_CONCURRENCY);
+  await eachLimited(work, SCOPE_CONCURRENCY, (job) => job());
   if (lost) throw lost.error;
   return { notice: failureNotice(progress.scopes) };
 }
@@ -300,8 +307,9 @@ export type CuratorProgress = {
 
 const SCOPE_CONCURRENCY = 2;
 const WINDOW_DAYS = 90;
-const AGENT_MAX_TURNS = 20;
-const AGENT_TIMEOUT_SECS = 300;
+// The agent explores as much as a scope needs; the wall clock allows 200 turns at ~12 s each.
+const AGENT_MAX_TURNS = 200;
+const AGENT_TIMEOUT_SECS = 2400;
 /** The largest file a target's base may be; `checkout::MAX_BASE_BYTES` in the core. */
 const MAX_BASE_BYTES = 256 * 1024;
 const PERSONAL_SKILL_ROOT = "~/.claude/skills";
@@ -2010,24 +2018,6 @@ function daysBetween(from: string, to: string): number {
 
 function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
-}
-
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
-}
-
-/** Run the jobs, at most `limit` at a time. */
-async function inBatches(
-  jobs: Array<() => Promise<void>>,
-  limit: number,
-): Promise<void> {
-  let next = 0;
-  const worker = async () => {
-    while (next < jobs.length) await jobs[next++]();
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, jobs.length) }, worker),
-  );
 }
 
 /**

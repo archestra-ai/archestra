@@ -601,8 +601,8 @@ export function evidenceVersionOf(
 
 /**
  * The records a proposal's entries come from: its lessons' own cases and
- * their insights' entries. Citation snapshots and the audience of a proposal
- * not snapshotted yet both read it.
+ * their insights' entries. Citation snapshots and the live citations of a
+ * proposal not snapshotted yet both read it.
  */
 export function proposalRecordIds(proposalId: SQL): SQL {
   return sql`
@@ -1094,7 +1094,8 @@ function problemHash(problem: DreamerProblem): string {
   );
 }
 
-function sha256(text: string): string {
+/** SHA-256 of the text, lowercase hex. */
+export function sha256(text: string): string {
   return createHash("sha256").update(text).digest("hex");
 }
 

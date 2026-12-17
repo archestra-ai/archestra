@@ -20,7 +20,6 @@ const infallible = {
   systemPrompt: [],
   pipelineVersion: [],
   minerVersion: [],
-  rendererVersion: [],
   curatorAgentSystemPrompt: ["repo"],
   readClaudeCodeSession: ["s1", Buffer.from("")],
   parseMinerAnswer: [

@@ -74,11 +74,11 @@ pub struct CuratorInput {
 }
 
 fn default_max_turns() -> NonZeroUsize {
-    NonZeroUsize::new(20).expect("20 is non-zero")
+    NonZeroUsize::new(200).expect("200 is non-zero")
 }
 
 fn default_timeout_secs() -> NonZeroU64 {
-    NonZeroU64::new(300).expect("300 is non-zero")
+    NonZeroU64::new(2400).expect("2400 is non-zero")
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -375,8 +375,8 @@ mod tests {
     #[test]
     fn decodes_valid_input_with_defaults() {
         let input: CuratorInput = serde_json::from_value(valid_input()).unwrap();
-        assert_eq!(input.max_turns.get(), 20);
-        assert_eq!(input.timeout_secs.get(), 300);
+        assert_eq!(input.max_turns.get(), 200);
+        assert_eq!(input.timeout_secs.get(), 2400);
         assert_eq!(input.insights[0].insight_id, InsightId("i-1".into()));
         assert_eq!(input.insights[0].detail["title"], "flaky test");
     }

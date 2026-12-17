@@ -53,18 +53,6 @@ pub enum Audience {
     Team,
 }
 
-/// Whose a skill is, as a person's setup upload says it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SkillScope {
-    /// The person's own, for every repo.
-    Personal,
-    /// Shared in the repo of this name.
-    Repo(String),
-    /// The person's, in this folder.
-    Folder(String),
-}
-
 // Thresholds of a change, counted over the sessions of its cases. Kept in `Thresholds` for the
 // settings that store them; the agent curator's sink weighs evidence instead.
 const RULE_SESSIONS: usize = 3;

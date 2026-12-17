@@ -343,7 +343,6 @@ assert.ok(dreamer.systemPrompt().length > 0);
 assert.match(dreamer.pipelineVersion(), /^[0-9a-f]{12}$/);
 assert.match(dreamer.minerVersion(), /^[0-9a-f]{12}$/);
 assert.notEqual(dreamer.minerVersion(), dreamer.pipelineVersion());
-assert.ok(Number.isInteger(dreamer.rendererVersion()));
 
 // --- Coded errors
 assert.throws(() => dreamer.minerPlan("not json"), {

@@ -420,7 +420,7 @@ class DreamerRunModel {
    * tombstoned, or whose entries changed since the run read it (its version
    * in `evidence`; null for a run from before versions, which checks only
    * that the record is there) is dropped from every insight and lesson, and a
-   * proposal that cites one is not kept: its support, audience and body were
+   * proposal that cites one is not kept: its support, routing and body were
    * measured with it. Each proposal's citations are snapshotted. The records that stand are locked
    * (`FOR SHARE`) until the output is stored: a record published over
    * meanwhile waits, and then takes its changed entries out of what was
@@ -596,7 +596,7 @@ class DreamerRunModel {
             ? []
             : [{ ...citation, promptHashes }];
         });
-        // Its support, audience and body were measured on every piece it
+        // Its support, routing and body were measured on every piece it
         // cites: evidence withdrawn or changed since takes it along. A later
         // run may propose it again from what stands then.
         if (cited.length === 0 || cited.length < citations.length) continue;

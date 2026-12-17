@@ -36,4 +36,3 @@ module.exports.curatorAgentSystemPrompt = wrapSync(nativeBinding, "curatorAgentS
 module.exports.systemPrompt = wrapSync(nativeBinding, "systemPrompt");
 module.exports.pipelineVersion = wrapSync(nativeBinding, "pipelineVersion");
 module.exports.minerVersion = wrapSync(nativeBinding, "minerVersion");
-module.exports.rendererVersion = wrapSync(nativeBinding, "rendererVersion");

@@ -21,6 +21,7 @@ import {
   resolveMinerModel,
 } from "@/services/session-upload-dreamer";
 import { uuidv7 } from "@/utils/uuid";
+import { eachLimited } from "./dreamer-run-support";
 
 /**
  * The Miner through OpenRouter's Batch API: about half the price, answers
@@ -1322,23 +1323,6 @@ function settled(slot: Slot, status: SettledSlot["status"]): SettledSlot {
 /** A batch that may run though it cannot be read: its sessions fail (`settledOf`). */
 function failClosed(slot: Slot): void {
   replace(slot, settled(slot, "failed_closed"));
-}
-
-/** Run `fn` over `items`, at most `limit` at once. */
-async function eachLimited<T>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<void>,
-): Promise<void> {
-  const queue = [...items];
-  const worker = async () => {
-    for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
-      await fn(item);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(limit, queue.length) }, worker),
-  );
 }
 
 function rowParams(batch: MinerBatch) {

@@ -432,7 +432,6 @@ pub fn sink_submit(input_json: String) -> napi::Result<String> {
             &input.resolved,
             &mut input.ledger,
             &input.context,
-            dreamer_core::sha256_hex,
         ) {
             Ok(routed) => Outcome::Routed(Box::new(routed)),
             Err(rejected) => Outcome::Rejected(rejected),
@@ -521,12 +520,6 @@ pub fn pipeline_version() -> String {
 #[napi]
 pub fn miner_version() -> String {
     dreamer_core::MINER_VERSION.to_owned()
-}
-
-/// The version of the Miner's session renderer; part of `minerVersion`.
-#[napi]
-pub fn renderer_version() -> u32 {
-    dreamer_core::RENDERER_VERSION as u32
 }
 
 fn guarded(f: impl FnOnce() -> Result<String, BoundaryError>) -> napi::Result<String> {

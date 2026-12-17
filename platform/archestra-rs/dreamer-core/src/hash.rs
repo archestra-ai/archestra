@@ -1,5 +1,5 @@
 //! SHA-256 as lowercase hex: the one hash of the Dreamer's content keys (entry `content_hash`,
-//! Miner checkpoints, and the sink's fingerprints through `sink::Hasher`).
+//! Miner checkpoints, and the sink's fingerprints).
 
 use sha2::{Digest, Sha256};
 

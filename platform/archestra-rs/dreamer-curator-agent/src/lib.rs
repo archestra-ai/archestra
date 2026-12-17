@@ -22,9 +22,9 @@ use crate::relay::{HostLink, RelayClient};
 use crate::tools::{Checkout, CommitSha, FINISH_TOOL, build_tools};
 
 /// A turn whose prompt reaches this many tokens summarizes the conversation first: the brief is not
-/// capped, so a large scope grows its history instead. Well under the 128k context of the
-/// smallest models a Curator runs on, with room for one more turn of tool output.
-pub const COMPACT_THRESHOLD_TOKENS: u64 = 100_000;
+/// capped, so a large scope grows its history instead. Curator models are expected to hold this
+/// much context plus one more turn of tool output.
+pub const COMPACT_THRESHOLD_TOKENS: u64 = 256_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CuratorError {

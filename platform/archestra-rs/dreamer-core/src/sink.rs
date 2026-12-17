@@ -29,6 +29,7 @@ use crate::eligibility::{
     Dismissal, Eligibility, EligibilityInput, IneligibleReason, RepoEvidence, Workflow, eligibility,
 };
 use crate::fit::{Edit, FitOutcome, FitRejection, TargetKind, TargetLedger};
+use crate::hash::sha256_hex;
 pub use crate::partition::InsightId;
 use crate::repo::{CanonicalRepo, canonical_repo};
 use crate::weight::{LineBudget, PieceFriction, Severity, Support, Weight, WeightConfig, weight};
@@ -53,14 +54,10 @@ pub struct OrgId(pub String);
 #[serde(transparent)]
 pub struct ContentHash(pub String);
 
-/// `hash(org | scope | canonical_repo | target | kind | delta)`, hex from the host's hasher.
+/// `hash(org | scope | canonical_repo | target | kind | delta)`, SHA-256 hex.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Fingerprint(pub String);
-
-/// SHA-256 (hex) in production, `crate::sha256_hex`; a parameter so the fingerprints stay
-/// readable in tests.
-pub type Hasher = fn(&[u8]) -> String;
 
 /// A path relative to the repository root: no leading `/` or `~`, no `.`/`..` or empty
 /// segments, no backslashes, no drive letter. A host checkout path never parses as one.
@@ -520,8 +517,7 @@ impl fmt::Display for ScopeKey {
     }
 }
 
-/// D25: one intent per (scope, repo, kind, physical destination, topic), hashed by the
-/// sink's hasher. The topic is the draft's verified grounding facts, so two rules on different
+/// D25: one intent per (scope, repo, kind, physical destination, topic), SHA-256 hashed. The topic is the draft's verified grounding facts, so two rules on different
 /// facts of the same rule file are two intents.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -1198,7 +1194,6 @@ pub fn submit(
     resolved: &Resolved,
     ledger: &mut SinkLedger,
     ctx: &BatchContext,
-    hasher: Hasher,
 ) -> Result<Routed, Rejected> {
     let fresh = resolve_for(
         &draft.target,
@@ -1278,7 +1273,7 @@ pub fn submit(
         .canonical_repo
         .as_ref()
         .map_or("", CanonicalRepo::as_str);
-    let fingerprint = Fingerprint(hasher(&preimage(&[
+    let fingerprint = Fingerprint(sha256_hex(&preimage(&[
         &ctx.org.0,
         &fresh.scope.to_string(),
         repo_key,
@@ -1313,7 +1308,7 @@ pub fn submit(
     }
     Ok(Routed {
         change: draft.change,
-        intent_key: IntentKey(hasher(&preimage(&[
+        intent_key: IntentKey(sha256_hex(&preimage(&[
             &fresh.scope.to_string(),
             repo_key,
             &target_key,
@@ -1738,17 +1733,6 @@ mod tests {
     const SKILL: &str = ".agents/skills/archestra-merge-queue/SKILL.md";
     const REFERENCE: &str = ".agents/skills/archestra-merge-queue/references/ci.md";
 
-    /// Deterministic stand-in for the host's SHA-256: the sink only needs equal inputs to
-    /// give equal outputs.
-    fn fnv(bytes: &[u8]) -> String {
-        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-        for b in bytes {
-            hash ^= u64::from(*b);
-            hash = hash.wrapping_mul(0x0100_0000_01b3);
-        }
-        format!("{hash:016x}")
-    }
-
     fn repo() -> CanonicalRepo {
         canonical_repo(REPO_REMOTE).unwrap()
     }
@@ -1792,7 +1776,7 @@ mod tests {
                 path: rp(path),
             },
             text: text.into(),
-            hash: ContentHash(fnv(text.as_bytes())),
+            hash: ContentHash(sha256_hex(text.as_bytes())),
             protected: vec![],
         }
     }
@@ -1914,7 +1898,7 @@ mod tests {
     ) -> Result<Routed, Rejected> {
         let resolved = resolve(&d.target, &d.citations, ledger, ctx)
             .map_err(|abstain| Rejected::Abstained { abstain })?;
-        submit(d, &resolved, ledger, ctx, fnv)
+        submit(d, &resolved, ledger, ctx)
     }
 
     fn abstained(r: Result<Routed, Rejected>) -> Abstain {
@@ -2500,7 +2484,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            submit(&d, &other, &mut SinkLedger::default(), &ctx, fnv),
+            submit(&d, &other, &mut SinkLedger::default(), &ctx),
             Err(Rejected::ResolutionMismatch)
         );
     }

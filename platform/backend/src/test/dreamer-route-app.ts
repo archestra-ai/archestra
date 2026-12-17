@@ -65,7 +65,7 @@ export interface DreamerTestApp {
   }): Promise<string>;
   /**
    * A proposal as the job writes it. Without `citations` it is one from
-   * before snapshots (null), whose audience is read from its links.
+   * before snapshots (null), whose citations are read from its links.
    */
   makeProposal(params: {
     runId: string;

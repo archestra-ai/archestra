@@ -38,8 +38,8 @@ const dreamerProposalsTable = pgTable(
     sessionsN: integer("sessions_n").notNull(),
     sessionsM: integer("sessions_m").notNull(),
     /**
-     * The pieces the proposal rests on, as written; its audience comes from
-     * them. Null until snapshotted, `[]` once all are retracted.
+     * The pieces the proposal rests on, as written; its live citations and
+     * people count come from them. Null until snapshotted, `[]` once all are retracted.
      */
     citations: jsonb("citations").$type<DreamerCitation[]>(),
     /** The proposal's identity across runs, for superseding it. */

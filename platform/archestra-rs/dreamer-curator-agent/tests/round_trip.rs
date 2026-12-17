@@ -226,7 +226,7 @@ fn a_prompt_over_the_threshold_compacts_through_the_relay() {
             json!({
                 "content": "",
                 "toolCalls": [{"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}}],
-                "usage": {"inputTokens": 150_000, "outputTokens": 5}
+                "usage": {"inputTokens": 300_000, "outputTokens": 5}
             }),
             json!({
                 "content": "<summary>Read README.md: tests run with make test-db.</summary>",

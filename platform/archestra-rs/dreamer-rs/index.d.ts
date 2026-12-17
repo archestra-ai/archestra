@@ -102,9 +102,6 @@ export declare function readClaudeCodeSession(id: string, file: Buffer): string
 /** The `Entry[]` JSON of a `Record`, with an `EntryOrigin` JSON. */
 export declare function recordEntries(recordJson: string, originJson: string): string
 
-/** The version of the Miner's session renderer; part of `minerVersion`. */
-export declare function rendererVersion(): number
-
 /**
  * The `Session[]` JSON of a `Session` JSON cut at its compactions: each piece is a session of
  * its own, the first with the session's id, piece `n` after it with `<id>-c<n>`.

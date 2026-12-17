@@ -209,7 +209,7 @@ impl ScopeHost {
             );
         };
         self.index_grounding(&draft);
-        match sink::submit(&draft, &resolved, &mut self.ledger, &self.ctx, sha256_hex) {
+        match sink::submit(&draft, &resolved, &mut self.ledger, &self.ctx) {
             Ok(routed) => {
                 let proposal_ref = routed.fingerprint.0.chars().take(12).collect();
                 self.log.routed.push(routed);

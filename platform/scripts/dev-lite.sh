@@ -653,6 +653,10 @@ start_backend() {
   local kubeconfig="${ARCHESTRA_DEV_LITE_KUBECONFIG:-$(env_value ARCHESTRA_ORCHESTRATOR_KUBECONFIG)}"
   if on_shared_machine || [ ! -f "$kubeconfig" ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
+  elif [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
+    # Given on this command (a reload or a resume writes no .env): the
+    # backend uses the kubeconfig that was checked.
+    frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$(printf '%q' "$ARCHESTRA_DEV_LITE_KUBECONFIG")"
   fi
   if [ "$(frontend_mode)" = lazy ]; then
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=$(printf '%q' "bash $(printf '%q' "$SCRIPT_DIR/dev-lite.sh") frontend start")"

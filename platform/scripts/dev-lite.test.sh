@@ -223,7 +223,9 @@ check "a lazy frontend is served once the backend runs" test "$(ALIVE=backend; e
 check "without a cluster the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
 given_kubeconfig="$ARCHESTRA_DEV_LITE_STATE_DIR/given.kubeconfig"
 : > "$given_kubeconfig"
-check "with a kubeconfig given the orchestrator setting is left to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$(ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" backend_start lazy)"
+out="$(ARCHESTRA_DEV_LITE_KUBECONFIG="$given_kubeconfig" backend_start lazy)"
+check "with a kubeconfig given the orchestrator stays on" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$out"
+check "and the backend uses the kubeconfig that was checked, also on a reload" grep -q "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=$given_kubeconfig" <<<"$out"
 check "a given kubeconfig that does not exist turns it off" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(ARCHESTRA_DEV_LITE_KUBECONFIG=/no/such/kubeconfig backend_start lazy)"
 # reload and resume start the backend with no ARCHESTRA_DEV_LITE_KUBECONFIG:
 # the kubeconfig that `up` wrote to .env decides.

@@ -979,6 +979,133 @@ requires = { attention = ["blocked"] }
     }
   });
 
+  test("a move stops before it takes the server's rules out of the policy it left when someone else changed the policy it had just copied them into: the rules stay where they were, from another environment's policy or from the policy itself", async ({
+    makeOrganization,
+    makeUser,
+    makeMember,
+    makeTeam,
+  }) => {
+    config.openappa.enabled = true;
+    const org = await makeOrganization();
+    const admin = await makeUser();
+    await makeMember(admin.id, org.id, { role: "admin" });
+    const payments = await makeTeam(org.id, admin.id, { name: "Payments" });
+    const team = { organizationId: org.id, teamId: payments.id };
+    const [explore, launch] = await Promise.all(
+      ["Explore", "Launch"].map((name) =>
+        EnvironmentModel.create({ organizationId: org.id, name }),
+      ),
+    );
+    const named = await makeTeamServer({
+      ...team,
+      name: "payments_api",
+      environmentId: explore.id,
+    });
+    const builtIn = await makeTeamServer({
+      ...team,
+      name: "ledger",
+      environmentId: null,
+      tool: "read_entry",
+    });
+    const ledgerRule = `# Reading an entry changes nothing.
+[[policy.tool]]
+name = "ledger__read_entry"
+delta = {}
+`;
+    await guardrailsPolicyService.update({
+      organizationId: org.id,
+      userId: admin.id,
+      content: `${ROOT}\n${ledgerRule}`,
+      expectedRevision: 0,
+    });
+    await guardrailsPolicyService.updateLevel({
+      organizationId: org.id,
+      userId: admin.id,
+      environment: explore.id,
+      content: EXPLORE,
+      expectedRevision: 0,
+    });
+    await openappaBatteriesService.recompileOrganizations([org.id]);
+    const level = (environment: string) =>
+      guardrailsPolicyService.getLevel({
+        organizationId: org.id,
+        environment,
+      });
+    /** Someone else empties Launch's policy, which holds the copy by then. */
+    const emptied = async (copied: string) => {
+      const held = await level(launch.id);
+      expect(held.content).toContain(copied);
+      await saveLevel({
+        organizationId: org.id,
+        userId: admin.id,
+        environment: launch.id,
+        content: "",
+        expectedRevision: held.revision,
+      });
+    };
+    const saveLevel = guardrailsPolicyService.saveLevel.bind(
+      guardrailsPolicyService,
+    );
+    const update = guardrailsPolicyService.update.bind(guardrailsPolicyService);
+    const stopped = (name: string) => ({
+      state: "failed",
+      reason: `The Guardrails policy changed while ${name}'s Guardrails rules were moved along. Move them in the policy.`,
+    });
+
+    const app = await registryAs(admin, org.id);
+    try {
+      // From Explore to Launch: the copy is saved, then Explore's is cleaned.
+      const cleaned = vi
+        .spyOn(guardrailsPolicyService, "saveLevel")
+        .mockImplementation(async (params) => {
+          if (params.environment === explore.id) {
+            cleaned.mockRestore();
+            await emptied('name = "payments_api__refund_payment"');
+          }
+          return saveLevel(params);
+        });
+      const moved = await app.inject({
+        method: "PUT",
+        url: `/api/internal_mcp_catalog/${named.id}`,
+        payload: { environmentId: launch.id },
+      });
+      cleaned.mockRestore();
+      expect(moved.statusCode).toBe(200);
+      expect(moved.json()).toMatchObject({
+        environmentId: launch.id,
+        guardrailsRules: stopped("payments_api"),
+      });
+      expect((await level(explore.id)).content).toBe(EXPLORE);
+      expect((await level(launch.id)).content).toBe("");
+
+      // Out of the built-in environment: the copy is saved, then the policy
+      // itself lets the rule go.
+      const letGo = vi
+        .spyOn(guardrailsPolicyService, "update")
+        .mockImplementationOnce(async (params) => {
+          await emptied('name = "ledger__read_entry"');
+          return update(params);
+        });
+      const left = await app.inject({
+        method: "PUT",
+        url: `/api/internal_mcp_catalog/${builtIn.id}`,
+        payload: { environmentId: launch.id },
+      });
+      letGo.mockRestore();
+      expect(left.statusCode).toBe(200);
+      expect(left.json()).toMatchObject({
+        environmentId: launch.id,
+        guardrailsRules: stopped("ledger"),
+      });
+      expect((await guardrailsPolicyService.get(org.id)).content).toBe(
+        `${ROOT}\n${ledgerRule}`,
+      );
+      expect((await level(launch.id)).content).toBe("");
+    } finally {
+      await app.close();
+    }
+  });
+
   test("an environment is not deleted when a server's rules could not follow it to the environment its objects move to: the server goes back to its rules, the delete says why, and tried again it moves the server and its rules", async ({
     makeOrganization,
     makeUser,

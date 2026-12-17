@@ -6,7 +6,9 @@ import { type AllowedCacheKey, CacheKey, cacheManager } from "@/cache-manager";
 import { enterpriseTier } from "@/enterprise-tier";
 import logger from "@/logging";
 import EnvironmentModel from "@/models/environment";
-import GuardrailsPolicyModel from "@/models/guardrails-policy";
+import GuardrailsPolicyModel, {
+  revisionsStampAfter,
+} from "@/models/guardrails-policy";
 import InternalMcpCatalogModel, {
   catalogNameAudienceOf,
 } from "@/models/internal-mcp-catalog";
@@ -1546,6 +1548,7 @@ export async function moveServerGuardrails(
           },
         ],
         changing: `${server.name}'s Guardrails rules were moved along. Move them in the policy.`,
+        copying: true,
       });
     }
     return await savedSteps({
@@ -1600,6 +1603,7 @@ export async function moveServerGuardrails(
         },
       ],
       changing: `${server.name}'s Guardrails rules were moved along. Move them in the policy.`,
+      copying: true,
     });
   } catch (error) {
     if (!(error instanceof ApiError))
@@ -2313,51 +2317,63 @@ async function levelErrors(params: {
 
 /**
  * Save what each step plans, one text at a time and in order, and compose
- * the policy again. A step plans from the policy as it stands, so one that
- * lost the race for its text plans again on the revision that won. Null
- * when no step changed anything.
+ * the policy again. A step plans from the policy as it stands, so the first
+ * one to save plans again on the revision that won when it lost the race for
+ * its text. Null when no step changed anything.
  */
 async function savedSteps(
   params: Caller & {
     steps: ReadonlyArray<() => Promise<PolicyChange | null>>;
     /** What was being done, for when the policy kept changing under it. */
     changing: string;
+    /**
+     * A later step takes out what an earlier one copied elsewhere. Once one
+     * has saved, a document anyone else writes stops the rest: the rules
+     * never leave one text when the copy of them may be gone from the other.
+     */
+    copying?: boolean;
   },
 ): Promise<CarriedGuardrails | null> {
   const { organizationId, userId } = params;
-  let saved = false;
+  /** The policy's revisions as these steps left them, once one has saved. */
+  let own: string | null = null;
   try {
     for (const step of params.steps) {
       let settled = false;
       for (let attempt = 0; attempt < SAVE_ATTEMPTS && !settled; attempt++) {
         // Taken before the step plans: a document anyone writes between the
-        // plan and its save refuses the save, and the step plans again.
-        const stamp =
-          await GuardrailsPolicyModel.revisionsStamp(organizationId);
+        // plan and its save refuses the save.
+        const stamp: string =
+          (params.copying ? own : null) ??
+          (await GuardrailsPolicyModel.revisionsStamp(organizationId));
         const change = await step();
         if (change === null) {
           settled = true;
           break;
         }
         try {
-          if (change.environment === null)
-            await guardrailsPolicyService.update({
-              organizationId,
-              userId,
-              content: change.content,
-              expectedRevision: change.revision,
-              revisionsStamp: stamp,
-            });
-          else
-            await guardrailsPolicyService.saveLevel({
-              organizationId,
-              userId,
-              environment: change.environment,
-              content: change.content,
-              expectedRevision: change.revision,
-              revisionsStamp: stamp,
-            });
-          saved = true;
+          const written =
+            change.environment === null
+              ? await guardrailsPolicyService.update({
+                  organizationId,
+                  userId,
+                  content: change.content,
+                  expectedRevision: change.revision,
+                  revisionsStamp: stamp,
+                })
+              : await guardrailsPolicyService.saveLevel({
+                  organizationId,
+                  userId,
+                  environment: change.environment,
+                  content: change.content,
+                  expectedRevision: change.revision,
+                  revisionsStamp: stamp,
+                });
+          own = revisionsStampAfter(stamp, {
+            environmentRef:
+              "environmentRef" in written ? written.environmentRef : null,
+            revision: written.revision,
+          });
           settled = true;
         } catch (error) {
           if (
@@ -2365,6 +2381,11 @@ async function savedSteps(
             error.internalCode !== GUARDRAILS_REVISION_CONFLICT
           )
             throw error;
+          if (params.copying && own !== null)
+            throw new ApiError(
+              409,
+              `The Guardrails policy changed while ${params.changing}`,
+            );
         }
       }
       if (!settled)
@@ -2374,10 +2395,10 @@ async function savedSteps(
         );
     }
   } finally {
-    if (saved)
+    if (own !== null)
       await openappaBatteriesService.recompileOrganizations([organizationId]);
   }
-  return saved ? { state: "applied" } : null;
+  return own !== null ? { state: "applied" } : null;
 }
 
 /**

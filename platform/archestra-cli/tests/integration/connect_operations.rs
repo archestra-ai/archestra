@@ -1641,7 +1641,7 @@ fn a_refused_reconnect_is_a_first_time() {
         assert!(world.receipt().is_none(), "{status}");
         assert!(world.cursor().is_some(), "{status}");
         assert!(
-            text.contains("Claude Code needs your approval again: connect it from Clients.")
+            text.contains("Claude Code needs your approval again: connect it on the Connect page.")
                 || text.contains("needs your approval again"),
             "{status}: {text}"
         );

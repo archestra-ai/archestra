@@ -7,7 +7,7 @@
 //! submenu of their app ([`super::status`]); the step that waits for the
 //! person (the code of the approval, the sign-in) is a notification too.
 //!
-//! The seams are traits ([`Program`], [`Desktop`], [`AtLogin`]), so that
+//! The seams are traits ([`Program`], [`Desktop`]), so that
 //! the tests run every action with recorders on every system.
 
 use std::collections::HashMap;
@@ -28,9 +28,7 @@ use crate::connect::paths::Environment;
 use crate::connect::plan::PROGRAM_VERSION;
 use crate::connect::status::{self as setup, AppStatus as Setup};
 use crate::connect::{receipt, remembered};
-use crate::contexts::{
-    self, BridgeControl, Context, ContextError, context_file, names, same_address,
-};
+use crate::contexts::{self, Context, ContextError, context_file, names, same_address};
 use crate::links::{self, Intent};
 use crate::{layout, program};
 
@@ -280,12 +278,6 @@ pub trait Program {
     }
 }
 
-/// The start of the tray icon at login.
-pub trait AtLogin {
-    fn is_on(&self) -> bool;
-    fn set(&self, on: bool) -> Result<(), String>;
-}
-
 /// Stops a run: by a click on Cancel, or when its time is up.
 #[derive(Debug, Clone, Default)]
 pub struct Cancel {
@@ -345,7 +337,7 @@ enum Job {
         part: crate::connect::plan::Part,
         on: bool,
     },
-    /// A start, a stop, or a change of the start at login.
+    /// A start or a stop of the MCP bridge.
     Bridge,
     /// A deployment connects or disconnects, with its clients and its MCP
     /// bridge.
@@ -640,46 +632,7 @@ pub struct Seams<'a> {
     pub runner: &'a dyn CommandRunner,
     pub program: &'a dyn Program,
     pub desktop: &'a dyn Desktop,
-    pub at_login: &'a dyn AtLogin,
     pub runs: &'a Runs,
-}
-
-/// "Start at login" is one switch for everything: `archestra` in the
-/// background, which runs the MCP bridge, is in the start at login when the
-/// tray icon is (`on`), and out of it when the tray icon is not.
-///
-/// The tray icon calls this at its start and after each run. The first link
-/// of a computer puts `archestra` there by itself. A deployment that this
-/// computer is not linked to has no MCP bridge: nothing to do. Nothing
-/// changes while a run moves the MCP bridge: that run ends with this call.
-pub fn keep_bridge_login(home: &Path, on: bool, bridge: &dyn BridgeControl, runs: &Runs) {
-    if runs.switching() || runs.bridge() {
-        return;
-    }
-    let Ok(contexts) = contexts::load(home).ready() else {
-        return;
-    };
-    let linked = contexts
-        .current()
-        .and_then(|context| context.bridge_config_path(home))
-        .is_some_and(|config| config.is_file());
-    if !linked {
-        return;
-    }
-    let Ok(status) = bridge.status(home) else {
-        return;
-    };
-    if status.auto_start == on {
-        return;
-    }
-    let changed = if on {
-        bridge.enable(home)
-    } else {
-        bridge.disable(home).map(drop)
-    };
-    if let Err(error) = changed {
-        tracing::warn!(%error, on, "the start at login of the MCP bridge did not follow the tray icon");
-    }
 }
 
 /// What the tray icon does after an action.
@@ -760,12 +713,6 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
             Cancel::after(BRIDGE_START_LIMIT),
             seams,
         ),
-        Action::StopBridge => bridge(
-            "stop",
-            "The MCP bridge did not stop.",
-            Cancel::default(),
-            seams,
-        ),
         Action::Install { app } => {
             if let Some(page) = crate::connect::apps::install_page(app) {
                 open_page(page, seams);
@@ -780,14 +727,6 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
         Action::Update => return update(seams),
         Action::CheckForUpdates => return check_for_updates(seams),
         Action::UploadSessions => sessions::upload(seams),
-        Action::AtLogin { on } => {
-            if let Err(error) = seams.at_login.set(*on) {
-                let change = if *on { "on" } else { "off" };
-                seams.desktop.notify(Notice::warning(format!(
-                    "The start at login could not be turned {change}: {error}."
-                )));
-            }
-        }
         Action::SignInAccount => match current(home) {
             // Its window shows the approval and then each client.
             Some(context) => {
@@ -2319,14 +2258,12 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::bridge::autostart::MemoryRunKey;
     use crate::connect::command::{CommandEnv, CommandOutput};
     use crate::connect::paths::Paths;
     use crate::connect::receipt::{
         PART_DONE, PartStatus, RECEIPT_FORMAT, Receipt, SIGN_IN_NEEDED, SIGNED_IN, SignInStatus,
     };
     use crate::contexts::Contexts;
-    use crate::tray::login::TrayLogin;
     use crate::tray::status::View;
 
     #[test]
@@ -2942,7 +2879,6 @@ mod tests {
     struct Test {
         env: Environment,
         runs: Runs,
-        login: TrayLogin<MemoryRunKey>,
     }
 
     impl Test {
@@ -2950,7 +2886,6 @@ mod tests {
             Self {
                 env: Environment::new(home),
                 runs: Runs::default(),
-                login: TrayLogin::new(MemoryRunKey::default(), home.join("archestra.exe")),
             }
         }
 
@@ -2960,7 +2895,6 @@ mod tests {
                 runner: &NoCommands,
                 program,
                 desktop: person,
-                at_login: &self.login,
                 runs: &self.runs,
             }
         }
@@ -3697,7 +3631,7 @@ mod tests {
         r#"{"event":"part","app":"codex","part":"tools","state":"done"}"#,
         r#"{"event":"signIn","app":"codex","state":"skipped","detail":"Use Sign in to the MCP gateway in the menu."}"#,
         r#"{"event":"app","app":"codex","state":"connected"}"#,
-        r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it from Clients."}"#,
+        r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it on the Connect page."}"#,
         r#"{"event":"line","level":"say","text":""}"#,
         r#"{"event":"line","level":"say","text":"Connected to `staging` (`https://staging.example.com`). Commands use it from now on."}"#,
         r#"{"event":"end","code":0}"#,
@@ -3809,7 +3743,7 @@ mod tests {
         assert_eq!(
             last.body.as_deref(),
             Some(
-                "Cursor needs your approval again: connect it from Clients. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
+                "Cursor needs your approval again: connect it on the Connect page. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
             )
         );
         // No approval was asked for: the window has no row for one.
@@ -4061,136 +3995,29 @@ mod tests {
     }
 
     #[test]
-    fn the_bridge_starts_and_stops_with_its_commands() {
+    fn the_bridge_starts_with_its_command() {
         let home = home();
         let test = Test::new(home.path());
         let program = Scripted::new(home.path())
             .then(|_, cancel: &Cancel| {
-                // A start has a time limit; a stop has none.
+                // A start has a time limit.
                 assert!(cancel.deadline.is_some());
                 said(
                     0,
                     &["Your device is connected and the MCP bridge runs in the background."],
                 )
             })
-            .then(|_, cancel: &Cancel| {
-                assert!(cancel.deadline.is_none());
-                said(0, &["Stopped the MCP bridge."])
-            })
             .then(|_, _| said(1, &["!the MCP bridge is not set up on this device"]));
         let person = Person::default();
         let seams = test.seams(&program, &person);
         perform(&Action::StartBridge, &seams);
-        perform(&Action::StopBridge, &seams);
         perform(&Action::StartBridge, &seams);
-        assert_eq!(
-            program.runs(),
-            ["bridge start", "bridge stop", "bridge start"]
-        );
-        // A start and a stop show in the menu: only a failure is a
-        // notification.
+        assert_eq!(program.runs(), ["bridge start", "bridge start"]);
+        // A start shows in the menu: only a failure is a notification.
         assert_eq!(
             person.texts(),
             ["the MCP bridge is not set up on this device"]
         );
-    }
-
-    /// The MCP bridge as the OS has it, and what was asked of it.
-    #[derive(Default)]
-    struct Login {
-        at_login: std::cell::Cell<bool>,
-        asked: std::cell::RefCell<Vec<&'static str>>,
-    }
-
-    impl BridgeControl for Login {
-        fn status(&self, _: &Path) -> Result<crate::bridge::autostart::Status, String> {
-            Ok(crate::bridge::autostart::Status {
-                running: false,
-                auto_start: self.at_login.get(),
-            })
-        }
-        fn disable(&self, _: &Path) -> Result<bool, String> {
-            self.asked.borrow_mut().push("disable");
-            Ok(self.at_login.replace(false))
-        }
-        fn enable(&self, _: &Path) -> Result<(), String> {
-            self.asked.borrow_mut().push("enable");
-            self.at_login.set(true);
-            Ok(())
-        }
-        fn start(&self, _: &Path, _: &Path) -> Result<(), String> {
-            unreachable!("the start at login starts nothing")
-        }
-    }
-
-    /// "Start at login" is one switch: `archestra` in the background, which
-    /// runs the MCP bridge, is in the start at login when the tray icon is,
-    /// and only then. A deployment that this computer is not linked to has
-    /// no MCP bridge, and a run that moves the MCP bridge is left alone.
-    #[test]
-    fn the_mcp_bridge_starts_at_login_when_the_tray_icon_does() {
-        let home = home();
-        let runs = Runs::default();
-        let bridge = Login::default();
-        let asked = |bridge: &Login| std::mem::take(&mut *bridge.asked.borrow_mut());
-
-        // Not linked: nothing to put there.
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert!(asked(&bridge).is_empty());
-
-        // Linked: the MCP bridge follows the tray icon, and is asked only
-        // when it differs.
-        let mut contexts = contexts::load(home.path()).ready().expect("contexts");
-        let id = contexts.current.clone().expect("current");
-        let context = contexts.by_id_mut(&id).expect("acme");
-        context.bridge_config = Some(context.new_bridge_config());
-        let config = context.bridge_config_path(home.path()).expect("config");
-        contexts::save(home.path(), &contexts).expect("contexts");
-        std::fs::create_dir_all(config.parent().expect("folder")).expect("folder");
-        std::fs::write(&config, "linked").expect("config");
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert_eq!(asked(&bridge), ["enable"]);
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert!(asked(&bridge).is_empty());
-        keep_bridge_login(home.path(), false, &bridge, &runs);
-        assert_eq!(asked(&bridge), ["disable"]);
-        keep_bridge_login(home.path(), false, &bridge, &runs);
-        assert!(asked(&bridge).is_empty());
-
-        // A run moves the MCP bridge: it is left alone until the run ends.
-        {
-            let _running = runs.begin(Job::Bridge, Cancel::default()).expect("a run");
-            keep_bridge_login(home.path(), true, &bridge, &runs);
-            assert!(asked(&bridge).is_empty());
-        }
-        {
-            let _running = runs.begin(Job::Switch, Cancel::default()).expect("a run");
-            keep_bridge_login(home.path(), true, &bridge, &runs);
-            assert!(asked(&bridge).is_empty());
-        }
-
-        // Disconnected: `archestra` in the background still updates the
-        // program, so it follows the switch as well.
-        contexts.disconnected = true;
-        contexts::save(home.path(), &contexts).expect("contexts");
-        keep_bridge_login(home.path(), true, &bridge, &runs);
-        assert_eq!(asked(&bridge), ["enable"]);
-    }
-
-    #[test]
-    fn the_login_toggle_writes_and_deletes_the_run_value() {
-        let home = home();
-        let test = Test::new(home.path());
-        let program = Scripted::new(home.path());
-        let person = Person::default();
-        let seams = test.seams(&program, &person);
-
-        perform(&Action::AtLogin { on: true }, &seams);
-        assert!(test.login.is_on());
-        perform(&Action::AtLogin { on: false }, &seams);
-        assert!(!test.login.is_on());
-        assert!(program.runs().is_empty());
-        assert!(person.notices().is_empty());
     }
 
     /// An app that this computer does not have opens the page of its maker;

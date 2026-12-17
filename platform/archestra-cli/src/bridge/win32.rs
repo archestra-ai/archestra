@@ -56,7 +56,7 @@ pub(crate) fn has_output() -> bool {
 }
 
 /// Windows started this process with no terminal: for a link, a
-/// double-click, or the start at login. It has a console of its own that no
+/// double-click, or the `Run` value of an older program at login. It has a console of its own that no
 /// terminal shares (Windows before 11 version 24H2), or no console and
 /// nothing that reads its output.
 pub(crate) fn started_without_terminal() -> bool {

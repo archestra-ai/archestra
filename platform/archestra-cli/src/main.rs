@@ -2,8 +2,7 @@
 //! computer. `archestra install`, `archestra connect` and `archestra
 //! disconnect` for the apps, `archestra context` for the Archestras it
 //! knows, the actions of the MCP bridge (`archestra bridge start`, `stop`,
-//! `status`), `archestra enable-auto-start`, `archestra disable-auto-start`,
-//! `archestra tray`, `archestra setup`, `archestra update` and `archestra
+//! `status`), `archestra tray`, `archestra setup`, `archestra update` and `archestra
 //! uninstall`, and `archestra sessions` for the upload of Claude Code
 //! sessions. Where rooms are on, also `archestra rooms`. The OS runs
 //! `archestra background`.
@@ -241,8 +240,6 @@ fn main() -> ExitCode {
         },
         Command::BridgeStop => or_report(bridge::stop::run()),
         Command::BridgeStatus => or_report(bridge::status::run()),
-        Command::EnableAutoStart => or_report(bridge::at_login::enable()),
-        Command::DisableAutoStart => or_report(bridge::at_login::disable()),
         Command::Context {
             command,
             events,

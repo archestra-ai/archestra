@@ -50,7 +50,7 @@ use crate::contexts::{self, BridgeControl, Context, line, same_address};
 /// What a run says of a client whose kept setup the deployment no longer
 /// gives: the person approves it again, with a connect of that client.
 pub(super) fn needs_approval(label: &str) -> String {
-    format!("{label} needs your approval again: connect it from Clients.")
+    format!("{label} needs your approval again: connect it on the Connect page.")
 }
 
 /// A client of a run.

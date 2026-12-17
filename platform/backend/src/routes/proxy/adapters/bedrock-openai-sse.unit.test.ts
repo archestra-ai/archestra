@@ -236,6 +236,8 @@ describe("sse encoder — events", () => {
 });
 
 describe("sse encoder — usage", () => {
+  const usageCtx = { ...ctx, includeUsageInStream: true };
+
   test("metadata.usage is suppressed when includeUsageInStream=false", () => {
     const enc = createConverseToOpenaiSseEncoder(ctx);
     const bytes = enc.encodeBedrockEvent(
@@ -247,13 +249,18 @@ describe("sse encoder — usage", () => {
       }),
     );
     expect(bytes).toBeNull();
+    enc.encodeBedrockEvent(chunk({ messageStop: { stopReason: "end_turn" } }));
+    const events = parseSseChunks(enc.formatEnd());
+    expect(events).toHaveLength(2);
+    expect(events[0]).not.toHaveProperty("usage");
+    expect(events[1]).toBe("[DONE]");
   });
 
-  test("metadata.usage emits a usage-only chunk when includeUsageInStream=true", () => {
-    const enc = createConverseToOpenaiSseEncoder({
-      ...ctx,
-      includeUsageInStream: true,
-    });
+  test("with includeUsageInStream=true, usage is the last chunk: after the finish reason, before [DONE]", () => {
+    const enc = createConverseToOpenaiSseEncoder(usageCtx);
+    enc.encodeBedrockEvent(chunk({ messageStop: { stopReason: "end_turn" } }));
+    // Converse sends usage after messageStop; OpenAI sends it after the
+    // finish reason, so the encoder holds it rather than emitting it here.
     const bytes = enc.encodeBedrockEvent(
       chunk({
         metadata: {
@@ -262,11 +269,78 @@ describe("sse encoder — usage", () => {
         },
       }),
     );
-    const [c] = parseSseChunks(bytes) as Array<Record<string, unknown>>;
-    expect(c).toMatchObject({
+    expect(bytes).toBeNull();
+
+    const events = parseSseChunks(enc.formatEnd());
+    expect(events).toHaveLength(3);
+    expect(events[0]).toMatchObject({ choices: [{ finish_reason: "stop" }] });
+    expect(events[1]).toEqual({
+      id: "chatcmpl-test",
+      object: "chat.completion.chunk",
+      created: 1_700_000_000,
+      model: "zai.glm-4.7",
       choices: [],
       usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
     });
+    expect(events[2]).toBe("[DONE]");
+  });
+
+  test("usage chunk reports cache reads and writes inside prompt_tokens", () => {
+    const enc = createConverseToOpenaiSseEncoder(usageCtx);
+    enc.encodeBedrockEvent(chunk({ messageStop: { stopReason: "end_turn" } }));
+    enc.encodeBedrockEvent(
+      chunk({
+        metadata: {
+          usage: {
+            inputTokens: 12,
+            outputTokens: 3,
+            totalTokens: 9015,
+            cacheReadInputTokens: 8000,
+            cacheWriteInputTokens: 1000,
+            cacheDetails: [{ ttl: "1h", inputTokens: 1000 }],
+          },
+          metrics: { latencyMs: 0 },
+        },
+      }),
+    );
+    const [, usageChunk] = parseSseChunks(enc.formatEnd()) as Array<
+      Record<string, unknown>
+    >;
+    expect(usageChunk.usage).toEqual({
+      prompt_tokens: 9012,
+      completion_tokens: 3,
+      total_tokens: 9015,
+      prompt_tokens_details: {
+        cached_tokens: 8000,
+        cache_write_tokens: 1000,
+        cache_write_1h_tokens: 1000,
+      },
+    });
+  });
+
+  test("a refusal still ends with the usage chunk", () => {
+    const enc = createConverseToOpenaiSseEncoder(usageCtx);
+    enc.encodeBedrockEvent(chunk({ messageStop: { stopReason: "tool_use" } }));
+    enc.encodeBedrockEvent(
+      chunk({
+        metadata: {
+          usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+          metrics: { latencyMs: 0 },
+        },
+      }),
+    );
+    const refusal = parseSseChunks(enc.formatCompleteText("Blocked"));
+    expect(refusal.at(-1)).toMatchObject({
+      choices: [{ finish_reason: "stop" }],
+    });
+    const end = parseSseChunks(enc.formatEnd());
+    expect(end).toEqual([
+      expect.objectContaining({
+        choices: [],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }),
+      "[DONE]",
+    ]);
   });
 });
 

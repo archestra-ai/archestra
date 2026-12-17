@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import { createFastifyInstance } from "@/fastify-instance";
-import { ModelModel } from "@/models";
+import { InteractionModel, ModelModel } from "@/models";
 import { afterEach, beforeEach, describe, expect, test } from "@/test";
 import { makePassthroughCredential } from "@/test/llm-proxy-credentials";
 import { bedrockAdapterFactory } from "../adapters/bedrock";
@@ -568,6 +568,176 @@ describe("/v1/bedrock/openai/chat/completions — streaming", () => {
     expect((finish as any).choices[0].finish_reason).toBe("tool_calls");
 
     expect(events[events.length - 1]).toBe("[DONE]");
+  });
+});
+
+describe("/v1/bedrock/openai/chat/completions — streamed usage", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const usage = {
+    inputTokens: 12,
+    outputTokens: 3,
+    totalTokens: 9015,
+    cacheReadInputTokens: 8000,
+    cacheWriteInputTokens: 1000,
+  };
+
+  function mockToolCallStream() {
+    vi.spyOn(bedrockAdapterFactory, "createClient").mockImplementation(
+      () =>
+        ({
+          converse: async () => ({}) as never,
+          converseStream: async () =>
+            asyncIterable([
+              { messageStart: { role: "assistant" } },
+              {
+                contentBlockDelta: {
+                  contentBlockIndex: 0,
+                  delta: { text: "Calling it." },
+                },
+              },
+              { contentBlockStop: { contentBlockIndex: 0 } },
+              {
+                contentBlockStart: {
+                  contentBlockIndex: 1,
+                  start: { toolUse: { toolUseId: "t_1", name: "do_thing" } },
+                },
+              },
+              {
+                contentBlockDelta: {
+                  contentBlockIndex: 1,
+                  delta: { toolUse: { input: '{"a":1}' } },
+                },
+              },
+              { contentBlockStop: { contentBlockIndex: 1 } },
+              { messageStop: { stopReason: "tool_use" } },
+              { metadata: { usage, metrics: { latencyMs: 10 } } },
+            ]),
+        }) as never,
+    );
+  }
+
+  async function streamTurn(
+    fixtures: {
+      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
+      makeAgent: any;
+      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
+      makeMember: any;
+      // oxlint-disable-next-line typescript/no-explicit-any -- test fixtures
+      makeUser: any;
+    },
+    streamOptions?: { include_usage: boolean },
+  ) {
+    mockToolCallStream();
+    const app = createFastifyApp();
+    await app.register(bedrockOpenaiProxyRoutes);
+    const agent = await fixtures.makeAgent({ name: "bedrock-openai-usage" });
+    const owner = await fixtures.makeUser();
+    await fixtures.makeMember(owner.id, agent.organizationId);
+    const passthroughKey = await makePassthroughCredential({
+      organizationId: agent.organizationId,
+      ownerId: owner.id,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: `/v1/bedrock/openai/${agent.id}/chat/completions`,
+      headers: { ...HEADERS, "x-archestra-virtual-key": passthroughKey },
+      payload: {
+        model: "zai.glm-4.7",
+        messages: [{ role: "user", content: "do the thing" }],
+        tools: [
+          {
+            type: "function",
+            function: {
+              name: "do_thing",
+              parameters: { type: "object", properties: {} },
+            },
+          },
+        ],
+        stream: true,
+        ...(streamOptions ? { stream_options: streamOptions } : {}),
+      },
+    });
+    expect(response.statusCode, response.body).toBe(200);
+    return parseSseChunks(response.body) as Array<
+      Record<string, unknown> | "[DONE]"
+    >;
+  }
+
+  async function expectRecordedUsage() {
+    const logged = await InteractionModel.findAllPaginated({
+      limit: 1,
+      offset: 0,
+    });
+    expect(logged.data[0]).toMatchObject({
+      type: "bedrock:converse",
+      inputTokens: 12,
+      outputTokens: 3,
+      cacheReadTokens: 8000,
+      cacheWriteTokens: 1000,
+    });
+  }
+
+  test("include_usage sends usage as the last chunk, after the tool calls and finish reason", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const events = await streamTurn(
+      { makeAgent, makeMember, makeUser },
+      { include_usage: true },
+    );
+
+    expect(events.at(-1)).toBe("[DONE]");
+    expect(events.at(-2)).toMatchObject({
+      object: "chat.completion.chunk",
+      model: "zai.glm-4.7",
+      choices: [],
+      usage: {
+        prompt_tokens: 9012,
+        completion_tokens: 3,
+        total_tokens: 9015,
+        prompt_tokens_details: {
+          cached_tokens: 8000,
+          cache_write_tokens: 1000,
+        },
+      },
+    });
+    expect(events.at(-3)).toMatchObject({
+      choices: [{ delta: {}, finish_reason: "tool_calls" }],
+    });
+    // Only the final chunk carries usage, and the tool call reaches the client.
+    expect(
+      events.filter((e) => typeof e === "object" && "usage" in e),
+    ).toHaveLength(1);
+    expect(
+      events.some(
+        (e) =>
+          typeof e === "object" &&
+          // oxlint-disable-next-line typescript/no-explicit-any -- inspection
+          (e as any).choices?.[0]?.delta?.tool_calls?.[0]?.id === "t_1",
+      ),
+    ).toBe(true);
+
+    await expectRecordedUsage();
+  });
+
+  test("without include_usage the client gets no usage, and the turn's usage is still recorded", async ({
+    makeAgent,
+    makeMember,
+    makeUser,
+  }) => {
+    const events = await streamTurn({ makeAgent, makeMember, makeUser });
+
+    expect(events.at(-1)).toBe("[DONE]");
+    expect(events.at(-2)).toMatchObject({
+      choices: [{ finish_reason: "tool_calls" }],
+    });
+    expect(
+      events.filter((e) => typeof e === "object" && "usage" in e),
+    ).toHaveLength(0);
+
+    await expectRecordedUsage();
   });
 });
 

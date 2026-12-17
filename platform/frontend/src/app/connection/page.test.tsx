@@ -661,7 +661,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
     expectNoSignedInState();
   });
 
-  it("stays that page for a request that expired", async () => {
+  it("goes on as the usual page, with no request in its address, when the request is gone", async () => {
     mockConnected({ appSignedIn: true, clients: [] });
     api.use(
       http.get(`${origin}/api/client-connections/request-1`, () =>
@@ -670,12 +670,21 @@ describe("ConnectPage (the app's sign-in request)", () => {
     );
     render(<ConnectionPage />);
 
+    await vi.waitFor(() =>
+      expect(routerReplace).toHaveBeenCalledWith("/connection"),
+    );
+    // Signed in on another computer: the page is the signed-in one, and
+    // offers no download.
     expect(
-      await screen.findByRole("heading", {
-        name: "This sign-in request expired",
-      }),
+      await screen.findByRole("region", { name: "Your local agents" }),
     ).toBeVisible();
-    expectNoSignedInState();
+    expect(screen.getByRole("region", { name: "Your devices" })).toBeVisible();
+    expect(
+      screen.queryByRole("heading", { name: "Connection request expired" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Get the Archestra app" }),
+    ).not.toBeInTheDocument();
   });
 });
 

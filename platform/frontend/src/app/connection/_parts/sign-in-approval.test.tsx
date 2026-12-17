@@ -168,7 +168,7 @@ test("an expired request sends the person back to the app's login", async () => 
   );
   showProblem();
   expect(
-    await screen.findByText("This sign-in request expired"),
+    await screen.findByText("Connection request expired"),
   ).toBeInTheDocument();
 });
 

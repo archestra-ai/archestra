@@ -15,11 +15,12 @@
 // from before the sign-in until the person approves the request, whatever
 // their other computers are signed in to: the card asks for the approval, or
 // says why the request cannot be approved, and nothing on the page speaks of
-// connected agents.
+// connected agents. A request that is gone (answered, or past its time) is
+// no request: the address loses it, and the page is the usual one.
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { ChartColumn, Settings } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -32,7 +33,11 @@ import { AppHero } from "./_parts/app-hero";
 import { type Browse, BrowseDialog } from "./_parts/browse-dialog";
 import { DevicesTable } from "./_parts/devices-table";
 import { ReadyTiles } from "./_parts/ready-tiles";
-import type { ApprovedComputer } from "./_parts/sign-in-approval";
+import {
+  type ApprovedComputer,
+  CONNECTION_REQUEST_EXPIRED,
+  useSignInRequestProblem,
+} from "./_parts/sign-in-approval";
 import { useConnectOverview } from "./_parts/use-connect-overview";
 
 export function ConnectPage() {
@@ -53,7 +58,14 @@ export function ConnectPage() {
     // The request is answered: the address is the page's own again.
     router.replace("/connection");
   };
-  const pendingRequest = approved ? null : signInRequest;
+  // A request that is gone leaves the address: the page is the usual one,
+  // signed in or not.
+  const expired =
+    useSignInRequestProblem(signInRequest) === CONNECTION_REQUEST_EXPIRED;
+  useEffect(() => {
+    if (expired) router.replace("/connection");
+  }, [expired, router]);
+  const pendingRequest = approved || expired ? null : signInRequest;
   const signedIn =
     !pendingRequest && (overview.appSignedIn || approved !== null);
   // What the reader opened from a tile or from an agent.

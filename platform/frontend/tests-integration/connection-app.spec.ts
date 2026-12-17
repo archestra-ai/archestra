@@ -335,7 +335,7 @@ test("the app's sign-in is approved in the main card, with no setup options", as
   await expect(approval).toHaveCount(0);
 });
 
-test("a page opened for a sign-in request says nothing of what is signed in already", async ({
+test("a page opened for a request that is gone is the usual page, with no request in its address", async ({
   page,
   mswControl,
 }, testInfo) => {
@@ -345,10 +345,10 @@ test("a page opened for a sign-in request says nothing of what is signed in alre
       url: "/api/archestra-cli/connect-manifest",
       body: MANIFEST,
     },
-    // Another computer of the reader is signed in, with an agent.
+    // A computer of the reader is signed in, with an agent.
     { method: "get", url: "/api/connected-clients", body: SIGNED_IN },
     { method: "get", url: "/api/connected-devices", body: DEVICES },
-    // The request this page was opened for is gone.
+    // The request this page was opened for is gone: answered, or expired.
     {
       method: "get",
       url: "/api/client-connections/sign-in-gone",
@@ -358,27 +358,78 @@ test("a page opened for a sign-in request says nothing of what is signed in alre
   ]);
   await page.goto("/connection?platform=macos&connectRequest=sign-in-gone");
 
+  await expect(page).toHaveURL(/\/connection$/);
+  // The signed-in page: the devices and the agents, and no download.
   await expect(
-    page.getByRole("heading", { name: "This sign-in request expired" }),
+    page.getByRole("region", { name: "Your devices" }),
   ).toBeVisible();
-  // The page from before the sign-in: no agents, and tiles with no state.
   await expect(
     page.getByRole("region", { name: /^Your local agents/ }),
-  ).toHaveCount(0);
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: GET_THE_APP })).toHaveCount(0);
   await expect(
-    page.getByRole("region", { name: "What your agents get" }),
+    page.getByRole("heading", { name: "Connection request expired" }),
   ).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Your devices" })).toHaveCount(
-    0,
-  );
-  const ready = page.getByRole("region", { name: "Ready for you now" });
-  await expect(ready).toBeVisible();
-  await expect(ready).not.toContainText("Connected");
-  await expect(ready).not.toContainText("Not connected");
-  await testInfo.attach("expired-request-while-signed-in", {
+  await testInfo.attach("gone-request-while-signed-in", {
     body: await page.screenshot({ fullPage: true }),
     contentType: "image/png",
   });
+});
+
+test("a page that asks for an approval says nothing of what is signed in already", async ({
+  page,
+  mswControl,
+}) => {
+  await mswControl.registerMany([
+    {
+      method: "get",
+      url: "/api/archestra-cli/connect-manifest",
+      body: MANIFEST,
+    },
+    { method: "get", url: "/api/connected-clients", body: SIGNED_IN },
+    { method: "get", url: "/api/connected-devices", body: DEVICES },
+    {
+      method: "get",
+      url: "/api/client-connections/sign-in-2",
+      body: {
+        id: "sign-in-2",
+        clientId: "claude-code",
+        platform: "macos",
+        exclude: [],
+        gateway: null,
+        plugins: null,
+        deviceName: "home-desktop",
+        userCode: "WXYZ-2345",
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        kind: "batch",
+        signIn: true,
+        clients: [
+          {
+            clientId: "claude-code",
+            mode: "new",
+            previous: null,
+            revokedInArchestra: false,
+          },
+        ],
+      },
+    },
+  ]);
+  await page.goto("/connection?platform=macos&connectRequest=sign-in-2");
+
+  await expect(
+    page.getByRole("region", { name: "Approve the sign-in" }),
+  ).toContainText("Connect home-desktop.");
+  // The page from before the sign-in: no devices, no agents, and tiles with
+  // no state.
+  await expect(page.getByRole("region", { name: "Your devices" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("region", { name: /^Your local agents/ }),
+  ).toHaveCount(0);
+  const ready = page.getByRole("region", { name: "Ready for you now" });
+  await expect(ready).toBeVisible();
+  await expect(ready).not.toContainText("Connected");
 });
 
 test("the signed-in page starts with the reader's devices, and one Revoke ends a whole computer", async ({

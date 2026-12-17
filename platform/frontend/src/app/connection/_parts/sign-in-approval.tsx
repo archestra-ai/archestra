@@ -28,6 +28,12 @@ import { PROGRAM_NAME } from "../connect-program.utils";
 import { HEADLINE } from "./headline-slot";
 
 /**
+ * A request that is gone: answered already, or past its time. The page then
+ * goes on as the Connect page with no request.
+ */
+export const CONNECTION_REQUEST_EXPIRED = "Connection request expired";
+
+/**
  * Why a request the page was opened for cannot be approved here, as the
  * card's headline says it; null for one that can, or while it loads.
  */
@@ -36,7 +42,7 @@ export function useSignInRequestProblem(
 ): string | null {
   const request = useClientConnection(requestId ?? "");
   if (!requestId) return null;
-  if (request.isError) return "This sign-in request expired";
+  if (request.isError) return CONNECTION_REQUEST_EXPIRED;
   // Only a sign-in is approved here. An older app asks to approve each
   // agent's setup, which this page no longer does.
   if (request.data && !(request.data.kind === "batch" && request.data.signIn))

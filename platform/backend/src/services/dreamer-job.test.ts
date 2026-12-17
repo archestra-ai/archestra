@@ -61,6 +61,9 @@ beforeAll(async () => {
       "---\nname: deploy\n---\n# Deploy\n\nRun `make deploy`.\n",
     Makefile: "deploy:\n\tscripts/deploy.sh\n",
     "scripts/release.sh": "#!/bin/sh\nmake deploy-login\nmake deploy\n",
+    // Tracked files no proposal may take as its base.
+    "assets/blob.txt": "text\u0000then bytes\n",
+    "docs/huge.txt": "a line of the long file\n".repeat(12_000),
   });
   await writeFile(
     join(dir, ".gitconfig"),
@@ -1816,6 +1819,144 @@ function submit(
     },
   };
 }
+
+describe("the Curator stage, failing", () => {
+  test("a file too large or not text is no base: its target abstains", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const file = (rel_path: string) => ({ kind: "repo_file", rel_path });
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0
+        ? [
+            resolve(brief, file("assets/blob.txt")),
+            resolve(brief, file("docs/huge.txt")),
+          ]
+        : [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [blob, huge] = model.turns.at(-1)?.results ?? [];
+    expect(blob).toMatchObject({ status: "abstain" });
+    expect(String(blob.reason)).toMatch(/^base_not_text\b/);
+    expect(huge).toMatchObject({ status: "abstain" });
+    expect(String(huge.reason)).toMatch(/^base_too_large\b/);
+  });
+
+  test("evidence older than the window adds no piece, day or person", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    await world.record({
+      user: world.bob,
+      sessionId: "dddd4444-0004",
+      day: daysAgo(120),
+      what: "The deploy login expired long ago",
+    });
+    const model = serveModel();
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const [insight] = await db.select().from(schema.dreamerInsightsTable);
+    const grouped = await db
+      .select()
+      .from(schema.dreamerInsightEntriesTable)
+      .where(eq(schema.dreamerInsightEntriesTable.insightId, insight.id));
+    expect(grouped).toHaveLength(4);
+    const brief = model.turns[0]?.brief;
+    const evidence = brief?.insights.flatMap((i) => i.evidence) ?? [];
+    expect(evidence).toHaveLength(3);
+    expect(evidence.every((e) => !e.piece.startsWith("dddd4444"))).toBe(true);
+    const [proposal] = await db.select().from(schema.dreamerProposalsTable);
+    expect(proposal).toMatchObject({ sessionsN: 3 });
+    expect(proposal.citations).toHaveLength(3);
+  });
+
+  test("when no scope's agent finishes, the run fails and says why", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    serveModel((_, model) => {
+      if (model === MODEL) throw new Error("the provider is down");
+      return undefined;
+    });
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "failed" });
+    expect(row.error).toBe("The curator could not finish: a model call failed");
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+  });
+
+  test("a model answer cut at its output limit runs none of its calls", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const model = serveModel();
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if ((await modelOf(request)) !== MODEL) return;
+        const turn = agentTurn((await request.json()) as ProviderRequest);
+        model.turns.push(turn);
+        const answer = (await toolCalls(turn.n, proposeRule(turn)).json()) as {
+          choices: Array<{ finish_reason: string }>;
+        };
+        answer.choices[0].finish_reason = "length";
+        return HttpResponse.json(answer);
+      }),
+    );
+
+    const id = await world.run();
+
+    const row = await runRow(id);
+    expect(row).toMatchObject({ status: "failed" });
+    expect(row.error).toBe(
+      "The curator could not finish: a model answer was cut short",
+    );
+    expect(model.turns).toHaveLength(1);
+    expect(await db.select().from(schema.dreamerProposalsTable)).toEqual([]);
+  });
+});
 
 describe("the Curator stage, resumed", () => {
   test("a run stopped between resolving a target and proposing for it proposes against the same base", async ({

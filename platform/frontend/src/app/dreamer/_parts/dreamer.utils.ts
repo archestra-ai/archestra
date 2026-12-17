@@ -60,7 +60,9 @@ export function runStatusLabel(run: DreamerRun): string {
     run.sessions === null
       ? null
       : `${run.sessions} ${run.sessions === 1 ? "session" : "sessions"}`;
-  return [step, calls, sessions].filter(Boolean).join(" · ");
+  // A done run keeps a note of what it could not finish.
+  const notice = run.status === "done" ? run.error : null;
+  return [step, calls, sessions, notice].filter(Boolean).join(" · ");
 }
 
 /** A session day (`YYYY-MM-DD`) or a timestamp as "3 Dec". */

@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nitpicker_agent::tools::{GlobTool, GrepTool, ReadFileTool, Tool};
+use nitpicker_agent::tools::{GrepTool, ReadFileTool, Tool};
 use rig_core::completion::ToolDefinition;
 use rig_core::completion::message::ToolName;
 use serde::Serialize;
@@ -27,6 +27,7 @@ pub const FINISH_TOOL: &str = "finish_curation";
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 const GIT_LOG_DEFAULT_COUNT: u64 = 20;
 const GIT_LOG_MAX_COUNT: u64 = 50;
+const GLOB_MAX_RESULTS: usize = 200;
 const SHALLOW_NOTE: &str = "Note: the checkout is a shallow clone; history before its oldest commit is unknown, not absent.";
 
 type ToolFuture = Pin<Box<dyn std::future::Future<Output = eyre::Result<String>> + Send>>;
@@ -76,7 +77,9 @@ pub fn build_tools(
         tools.extend([
             Arc::new(ReadFileTool) as Arc<dyn Tool>,
             Arc::new(GrepTool),
-            Arc::new(GlobTool),
+            Arc::new(GlobTool {
+                root: checkout.root.clone(),
+            }),
             Arc::new(GitLogTool {
                 checkout: checkout.clone(),
             }),
@@ -156,6 +159,87 @@ async fn run_git(checkout: &Checkout, args: Vec<OsString>) -> eyre::Result<Strin
         );
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// nitpicker's `glob` checks the pattern only as text and follows symlinks, so a committed link
+/// to `..` or `/` would list files outside the checkout. This one walks the checkout without
+/// following links and lists only paths whose real location is inside it.
+struct GlobTool {
+    /// Canonical.
+    root: PathBuf,
+}
+
+impl Tool for GlobTool {
+    fn name(&self) -> String {
+        "glob".to_owned()
+    }
+
+    fn definition(&self) -> ToolDefinition {
+        definition(
+            "glob",
+            "Find repository-relative file paths by glob pattern, such as 'src/**/*.rs' or '**/*.toml'; returns at most 200 matches.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Repository-relative glob."}
+                },
+                "required": ["pattern"],
+                "additionalProperties": false
+            }),
+        )
+    }
+
+    fn call(&self, args: Value, _work_dir: PathBuf) -> ToolFuture {
+        let root = self.root.clone();
+        Box::pin(async move {
+            let args: GlobArgs = parse_args(args)?;
+            let pattern = confined_path(&args.pattern).and_then(|p| Ok(glob::Pattern::new(&p)?))?;
+            tokio::task::spawn_blocking(move || glob_in(&root, &pattern)).await?
+        })
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GlobArgs {
+    pattern: String,
+}
+
+fn glob_in(root: &Path, pattern: &glob::Pattern) -> eyre::Result<String> {
+    let options = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    };
+    let mut found = Vec::new();
+    let walk = walkdir::WalkDir::new(root)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || e.file_name() != ".git");
+    for entry in walk.filter_map(Result::ok) {
+        let Ok(relative) = entry.path().strip_prefix(root) else {
+            continue;
+        };
+        if relative.as_os_str().is_empty() || !pattern.matches_path_with(relative, options) {
+            continue;
+        }
+        // A link is listed only when what it points to is inside the checkout.
+        let inside = entry
+            .path()
+            .canonicalize()
+            .is_ok_and(|real| real.starts_with(root));
+        if inside {
+            found.push(relative.display().to_string());
+            if found.len() >= GLOB_MAX_RESULTS {
+                break;
+            }
+        }
+    }
+    Ok(match found.is_empty() {
+        true => format!("No files matched pattern: {}", pattern.as_str()),
+        false => found.join("\n"),
+    })
 }
 
 fn is_shallow(checkout: &Checkout) -> bool {
@@ -368,7 +452,7 @@ impl Tool for SubmitProposalTool {
             json!({
                 "type": "object",
                 "properties": {
-                    "insight_ids": {"type": "array", "items": {"type": "string"}},
+                    "insight_ids": {"type": "array", "items": {"type": "string"}, "description": "The insights this proposal acts on; citations are pieces of their evidence, at least one of each."},
                     "change": {"type": "string", "enum": ["rule", "skill_edit", "new_skill", "setup"]},
                     "target": target_schema(),
                     "edits": {
@@ -651,6 +735,50 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A committed link to `..` or `/` lists nothing outside the checkout, and is not walked.
+    #[tokio::test]
+    async fn glob_read_and_grep_stay_inside_the_checkout() {
+        let (dir, checkout, tools) = fixture();
+        let root = &checkout.root;
+        std::os::unix::fs::symlink("..", root.join("up")).unwrap();
+        std::os::unix::fs::symlink("/", root.join("host")).unwrap();
+        std::os::unix::fs::symlink("README.md", root.join("readme-link")).unwrap();
+        git(root, &["add", "up", "host", "readme-link"]);
+        git(root, &["commit", "-q", "-m", "links"]);
+        let glob = |pattern: &str| call(&tools, &checkout, "glob", json!({"pattern": pattern}));
+        let all = glob("**").await.unwrap();
+        let listed: BTreeSet<&str> = all.lines().collect();
+        assert_eq!(
+            listed,
+            BTreeSet::from(["README.md", "readme-link"]),
+            "{all}"
+        );
+        for pattern in ["up/**", "up/*", "host/etc/*", "**/secret.txt"] {
+            let out = glob(pattern).await.unwrap();
+            assert!(out.starts_with("No files matched"), "{pattern}: {out}");
+        }
+        assert!(glob("../*").await.is_err());
+        assert!(glob("/etc/*").await.is_err());
+        for path in ["up/secret.txt", "host/etc/hosts"] {
+            let err = call(&tools, &checkout, "read_file", json!({"path": path}))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("access denied"), "{path}: {err}");
+        }
+        let grep = call(
+            &tools,
+            &checkout,
+            "grep",
+            json!({"pattern": "outside", "path": "up"}),
+        )
+        .await;
+        assert!(
+            grep.as_ref().map_or(true, |out| !out.contains("secret")),
+            "{grep:?}"
+        );
+        drop(dir);
     }
 
     #[test]

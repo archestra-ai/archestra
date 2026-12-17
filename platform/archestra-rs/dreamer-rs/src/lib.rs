@@ -11,6 +11,7 @@ use dreamer_core::corpus::{Corpus, CorpusError, Day, PieceFacts, PieceKey, Scope
 use dreamer_core::eligibility::EligibilityInput;
 use dreamer_core::grouper::GrouperLaneOutput;
 use dreamer_core::lanes::{InsightFacts, LaneConfig, LaneError, LanePlan, UnseenEntry};
+use dreamer_core::partition::InsightId;
 use dreamer_core::sink::{
     Abstain, BatchContext, Checkout, Grounding, ProposalDraft, Rejected, Resolved, Routed,
     SinkLedger, TargetRef,
@@ -55,12 +56,8 @@ impl From<DreamerError> for BoundaryError {
 
 impl From<LaneError> for BoundaryError {
     fn from(error: LaneError) -> Self {
-        let code = match &error {
-            LaneError::EmbeddingsRequired(_) => "ARCHESTRA_DREAMER_EMBEDDINGS_REQUIRED",
-            _ => "ARCHESTRA_DREAMER_LANES",
-        };
         Self {
-            code,
+            code: "ARCHESTRA_DREAMER_LANES",
             message: error.to_string(),
         }
     }
@@ -202,9 +199,9 @@ pub fn record_entries(record_json: String, origin_json: String) -> napi::Result<
     })
 }
 
-/// The `LanePlan` JSON of a run from `{ entries: UnseenEntry[], insights: InsightFacts[], now:
-/// "YYYY-MM-DD", config?: LaneConfig }`. Fails with `ARCHESTRA_DREAMER_EMBEDDINGS_REQUIRED`
-/// when a repository's insights exceed the budget and carry no vectors.
+/// `{ plan: LanePlan }` of a run from `{ entries: UnseenEntry[], insights: InsightFacts[], now:
+/// "YYYY-MM-DD", config?: LaneConfig }`, or `{ embeddings_required: InsightId[] }` when a
+/// repository's insights exceed the budget and carry no vectors: those to embed.
 #[napi]
 pub fn lanes_plan(input_json: String) -> napi::Result<String> {
     #[derive(Deserialize)]
@@ -216,13 +213,24 @@ pub fn lanes_plan(input_json: String) -> napi::Result<String> {
         config: LaneConfig,
     }
     guarded(|| {
+        #[derive(Serialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Outcome {
+            Plan(LanePlan),
+            EmbeddingsRequired(Vec<InsightId>),
+        }
         let input: Input = parse(&input_json, "lanes input")?;
-        to_json(&dreamer_core::lanes::plan_lanes(
+        let outcome = match dreamer_core::lanes::plan_lanes(
             input.entries,
             input.insights,
             input.now,
             &input.config,
-        )?)
+        ) {
+            Ok(plan) => Outcome::Plan(plan),
+            Err(LaneError::EmbeddingsRequired(ids)) => Outcome::EmbeddingsRequired(ids),
+            Err(error) => return Err(error.into()),
+        };
+        to_json(&outcome)
     })
 }
 

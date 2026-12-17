@@ -48,6 +48,8 @@ export interface DreamerTurn {
   attemptId: string;
   content: string;
   toolCalls: DreamerToolCall[];
+  /** Why the answer ended; `length` is an answer cut short. */
+  finishReason: DreamerFinishReason;
   usage: { inputTokens: number; outputTokens: number };
   /**
    * The assistant messages of this turn as the provider SDK returned them,
@@ -85,6 +87,7 @@ export async function dreamerChatTurn(
           toolName,
           input,
         })),
+        finishReason: finishReasonOf(result),
         usage: usageOf(result),
         providerMeta: result.response.messages,
       };
@@ -110,7 +113,7 @@ export type DreamerAttempt =
       ok: true;
       usage: { inputTokens: number; outputTokens: number };
       cost: number | undefined;
-      finishReason: "stop" | "tool_calls";
+      finishReason: DreamerFinishReason;
     }
   | { ok: false; failure: string };
 
@@ -143,6 +146,8 @@ export async function storeDreamerAttempt(
 
 type ProviderResult = Awaited<ReturnType<typeof generateText<ToolSet>>>;
 
+type DreamerFinishReason = "stop" | "tool_calls" | "length" | "content_filter";
+
 type AttemptOutcome =
   | { ok: true; result: ProviderResult; cost: number | undefined }
   | { ok: false; error: unknown };
@@ -173,14 +178,20 @@ async function callProvider(
           maxRetries: 0,
         });
         const { inputTokens, outputTokens } = usageOf(result);
+        // Cached input has prices of its own: the buckets go apart.
+        const details = result.usage.inputTokenDetails;
+        const cacheReadTokens = details?.cacheReadTokens ?? 0;
+        const cacheWriteTokens = details?.cacheWriteTokens ?? 0;
         const cost = await calculateKbCost({
           reportedCost: undefined,
           model: params.modelName,
           provider: params.provider,
-          inputTokens,
+          inputTokens:
+            details?.noCacheTokens ??
+            Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens),
           outputTokens,
-          cacheReadTokens: 0,
-          cacheWriteTokens: 0,
+          cacheReadTokens,
+          cacheWriteTokens,
         });
         metrics.llm.reportKbLlmCall({
           provider: params.provider,
@@ -269,9 +280,21 @@ function attemptOf(outcome: AttemptOutcome): DreamerAttempt {
     ok: true,
     usage: usageOf(outcome.result),
     cost: outcome.cost,
-    finishReason:
-      outcome.result.finishReason === "tool-calls" ? "tool_calls" : "stop",
+    finishReason: finishReasonOf(outcome.result),
   };
+}
+
+function finishReasonOf(result: ProviderResult): DreamerFinishReason {
+  switch (result.finishReason) {
+    case "tool-calls":
+      return "tool_calls";
+    case "length":
+      return "length";
+    case "content-filter":
+      return "content_filter";
+    default:
+      return "stop";
+  }
 }
 
 function usageOf(result: ProviderResult) {

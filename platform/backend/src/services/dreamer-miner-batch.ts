@@ -13,6 +13,7 @@ import {
 import {
   applyMinerAnswers,
   type MinerRequest,
+  type MinerSessionOutcome,
   minerRequests,
   resolveMinerModel,
 } from "@/services/session-upload-dreamer";
@@ -25,27 +26,31 @@ import { uuidv7 } from "@/utils/uuid";
  * model as it always does.
  *
  * The run keeps the stage in its state, so each step resumes from it: the
- * run's sessions as they were when it started, and each request by its
- * `custom_id` (its `interactions` row id) with the piece, the part and the
- * hashes its answer is checked against. The state holds no session text and
- * no record id, so a retraction drops an answer, not the stage.
+ * run's sessions as they were when it started, the key and model the stage
+ * started with, and each request by its `custom_id` (its `interactions` row
+ * id) with the piece, the part and the hashes its answer is checked against.
+ * The state holds no session text and no record id, so a retraction drops
+ * an answer, not the stage.
  *
- * - A batch is noted in the state before it is sent. A send whose answer
- *   never came is looked for among the batches OpenRouter lists; one not
- *   found for sure is not sent again (it may be running, and paid for): its
- *   sessions count as failed for this run.
+ * - Every batch is noted outside the state (`dreamer_miner_batches`) before
+ *   it is sent, so one of a run that fails, goes stale or is scrubbed (all
+ *   drop the state) is still found and deleted: `deleteOrphanMinerBatches`.
+ * - Only the key that sent a batch reads or deletes it, and only while it
+ *   reaches the same account: another account knows nothing of the batch.
+ * - A send whose answer never came (or could not be read) is looked for
+ *   among the batches OpenRouter lists. One not found for sure is not sent
+ *   again (it may be running, and paid for): its sessions count as failed
+ *   for this run. A listed batch is only taken as ours, to be deleted, once
+ *   its results carry our `custom_id`s.
  * - The stage polls by handing its task back to the queue with a time
  *   (`TaskReschedule`), and a batch past its deadline counts as expired.
  * - A finished batch writes one `interactions` row per request, at the batch
- *   price, and its answers are applied as the Miner applies its own.
- *   Requests that failed are sent once more in a new batch; what fails again
- *   is left to the Miner's own calls, which run after the stage.
+ *   price, and its tokens are counted in the same write as the state that
+ *   marks them counted. Its answers are then applied as the Miner applies
+ *   its own. Requests that failed are sent once more in a new batch; what
+ *   fails again is left to the Miner's own calls, which run after the stage.
  * - A batch whose results are kept is deleted from OpenRouter (it would keep
  *   them 30 days); one that cannot be deleted yet is tried again next step.
- * - Every batch known to be sent is also noted outside the state
- *   (`dreamer_miner_batches`), so one of a run that fails, goes stale or is
- *   scrubbed (all drop the state) is still deleted:
- *   `deleteOrphanMinerBatches`.
  */
 export async function startMinerBatch(params: {
   organizationId: string;
@@ -62,7 +67,7 @@ export async function startMinerBatch(params: {
     variant = await client.batchVariant(miner.modelName);
   } catch (error) {
     logger.warn(
-      { error: error instanceof Error ? error.message : String(error) },
+      { error: messageOf(error) },
       "[dreamer] The Miner's model list could not be read; the Miner calls the model directly",
     );
     return null;
@@ -71,10 +76,14 @@ export async function startMinerBatch(params: {
 
   const batch: MinerBatch = {
     sessions,
+    finished: {},
+    llmApiKeyId: miner.keyId,
+    account: client.account,
     model: miner.modelName,
     names: variant.names,
+    maxTokens: miner.maxOutputTokens ?? null,
     price: variant.price,
-    generation: 0,
+    resubmitted: false,
     requests: {},
     slots: [],
     failedClosed: [],
@@ -82,59 +91,96 @@ export async function startMinerBatch(params: {
   };
   const planned: Array<{ customId: string; bytes: number }> = [];
   for (const codingSessionId of sessions) {
-    for (const request of (await requestsOf(codingSessionId)) ?? []) {
+    const plan = await requestsOf(codingSessionId);
+    if (plan?.finished) batch.finished[codingSessionId] = plan.finished;
+    for (const request of plan?.requests ?? []) {
       const customId = uuidv7();
-      batch.requests[customId] = requestEntry(codingSessionId, request, 0);
+      batch.requests[customId] = requestEntry(codingSessionId, request);
       planned.push({ customId, bytes: request.prompt.length });
     }
   }
-  if (planned.length === 0) return null;
-  batch.slots = slotsOf(planned, 0);
+  // Sessions already reviewed in full are kept, so the Miner's own calls
+  // do not read them again.
+  if (planned.length === 0 && Object.keys(batch.finished).length === 0) {
+    return null;
+  }
+  batch.slots = slotsOf(planned);
   return { version: MINER_BATCH_VERSION, stage: "miner", minerBatch: batch };
 }
 
 /**
  * One step of the stage: delete what is kept, find batches sent with no
- * answer, read the running ones, send what is planned, and when a
- * generation is over, plan its resubmission. `done` with the sessions the
- * Miner's own calls must not review again (their batch may still run);
- * else the time of the next step.
+ * answer, read the running ones, send what is planned, and when the first
+ * batches are over, plan the resubmission of what failed. `done` with how
+ * the stage settled sessions (the Miner's own calls do not review those
+ * again: one whose batch may still run, or one reviewed in full); else the
+ * time of the next step.
  */
 export async function advanceMinerBatch(params: {
   organizationId: string;
   runId: string;
   state: MinerBatchState;
-  /** Save the state, or throw when the run is no longer the worker's. */
-  save: () => Promise<void>;
-  /** Count the tokens of an answer the batch gave. */
-  addUsage: (usage: TokenUsage) => Promise<void>;
+  /**
+   * Save the state, with the tokens it newly counts, or throw when the run
+   * is no longer the worker's.
+   */
+  save: (addTokens?: TokenUsage) => Promise<void>;
+  /** The step changed nothing: show the run still moves, or throw as `save`. */
+  heartbeat: () => Promise<void>;
   /** The worker shuts down: the step stops before its next write. */
   signal: AbortSignal;
 }): Promise<
-  { done: true; failedClosed: string[] } | { done: false; at: Date }
+  | { done: true; settled: Record<string, MinerSessionOutcome | "failed"> }
+  | { done: false; at: Date }
 > {
-  const { state, save } = params;
+  const { state } = params;
   const batch = state.minerBatch;
-  const miner = await resolveMinerModel(params.organizationId);
-  const client = clientOf(miner);
-  if (!client) {
-    // The key lost its secret: nothing more can be sent or read.
-    for (const slot of batch.slots) {
-      if (slot.status === "intent" || slot.status === "submitted") {
-        failClosed(batch, slot);
-      }
-      if (slot.status === "planned") settle(batch, slot, "rejected");
+  let saved = false;
+  const save = async (addTokens?: TokenUsage) => {
+    saved = true;
+    await params.save(addTokens);
+  };
+  let client = await clientOfKey(batch.llmApiKeyId);
+  if (client && client.account !== batch.account) {
+    // The key's secret changed. A batch of ours it can read shows it is
+    // still the same account; no such batch, and it counts as another one.
+    const probe =
+      batch.slots.find(
+        (slot): slot is Slot & { status: "submitted" } =>
+          slot.status === "submitted" && !slot.adopted,
+      ) ?? batch.deletes[0];
+    const reached = probe ? await reaches(client, probe.batchId) : "no";
+    if (reached === "unknown") {
+      await params.heartbeat();
+      return { done: false, at: new Date(Date.now() + MIN_POLL_MS) };
     }
+    if (reached === "yes") batch.account = client.account;
+    else client = null;
+  }
+  if (!client) {
+    // The key that sent the batches is gone, or reaches another account
+    // now: nothing more can be sent or read.
+    for (const slot of batch.slots) {
+      switch (slot.status) {
+        case "intent":
+        case "submitted":
+          failClosed(batch, slot);
+          break;
+        case "planned":
+          replace(slot, settled(slot, "rejected"));
+          break;
+      }
+    }
+    batch.deletes = [];
     await save();
-    return { done: true, failedClosed: batch.failedClosed };
+    return { done: true, settled: settledOf(batch) };
   }
   const step = new Step({
     ...params,
-    llmApiKeyId: miner.keyId,
+    save,
     batch,
     client,
     system: systemPrompt(),
-    maxTokens: miner.maxOutputTokens,
   });
 
   for (const slot of batch.slots) {
@@ -150,21 +196,18 @@ export async function advanceMinerBatch(params: {
   for (const slot of batch.slots) {
     if (slot.status === "planned") await step.submit(slot);
   }
-  if (batch.slots.every(isSettled) && batch.generation === 0) {
+  // `some`, not `every`: a predicate would narrow the slots planned next away.
+  if (!batch.slots.some((slot) => !isSettled(slot)) && !batch.resubmitted) {
     await step.planResubmission();
     for (const slot of batch.slots) {
       if (slot.status === "planned") await step.submit(slot);
     }
   }
   await step.deleteKept();
-  const waiting = batch.slots.filter(
-    (slot) =>
-      slot.status === "planned" ||
-      slot.status === "intent" ||
-      slot.status === "submitted",
-  );
+  if (!saved) await params.heartbeat();
+  const waiting = batch.slots.filter((slot) => !isSettled(slot));
   if (waiting.length === 0 && batch.deletes.length === 0) {
-    return { done: true, failedClosed: batch.failedClosed };
+    return { done: true, settled: settledOf(batch) };
   }
   return { done: false, at: nextStepAt(waiting) };
 }
@@ -186,12 +229,71 @@ export function isMinerBatchState(state: unknown): state is MinerBatchState {
   );
 }
 
+/**
+ * Delete the organization's batches no run waits on any more: those of a
+ * run that ended, failed, went stale or was scrubbed. A batch only noted
+ * (its send got no answer) is looked for among the listed ones, and deleted
+ * once its results show it is ours. A batch of ours still running is asked
+ * to stop and deleted by a later call. How many are left.
+ */
+export async function deleteOrphanMinerBatches(
+  organizationId: string,
+): Promise<number> {
+  const rows = await DreamerMinerBatchModel.findAll(organizationId);
+  const orphans = rows.filter((row) => !isAwaited(row));
+  if (orphans.length === 0) return 0;
+  const owned = new Set(rows.flatMap(({ batchId }) => batchId ?? []));
+  let left = 0;
+  for (const row of orphans) {
+    let client: OpenRouterBatchClient | null = null;
+    try {
+      client = await clientOfKey(row.llmApiKeyId);
+    } catch (error) {
+      logger.warn(
+        { errorName: nameOf(error) },
+        "[dreamer] The key of a Miner batch could not be read to delete it",
+      );
+    }
+    // Another account's answers say nothing of this batch: a changed
+    // secret is trusted only once it reads the batch.
+    if (
+      client &&
+      client.account !== row.account &&
+      !(row.batchId && (await reaches(client, row.batchId)) === "yes")
+    ) {
+      client = null;
+    }
+    const outcome: SweepOutcome = !client
+      ? "kept"
+      : row.batchId
+        ? await deleteOwned(client, row.batchId)
+        : await settleIntent(client, row, owned);
+    if (outcome === "deleted" || outcome === "never_sent") {
+      await DreamerMinerBatchModel.forget(row.id);
+      continue;
+    }
+    if (Date.now() - row.createdAt.getTime() < ORPHAN_DELETE_FOR_MS) {
+      left += 1;
+      continue;
+    }
+    logger.warn(
+      { batchId: row.batchId },
+      "[dreamer] A Miner batch could not be deleted; OpenRouter removes it after 30 days",
+    );
+    await DreamerMinerBatchModel.forget(row.id);
+  }
+  return left;
+}
+
 // === internal ===
 
-const MINER_BATCH_VERSION = 1;
+const MINER_BATCH_VERSION = 2;
 /** Requests and prompt characters of one batch (the API takes up to 200 MB). */
 const MAX_BATCH_REQUESTS = 5_000;
 const MAX_BATCH_CHARS = 64 * 1024 * 1024;
+/** Answers counted per state save, and their rows written at once. */
+const COUNT_CHUNK = 500;
+const ROW_WRITES = 16;
 /**
  * Polls start a minute apart and stretch to ten: well inside the hour after
  * which a run that did not move counts as stopped.
@@ -204,8 +306,17 @@ const EXPIRY_GRACE_MS = 60 * 60_000;
 const NO_DEADLINE_MS = 96 * 60 * 60_000;
 /** How far before its send a found batch may say it was created (clock skew). */
 const CREATED_SKEW_MS = 5 * 60_000;
-/** Looks among the listed batches for one sent with no answer. */
+/**
+ * Looks among the listed batches for one sent with no answer (a list that
+ * fails counts), and how long they may take, before it counts as lost.
+ */
 const MAX_LOOKS = 3;
+const LOOK_FOR_MS = 60 * 60_000;
+/**
+ * Past this since its send, a noted batch no list shows was never stored:
+ * the send's own timeout (5 minutes) and then some.
+ */
+const NEVER_SENT_AFTER_MS = 30 * 60_000;
 /** Reads of a finished batch whose results are not ready, before they count as missing. */
 const MAX_SETTLING_READS = 5;
 /** Deletes the run's own steps try before leaving a batch to `deleteOrphanMinerBatches`. */
@@ -221,20 +332,26 @@ type TokenUsage = { inputTokens: number; outputTokens: number };
 type MinerBatch = {
   /** The run's sessions, as they were when it started. */
   sessions: string[];
+  /** Sessions the planning reviewed in full: they needed no model call. */
+  finished: Record<string, MinerSessionOutcome>;
+  /** The key the stage sends with, and the account it reached then. */
+  llmApiKeyId: string;
+  account: string;
   /** The Miner's model, and the names a batch of it may report. */
   model: string;
   names: string[];
+  maxTokens: number | null;
   /** USD per token of the model's batch variant, when the stage started. */
   price: { prompt: number; completion: number };
-  /** 0: the first batches; 1: the one resubmission of what failed. */
-  generation: 0 | 1;
+  /** What failed in the first batches was planned to be sent once more. */
+  resubmitted: boolean;
   /** By `custom_id`, which is also the request's `interactions` row id. */
   requests: Record<string, BatchRequest>;
   slots: Slot[];
   /** Sessions with a batch that may be running though it is not found. */
   failedClosed: string[];
   /** Batches whose results are kept, still to delete. */
-  deletes: Array<{ batchId: string; tries: number }>;
+  deletes: Array<{ slotId: string; batchId: string; tries: number }>;
 };
 
 type BatchRequest = {
@@ -243,38 +360,51 @@ type BatchRequest = {
   part: { from: number; to: number };
   inputHash: string;
   evidenceHash: string;
-  generation: 0 | 1;
-  outcome: "pending" | "applied" | "dropped" | "failed" | "unsent";
+  /**
+   * `pending`: no result counted yet (its row and tokens are not written).
+   * `failed`: counted with no usable answer, so it may be sent once more.
+   */
+  outcome: "pending" | "answered" | "failed";
 };
 
-/** One batch: planned, then noted as sent, then sent, then settled. */
-type Slot = { generation: 0 | 1; customIds: string[] } & (
+/**
+ * One batch: planned, then noted and maybe sent, then sent, then settled.
+ * `id` is its `dreamer_miner_batches` row.
+ */
+type Slot = { id: string; customIds: string[] } & (
   | { status: "planned" }
   | {
       status: "intent";
       at: string;
       /** Looks for it among the listed batches so far. */
-      looks?: number;
+      looks: number;
     }
   | {
       status: "submitted";
       at: string;
       batchId: string;
       expiresAt: string | null;
-      /** Found by the list, not by the answer to its send. */
-      adopted?: true;
+      /**
+       * Found by the list, not by the answer to its send: not ours (its row
+       * holds no id) until its results carry our `custom_id`s.
+       */
+      adopted: boolean;
       /** Reads that found it finished but its results not ready. */
-      settling?: number;
+      settling: number;
     }
   /** Its results are applied. */
-  | { status: "collected"; batchId: string }
+  | { status: "collected" }
   /** Not sent (OpenRouter refused it): the Miner's own calls take it. */
   | { status: "rejected" }
   /** Sent with no answer and not found: never sent again. */
   | { status: "failed_closed" }
 );
 
-function isSettled(slot: Slot): boolean {
+type SettledSlot = Slot & {
+  status: "collected" | "rejected" | "failed_closed";
+};
+
+function isSettled(slot: Slot): slot is SettledSlot {
   return (
     slot.status === "collected" ||
     slot.status === "rejected" ||
@@ -282,32 +412,20 @@ function isSettled(slot: Slot): boolean {
   );
 }
 
+type SweepOutcome = "deleted" | "never_sent" | "running" | "kept";
+
 class Step {
   constructor(
     private readonly params: {
       organizationId: string;
       runId: string;
-      llmApiKeyId: string;
       batch: MinerBatch;
       client: OpenRouterBatchClient;
       system: string;
-      maxTokens: number | undefined;
       signal: AbortSignal;
-      save: () => Promise<void>;
-      addUsage: (usage: TokenUsage) => Promise<void>;
+      save: (addTokens?: TokenUsage) => Promise<void>;
     },
   ) {}
-
-  /** A batch known to be sent, noted before the state shows it. */
-  private async note(batchId: string): Promise<void> {
-    const { organizationId, runId, llmApiKeyId } = this.params;
-    await DreamerMinerBatchModel.record({
-      batchId,
-      organizationId,
-      runId,
-      llmApiKeyId,
-    });
-  }
 
   /** Delete batches whose results are kept; one still running waits. */
   async deleteKept(): Promise<void> {
@@ -315,8 +433,8 @@ class Step {
     if (batch.deletes.length === 0) return;
     const left: MinerBatch["deletes"] = [];
     for (const entry of batch.deletes) {
-      if ((await deleteBatch(client, entry.batchId)) === "deleted") {
-        await DreamerMinerBatchModel.forget(entry.batchId);
+      if ((await deleteOwned(client, entry.batchId)) === "deleted") {
+        await DreamerMinerBatchModel.forget(entry.slotId);
         continue;
       }
       if (entry.tries + 1 >= MAX_DELETE_TRIES) {
@@ -331,36 +449,56 @@ class Step {
 
   /**
    * Note the batch, then send it. A batch OpenRouter refused goes to the
-   * Miner's own calls; one whose send got no answer is looked for next step.
+   * Miner's own calls; one whose send got no readable answer is looked for
+   * next step.
    */
   async submit(slot: Slot & { status: "planned" }): Promise<void> {
-    const { batch, client, save, signal } = this.params;
+    const { organizationId, runId, batch, client, save, signal } = this.params;
     const requests = await this.bodiesOf(slot.customIds);
     signal.throwIfAborted();
     if (requests.length === 0) {
-      settle(batch, slot, "rejected");
+      replace(slot, settled(slot, "rejected"));
       await save();
       return;
     }
-    const at = new Date().toISOString();
+    const at = new Date();
+    const customIds = requests.map(({ custom_id }) => custom_id);
+    // The row before anything is sent: a run that drops its state while
+    // the send's outcome is unknown still leaves the batch to look for.
+    await DreamerMinerBatchModel.intend({
+      id: slot.id,
+      organizationId,
+      runId,
+      llmApiKeyId: batch.llmApiKeyId,
+      account: batch.account,
+      models: batch.names,
+      customIds,
+      sentAt: at,
+    });
     replace(slot, {
+      id: slot.id,
       status: "intent",
-      at,
-      generation: slot.generation,
-      customIds: requests.map(({ custom_id }) => custom_id),
+      at: at.toISOString(),
+      looks: 0,
+      customIds,
     });
     await save();
     const created = await client.create({ model: batch.model, requests });
     switch (created.outcome) {
       case "created":
-        await this.note(created.batch.id);
+        await DreamerMinerBatchModel.own({
+          id: slot.id,
+          batchId: created.batch.id,
+        });
         replace(slot, {
+          id: slot.id,
           status: "submitted",
-          at,
-          generation: slot.generation,
-          customIds: slot.customIds,
+          at: at.toISOString(),
+          customIds,
           batchId: created.batch.id,
           expiresAt: expiresAtOf(created.batch.expires_at),
+          adopted: false,
+          settling: 0,
         });
         break;
       case "rejected":
@@ -368,7 +506,8 @@ class Step {
           { status: created.status, requests: requests.length },
           "[dreamer] OpenRouter refused a Miner batch; the Miner calls the model directly",
         );
-        settle(batch, slot, "rejected");
+        await DreamerMinerBatchModel.forget(slot.id);
+        replace(slot, settled(slot, "rejected"));
         break;
       case "unknown":
         // Looked for among the listed batches at the next step.
@@ -380,55 +519,69 @@ class Step {
   /**
    * A batch noted but with no answer to its send: the one batch OpenRouter
    * lists of the model, with as many requests, created since it was noted,
-   * is it (its results are checked by `custom_id` before they are applied).
-   * None or several: it is not sent again.
+   * may be it (its results show whether it is before anything is applied or
+   * deleted). None after a few looks, or several: it is not sent again,
+   * and its row is left to `deleteOrphanMinerBatches`.
    */
   async reconcile(slot: Slot & { status: "intent" }): Promise<void> {
-    const { batch, client, save } = this.params;
-    const at = new Date(slot.at);
-    let listed: Awaited<ReturnType<OpenRouterBatchClient["listSince"]>>;
+    const { organizationId, batch, client, save } = this.params;
+    const owned = await DreamerMinerBatchModel.findOwned(organizationId);
+    const mine = owned.find(({ id }) => id === slot.id);
+    if (mine) {
+      // Its send was answered, and the step stopped before saving that.
+      replace(slot, {
+        id: slot.id,
+        status: "submitted",
+        at: slot.at,
+        customIds: slot.customIds,
+        batchId: mine.batchId,
+        expiresAt: null,
+        adopted: false,
+        settling: 0,
+      });
+      await save();
+      return;
+    }
+    slot.looks += 1;
+    let found: Batch[] | null = null;
     try {
-      listed = await client.listSince(new Date(at.getTime() - CREATED_SKEW_MS));
+      const listed = await client.listSince(
+        new Date(new Date(slot.at).getTime() - CREATED_SKEW_MS),
+      );
+      const taken = new Set(owned.map(({ batchId }) => batchId));
+      for (const other of batch.slots) {
+        if (other.status === "submitted") taken.add(other.batchId);
+      }
+      found = candidatesOf(listed, {
+        models: batch.names,
+        requests: slot.customIds.length,
+        sentAt: new Date(slot.at),
+        taken,
+      });
     } catch (error) {
       logger.warn(
         { error: messageOf(error) },
         "[dreamer] OpenRouter's batches could not be listed; trying again later",
       );
-      return;
     }
-    const adopted = new Set(
-      batch.slots.flatMap((other) =>
-        other.status === "submitted" || other.status === "collected"
-          ? [other.batchId]
-          : [],
-      ),
-    );
-    const found = listed.filter(
-      (candidate) =>
-        !adopted.has(candidate.id) &&
-        batch.names.includes(candidate.model) &&
-        (candidate.endpoint ?? "/v1/chat/completions") ===
-          "/v1/chat/completions" &&
-        candidate.request_counts?.total === slot.customIds.length &&
-        candidate.created_at * 1000 >= at.getTime() - CREATED_SKEW_MS,
-    );
-    if (found.length === 0 && (slot.looks ?? 0) + 1 < MAX_LOOKS) {
-      // Not listed yet, maybe: looked for again next step.
-      slot.looks = (slot.looks ?? 0) + 1;
-    } else if (found.length === 1) {
-      await this.note(found[0].id);
+    if (found?.length === 1) {
       replace(slot, {
+        id: slot.id,
         status: "submitted",
         at: slot.at,
-        generation: slot.generation,
         customIds: slot.customIds,
         batchId: found[0].id,
         expiresAt: expiresAtOf(found[0].expires_at),
         adopted: true,
+        settling: 0,
       });
-    } else {
+    } else if (
+      (found !== null && found.length > 1) ||
+      slot.looks >= MAX_LOOKS ||
+      Date.now() - new Date(slot.at).getTime() > LOOK_FOR_MS
+    ) {
       logger.warn(
-        { candidates: found.length, requests: slot.customIds.length },
+        { candidates: found?.length ?? null, requests: slot.customIds.length },
         "[dreamer] A Miner batch sent with no answer was not found; its sessions are not reviewed in this run",
       );
       failClosed(batch, slot);
@@ -441,7 +594,10 @@ class Step {
     const { batch, client, save, signal } = this.params;
     let results: BatchResult[] | "not_ready" | "gone";
     let usage: Batch["usage"] = null;
+    const settlingBefore = slot.settling;
     try {
+      // The client reaches the account that sent the batch (checked by
+      // `advanceMinerBatch`): `gone` means OpenRouter no longer has it.
       const read = await client.get(slot.batchId);
       if (read === "gone") {
         results = [];
@@ -452,7 +608,7 @@ class Step {
         if (results === "not_ready") {
           // Finished, with results that do not come: after a few reads,
           // what it did not answer counts as failed.
-          slot.settling = (slot.settling ?? 0) + 1;
+          slot.settling += 1;
           if (slot.settling >= MAX_SETTLING_READS) results = [];
         }
       } else {
@@ -468,7 +624,7 @@ class Step {
     signal.throwIfAborted();
     if (results === "not_ready") {
       if (!isPastDeadline(slot)) {
-        await save();
+        if (slot.settling !== settlingBefore) await save();
         return;
       }
       // Long past its deadline: what it did not answer counts as failed.
@@ -478,59 +634,53 @@ class Step {
       );
       results = [];
     }
-    const ours = new Set(slot.customIds);
-    if (
-      results.some(({ custom_id }) => !ours.has(custom_id)) ||
-      (slot.adopted && !results.some(({ custom_id }) => ours.has(custom_id)))
-    ) {
-      // A batch found by the list but not shown to be ours (it may be
-      // someone else's, so it is left alone): ours is lost.
+    const ownership = ownershipOf(results, slot.customIds);
+    if (ownership === "foreign" || (slot.adopted && ownership !== "ours")) {
+      // A batch not shown to be ours (it may be someone else's, so it is
+      // left alone): ours is lost. Its row stays for the sweep, which may
+      // still find it.
       logger.warn(
         { batchId: slot.batchId },
         "[dreamer] A batch taken for the Miner's is not; its sessions are not reviewed in this run",
       );
-      if (slot.adopted) await DreamerMinerBatchModel.forget(slot.batchId);
       failClosed(batch, slot);
       await save();
       return;
     }
-    await this.collect(slot.customIds, results, usage);
-    batch.deletes.push({ batchId: slot.batchId, tries: 0 });
-    replace(slot, {
-      status: "collected",
-      generation: slot.generation,
-      customIds: slot.customIds,
-      batchId: slot.batchId,
-    });
+    if (slot.adopted) {
+      await DreamerMinerBatchModel.own({ id: slot.id, batchId: slot.batchId });
+    }
+    await this.collect(slot, results, usage);
+    batch.deletes.push({ slotId: slot.id, batchId: slot.batchId, tries: 0 });
+    replace(slot, settled(slot, "collected"));
     await save();
   }
 
   /**
-   * Requests that failed (with no answer, or one with no JSON) and were
-   * not sent again yet go in a new batch, once, each under a new id.
+   * Requests that failed (with no answer, or one with no JSON) go in a new
+   * batch, once, each under a new id.
    */
   async planResubmission(): Promise<void> {
     const { batch, save } = this.params;
-    batch.generation = 1;
-    const failed = Object.values(batch.requests).filter(
-      (request) => request.generation === 0 && request.outcome === "failed",
-    );
+    batch.resubmitted = true;
     const wanted = new Map<string, Set<string>>();
-    for (const { codingSessionId, pieceKey } of failed) {
-      const pieces = wanted.get(codingSessionId) ?? new Set<string>();
-      pieces.add(pieceKey);
-      wanted.set(codingSessionId, pieces);
+    for (const request of Object.values(batch.requests)) {
+      if (request.outcome !== "failed") continue;
+      const pieces = wanted.get(request.codingSessionId) ?? new Set<string>();
+      pieces.add(request.pieceKey);
+      wanted.set(request.codingSessionId, pieces);
     }
     const planned: Array<{ customId: string; bytes: number }> = [];
     for (const [codingSessionId, pieces] of wanted) {
-      for (const request of (await requestsOf(codingSessionId)) ?? []) {
+      for (const request of (await requestsOf(codingSessionId))?.requests ??
+        []) {
         if (!pieces.has(request.pieceKey)) continue;
         const customId = uuidv7();
-        batch.requests[customId] = requestEntry(codingSessionId, request, 1);
+        batch.requests[customId] = requestEntry(codingSessionId, request);
         planned.push({ customId, bytes: request.prompt.length });
       }
     }
-    batch.slots.push(...slotsOf(planned, 1));
+    batch.slots.push(...slotsOf(planned));
     await save();
   }
 
@@ -542,7 +692,7 @@ class Step {
   private async bodiesOf(
     customIds: string[],
   ): Promise<Array<{ custom_id: string; body: unknown }>> {
-    const { batch, system, maxTokens } = this.params;
+    const { batch, system } = this.params;
     const bySession = new Map<string, string[]>();
     for (const customId of customIds) {
       const { codingSessionId } = batch.requests[customId];
@@ -554,7 +704,7 @@ class Step {
     const bodies: Array<{ custom_id: string; body: unknown }> = [];
     for (const [codingSessionId, ids] of bySession) {
       const now = new Map(
-        ((await requestsOf(codingSessionId)) ?? []).map((request) => [
+        ((await requestsOf(codingSessionId))?.requests ?? []).map((request) => [
           request.pieceKey,
           request,
         ]),
@@ -567,7 +717,6 @@ class Step {
           request.inputHash !== planned.inputHash ||
           request.evidenceHash !== planned.evidenceHash
         ) {
-          planned.outcome = "unsent";
           continue;
         }
         bodies.push({
@@ -578,7 +727,9 @@ class Step {
               { role: "system", content: system },
               { role: "user", content: request.prompt },
             ],
-            ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
+            ...(batch.maxTokens === null
+              ? {}
+              : { max_tokens: batch.maxTokens }),
           },
         });
       }
@@ -587,28 +738,38 @@ class Step {
   }
 
   /**
-   * One `interactions` row per request, then the answers applied per
-   * session. A request with no answer, or one with no JSON, failed.
+   * Count the results, then apply the answers per session. Counting goes in
+   * chunks: the chunk's `interactions` rows (one per request, keyed by its
+   * id), then one save of the state marking them counted together with
+   * their tokens. A step stopped anywhere counts each answer once when it
+   * resumes; applying an answer again changes nothing.
    */
   private async collect(
-    customIds: string[],
+    slot: Slot & { status: "submitted" },
     results: BatchResult[],
     batchUsage: Batch["usage"],
   ): Promise<void> {
-    const { batch, addUsage } = this.params;
+    const { batch, save } = this.params;
     const byId = new Map(results.map((result) => [result.custom_id, result]));
     const share = shareOf(
       batchUsage,
-      customIds.map((id) => byId.get(id)),
+      slot.customIds.map((id) => byId.get(id)),
     );
-    const answers = new Map<
-      string,
-      Array<{ customId: string; text: string }>
-    >();
-    for (const customId of customIds) {
-      const request = batch.requests[customId];
-      const answer = answerOf(byId.get(customId));
-      if (answer.ok) {
+    for (let at = 0; at < slot.customIds.length; at += COUNT_CHUNK) {
+      const uncounted = slot.customIds
+        .slice(at, at + COUNT_CHUNK)
+        .filter((customId) => batch.requests[customId].outcome === "pending");
+      if (uncounted.length === 0) continue;
+      const tokens: TokenUsage = { inputTokens: 0, outputTokens: 0 };
+      await eachLimited(uncounted, ROW_WRITES, async (customId) => {
+        const answer = answerOf(byId.get(customId));
+        if (!answer.ok) {
+          await storeDreamerAttempt(customId, rowParams(batch), {
+            ok: false,
+            failure: answer.failure,
+          });
+          return;
+        }
         const usage = answer.usage ?? share.usage;
         await storeDreamerAttempt(customId, rowParams(batch), {
           ok: true,
@@ -621,17 +782,28 @@ class Step {
               : share.cost),
           finishReason: "stop",
         });
-        await addUsage(usage);
-        const list = answers.get(request.codingSessionId) ?? [];
-        list.push({ customId, text: answer.text });
-        answers.set(request.codingSessionId, list);
-      } else {
-        await storeDreamerAttempt(customId, rowParams(batch), {
-          ok: false,
-          failure: answer.failure,
-        });
-        request.outcome = "failed";
+        tokens.inputTokens += usage.inputTokens;
+        tokens.outputTokens += usage.outputTokens;
+      });
+      for (const customId of uncounted) {
+        batch.requests[customId].outcome = answerOf(byId.get(customId)).ok
+          ? "answered"
+          : "failed";
       }
+      await save(tokens);
+    }
+
+    const answers = new Map<
+      string,
+      Array<{ customId: string; text: string }>
+    >();
+    for (const customId of slot.customIds) {
+      const request = batch.requests[customId];
+      const answer = answerOf(byId.get(customId));
+      if (request.outcome !== "answered" || !answer.ok) continue;
+      const list = answers.get(request.codingSessionId) ?? [];
+      list.push({ customId, text: answer.text });
+      answers.set(request.codingSessionId, list);
     }
     for (const [codingSessionId, given] of answers) {
       let outcomes: Awaited<ReturnType<typeof applyMinerAnswers>>;
@@ -652,75 +824,24 @@ class Step {
           { codingSessionId, errorName: nameOf(error) },
           "[dreamer] The Miner's batch answers of a session could not be applied",
         );
-        for (const { customId } of given) {
-          batch.requests[customId].outcome = "unsent";
-        }
         continue;
       }
       for (const { customId } of given) {
         const request = batch.requests[customId];
-        const outcome = outcomes.get(request.pieceKey) ?? "dropped";
-        request.outcome = outcome === "no_json" ? "failed" : outcome;
+        if (outcomes.get(request.pieceKey) === "no_json") {
+          request.outcome = "failed";
+        }
       }
     }
   }
 }
 
 /**
- * Delete the organization's batches no run waits on any more: those of a
- * run that ended, failed, went stale or was scrubbed. A batch still running
- * is asked to stop and deleted by a later call. How many are left.
- */
-export async function deleteOrphanMinerBatches(
-  organizationId: string,
-): Promise<number> {
-  const orphans = (await DreamerMinerBatchModel.findAll(organizationId)).filter(
-    (row) => !isAwaited(row),
-  );
-  if (orphans.length === 0) return 0;
-  const clients = new Map<string, OpenRouterBatchClient | null>();
-  let left = 0;
-  for (const { batchId, llmApiKeyId, createdAt } of orphans) {
-    if (!clients.has(llmApiKeyId)) {
-      clients.set(llmApiKeyId, await clientOfKey(llmApiKeyId));
-    }
-    const client = clients.get(llmApiKeyId) ?? null;
-    const outcome = client ? await deleteBatch(client, batchId) : "kept";
-    if (outcome === "running" && client) {
-      try {
-        await client.cancel(batchId);
-      } catch (error) {
-        logger.warn(
-          { batchId, error: messageOf(error) },
-          "[dreamer] A Miner batch could not be cancelled",
-        );
-      }
-    }
-    if (
-      outcome !== "deleted" &&
-      Date.now() - createdAt.getTime() < ORPHAN_DELETE_FOR_MS
-    ) {
-      left += 1;
-      continue;
-    }
-    if (outcome !== "deleted") {
-      logger.warn(
-        { batchId },
-        "[dreamer] A Miner batch could not be deleted; OpenRouter removes it after 30 days",
-      );
-    }
-    await DreamerMinerBatchModel.forget(batchId);
-  }
-  return left;
-}
-
-/**
- * A batch the state of a live run still reads or deletes itself. While the
- * run has a batch noted but not shown as sent (a step stopped between the
- * two), each of its batches may be that one.
+ * A batch the state of a live run still sends, reads or deletes itself. Its
+ * row is written before the state shows the send, so a planned slot counts.
  */
 function isAwaited(row: {
-  batchId: string;
+  id: string;
   runStatus: string | null;
   runState: unknown;
 }): boolean {
@@ -730,18 +851,77 @@ function isAwaited(row: {
   return (
     slots.some(
       (slot) =>
-        slot.status === "intent" ||
-        (slot.status === "submitted" && slot.batchId === row.batchId),
-    ) || deletes.some(({ batchId }) => batchId === row.batchId)
+        slot.id === row.id &&
+        (slot.status === "planned" ||
+          slot.status === "intent" ||
+          slot.status === "submitted"),
+    ) || deletes.some(({ slotId }) => slotId === row.id)
   );
 }
 
-async function deleteBatch(
+/**
+ * A noted batch whose id is not known: the listed batches that may be it
+ * are read once finished, and the one whose results carry its `custom_id`s
+ * is deleted. One that may be it and still runs is waited for, never
+ * cancelled: it may be someone else's.
+ */
+async function settleIntent(
+  client: OpenRouterBatchClient,
+  row: {
+    id: string;
+    models: string[];
+    customIds: string[];
+    sentAt: Date;
+  },
+  taken: Set<string>,
+): Promise<SweepOutcome> {
+  try {
+    const found = candidatesOf(
+      await client.listSince(new Date(row.sentAt.getTime() - CREATED_SKEW_MS)),
+      {
+        models: row.models,
+        requests: row.customIds.length,
+        sentAt: row.sentAt,
+        taken,
+      },
+    );
+    let waiting = false;
+    for (const candidate of found) {
+      if (!TERMINAL.has(candidate.status)) {
+        waiting = true;
+        continue;
+      }
+      const results = await client.results(candidate.id);
+      if (
+        Array.isArray(results) &&
+        ownershipOf(results, row.customIds) === "ours"
+      ) {
+        await DreamerMinerBatchModel.own({ id: row.id, batchId: candidate.id });
+        return deleteOwned(client, candidate.id);
+      }
+      if (results === "not_ready") waiting = true;
+    }
+    if (!waiting && Date.now() - row.sentAt.getTime() > NEVER_SENT_AFTER_MS) {
+      return "never_sent";
+    }
+  } catch (error) {
+    logger.warn(
+      { error: messageOf(error) },
+      "[dreamer] A Miner batch sent with no answer could not be looked for",
+    );
+  }
+  return "kept";
+}
+
+/** Delete a batch of ours; one still running is asked to stop. */
+async function deleteOwned(
   client: OpenRouterBatchClient,
   batchId: string,
-): Promise<"deleted" | "running" | "kept"> {
+): Promise<SweepOutcome> {
+  let outcome: SweepOutcome;
   try {
-    return (await client.delete(batchId)) === "deleted" ? "deleted" : "running";
+    outcome =
+      (await client.delete(batchId)) === "deleted" ? "deleted" : "running";
   } catch (error) {
     logger.warn(
       { batchId, error: messageOf(error) },
@@ -749,12 +929,77 @@ async function deleteBatch(
     );
     return "kept";
   }
+  if (outcome === "running") {
+    try {
+      await client.cancel(batchId);
+    } catch (error) {
+      logger.warn(
+        { batchId, error: messageOf(error) },
+        "[dreamer] A Miner batch could not be cancelled",
+      );
+    }
+  }
+  return outcome;
+}
+
+/** Whether the client's account has the batch; `unknown` when it cannot tell. */
+async function reaches(
+  client: OpenRouterBatchClient,
+  batchId: string,
+): Promise<"yes" | "no" | "unknown"> {
+  try {
+    return (await client.get(batchId)) === "gone" ? "no" : "yes";
+  } catch (error) {
+    logger.warn(
+      { batchId, error: messageOf(error) },
+      "[dreamer] A Miner batch could not be read to check its key",
+    );
+    return "unknown";
+  }
+}
+
+/** Listed batches that may be the one noted: model, size, time. */
+function candidatesOf(
+  listed: Batch[],
+  noted: {
+    models: string[];
+    requests: number;
+    sentAt: Date;
+    /** Batches known to be another slot's. */
+    taken: Set<string>;
+  },
+): Batch[] {
+  return listed.filter(
+    (candidate) =>
+      !noted.taken.has(candidate.id) &&
+      noted.models.includes(candidate.model) &&
+      (candidate.endpoint ?? "/v1/chat/completions") ===
+        "/v1/chat/completions" &&
+      candidate.request_counts?.total === noted.requests &&
+      candidate.created_at * 1000 >= noted.sentAt.getTime() - CREATED_SKEW_MS,
+  );
+}
+
+/**
+ * Whose results these are: `ours` when there are some and every one
+ * carries one of our `custom_id`s, `foreign` when any does not, `unknown`
+ * when there are none.
+ */
+function ownershipOf(
+  results: BatchResult[],
+  customIds: string[],
+): "ours" | "foreign" | "unknown" {
+  if (results.length === 0) return "unknown";
+  const ours = new Set(customIds);
+  return results.every(({ custom_id }) => ours.has(custom_id))
+    ? "ours"
+    : "foreign";
 }
 
 /** The session's requests; null, with a warning, when it cannot be read. */
 async function requestsOf(
   codingSessionId: string,
-): Promise<MinerRequest[] | null> {
+): Promise<Awaited<ReturnType<typeof minerRequests>> | null> {
   try {
     return await minerRequests(codingSessionId);
   } catch (error) {
@@ -765,6 +1010,19 @@ async function requestsOf(
     );
     return null;
   }
+}
+
+/** How the stage settled sessions: a batch that may still run wins. */
+function settledOf(
+  batch: MinerBatch,
+): Record<string, MinerSessionOutcome | "failed"> {
+  const settled: Record<string, MinerSessionOutcome | "failed"> = {
+    ...batch.finished,
+  };
+  for (const codingSessionId of batch.failedClosed) {
+    settled[codingSessionId] = "failed";
+  }
+  return settled;
 }
 
 /**
@@ -802,28 +1060,22 @@ function clientOf(miner: {
   });
 }
 
-/** The client of the key that sent a batch: only its account can delete it. */
+/**
+ * The client of the key that sent a batch: only its account has it. Null
+ * when the key is gone or has no secret; throws when it cannot be read.
+ */
 async function clientOfKey(
   llmApiKeyId: string,
 ): Promise<OpenRouterBatchClient | null> {
-  try {
-    const resolved = await resolveApiKeyFromChatApiKey(llmApiKeyId);
-    return resolved
-      ? clientOf({ ...resolved, apiKey: resolved.apiKey ?? undefined })
-      : null;
-  } catch (error) {
-    logger.warn(
-      { errorName: nameOf(error) },
-      "[dreamer] The key of a Miner batch could not be read to delete it",
-    );
-    return null;
-  }
+  const resolved = await resolveApiKeyFromChatApiKey(llmApiKeyId);
+  return resolved
+    ? clientOf({ ...resolved, apiKey: resolved.apiKey ?? undefined })
+    : null;
 }
 
 function requestEntry(
   codingSessionId: string,
   request: MinerRequest,
-  generation: 0 | 1,
 ): BatchRequest {
   return {
     codingSessionId,
@@ -831,34 +1083,31 @@ function requestEntry(
     part: request.part,
     inputHash: request.inputHash,
     evidenceHash: request.evidenceHash,
-    generation,
     outcome: "pending",
   };
 }
 
 /** The requests in batches under the API's limits, in their order. */
-function slotsOf(
-  planned: Array<{ customId: string; bytes: number }>,
-  generation: 0 | 1,
-): Slot[] {
+function slotsOf(planned: Array<{ customId: string; bytes: number }>): Slot[] {
   const slots: Slot[] = [];
   let current: string[] = [];
   let chars = 0;
+  const close = () => {
+    slots.push({ id: uuidv7(), status: "planned", customIds: current });
+    current = [];
+    chars = 0;
+  };
   for (const { customId, bytes } of planned) {
     if (
       current.length > 0 &&
       (current.length >= MAX_BATCH_REQUESTS || chars + bytes > MAX_BATCH_CHARS)
     ) {
-      slots.push({ status: "planned", generation, customIds: current });
-      current = [];
-      chars = 0;
+      close();
     }
     current.push(customId);
     chars += bytes;
   }
-  if (current.length > 0) {
-    slots.push({ status: "planned", generation, customIds: current });
-  }
+  if (current.length > 0) close();
   return slots;
 }
 
@@ -869,16 +1118,8 @@ function replace(slot: Slot, next: Slot): void {
   Object.assign(slot, next);
 }
 
-function settle(batch: MinerBatch, slot: Slot, status: "rejected"): void {
-  for (const customId of slot.customIds) {
-    const request = batch.requests[customId];
-    if (request.outcome === "pending") request.outcome = "unsent";
-  }
-  replace(slot, {
-    status,
-    generation: slot.generation,
-    customIds: slot.customIds,
-  });
+function settled(slot: Slot, status: SettledSlot["status"]): SettledSlot {
+  return { id: slot.id, status, customIds: slot.customIds };
 }
 
 function failClosed(batch: MinerBatch, slot: Slot): void {
@@ -887,11 +1128,24 @@ function failClosed(batch: MinerBatch, slot: Slot): void {
     sessions.add(batch.requests[customId].codingSessionId);
   }
   batch.failedClosed = [...sessions];
-  replace(slot, {
-    status: "failed_closed",
-    generation: slot.generation,
-    customIds: slot.customIds,
-  });
+  replace(slot, settled(slot, "failed_closed"));
+}
+
+/** Run `fn` over `items`, at most `limit` at once. */
+async function eachLimited<T>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<void>,
+): Promise<void> {
+  const queue = [...items];
+  const worker = async () => {
+    for (let item = queue.shift(); item !== undefined; item = queue.shift()) {
+      await fn(item);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(limit, queue.length) }, worker),
+  );
 }
 
 function rowParams(batch: MinerBatch) {

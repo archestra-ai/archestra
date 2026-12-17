@@ -50,9 +50,9 @@ export declare function grouperNextCall(stateJson: string): string
 export declare function grouperStart(inputJson: string): string
 
 /**
- * The `LanePlan` JSON of a run from `{ entries: UnseenEntry[], insights: InsightFacts[], now:
- * "YYYY-MM-DD", config?: LaneConfig }`. Fails with `ARCHESTRA_DREAMER_EMBEDDINGS_REQUIRED`
- * when a repository's insights exceed the budget and carry no vectors.
+ * `{ plan: LanePlan }` of a run from `{ entries: UnseenEntry[], insights: InsightFacts[], now:
+ * "YYYY-MM-DD", config?: LaneConfig }`, or `{ embeddings_required: InsightId[] }` when a
+ * repository's insights exceed the budget and carry no vectors: those to embed.
  */
 export declare function lanesPlan(inputJson: string): string
 

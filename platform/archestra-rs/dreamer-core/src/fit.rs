@@ -53,6 +53,8 @@ pub enum FitRejection {
     NoEdits,
     #[error("edit {edit} has an empty anchor")]
     EmptyAnchor { edit: usize },
+    #[error("edit {edit} changes nothing")]
+    NoOpEdit { edit: usize },
     #[error("the anchor of edit {edit} is not in the base: stale or invented")]
     StaleAnchor { edit: usize },
     #[error("the anchor of edit {edit} occurs more than once")]
@@ -212,6 +214,12 @@ impl TargetLedger {
 
     fn resolve(&self, index: usize, edit: &Edit) -> Result<Resolved, FitRejection> {
         let (anchor, with) = match edit {
+            Edit::Append { text } if text.trim().is_empty() => {
+                return Err(FitRejection::NoOpEdit { edit: index });
+            }
+            Edit::Replace { anchor, with } if anchor == with => {
+                return Err(FitRejection::NoOpEdit { edit: index });
+            }
             Edit::Append { text } => {
                 let added = text.split_inclusive('\n').count();
                 return Ok(Resolved {
@@ -433,6 +441,20 @@ mod tests {
         let k = TargetKind::SkillEdit;
         let x = w(1.0);
         assert_eq!(fit_one(base, k, x, &[]), Err(FitRejection::NoEdits));
+        // An empty new SKILL.md, or an edit that leaves the base as it is, proposes nothing.
+        assert_eq!(
+            fit_one("", TargetKind::NewSkillEntry, x, &[append(" \n")]),
+            Err(FitRejection::NoOpEdit { edit: 0 })
+        );
+        assert_eq!(
+            fit_one(
+                base,
+                k,
+                x,
+                &[replace("one\n", "1\n"), replace("three", "three")]
+            ),
+            Err(FitRejection::NoOpEdit { edit: 1 })
+        );
         assert_eq!(
             fit_one(base, k, x, &[replace("", "x")]),
             Err(FitRejection::EmptyAnchor { edit: 0 })

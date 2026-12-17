@@ -49,7 +49,6 @@ pub struct HostLink {
     /// Ids of the tool calls of the latest model turn, by (tool, arguments): nitpicker hands a tool
     /// its arguments but not the call id, which the host keys its receipts on.
     pending_calls: Mutex<HashMap<(String, String), VecDeque<String>>>,
-    provider_meta: Mutex<Option<Value>>,
     /// A host failure seen by a tool. Tool errors go back to the model, so the next model turn
     /// is where the run stops.
     fatal: Mutex<Option<String>>,
@@ -74,7 +73,6 @@ impl HostLink {
             socket_path,
             token,
             pending_calls: Mutex::new(HashMap::new()),
-            provider_meta: Mutex::new(None),
             fatal: Mutex::new(None),
         }
     }
@@ -166,10 +164,8 @@ impl LLMClient for RelayClient {
             messages: wire_messages(&completion)?,
             tools: completion.tools.iter().map(wire_tool).collect(),
             tool_choice: completion.tool_choice.as_ref().map(wire_tool_choice),
-            provider_meta: lock(&self.link.provider_meta).clone(),
         };
         let reply: ChatTurnReply = self.link.exchange(&request).await?;
-        *lock(&self.link.provider_meta) = reply.provider_meta.clone();
         let response = completion_response(reply)?;
         let mut pending = lock(&self.link.pending_calls);
         pending.clear();
@@ -293,7 +289,7 @@ fn push_wire_message(out: &mut Vec<WireMessage>, message: &Message) -> Result<()
                         name: call.function.name.as_str().to_owned(),
                         arguments: call.function.arguments.clone(),
                     }),
-                    // Reasoning and provider-only items stay with the host through providerMeta.
+                    // Reasoning and provider-only items stay with the host, which keeps each turn's.
                     _ => {}
                 }
             }

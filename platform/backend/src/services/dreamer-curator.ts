@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import {
   checkoutBasePath,
@@ -48,6 +48,7 @@ import type {
   SubmitProposalResult,
 } from "./dreamer-curator-ipc";
 import { materializeRepoCheckout } from "./dreamer-repo-checkout";
+import { DreamerRunError, serialized } from "./dreamer-run-support";
 import { coreThresholds, getDreamerRepoAccess } from "./dreamer-settings";
 
 /**
@@ -64,7 +65,7 @@ export async function runCuratorStage(params: {
   chat: CuratorChatParams;
   checkpoint: () => Promise<void>;
   signal: AbortSignal;
-}): Promise<void> {
+}): Promise<{ notice: string | null }> {
   const { run, state, checkpoint } = params;
   if (!state.curator) {
     state.curator = await planScopes({ run, state });
@@ -89,6 +90,7 @@ export async function runCuratorStage(params: {
     });
   await inBatches(work, SCOPE_CONCURRENCY);
   if (lost) throw lost.error;
+  return { notice: failureNotice(progress.scopes) };
 }
 
 /**
@@ -118,14 +120,12 @@ export function curatorPublication(state: CuratorStageState): {
       if (receipt.tool !== "submit_proposal" || !receipt.routed) continue;
       const routed = receipt.routed;
       const key = `${scope.key}#${n++}`;
+      // The sink accepted only insights of the scope, each with its own cited pieces.
       const insights = routed.insight_ids.filter((id) =>
         insightEntries.has(id),
       );
       const cited = new Set(routed.citations.map((c) => c.piece_key));
-      const candidates =
-        insights.length > 0
-          ? insights.flatMap((id) => insightEntries.get(id) ?? [])
-          : state.entries.map((entry) => entry.id);
+      const candidates = insights.flatMap((id) => insightEntries.get(id) ?? []);
       const entries = [...new Set(candidates)].flatMap((id) => {
         const entry = byId.get(id);
         const ref = state.refs[id];
@@ -138,7 +138,7 @@ export function curatorPublication(state: CuratorStageState): {
         key,
         text: routed.rationale,
         changeKind: routed.change,
-        skill: skillOf(routed),
+        skill: routed.skill ?? null,
         scope: routed.audience,
         whyNone: null,
         insightKeys: insights,
@@ -228,6 +228,15 @@ const SCOPE_CONCURRENCY = 2;
 const WINDOW_DAYS = 90;
 const AGENT_MAX_TURNS = 20;
 const AGENT_TIMEOUT_SECS = 300;
+/**
+ * The most of a scope's insights the agent is told, in tokens: its brief
+ * goes with every turn. The heaviest insights go first; the rest are left
+ * out of this run, each with a lesson that says so.
+ */
+const SCOPE_INPUT_TOKENS = 40_000;
+const CHARS_PER_TOKEN = 4;
+/** The largest file a target's base may be; `checkout::MAX_BASE_BYTES` in the core. */
+const MAX_BASE_BYTES = 256 * 1024;
 const PERSONAL_SKILL_ROOT = "~/.claude/skills";
 const CHANGE_KINDS = ["rule", "skill_edit", "new_skill", "setup"] as const;
 const GIT_TIMEOUT_MS = 60_000;
@@ -267,6 +276,8 @@ type ScopeProgress = {
   repo: string | null;
   owner: string | null;
   insights: string[];
+  /** Insights left out of the agent's input for its token budget. */
+  dropped?: string[];
   /** The commit the scope reads, pinned on its first attempt. */
   checkout: { commitSha: string } | null;
   /** The sink's `BatchContext` without the checkout, pinned at planning. */
@@ -304,10 +315,28 @@ type Receipt =
 
 type PinnedInput = {
   corpus_stats: Record<string, unknown>;
-  insights: Array<{ insight_id: string } & Record<string, unknown>>;
+  insights: InsightBrief[];
   budgets: Record<string, unknown>;
   rejected_feedback: unknown[];
   dismissed_insight_keys: string[];
+};
+
+type InsightBrief = {
+  insight_id: string;
+  what: string;
+  weight: number;
+  budget_lines: number;
+  sessions: number;
+  days: number;
+  evidence: Array<{
+    piece: string;
+    kind: CuratorEntry["kind"];
+    text: string;
+    quote: string;
+    needed: string;
+    skill: string;
+    day: string;
+  }>;
 };
 
 /** The core's `BatchContext`, the checkout left for the host to add. */
@@ -315,6 +344,8 @@ type SinkContext = {
   org: string;
   run_day: string;
   citations: Record<string, LivePiece>;
+  /** Each insight's cited pieces: a draft names its insights and cites only these. */
+  insights?: Record<string, string[]>;
   corpus: { eligible_pieces: number; uploaders: number };
   weight: Record<string, never>;
   team_people: number;
@@ -335,6 +366,8 @@ type LivePiece = {
   content_hash: string;
   friction: { tool_errors: number; user_interruptions: number };
   severities: string[];
+  /** The piece's text the agent was shown; only a person's scope sends it. */
+  evidence?: string;
 };
 
 type DismissedIntent = {
@@ -384,6 +417,8 @@ type Routed = {
   destination: Destination;
   audience: Audience;
   canonical_repo: string | null;
+  /** The skill of a skill destination; absent in receipts of older runs. */
+  skill?: string | null;
   weight: number;
   budget: number;
   support: { supporting: number; eligible: number };
@@ -453,27 +488,35 @@ async function planScopes(params: {
   state: CuratorStageState;
 }): Promise<CuratorProgress> {
   const { run, state } = params;
+  const sinceDate = new Date(`${run.now}T00:00:00Z`);
+  sinceDate.setUTCDate(sinceDate.getUTCDate() - WINDOW_DAYS);
+  const since = sinceDate.toISOString().slice(0, 10);
   const byId = new Map(state.entries.map((entry) => [entry.id, entry]));
-  const evidence: InsightEvidence[] = state.insights.map((insight) => {
-    const entries = insight.entries.flatMap((id) => byId.get(id) ?? []);
+  // Only evidence of the window counts, as the corpus counts it: an older
+  // entry of an insight adds no person, day, citation or input.
+  const evidence: InsightEvidence[] = state.insights.flatMap((insight) => {
+    const entries = insight.entries
+      .flatMap((id) => byId.get(id) ?? [])
+      .filter((entry) => entry.day >= since);
+    if (entries.length === 0) return [];
     const repos = new Set(entries.map((e) => e.canonical_repo ?? null));
     const [repo] = [...repos];
-    return {
-      id: insight.id,
-      what: insight.what,
-      entries,
-      pieces: unique(entries.map((e) => e.session)),
-      owners: unique(entries.map((e) => e.person)),
-      days: unique(entries.map((e) => e.day)).sort(),
-      repo: repos.size === 1 && repo ? repo : null,
-    };
+    return [
+      {
+        id: insight.id,
+        what: insight.what,
+        entries,
+        pieces: unique(entries.map((e) => e.session)),
+        owners: unique(entries.map((e) => e.person)),
+        days: unique(entries.map((e) => e.day)).sort(),
+        repo: repos.size === 1 && repo ? repo : null,
+      },
+    ];
   });
 
-  const since = new Date(`${run.now}T00:00:00Z`);
-  since.setUTCDate(since.getUTCDate() - WINDOW_DAYS);
   const window = await DreamerRecordModel.findCorpusWindow({
     organizationId: run.organizationId,
-    since: since.toISOString().slice(0, 10),
+    since,
   });
   const keys = new Set<string>();
   // A piece key names one piece of one person; a second person's piece of
@@ -661,8 +704,9 @@ async function planScopes(params: {
       insights: scope.insights,
       ownerOf,
     });
+    const { kept, dropped } = withinInputBudget(scope.insights, plans);
     const citations: Record<string, LivePiece> = {};
-    for (const insight of scope.insights) {
+    for (const insight of kept) {
       for (const entry of insight.entries) {
         if (entry.session in citations) continue;
         const ref = state.refs[entry.id];
@@ -692,18 +736,25 @@ async function planScopes(params: {
       : null;
     const budget = Math.max(
       0,
-      ...scope.insights.map((insight) => plans[insight.id].budget),
+      ...kept.map((insight) => plans[insight.id].budget),
     );
     progress.push({
       key,
       repo: scope.repo,
       owner: scope.owner,
-      insights: scope.insights.map((insight) => insight.id),
+      insights: kept.map((insight) => insight.id),
+      dropped: dropped.map((insight) => insight.id),
       checkout: null,
       context: {
         org: run.organizationId,
         run_day: run.now,
         citations,
+        insights: Object.fromEntries(
+          kept.map((insight) => [
+            insight.id,
+            insight.pieces.filter((piece) => piece in citations),
+          ]),
+        ),
         corpus: {
           eligible_pieces: stats.eligible_pieces,
           uploaders: stats.users,
@@ -724,23 +775,7 @@ async function planScopes(params: {
           eligible_pieces: stats.eligible_pieces,
           uploaders: stats.users,
         },
-        insights: scope.insights.map((insight) => ({
-          insight_id: insight.id,
-          what: insight.what,
-          weight: plans[insight.id].weight,
-          budget_lines: plans[insight.id].budget,
-          sessions: insight.pieces.length,
-          days: insight.days.length,
-          evidence: insight.entries.map((entry) => ({
-            piece: entry.session,
-            kind: entry.kind,
-            text: entry.text,
-            quote: entry.quote,
-            needed: entry.needed,
-            skill: entry.skill,
-            day: entry.day,
-          })),
-        })),
+        insights: kept.map((insight) => briefOf(insight, plans[insight.id])),
         budgets: { batch_lines: budget },
         rejected_feedback: fed.rejected,
         dismissed_insight_keys: fed.dismissedInsights,
@@ -751,6 +786,75 @@ async function planScopes(params: {
     });
   }
   return { insights: plans, scopes: progress };
+}
+
+function briefOf(insight: InsightEvidence, plan: InsightPlan): InsightBrief {
+  return {
+    insight_id: insight.id,
+    what: insight.what,
+    weight: plan.weight,
+    budget_lines: plan.budget,
+    sessions: insight.pieces.length,
+    days: insight.days.length,
+    evidence: insight.entries.map((entry) => ({
+      piece: entry.session,
+      kind: entry.kind,
+      text: entry.text,
+      quote: entry.quote,
+      needed: entry.needed,
+      skill: entry.skill,
+      day: entry.day,
+    })),
+  };
+}
+
+/**
+ * The scope's insights that fit the agent's input, heaviest first. When the
+ * heaviest alone does not fit, it goes with its newest evidence that does.
+ */
+function withinInputBudget(
+  insights: InsightEvidence[],
+  plans: Record<string, InsightPlan>,
+): { kept: InsightEvidence[]; dropped: InsightEvidence[] } {
+  const limit = SCOPE_INPUT_TOKENS * CHARS_PER_TOKEN;
+  const size = (insight: InsightEvidence) =>
+    JSON.stringify(briefOf(insight, plans[insight.id])).length;
+  const kept: InsightEvidence[] = [];
+  const dropped: InsightEvidence[] = [];
+  let used = 0;
+  const heaviest = [...insights].sort(
+    (a, b) =>
+      plans[b.id].weight - plans[a.id].weight || a.id.localeCompare(b.id),
+  );
+  for (const insight of heaviest) {
+    const chars = size(insight);
+    if (used + chars <= limit) {
+      kept.push(insight);
+      used += chars;
+      continue;
+    }
+    if (kept.length > 0) {
+      dropped.push(insight);
+      continue;
+    }
+    const newest = [...insight.entries].sort((a, b) =>
+      b.day.localeCompare(a.day),
+    );
+    let cut = insight;
+    while (newest.length > 1 && size(cut) > limit) {
+      newest.pop();
+      cut = {
+        ...insight,
+        entries: insight.entries.filter((e) => newest.includes(e)),
+        pieces: unique(newest.map((e) => e.session)),
+        owners: unique(newest.map((e) => e.person)),
+        days: unique(newest.map((e) => e.day)).sort(),
+      };
+    }
+    kept.push(cut);
+    used += size(cut);
+  }
+  return { kept, dropped };
 }
 
 type CorpusAnswer = {
@@ -898,40 +1002,45 @@ async function curateScope(params: {
   save: () => Promise<void>;
   signal: AbortSignal;
 }): Promise<void> {
-  const { run, state, scope, save } = params;
-  let repo: {
-    root: string;
-    commitSha: string;
-    index: CheckoutIndexJson;
-  } | null = null;
-  if (scope.repo) {
-    const checkout = await materializeRepoCheckout({
-      organizationId: run.organizationId,
-      // The entries' canonical repo, as the core keyed the scope.
-      repo: scope.repo as CanonicalRepo,
-      settings: await getDreamerRepoAccess(run.organizationId),
-      commitSha: scope.checkout?.commitSha,
-    });
-    if (checkout.kind === "abstain") {
-      scope.outcome = { kind: "abstained", reason: checkout.reason };
-      logger.info(
-        { runId: run.runId, scope: scope.key, reason: checkout.reason },
-        "[dreamer] The curator abstains on a repository it cannot read",
-      );
-      await save();
-      return;
-    }
+  const { run, scope, save } = params;
+  if (!scope.repo) return runScopeAgent(params, null);
+  const checkout = await materializeRepoCheckout({
+    organizationId: run.organizationId,
+    // The entries' canonical repo, as the core keyed the scope.
+    repo: scope.repo as CanonicalRepo,
+    settings: await getDreamerRepoAccess(run.organizationId),
+    commitSha: scope.checkout?.commitSha,
+  });
+  if (checkout.kind === "abstain") {
+    scope.outcome = { kind: "abstained", reason: checkout.reason };
+    logger.info(
+      { runId: run.runId, scope: scope.key, reason: checkout.reason },
+      "[dreamer] The curator abstains on a repository it cannot read",
+    );
+    await save();
+    return;
+  }
+  try {
     if (scope.checkout?.commitSha !== checkout.commitSha) {
       scope.checkout = { commitSha: checkout.commitSha };
       await save();
     }
-    repo = {
+    await runScopeAgent(params, {
       root: checkout.repoRoot,
       commitSha: checkout.commitSha,
       index: await indexCheckout(scope.repo, checkout.repoRoot),
-    };
+    });
+  } finally {
+    // The cache may evict the checkout once no scope reads it.
+    checkout.release();
   }
+}
 
+async function runScopeAgent(
+  params: Parameters<typeof curateScope>[0],
+  repo: { root: string; commitSha: string; index: CheckoutIndexJson } | null,
+): Promise<void> {
+  const { run, state, scope, save } = params;
   const host = new ScopeHost({ run, state, scope, repo, save });
   const result = await runCuratorAgent({
     binaryPath: resolveCuratorAgentBinary(),
@@ -959,8 +1068,12 @@ async function curateScope(params: {
     if (params.signal.aborted) throw params.signal.reason;
     // The deployment's binary or sandbox is broken: no scope would run.
     if (result.failure.kind === "spawn_failed") {
-      throw new Error("The curator agent could not start");
+      throw new DreamerRunError(
+        `The curator agent could not start (${errorCode(result.failure.cause) ?? "no code"})`,
+      );
     }
+    // A turn the run could not account for is the run's failure, not the scope's.
+    if (result.failure.kind === "store_failed") throw result.failure.cause;
     scope.outcome = { kind: "failed", reason: result.failure.kind };
   }
   logger.info(
@@ -1015,6 +1128,8 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
   private readonly facts = new Set<string>();
   private readonly documented = new Set<string>();
   private readonly frozen: FrozenTarget[] = [];
+  /** Tracked files that cannot be a base, with why. */
+  private readonly unreadable = new Map<string, string>();
   private readonly looked = new Set<string>();
 
   constructor(
@@ -1069,13 +1184,16 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const target = this.sinkTarget(args.target);
     // A target is frozen in memory only: a resumed run reads it again at
     // the pinned commit, so a later submission checks against its base.
-    if (typeof target !== "string") await this.freeze(target);
+    const unreadable =
+      typeof target === "string" ? undefined : await this.freeze(target);
     const kept = this.receipt("resolve_target", call);
     if (kept) return kept.result as ResolveTargetResult;
     let result: ResolveTargetResult;
     let resolved: unknown | null = null;
     if (typeof target === "string") {
       result = { status: "abstain", reason: target };
+    } else if (unreadable) {
+      result = { status: "abstain", reason: unreadable };
     } else {
       const outcome = JSON.parse(
         sinkResolve(
@@ -1230,8 +1348,12 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     }
   }
 
-  /** The text of a repo target's file at the pinned commit, the first time it is named. */
-  private async freeze(target: CoreTarget): Promise<void> {
+  /**
+   * The text of a repo target's file at the pinned commit, the first time it
+   * is named. A file too large or not text is no base: why it is not, for the
+   * target to abstain with. Its bytes never reach the run's state.
+   */
+  private async freeze(target: CoreTarget): Promise<string | undefined> {
     const { repo } = this.params;
     if (!repo) return;
     const found = JSON.parse(
@@ -1244,11 +1366,25 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
       (f) => f.destination.kind === "repo" && f.destination.path === found,
     );
     if (known) return;
-    let text: string;
+    if (this.unreadable.has(found)) return this.unreadable.get(found);
+    const file = path.join(repo.root, found);
+    let bytes: Buffer;
     try {
-      text = await readFile(path.join(repo.root, found), "utf8");
+      const { size } = await stat(file);
+      if (size > MAX_BASE_BYTES) {
+        const reason = `base_too_large: the file has ${size} bytes, at most ${MAX_BASE_BYTES} can be edited`;
+        this.unreadable.set(found, reason);
+        return reason;
+      }
+      bytes = await readFile(file);
     } catch {
       return;
+    }
+    const text = utf8Text(bytes);
+    if (text === undefined) {
+      const reason = "base_not_text: the file is not UTF-8 text";
+      this.unreadable.set(found, reason);
+      return reason;
     }
     this.frozen.push({
       destination: {
@@ -1290,6 +1426,11 @@ class ScopeHost implements CuratorHostTools, CuratorTurnStore {
     const { scope, repo } = this.params;
     return {
       ...scope.context,
+      // Older states pinned no insights: every insight of the scope stands.
+      insights: scope.context.insights ?? insightPieces(scope.input),
+      citations: scope.owner
+        ? withEvidence(scope.context.citations, scope.input)
+        : scope.context.citations,
       checkout: repo
         ? { ...repo.index.checkout, facts: [...this.facts] }
         : null,
@@ -1352,6 +1493,9 @@ function whyNoChange(
   scope: ScopeProgress,
   insightId: string,
 ): string | undefined {
+  if (scope.dropped?.includes(insightId)) {
+    return "Left out of this run: its repository had more evidence than the curator reads at once";
+  }
   switch (scope.outcome?.kind) {
     case undefined:
       return undefined;
@@ -1388,7 +1532,7 @@ function bodyOf(routed: Routed): DreamerProposalBody {
     new_skill:
       routed.change === "new_skill"
         ? {
-            name: skillOf(routed),
+            name: routed.skill ?? null,
             text: added.join("\n"),
             references: routed.references,
           }
@@ -1400,13 +1544,87 @@ function bodyOf(routed: Routed): DreamerProposalBody {
   };
 }
 
-/** The skill of a skill change: the folder of its `SKILL.md`. */
-function skillOf(routed: Routed): string | null {
-  if (routed.change !== "skill_edit" && routed.change !== "new_skill") {
-    return null;
+/**
+ * What the run says of scopes the curator could not finish, or null. When
+ * no scope finished and one failed, the run fails instead.
+ */
+function failureNotice(scopes: ScopeProgress[]): string | null {
+  const failed = scopes.flatMap((scope) =>
+    scope.outcome?.kind === "failed" ? [scope.outcome.reason] : [],
+  );
+  if (failed.length === 0) return null;
+  const why = unique(failed.map(failureWords)).join("; ");
+  if (!scopes.some((scope) => scope.outcome?.kind === "done")) {
+    throw new DreamerRunError(`The curator could not finish: ${why}`);
   }
-  const parts = routed.destination.path.split("/");
-  return parts.at(-2) ?? null;
+  return `The curator could not finish ${failed.length} of ${scopes.length} parts: ${why}`;
+}
+
+function failureWords(kind: string): string {
+  switch (kind) {
+    case "timed_out":
+      return "it ran out of time";
+    case "model_failed":
+      return "a model call failed";
+    case "truncated":
+      return "a model answer was cut short";
+    case "host_tool_failed":
+      return "checking a proposal failed";
+    case "exited":
+      return "the agent stopped";
+    default:
+      return "the agent did not answer as expected";
+  }
+}
+
+/** Each insight's pieces, from what its agent is told. */
+function insightPieces(input: PinnedInput): Record<string, string[]> {
+  return Object.fromEntries(
+    input.insights.map((insight) => [
+      insight.insight_id,
+      unique(insight.evidence.map((e) => e.piece)),
+    ]),
+  );
+}
+
+/** The cited pieces with the text the agent was shown of them. */
+function withEvidence(
+  citations: Record<string, LivePiece>,
+  input: PinnedInput,
+): Record<string, LivePiece> {
+  const texts = new Map<string, string[]>();
+  for (const insight of input.insights) {
+    for (const e of insight.evidence) {
+      const found = texts.get(e.piece) ?? [];
+      found.push(e.text, e.quote, e.needed);
+      texts.set(e.piece, found);
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(citations).map(([key, piece]) => [
+      key,
+      { ...piece, evidence: (texts.get(key) ?? []).join("\n") },
+    ]),
+  );
+}
+
+/** UTF-8 text without NUL, or undefined. */
+function utf8Text(bytes: Buffer): string | undefined {
+  if (bytes.includes(0)) return undefined;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function errorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Z0-9_]{1,40}$/.test(code)
+    ? code
+    : undefined;
 }
 
 function destinationName(destination: Destination): string {
@@ -1463,15 +1681,6 @@ async function inBatches(
   await Promise.all(
     Array.from({ length: Math.min(limit, jobs.length) }, worker),
   );
-}
-
-/** Saves one after the other, each with the state as it is then. */
-function serialized(save: () => Promise<void>): () => Promise<void> {
-  let saving: Promise<void> = Promise.resolve();
-  return () => {
-    saving = saving.catch(() => {}).then(save);
-    return saving;
-  };
 }
 
 /** Whether `value` occurs verbatim in a tracked text file (of `pathspecs`, when given). */

@@ -254,7 +254,14 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     let weights = WeightConfig::default();
     let owner = UserId(OWNER.to_owned());
     let mut insights = Vec::new();
-    let mut briefs: Vec<(Option<CanonicalRepo>, InsightBrief, LineBudget)> = Vec::new();
+    let mut briefs: Vec<(
+        Option<CanonicalRepo>,
+        InsightBrief,
+        LineBudget,
+        Vec<PieceKey>,
+    )> = Vec::new();
+    // What the agent is shown of each piece: personal grounding is checked against it.
+    let mut evidence_of: BTreeMap<PieceKey, Vec<String>> = BTreeMap::new();
     for (n, insight) in grouped.iter().enumerate() {
         let id = format!("I{:03}", n + 1);
         let members: Vec<&(Entry, usize)> = insight
@@ -297,6 +304,12 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             days: days.len(),
             canonical_repo: repo.clone(),
         });
+        for (e, i) in &members {
+            evidence_of
+                .entry(mined[*i].key.clone())
+                .or_default()
+                .extend([e.text.clone(), e.quote.clone(), e.needed.clone()]);
+        }
         let evidence: Vec<_> = members
             .iter()
             .map(|(e, i)| {
@@ -329,6 +342,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                 detail,
             },
             budget,
+            cited,
         ));
     }
     counts.insights = insights.len();
@@ -347,6 +361,10 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
                     content_hash: m.hash.clone(),
                     friction: m.friction,
                     severities: Vec::new(),
+                    evidence: evidence_of
+                        .get(&m.key)
+                        .map(|texts| texts.join("\n"))
+                        .unwrap_or_default(),
                 },
             )
         })
@@ -354,11 +372,11 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
     let (inventory, personal_frozen) = personal_setup(&config.home, dreamer_core::sha256_hex);
 
     // A repo's insights go to its checkout's scope; the rest to the person's own setup.
-    let mut scopes: BTreeMap<Option<CanonicalRepo>, Vec<(InsightBrief, LineBudget)>> =
-        BTreeMap::new();
-    for (repo, brief, budget) in briefs {
+    type ScopeBriefs = Vec<(InsightBrief, LineBudget, Vec<PieceKey>)>;
+    let mut scopes: BTreeMap<Option<CanonicalRepo>, ScopeBriefs> = BTreeMap::new();
+    for (repo, brief, budget, cited) in briefs {
         let repo = repo.filter(|r| snapshots.contains_key(r));
-        scopes.entry(repo).or_default().push((brief, budget));
+        scopes.entry(repo).or_default().push((brief, budget, cited));
     }
     let mut outcomes = Vec::new();
     for (repo, scope_briefs) in scopes {
@@ -371,6 +389,15 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             org: OrgId("local".into()),
             run_day: now,
             citations: live.clone(),
+            insights: scope_briefs
+                .iter()
+                .map(|(b, _, cited)| {
+                    (
+                        dreamer_core::sink::InsightId(b.insight_id.0.clone()),
+                        cited.iter().cloned().collect(),
+                    )
+                })
+                .collect(),
             corpus: CorpusStats {
                 eligible_pieces: stats.eligible_pieces,
                 uploaders: stats.users,
@@ -379,7 +406,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             team_people: u32::try_from(thresholds.team_people).unwrap_or(u32::MAX),
             batch_budget: scope_briefs
                 .iter()
-                .map(|(_, b)| *b)
+                .map(|(_, b, _)| *b)
                 .max()
                 .unwrap_or(LineBudget(0)),
             dismissals: Vec::new(),
@@ -389,7 +416,7 @@ pub async fn run<L: Llm>(config: &Config, llm: Arc<Metered<L>>) -> Result<RunRes
             documented: BTreeSet::new(),
             frozen: personal_frozen.clone(),
         };
-        let briefs: Vec<InsightBrief> = scope_briefs.into_iter().map(|(b, _)| b).collect();
+        let briefs: Vec<InsightBrief> = scope_briefs.into_iter().map(|(b, _, _)| b).collect();
         eprintln!(
             "curating {} insights for {}",
             briefs.len(),

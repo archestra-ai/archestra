@@ -216,21 +216,10 @@ class DreamerRunModel {
     stage: DreamerRunStage;
     usage: { inputTokens: number; outputTokens: number };
   }): Promise<void> {
-    const table = schema.dreamerRunsTable;
-    const { stage, usage } = params;
     // One statement, so calls that end at once add up.
     await db
-      .update(table)
-      .set({
-        stageTokens: sql`jsonb_set(
-          coalesce(${table.stageTokens}, '{}'::jsonb),
-          array[${stage}::text],
-          jsonb_build_object(
-            'input', coalesce((${table.stageTokens} -> ${stage} ->> 'input')::bigint, 0) + ${usage.inputTokens},
-            'output', coalesce((${table.stageTokens} -> ${stage} ->> 'output')::bigint, 0) + ${usage.outputTokens}
-          )
-        )`,
-      })
+      .update(schema.dreamerRunsTable)
+      .set({ stageTokens: plusTokens(params.stage, params.usage) })
       .where(held(params));
   }
 
@@ -269,11 +258,23 @@ class DreamerRunModel {
     id: string;
     claim: string;
     state: Record<string, unknown> & { stage: DreamerRunStage };
+    /**
+     * Tokens counted with this state, in the same write: a state that marks
+     * answers as counted is saved with their tokens or not at all.
+     */
+    addTokens?: { inputTokens: number; outputTokens: number };
   }): Promise<boolean> {
     const table = schema.dreamerRunsTable;
+    const { state, addTokens } = params;
     const saved = await db
       .update(table)
-      .set({ state: params.state, stage: params.state.stage })
+      .set({
+        state,
+        stage: state.stage,
+        ...(addTokens
+          ? { stageTokens: plusTokens(state.stage, addTokens) }
+          : {}),
+      })
       .where(
         and(
           eq(table.id, params.id),
@@ -283,6 +284,19 @@ class DreamerRunModel {
       )
       .returning({ id: table.id });
     return saved.length > 0;
+  }
+
+  /**
+   * The worker still holds the run and is waiting: the run counts as moving
+   * (not stale) with its state untouched. False when the claim is lost.
+   */
+  static async touch(params: { id: string; claim: string }): Promise<boolean> {
+    const touched = await db
+      .update(schema.dreamerRunsTable)
+      .set({ updatedAt: new Date() })
+      .where(held(params))
+      .returning({ id: schema.dreamerRunsTable.id });
+    return touched.length > 0;
   }
 
   /** Count one more model call of the run. */
@@ -383,6 +397,8 @@ class DreamerRunModel {
       lessonKeys: string[];
     }>;
     state: Record<string, unknown>;
+    /** What the run could not do, kept on the done run for people to read. */
+    notice?: string | null;
   }): Promise<boolean> {
     const { runId, organizationId } = params;
     // A millisecond apart: the read side sorts by creation time, and so
@@ -535,7 +551,7 @@ class DreamerRunModel {
         .update(runs)
         .set({
           status: "done",
-          error: null,
+          error: params.notice ?? null,
           state: params.state,
           claimToken: null,
           finishedAt: new Date(),
@@ -558,6 +574,22 @@ type NewRun = {
 };
 
 type EntryRef = { recordId: string; entryId: string };
+
+/** `stage_tokens` with `usage` added to the stage's, in one expression. */
+function plusTokens(
+  stage: DreamerRunStage,
+  usage: { inputTokens: number; outputTokens: number },
+) {
+  const column = schema.dreamerRunsTable.stageTokens;
+  return sql`jsonb_set(
+    coalesce(${column}, '{}'::jsonb),
+    array[${stage}::text],
+    jsonb_build_object(
+      'input', coalesce((${column} -> ${stage} ->> 'input')::bigint, 0) + ${usage.inputTokens},
+      'output', coalesce((${column} -> ${stage} ->> 'output')::bigint, 0) + ${usage.outputTokens}
+    )
+  )`;
+}
 
 /** The run, while the worker of `claim` holds it. */
 function held(params: { id: string; claim: string }) {

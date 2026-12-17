@@ -76,14 +76,35 @@ assert.equal(entries[0].id, "aaaa1111:t3");
 assert.equal(entries[0].content_hash, outcome.record.tasks[0].content_hash);
 
 // --- Grouper: plan the lanes, run the one lane, reconcile
-const lanePlan = dreamer.lanesPlan(
+const lanesOutcome = dreamer.lanesPlan(
   JSON.stringify({
     entries: [{ key: "rec-1:t3:h", day: "2026-01-02", canonical_repo: null }],
     insights: [],
     now: "2026-01-03",
   }),
 );
-const lanes = JSON.parse(lanePlan).lanes;
+const planned = JSON.parse(lanesOutcome).plan;
+const lanePlan = JSON.stringify(planned);
+const lanes = planned.lanes;
+// Over the budget with no vectors: the insights to embed, not a failure.
+assert.deepEqual(
+  JSON.parse(
+    dreamer.lanesPlan(
+      JSON.stringify({
+        entries: [{ key: "rec-1:t3:h", day: "2026-01-02", canonical_repo: null }],
+        insights: ["b", "a"].map((id) => ({
+          id,
+          canonical_repo: null,
+          newest_day: "2026-01-02",
+          tokens: 90000,
+          vector: null,
+        })),
+        now: "2026-01-03",
+      }),
+    ),
+  ),
+  { embeddings_required: ["a", "b"] },
+);
 assert.equal(lanes.length, 1);
 assert.equal(lanes[0].repo, "cross_repo");
 
@@ -189,6 +210,7 @@ const context = {
     a2: live("alice", "2026-12-12"),
     b1: live("bob", "2026-12-14"),
   },
+  insights: { "i-1": ["a1", "a2", "b1"] },
   corpus: { eligible_pieces: 20, uploaders: 2 },
   weight: {},
   team_people: 2,
@@ -290,7 +312,8 @@ assert.deepEqual(
       ]),
     ),
   ),
-  ["pnpm enqueue"],
+  // Paths and skills are looked up in the docs as well.
+  ["AGENTS.md", "pnpm enqueue"],
 );
 
 // --- Prompts and versions

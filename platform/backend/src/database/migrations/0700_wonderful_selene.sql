@@ -1,11 +1,17 @@
 -- drizzle-migration-linter: allow-breaking
 -- drizzle-migration-linter: reason=The tombstone foreign keys are on dreamer_tombstones, which this migration creates empty; the dreamer_settings foreign keys are on grouper_model_id and github_app_config_id, which it adds as nullable with no default, so every existing row holds null. The dreamer_miner_batches foreign keys are on that table, which this migration creates empty. No constraint has existing rows to validate. ON DELETE CASCADE is intended: deleting an organization or a person removes their tombstones, and deleting an organization or an LLM API key removes the Miner batches only it could delete. The data steps delete dreamer_records of tombstoned pieces (privacy-skipped or owner-deleted), whose insight and lesson links cascade by design; every other column is additive and nullable or has a constant default.
 CREATE TABLE "dreamer_miner_batches" (
-	"batch_id" text PRIMARY KEY NOT NULL,
+	"id" uuid PRIMARY KEY NOT NULL,
+	"batch_id" text,
 	"organization_id" text NOT NULL,
 	"run_id" uuid,
 	"llm_api_key_id" uuid NOT NULL,
-	"created_at" timestamp DEFAULT now() NOT NULL
+	"account" text NOT NULL,
+	"models" jsonb NOT NULL,
+	"custom_ids" jsonb NOT NULL,
+	"sent_at" timestamp NOT NULL,
+	"created_at" timestamp DEFAULT now() NOT NULL,
+	CONSTRAINT "dreamer_miner_batches_batch_id_unique" UNIQUE("batch_id")
 );
 --> statement-breakpoint
 CREATE TABLE "dreamer_tombstones" (

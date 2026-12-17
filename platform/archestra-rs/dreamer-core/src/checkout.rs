@@ -9,13 +9,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::repo::CanonicalRepo;
 use crate::sink::{
-    Checkout, Grounding, GroundingKind, RepoPath, TargetRef, normalize_fact, physical,
+    Checkout, Grounding, RepoPath, TargetRef, meaningful_fact, normalize_fact, physical,
 };
 
 /// The always-on instruction files coding agents read, wherever they sit in the tree.
 const RULE_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "GEMINI.md"];
-/// A grounding value shorter than this matches almost any file, so it verifies nothing.
-const MIN_FACT_CHARS: usize = 3;
+
+/// The largest file a target's base may be: a bigger one is no file to edit by hand, and its
+/// text would go into the prompt and the run's state whole.
+pub const MAX_BASE_BYTES: usize = 256 * 1024;
+
+/// Why a tracked file cannot be a target's base; the reason the host abstains with.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum BaseUnreadable {
+    #[error("base_too_large: the file has {bytes} bytes, at most {MAX_BASE_BYTES} can be edited")]
+    TooLarge { bytes: usize },
+    #[error("base_not_text: the file is not UTF-8 text")]
+    NotText,
+}
+
+/// A tracked file's bytes as a base text: UTF-8 without NUL, within `MAX_BASE_BYTES`.
+pub fn base_text(bytes: Vec<u8>) -> Result<String, BaseUnreadable> {
+    if bytes.len() > MAX_BASE_BYTES {
+        return Err(BaseUnreadable::TooLarge { bytes: bytes.len() });
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) if !text.contains('\0') => Ok(text),
+        _ => Err(BaseUnreadable::NotText),
+    }
+}
 
 /// One entry of `git ls-files -s`: a file, or a symlink with the target it stores.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,16 +62,20 @@ pub struct CheckoutIndex {
 pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
     let mut files = BTreeSet::new();
     let mut symlinks = BTreeMap::new();
+    let mut opaque = BTreeSet::new();
     for entry in tracked {
         let Some(path) = RepoPath::parse(&entry.path) else {
             continue;
         };
         match &entry.link {
-            Some(target) => {
-                if let Some(target) = resolve_link(&path, target) {
+            Some(target) => match resolve_link(&path, target) {
+                Some(target) => {
                     symlinks.insert(path, target);
                 }
-            }
+                None => {
+                    opaque.insert(path);
+                }
+            },
             None => {
                 files.insert(path);
             }
@@ -94,6 +120,7 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
             skills,
             skill_roots,
             facts: BTreeSet::new(),
+            opaque,
         },
         docs,
     }
@@ -120,18 +147,22 @@ pub fn base_path(checkout: &Checkout, target: &TargetRef) -> Option<RepoPath> {
 }
 
 /// The grounding values the host must look up in the repository, normalized as the sink
-/// compares them: paths and skills are checked against the index, short values verify nothing.
+/// compares them. Paths and skills too: they exist by the index, but a doc may state them
+/// already. Values too short to verify anything are not looked up.
 pub fn lookups(grounding: &[Grounding]) -> BTreeSet<String> {
     grounding
         .iter()
-        .filter(|g| !matches!(g.kind, GroundingKind::Path | GroundingKind::Skill))
         .map(|g| normalize_fact(&g.value))
-        .filter(|v| v.chars().count() >= MIN_FACT_CHARS)
+        .filter(|v| meaningful_fact(v))
         .collect()
 }
 
-/// A symlink's target as a repo path, resolved against the link's folder.
+/// A symlink's target as a repo path, resolved against the link's folder; `None` when it
+/// leaves the repository, an absolute target included.
 fn resolve_link(link: &RepoPath, target: &str) -> Option<RepoPath> {
+    if target.starts_with('/') {
+        return None;
+    }
     let mut parts: Vec<&str> = link.as_str().split('/').collect();
     parts.pop();
     for part in target.split('/') {
@@ -150,6 +181,7 @@ fn resolve_link(link: &RepoPath, target: &str) -> Option<RepoPath> {
 mod tests {
     use super::*;
     use crate::repo::canonical_repo;
+    use crate::sink::GroundingKind;
 
     fn repo() -> CanonicalRepo {
         canonical_repo("https://github.com/acme/app").unwrap()
@@ -188,6 +220,7 @@ mod tests {
                 file("src/main.rs"),
                 file("notes.md"),
                 link("escape", "../../etc/passwd"),
+                link("rooted", "/etc"),
                 link("platform/CLAUDE.md", "../AGENTS.md"),
                 file("/abs/path"),
             ],
@@ -217,6 +250,7 @@ mod tests {
             Some("AGENTS.md")
         );
         assert!(!c.symlinks.contains_key(&RepoPath::parse("escape").unwrap()));
+        assert_eq!(paths(c.opaque.clone()), ["escape", "rooted"]);
         assert!(!c.files.contains(&RepoPath::parse("CLAUDE.md").unwrap()));
         assert_eq!(c.files.len(), 9);
         assert_eq!(
@@ -276,10 +310,30 @@ mod tests {
             g(GroundingKind::Flag, "-v"),
             g(GroundingKind::Path, "src/main.rs"),
             g(GroundingKind::Skill, "deploy"),
+            g(GroundingKind::Command, "##"),
         ]);
         assert_eq!(
             values.into_iter().collect::<Vec<_>>(),
-            ["ARCHESTRA_X", "pnpm test:e2e"]
+            ["ARCHESTRA_X", "deploy", "pnpm test:e2e", "src/main.rs"]
+        );
+    }
+
+    #[test]
+    fn a_base_is_bounded_utf8_text() {
+        assert_eq!(
+            base_text(b"# Agents\n".to_vec()).as_deref(),
+            Ok("# Agents\n")
+        );
+        assert_eq!(base_text(b"a\0b".to_vec()), Err(BaseUnreadable::NotText));
+        assert_eq!(
+            base_text(vec![0xff, 0xfe, b'a']),
+            Err(BaseUnreadable::NotText)
+        );
+        assert_eq!(
+            base_text(vec![b'a'; MAX_BASE_BYTES + 1]),
+            Err(BaseUnreadable::TooLarge {
+                bytes: MAX_BASE_BYTES + 1
+            })
         );
     }
 }

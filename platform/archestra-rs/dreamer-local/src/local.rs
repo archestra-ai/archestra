@@ -329,9 +329,15 @@ impl Snapshot {
         })
     }
 
-    /// The text of a tracked file at the commit; `None` for a missing or non-UTF-8 file.
-    pub fn text(&self, path: &RepoPath) -> Option<String> {
-        std::fs::read_to_string(self.root.join(path.as_str())).ok()
+    /// The text of a tracked file at the commit as a target's base: `None` for a missing file,
+    /// an error for one too large to read or not text.
+    pub fn base(&self, path: &RepoPath) -> Option<Result<String, checkout::BaseUnreadable>> {
+        let file = self.root.join(path.as_str());
+        let bytes = usize::try_from(std::fs::metadata(&file).ok()?.len()).unwrap_or(usize::MAX);
+        if bytes > checkout::MAX_BASE_BYTES {
+            return Some(Err(checkout::BaseUnreadable::TooLarge { bytes }));
+        }
+        Some(checkout::base_text(std::fs::read(&file).ok()?))
     }
 
     /// Whether `value` occurs verbatim in a tracked file, and in a doc file.

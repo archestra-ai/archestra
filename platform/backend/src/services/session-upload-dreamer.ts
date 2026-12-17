@@ -152,19 +152,25 @@ async function review(params: {
  * as `mineSession` would ask them: a piece that needs none is dealt with as
  * it would be there (one that fell below the thresholds loses its record).
  * Each request carries the hashes `applyMinerAnswers` checks the piece
- * against when the answer comes back.
+ * against when the answer comes back. A session that needs no call is
+ * finished as `mineSession` finishes it, with its outcome.
  */
-export async function minerRequests(
-  codingSessionId: string,
-): Promise<MinerRequest[]> {
+export async function minerRequests(codingSessionId: string): Promise<{
+  requests: MinerRequest[];
+  /** Set when no request is needed: the session's review is over. */
+  finished: MinerSessionOutcome | null;
+}> {
   const session = await loadSession(codingSessionId);
-  if (!session) return [];
+  if (!session) return { requests: [], finished: "skipped" };
   const requests: MinerRequest[] = [];
   for (const piece of session.pieces) {
     const pending = await planPiece(session, piece);
     if (pending) requests.push(requestOf(pending));
   }
-  return requests;
+  return {
+    requests,
+    finished: requests.length === 0 ? await finishSession(session) : null,
+  };
 }
 
 /** A model call the Miner needs for one piece. */

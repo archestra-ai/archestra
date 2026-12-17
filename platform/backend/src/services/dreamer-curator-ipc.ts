@@ -79,11 +79,11 @@ const WireToolChoiceSchema = z.discriminatedUnion("type", [
 export type WireToolChoice = z.infer<typeof WireToolChoiceSchema>;
 
 /**
- * The relay's own blob, echoed back by the agent: the provider SDK's
- * assistant messages of every earlier turn, in order, so reasoning signatures
- * survive across turns while the relay keeps no state between frames.
+ * The provider SDK's assistant messages of every earlier turn, in order, so
+ * reasoning signatures survive across turns. The relay keeps them; the agent
+ * never sees them.
  */
-export const ProviderMetaSchema = z.strictObject({
+const ProviderMetaSchema = z.strictObject({
   turns: z.array(
     // Empty for a turn whose answer was empty.
     z.array(z.looseObject({ role: z.literal("assistant") })),
@@ -96,7 +96,6 @@ export const ChatTurnRequestSchema = z.strictObject({
   messages: z.array(WireMessageSchema),
   tools: z.array(WireToolSchema),
   toolChoice: WireToolChoiceSchema.optional(),
-  providerMeta: ProviderMetaSchema.optional(),
 });
 export type ChatTurnRequest = z.infer<typeof ChatTurnRequestSchema>;
 
@@ -104,7 +103,6 @@ export interface ChatTurnReply {
   content: string;
   toolCalls: Array<z.infer<typeof WireToolCallSchema>>;
   usage: { inputTokens: number; outputTokens: number };
-  providerMeta: ProviderMeta;
 }
 
 // ===== Socket: host tools =====
@@ -187,7 +185,7 @@ export interface CuratorTurnRecord {
   content: string;
   toolCalls: ChatTurnReply["toolCalls"];
   usage: ChatTurnReply["usage"];
-  /** This turn's own entry of `providerMeta.turns`. */
+  /** The provider's own messages of this turn. */
   providerTurn: ProviderMeta["turns"][number];
 }
 

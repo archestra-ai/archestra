@@ -283,6 +283,10 @@ pub struct LivePiece {
     /// Of the piece's problems; none reads as `Minor`.
     #[serde(default)]
     pub severities: Vec<Severity>,
+    /// The text of the piece's entries the scope's agent was shown: what a personal draft's
+    /// commands, scripts and env vars are checked against, with no repository to read.
+    #[serde(default)]
+    pub evidence: String,
 }
 
 impl LivePiece {
@@ -330,6 +334,9 @@ pub struct Checkout {
     pub skill_roots: BTreeSet<RepoPath>,
     /// Commands, scripts, env vars, flags, tables and routes found in the repo's files.
     pub facts: BTreeSet<String>,
+    /// Tracked symlinks whose target leaves the repository: nothing may be created under them.
+    #[serde(default)]
+    pub opaque: BTreeSet<RepoPath>,
 }
 
 /// What a person's own setup has, as far as the host knows it.
@@ -364,6 +371,9 @@ pub struct BatchContext {
     pub run_day: Day,
     /// The live direct citations; a draft citing anything else abstains.
     pub citations: BTreeMap<PieceKey, LivePiece>,
+    /// The scope's insights and the pieces of their evidence: a draft names the insights it
+    /// acts on and cites only their pieces.
+    pub insights: BTreeMap<InsightId, BTreeSet<PieceKey>>,
     pub corpus: CorpusStats,
     pub weight: WeightConfig,
     /// Read as at least 2.
@@ -487,7 +497,7 @@ impl fmt::Display for ScopeKey {
 
 /// D25: one intent per (scope, repo, kind, physical destination, topic), hashed by the
 /// sink's hasher. The topic is the draft's verified grounding facts, so two rules on different
-/// facts of the same rule file are two intents; without grounding, its insights.
+/// facts of the same rule file are two intents.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct IntentKey(pub String);
@@ -518,6 +528,9 @@ pub struct Resolved {
     pub remaining_budget: LineBudget,
     pub support: Support,
     pub citations: Vec<CitationSnapshot>,
+    /// The skill a skill destination belongs to: its folder's name.
+    #[serde(default)]
+    pub skill: Option<SkillName>,
 }
 
 /// Everything the save adapter persists; it infers nothing again.
@@ -527,6 +540,8 @@ pub struct Routed {
     pub destination: Destination,
     pub audience: Audience,
     pub canonical_repo: Option<CanonicalRepo>,
+    /// The skill a skill destination belongs to: its folder's name.
+    pub skill: Option<SkillName>,
     pub weight: Weight,
     pub budget: LineBudget,
     /// `N` of `M`.
@@ -612,6 +627,16 @@ pub enum Rejected {
     },
     #[error("the same edit was dismissed before")]
     DismissedFingerprint,
+    #[error("a proposal names the insights it acts on")]
+    NoInsights,
+    #[error("insight {insight:?} is not one of this scope's")]
+    UnknownInsight { insight: InsightId },
+    #[error("piece {piece:?} is not evidence of a named insight")]
+    CitationOutsideInsights { piece: PieceKey },
+    #[error("insight {insight:?} has no cited piece")]
+    InsightNotCited { insight: InsightId },
+    #[error("insight {insight:?} has other people's evidence than the proposal's audience")]
+    MixedAudience { insight: InsightId },
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -676,7 +701,7 @@ pub fn resolve(
             let not_allowed = || Abstain::PersonalPathNotAllowed { path: path.clone() };
             let path = PersonalPath::parse(path).ok_or_else(not_allowed)?;
             match inventory.settings.contains(&path) {
-                true => Place::personal(owner, path, TargetRole::PersonalSettings),
+                true => Place::personal(owner, path, TargetRole::PersonalSettings, None),
                 false => return Err(not_allowed()),
             }
         }
@@ -688,17 +713,19 @@ pub fn resolve(
                 .ok_or(Abstain::PersonalPathNotAllowed {
                     path: String::new(),
                 })?;
-            Place::personal(owner, path, TargetRole::PersonalRule)
+            Place::personal(owner, path, TargetRole::PersonalRule, None)
         }
         TargetRef::PersonalSkill { owner, name } => {
             let inventory = personal_inventory(owner, &pieces, ctx)?;
             let invalid = || Abstain::InvalidPath { path: name.clone() };
             let skill = SkillName::parse(name).ok_or_else(invalid)?;
             match (inventory.skills.get(&skill), &inventory.skill_root) {
-                (Some(path), _) => Place::personal(owner, path.clone(), TargetRole::ExistingSkill),
+                (Some(path), _) => {
+                    Place::personal(owner, path.clone(), TargetRole::ExistingSkill, Some(skill))
+                }
                 (None, Some(root)) => {
                     let path = root.join(&format!("{name}/SKILL.md")).ok_or_else(invalid)?;
-                    Place::personal(owner, path, TargetRole::NewSkill)
+                    Place::personal(owner, path, TargetRole::NewSkill, Some(skill))
                 }
                 (None, None) => return Err(Abstain::SkillNotFound { path: name.clone() }),
             }
@@ -780,7 +807,19 @@ pub fn resolve(
     };
     let budget = ctx.weight.budget(w);
     let spent = ledger.get(&place.destination).map_or(0, |t| t.changed);
-    let remaining = LineBudget(budget.0.min(ctx.batch_budget.0.saturating_sub(spent)));
+    // The most any kind this destination takes may change, as `fit` caps it.
+    let kind_cap = match place.role {
+        TargetRole::RepoRuleFile => ctx.weight.rule_max_lines.max(ctx.weight.setup_max_lines),
+        TargetRole::PersonalRule => ctx.weight.rule_max_lines,
+        TargetRole::RepoFile | TargetRole::PersonalSettings => ctx.weight.setup_max_lines,
+        TargetRole::ExistingSkill | TargetRole::NewSkill => budget.0,
+    };
+    let remaining = LineBudget(
+        budget
+            .0
+            .min(kind_cap)
+            .min(ctx.batch_budget.0.saturating_sub(spent)),
+    );
     let scope = match audience {
         Audience::Team => ScopeKey::Team,
         Audience::Personal => ScopeKey::Personal { owners },
@@ -807,32 +846,47 @@ pub fn resolve(
                 content_hash: p.content_hash.clone(),
             })
             .collect(),
+        skill: place.skill,
     })
 }
 
 struct Place {
     destination: Destination,
     role: TargetRole,
+    skill: Option<SkillName>,
 }
 
 impl Place {
-    fn personal(owner: &OwnerId, path: PersonalPath, role: TargetRole) -> Self {
+    fn personal(
+        owner: &OwnerId,
+        path: PersonalPath,
+        role: TargetRole,
+        skill: Option<SkillName>,
+    ) -> Self {
         Self {
             destination: Destination::Personal {
                 owner: owner.clone(),
                 path,
             },
             role,
+            skill,
         }
     }
 
     fn repo(checkout: &Checkout, path: RepoPath, role: TargetRole) -> Self {
+        let skill = match role {
+            TargetRole::ExistingSkill | TargetRole::NewSkill => skill_folder(checkout, &path)
+                .or_else(|| path.parent())
+                .and_then(|f| SkillName::parse(f.file_name())),
+            _ => None,
+        };
         Self {
             destination: Destination::Repo {
                 repo: checkout.repo.clone(),
                 path,
             },
             role,
+            skill,
         }
     }
 }
@@ -890,16 +944,32 @@ fn repo_checkout<'a>(
         .ok_or(Abstain::NoCheckout)
 }
 
-/// Follow symlinked aliases to the physical file, so aliases share one ledger and intent.
+/// Follow symlinked aliases, of the file or of a folder above it, to the physical file, so
+/// aliases share one ledger and intent.
 pub(crate) fn physical(checkout: &Checkout, path: RepoPath) -> RepoPath {
     let mut path = path;
     for _ in 0..MAX_ALIAS_HOPS {
-        match checkout.symlinks.get(&path) {
-            Some(next) => path = next.clone(),
+        let linked = std::iter::successors(Some(path.clone()), RepoPath::parent)
+            .find_map(|p| checkout.symlinks.get(&p).map(|target| (p, target)));
+        let Some((link, target)) = linked else {
+            break;
+        };
+        let rest = &path.as_str()[link.as_str().len()..];
+        match RepoPath::parse(&format!("{}{rest}", target.as_str())) {
+            Some(next) => path = next,
             None => break,
         }
     }
     path
+}
+
+/// The folder of the existing skill `path` is in, if any.
+fn skill_folder(checkout: &Checkout, path: &RepoPath) -> Option<RepoPath> {
+    checkout
+        .skills
+        .iter()
+        .filter_map(RepoPath::parent)
+        .find(|folder| path.as_str().starts_with(&format!("{}/", folder.as_str())))
 }
 
 fn repo_file(checkout: &Checkout, rel_path: &str) -> Result<Place, Abstain> {
@@ -912,9 +982,12 @@ fn repo_file(checkout: &Checkout, rel_path: &str) -> Result<Place, Abstain> {
             path: rel_path.to_owned(),
         });
     }
-    let role = match checkout.rule_files.contains(&path) {
-        true => TargetRole::RepoRuleFile,
-        false => TargetRole::RepoFile,
+    // A skill's markdown, its references included, is edited as the skill (D42).
+    let in_skill = path.file_name().ends_with(".md") && skill_folder(checkout, &path).is_some();
+    let role = match (checkout.rule_files.contains(&path), in_skill) {
+        (true, _) => TargetRole::RepoRuleFile,
+        (false, true) => TargetRole::ExistingSkill,
+        (false, false) => TargetRole::RepoFile,
     };
     Ok(Place::repo(checkout, path, role))
 }
@@ -929,24 +1002,29 @@ fn repo_skill(checkout: &Checkout, skill_path: &str) -> Result<Place, Abstain> {
         "SKILL.md" => path,
         _ => path.join("SKILL.md").ok_or_else(invalid)?,
     };
-    let path = physical(checkout, path);
-    if checkout.skills.contains(&path) {
-        return Ok(Place::repo(checkout, path, TargetRole::ExistingSkill));
+    let linked = physical(checkout, path.clone());
+    if checkout.skills.contains(&linked) {
+        return Ok(Place::repo(checkout, linked, TargetRole::ExistingSkill));
     }
+    // A new skill is only created at a path no symlink leads through.
+    let through_link = linked != path;
     let folder = path.parent();
     let root = folder.as_ref().and_then(RepoPath::parent);
     let named = folder
         .as_ref()
         .is_some_and(|f| SkillName::parse(f.file_name()).is_some());
     let taken = folder.as_ref().is_some_and(|f| {
-        let prefix = format!("{}/", f.as_str());
-        checkout
-            .files
-            .iter()
-            .any(|p| p.as_str().starts_with(&prefix))
+        let under = |p: &RepoPath| {
+            p == f
+                || p.as_str().starts_with(&format!("{}/", f.as_str()))
+                || f.as_str().starts_with(&format!("{}/", p.as_str()))
+        };
+        checkout.files.iter().any(under)
+            || checkout.symlinks.keys().any(under)
+            || checkout.opaque.iter().any(under)
     });
     match root {
-        Some(root) if named && !taken && checkout.skill_roots.contains(&root) => {
+        Some(root) if named && !taken && !through_link && checkout.skill_roots.contains(&root) => {
             Ok(Place::repo(checkout, path, TargetRole::NewSkill))
         }
         _ => Err(Abstain::SkillNotFound {
@@ -1010,6 +1088,7 @@ pub fn submit(
     if fresh.destination != resolved.destination || fresh.base != resolved.base {
         return Err(Rejected::ResolutionMismatch);
     }
+    check_insights(draft, &fresh, ctx)?;
     if !fresh.role.admits(draft.change) {
         return Err(Rejected::KindTargetMismatch {
             kind: draft.change,
@@ -1121,6 +1200,7 @@ pub fn submit(
         destination: fresh.destination,
         audience: fresh.audience,
         canonical_repo: fresh.canonical_repo,
+        skill: fresh.skill,
         weight: fresh.weight,
         budget: fresh.budget,
         support: fresh.support,
@@ -1134,6 +1214,61 @@ pub fn submit(
         normalized_delta,
         fingerprint,
     })
+}
+
+/// The draft acts on named insights of the scope, with their evidence only: every cited piece
+/// is a named insight's, every named insight has a cited piece, and each named insight reaches
+/// the proposal's audience on its own cited pieces, so no one reads a proposal resting on an
+/// insight whose evidence is not theirs to see.
+fn check_insights(
+    draft: &ProposalDraft,
+    fresh: &Resolved,
+    ctx: &BatchContext,
+) -> Result<(), Rejected> {
+    if draft.insight_ids.is_empty() {
+        return Err(Rejected::NoInsights);
+    }
+    let cited: BTreeSet<&PieceKey> = draft.citations.iter().collect();
+    let mut named: BTreeSet<&PieceKey> = BTreeSet::new();
+    let mut per_insight = Vec::new();
+    for id in draft.insight_ids.iter().collect::<BTreeSet<_>>() {
+        let pieces = ctx
+            .insights
+            .get(id)
+            .ok_or_else(|| Rejected::UnknownInsight {
+                insight: id.clone(),
+            })?;
+        let own: Vec<&PieceKey> = pieces.iter().filter(|p| cited.contains(p)).collect();
+        if own.is_empty() {
+            return Err(Rejected::InsightNotCited {
+                insight: id.clone(),
+            });
+        }
+        named.extend(pieces.iter());
+        per_insight.push((id, own));
+    }
+    if let Some(piece) = cited.iter().find(|p| !named.contains(*p)) {
+        return Err(Rejected::CitationOutsideInsights {
+            piece: (*piece).clone(),
+        });
+    }
+    let team_floor = usize::try_from(ctx.team_people.max(2)).unwrap_or(usize::MAX);
+    for (id, own) in per_insight {
+        let owners: BTreeSet<&OwnerId> = own
+            .iter()
+            .filter_map(|p| ctx.citations.get(*p).map(|l| &l.owner))
+            .collect();
+        let same = match &fresh.scope {
+            ScopeKey::Team => owners.len() >= team_floor,
+            ScopeKey::Personal { owners: all } => owners.len() == all.len(),
+        };
+        if !same {
+            return Err(Rejected::MixedAudience {
+                insight: id.clone(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Reference files by name: `<skill name>.md`-style, unique, only for a new skill.
@@ -1163,8 +1298,9 @@ fn check_references(draft: &ProposalDraft) -> Result<Vec<(String, &SkillReferenc
         .collect()
 }
 
-/// D41: every grounding item must be a fact the host can see; a rule must rest on at least
-/// one the README, docs, skills and the rule file itself do not already state.
+/// D41: every grounding item must be a fact the host can see; a rule must add at least one
+/// the README, docs, skills and the rule file itself do not already state, and say it in the
+/// text it adds.
 fn verify_grounding(
     draft: &ProposalDraft,
     fresh: &Resolved,
@@ -1174,10 +1310,29 @@ fn verify_grounding(
         return Err(Rejected::NoGrounding);
     }
     let base = fresh.base.text();
-    let mut undocumented = false;
+    let added = normalize_fact(&added_text(draft));
+    let personal = matches!(fresh.destination, Destination::Personal { .. });
+    // With no repository to read, a personal draft's facts come from its cited sessions.
+    let in_evidence = |value: &str| {
+        personal
+            && fresh.citations.iter().any(|c| {
+                ctx.citations
+                    .get(&c.piece_key)
+                    .is_some_and(|p| normalize_fact(&p.evidence).contains(value))
+            })
+    };
+    let mut novel = false;
     for (index, g) in draft.grounding.iter().enumerate() {
         let value = normalize_fact(&g.value);
-        let in_base = value.chars().count() >= 2 && base.contains(value.as_str());
+        let unverified = || Rejected::UnverifiedGrounding {
+            index,
+            value: g.value.clone(),
+        };
+        // A value this short occurs almost anywhere: it verifies nothing.
+        if !meaningful_fact(&value) {
+            return Err(unverified());
+        }
+        let in_base = base.contains(value.as_str());
         let documented = ctx.documented.contains(&value);
         let known = match g.kind {
             GroundingKind::Path => path_known(&value, fresh, ctx),
@@ -1187,23 +1342,45 @@ fn verify_grounding(
             | GroundingKind::Env
             | GroundingKind::Flag
             | GroundingKind::Table
-            | GroundingKind::Route => ctx
-                .checkout
-                .as_ref()
-                .is_some_and(|c| c.facts.contains(&value)),
+            | GroundingKind::Route => {
+                ctx.checkout
+                    .as_ref()
+                    .is_some_and(|c| c.facts.contains(&value))
+                    || in_evidence(&value)
+            }
         };
         if !(known || documented || in_base) {
-            return Err(Rejected::UnverifiedGrounding {
-                index,
-                value: g.value.clone(),
-            });
+            return Err(unverified());
         }
-        undocumented |= !(documented || in_base);
+        novel |= !(documented || in_base) && added.contains(value.as_str());
     }
-    match (draft.change, undocumented) {
+    match (draft.change, novel) {
         (ChangeKind::Rule, false) => Err(Rejected::AlreadyDocumented),
         _ => Ok(()),
     }
+}
+
+/// The text a draft adds: its appends, its replacements and its reference files.
+fn added_text(draft: &ProposalDraft) -> String {
+    draft
+        .edits
+        .iter()
+        .map(|e| match e {
+            Edit::Replace { with, .. } => with.as_str(),
+            Edit::Append { text } => text.as_str(),
+        })
+        .chain(draft.references.iter().map(|r| r.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Fewer characters than this match almost any file, so such a value verifies nothing; the
+/// same floor holds for the host's lookups, a base match and novelty.
+const MIN_FACT_CHARS: usize = 3;
+
+/// Whether a normalized grounding value is long and concrete enough to verify.
+pub(crate) fn meaningful_fact(value: &str) -> bool {
+    value.chars().filter(|c| c.is_alphanumeric()).count() >= MIN_FACT_CHARS
 }
 
 pub(crate) fn normalize_fact(raw: &str) -> String {
@@ -1288,28 +1465,18 @@ fn normalized_delta(edits: &[Edit], references: &[SkillReference]) -> String {
     out
 }
 
-/// Length-prefixed fields: free text (the delta, paths) may hold any separator.
-/// The sorted, distinct normalized grounding values; the sorted insight ids without any.
+/// The sorted, distinct normalized grounding values (never empty: grounding is verified first).
 fn topic(draft: &ProposalDraft) -> String {
     let facts: BTreeSet<String> = draft
         .grounding
         .iter()
         .map(|g| normalize_fact(&g.value))
         .collect();
-    let parts: Vec<String> = match facts.is_empty() {
-        true => draft
-            .insight_ids
-            .iter()
-            .map(|i| i.0.clone())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect(),
-        false => facts.into_iter().collect(),
-    };
-    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let parts: Vec<&str> = facts.iter().map(String::as_str).collect();
     String::from_utf8_lossy(&preimage(&parts)).into_owned()
 }
 
+/// Length-prefixed fields: free text (the delta, paths) may hold any separator.
 fn preimage(fields: &[&str]) -> Vec<u8> {
     let mut out = Vec::new();
     for field in fields {
@@ -1325,6 +1492,7 @@ mod tests {
 
     const REPO_REMOTE: &str = "git@github.com:archestra-ai/archestra.git";
     const SKILL: &str = ".agents/skills/archestra-merge-queue/SKILL.md";
+    const REFERENCE: &str = ".agents/skills/archestra-merge-queue/references/ci.md";
 
     /// Deterministic stand-in for the host's SHA-256: the sink only needs equal inputs to
     /// give equal outputs.
@@ -1369,6 +1537,7 @@ mod tests {
                 user_interruptions: 1,
             },
             severities: vec![Severity::Major],
+            evidence: String::new(),
         }
     }
 
@@ -1391,6 +1560,7 @@ mod tests {
             "README.md",
             "package.json",
             SKILL,
+            REFERENCE,
         ];
         BatchContext {
             org: OrgId("org-1".into()),
@@ -1411,6 +1581,11 @@ mod tests {
                     piece("bob", "2026-12-14", "git@github.com:acme/other.git"),
                 ),
                 (key("n1"), piece("bob", "2026-12-14", "")),
+            ]),
+            insights: BTreeMap::from([
+                (InsightId("i-1".into()), keyset(&["a1", "a2", "b1"])),
+                (InsightId("i-o".into()), keyset(&["o1"])),
+                (InsightId("i-n".into()), keyset(&["a1", "n1"])),
             ]),
             corpus: CorpusStats {
                 eligible_pieces: 20,
@@ -1433,6 +1608,7 @@ mod tests {
                     "ARCHESTRA_DREAMER_CURATOR_ISOLATION".to_owned(),
                     "pnpm install".to_owned(),
                 ]),
+                opaque: BTreeSet::new(),
             }),
             personal: BTreeMap::from([(
                 owner("alice"),
@@ -1448,11 +1624,16 @@ mod tests {
                 frozen("AGENTS.md", "# Agents\n\nRun `pnpm install` first.\n"),
                 frozen(".gitignore", "node_modules/\ndist/\n"),
                 frozen(SKILL, "# Merge queue\n\n1. Open the PR.\n2. Wait for CI.\n"),
+                frozen(REFERENCE, "# CI\n\nRerun a flaky job once.\n"),
             ],
         }
     }
 
     fn keys(ks: &[&str]) -> Vec<PieceKey> {
+        ks.iter().map(|k| key(k)).collect()
+    }
+
+    fn keyset(ks: &[&str]) -> BTreeSet<PieceKey> {
         ks.iter().map(|k| key(k)).collect()
     }
 
@@ -1644,10 +1825,37 @@ mod tests {
             route(&documented, &mut SinkLedger::default(), &ctx),
             Err(Rejected::AlreadyDocumented)
         );
-        // Via the CLAUDE.md alias, with an undocumented env var: routes to AGENTS.md.
+        // An undocumented fact the added text does not state credits nothing.
+        let unrelated = ProposalDraft {
+            grounding: vec![
+                ground(GroundingKind::Command, "pnpm install").remove(0),
+                ground(GroundingKind::Env, "ARCHESTRA_DREAMER_CURATOR_ISOLATION").remove(0),
+            ],
+            ..documented.clone()
+        };
+        assert_eq!(
+            route(&unrelated, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::AlreadyDocumented)
+        );
+        // A path the docs already name is documented too.
+        let documented_path = BatchContext {
+            documented: BTreeSet::from(["README.md".to_owned()]),
+            ..ctx.clone()
+        };
+        let readme = ProposalDraft {
+            grounding: ground(GroundingKind::Path, "README.md"),
+            edits: append("Read README.md first.\n"),
+            ..documented.clone()
+        };
+        assert_eq!(
+            route(&readme, &mut SinkLedger::default(), &documented_path),
+            Err(Rejected::AlreadyDocumented)
+        );
+        // Via the CLAUDE.md alias, stating an undocumented env var: routes to AGENTS.md.
         let fresh = ProposalDraft {
             target: repo_file("CLAUDE.md"),
             grounding: ground(GroundingKind::Env, "ARCHESTRA_DREAMER_CURATOR_ISOLATION"),
+            edits: append("Set `ARCHESTRA_DREAMER_CURATOR_ISOLATION` before tests.\n"),
             ..documented
         };
         let routed = route(&fresh, &mut SinkLedger::default(), &ctx).unwrap();
@@ -1687,11 +1895,11 @@ mod tests {
         // The same facts, in another order, quoting and edit, are the same intent.
         let both = key(&rule(
             &["pnpm enqueue", "ARCHESTRA_DREAMER_CURATOR_ISOLATION"],
-            "a\n",
+            "Use `pnpm enqueue` with ARCHESTRA_DREAMER_CURATOR_ISOLATION.\n",
         ));
         let both_again = key(&rule(
             &["`ARCHESTRA_DREAMER_CURATOR_ISOLATION`", " pnpm enqueue "],
-            "b\n",
+            "Set ARCHESTRA_DREAMER_CURATOR_ISOLATION, then pnpm enqueue.\n",
         ));
         assert_eq!(both, both_again);
         assert_ne!(both, queue);
@@ -1708,7 +1916,12 @@ mod tests {
             grounding: ground(GroundingKind::Command, "pnpm enqueue"),
             ..draft(ChangeKind::Rule, repo_file(target), append(text))
         };
-        route(&rule("AGENTS.md", "a\nb\nc\n"), &mut ledger, &ctx).unwrap();
+        route(
+            &rule("AGENTS.md", "pnpm enqueue\nb\nc\n"),
+            &mut ledger,
+            &ctx,
+        )
+        .unwrap();
         let r = resolve(
             &repo_file("CLAUDE.md"),
             &keys(&["a1", "a2", "b1"]),
@@ -1718,7 +1931,7 @@ mod tests {
         .unwrap();
         assert_eq!(r.remaining_budget, LineBudget(1));
         assert!(matches!(
-            route(&rule("CLAUDE.md", "d\ne\n"), &mut ledger, &ctx),
+            route(&rule("CLAUDE.md", "pnpm enqueue\ne\n"), &mut ledger, &ctx),
             Err(Rejected::Fit {
                 rejection: FitRejection::BatchChangedOverCap { .. }
             })
@@ -1731,7 +1944,7 @@ mod tests {
         let mut changed = ctx.clone();
         changed.frozen[0].hash = ContentHash("other".into());
         assert_eq!(
-            route(&rule("AGENTS.md", "x\n"), &mut back, &changed),
+            route(&rule("AGENTS.md", "pnpm enqueue\n"), &mut back, &changed),
             Err(Rejected::StaleBase)
         );
     }
@@ -1983,6 +2196,188 @@ mod tests {
             submit(&d, &other, &mut SinkLedger::default(), &ctx, fnv),
             Err(Rejected::ResolutionMismatch)
         );
+    }
+
+    /// Alice+Bob's insight is personal with three people to a team; naming it beside a real
+    /// team insight, or citing Carol's piece for it, never makes it a team proposal.
+    #[test]
+    fn citations_bind_to_the_named_insights() {
+        let mut ctx = ctx();
+        ctx.team_people = 3;
+        ctx.corpus.uploaders = 3;
+        ctx.citations
+            .insert(key("c1"), piece("carol", "2026-12-15", REPO_REMOTE));
+        ctx.insights = BTreeMap::from([
+            (InsightId("ab".into()), keyset(&["a1", "b1"])),
+            (InsightId("abc".into()), keyset(&["a2", "b1", "c1"])),
+        ]);
+        let d = |ids: &[&str], cited: &[&str]| ProposalDraft {
+            insight_ids: ids.iter().map(|i| InsightId((*i).into())).collect(),
+            citations: keys(cited),
+            ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("x\n"))
+        };
+        let at = |draft: ProposalDraft| route(&draft, &mut SinkLedger::default(), &ctx);
+        assert_eq!(at(d(&[], &["a2", "b1", "c1"])), Err(Rejected::NoInsights));
+        assert_eq!(
+            at(d(&["zz"], &["a2", "b1", "c1"])),
+            Err(Rejected::UnknownInsight {
+                insight: InsightId("zz".into())
+            })
+        );
+        assert_eq!(
+            at(d(&["ab"], &["a1", "b1", "c1"])),
+            Err(Rejected::CitationOutsideInsights { piece: key("c1") })
+        );
+        assert_eq!(
+            at(d(&["ab", "abc"], &["a2", "b1", "c1"])),
+            Err(Rejected::MixedAudience {
+                insight: InsightId("ab".into())
+            })
+        );
+        assert_eq!(
+            at(d(&["ab", "abc"], &["a2", "c1"])),
+            Err(Rejected::InsightNotCited {
+                insight: InsightId("ab".into())
+            })
+        );
+        let team = at(d(&["abc"], &["a2", "b1", "c1"])).unwrap();
+        assert_eq!(team.audience, Audience::Team);
+        assert_eq!(team.citations.len(), 3);
+    }
+
+    #[test]
+    fn short_values_verify_nothing() {
+        for value in ["##", "-v", "a"] {
+            let d = ProposalDraft {
+                grounding: ground(GroundingKind::Command, value),
+                ..draft(ChangeKind::Setup, repo_file(".gitignore"), append("## x\n"))
+            };
+            assert!(
+                matches!(
+                    route(&d, &mut SinkLedger::default(), &ctx()),
+                    Err(Rejected::UnverifiedGrounding { index: 0, .. })
+                ),
+                "{value}"
+            );
+        }
+    }
+
+    /// With no repository to read, a personal rule's command is checked against the text of
+    /// the sessions it cites.
+    #[test]
+    fn personal_grounding_comes_from_the_cited_evidence() {
+        let mut ctx = ctx();
+        let target = TargetRef::PersonalRule {
+            owner: owner("alice"),
+        };
+        let d = ProposalDraft {
+            citations: keys(&["a1", "a2"]),
+            grounding: ground(GroundingKind::Command, "make deploy-login"),
+            ..draft(
+                ChangeKind::Rule,
+                target,
+                append("Run `make deploy-login` before a release.\n"),
+            )
+        };
+        assert!(matches!(
+            route(&d, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::UnverifiedGrounding { .. })
+        ));
+        if let Some(p) = ctx.citations.get_mut(&key("a1")) {
+            p.evidence = "The deploy login expired; ran make   deploy-login again".into();
+        }
+        let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(routed.audience, Audience::Personal);
+    }
+
+    /// Dev replay: a skill edit of a skill's reference file is a skill edit, not a setup fix.
+    #[test]
+    fn a_skill_reference_file_takes_a_skill_edit() {
+        let ctx = ctx();
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Skill, "archestra-merge-queue"),
+            ..draft(
+                ChangeKind::SkillEdit,
+                repo_file(REFERENCE),
+                vec![Edit::Replace {
+                    anchor: "Rerun a flaky job once.\n".into(),
+                    with: "Rerun a flaky job once, then ask in the channel.\n".into(),
+                }],
+            )
+        };
+        let routed = route(&d, &mut SinkLedger::default(), &ctx).unwrap();
+        assert_eq!(
+            routed.destination,
+            Destination::Repo {
+                repo: repo(),
+                path: rp(REFERENCE)
+            }
+        );
+        assert_eq!(routed.skill, SkillName::parse("archestra-merge-queue"));
+        // A setup fix no longer goes there.
+        let setup = ProposalDraft {
+            change: ChangeKind::Setup,
+            ..d
+        };
+        assert!(matches!(
+            route(&setup, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::KindTargetMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn symlinked_skill_folders_are_never_new_skills() {
+        let mut ctx = ctx();
+        if let Some(c) = ctx.checkout.as_mut() {
+            c.symlinks.insert(
+                rp(".agents/skills/queue"),
+                rp(".agents/skills/archestra-merge-queue"),
+            );
+            c.opaque.insert(rp(".agents/skills/outside"));
+        }
+        let skill = |path: &str| TargetRef::RepoSkill {
+            repo: repo(),
+            skill_path: path.into(),
+        };
+        let cited = keys(&["a1", "a2", "b1"]);
+        let r = resolve(
+            &skill(".agents/skills/queue"),
+            &cited,
+            &SinkLedger::default(),
+            &ctx,
+        )
+        .unwrap();
+        assert_eq!(r.role, TargetRole::ExistingSkill);
+        assert_eq!(
+            r.destination,
+            Destination::Repo {
+                repo: repo(),
+                path: rp(SKILL)
+            }
+        );
+        assert!(matches!(
+            resolve(
+                &skill(".agents/skills/outside"),
+                &cited,
+                &SinkLedger::default(),
+                &ctx
+            ),
+            Err(Abstain::SkillNotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn the_remaining_budget_keeps_to_the_kind_caps() {
+        let ctx = ctx();
+        let r = resolve(
+            &repo_file(".gitignore"),
+            &keys(&["a1", "a2", "b1"]),
+            &SinkLedger::default(),
+            &ctx,
+        )
+        .unwrap();
+        assert!(r.remaining_budget.0 <= ctx.weight.setup_max_lines);
+        assert!(r.budget.0 > ctx.weight.setup_max_lines, "{:?}", r.budget);
     }
 
     #[test]

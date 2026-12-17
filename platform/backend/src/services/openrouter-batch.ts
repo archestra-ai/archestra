@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { openRouterAttributionHeaders } from "@/clients/openrouter-attribution";
 import { joinBaseUrl } from "@/utils/base-url";
@@ -11,6 +12,16 @@ import { joinBaseUrl } from "@/utils/base-url";
  */
 export class OpenRouterBatchClient {
   constructor(private readonly key: { baseUrl: string; apiKey: string }) {}
+
+  /**
+   * The account the client reaches, as a hash of its base URL and key: a
+   * batch is only known to its own account, which answers 404 for others.
+   */
+  get account(): string {
+    return createHash("sha256")
+      .update(JSON.stringify([this.key.baseUrl, this.key.apiKey]))
+      .digest("hex");
+  }
 
   /**
    * The model's batch variant (`<model>:batch` in the model list) with its
@@ -34,8 +45,8 @@ export class OpenRouterBatchClient {
 
   /**
    * Submit a batch. `rejected` means OpenRouter did not store it (a 4xx
-   * answer); `unknown`, that it may have (no answer, or a 5xx): only the
-   * list of batches can tell.
+   * answer); `unknown`, that it may have (no answer, a 5xx, or a success
+   * whose body cannot be read): only the list of batches can tell.
    */
   async create(params: {
     model: string;
@@ -45,9 +56,8 @@ export class OpenRouterBatchClient {
     | { outcome: "rejected"; status: number }
     | { outcome: "unknown" }
   > {
-    let response: Response;
     try {
-      response = await this.call("POST", "/batches", {
+      const response = await this.call("POST", "/batches", {
         // `requests` last: the API refuses a body that starts with it.
         body: {
           endpoint: "/v1/chat/completions",
@@ -57,19 +67,19 @@ export class OpenRouterBatchClient {
         },
         timeoutMs: CREATE_TIMEOUT_MS,
       });
+      if (response.ok) {
+        return {
+          outcome: "created",
+          batch: BatchSchema.parse(await response.json()),
+        };
+      }
+      if (response.status >= 400 && response.status < 500) {
+        return { outcome: "rejected", status: response.status };
+      }
+      return { outcome: "unknown" };
     } catch {
       return { outcome: "unknown" };
     }
-    if (response.ok) {
-      return {
-        outcome: "created",
-        batch: BatchSchema.parse(await response.json()),
-      };
-    }
-    if (response.status >= 400 && response.status < 500) {
-      return { outcome: "rejected", status: response.status };
-    }
-    return { outcome: "unknown" };
   }
 
   /** The batch; `gone` when OpenRouter no longer has it (deleted, past retention). */
@@ -125,7 +135,11 @@ export class OpenRouterBatchClient {
     }
   }
 
-  /** Delete a finished batch; `conflict` while it still runs. */
+  /**
+   * Delete a finished batch; `conflict` while it still runs. One the account
+   * does not have (any more) counts as deleted: ask only the account that
+   * sent it (`account`).
+   */
   async delete(id: string): Promise<"deleted" | "conflict"> {
     const response = await this.call("DELETE", `/batches/${enc(id)}`);
     if (response.ok || response.status === 404 || response.status === 410) {

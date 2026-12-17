@@ -883,6 +883,7 @@ name = "dreamer-curator-agent"
 version = "0.1.0"
 dependencies = [
  "eyre",
+ "glob",
  "nitpicker-agent",
  "rig-core",
  "serde",
@@ -890,6 +891,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "walkdir",
 ]
 
 [[package]]

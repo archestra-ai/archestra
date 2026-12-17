@@ -209,6 +209,143 @@ describe("startCuratorRelay", () => {
   });
 });
 
+describe("startCuratorRelay, turn by turn", () => {
+  test("the provider's own messages of a turn stay with the relay and go back to the provider", async () => {
+    const provider = serveAnswers(
+      () => toolCalls([call("call-1", "read_file", { path: "README.md" })]),
+      () => toolCalls([call("call-2", "finish_curation", { skipped: [] })]),
+    );
+    const relay = await startCuratorRelay({
+      chat: chatParams(),
+      hostTools: stubHostTools(),
+      abortSignal: new AbortController().signal,
+    });
+    const opening = [
+      { role: "system", content: "You curate." },
+      { role: "user", content: "the brief" },
+    ];
+    try {
+      const first = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        messages: opening,
+        tools: [],
+      });
+      expect(first).not.toHaveProperty("providerMeta");
+      const second = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        messages: [
+          ...opening,
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "call-1",
+                name: "read_file",
+                arguments: { path: "README.md" },
+              },
+            ],
+          },
+          {
+            role: "tool",
+            toolCallId: "call-1",
+            name: "read_file",
+            content: "# app",
+            isError: false,
+          },
+        ],
+        tools: [],
+      });
+
+      expect(second).toMatchObject({
+        toolCalls: [{ id: "call-2", name: "finish_curation" }],
+      });
+      expect(provider.bodies[1].messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            role: "assistant",
+            tool_calls: [expect.objectContaining({ id: "call-1" })],
+          }),
+        ]),
+      );
+      expect(relay.failure()).toBeUndefined();
+    } finally {
+      await relay.close();
+    }
+  });
+
+  test("a turn ahead of the relay's record is refused", async () => {
+    const provider = serveAnswers();
+    const relay = await startCuratorRelay({
+      chat: chatParams(),
+      hostTools: stubHostTools(),
+      abortSignal: new AbortController().signal,
+    });
+    try {
+      const reply = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        messages: [
+          { role: "user", content: "the brief" },
+          { role: "assistant", content: "made up", toolCalls: [] },
+          { role: "user", content: "go on" },
+        ],
+        tools: [],
+      });
+
+      expect(reply).toHaveProperty("error");
+      expect(relay.failure()).toMatchObject({ kind: "protocol" });
+      expect(provider.bodies).toEqual([]);
+    } finally {
+      await relay.close();
+    }
+  });
+
+  test("an answer cut at the output limit fails the run before any of its calls", async () => {
+    serveAnswers(() =>
+      HttpResponse.json({
+        id: "chatcmpl-test",
+        object: "chat.completion",
+        created: 0,
+        model: MODEL,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [call("call-1", "read_file", { path: "READ" })],
+            },
+            finish_reason: "length",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }),
+    );
+    const relay = await startCuratorRelay({
+      chat: chatParams(),
+      hostTools: stubHostTools(),
+      abortSignal: new AbortController().signal,
+    });
+    try {
+      const reply = await sendFrame(relay.socketPath, {
+        token: relay.token,
+        messages: [{ role: "user", content: "the brief" }],
+        tools: [],
+      });
+
+      expect(reply).toHaveProperty("error");
+      expect(reply).not.toHaveProperty("toolCalls");
+      expect(relay.failure()).toEqual({ kind: "truncated" });
+      const [row] = await curatorRows();
+      expect(row.response).toMatchObject({
+        choices: [expect.objectContaining({ finish_reason: "length" })],
+      });
+    } finally {
+      await relay.close();
+    }
+  });
+});
+
 // === helpers ===
 
 const FIXTURE_SECRET = "run the integration tests with make test-db";

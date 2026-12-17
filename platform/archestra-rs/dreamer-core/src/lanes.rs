@@ -99,10 +99,10 @@ pub enum LaneError {
     DuplicateEntry(EntryKey),
     #[error("insight {0:?} is listed twice")]
     DuplicateInsight(InsightId),
-    /// The active insights of these repositories exceed the budget and none has a vector:
-    /// embed them, or the run fails (D19).
-    #[error("the insights of {0:?} exceed the token budget and none has an embedding")]
-    EmbeddingsRequired(Vec<LaneRepo>),
+    /// The active insights of a repository exceed the budget and none has a vector: these,
+    /// every active insight of such repositories, need embedding, or the run fails (D19).
+    #[error("{} insights exceed the token budget of their repository and none has an embedding", .0.len())]
+    EmbeddingsRequired(Vec<InsightId>),
     #[error("partitioning {repo:?}: {source}")]
     Partition {
         repo: LaneRepo,
@@ -165,10 +165,11 @@ pub fn plan_lanes(
             .map(|chunk| chunk.iter().map(|e| e.key.clone()).collect())
             .collect();
         let items = active.remove(&repo).unwrap_or_default();
+        let ids: Vec<InsightId> = items.iter().map(|item| item.id.clone()).collect();
         let leaves = match partition::partition(items, config.insights_budget) {
             Ok(leaves) => leaves,
             Err(PartitionError::EmbeddingsRequired) => {
-                unembedded.push(repo);
+                unembedded.extend(ids);
                 continue;
             }
             Err(source) => return Err(LaneError::Partition { repo, source }),
@@ -182,6 +183,7 @@ pub fn plan_lanes(
         }));
     }
     if !unembedded.is_empty() {
+        unembedded.sort();
         return Err(LaneError::EmbeddingsRequired(unembedded));
     }
     lanes.sort_by(|a, b| a.id.cmp(&b.id));
@@ -379,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn over_budget_without_vectors_names_the_repositories() {
+    fn over_budget_without_vectors_names_the_insights_to_embed() {
         let entries = vec![entry(0, NOW, repo("api")), entry(1, NOW, repo("web"))];
         let insights = vec![
             insight("a1", repo("api"), NOW, 50_000),
@@ -388,9 +390,10 @@ mod tests {
         ];
         assert_eq!(
             plan_lanes(entries, insights, day(NOW), &LaneConfig::default()),
-            Err(LaneError::EmbeddingsRequired(vec![LaneRepo::Repo(
-                repo("api").unwrap()
-            )]))
+            Err(LaneError::EmbeddingsRequired(vec![
+                InsightId("a1".into()),
+                InsightId("a2".into())
+            ]))
         );
     }
 

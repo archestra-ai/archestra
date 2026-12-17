@@ -33,6 +33,33 @@ describe("dreamerChatTurn", () => {
     }
   });
 
+  test("an answer cut at the output limit says so, on the turn and its row", async () => {
+    serveAnswers(() =>
+      HttpResponse.json({
+        id: "chatcmpl-test",
+        object: "chat.completion",
+        created: 0,
+        model: MODEL,
+        choices: [
+          {
+            index: 0,
+            message: { role: "assistant", content: "half an ans" },
+            finish_reason: "length",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      }),
+    );
+
+    const turn = await dreamerChatTurn(turnParams([userMessage()]));
+
+    expect(turn.finishReason).toBe("length");
+    const [row] = await dreamerRows();
+    expect(row.response).toMatchObject({
+      choices: [expect.objectContaining({ finish_reason: "length" })],
+    });
+  });
+
   test("writes one row per provider attempt across a tool-call exchange", async () => {
     const provider = serveAnswers(
       () =>

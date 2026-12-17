@@ -34,6 +34,7 @@ import {
   type WireToolChoice,
 } from "./dreamer-curator-ipc";
 import { type DreamerModelParams, dreamerChatTurn } from "./dreamer-llm";
+import { DreamerRunError } from "./dreamer-run-support";
 
 /** `config.dreamer.curatorIsolation`. */
 export type CuratorIsolation = "process" | "sandbox";
@@ -43,6 +44,8 @@ export type CuratorRunFailure =
   | { kind: "foreign_frame" }
   | { kind: "protocol"; detail: string }
   | { kind: "model_failed"; cause: unknown }
+  /** The model's answer hit its output limit: its tool calls may be cut short. */
+  | { kind: "truncated" }
   | { kind: "host_tool_failed"; tool: string; cause: unknown }
   /** The turn store did not keep an answered turn. */
   | { kind: "store_failed"; cause: unknown }
@@ -52,8 +55,6 @@ export type CuratorRunFailure =
       kind: "exited";
       code: number | null;
       signal: NodeJS.Signals | null;
-      /** Kept for the caller, never logged: it may quote repo or model text. */
-      stderrTail: string;
     }
   | { kind: "invalid_output" }
   | { kind: "spawn_failed"; cause: unknown };
@@ -160,7 +161,6 @@ export async function runCuratorAgent(params: {
         kind: "exited",
         code: exit.code,
         signal: exit.signal,
-        stderrTail: exit.stderrTail,
       });
     }
     const output = parseOutput(exit.stdout);
@@ -183,7 +183,7 @@ export function resolveCuratorAgentBinary(): string {
     .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
   const [newest] = builds;
   if (!newest) {
-    throw new Error(
+    throw new DreamerRunError(
       `The ${BINARY_NAME} binary is missing: not at ${IMAGE_BINARY} nor under ${CARGO_TARGET}. Build it with \`cargo build -p ${BINARY_NAME}\` in platform/archestra-rs.`,
     );
   }
@@ -247,7 +247,7 @@ export async function startCuratorRelay(params: {
   const socketPath = path.join(dir, "relay.sock");
   if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
     await rm(dir, { recursive: true, force: true });
-    throw new Error(
+    throw new DreamerRunError(
       `The curator relay socket path is too long for a Unix socket: ${socketPath}`,
     );
   }
@@ -258,6 +258,10 @@ export async function startCuratorRelay(params: {
   const inFlight = new Set<Promise<void>>();
   // The turn whose answer the agent acts on: its host-tool calls belong to it.
   let lastTurn = -1;
+  // The provider's own messages of each answered turn, in order: reasoning
+  // signatures go back to the provider as it sent them. They never leave the
+  // host; an agent started again rebuilds them turn by turn from the store.
+  const providerTurns: ProviderMeta["turns"] = [];
 
   const fail = (reason: CuratorRunFailure) => {
     // Once the run is ending, a call cut short is a consequence, not a cause.
@@ -294,40 +298,46 @@ export async function startCuratorRelay(params: {
       (message) => message.role === "assistant",
     ).length;
     const hash = params.turns ? requestHash(request) : "";
-    const earlier = request.providerMeta?.turns ?? [];
+    if (slot > providerTurns.length) {
+      fail({ kind: "protocol", detail: "a turn came before the earlier ones" });
+      return errorReply("a turn came before the earlier ones");
+    }
+    const earlier = providerTurns.slice(0, slot);
     const kept = params.turns?.replay(slot, hash);
     if (kept) {
-      if (earlier.length !== slot) {
-        fail({ kind: "protocol", detail: "providerMeta does not match" });
-        return errorReply("providerMeta does not match");
-      }
+      providerTurns.splice(slot, Infinity, kept.providerTurn);
       lastTurn = slot;
-      return sortedReply(replyOf(kept, earlier));
+      return sortedReply(replyOf(kept));
     }
-    let reply: ChatTurnReply;
+    let turn: CuratorTurnRecord;
     try {
-      reply = await relayChatTurn(request, params.chat, params.abortSignal);
+      turn = await relayChatTurn(
+        request,
+        earlier,
+        params.chat,
+        params.abortSignal,
+      );
     } catch (error) {
       if (error instanceof ProtocolError) {
         fail({ kind: "protocol", detail: error.message });
         return errorReply(error.message);
       }
+      if (error instanceof TruncatedTurn) {
+        fail({ kind: "truncated" });
+        return errorReply("the model's answer was cut short");
+      }
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
     try {
-      await params.turns?.record(slot, hash, {
-        content: reply.content,
-        toolCalls: reply.toolCalls,
-        usage: reply.usage,
-        providerTurn: reply.providerMeta.turns.at(-1) ?? [],
-      });
+      await params.turns?.record(slot, hash, turn);
     } catch (error) {
       fail({ kind: "store_failed", cause: error });
       return errorReply("the turn was not kept");
     }
+    providerTurns.splice(slot, Infinity, turn.providerTurn);
     lastTurn = slot;
-    return sortedReply(reply);
+    return sortedReply(replyOf(turn));
   };
 
   const handleHostTool = async (frame: unknown): Promise<unknown> => {
@@ -412,7 +422,6 @@ const MAX_SOCKET_PATH_BYTES = 103;
 /** A model turn frame carries the whole conversation so far. */
 const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 const MAX_STDOUT_BYTES = 1024 * 1024;
-const STDERR_TAIL_BYTES = 4096;
 
 class ProtocolError extends Error {}
 
@@ -470,15 +479,11 @@ function sortedReply(reply: ChatTurnReply): ChatTurnReply {
   };
 }
 
-function replyOf(
-  turn: CuratorTurnRecord,
-  earlier: ProviderMeta["turns"],
-): ChatTurnReply {
+function replyOf(turn: CuratorTurnRecord): ChatTurnReply {
   return {
     content: turn.content,
     toolCalls: turn.toolCalls,
     usage: turn.usage,
-    providerMeta: { turns: [...earlier, turn.providerTurn] },
   };
 }
 
@@ -526,12 +531,15 @@ async function serveConnection(
   });
 }
 
+/** An answer that hit the output limit: its tool calls are never run. */
+class TruncatedTurn extends Error {}
+
 async function relayChatTurn(
   request: ChatTurnRequest,
+  earlier: ProviderMeta["turns"],
   chat: CuratorChatParams,
   abortSignal: AbortSignal,
-): Promise<ChatTurnReply> {
-  const earlier = request.providerMeta?.turns ?? [];
+): Promise<CuratorTurnRecord> {
   const { system, messages } = toModelMessages(request.messages, earlier);
   const { tools, toolChoice } = toToolSet(request.tools, request.toolChoice);
   const turn = await dreamerChatTurn({
@@ -542,6 +550,7 @@ async function relayChatTurn(
     toolChoice,
     abortSignal,
   });
+  if (turn.finishReason === "length") throw new TruncatedTurn();
   const toolCalls = turn.toolCalls.map(({ toolCallId, toolName, input }) => {
     if (typeof input !== "object" || input === null || Array.isArray(input)) {
       throw new ProtocolError(`the model called ${toolName} without an object`);
@@ -556,9 +565,7 @@ async function relayChatTurn(
     content: turn.content,
     toolCalls,
     usage: turn.usage,
-    providerMeta: {
-      turns: [...earlier, turn.providerMeta as ProviderMeta["turns"][number]],
-    },
+    providerTurn: turn.providerMeta as ProviderMeta["turns"][number],
   };
 }
 
@@ -652,7 +659,6 @@ type ChildExit =
       code: number | null;
       signal: NodeJS.Signals | null;
       stdout: string;
-      stderrTail: string;
     }
   | { kind: "timed_out" }
   | { kind: "aborted" }
@@ -701,16 +707,12 @@ async function runChild(params: {
 
     let stdout = "";
     let stdoutBytes = 0;
-    let stderrTail = "";
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutBytes += chunk.length;
       if (stdoutBytes <= MAX_STDOUT_BYTES) stdout += chunk.toString("utf8");
     });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderrTail = (stderrTail + chunk.toString("utf8")).slice(
-        -STDERR_TAIL_BYTES,
-      );
-    });
+    // Drained, never read: it may quote repo or model text.
+    child.stderr.resume();
     // The child may exit before reading its input.
     child.stdin.on("error", () => {});
     child.stdin.end(params.stdin);
@@ -730,9 +732,9 @@ async function runChild(params: {
     child.once("close", (code, signal) => {
       if (killedFor) return finish({ kind: killedFor });
       if (stdoutBytes > MAX_STDOUT_BYTES) {
-        return finish({ kind: "exited", code, signal, stdout: "", stderrTail });
+        return finish({ kind: "exited", code, signal, stdout: "" });
       }
-      finish({ kind: "exited", code, signal, stdout, stderrTail });
+      finish({ kind: "exited", code, signal, stdout });
     });
   });
 }
@@ -754,7 +756,7 @@ let sandboxProbe: Promise<void> | undefined;
  */
 async function assertSandboxUsable(): Promise<void> {
   if (process.platform !== "linux") {
-    throw new Error(
+    throw new DreamerRunError(
       "ARCHESTRA_DREAMER_CURATOR_ISOLATION=sandbox needs Linux with bubblewrap (bwrap).",
     );
   }
@@ -770,7 +772,7 @@ async function assertSandboxUsable(): Promise<void> {
         typeof error === "object" && error !== null && "stderr" in error
           ? String(error.stderr).trim()
           : "";
-      throw new Error(
+      throw new DreamerRunError(
         `ARCHESTRA_DREAMER_CURATOR_ISOLATION=sandbox, but bubblewrap cannot run: ${stderr || String(error)}`,
       );
     },

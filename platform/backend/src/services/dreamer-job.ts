@@ -40,6 +40,11 @@ import {
   startMinerBatch,
 } from "@/services/dreamer-miner-batch";
 import {
+  DreamerRunError,
+  serialized,
+  unexpectedFailure,
+} from "@/services/dreamer-run-support";
+import {
   coreThresholds,
   resolveDreamerModel,
 } from "@/services/dreamer-settings";
@@ -145,19 +150,13 @@ class DreamerJob {
           });
           return this.deleteOrphanBatches({ endedRunId: run.id });
         }
+        // The message of an unexpected error may quote session data or a
+        // secret: only its name and code are kept.
         const message =
           error instanceof DreamerRunError
             ? error.message
-            : "The run failed unexpectedly";
-        // The message of an unexpected error may quote session data.
-        logger.warn(
-          {
-            runId: run.id,
-            error: message,
-            errorName: error instanceof Error ? error.name : typeof error,
-          },
-          "Dreamer run failed",
-        );
+            : unexpectedFailure(error);
+        logger.warn({ runId: run.id, error: message }, "Dreamer run failed");
         await DreamerRunModel.markFailed({ id: run.id, error: message, claim });
         return this.deleteOrphanBatches({ endedRunId: run.id });
       }
@@ -206,11 +205,15 @@ class DreamerJob {
     signal: AbortSignal;
   }): Promise<void> {
     const { scope, signal } = params;
-    const checkpoint = async (state: JobState | MinerBatchState) => {
+    const checkpoint = async (
+      state: JobState | MinerBatchState,
+      addTokens?: { inputTokens: number; outputTokens: number },
+    ) => {
       const saved = await DreamerRunModel.saveState({
         id: scope.runId,
         claim: scope.claim,
         state,
+        addTokens,
       });
       if (!saved) throw new RunScrubbedError();
     };
@@ -267,25 +270,29 @@ class DreamerJob {
           organizationId: scope.organizationId,
           runId: scope.runId,
           state: batch,
-          save: () => checkpoint(batch),
-          addUsage: (usage) =>
-            DreamerRunModel.addTokens({
-              id: scope.runId,
-              claim: scope.claim,
-              stage: "miner",
-              usage,
-            }),
+          save: (addTokens) => checkpoint(batch, addTokens),
+          heartbeat: async () => {
+            if (
+              !(await DreamerRunModel.touch({
+                id: scope.runId,
+                claim: scope.claim,
+              }))
+            ) {
+              throw new RunScrubbedError();
+            }
+          },
           signal,
         }),
       );
       if (!step.done) throw new TaskReschedule(step.at);
       // What the batches did not review, the Miner's own calls do; a
-      // session whose batch may still run is not reviewed again.
+      // session whose batch may still run, or one the stage reviewed in
+      // full, is not reviewed again.
       const { sessions } = batch.minerBatch;
       await this.mine({
         scope,
         codingSessionIds: sessions,
-        failed: step.failedClosed,
+        settled: step.settled,
         signal,
       });
       state = await this.prepare({ scope, codingSessionIds: sessions });
@@ -295,16 +302,17 @@ class DreamerJob {
       state.stage === "grouper"
         ? await this.group({ scope, state, checkpoint, signal })
         : state;
+    let notice: string | null = null;
     if (curating.insights.length > 0) {
-      await runCuratorStage({
+      ({ notice } = await runCuratorStage({
         run: scope,
         state: curating,
         chat: await resolveChat(scope.organizationId, "run"),
         checkpoint: () => checkpoint(curating),
         signal,
-      });
+      }));
     }
-    await this.save({ scope, state: curating });
+    await this.save({ scope, state: curating, notice });
   }
 
   /**
@@ -317,8 +325,8 @@ class DreamerJob {
   private async mine(params: {
     scope: RunScope;
     codingSessionIds: string[];
-    /** Sessions counted as failed without a review. */
-    failed?: string[];
+    /** Sessions counted, by how they ended, without a review here. */
+    settled?: Record<string, "succeeded" | "skipped" | "failed">;
     signal: AbortSignal;
   }): Promise<void> {
     const { scope } = params;
@@ -328,7 +336,7 @@ class DreamerJob {
       sessions: params.codingSessionIds.length,
     });
     if (params.codingSessionIds.length === 0) return;
-    const failed = new Set(params.failed);
+    const settled = params.settled ?? {};
     const resolved = await minerModel(() => resolveMiner(scope.organizationId));
     const ask: MinerAsk = async (call) => {
       const answer = await resolved(call);
@@ -348,13 +356,13 @@ class DreamerJob {
       ) {
         let outcome: "succeeded" | "skipped" | "failed";
         try {
-          outcome = failed.has(codingSessionId)
-            ? "failed"
-            : await mineSession({
-                codingSessionId,
-                ask,
-                signal: params.signal,
-              });
+          outcome =
+            settled[codingSessionId] ??
+            (await mineSession({
+              codingSessionId,
+              ask,
+              signal: params.signal,
+            }));
         } catch (error) {
           if (params.signal.aborted) throw error;
           outcome = "failed";
@@ -660,8 +668,9 @@ class DreamerJob {
   private async save(params: {
     scope: RunScope;
     state: CuratorStage;
+    notice: string | null;
   }): Promise<void> {
-    const { scope, state } = params;
+    const { scope, state, notice } = params;
     const refsOf = (ids: string[]) =>
       [...new Set(ids)].flatMap((id) => {
         const ref = state.refs[id];
@@ -687,6 +696,7 @@ class DreamerJob {
       })),
       lessons,
       proposals,
+      notice,
       state: {
         version: STATE_VERSION,
         stage: "done",
@@ -759,7 +769,6 @@ const CALL_TIMEOUT_MS = 15 * 60_000;
 const CHARS_PER_TOKEN = 4;
 const LISTING_CHARS = 40;
 const NO_JSON = "ARCHESTRA_DREAMER_NO_JSON";
-const EMBEDDINGS_REQUIRED = "ARCHESTRA_DREAMER_EMBEDDINGS_REQUIRED";
 const NO_MODEL =
   "Dreamer needs the organization's default LLM API key and default model. Set them in the LLM settings and start the run again.";
 const NO_EMBEDDINGS =
@@ -875,9 +884,6 @@ type DoneState = {
   seen: string[];
 };
 
-/** A failure the run reports as it is: plain, with no session data in it. */
-class DreamerRunError extends Error {}
-
 /**
  * The Grouper needs embeddings (a repository's insights exceed the prompt
  * budget), and the organization has no embedding model, or the insights
@@ -990,7 +996,7 @@ async function planLanes(params: {
   }>;
 }): Promise<CoreLanePlan> {
   const { scope, unseen, insights } = params;
-  const plan = (vectors: Array<number[] | null> | null) =>
+  const plan = (vectors: Map<string, number[] | null>) =>
     JSON.parse(
       lanesPlan(
         JSON.stringify({
@@ -999,29 +1005,29 @@ async function planLanes(params: {
             day: entry.day,
             canonical_repo: entry.canonical_repo ?? null,
           })),
-          insights: insights.map((insight, k) => ({
+          insights: insights.map((insight) => ({
             id: insight.id,
             canonical_repo: insight.canonical_repo,
             newest_day: insight.newest_day,
             tokens: Math.ceil(
               (insight.what.length + LISTING_CHARS) / CHARS_PER_TOKEN,
             ),
-            vector: vectors?.[k] ?? null,
+            vector: vectors.get(insight.id) ?? null,
           })),
           now: scope.now,
         }),
       ),
-    ) as CoreLanePlan;
-  try {
-    return plan(null);
-  } catch (error) {
-    if (codeOf(error) !== EMBEDDINGS_REQUIRED) throw error;
-  }
+    ) as LanesOutcome;
+  const first = plan(new Map());
+  if ("plan" in first) return first.plan;
+  // Only the insights of a repository over the budget are embedded.
+  const needed = new Set(first.embeddings_required);
+  const embedded = insights.filter((insight) => needed.has(insight.id));
   let vectors: Array<number[] | null>;
   try {
     vectors = await embedBatchRaw(
       scope.organizationId,
-      insights.map((insight) => insight.what),
+      embedded.map((insight) => insight.what),
       { source: "dreamer:embed" },
     );
   } catch (error) {
@@ -1030,15 +1036,14 @@ async function planLanes(params: {
     }
     throw error;
   }
-  try {
-    return plan(vectors);
-  } catch (error) {
-    if (codeOf(error) === EMBEDDINGS_REQUIRED) {
-      throw new DreamerEmbeddingsRequiredError(NO_EMBEDDINGS);
-    }
-    throw error;
-  }
+  const second = plan(
+    new Map(embedded.map((insight, k) => [insight.id, vectors[k] ?? null])),
+  );
+  if ("plan" in second) return second.plan;
+  throw new DreamerEmbeddingsRequiredError(NO_EMBEDDINGS);
 }
+
+type LanesOutcome = { plan: CoreLanePlan } | { embeddings_required: string[] };
 
 /**
  * A model call with the LLM key and the model of the step (`grouper`, whose
@@ -1138,18 +1143,6 @@ async function inParallel<T>(params: {
     Array.from({ length: Math.min(limit, items.length) }, worker),
   );
   if (first) throw (first as { error: unknown }).error;
-}
-
-/**
- * `save` run one after the other, each with the state as it is then, so the
- * last one written is the newest.
- */
-function serialized(save: () => Promise<void>): () => Promise<void> {
-  let saving: Promise<void> = Promise.resolve();
-  return () => {
-    saving = saving.catch(() => {}).then(save);
-    return saving;
-  };
 }
 
 /** A link's key: a record entry as insights and lessons name it. */

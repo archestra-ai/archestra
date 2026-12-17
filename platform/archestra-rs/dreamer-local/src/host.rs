@@ -94,22 +94,23 @@ impl ScopeHost {
     }
 
     /// Freezes a repo file the first time a target names it: the snapshot is pinned, so a late
-    /// freeze reads the same text an up-front one would.
-    fn freeze(&mut self, target: &TargetRef) {
+    /// freeze reads the same text an up-front one would. A file too large or not text is no
+    /// base: the target abstains with why.
+    fn freeze(&mut self, target: &TargetRef) -> Result<(), checkout::BaseUnreadable> {
         let (Some(snapshot), Some(checkout)) = (&self.snapshot, &self.ctx.checkout) else {
-            return;
+            return Ok(());
         };
         let Some(path) = checkout::base_path(checkout, target) else {
-            return;
+            return Ok(());
         };
         let destination = Destination::Repo {
             repo: checkout.repo.clone(),
             path: path.clone(),
         };
         if self.ctx.frozen.iter().any(|f| f.destination == destination) {
-            return;
+            return Ok(());
         }
-        if let Some(text) = snapshot.text(&path) {
+        if let Some(text) = snapshot.base(&path).transpose()? {
             self.ctx.frozen.push(FrozenTarget {
                 destination,
                 hash: ContentHash(sha256_hex(text.as_bytes())),
@@ -117,6 +118,7 @@ impl ScopeHost {
                 protected: Vec::new(),
             });
         }
+        Ok(())
     }
 
     /// Indexes the draft's grounding values: a fact when it occurs in a tracked file, documented
@@ -154,7 +156,15 @@ impl ScopeHost {
             Ok(target) => target,
             Err(a) => return abstain(self, a),
         };
-        self.freeze(&target);
+        if let Err(unreadable) = self.freeze(&target) {
+            let reason = unreadable.to_string();
+            self.log.abstained.push(Turned {
+                target: shown,
+                code: reason.split(':').next().unwrap_or_default().to_owned(),
+                reason: reason.clone(),
+            });
+            return ResolveTargetResult::Abstain { reason };
+        }
         let citations = piece_keys(&args.citations);
         match sink::resolve(&target, &citations, &self.ledger, &self.ctx) {
             Ok(resolved) => {
@@ -388,7 +398,6 @@ impl<L: Llm> Relay<L> {
                 output_tokens: reply.usage.output_tokens,
                 cached_input_tokens: reply.usage.cached_input_tokens,
             },
-            provider_meta: None,
         };
         serde_json::to_value(reply).map_err(|e| e.to_string())
     }

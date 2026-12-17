@@ -112,9 +112,6 @@ pub struct ChatTurnRequest {
     pub tools: Vec<WireTool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<WireToolChoice>,
-    /// The previous reply's `providerMeta`, returned untouched.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub provider_meta: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -174,8 +171,6 @@ pub struct ChatTurnReply {
     pub content: String,
     pub tool_calls: Vec<WireToolCall>,
     pub usage: WireUsage,
-    #[serde(default)]
-    pub provider_meta: Option<Value>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

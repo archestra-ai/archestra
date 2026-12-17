@@ -111,8 +111,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
                     {"id": "call-1", "name": "read_file", "arguments": {"path": "README.md"}},
                     {"id": "call-2", "name": "resolve_target", "arguments": resolve_args},
                 ],
-                "usage": {"inputTokens": 10, "outputTokens": 5},
-                "providerMeta": {"opaque": [1, 2]}
+                "usage": {"inputTokens": 10, "outputTokens": 5}
             }),
             json!({"result": resolved}),
             json!({
@@ -120,8 +119,7 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
                 "toolCalls": [{"id": "call-3", "name": "finish_curation", "arguments": {
                     "skipped": [{"insight_id": "i-1", "reason": "already in README"}]
                 }}],
-                "usage": {"inputTokens": 20, "outputTokens": 5},
-                "providerMeta": null
+                "usage": {"inputTokens": 20, "outputTokens": 5}
             }),
         ],
     );
@@ -164,7 +162,6 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
     let first_messages = first["messages"].as_array().unwrap();
     assert_eq!(names(first_messages, "role"), ["system", "user"]);
     assert_eq!(first_messages[0]["content"], "You curate.");
-    assert!(first.get("providerMeta").is_none());
 
     assert_eq!(
         host,
@@ -176,7 +173,8 @@ fn relays_model_turns_and_host_tools_and_prints_skipped() {
         })
     );
 
-    assert_eq!(second["providerMeta"], json!({"opaque": [1, 2]}));
+    // The provider's own record of a turn stays with the host.
+    assert!(second.get("providerMeta").is_none());
     let second_messages = second["messages"].as_array().unwrap();
     assert_eq!(
         names(second_messages, "role"),

@@ -59,6 +59,14 @@ describe("runStatusLabel", () => {
       ),
     ).toBe("Grouper · 17 calls · 300 sessions");
   });
+
+  it("keeps what a done run could not finish beside its counts", () => {
+    const done = { status: "done", callsDone: 3, sessions: 2 } as const;
+    expect(runStatusLabel(run(done))).toBe("Done · 3 calls · 2 sessions");
+    expect(runStatusLabel(run({ ...done, error: "1 of 2 parts failed" }))).toBe(
+      "Done · 3 calls · 2 sessions · 1 of 2 parts failed",
+    );
+  });
 });
 
 // === internal ===

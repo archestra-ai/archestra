@@ -683,7 +683,7 @@ describe("ConnectPage (the app's sign-in request)", () => {
   });
 
   it("asks to approve the sign-in in the main card, with no setup options, then shows the agents", async () => {
-    render(<ConnectionPage />);
+    const { rerender } = render(<ConnectionPage />);
 
     // The same page and card: the request takes the place of the headline
     // and the download.
@@ -731,6 +731,46 @@ describe("ConnectPage (the app's sign-in request)", () => {
     expect(
       screen.queryByRole("region", { name: "Approve the sign-in" }),
     ).not.toBeInTheDocument();
+
+    // The app signed in and its computer is listed: the row is the device.
+    mockConnected({ appSignedIn: true, clients: [] });
+    mockDevices(["work-laptop"]);
+    rerender(<ConnectionPage />);
+    await vi.waitFor(() =>
+      expect(screen.queryByText("Connecting…")).not.toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByText("The app is connecting the agents on your computer…"),
+    ).not.toBeInTheDocument();
+    // Revoked later: the computer is gone, and no "Connecting…" comes back.
+    mockDevices([]);
+    rerender(<ConnectionPage />);
+    expect(screen.queryByText("Connecting…")).not.toBeInTheDocument();
+  });
+
+  it("stops showing an approved computer as connecting after 30 s with no sign-in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({
+        advanceTimers: vi.advanceTimersByTime,
+      });
+      render(<ConnectionPage />);
+      const approval = await screen.findByRole("region", {
+        name: "Approve the sign-in",
+      });
+      await user.click(within(approval).getByRole("checkbox"));
+      await user.click(
+        within(approval).getByRole("button", { name: "Connect this computer" }),
+      );
+      expect(await screen.findByText("Connecting…")).toBeVisible();
+
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(screen.queryByText("Connecting…")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is the page from before the sign-in while it asks for the approval, whatever else is signed in", async () => {

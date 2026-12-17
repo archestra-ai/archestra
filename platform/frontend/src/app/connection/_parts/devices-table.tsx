@@ -6,7 +6,7 @@
 // action, Revoke, ends all of it.
 
 import { Info } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DeleteConfirmDialog } from "@/components/delete-confirm-dialog";
 import { QueryLoadError } from "@/components/query-load-error";
 import { Button } from "@/components/ui/button";
@@ -43,7 +43,8 @@ import type { ApprovedComputer } from "./sign-in-approval";
  * - `reserve`: the page of a signed-in app. The section keeps its room while
  *   the devices load, so nothing under it moves when they arrive.
  * - `connecting`: the computer whose sign-in the person just approved. It
- *   has a row at once, before its app has signed in.
+ *   has a row at once, before its app has signed in; `onConnected` runs
+ *   once that computer is listed.
  * - `newDevice`: the last row of the table, the way to one more device.
  *   With it the table shows also with no device to list.
  */
@@ -52,9 +53,11 @@ export function DevicesTable({
   connecting = null,
   lastColumn = "sm:w-60",
   newDevice = null,
+  onConnected,
 }: {
   reserve?: boolean;
   connecting?: ApprovedComputer | null;
+  onConnected?: () => void;
   /**
    * The width of the last column from a narrow page up: the one of the
    * agents table under it ({@link lastActiveColumn}), so the two "Last
@@ -66,10 +69,14 @@ export function DevicesTable({
 }) {
   const appName = useAppName();
   const listed = useConnectedDevices().data;
-  // Read every second until the approved computer is listed.
-  const awaited =
+  const arrived =
     connecting !== null &&
-    !listed?.some((device) => isComputer(device, connecting));
+    (listed?.some((device) => isComputer(device, connecting)) ?? false);
+  useEffect(() => {
+    if (arrived) onConnected?.();
+  }, [arrived, onConnected]);
+  // Read every second until the approved computer is listed.
+  const awaited = connecting !== null && !arrived;
   const devices = useConnectedDevices({ soon: awaited });
   const revoke = useRevokeConnectedDevice();
   const [deviceToRevoke, setDeviceToRevoke] = useState<ConnectedDevice | null>(

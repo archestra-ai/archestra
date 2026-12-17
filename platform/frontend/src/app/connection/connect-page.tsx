@@ -21,7 +21,7 @@
 
 import { requiredPagePermissionsMap } from "@archestra/shared/access-control";
 import { ChartColumn, Settings } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -60,6 +60,16 @@ export function ConnectPage() {
     // The request is answered: the address is the page's own again.
     router.replace("/connection");
   };
+  // The approved computer has a row until its app has signed in and it is
+  // listed, or for 30 s at most: then the page shows what the server knows.
+  useEffect(() => {
+    if (!approved) return;
+    const timer = setTimeout(() => setApproved(null), CONNECTING_FOR_MS);
+    return () => clearTimeout(timer);
+  }, [approved]);
+  const onConnected = useCallback(() => {
+    if (overview.appSignedIn) setApproved(null);
+  }, [overview.appSignedIn]);
   // A request that is gone leaves the address: the page is the usual one,
   // signed in or not.
   const expired =
@@ -110,6 +120,7 @@ export function ConnectPage() {
           <DevicesTable
             reserve
             connecting={approved}
+            onConnected={onConnected}
             lastColumn={lastActiveColumn(overview.guardrails !== null)}
             newDevice={
               overview.appOffered ? <NewDeviceRow overview={overview} /> : null
@@ -154,3 +165,7 @@ function LoadingState() {
     </output>
   );
 }
+
+// ===
+
+const CONNECTING_FOR_MS = 30_000;

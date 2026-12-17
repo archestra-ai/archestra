@@ -220,7 +220,8 @@ check "in lazy mode the backend forwards pages to the dev server" grep -q "ARCHE
 check "and is given the command that starts it" grep -q "ARCHESTRA_FRONTEND_DEV_SERVER_START_COMMAND=.*dev-lite.sh.*frontend.*start" <<<"$out"
 check "in dev mode it is given no such command" fails grep -q "DEV_SERVER_START_COMMAND" <<<"$(backend_start dev)"
 check "a lazy frontend is served once the backend runs" test "$(ALIVE=backend; echo lazy > "$FRONTEND_MODE_FILE"; echo dev > "$BACKEND_SERVES_FILE"; frontend_alive && echo yes)" = yes
-check "outside the dev VM the orchestrator setting is left to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$out"
+check "without a cluster the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
+check "with a kubeconfig given the orchestrator setting is left to .env" fails grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED" <<<"$(ARCHESTRA_DEV_LITE_KUBECONFIG=/given/kubeconfig backend_start lazy)"
 check "in the dev VM the lite backend runs without Kubernetes" grep -q "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$(shared backend_start lazy)"
 # What the backend's start command runs, and what the idle watcher runs.
 lazy_frontend() {
@@ -285,8 +286,8 @@ check "an external database is never initialised or started" test -z "$(external
 check "an external database that does not answer stops the start" fails eval '(db_ready() { return 1; }; external start_postgres) 2>/dev/null'
 external_env() { (ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/external.env"; printf 'ARCHESTRA_DATABASE_URL=postgresql://kept\n' > "$ENV_FILE"; external_database() { return 0; }; ensure_env 0 0 >/dev/null 2>&1; grep '^ARCHESTRA_DATABASE_URL=' "$ENV_FILE"); }
 check "and its URL in .env is left alone" test "$(external_env)" = "ARCHESTRA_DATABASE_URL=postgresql://kept"
-# The orchestrator settings `up` writes to .env, from one copied from a stack
-# with a cluster.
+# What `up` writes to .env about the orchestrator: never the flag that
+# turns it off, which a Tilt stack of the same checkout would read too.
 orchestrator_env() {
   (
     ENV_FILE="$ARCHESTRA_DEV_LITE_STATE_DIR/orchestrator.env"
@@ -296,11 +297,10 @@ orchestrator_env() {
   )
 }
 out="$(ARCHESTRA_DEV_LITE_KUBECONFIG="" orchestrator_env)"
-check "without a cluster the orchestrator is off" grep -qx "ARCHESTRA_ORCHESTRATOR_ENABLED=false" <<<"$out"
-check "and no kubeconfig is named: the backend would wait for it, and /ready with it" fails grep -q "^ARCHESTRA_ORCHESTRATOR_KUBECONFIG=" <<<"$out"
+check "without a cluster .env keeps no orchestrator off switch for Tilt to inherit" fails grep -q "^ARCHESTRA_ORCHESTRATOR_ENABLED=" <<<"$out"
 out="$(ARCHESTRA_DEV_LITE_KUBECONFIG=/given/kubeconfig orchestrator_env)"
 check "a given kubeconfig is the orchestrator's" grep -qx "ARCHESTRA_ORCHESTRATOR_KUBECONFIG=/given/kubeconfig" <<<"$out"
-check "and leaves it on" fails grep -q "^ARCHESTRA_ORCHESTRATOR_ENABLED=" <<<"$out"
+check "and no off switch goes to .env" fails grep -q "^ARCHESTRA_ORCHESTRATOR_ENABLED=" <<<"$out"
 
 # vite empties its output directory first: a failed frontend build leaves the
 # last one, also under a caller's `if`, which switches errexit off.

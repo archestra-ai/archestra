@@ -296,22 +296,20 @@ ensure_env() {
   else
     set_env_kv ARCHESTRA_DATABASE_URL "$(database_url)"
   fi
-  # Without a cluster the Kubernetes orchestrator is off
-  # (ARCHESTRA_ORCHESTRATOR_ENABLED=false). A kubeconfig path that does not
-  # exist does not turn it off: the backend waits for that file, as the
+  # Without a cluster the MCP server runtime would probe the default
+  # kubeconfig every 30 s and log a warning each time. A kubeconfig path that
+  # does not exist makes it disable itself once at startup, and Tilt puts its
+  # own path in its place when the checkout runs Tilt again. The lite backend
+  # also gets ARCHESTRA_ORCHESTRATOR_ENABLED=false in its own environment
+  # (start_backend): without it the backend waits for that file, as the
   # quickstart's does for its cluster, and /ready answers 503 until it
-  # appears, so `up` would never see the stack ready. In the dev VM the .env
-  # is also the worktree's Tilt stack's, which has a cluster: there the lite
-  # backend is told in its own environment instead (start_backend).
+  # appears. The flag stays out of .env, which the checkout's Tilt stack
+  # reads too. In the dev VM the .env is also the worktree's Tilt stack's,
+  # which has a cluster: there the lite backend is told in its own
+  # environment only.
   if ! on_shared_machine; then
+    set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "${ARCHESTRA_DEV_LITE_KUBECONFIG:-$STATE_DIR/no-kubernetes.kubeconfig}"
     set_env_kv ARCHESTRA_ORCHESTRATOR_LOAD_KUBECONFIG_FROM_CURRENT_CLUSTER false
-    if [ -n "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
-      set_env_kv ARCHESTRA_ORCHESTRATOR_KUBECONFIG "$ARCHESTRA_DEV_LITE_KUBECONFIG"
-      unset_env_key ARCHESTRA_ORCHESTRATOR_ENABLED
-    else
-      unset_env_key ARCHESTRA_ORCHESTRATOR_KUBECONFIG
-      set_env_kv ARCHESTRA_ORCHESTRATOR_ENABLED false
-    fi
   fi
   email="${ARCHESTRA_DEV_AUTO_LOGIN_EMAIL-admin@example.com}"
   if [ -n "$email" ]; then
@@ -646,9 +644,10 @@ start_backend() {
     serves=dev
     frontend_env="$frontend_env ARCHESTRA_FRONTEND_DEV_SERVER_URL=http://127.0.0.1:$VITE_PORT"
   fi
-  # The lite stack runs no Kubernetes workloads. The process environment wins
-  # over .env, which the worktree's Tilt stack shares.
-  if on_shared_machine; then
+  # The lite stack runs no Kubernetes workloads, unless a kubeconfig is given
+  # for it. The process environment wins over .env, which the checkout's Tilt
+  # stack shares: the flag never goes there.
+  if on_shared_machine || [ -z "${ARCHESTRA_DEV_LITE_KUBECONFIG:-}" ]; then
     frontend_env="$frontend_env ARCHESTRA_ORCHESTRATOR_ENABLED=false"
   fi
   if [ "$(frontend_mode)" = lazy ]; then

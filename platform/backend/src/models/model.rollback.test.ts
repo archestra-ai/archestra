@@ -758,6 +758,25 @@ describe("ModelModel", () => {
         cacheWritePricePerToken: null,
       });
     });
+
+    test("a sync with only a cache price replaces every synced price", async () => {
+      await ModelModel.bulkUpsert([priced]);
+      await ModelModel.bulkUpsert([
+        { ...unpriced, cacheReadPricePerToken: "0.000002" },
+      ]);
+
+      const stored = await ModelModel.findByProviderAndModelId(
+        "openai",
+        "price-kept",
+      );
+      expect(stored).toMatchObject({
+        promptPricePerToken: null,
+        completionPricePerToken: null,
+        cacheReadPricePerToken: "0.000002000000",
+        cacheWritePricePerToken: null,
+        syncedLongContextPricing: null,
+      });
+    });
   });
 
   describe("bulkUpsertFull", () => {

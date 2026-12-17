@@ -16,7 +16,7 @@ import {
   SupportedProviders,
   subscriptionKindForProvider,
 } from "@archestra/shared";
-import { Pencil } from "lucide-react";
+import { Pencil, RotateCcw } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   CollectionFilters,
@@ -35,6 +35,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   useOrganization,
   useUpdateIntegrationSettings,
@@ -284,6 +289,8 @@ function ProviderRow({
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(name);
   const renameButton = useRef<HTMLButtonElement>(null);
+  const resetButton = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   // Escape ends the edit before the input loses focus; the blur that follows
   // must not keep what Escape threw away.
   const cancelled = useRef(false);
@@ -331,11 +338,16 @@ function ProviderRow({
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 transition-opacity group-data-[hidden=true]:opacity-50">
         {editing ? (
           <Input
+            ref={inputRef}
             autoFocus
             aria-label={`${fullLabel} display name`}
             value={value}
             onChange={(event) => setValue(event.target.value)}
-            onBlur={finishEditing}
+            onBlur={(event) => {
+              // Moving to the reset button keeps the edit open for it.
+              if (event.relatedTarget === resetButton.current) return;
+              finishEditing();
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
@@ -348,7 +360,7 @@ function ProviderRow({
                 cancelEditing();
               }
             }}
-            placeholder={`Show as “${label}”`}
+            placeholder={label}
             maxLength={MAX_INTEGRATION_DISPLAY_NAME_LENGTH}
             className="h-7 max-w-xs px-2"
           />
@@ -359,8 +371,7 @@ function ProviderRow({
         )}
         {renamed && !editing ? (
           <span className="text-xs text-muted-foreground">
-            <span className="sr-only">renamed from </span>
-            {label}
+            renamed from {label}
           </span>
         ) : null}
         {note ? (
@@ -373,18 +384,46 @@ function ProviderRow({
             Enter to apply, Esc to cancel
           </span>
         ) : null}
+        {editing && renamed ? (
+          <Button
+            ref={resetButton}
+            size="xs"
+            variant="ghost"
+            className="text-muted-foreground"
+            // Keeps focus in the field, so the click lands before the edit
+            // closes on blur.
+            onMouseDown={(event) => event.preventDefault()}
+            onBlur={(event) => {
+              if (event.relatedTarget !== inputRef.current) finishEditing();
+            }}
+            onClick={() => {
+              cancelled.current = true;
+              refocus.current = true;
+              onRename("");
+              setEditing(false);
+            }}
+          >
+            <RotateCcw className="size-3" />
+            <span>Reset to {label}</span>
+          </Button>
+        ) : null}
       </div>
-      <Button
-        ref={renameButton}
-        size="icon-xs"
-        variant="ghost"
-        className="shrink-0 text-muted-foreground"
-        aria-label={`Rename ${fullLabel}`}
-        disabled={locked || editing}
-        onClick={startEditing}
-      >
-        <Pencil className="size-3.5" />
-      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            ref={renameButton}
+            size="icon-xs"
+            variant="ghost"
+            className="shrink-0 text-muted-foreground"
+            aria-label={`Rename ${fullLabel}`}
+            disabled={locked || editing}
+            onClick={startEditing}
+          >
+            <Pencil className="size-3.5" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Rename</TooltipContent>
+      </Tooltip>
       <Switch
         checked={available}
         onCheckedChange={onAvailableChange}

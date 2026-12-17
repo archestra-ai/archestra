@@ -131,7 +131,7 @@ describe("ModelProvidersSection — GitHub Copilot", () => {
     expect(card).toHaveTextContent("GitHub Copilot Organization");
     expect(
       await openRename("GitHub Copilot Organization enterprise plan"),
-    ).toHaveAttribute("placeholder", "Show as “GitHub Copilot Organization”");
+    ).toHaveAttribute("placeholder", "GitHub Copilot Organization");
   });
 
   it("gives each card its own name", async () => {
@@ -222,7 +222,7 @@ describe("ModelProvidersSection — personal subscriptions beside API keys", () 
       expect(personalCard).toHaveTextContent("Personal subscription");
       expect(
         await openRename(`${personal} personal subscription`),
-      ).toHaveAttribute("placeholder", `Show as “${personal}”`);
+      ).toHaveAttribute("placeholder", personal);
     },
   );
 
@@ -384,6 +384,26 @@ describe("ModelProvidersSection — renaming in place", () => {
     await userEvent.type(input, "{Enter}");
     await save();
 
+    expect(mockMutateAsync).toHaveBeenCalledWith({
+      modelProviderOverrides: null,
+    });
+  });
+
+  it("resets a renamed provider to its own name", async () => {
+    mockOrganization = {
+      modelProviderOverrides: { mistral: { displayName: "Le Chat" } },
+    };
+    render(<ModelProvidersSection />);
+
+    const row = screen.getByTestId("model-provider-row-mistral");
+    expect(row).toHaveTextContent("Le Chatrenamed from Mistral AI");
+    await openRename("Mistral AI");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Reset to Mistral AI" }),
+    );
+
+    expect(row).not.toHaveTextContent("Le Chat");
+    await save();
     expect(mockMutateAsync).toHaveBeenCalledWith({
       modelProviderOverrides: null,
     });

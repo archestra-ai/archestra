@@ -3631,7 +3631,7 @@ mod tests {
         r#"{"event":"part","app":"codex","part":"tools","state":"done"}"#,
         r#"{"event":"signIn","app":"codex","state":"skipped","detail":"Use Sign in to the MCP gateway in the menu."}"#,
         r#"{"event":"app","app":"codex","state":"connected"}"#,
-        r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it from Clients."}"#,
+        r#"{"event":"app","app":"cursor","state":"unchanged","text":"Cursor needs your approval again: connect it on the Connect page."}"#,
         r#"{"event":"line","level":"say","text":""}"#,
         r#"{"event":"line","level":"say","text":"Connected to `staging` (`https://staging.example.com`). Commands use it from now on."}"#,
         r#"{"event":"end","code":0}"#,
@@ -3743,7 +3743,7 @@ mod tests {
         assert_eq!(
             last.body.as_deref(),
             Some(
-                "Cursor needs your approval again: connect it from Clients. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
+                "Cursor needs your approval again: connect it on the Connect page. Codex needs a sign-in: use Sign in to the MCP gateway in the menu of the Archestra icon, or sign in when you first use it."
             )
         );
         // No approval was asked for: the window has no row for one.

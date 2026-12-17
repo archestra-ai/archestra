@@ -1538,7 +1538,17 @@ describe("LimitsPage", () => {
     });
     render(<LimitsPage />);
     const spend = screen.getByTestId("data-table-row-spend");
-    expect(spend).toHaveTextContent("Includes estimates");
+    expect(
+      within(spend).getByRole("button", {
+        name: /includes estimated costs for models without a price/,
+      }),
+    ).toHaveTextContent(/^≈\$/);
+    expect(
+      within(screen.getByTestId("data-table-row-tokens")).queryByRole(
+        "button",
+        { name: /includes estimated costs/ },
+      ),
+    ).not.toBeInTheDocument();
     // Token and per-minute limits recover on their own schedule.
     expect(
       within(screen.getByTestId("data-table-row-tokens")).queryByRole(

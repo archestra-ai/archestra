@@ -199,6 +199,44 @@ describe("UserLimitsOverview", () => {
     ).toBeVisible();
   });
 
+  it("marks a user's estimated spend next to the amount", async () => {
+    const user = userEvent.setup();
+    rows = [
+      row({
+        userId: "u-1",
+        name: "Estimated Eve",
+        spent: 20,
+        estimatedUsage: true,
+      }),
+      row({ userId: "u-2", name: "Priced Pat", spent: 10 }),
+    ];
+    renderOverview();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Users and their limits" }),
+    );
+    const drawer = await screen.findByRole("dialog", {
+      name: "Users and their limits",
+    });
+    const estimated = (
+      await within(drawer).findByText("Estimated Eve")
+    ).closest("li") as HTMLElement;
+    const priced = within(drawer)
+      .getByText("Priced Pat")
+      .closest("li") as HTMLElement;
+
+    expect(
+      within(estimated).getByRole("button", {
+        name: /includes estimated costs for models without a price/,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(priced).queryByRole("button", {
+        name: /includes estimated costs/,
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("links to the users no limit applies to", async () => {
     defaults = [];
     rows = rows.map((r) =>

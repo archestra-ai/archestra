@@ -3,7 +3,7 @@
 import { ADMIN_ROLE_NAME, DocsPage, getDocsUrl } from "@archestra/shared";
 import { Info } from "lucide-react";
 import { useMemo, useState } from "react";
-import { EstimatedSpendBadge } from "@/components/estimated-spend-badge";
+import { EstimatedAmount } from "@/components/estimated-amount";
 import {
   CLEANUP_INTERVAL_LABELS,
   type LimitCleanupInterval,
@@ -232,12 +232,12 @@ export function BudgetFields({
   const capNotes = (
     <>
       {currentUsage !== null && spendCap && (
-        <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span>
-            {formatWholeDollars(currentUsage)} spent{" "}
-            {describeWindow(spendCap.cleanupInterval)}.
-          </span>
-          {estimatedUsage && <EstimatedSpendBadge />}
+        <p className="text-xs text-muted-foreground">
+          <EstimatedAmount
+            amount={formatWholeDollars(currentUsage)}
+            estimated={estimatedUsage}
+          />
+          <span>{` spent ${describeWindow(spendCap.cleanupInterval)}.`}</span>
         </p>
       )}
       {capLocked && (

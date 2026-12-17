@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { bedrockOpenAiReasoningEfforts } from "@archestra/shared/bedrock-models";
+import { bedrockOpenAiReasoningDialect } from "@archestra/shared/bedrock-models";
 import { ApiError } from "@archestra/shared/types";
 import type { ConverseStreamOutput } from "@aws-sdk/client-bedrock-runtime";
 import type { Bedrock, OpenAi, StreamAccumulatorState } from "@/types";
 import { assertModelRouterCacheControls } from "../model-router-cache-controls";
 import type { OpenAiStreamUsage } from "./openai-sse-chunk";
-import { parseJsonObject } from "./openai-translator-utils";
+import {
+  parseJsonObject,
+  REASONING_EFFORT_THINKING_BUDGET_TOKENS,
+} from "./openai-translator-utils";
 
 type OpenAiRequest = OpenAi.Types.ChatCompletionsRequest;
 type OpenAiResponse = OpenAi.Types.ChatCompletionsResponse;
@@ -165,7 +168,7 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
 
   const inferenceConfig = buildInferenceConfig(loose);
   const toolConfig = buildToolConfig(loose);
-  const reasoningFields = buildReasoningFields(req);
+  const reasoning = buildReasoning(req);
   const outputConfig = buildOutputConfig(req);
 
   const converseBody: BedrockRequest = {
@@ -175,9 +178,15 @@ export function openaiToConverse(req: OpenAiRequest): OpenaiToConverseResult {
   };
   if (system.length > 0) converseBody.system = system;
   if (inferenceConfig) converseBody.inferenceConfig = inferenceConfig;
+  if (reasoning?.maxTokens !== undefined) {
+    converseBody.inferenceConfig = {
+      ...converseBody.inferenceConfig,
+      maxTokens: reasoning.maxTokens,
+    };
+  }
   if (toolConfig) converseBody.toolConfig = toolConfig;
-  if (reasoningFields) {
-    converseBody.additionalModelRequestFields = reasoningFields;
+  if (reasoning) {
+    converseBody.additionalModelRequestFields = reasoning.fields;
   }
   if (outputConfig) converseBody.outputConfig = outputConfig;
 
@@ -929,24 +938,54 @@ function buildOutputConfig(req: OpenAiRequest): BedrockRequest["outputConfig"] {
   };
 }
 
-/** Reject unverified dialects rather than silently dropping a caller's effort. */
-function buildReasoningFields(req: OpenAiRequest) {
+/**
+ * The Converse reasoning fields for a caller's `reasoning_effort`, in the
+ * model family's own dialect (see `bedrockOpenAiReasoningDialect`), and the
+ * output cap the dialect needs when it needs one. An effort the model has no
+ * documented Converse field for, or a level it does not take, is refused
+ * rather than dropped.
+ */
+function buildReasoning(
+  req: OpenAiRequest,
+): { fields: Record<string, unknown>; maxTokens?: number } | undefined {
   const effort = req.reasoning_effort;
   if (effort == null || effort === "none") return undefined;
-  // Limit mapping to the verified Nova dialect. Claude tool continuations
-  // require signed history that reasoning_content alone cannot preserve.
-  if (bedrockOpenAiReasoningEfforts(req.model).length === 0) {
+  const dialect = bedrockOpenAiReasoningDialect(req.model);
+  if (!dialect) {
     throw new ApiError(
       400,
-      "reasoning_effort is not supported for this Bedrock model. Use the native Converse endpoint for model-specific reasoning parameters.",
+      `reasoning_effort is not supported for Bedrock model "${req.model}": AWS documents no Converse reasoning setting for it. Remove reasoning_effort, or use the native Converse endpoint for model-specific reasoning parameters.`,
     );
   }
-  if (effort !== "low" && effort !== "medium" && effort !== "high") {
+  if (!dialect.efforts.includes(effort)) {
     throw new ApiError(
       400,
-      "Bedrock reasoning_effort must be low, medium, or high for this model.",
+      `reasoning_effort for Bedrock model "${req.model}" must be ${formatAlternatives(dialect.efforts)}.`,
     );
   }
+  switch (dialect.kind) {
+    case "nova":
+      return novaReasoning(req, effort);
+    case "claude-adaptive":
+      // `display: "summarized"` returns readable reasoning; Claude 5 and later
+      // otherwise default to an empty thinking text.
+      return {
+        fields: {
+          thinking: { type: "adaptive", display: "summarized" },
+          output_config: { effort },
+        },
+      };
+    case "claude-budget":
+      return claudeBudgetReasoning(req, effort as BudgetEffort);
+    case "reasoning-effort":
+      return { fields: { reasoning_effort: effort } };
+  }
+}
+
+function novaReasoning(
+  req: OpenAiRequest,
+  effort: NonNullable<OpenAiRequest["reasoning_effort"]>,
+) {
   if (effort === "high") {
     const incompatible = [
       req.max_completion_tokens != null || req.max_tokens != null
@@ -962,5 +1001,90 @@ function buildReasoningFields(req: OpenAiRequest) {
       );
     }
   }
-  return { reasoningConfig: { type: "enabled", maxReasoningEffort: effort } };
+  return {
+    fields: {
+      reasoningConfig: { type: "enabled", maxReasoningEffort: effort },
+    },
+  };
+}
+
+type BudgetEffort = "low" | "medium" | "high";
+
+/** Claude's minimum `budget_tokens`. */
+const CLAUDE_MIN_THINKING_BUDGET = 1024;
+
+/**
+ * Room for the answer on top of the thinking budget when the caller sets no
+ * output cap: Claude requires `budget_tokens` below `max_tokens`. The same
+ * default the Anthropic translation uses for a request without a cap.
+ */
+const CLAUDE_THINKING_ANSWER_TOKENS = 8192;
+
+/**
+ * Claude models before 4.6 think only against a token budget
+ * (`thinking: {type: "enabled", budget_tokens}`).
+ *
+ * A tool-use loop is one assistant turn, and thinking cannot be switched on
+ * partway through it: with a budget, the turn being continued must start with
+ * the signed thinking block the model produced, which the OpenAI wire has no
+ * field to carry back. Anthropic answers such a request with thinking turned
+ * off, so the translation sends none for it: the effort applies to the request
+ * that opens each turn.
+ * https://platform.claude.com/docs/en/build-with-claude/thinking#thinking-with-tool-use
+ */
+function claudeBudgetReasoning(req: OpenAiRequest, effort: BudgetEffort) {
+  if (continuesToolUseTurn(req.messages)) return undefined;
+  const incompatible = [
+    req.temperature != null ? "temperature" : null,
+    (req as Loose).top_p != null ? "top_p" : null,
+    forcesToolUse((req as Loose).tool_choice) ? "a forced tool_choice" : null,
+  ].filter(Boolean);
+  if (incompatible.length > 0) {
+    throw new ApiError(
+      400,
+      `Claude extended thinking cannot be combined with ${incompatible.join(", ")}. Remove these parameters or omit reasoning_effort.`,
+    );
+  }
+  const budget = REASONING_EFFORT_THINKING_BUDGET_TOKENS[effort];
+  const cap = req.max_completion_tokens ?? req.max_tokens;
+  if (cap == null) {
+    return {
+      fields: { thinking: { type: "enabled", budget_tokens: budget } },
+      maxTokens: budget + CLAUDE_THINKING_ANSWER_TOKENS,
+    };
+  }
+  // OpenAI's cap counts reasoning tokens too, so the budget fits under it.
+  const fitted = Math.min(budget, cap - 1);
+  if (fitted < CLAUDE_MIN_THINKING_BUDGET) {
+    throw new ApiError(
+      400,
+      `Claude extended thinking needs max_completion_tokens above ${CLAUDE_MIN_THINKING_BUDGET}. Raise it or omit reasoning_effort.`,
+    );
+  }
+  return { fields: { thinking: { type: "enabled", budget_tokens: fitted } } };
+}
+
+/** True when the request returns tool results to the assistant turn that called them. */
+function continuesToolUseTurn(messages: OpenAiRequest["messages"]): boolean {
+  for (let i = (messages?.length ?? 0) - 1; i >= 0; i--) {
+    const role = (messages[i] as Loose).role;
+    if (role === "tool") return true;
+    if (role === "user") return false;
+  }
+  return false;
+}
+
+function forcesToolUse(toolChoice: Loose): boolean {
+  return (
+    toolChoice === "required" ||
+    (typeof toolChoice === "object" &&
+      toolChoice !== null &&
+      toolChoice.type === "function")
+  );
+}
+
+/** `low`, `low or high`, `low, medium, or high`. */
+function formatAlternatives(values: readonly string[]): string {
+  if (values.length <= 2) return values.join(" or ");
+  return `${values.slice(0, -1).join(", ")}, or ${values.at(-1)}`;
 }

@@ -281,6 +281,15 @@ fn children(entries: &[Entry], parent: &str, ids: &mut Ids) -> Vec<Node> {
                     Some(_) => None,
                 };
                 let name = match (host, action) {
+                    // The line of a client keeps its id when a run starts
+                    // and a click no longer opens the client: it is named
+                    // as the line of its state is ([`Entry::Stated`]).
+                    (_, Some(Action::Open { .. })) => {
+                        let named = label
+                            .split_once(" · ")
+                            .map_or(label.as_str(), |(name, _)| name);
+                        format!("{parent}/stated {named}")
+                    }
                     (Some(named), _) => format!("{parent}/host {named}"),
                     (None, Some(action)) => format!("{parent}/{}", action_key(action)),
                     (None, None) => unreachable!("a line with no action is a host"),
@@ -1069,10 +1078,15 @@ mod tests {
             ]
         );
         // While a run is in work, the hosts do nothing, nor do the notes
-        // and the lines of the apps; the hosts window opens all the same.
-        for id in [1, 2, 5, 8, 9, 11] {
+        // and the line of the app that the run works on; the hosts window
+        // opens all the same, and a click on another app opens it.
+        for id in [1, 2, 5, 8, 11] {
             assert_eq!(tree.find(id).and_then(|node| node.action.clone()), None);
         }
+        assert_eq!(
+            tree.find(9).and_then(|node| node.action.clone()),
+            Some(Action::Open { app: "codex" })
+        );
         assert_eq!(
             tree.find(3).and_then(|node| node.action.clone()),
             Some(Action::ManageHosts)

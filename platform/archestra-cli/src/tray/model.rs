@@ -368,6 +368,11 @@ pub enum Action {
     Install {
         app: &'static str,
     },
+    /// A click on the line of a client: opens the client, in a terminal
+    /// window that runs its command.
+    Open {
+        app: &'static str,
+    },
     /// The Connect page of the current context.
     OpenConnectPage,
     Update,
@@ -1104,8 +1109,10 @@ pub fn chosen_label(part: crate::connect::plan::Part) -> &'static str {
 }
 
 /// The line of a client that is on this computer: its logo with the sign
-/// of its state, and nothing to click. A line of a state, not an item with
-/// no action: the desktops draw such an item disabled, and its sign in grey.
+/// of its state. A click opens the client ([`Action::Open`]). While a run
+/// works on the client, and for a client with no command to run, the line
+/// only says the state: a line of a state then, not an item with no action,
+/// which the desktops draw disabled, with its sign in grey.
 /// `None`: not installed, or the program cannot connect it to the current
 /// deployment.
 fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
@@ -1113,17 +1120,28 @@ fn app_line(app: &AppLine, signs: bool) -> Option<Entry> {
         return None;
     }
     let (sign, words) = app_face(app)?;
-    Some(Entry::Stated {
-        label: if signs {
-            app.label.to_owned()
-        } else {
-            format!("{} · {words}", app.label)
-        },
-        icon: Icon {
-            sign: signs.then_some(sign),
-            ..Icon::app(app.id)
-        },
-        help: Some(app_help(app, words)),
+    let label = if signs {
+        app.label.to_owned()
+    } else {
+        format!("{} · {words}", app.label)
+    };
+    let icon = Icon {
+        sign: signs.then_some(sign),
+        ..Icon::app(app.id)
+    };
+    let help = Some(app_help(app, words));
+    let opens = !any_in_work(std::slice::from_ref(app))
+        && crate::connect::apps::find(app.id).is_some_and(|known| known.command.is_some());
+    Some(if opens {
+        Entry::Item {
+            label,
+            action: Some(Action::Open { app: app.id }),
+            mark: Mark::None,
+            icon: Some(icon),
+            help,
+        }
+    } else {
+        Entry::Stated { label, icon, help }
     })
 }
 
@@ -1709,8 +1727,8 @@ mod tests {
                 "Connect all -> ConnectAll",
                 "---",
                 "Clients · 1 connected >",
-                "    [claude-code] Claude Code · Connected",
-                "    [codex] Codex · Not connected",
+                "    [claude-code] Claude Code · Connected -> Open { app: \"claude-code\" }",
+                "    [codex] Codex · Not connected -> Open { app: \"codex\" }",
                 "Local MCP bridge >",
                 "    Running · 1 local MCP server",
                 "    files: running",
@@ -1990,8 +2008,8 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "[claude-code] Claude Code · Disconnected",
-                "[codex] Codex · Not connected",
+                "[claude-code] Claude Code · Disconnected -> Open { app: \"claude-code\" }",
+                "[codex] Codex · Not connected -> Open { app: \"codex\" }",
             ]
         );
         // "Connect all" connects it with every client; a click on the
@@ -2128,7 +2146,9 @@ mod tests {
                 ..state()
             };
             match &clients_menu(&state).1[..] {
-                [Entry::Stated { help, .. }] => help.clone().expect("help"),
+                [Entry::Stated { help, .. } | Entry::Item { help, .. }] => {
+                    help.clone().expect("help")
+                }
                 other => panic!("{other:?}"),
             }
         };
@@ -2210,7 +2230,7 @@ mod tests {
     }
 
     #[test]
-    fn the_clients_are_the_apps_on_this_computer_with_their_state_only() {
+    fn the_clients_are_the_apps_on_this_computer_and_a_click_opens_one() {
         let with = |apps: Vec<AppLine>| State {
             account: Account::SignedOut,
             apps,
@@ -2228,14 +2248,30 @@ mod tests {
         assert_eq!(
             clients(&state).1,
             [
-                "[claude-code] Claude Code · Connected",
-                "[codex] Codex · Not connected"
+                "[claude-code] Claude Code · Connected -> Open { app: \"claude-code\" }",
+                "[codex] Codex · Not connected -> Open { app: \"codex\" }"
             ]
         );
-        // No line does anything, and each is a line of a state: an item
-        // with no action is drawn disabled, with its logo and sign in grey.
+        // A click on a client opens it, connected or not, and does nothing
+        // else: no line connects, disconnects or signs in.
+        assert!(clients_menu(&state).1.iter().all(|entry| matches!(
+            entry,
+            Entry::Item {
+                action: Some(Action::Open { .. }),
+                ..
+            }
+        )));
+        // While a run works on a client its line only says the state. It
+        // is a line of a state then: an item with no action is drawn
+        // disabled, with its logo and sign in grey. So is the line of a
+        // client with no command to run.
+        let busy = with(vec![
+            app("codex", "Codex", AppStatus::Connecting),
+            app("claude-code", "Claude Code", AppStatus::Disconnecting),
+            app("cursor", "Cursor", AppStatus::Connected),
+        ]);
         assert!(
-            clients_menu(&state)
+            clients_menu(&busy)
                 .1
                 .iter()
                 .all(|entry| matches!(entry, Entry::Stated { .. }))
@@ -2251,12 +2287,14 @@ mod tests {
         assert_eq!(
             clients_menu(&signed).1,
             [
-                Entry::Stated {
+                Entry::Item {
                     label: "Claude Code".to_owned(),
-                    icon: Icon {
+                    action: Some(Action::Open { app: "claude-code" }),
+                    mark: Mark::None,
+                    icon: Some(Icon {
                         sign: Some(Sign::On),
                         ..Icon::app("claude-code")
-                    },
+                    }),
                     help: Some("Connected".to_owned()),
                 },
                 Entry::Stated {
@@ -2580,7 +2618,7 @@ mod tests {
     }
 
     #[test]
-    fn each_status_of_an_app_has_its_line_and_no_actions() {
+    fn each_status_of_an_app_has_its_line() {
         let state = State {
             apps: vec![
                 app(
@@ -2599,10 +2637,10 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "[claude-code] Claude Code · Not connected",
+                "[claude-code] Claude Code · Not connected -> Open { app: \"claude-code\" }",
                 "[codex] Codex · Connecting",
                 "[cursor] Cursor · Disconnecting",
-                "[pi] Pi · Set up by an earlier version",
+                "[pi] Pi · Set up by an earlier version -> Open { app: \"pi\" }",
             ]
         );
     }
@@ -2626,7 +2664,10 @@ mod tests {
         let (detail, lines) = clients(&state);
         assert_eq!(detail, "None connected");
         // Connected to another host: here, not connected.
-        assert_eq!(lines[0], "[claude-code] Claude Code · Not connected");
+        assert_eq!(
+            lines[0],
+            "[claude-code] Claude Code · Not connected -> Open { app: \"claude-code\" }"
+        );
     }
 
     /// A context with its default name shows as the address has it; its
@@ -2690,8 +2731,8 @@ mod tests {
                 "Connect all -> ConnectAll",
                 "---",
                 "Clients >",
-                "    [claude-code On] Claude Code",
-                "    [codex Off] Codex",
+                "    [claude-code On] Claude Code -> Open { app: \"claude-code\" }",
+                "    [codex Off] Codex -> Open { app: \"codex\" }",
                 "[On] Local MCP bridge >",
                 "    [On] files",
                 "    Stop -> StopBridge",
@@ -2752,14 +2793,15 @@ mod tests {
                 }],
                 ..state()
             });
-            // The line of the client.
+            // The line of the client, without what a click on it does.
             let lines = clients(&state).1;
             let line = top(&state)
                 .iter()
                 .find(|line| line.ends_with("Clients >"))
                 .expect("the clients")
                 .clone();
-            (line, lines[0].clone())
+            let client = lines[0].split(" -> ").next().unwrap_or_default();
+            (line, client.to_owned())
         };
         let of = |clients: &str, client: &str| (clients.to_owned(), client.to_owned());
         assert_eq!(
@@ -2826,7 +2868,7 @@ mod tests {
             clients(&steps).1,
             [
                 // Each client is one line: its sign says its state.
-                "[claude-code Needs] Claude Code",
+                "[claude-code Needs] Claude Code -> Open { app: \"claude-code\" }",
                 "[codex Working] Codex",
                 "[cursor Off] Cursor",
             ]
@@ -2896,7 +2938,7 @@ mod tests {
         assert_eq!(detail, "None connected");
         assert_eq!(
             drawn(&entries),
-            ["[claude-code] Claude Code · Not connected",]
+            ["[claude-code] Claude Code · Not connected -> Open { app: \"claude-code\" }",]
         );
 
         // No client that the program connects here: a line that says so.

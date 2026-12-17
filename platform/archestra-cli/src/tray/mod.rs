@@ -57,6 +57,7 @@ pub mod model;
 mod sessions_watch;
 pub mod snapshot;
 pub mod status;
+mod terminal;
 mod upload_dialog;
 #[cfg(windows)]
 mod windows;

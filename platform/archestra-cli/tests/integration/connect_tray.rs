@@ -379,7 +379,11 @@ impl World {
         clients
             .into_iter()
             .find_map(|entry| match entry {
-                Entry::Stated { label: line, .. } if line.starts_with(&format!("{label} · ")) => {
+                // A line of a state while a run works on the app, else the
+                // line that opens it.
+                Entry::Stated { label: line, .. } | Entry::Item { label: line, .. }
+                    if line.starts_with(&format!("{label} · ")) =>
+                {
                     Some(line)
                 }
                 _ => None,

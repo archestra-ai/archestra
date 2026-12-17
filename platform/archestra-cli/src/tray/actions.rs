@@ -161,6 +161,11 @@ pub trait Desktop {
     fn notify(&self, notice: Notice);
     /// Opens an address in the default browser. `false`: it did not open.
     fn open(&self, url: &str) -> bool;
+    /// Opens a terminal window that runs `program` in `folder`: a client
+    /// that runs in a terminal. An error: no terminal started.
+    fn run_in_terminal(&self, program: &Path, folder: &Path) -> std::io::Result<()> {
+        super::terminal::open(program, folder)
+    }
     /// The status of `tracked` changed. The menu shows its steps the next
     /// time it opens; a step that waits for the person (the code to compare
     /// with the browser, the sign-in) is a notification ([`Prompts`]).
@@ -827,6 +832,7 @@ pub fn perform(action: &Action, seams: &Seams<'_>) -> After {
                 open_page(page, seams);
             }
         }
+        Action::Open { app } => open_client(app, seams),
         Action::OpenConnectPage => {
             if let Some(context) = current(home) {
                 let base_url = context.base_url.trim_end_matches('/');
@@ -2309,6 +2315,28 @@ fn remove(name: &str, seams: &Seams<'_>) {
 
 /// Opens `address` in the browser, and says the address when it did not
 /// open.
+/// A click on the line of a client: a terminal window that runs the
+/// client's command, in the home folder of the person. Nothing is asked
+/// first, and a client that is not connected opens as it is.
+fn open_client(id: &str, seams: &Seams<'_>) {
+    let Some(app) = apps::find(id) else {
+        return;
+    };
+    let Some(program) = app.program(seams.env, seams.runner) else {
+        return seams.desktop.notify(Notice::warning(format!(
+            "{} was not found on this computer.",
+            app.label
+        )));
+    };
+    if let Err(error) = seams.desktop.run_in_terminal(&program, seams.env.home()) {
+        tracing::warn!(app = id, %error, "the terminal of a client did not open");
+        seams.desktop.notify(Notice::warning(format!(
+            "{} did not open: no terminal window started.",
+            app.label
+        )));
+    }
+}
+
 fn open_page(address: &str, seams: &Seams<'_>) {
     if !seams.desktop.open(address) {
         seams.desktop.notify(Notice::warning(format!(
@@ -2531,6 +2559,11 @@ mod tests {
         opened: Mutex<Vec<String>>,
         /// The browser does not open.
         no_browser: bool,
+        /// The terminal windows that opened: the program of each, and the
+        /// folder it started in.
+        terminals: Mutex<Vec<(PathBuf, PathBuf)>>,
+        /// No terminal window opens.
+        no_terminal: bool,
         /// The runs that started: the key of each.
         windows: Mutex<Vec<String>>,
         /// Each status as it changed.
@@ -2656,6 +2689,17 @@ mod tests {
         fn open(&self, url: &str) -> bool {
             self.opened.lock().unwrap().push(url.to_owned());
             !self.no_browser
+        }
+
+        fn run_in_terminal(&self, program: &Path, folder: &Path) -> std::io::Result<()> {
+            if self.no_terminal {
+                return Err(std::io::Error::other("no terminal"));
+            }
+            self.terminals
+                .lock()
+                .unwrap()
+                .push((program.to_path_buf(), folder.to_path_buf()));
+            Ok(())
         }
 
         fn run_started(&self, tracked: &Arc<Tracked>) {
@@ -2808,6 +2852,60 @@ mod tests {
         let program = home.join(".local/bin/claude");
         std::fs::create_dir_all(program.parent().expect("a folder")).expect("folder");
         std::fs::write(&program, "").expect("claude");
+    }
+
+    /// A click on the line of a client opens it: a terminal window that
+    /// runs its program, in the home folder. No run of the program starts,
+    /// and nothing is asked. A client that is not found, or a desktop with
+    /// no terminal, says so.
+    #[test]
+    fn a_click_on_a_client_opens_it_in_a_terminal() {
+        let home = home();
+        with_claude_code(home.path());
+        let test = Test::new(home.path());
+        let program = Scripted::new(home.path());
+        let person = Person::default();
+        assert_eq!(
+            perform(
+                &Action::Open { app: "claude-code" },
+                &test.seams(&program, &person)
+            ),
+            After::Nothing
+        );
+        assert_eq!(
+            *person.terminals.lock().unwrap(),
+            [(
+                home.path().join(".local/bin/claude"),
+                home.path().to_path_buf()
+            )]
+        );
+        assert!(program.runs().is_empty());
+        assert!(person.notices().is_empty());
+        assert!(test.runs.idle());
+
+        // Codex is not on this computer.
+        perform(
+            &Action::Open { app: "codex" },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(person.terminals.lock().unwrap().len(), 1);
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Codex was not found on this computer.")
+        );
+
+        let person = Person {
+            no_terminal: true,
+            ..Person::default()
+        };
+        perform(
+            &Action::Open { app: "claude-code" },
+            &test.seams(&program, &person),
+        );
+        assert_eq!(
+            person.notices().last().map(|notice| notice.text.as_str()),
+            Some("Claude Code did not open: no terminal window started.")
+        );
     }
 
     /// A signed-in computer connects an app that is new on it with the

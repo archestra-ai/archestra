@@ -63,13 +63,15 @@ RUN printf '%s\n' 'Acquire::http::No-Cache "true";' > /etc/apt/apt.conf.d/99dhi-
 # source package to it, and let the version checks below enforce the floor.
 # FFmpeg resolves to Debian's 7:7.1.6-0+deb13u1 (trixie-security), newer than
 # DHI's 7.1.5 builds; the floor below keeps a cached layer from holding 7.1.5.
+# git pulls in liberror-perl, which the base ships as +dhi1: upgrade it to
+# DHI's +dhi2 for CVE-2026-119252.
 RUN apt-get update -qq \
  && apt-get install -y --no-upgrade --no-install-recommends \
       apt libapt-pkg7.0 build-essential ca-certificates curl ffmpeg fonts-dejavu-core git jq less \
       libsasl2-2 libsasl2-modules-db \
       openssh-client pkg-config procps python3 python3-venv ripgrep tmux ncurses-term gzip hostname bsdutils \
  && apt-get install -y --no-install-recommends \
-      libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy \
+      libattr1 libssl-dev libssl3t64 openssl openssl-provider-legacy liberror-perl \
  && for package in apt libapt-pkg7.0; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '3.0.4' || exit 1; \
     done \
@@ -79,6 +81,7 @@ RUN apt-get update -qq \
  && for package in libsasl2-2 libsasl2-modules-db; do \
       dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge '2.1.28+dfsg1-9' || exit 1; \
     done \
+ && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' liberror-perl)" ge '0.17030-1+deb13u0+dhi2' \
  && dpkg-query -W -f='${source:Package} ${Version}\n' | awk '$1 == "ffmpeg" { print $2 }' | sort -u > /tmp/ffmpeg-versions \
  && test -s /tmp/ffmpeg-versions \
  && while read -r version; do \

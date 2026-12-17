@@ -178,6 +178,26 @@ fn expire_tokens(home: &Path, origin: &str) {
     fs::write(path, serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
+/// A sign-in as an earlier program kept it: the file says `system`, and the
+/// refresh token is in the system's store.
+fn earlier_sign_in(home: &Path, origin: &str) {
+    GrantFile {
+        format: FORMAT,
+        origin: origin.to_owned(),
+        account: Account {
+            email: "ada@example.com".to_owned(),
+            name: "Ada".to_owned(),
+            organization_name: None,
+        },
+        signed_in_at: now(),
+        store: Store::System,
+        refresh_token: None,
+        tokens: BTreeMap::new(),
+    }
+    .write(home)
+    .unwrap();
+}
+
 fn signed_in_home() -> (tempfile::TempDir, Remote, Shared) {
     let (origin, fake) = serve();
     let home = tempfile::tempdir().unwrap();
@@ -199,13 +219,16 @@ fn a_marker_names_its_setup() {
 }
 
 #[test]
-fn an_approval_signs_in_and_the_refresh_token_stays_out_of_reach() {
+fn an_approval_signs_in_and_keeps_the_refresh_token_in_a_file_only_the_user_reads() {
     let (home, remote, fake) = signed_in_home();
     let origin = remote.base_url();
     let held = signed_in(home.path(), origin).expect("signed in");
     assert_eq!(held.account.email, "ada@example.com");
-    // Tests keep it in the file; a computer keeps it in its system store.
+    // The refresh token is in the file, and nothing is in the system's store.
     assert_eq!(held.store, Store::File);
+    let file = GrantFile::read(home.path(), origin).unwrap().unwrap();
+    assert_eq!(file.refresh_token.as_deref(), Some("cli_rt_1"));
+    assert_eq!(secrets::read(origin).unwrap(), None);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -370,4 +393,54 @@ fn the_device_of_the_bridge_signs_in_with_the_grant() {
         ))
         .is_none()
     );
+}
+
+/// A sign-in that an earlier program kept in the system's store goes on
+/// working: its refresh token moves into the grant's file the first time it
+/// is used, and leaves that store.
+#[test]
+fn an_earlier_sign_in_in_the_system_store_moves_into_the_file() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    earlier_sign_in(home.path(), &origin);
+    secrets::keep_for_tests(&origin, "cli_rt_1");
+
+    assert_eq!(
+        run(connect_token(home.path(), &remote)).unwrap(),
+        "refreshed_1"
+    );
+    let file = GrantFile::read(home.path(), &origin).unwrap().unwrap();
+    assert_eq!(file.store, Store::File);
+    // The rotated one, in the file.
+    assert_eq!(file.refresh_token.as_deref(), Some("cli_rt_2"));
+    assert_eq!(secrets::read(&origin).unwrap(), None);
+    assert_eq!(fake.lock().unwrap().refreshes, 1);
+}
+
+/// A system store that would ask the person (a locked keychain, an item
+/// that another build wrote) is not asked: the computer is signed out of
+/// that deployment, and the next approval signs it in with the file.
+#[test]
+fn an_earlier_sign_in_that_the_system_store_will_not_give_quietly_is_a_new_sign_in() {
+    let (origin, fake) = serve();
+    let home = tempfile::tempdir().unwrap();
+    let remote = Remote::new(&origin).unwrap().with_home(home.path());
+    earlier_sign_in(home.path(), &origin);
+    secrets::refuse_for_tests(&origin);
+
+    assert!(matches!(
+        run(connect_token(home.path(), &remote)),
+        Err(GrantError::SignedOut(_))
+    ));
+    assert!(signed_in(home.path(), &origin).is_none());
+    assert_eq!(fake.lock().unwrap().refreshes, 0);
+
+    // `archestra login` again: a new grant, kept in the file.
+    earlier_sign_in(home.path(), &origin);
+    run(redeem(home.path(), &remote, "again")).unwrap();
+    let held = signed_in(home.path(), &origin).expect("signed in");
+    assert_eq!(held.store, Store::File);
+    let fake = fake.lock().unwrap();
+    assert!(fake.grants[0].get("token").is_none(), "{:?}", fake.grants);
 }

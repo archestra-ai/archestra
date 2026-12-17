@@ -101,9 +101,9 @@ Signs this device in to Archestra, and connects its apps.
 - It sets the apps up. They get their access from archestra each time they
   start, so no app keeps a key of its own.
 
-The sign-in is kept in the credential store of the system: the macOS
-Keychain, the Windows Credential Manager or the Secret Service of the
-desktop.
+The sign-in is kept in a file in ~/.archestra/grants that only you can
+read. archestra keeps nothing in the macOS Keychain, the Windows Credential
+Manager or the Secret Service, and never asks you to unlock them.
 
 Options:
   --url <url>       The Archestra to sign in to, for this run.

@@ -2,12 +2,14 @@
 //! browser, and the only long-lived credential of this computer for a
 //! deployment.
 //!
-//! - The refresh token is in the credential store of the system
-//!   ([`secrets`]), never in the configuration of an app.
-//! - `~/.archestra/grants/<key>.json` (mode 0600) holds who signed in, where
-//!   the refresh token is, and the short-lived tokens while they last: the
+//! - `~/.archestra/grants/<key>.json` (mode 0600) holds who signed in, the
+//!   refresh token, and the short-lived tokens while they last: the
 //!   15-minute `connect` token of the program, and the tokens it exchanged
-//!   it for (`mcp` for one gateway, `llm:proxy`).
+//!   it for (`mcp` for one gateway, `llm:proxy`). The refresh token is never
+//!   in the configuration of an app.
+//! - The program keeps nothing in the credential store of the system. A
+//!   sign-in that an earlier program kept there moves into the file the
+//!   first time it is used ([`secrets`]), with no question to the person.
 //! - A refresh rotates the refresh token, so every refresh runs under the
 //!   grant's lock (`<key>.lock`) and reads the file and the store again once
 //!   it holds the lock: two apps that ask for a token at once refresh once.
@@ -128,8 +130,6 @@ pub enum GrantError {
         status: u16,
         reason: String,
     },
-    #[error("archestra could not keep the sign-in in the {0}")]
-    Store(#[from] secrets::SecretError),
     #[error("archestra could not read or write {}: {source}", path.display())]
     File { path: PathBuf, source: io::Error },
     #[error(transparent)]
@@ -208,19 +208,15 @@ pub async fn redeem(
     };
     let mut file = match (granted.refresh_token, held) {
         // A new grant: whatever this computer held before is replaced.
-        (Some(refresh_token), _) => {
-            let mut file = GrantFile {
-                format: FORMAT,
-                origin: origin.clone(),
-                account: granted.account.clone(),
-                signed_in_at: now,
-                store: secrets::preferred(),
-                refresh_token: None,
-                tokens: BTreeMap::new(),
-            };
-            file.keep_refresh_token(&refresh_token)?;
-            file
-        }
+        (Some(refresh_token), _) => GrantFile {
+            format: FORMAT,
+            origin: origin.clone(),
+            account: granted.account.clone(),
+            signed_in_at: now,
+            store: Store::File,
+            refresh_token: Some(refresh_token),
+            tokens: BTreeMap::new(),
+        },
         (None, Some(mut file)) => {
             file.account = granted.account.clone();
             file
@@ -347,10 +343,10 @@ pub async fn whoami(home: &Path, remote: &Remote) -> Result<Account, GrantError>
 pub async fn sign_out(home: &Path, remote: &Remote) -> Result<(), GrantError> {
     let origin = remote.base_url().to_owned();
     let _lock = lock(home, &origin)?;
-    let Some(file) = GrantFile::read(home, &origin)? else {
+    let Some(mut file) = GrantFile::read(home, &origin)? else {
         return Ok(());
     };
-    if let Some(refresh_token) = file.refresh_token()? {
+    if let Some(refresh_token) = file.refresh_token(home)? {
         let form = [
             ("token", refresh_token.as_str()),
             ("token_type_hint", "refresh_token"),
@@ -399,8 +395,9 @@ struct GrantFile {
     origin: String,
     account: Account,
     signed_in_at: u64,
+    /// `system`: a sign-in of an earlier program, whose refresh token is
+    /// still in the system's store.
     store: Store,
-    /// Only where the system has no credential store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
     #[serde(default)]
@@ -439,30 +436,33 @@ impl GrantFile {
             .cloned()
     }
 
-    fn refresh_token(&self) -> Result<Option<String>, GrantError> {
-        match self.store {
-            Store::File => Ok(self.refresh_token.clone()),
-            Store::System => Ok(secrets::read(&self.origin)?),
+    /// The refresh token, with the grant's lock held. One that an earlier
+    /// program kept in the system's store moves into this file and leaves
+    /// that store. A store that does not give it without asking the person
+    /// gives none: this computer signs in again.
+    fn refresh_token(&mut self, home: &Path) -> Result<Option<String>, GrantError> {
+        if self.store == Store::File {
+            return Ok(self.refresh_token.clone());
         }
-    }
-
-    /// Keeps the refresh token where the file says. A system store that
-    /// refuses makes it the file's.
-    fn keep_refresh_token(&mut self, token: &str) -> Result<(), GrantError> {
-        if self.store == Store::System {
-            match secrets::write(&self.origin, token) {
-                Ok(()) => {
-                    self.refresh_token = None;
-                    return Ok(());
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "the refresh token goes into the grant's file");
-                    self.store = Store::File;
-                }
+        let token = match secrets::read(&self.origin) {
+            Ok(token) => token,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    "the sign-in in the {} cannot be read without a question to the person: sign in again",
+                    secrets::SYSTEM_LABEL
+                );
+                None
             }
-        }
-        self.refresh_token = Some(token.to_owned());
-        Ok(())
+        };
+        let Some(token) = token else {
+            return Ok(None);
+        };
+        self.store = Store::File;
+        self.refresh_token = Some(token.clone());
+        self.write(home)?;
+        forget_in_system_store(&self.origin);
+        Ok(Some(token))
     }
 }
 
@@ -495,7 +495,7 @@ async fn connect_locked(
         return Ok(token);
     }
     let origin = file.origin.clone();
-    let Some(refresh_token) = file.refresh_token()? else {
+    let Some(refresh_token) = file.refresh_token(home)? else {
         forget_file(home, file)?;
         return Err(GrantError::SignedOut(origin));
     };
@@ -507,8 +507,8 @@ async fn connect_locked(
     match post_form(remote, TOKEN_ROUTE, &form).await? {
         FormAnswer::Ok(answer) => {
             let issued: Issued = read(remote, answer)?;
-            if let Some(next) = &issued.refresh_token {
-                file.keep_refresh_token(next)?;
+            if let Some(next) = issued.refresh_token {
+                file.refresh_token = Some(next);
             }
             file.tokens.insert(
                 CONNECT.to_owned(),
@@ -541,13 +541,26 @@ async fn connect_locked(
 
 fn forget_file(home: &Path, file: &GrantFile) -> Result<(), GrantError> {
     if file.store == Store::System {
-        secrets::delete(&file.origin)?;
+        forget_in_system_store(&file.origin);
     }
     let path = grant_path(home, &file.origin);
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(GrantError::File { path, source }),
+    }
+}
+
+/// Removes what an earlier program kept for `origin` in the system's
+/// store. A store that does not let go of it without asking the person
+/// keeps it: nothing reads it there any more.
+fn forget_in_system_store(origin: &str) {
+    if let Err(error) = secrets::delete(origin) {
+        tracing::warn!(
+            %error,
+            "the earlier sign-in stays in the {}",
+            secrets::SYSTEM_LABEL
+        );
     }
 }
 
@@ -615,9 +628,9 @@ fn read<T: serde::de::DeserializeOwned>(remote: &Remote, answer: Value) -> Resul
 }
 
 /// The lock of a grant. Its holder names itself, so a holder that was ended
-/// (a helper killed while the system's credential store asked the person)
-/// gives it up at once. It is not refreshed: a holder that waits on the
-/// credential store loses it once it is stale, so the apps' helpers go on.
+/// (a helper killed mid-refresh) gives it up at once. It is not refreshed:
+/// a holder that hangs loses it once it is stale, so the apps' helpers go
+/// on.
 fn lock(home: &Path, origin: &str) -> Result<OwnedLock, LockError> {
     let path = grants_dir(home).join(format!("{}.lock", key(origin)));
     OwnedLock::acquire(&path, LOCK_WAIT, LOCK_STALE)

@@ -52,10 +52,6 @@ impl TrayLock {
             fs::write(temporary, std::process::id().to_string())
         })?;
         // The program as it is now, before a setup can replace its file.
-        // The record of the tray icon before names the program it ran:
-        // another installed program means that an update finished.
-        let before = fs::read_to_string(layout::tray_program_path(home)).ok();
-        let _ = UPDATED.set(updated(at_start(home), before.as_deref()));
         let recorded = match at_start(home).sha256.as_deref() {
             Some(sha256) => {
                 crate::bridge::files::replace_file(&layout::tray_program_path(home), |temporary| {
@@ -91,31 +87,6 @@ pub struct RunningProgram {
 }
 
 static RUNNING: OnceLock<RunningProgram> = OnceLock::new();
-
-/// Whether this tray icon is the first start of a new program
-/// ([`TrayLock::acquire`] sets it).
-static UPDATED: OnceLock<bool> = OnceLock::new();
-
-/// This tray icon runs another installed program than the tray icon before
-/// it: an update finished, and the tray icon notifies so
-/// ([`super::actions::updated_notice`]). `false` before the lock is taken.
-pub fn updated_at_start() -> bool {
-    UPDATED.get().copied().unwrap_or(false)
-}
-
-/// `running` is an update of the program that the tray icon before ran
-/// (`before`, its record). No record (the first start, or a tray icon of
-/// before the record), the same program, or a build of a developer: no.
-fn updated(running: &RunningProgram, before: Option<&str>) -> bool {
-    let Some(before) = before.map(str::trim).filter(|before| !before.is_empty()) else {
-        return false;
-    };
-    running.installed
-        && running
-            .sha256
-            .as_deref()
-            .is_some_and(|sha256| !sha256.eq_ignore_ascii_case(before))
-}
 
 /// The program that this tray icon runs, read at the first call: the start
 /// of the tray icon ([`TrayLock::acquire`]), before an update can replace
@@ -359,31 +330,6 @@ fn open_lock_file(path: &Path, create: bool) -> io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The first start of a new installed program is an update that
-    /// finished; the first start ever, the same program again and a build
-    /// of a developer are not.
-    #[test]
-    fn a_tray_icon_of_a_new_program_knows_that_an_update_finished() {
-        let installed = RunningProgram {
-            sha256: Some("bb".to_owned()),
-            installed: true,
-        };
-        assert!(updated(&installed, Some("aa\n")));
-        assert!(!updated(&installed, Some("BB")));
-        assert!(!updated(&installed, None));
-        assert!(!updated(&installed, Some("  ")));
-        let build = RunningProgram {
-            installed: false,
-            ..installed.clone()
-        };
-        assert!(!updated(&build, Some("aa")));
-        let unknown = RunningProgram {
-            sha256: None,
-            installed: true,
-        };
-        assert!(!updated(&unknown, Some("aa")));
-    }
 
     #[test]
     fn one_tray_icon_for_each_user() {

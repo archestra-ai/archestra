@@ -346,14 +346,15 @@ class DreamerService {
       ...new Set(lessonRows.flatMap((lesson) => lesson.insightIds)),
     ];
     const team = row.scope === "team";
-    // Behind a personal proposal, an insight the viewer may not see on its
-    // own would name other people's work and repos: it stays out.
+    // An insight the viewer may not see on its own would name other
+    // people's work and repos: it stays out, behind a team proposal too (its
+    // other insights may keep it the team's after one went personal).
     const insights = await this.insightsWithLabels(
       viewer,
       await DreamerInsightModel.findByIds({
         organizationId: viewer.organizationId,
         ids: insightIds,
-        viewer: team ? undefined : viewer,
+        viewer,
       }),
     );
     const insightEntries = await this.resolveEntries({

@@ -45,11 +45,28 @@ const OTHER_REPO = "https://github.com/acme/other.git";
 const server = useMswServer();
 
 /**
- * github.com, as git reaches it in these tests: `HOME`'s git config rewrites
- * its URLs to local bare repositories, so the job clones as it does in
- * production, offline. The checkouts go to a cache of their own.
+ * github.com, as git reaches it in these tests: its repositories are local
+ * bare ones, so the job clones as it does in production, offline. The
+ * checkout's git reads no host configuration, so the remote URL is the one
+ * thing swapped. The checkouts go to a cache of their own.
  */
-let gitWorld: { dir: string; home: string | undefined; cache: string };
+let gitWorld: { dir: string; cache: string };
+const gitRemotes = vi.hoisted(() => ({ dir: "" }));
+vi.mock("./dreamer-repo-checkout", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./dreamer-repo-checkout")>();
+  return {
+    ...actual,
+    materializeRepoCheckout: (
+      ...[params, options]: Parameters<typeof actual.materializeRepoCheckout>
+    ) =>
+      actual.materializeRepoCheckout(params, {
+        ...options,
+        remoteUrlOf: ({ owner, name }) =>
+          `file://${gitRemotes.dir}/${owner}/${name}.git`,
+      }),
+  };
+});
 
 beforeAll(async () => {
   const dir = await mkdtemp(join(tmpdir(), "dreamer-job-test-"));
@@ -72,21 +89,12 @@ beforeAll(async () => {
     "assets/blob.txt": "text\u0000then bytes\n",
     "docs/huge.txt": "a line of the long file\n".repeat(12_000),
   });
-  await writeFile(
-    join(dir, ".gitconfig"),
-    `[url "file://${remotes}/"]\n\tinsteadOf = https://github.com/\n`,
-  );
-  gitWorld = {
-    dir,
-    home: process.env.HOME,
-    cache: config.dreamer.repoCacheDir,
-  };
-  process.env.HOME = dir;
+  gitRemotes.dir = remotes;
+  gitWorld = { dir, cache: config.dreamer.repoCacheDir };
   config.dreamer.repoCacheDir = join(dir, "cache");
 });
 
 afterAll(async () => {
-  process.env.HOME = gitWorld.home;
   config.dreamer.repoCacheDir = gitWorld.cache;
   // The checkouts are read-only; give write back so they can go.
   execFileSync("chmod", ["-R", "u+w", gitWorld.dir]);
@@ -179,7 +187,11 @@ type ProviderRequest = {
 /** What the agent was told, from its first user message. */
 type AgentBrief = {
   canonical_repo: string | null;
-  insights: Array<{ insight_id: string; evidence: Array<{ piece: string }> }>;
+  insights: Array<{
+    insight_id: string;
+    what: string;
+    evidence: Array<{ piece: string; day: string }>;
+  }>;
 };
 
 /** One request of the Curator's agent: its turn, brief and tool results so far. */
@@ -971,6 +983,56 @@ describe("handleDreamerRun", () => {
     ).toEqual([]);
   });
 
+  test("a run whose model call fails after a retraction scrubbed it starts again, and ends done", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    await threeSessions(world);
+    const [bobs] = await db
+      .select()
+      .from(schema.dreamerRecordsTable)
+      .where(eq(schema.dreamerRecordsTable.userId, world.bob.id));
+    serveModel();
+    // Bob deletes his session while the Grouper is asked, and the call then
+    // fails: the worker no longer holds the run it would mark failed.
+    let failed = false;
+    server.use(
+      http.post(`${BASE_URL}/chat/completions`, async ({ request }) => {
+        if (failed || (await modelOf(request)) !== GROUPER_MODEL) {
+          return undefined;
+        }
+        failed = true;
+        await dreamerService.deleteRecord({
+          caller: {
+            organizationId: world.organization.id,
+            userId: world.bob.id,
+          },
+          id: bobs.id,
+        });
+        return HttpResponse.json(
+          { error: { message: "Bad request" } },
+          { status: 400 },
+        );
+      }),
+    );
+
+    const id = await world.run();
+
+    expect(failed).toBe(true);
+    expect(await runRow(id)).toMatchObject({
+      status: "done",
+      claimToken: null,
+    });
+  });
+
   test("a worker whose run another worker took leaves it to that worker", async ({
     makeOrganization,
     makeUser,
@@ -1757,6 +1819,155 @@ describe("the Curator stage", () => {
         .from(schema.dreamerProposalsTable)
         .where(eq(schema.dreamerProposalsTable.runId, second)),
     ).toEqual([]);
+  });
+
+  test("citing a few of a dismissed proposal's pieces for its own target is still dismissed", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const sessions = [
+      [world.alice, "aaaa1111-0001", 16],
+      [world.alice, "bbbb2222-0002", 15],
+      [world.bob, "cccc3333-0003", 14],
+      [world.alice, "dddd4444-0004", 13],
+      [world.bob, "eeee6666-0005", 12],
+    ] as const;
+    for (const [user, sessionId, days] of sessions) {
+      await world.record({
+        user,
+        sessionId,
+        day: daysAgo(days),
+        what: "The deploy login expired",
+      });
+    }
+    serveModel();
+    await world.run();
+    const [first] = await db.select().from(schema.dreamerProposalsTable);
+    expect(first.citations).toHaveLength(5);
+    await DreamerLabelModel.upsert({
+      organizationId: world.organization.id,
+      targetType: "proposal",
+      targetId: first.id,
+      label: "bad",
+      feedback: "Not how we release",
+      userId: world.alice.id,
+    });
+    await world.record({
+      user: world.bob,
+      sessionId: "ffff7777-0006",
+      day: daysAgo(11),
+      what: "The deploy login expired on Friday",
+    });
+    // Two of the five dismissed pieces, one of each person: Jaccard 2/5.
+    const few = [daysAgo(16), daysAgo(14)];
+    const model = serveModel(undefined, ({ n, brief }) =>
+      n === 0
+        ? [
+            {
+              name: "resolve_target",
+              args: {
+                target: RULE_TARGET,
+                citations: [
+                  ...new Set(
+                    brief.insights.flatMap(({ evidence }) =>
+                      evidence
+                        .filter(({ day }) => few.includes(day))
+                        .map(({ piece }) => piece),
+                    ),
+                  ),
+                ],
+              },
+            },
+          ]
+        : [FINISH],
+    );
+
+    await world.run();
+
+    const [resolved] = model.turns.at(-1)?.results ?? [];
+    expect(resolved).toMatchObject({ status: "abstain" });
+    expect(String(resolved.reason)).toMatch(/^ineligible\b.*dismissed/);
+  });
+
+  test("personal insights of different people in one repository go to separate agents: none reads another group's evidence", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const carol = await makeUser({ name: "Carol" });
+    const dave = await makeUser({ name: "Dave" });
+    const settings = await DreamerSettingsModel.find(world.organization.id);
+    if (!settings) throw new Error("no settings");
+    // Two people are not yet the team: each pair's insight stays theirs.
+    await DreamerSettingsModel.put({
+      organizationId: world.organization.id,
+      minerLlmApiKeyId: settings.minerLlmApiKeyId,
+      minerModelId: settings.minerModelId,
+      runLlmApiKeyId: settings.runLlmApiKeyId,
+      runModelId: settings.runModelId,
+      grouperModelId: settings.grouperModelId,
+      minerBatch: settings.minerBatch,
+      thresholds: {
+        ...(await getDreamerSettings(world.organization.id)).defaultThresholds,
+        teamPeople: 3,
+      },
+    });
+    const pairs = [
+      { people: [world.alice, world.bob], sessions: ["aaaa1111", "bbbb2222"] },
+      { people: [carol, dave], sessions: ["cccc3333", "dddd4444"] },
+    ];
+    for (const [k, { people, sessions }] of pairs.entries()) {
+      for (const [n, user] of people.entries()) {
+        await world.record({
+          user,
+          sessionId: `${sessions[n]}-000${2 * k + n + 1}`,
+          day: daysAgo(16 - 2 * k - n),
+          what:
+            k === 0 ? "The deploy login expired" : "The test database is down",
+        });
+      }
+    }
+    const grouped = JSON.stringify({
+      into: [],
+      new: pairs.map(({ sessions }, k) => ({
+        what:
+          k === 0 ? "The deploy login expires" : "The test database is down",
+        ids: sessions.map((session) => `${session}:p0`),
+      })),
+    });
+    const model = serveModel(
+      (_, modelName) => (modelName === GROUPER_MODEL ? grouped : undefined),
+      () => [FINISH],
+    );
+
+    const id = await world.run();
+
+    expect(await runRow(id)).toMatchObject({ status: "done" });
+    const briefs = model.turns
+      .filter(({ n }) => n === 0)
+      .map(({ brief }) =>
+        brief.insights.map(({ what, evidence }) => [what, evidence.length]),
+      )
+      .sort();
+    expect(briefs).toEqual([
+      [["The deploy login expires", 2]],
+      [["The test database is down", 2]],
+    ]);
   });
 
   test("a repository the organization does not allow is not cloned: its scope abstains", async ({

@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import db, { schema, type Transaction, withDbTransaction } from "@/database";
 import { canonicalRepoSql } from "@/services/dreamer-canonical-repo";
 import type {
   DreamerEntryIdFloor,
   DreamerPieceRef,
+  DreamerPieceSnapshot,
   DreamerProblem,
   DreamerPromptHash,
   DreamerRecordInput,
@@ -15,6 +17,7 @@ import type {
 } from "@/types/dreamer";
 import type { CodingSessionMinerState } from "@/types/session-upload";
 import CodingSessionModel from "./coding-session";
+import { idArrayCondition } from "./id-array-condition";
 
 /**
  * The one door evidence goes through: every write of a record (an upload's
@@ -34,18 +37,35 @@ import CodingSessionModel from "./coding-session";
  *   that quotes the record. The tombstone keeps the hashes of the prompts
  *   withdrawn (`DreamerPromptHash`): a piece cut otherwise from the session
  *   that holds one of them is never published, and a record that already
- *   holds one is retracted with it. A tombstone whose prompts are unknown
- *   withdraws its whole session from the Miner.
+ *   holds one is retracted with it, as is every snapshot piece of the
+ *   session (a cut superseded since) whose prompts hold one. Prompts unknown
+ *   (a CLI's record, or one from before they were kept) withdraw the whole
+ *   session: every cut of it, its every snapshot piece, and the Miner's
+ *   every later cut.
  *
  * A piece is always named with its person (`DreamerPieceRef`): two people
  * may name a session alike.
  *
  * Lock order: the advisory lock of the piece's session (every cut of one
- * session takes the same), then the organization's unfinished runs, then
- * records. A run's own writes (`DreamerRunModel.saveState`, `saveOutput`)
- * lock its row before they read or link records, so a retraction and a
- * run's write never wait on each other in a circle, and a run saves nothing
- * a retraction took meanwhile.
+ * session takes the same, `dreamerSessionClassSql`), then the
+ * organization's run lock (`lockDreamerOrganization`, which a new run takes
+ * too: none starts between a retraction's scan of the runs and its commit),
+ * then the organization's unfinished runs, then records in id order. A
+ * run's own writes (`DreamerRunModel.saveState`, `saveOutput`) lock its row
+ * before they read or link records, so a retraction and a run's write never
+ * wait on each other in a circle, and a run saves nothing a retraction took
+ * meanwhile.
+ *
+ * Session ids. The Miner cuts an upload `S` at its compactions into pieces
+ * `S`, `S-c1`, `S-c2`, ... (`dreamer_core` `Session::pieces`); a CLI names
+ * its records alike. Two rules read them, both here:
+ * - A piece of the upload `S` (`dreamerPieceOfSessionSql`): `S`, or `S-c`
+ *   and digits, unless that is an upload of the person's own: a raw
+ *   `build-c1` is a session, not a cut of `build`.
+ * - A piece's session (`dreamerSessionClassSql`): its key with every trailing
+ *   `-c<digits>` stripped, which every cut of one upload shares. An upload
+ *   whose own id ends so shares it with another: they wait on each other's
+ *   locks, and a retraction whose prompts are unknown takes both.
  */
 export const dreamerEvidence = {
   /** `reconcileDreamerEvidence` for one organization, in one transaction. */
@@ -188,10 +208,14 @@ export const dreamerEvidence = {
           tx,
         );
       }
+      const ids: string[] = [];
       for (const piece of params.pieces) {
         const record = await findRecord(tx, piece);
-        if (record) await deleteRecords(tx, [record.id], { superseded: true });
+        if (record) ids.push(record.id);
       }
+      if (ids.length === 0) return;
+      await lockRecords(tx, ids);
+      await deleteRecords(tx, ids, { superseded: true });
     });
   },
 
@@ -213,9 +237,12 @@ export const dreamerEvidence = {
         and(
           eq(table.organizationId, params.organizationId),
           eq(table.userId, params.userId),
-          sql`(${table.sessionId} = ${params.sessionId}
-            or (left(${table.sessionId}, length(${params.sessionId}) + 2) = ${params.sessionId} || '-c'
-              and substr(${table.sessionId}, length(${params.sessionId}) + 3) ~ '^[0-9]+$'))`,
+          dreamerPieceOfSessionSql({
+            pieceKey: table.sessionId,
+            sessionId: sql`${params.sessionId}::text`,
+            organizationId: table.organizationId,
+            userId: table.userId,
+          }),
           sql`not (${table.sessionId} = any(${sql.param(params.keep)}::text[]))`,
         ),
       );
@@ -236,9 +263,11 @@ export const dreamerEvidence = {
 
   /**
    * Take the piece back for good; idempotent. The prompts it withdraws are
-   * those its record and the caller (`promptHashes`, of the piece as the
-   * caller has it) know of; every other record of the person that holds one
-   * of them is retracted too, its tombstone naming only those.
+   * those its record, the caller (`promptHashes`, of the piece as the caller
+   * has it; absent when it does not know them) and an earlier tombstone of
+   * the piece know of (`withdrawnOf`). Every other cut of the session that
+   * may hold one of them goes too: each record, its tombstone naming only
+   * those, and each snapshot piece of the person's in proposals and labels.
    */
   async retract(params: {
     organizationId: string;
@@ -254,17 +283,17 @@ export const dreamerEvidence = {
     };
     await withDbTransaction(async (tx) => {
       await lockSession(tx, piece);
+      await lockDreamerOrganization(tx, piece.organizationId);
       await lockUnfinishedRuns(
         tx,
         sql`organization_id = ${piece.organizationId}`,
       );
       const record = await findRecord(tx, piece);
-      const withdrawn = [
-        ...new Set([
-          ...(record?.promptHashes ?? []),
-          ...(params.promptHashes ?? []),
-        ]),
-      ];
+      const withdrawn = withdrawnOf({
+        record,
+        given: params.promptHashes,
+        tombstone: await findTombstone(tx, piece),
+      });
       await tombstone(tx, { piece, reason: params.reason, withdrawn });
       const holders = await recordsHolding(tx, { piece, withdrawn });
       for (const holder of holders) {
@@ -274,12 +303,12 @@ export const dreamerEvidence = {
           withdrawn: holder.withdrawn,
         });
       }
-      const taken = [
-        ...(record ? [{ id: record.id, pieceKey: piece.pieceKey }] : []),
-        ...holders,
+      const ids = [
+        ...(record ? [record.id] : []),
+        ...holders.map(({ id }) => id),
       ];
-      if (taken.length > 0) {
-        const ids = taken.map(({ id }) => id);
+      if (ids.length > 0) {
+        await lockRecords(tx, ids);
         await snapshotCitations(
           tx,
           sql`p.organization_id = ${piece.organizationId}
@@ -291,14 +320,23 @@ export const dreamerEvidence = {
         await deleteRecords(tx, ids, { superseded: false });
         await scrubRuns(tx, ids);
       }
-      const inOrg = sql`x.organization_id = ${piece.organizationId}`;
-      for (const pieceKey of new Set([
+      const takenKeys = [
         piece.pieceKey,
         ...holders.map((holder) => holder.pieceKey),
-      ])) {
-        const cites = { userId: piece.userId, pieceKey };
-        await stripPieces(tx, { from: "proposals", where: inOrg, cites });
-        await stripPieces(tx, { from: "labels", where: inOrg, cites });
+      ];
+      // A snapshot piece of the session goes with what it may hold: one of
+      // a cut superseded since has no record left to be found by.
+      const cites = (element: SQL) => sql`(
+        ${element} ->> 'pieceKey' = any(${sql.param(takenKeys)}::text[])
+        or (${dreamerSessionClassSql(sql`${element} ->> 'pieceKey'`)} = ${sessionClassOf(piece.pieceKey)}
+          and ${mayHold(sql`${element} -> 'promptHashes'`, withdrawn)}))`;
+      for (const from of ["proposals", "labels"] as const) {
+        await stripPieces(tx, {
+          from,
+          where: sql`x.organization_id = ${piece.organizationId}`,
+          userId: piece.userId,
+          cites,
+        });
       }
     });
   },
@@ -311,9 +349,18 @@ export const dreamerEvidence = {
  * runs that quote them. Tombstones need no help: they cascade with the user.
  */
 export async function retractDreamerUser(
-  executor: Transaction | typeof db,
+  executor: Transaction,
   userId: string,
 ): Promise<void> {
+  // In one order, so two deletions lock their organizations without a cycle.
+  const organizations = await executor
+    .selectDistinct({ id: schema.dreamerRecordsTable.organizationId })
+    .from(schema.dreamerRecordsTable)
+    .where(eq(schema.dreamerRecordsTable.userId, userId))
+    .orderBy(schema.dreamerRecordsTable.organizationId);
+  for (const { id } of organizations) {
+    await lockDreamerOrganization(executor, id);
+  }
   await lockUnfinishedRuns(
     executor,
     sql`organization_id in (
@@ -325,6 +372,7 @@ export async function retractDreamerUser(
     .where(eq(schema.dreamerRecordsTable.userId, userId));
   const recordIds = records.map(({ id }) => id);
   if (recordIds.length > 0) {
+    await lockRecords(executor, recordIds);
     await snapshotCitations(
       executor,
       sql`exists (
@@ -337,27 +385,71 @@ export async function retractDreamerUser(
     await scrubRuns(executor, recordIds);
   }
   for (const from of ["proposals", "labels"] as const) {
-    await stripPieces(executor, { from, where: sql`true`, cites: { userId } });
+    await stripPieces(executor, {
+      from,
+      where: sql`true`,
+      userId,
+      cites: () => sql`true`,
+    });
   }
 }
 
 /**
  * The pieces of the rows `from` (a `from ... where` clause) reaches, by their
  * `userId` and `pieceKey` expressions: a sorted jsonb array of
- * `DreamerPieceRef`s, `[]` for none.
+ * `DreamerPieceRef`s, `[]` for none. With `promptHashes` (a jsonb
+ * expression), a snapshot's `DreamerPieceSnapshot`s.
  */
 export function pieceRefsOf(params: {
   userId: SQL;
   pieceKey: SQL;
+  promptHashes?: SQL;
   from: SQL;
-}): SQL<DreamerPieceRef[]> {
-  return sql<DreamerPieceRef[]>`coalesce((
+}): SQL<DreamerPieceSnapshot[]> {
+  const piece =
+    params.promptHashes === undefined
+      ? sql`jsonb_build_object('userId', ${params.userId}, 'pieceKey', ${params.pieceKey})`
+      : sql`jsonb_build_object('userId', ${params.userId}, 'pieceKey', ${params.pieceKey}, 'promptHashes', ${params.promptHashes})`;
+  return sql<DreamerPieceSnapshot[]>`coalesce((
     select jsonb_agg(d.piece order by d.piece)
     from (
-      select distinct jsonb_build_object('userId', ${params.userId}, 'pieceKey', ${params.pieceKey}) as piece
+      select distinct ${piece} as piece
       ${params.from}
     ) d
   ), '[]'::jsonb)`;
+}
+
+/**
+ * Whether the person's piece `pieceKey` is a piece of their upload
+ * `sessionId` (see "Session ids" at `dreamerEvidence`).
+ */
+export function dreamerPieceOfSessionSql(params: {
+  pieceKey: SQL | AnyPgColumn;
+  sessionId: SQL | AnyPgColumn;
+  organizationId: SQL | AnyPgColumn;
+  userId: SQL | AnyPgColumn;
+}): SQL<boolean> {
+  const { pieceKey, sessionId } = params;
+  return sql<boolean>`(${pieceKey} = ${sessionId} or (
+    left(${pieceKey}, length(${sessionId}) + 2) = ${sessionId} || '-c'
+    and substr(${pieceKey}, length(${sessionId}) + 3) ~ '^[0-9]+$'
+    and not exists (
+      select 1 from ${schema.codingSessionsTable} pos
+      where pos.organization_id = ${params.organizationId}
+        and pos.user_id = ${params.userId}
+        and pos.session_id = ${pieceKey})))`;
+}
+
+/**
+ * The organization's lock on starting runs: a retraction holds it from its
+ * scan of the unfinished runs to its commit, so no run starts in between
+ * and reads what it takes.
+ */
+export async function lockDreamerOrganization(
+  tx: Transaction,
+  organizationId: string,
+): Promise<void> {
+  await lockKey(tx, `dreamer_runs:${organizationId}`);
 }
 
 /** A person's piece in an organization: a record's `sessionId` (a session, or `<session>-c1`, ...). */
@@ -479,7 +571,8 @@ async function snapshotCitations(
         'userId', r.user_id,
         'canonicalRepo', ${canonicalRepoSql(sql`r.repo`)},
         'day', r.day::text,
-        'contentHash', null::text
+        'contentHash', null::text,
+        'promptHashes', to_jsonb(r.prompt_hashes)
       ) order by r.user_id, r.session_id)
       from dreamer_records r
       where r.id in (${proposalRecordIds(sql`p.id`)})
@@ -528,8 +621,10 @@ export type DreamerEvidenceReconcile = {
  *    tombstones what it took.
  * 4. Snapshot the citations of every proposal that has none yet, from its
  *    lessons' entries and insights; `[]` when no record is left. A legacy
- *    citation has no content hash.
- * 5. Give every insight label the pieces its insight cites.
+ *    citation has no content hash; its prompt hashes are its record's
+ *    (null, unknown, for a record from before they were kept).
+ * 5. Give every insight label the pieces its insight cites, with their
+ *    records' prompt hashes.
  */
 async function reconcileDreamerEvidence(
   executor: Transaction,
@@ -570,7 +665,9 @@ async function reconcileDreamerEvidence(
     using dreamer_tombstones t
     where t.organization_id = r.organization_id
       and t.user_id = r.user_id
-      and (t.piece_key = r.session_id or t.prompt_hashes && r.prompt_hashes)
+      and (t.piece_key = r.session_id
+        or (${dreamerSessionClassSql(sql`t.piece_key`)} = ${dreamerSessionClassSql(sql`r.session_id`)}
+          and t.prompt_hashes && r.prompt_hashes))
       and ${inOrg(sql`r.organization_id`)}
     returning 1`);
 
@@ -584,6 +681,7 @@ async function reconcileDreamerEvidence(
     set pieces = ${pieceRefsOf({
       userId: sql`r.user_id`,
       pieceKey: sql`r.session_id`,
+      promptHashes: sql`to_jsonb(r.prompt_hashes)`,
       from: sql`
         from dreamer_insight_entries ie
         join dreamer_records r on r.id = ie.record_id
@@ -634,41 +732,100 @@ async function lockKey(tx: Transaction, key: string): Promise<void> {
 }
 
 function sessionLockKey(piece: DreamerPiece): string {
-  return `dreamer_session:${JSON.stringify([piece.organizationId, piece.userId, sessionOf(piece.pieceKey)])}`;
+  return `dreamer_session:${JSON.stringify([piece.organizationId, piece.userId, sessionClassOf(piece.pieceKey)])}`;
 }
 
 /**
- * The session a piece is cut from, every `-c<n>` stripped: `s`, `s-c1` and
- * `s-c1-c2` are all of `s`. A session whose own id ends so shares it with
- * another, which only makes their writers wait on each other.
+ * The session of a piece key, as SQL: the key with every trailing
+ * `-c<digits>` stripped (see "Session ids" at `dreamerEvidence`). Written
+ * out, not bound, so it matches the indexes on it.
  */
-function sessionOf(pieceKey: string): string {
-  return pieceKey.replace(SESSION_SUFFIX, "");
+function dreamerSessionClassSql(pieceKey: SQL | AnyPgColumn): SQL {
+  return sql`regexp_replace(${pieceKey}, '(-c[0-9]+)+$', '')`;
 }
 
-const SESSION_SUFFIX = /(-c[0-9]+)+$/;
+/** `dreamerSessionClassSql`, in TypeScript. */
+function sessionClassOf(pieceKey: string): string {
+  return pieceKey.replace(/(-c[0-9]+)+$/, "");
+}
 
 /**
- * Tombstone the piece, withdrawing `withdrawn` (its prompts the caller
- * knows of): with none known, its prompts are unknown. A tombstone keeps
- * every prompt it ever withdrew, and one whose prompts were unknown stays so.
+ * What a retraction withdraws: the hashes of the prompts, or `unknown`,
+ * which withdraws the whole session.
+ */
+type Withdrawn =
+  | { kind: "known"; hashes: DreamerPromptHash[] }
+  | { kind: "unknown" };
+
+/**
+ * The prompts a retraction of the piece withdraws: those the caller gives,
+ * its record holds and an earlier tombstone named. Unknown when its record
+ * names none and the caller gives none, or, with neither a record nor
+ * hashes given, when no tombstone named any: a retraction repeated after
+ * the record went keeps what the first withdrew.
+ */
+function withdrawnOf(params: {
+  record: StoredRecord | null;
+  given: DreamerPromptHash[] | undefined;
+  tombstone: { promptHashes: DreamerPromptHash[] | null } | null;
+}): Withdrawn {
+  const { record, given, tombstone } = params;
+  const known = (...sets: Array<DreamerPromptHash[] | null | undefined>) => ({
+    kind: "known" as const,
+    hashes: [...new Set(sets.flatMap((set) => set ?? []))],
+  });
+  if (given !== undefined) {
+    return known(given, record?.promptHashes, tombstone?.promptHashes);
+  }
+  if (record) {
+    return record.promptHashes === null
+      ? { kind: "unknown" }
+      : known(record.promptHashes, tombstone?.promptHashes);
+  }
+  return tombstone?.promptHashes
+    ? known(tombstone.promptHashes)
+    : { kind: "unknown" };
+}
+
+/**
+ * Whether a piece whose prompt hashes are `hashes` (a jsonb array; null or
+ * absent when unknown) may hold a `withdrawn` prompt.
+ */
+function mayHold(hashes: SQL, withdrawn: Withdrawn): SQL {
+  switch (withdrawn.kind) {
+    case "unknown":
+      return sql`true`;
+    case "known":
+      return sql`(jsonb_typeof(${hashes}) is distinct from 'array'
+        or exists (
+          select 1 from jsonb_array_elements_text(${hashes}) mh(h)
+          where mh.h = any(${sql.param(withdrawn.hashes)}::text[])))`;
+  }
+}
+
+/**
+ * Tombstone the piece, withdrawing `withdrawn`. A tombstone keeps every
+ * prompt it ever withdrew, and one whose prompts were unknown stays so.
  */
 async function tombstone(
   tx: Transaction,
   params: {
     piece: DreamerPiece;
     reason: DreamerTombstoneReason;
-    withdrawn: DreamerPromptHash[];
+    withdrawn: Withdrawn;
   },
 ): Promise<void> {
   const tombstones = schema.dreamerTombstonesTable;
-  const withdrawn = [...new Set(params.withdrawn)].sort();
+  const { withdrawn } = params;
   await tx
     .insert(tombstones)
     .values({
       ...params.piece,
       reason: params.reason,
-      promptHashes: withdrawn.length > 0 ? withdrawn : null,
+      promptHashes:
+        withdrawn.kind === "known"
+          ? [...new Set(withdrawn.hashes)].sort()
+          : null,
     })
     .onConflictDoUpdate({
       target: [
@@ -688,17 +845,16 @@ async function tombstone(
 }
 
 /**
- * The person's records other than the piece's that hold one of the
- * `withdrawn` prompts, each with those it holds: cuts of the same prompts.
+ * The person's other cuts of the piece's session that may hold one of the
+ * `withdrawn` prompts (every one when those are unknown, and each whose own
+ * are), each with what its tombstone withdraws: what it holds of them, or
+ * all it holds when they are unknown.
  */
 async function recordsHolding(
   tx: Transaction,
-  params: { piece: DreamerPiece; withdrawn: DreamerPromptHash[] },
-): Promise<
-  Array<{ id: string; pieceKey: string; withdrawn: DreamerPromptHash[] }>
-> {
-  if (params.withdrawn.length === 0) return [];
-  const { piece } = params;
+  params: { piece: DreamerPiece; withdrawn: Withdrawn },
+): Promise<Array<{ id: string; pieceKey: string; withdrawn: Withdrawn }>> {
+  const { piece, withdrawn } = params;
   const table = schema.dreamerRecordsTable;
   const rows = await tx
     .select({
@@ -711,17 +867,65 @@ async function recordsHolding(
       and(
         eq(table.organizationId, piece.organizationId),
         eq(table.userId, piece.userId),
+        sql`${dreamerSessionClassSql(table.sessionId)} = ${sessionClassOf(piece.pieceKey)}`,
         sql`${table.sessionId} <> ${piece.pieceKey}`,
-        sql`${table.promptHashes} && ${sql.param(params.withdrawn)}::text[]`,
+        withdrawn.kind === "known"
+          ? sql`(${table.promptHashes} is null
+              or ${table.promptHashes} && ${sql.param(withdrawn.hashes)}::text[])`
+          : undefined,
       ),
     )
     .orderBy(table.id);
-  const withdrawn = new Set(params.withdrawn);
   return rows.map((row) => ({
     id: row.id,
     pieceKey: row.pieceKey,
-    withdrawn: (row.promptHashes ?? []).filter((hash) => withdrawn.has(hash)),
+    withdrawn: heldOf(row.promptHashes, withdrawn),
   }));
+}
+
+/**
+ * What a cut whose prompts are `own` (null: unknown) holds of `withdrawn`:
+ * all of its own when those are unknown, all of those when its own are.
+ */
+function heldOf(
+  own: DreamerPromptHash[] | null,
+  withdrawn: Withdrawn,
+): Withdrawn {
+  if (withdrawn.kind === "unknown") {
+    return own === null ? withdrawn : { kind: "known", hashes: own };
+  }
+  if (own === null) return withdrawn;
+  const taken = new Set(withdrawn.hashes);
+  return { kind: "known", hashes: own.filter((hash) => taken.has(hash)) };
+}
+
+/** The records locked for update, in id order (see the lock order above). */
+async function lockRecords(executor: Executor, ids: string[]): Promise<void> {
+  await executor
+    .select({ id: schema.dreamerRecordsTable.id })
+    .from(schema.dreamerRecordsTable)
+    .where(idArrayCondition(schema.dreamerRecordsTable.id, ids))
+    .orderBy(schema.dreamerRecordsTable.id)
+    .for("update");
+}
+
+async function findTombstone(
+  tx: Transaction,
+  piece: DreamerPiece,
+): Promise<{ promptHashes: DreamerPromptHash[] | null } | null> {
+  const table = schema.dreamerTombstonesTable;
+  const [row] = await tx
+    .select({ promptHashes: table.promptHashes })
+    .from(table)
+    .where(
+      and(
+        eq(table.organizationId, piece.organizationId),
+        eq(table.userId, piece.userId),
+        eq(table.pieceKey, piece.pieceKey),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
 }
 
 /**
@@ -761,9 +965,9 @@ async function isTombstoned(
         promptHashes === null || promptHashes.length === 0
           ? eq(table.pieceKey, piece.pieceKey)
           : sql`(${table.pieceKey} = ${piece.pieceKey}
-              or ${table.promptHashes} && ${sql.param(promptHashes)}::text[]
-              or (${table.promptHashes} is null
-                and regexp_replace(${table.pieceKey}, ${SESSION_SUFFIX.source}, '') = ${sessionOf(piece.pieceKey)}))`,
+              or (${dreamerSessionClassSql(table.pieceKey)} = ${sessionClassOf(piece.pieceKey)}
+                and (${table.promptHashes} is null
+                  or ${table.promptHashes} && ${sql.param(promptHashes)}::text[])))`,
       ),
     )
     .limit(1);
@@ -953,17 +1157,17 @@ async function deleteRecords(
     await executor
       .selectDistinct({ id: insightEntries.insightId })
       .from(insightEntries)
-      .where(inArray(insightEntries.recordId, recordIds))
+      .where(idArrayCondition(insightEntries.recordId, recordIds))
   ).map((row) => row.id);
   const lessonIds = (
     await executor
       .selectDistinct({ id: lessonEntries.lessonId })
       .from(lessonEntries)
-      .where(inArray(lessonEntries.recordId, recordIds))
+      .where(idArrayCondition(lessonEntries.recordId, recordIds))
   ).map((row) => row.id);
   await executor
     .delete(schema.dreamerRecordsTable)
-    .where(inArray(schema.dreamerRecordsTable.id, recordIds));
+    .where(idArrayCondition(schema.dreamerRecordsTable.id, recordIds));
   const gone = await deleteEmptyInsights(executor, insightIds);
   if (!params.superseded) await deleteLabels(executor, "insight", gone);
   if (params.superseded || lessonIds.length === 0) return;
@@ -972,7 +1176,7 @@ async function deleteRecords(
     .delete(lessons)
     .where(
       and(
-        inArray(lessons.id, lessonIds),
+        idArrayCondition(lessons.id, lessonIds),
         sql`not exists (select 1 from ${lessonEntries} e where e.lesson_id = ${lessons.id})`,
       ),
     );
@@ -988,7 +1192,7 @@ async function deleteEmptyInsights(
     .delete(insights)
     .where(
       and(
-        inArray(insights.id, insightIds),
+        idArrayCondition(insights.id, insightIds),
         sql`not exists (select 1 from ${schema.dreamerInsightEntriesTable} e where e.insight_id = ${insights.id})`,
       ),
     )
@@ -1008,14 +1212,14 @@ async function deleteLabels(
     .where(
       and(
         eq(labels.targetType, targetType),
-        inArray(labels.targetId, targetIds),
+        idArrayCondition(labels.targetId, targetIds),
       ),
     );
 }
 
 /**
- * Drop the pieces `cites` names (a person's, or one of them) from the
- * citations of the proposals, or the pieces of the labels, that `where`
+ * Drop the person's pieces that `cites` keeps (of a snapshot element) from
+ * the citations of the proposals, or the pieces of the labels, that `where`
  * keeps (as `x`). A proposal left with none is deleted with its labels; a
  * label left with none carries nothing and is deleted.
  */
@@ -1024,22 +1228,18 @@ async function stripPieces(
   params: {
     from: "proposals" | "labels";
     where: SQL;
-    cites: { userId: string; pieceKey?: string };
+    userId: string;
+    cites: (element: SQL) => SQL;
   },
 ): Promise<void> {
-  const { userId, pieceKey } = params.cites;
+  const { userId } = params;
   const { table, column } =
     params.from === "proposals"
       ? { table: sql`dreamer_proposals`, column: sql`citations` }
       : { table: sql`dreamer_labels`, column: sql`pieces` };
   const matches = (element: SQL) =>
-    pieceKey === undefined
-      ? sql`${element} ->> 'userId' = ${userId}`
-      : sql`(${element} ->> 'userId' = ${userId} and ${element} ->> 'pieceKey' = ${pieceKey})`;
-  const cited =
-    pieceKey === undefined
-      ? sql`jsonb_build_array(jsonb_build_object('userId', ${userId}::text))`
-      : sql`jsonb_build_array(jsonb_build_object('userId', ${userId}::text, 'pieceKey', ${pieceKey}::text))`;
+    sql`(${element} ->> 'userId' = ${userId} and ${params.cites(element)})`;
+  const cited = sql`jsonb_build_array(jsonb_build_object('userId', ${userId}::text))`;
   const changed = await executor.execute<{ id: string; empty: boolean }>(sql`
     update ${table} x
     set ${column} = coalesce((
@@ -1062,7 +1262,7 @@ async function stripPieces(
   }
   await executor
     .delete(schema.dreamerLabelsTable)
-    .where(inArray(schema.dreamerLabelsTable.id, emptied));
+    .where(idArrayCondition(schema.dreamerLabelsTable.id, emptied));
 }
 
 /**

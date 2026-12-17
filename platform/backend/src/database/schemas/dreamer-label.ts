@@ -9,7 +9,7 @@ import {
 import type {
   DreamerLabelTarget,
   DreamerLabelValue,
-  DreamerPieceRef,
+  DreamerPieceSnapshot,
   DreamerScope,
 } from "@/types/dreamer";
 import organizationsTable from "./organization";
@@ -46,7 +46,7 @@ const dreamerLabelsTable = pgTable(
      * insight or a re-proposed change by them; null for labels from before
      * they were kept.
      */
-    pieces: jsonb("pieces").$type<DreamerPieceRef[]>(),
+    pieces: jsonb("pieces").$type<DreamerPieceSnapshot[]>(),
     createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .notNull()

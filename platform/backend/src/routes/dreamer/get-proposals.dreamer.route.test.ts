@@ -227,13 +227,28 @@ describe("GET /api/dreamer/proposals", () => {
       lessonIds: [shared, onlyFirst],
     });
 
-    const response = await get(
-      ctx.carol,
-      `/api/dreamer/proposals/${proposalId}`,
-    );
+    const read = async (user: { id: string }) => {
+      const response = await get(user, `/api/dreamer/proposals/${proposalId}`);
+      expect(response.statusCode, response.body).toBe(200);
+      return response.json();
+    };
+    const treeOf = (proposal: {
+      insights: Array<{ id: string; lessons: Array<{ id: string }> }>;
+    }) =>
+      Object.fromEntries(
+        proposal.insights.map((insight) => [
+          insight.id,
+          insight.lessons.map((lesson) => lesson.id).sort(),
+        ]),
+      );
 
-    expect(response.statusCode, response.body).toBe(200);
-    const proposal = response.json();
+    // Carol sees the team's insight, but not the one of Alice's alone that
+    // comes with it.
+    expect(treeOf(await read(ctx.carol))).toEqual({
+      [first]: [shared, onlyFirst].sort(),
+    });
+
+    const proposal = await read(ctx.alice);
     expect(proposal).toMatchObject({
       id: proposalId,
       runId,
@@ -245,15 +260,7 @@ describe("GET /api/dreamer/proposals", () => {
       sessionsM: 5,
       label: null,
     });
-    const tree = Object.fromEntries(
-      proposal.insights.map(
-        (insight: { id: string; lessons: Array<{ id: string }> }) => [
-          insight.id,
-          insight.lessons.map((lesson) => lesson.id).sort(),
-        ],
-      ),
-    );
-    expect(tree).toEqual({
+    expect(treeOf(proposal)).toEqual({
       [first]: [shared, onlyFirst].sort(),
       [second]: [shared],
     });
@@ -261,7 +268,8 @@ describe("GET /api/dreamer/proposals", () => {
     const insight = proposal.insights.find(
       (item: { id: string }) => item.id === second,
     );
-    // From one person: personal, though it comes with a team proposal.
+    // From one person: personal, though it comes with a team proposal; its
+    // person sees it.
     expect(insight).toMatchObject({
       what: "second",
       scope: "personal",
@@ -360,6 +368,44 @@ describe("GET /api/dreamer/proposals", () => {
     await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
     await ctx.send(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
     const runId = await ctx.makeRun();
+    // A shared insight: one of a single person's would not show to Carol.
+    const sharedInsight = await ctx.makeInsight({
+      runId,
+      entries: [
+        { recordId: await ctx.recordId(ctx.bob, "s2"), entryId: "t0" },
+        { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "t0" },
+      ],
+    });
+    const team = await ctx.makeProposal({
+      runId,
+      scope: "team",
+      lessonIds: [
+        await ctx.makeLesson({
+          runId,
+          scope: "team",
+          insightIds: [sharedInsight],
+          entries: [
+            { recordId: await ctx.recordId(ctx.alice, "s1"), entryId: "p0" },
+          ],
+        }),
+      ],
+    });
+
+    const response = await get(ctx.carol, `/api/dreamer/proposals/${team}`);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({
+      people: [
+        { userId: ctx.alice.id, name: "Alice" },
+        { userId: ctx.bob.id, name: "Bob" },
+      ],
+      repos: [DREAMER_TEST_REPO, SAME_REPO_HTTPS].sort(),
+    });
+  });
+
+  test("a shared proposal names no one, and no repo, only an insight of one person's brings, to anyone else", async () => {
+    await ctx.send(ctx.alice, [{ sessionId: "s1" }]);
+    await ctx.send(ctx.bob, [{ sessionId: "s2", repo: SAME_REPO_HTTPS }]);
+    const runId = await ctx.makeRun();
     const bobsInsight = await ctx.makeInsight({
       runId,
       entries: [{ recordId: await ctx.recordId(ctx.bob, "s2"), entryId: "t0" }],
@@ -382,11 +428,9 @@ describe("GET /api/dreamer/proposals", () => {
     const response = await get(ctx.carol, `/api/dreamer/proposals/${team}`);
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toMatchObject({
-      people: [
-        { userId: ctx.alice.id, name: "Alice" },
-        { userId: ctx.bob.id, name: "Bob" },
-      ],
-      repos: [DREAMER_TEST_REPO, SAME_REPO_HTTPS].sort(),
+      insights: [],
+      people: [{ userId: ctx.alice.id, name: "Alice" }],
+      repos: [DREAMER_TEST_REPO],
     });
   });
 

@@ -1,4 +1,11 @@
-import { pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import {
+  index,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+} from "drizzle-orm/pg-core";
 import type {
   DreamerPromptHash,
   DreamerTombstoneReason,
@@ -36,6 +43,12 @@ const dreamerTombstonesTable = pgTable(
     primaryKey({
       columns: [table.organizationId, table.userId, table.pieceKey],
     }),
+    // Every cut of one session, as `dreamerSessionClassSql` names it.
+    index("dreamer_tombstones_session_class_idx").on(
+      table.organizationId,
+      table.userId,
+      sql`regexp_replace(${table.pieceKey}, '(-c[0-9]+)+$', '')`,
+    ),
   ],
 );
 

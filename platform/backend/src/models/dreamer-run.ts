@@ -16,6 +16,7 @@ import type {
   DreamerChangeKind,
   DreamerCitation,
   DreamerLessonChangeKind,
+  DreamerPromptHash,
   DreamerProposalBody,
   DreamerRunStage,
   DreamerScope,
@@ -23,7 +24,9 @@ import type {
 import {
   type DreamerEvidenceVersion,
   evidenceVersionOf,
+  lockDreamerOrganization,
 } from "./dreamer-evidence";
+import { idArrayCondition } from "./id-array-condition";
 import TaskModel from "./task";
 
 /** Runs are the organization's: anyone who reads dreamer sees them all. */
@@ -34,7 +37,7 @@ class DreamerRunModel {
    */
   static async create(params: NewRun): Promise<{ id: string; seq: number }> {
     return withDbTransaction(async (tx) => {
-      await lockOrganization(tx, params.organizationId);
+      await lockDreamerOrganization(tx, params.organizationId);
       return insertRun(tx, params);
     });
   }
@@ -50,7 +53,7 @@ class DreamerRunModel {
   ): Promise<{ id: string; seq: number } | null> {
     const { staleAfterMs, ...run } = params;
     return withDbTransaction(async (tx) => {
-      await lockOrganization(tx, run.organizationId);
+      await lockDreamerOrganization(tx, run.organizationId);
       const table = schema.dreamerRunsTable;
       const active = and(
         eq(table.organizationId, run.organizationId),
@@ -298,6 +301,7 @@ class DreamerRunModel {
         recordIds: records,
         evidence: null,
         lock: false,
+        promptHashes: false,
       });
       if (standing.size < records.length) {
         await tx
@@ -345,14 +349,15 @@ class DreamerRunModel {
    * The run failed: it never resumes, so its state, which quotes sessions,
    * goes. With a `claim`, only while that worker still holds the run (one
    * that lost it fails nothing); with null, only while no worker does.
+   * Whether it failed the run.
    */
   static async markFailed(params: {
     id: string;
     error: string;
     claim?: string | null;
-  }) {
+  }): Promise<boolean> {
     const table = schema.dreamerRunsTable;
-    await db
+    const failed = await db
       .update(table)
       .set({
         status: "failed",
@@ -371,7 +376,9 @@ class DreamerRunModel {
               ? isNull(table.claimToken)
               : eq(table.claimToken, params.claim),
         ),
-      );
+      )
+      .returning({ id: table.id });
+    return failed.length > 0;
   }
 
   /**
@@ -472,6 +479,7 @@ class DreamerRunModel {
         ],
         evidence: params.evidence,
         lock: true,
+        promptHashes: true,
       });
       const stands = (entries: EntryRef[]) =>
         entries.filter((entry) => standing.has(entry.recordId));
@@ -561,9 +569,14 @@ class DreamerRunModel {
         k,
         { lessonKeys, citations, ...proposal },
       ] of params.proposals.entries()) {
-        const cited = citations.flatMap(({ recordId, ...citation }) =>
-          standing.has(recordId) ? [citation] : [],
-        );
+        // Each with the prompts its record holds: a retraction of them
+        // finds it after the record is gone (`dreamerEvidence.retract`).
+        const cited = citations.flatMap(({ recordId, ...citation }) => {
+          const promptHashes = standing.get(recordId);
+          return promptHashes === undefined
+            ? []
+            : [{ ...citation, promptHashes }];
+        });
         // Evidence withdrawn since the proposal was made takes it along.
         if (cited.length === 0) continue;
         const [row] = await tx
@@ -592,7 +605,7 @@ class DreamerRunModel {
         .set({
           status: "done",
           error: params.notice ?? null,
-          state: params.state(standing),
+          state: params.state(new Set(standing.keys())),
           claimToken: null,
           finishedAt: new Date(),
         })
@@ -659,12 +672,6 @@ const runColumns = {
   callsDone: schema.dreamerRunsTable.callsDone,
 };
 
-async function lockOrganization(tx: Transaction, organizationId: string) {
-  await tx.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${`dreamer_runs:${organizationId}`}, 0))`,
-  );
-}
-
 async function insertRun(tx: Transaction, params: NewRun) {
   const table = schema.dreamerRunsTable;
   const [last] = await tx
@@ -680,8 +687,11 @@ async function insertRun(tx: Transaction, params: NewRun) {
 
 /**
  * The records among `recordIds` whose evidence still stands: there, not
- * tombstoned, and (with `evidence`) as the run read them. With `lock`, they
- * are locked `FOR SHARE` in id order until the transaction ends.
+ * tombstoned, and (with `evidence`) as the run read them; each with the
+ * hashes of its prompts when `promptHashes` asks for them (else null). With
+ * `lock`, they are locked `FOR SHARE` in id order until the transaction
+ * ends. Without `evidence`, the entries are not read: a checkpoint checks
+ * that its records are there, not what they say.
  */
 async function standingRecords(
   tx: Transaction,
@@ -690,10 +700,34 @@ async function standingRecords(
     recordIds: string[];
     evidence: Record<string, DreamerEvidenceVersion> | null;
     lock: boolean;
+    promptHashes: boolean;
   },
-): Promise<Set<string>> {
-  if (params.recordIds.length === 0) return new Set();
+): Promise<Map<string, DreamerPromptHash[] | null>> {
+  if (params.recordIds.length === 0) return new Map();
   const records = schema.dreamerRecordsTable;
+  const where = and(
+    idArrayCondition(records.id, params.recordIds),
+    eq(records.organizationId, params.organizationId),
+    sql`not exists (
+      select 1 from ${schema.dreamerTombstonesTable} t
+      where t.organization_id = ${records.organizationId}
+        and t.user_id = ${records.userId}
+        and t.piece_key = ${records.sessionId}
+    )`,
+  );
+  const { evidence } = params;
+  const promptHashes = params.promptHashes
+    ? records.promptHashes
+    : sql<DreamerPromptHash[] | null>`null`;
+  if (evidence === null) {
+    const query = tx
+      .select({ id: records.id, promptHashes })
+      .from(records)
+      .where(where)
+      .orderBy(asc(records.id));
+    const rows = await (params.lock ? query.for("share") : query);
+    return new Map(rows.map((row) => [row.id, row.promptHashes]));
+  }
   const query = tx
     .select({
       id: records.id,
@@ -701,30 +735,16 @@ async function standingRecords(
       day: records.day,
       tasks: records.tasks,
       problems: records.problems,
+      promptHashes,
     })
     .from(records)
-    .where(
-      and(
-        inArray(records.id, params.recordIds),
-        eq(records.organizationId, params.organizationId),
-        sql`not exists (
-          select 1 from ${schema.dreamerTombstonesTable} t
-          where t.organization_id = ${records.organizationId}
-            and t.user_id = ${records.userId}
-            and t.piece_key = ${records.sessionId}
-        )`,
-      ),
-    )
+    .where(where)
     .orderBy(asc(records.id));
   const rows = await (params.lock ? query.for("share") : query);
-  const { evidence } = params;
-  return new Set(
+  return new Map(
     rows
-      .filter(
-        (row) =>
-          evidence === null || evidence[row.id] === evidenceVersionOf(row),
-      )
-      .map((row) => row.id),
+      .filter((row) => evidence[row.id] === evidenceVersionOf(row))
+      .map((row) => [row.id, row.promptHashes]),
   );
 }
 

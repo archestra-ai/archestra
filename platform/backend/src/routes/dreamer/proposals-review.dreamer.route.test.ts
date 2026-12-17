@@ -270,6 +270,9 @@ describe("proposals up for review, and what their labels feed back", () => {
         .where(eq(schema.dreamerLabelsTable.targetId, targetId));
       return row && { ...row, pieces: row.pieces && sortPieces(row.pieces) };
     };
+    // A label keeps each piece's prompts, which a CLI's record does not name.
+    const snapshot = (...refs: Array<[{ id: string }, string]>) =>
+      pieces(...refs).map((piece) => ({ ...piece, promptHashes: null }));
 
     test("a proposal's label keeps its scope, repo and pieces as read when labeled, and again when relabeled", async () => {
       await sendSessions();
@@ -286,7 +289,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await stored(proposal)).toEqual({
         scope: "team",
         canonicalRepo: REPO,
-        pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
+        pieces: snapshot([ctx.bob, "b1"], [ctx.alice, "s1"]),
       });
 
       // Bob's piece is withdrawn: the proposal is Alice's alone now.
@@ -303,7 +306,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await stored(proposal)).toEqual({
         scope: "personal",
         canonicalRepo: REPO,
-        pieces: pieces([ctx.alice, "s1"]),
+        pieces: snapshot([ctx.alice, "s1"]),
       });
     });
 
@@ -323,7 +326,7 @@ describe("proposals up for review, and what their labels feed back", () => {
       expect(await stored(insight)).toEqual({
         scope: "team",
         canonicalRepo: REPO,
-        pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s1"]),
+        pieces: snapshot([ctx.bob, "b2"], [ctx.alice, "s1"]),
       });
     });
 
@@ -343,7 +346,9 @@ describe("proposals up for review, and what their labels feed back", () => {
       });
       expect(deleted.statusCode, deleted.body).toBe(200);
 
-      expect((await stored(proposal))?.pieces).toEqual(pieces([ctx.bob, "b1"]));
+      expect((await stored(proposal))?.pieces).toEqual(
+        snapshot([ctx.bob, "b1"]),
+      );
     });
   });
 
@@ -439,12 +444,14 @@ describe("proposals up for review, and what their labels feed back", () => {
           targetType: "insight",
           targetId: insight,
           changeKind: null,
+          target: null,
           pieces: pieces([ctx.bob, "b2"], [ctx.alice, "s2"]),
         },
         {
           targetType: "proposal",
           targetId: rejected,
           changeKind: "rule",
+          target: "CLAUDE.md",
           pieces: pieces([ctx.bob, "b1"], [ctx.alice, "s1"]),
         },
       ]);

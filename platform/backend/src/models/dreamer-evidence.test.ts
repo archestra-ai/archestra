@@ -3,8 +3,13 @@ import path from "node:path";
 import { and, eq, sql } from "drizzle-orm";
 import db, { schema } from "@/database";
 import { describe, expect, test } from "@/test";
-import type { DreamerCitation, DreamerPieceRef } from "@/types/dreamer";
+import type {
+  DreamerCitation,
+  DreamerPieceRef,
+  DreamerPromptHash,
+} from "@/types/dreamer";
 import { dreamerEvidence, dreamerPromptHash } from "./dreamer-evidence";
+import DreamerRecordModel from "./dreamer-record";
 import DreamerRunModel from "./dreamer-run";
 import UserModel from "./user";
 
@@ -229,6 +234,7 @@ async function expectReconciled(seeded: Seeded) {
     canonicalRepo: "github.com/acme/app",
     day: "2026-12-01",
     contentHash: null,
+    promptHashes: null,
   });
   const byUser = (a: DreamerCitation, b: DreamerCitation) =>
     a.userId.localeCompare(b.userId);
@@ -247,7 +253,10 @@ async function expectReconciled(seeded: Seeded) {
   expect(
     labels.sort((a, b) => a.targetType.localeCompare(b.targetType)),
   ).toEqual([
-    { targetType: "insight", pieces: [{ userId: alice.id, pieceKey: "s1" }] },
+    {
+      targetType: "insight",
+      pieces: [{ userId: alice.id, pieceKey: "s1", promptHashes: null }],
+    },
     { targetType: "proposal", pieces: null },
   ]);
 }
@@ -891,6 +900,282 @@ describe("dreamerEvidence", () => {
       state: null,
       claimToken: null,
     });
+  });
+
+  test("a retraction takes the person's pieces of the session's superseded cuts that may hold its prompts out of every snapshot and label", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const alice = (await makeUser()).id;
+    const bob = (await makeUser()).id;
+    const piece = (pieceKey: string) => ({
+      organizationId,
+      userId: alice,
+      pieceKey,
+    });
+    const hers = (
+      pieceKey: string,
+      promptHashes: DreamerPromptHash[] | null,
+    ): DreamerCitation => ({ ...cite(alice, pieceKey), promptHashes });
+    await dreamerEvidence.publish({
+      piece: piece("s1-c1"),
+      ...cut([prompt(3), prompt(4)]),
+    });
+    // Alice's and Bob's: the team's while both stand.
+    const recut = await proposal(organizationId, [
+      hers("s1-c1", [prompt(3), prompt(4)]),
+      cite(bob, "b1"),
+    ]);
+    // A cut that holds none of the prompts withdrawn stays.
+    const apart = await proposal(organizationId, [
+      hers("s1-c2", [prompt(9)]),
+      cite(bob, "b1"),
+    ]);
+    // A cut whose prompts are unknown may hold them.
+    const legacy = await proposal(organizationId, [
+      hers("s1-c3", null),
+      cite(bob, "b1"),
+    ]);
+    const labelId = crypto.randomUUID();
+    await db.insert(schema.dreamerLabelsTable).values({
+      organizationId,
+      targetType: "insight",
+      targetId: labelId,
+      label: "bad",
+      feedback: "no",
+      pieces: [
+        { userId: alice, pieceKey: "s1-c1", promptHashes: [prompt(3)] },
+        { userId: bob, pieceKey: "b1", promptHashes: null },
+      ],
+    });
+    // The session is cut anew as one piece: the first cut's record goes,
+    // and what cites it stays as written.
+    await dreamerEvidence.supersede({ pieces: [piece("s1-c1")] });
+    await dreamerEvidence.publish({
+      piece: piece("s1"),
+      ...cut([0, 1, 2, 3, 4].map(prompt)),
+    });
+
+    await dreamerEvidence.retract({ ...piece("s1"), reason: "deleted" });
+
+    expect(await citations(recut)).toEqual([cite(bob, "b1")]);
+    expect(await citations(apart)).toEqual([
+      hers("s1-c2", [prompt(9)]),
+      cite(bob, "b1"),
+    ]);
+    expect(await citations(legacy)).toEqual([cite(bob, "b1")]);
+    expect(
+      await db
+        .select({ pieces: schema.dreamerLabelsTable.pieces })
+        .from(schema.dreamerLabelsTable),
+    ).toEqual([
+      { pieces: [{ userId: bob, pieceKey: "b1", promptHashes: null }] },
+    ]);
+  });
+
+  test("a retraction whose prompts are unknown takes every cut of the session, a merged one written before it too", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const alice = (await makeUser()).id;
+    const bob = (await makeUser()).id;
+    const piece = (pieceKey: string) => ({
+      organizationId,
+      userId: alice,
+      pieceKey,
+    });
+    // A record that names no prompts, and the merged cut written meanwhile.
+    await publish(piece("s1-c1"), [task("t0", "a")]);
+    await dreamerEvidence.publish({
+      piece: piece("s1"),
+      ...cut([0, 1, 2].map(prompt)),
+    });
+    // Another session of hers stays.
+    await publish(piece("s2"), [task("t0", "b")]);
+    const merged = await proposal(organizationId, [
+      { ...cite(alice, "s1"), promptHashes: [0, 1, 2].map(prompt) },
+      cite(bob, "b1"),
+    ]);
+
+    await dreamerEvidence.retract({ ...piece("s1-c1"), reason: "deleted" });
+
+    expect(
+      await db
+        .select({ sessionId: schema.dreamerRecordsTable.sessionId })
+        .from(schema.dreamerRecordsTable),
+    ).toEqual([{ sessionId: "s2" }]);
+    expect(await tombstones()).toEqual([
+      { pieceKey: "s1", promptHashes: [0, 1, 2].map(prompt).sort() },
+      { pieceKey: "s1-c1", promptHashes: null },
+    ]);
+    expect(await citations(merged)).toEqual([cite(bob, "b1")]);
+    // The Miner never cuts the session again.
+    expect(
+      await dreamerEvidence.read({
+        piece: piece("s1-c4"),
+        promptHashes: [prompt(7)],
+      }),
+    ).toMatchObject({ tombstoned: true });
+  });
+
+  test("retracting a piece again after its record went keeps what the first retraction withdrew", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
+    await dreamerEvidence.publish({
+      piece: piece("s1-c1"),
+      ...cut([prompt(3)]),
+    });
+    await dreamerEvidence.publish({
+      piece: piece("s1-c2"),
+      ...cut([prompt(4)]),
+    });
+
+    // A double click: the second finds no record.
+    await dreamerEvidence.retract({ ...piece("s1-c1"), reason: "deleted" });
+    await dreamerEvidence.retract({ ...piece("s1-c1"), reason: "deleted" });
+
+    expect(await tombstones()).toEqual([
+      { pieceKey: "s1-c1", promptHashes: [prompt(3)] },
+    ]);
+    expect(
+      await db
+        .select({ sessionId: schema.dreamerRecordsTable.sessionId })
+        .from(schema.dreamerRecordsTable),
+    ).toEqual([{ sessionId: "s1-c2" }]);
+    expect(
+      await dreamerEvidence.read({
+        piece: piece("s1-c3"),
+        promptHashes: [prompt(5)],
+      }),
+    ).toMatchObject({ tombstoned: false });
+  });
+
+  test("a run's proposal keeps the prompts of each record it cites", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const piece = (pieceKey: string) => ({ organizationId, userId, pieceKey });
+    await dreamerEvidence.publish({
+      piece: piece("s1"),
+      ...cut([prompt(0), prompt(1)]),
+    });
+    await publish(piece("s2"), [task("t0", "b")]);
+    const recordOf = async (sessionId: string) =>
+      (
+        await db
+          .select({ id: schema.dreamerRecordsTable.id })
+          .from(schema.dreamerRecordsTable)
+          .where(eq(schema.dreamerRecordsTable.sessionId, sessionId))
+      )[0].id;
+    const run = await DreamerRunModel.create({
+      organizationId,
+      startedByUserId: null,
+      pipelineVersion: "test",
+    });
+    const claimed = await DreamerRunModel.claim(run.id);
+    if (!claimed) throw new Error("the run was not claimed");
+
+    expect(
+      await DreamerRunModel.saveOutput({
+        runId: run.id,
+        claim: claimed.claim,
+        organizationId,
+        evidence: null,
+        insights: [],
+        lessons: [],
+        proposals: [
+          {
+            changeKind: "rule",
+            scope: "personal",
+            repo: null,
+            target: "CLAUDE.md",
+            body: {},
+            sessionsN: 2,
+            sessionsM: 2,
+            fingerprint: "f",
+            intentKey: "i",
+            citations: [
+              { ...cite(userId, "s1"), recordId: await recordOf("s1") },
+              { ...cite(userId, "s2"), recordId: await recordOf("s2") },
+            ],
+            lessonKeys: [],
+          },
+        ],
+        state: () => ({ stage: "done" }),
+      }),
+    ).toBe(true);
+
+    const [saved] = await db
+      .select({ citations: schema.dreamerProposalsTable.citations })
+      .from(schema.dreamerProposalsTable);
+    expect(saved.citations).toEqual([
+      { ...cite(userId, "s1"), promptHashes: [prompt(0), prompt(1)] },
+      { ...cite(userId, "s2"), promptHashes: null },
+    ]);
+  });
+
+  test("a session's pieces are its own cuts: not another upload named like one, nor a longer name", async ({
+    makeOrganization,
+    makeUser,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const userId = (await makeUser()).id;
+    const upload = async (sessionId: string) => {
+      const [row] = await db
+        .insert(schema.codingSessionsTable)
+        .values({
+          organizationId,
+          userId,
+          clientId: "claude-code",
+          sessionId,
+          repo: "git@github.com:Acme/App.git",
+          project: "App",
+          title: "t",
+          files: [],
+        })
+        .returning({ id: schema.codingSessionsTable.id });
+      return row.id;
+    };
+    const build = await upload("build");
+    await upload("build-c1");
+    for (const pieceKey of [
+      "build",
+      "build-c2",
+      "build-c1",
+      "build-c1-c1",
+      "build-client",
+      "build-cx",
+    ]) {
+      await publish({ organizationId, userId, pieceKey }, [task("t0", "a")]);
+    }
+
+    expect(
+      (
+        await dreamerEvidence.vanishedPieces({
+          organizationId,
+          userId,
+          sessionId: "build",
+          keep: ["build"],
+        })
+      ).map(({ pieceKey }) => pieceKey),
+    ).toEqual(["build-c2"]);
+    expect(
+      (
+        await DreamerRecordModel.findForJob(organizationId, {
+          codingSessionIds: [build],
+        })
+      )
+        .map(({ sessionId }) => sessionId)
+        .sort(),
+    ).toEqual(["build", "build-c2"]);
   });
 
   test("deleting a person takes their pieces out of every snapshot and label; a proposal citing only them goes", async ({

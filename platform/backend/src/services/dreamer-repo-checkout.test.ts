@@ -5,6 +5,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -148,10 +149,11 @@ describe("materializeRepoCheckout", () => {
   }) => {
     const source = await sourceRepo(1);
     const repoDir = join(cacheDir, "0".repeat(32));
-    const abandoned = [".evicting.dead", `.${"a".repeat(40)}.dead`].map(
-      (name) => join(repoDir, name),
-    );
-    const fresh = join(repoDir, ".evicting.fresh");
+    const abandoned = [
+      `.evicting.${"d".repeat(12)}`,
+      `.${"a".repeat(40)}.${"d".repeat(12)}`,
+    ].map((name) => join(repoDir, name));
+    const fresh = join(repoDir, `.evicting.${"f".repeat(12)}`);
     for (const dir of [...abandoned, fresh]) {
       await mkdir(join(dir, "sub"), { recursive: true });
       await writeFile(join(dir, "sub", "file"), "x");
@@ -176,6 +178,155 @@ describe("materializeRepoCheckout", () => {
     for (const dir of abandoned) await expect(access(dir)).rejects.toThrow();
     // A recent one may belong to a clone still running in another worker.
     expect((await stat(fresh)).isDirectory()).toBe(true);
+  });
+
+  test("never deletes what the cache did not name, however old", async ({
+    makeOrganization,
+  }) => {
+    const source = await sourceRepo(1);
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    // A shared root: someone else's folders, and odd names in a repo folder.
+    const foreign = [
+      join(cacheDir, "project", "data"),
+      join(cacheDir, "project", `.evicting.${"d".repeat(12)}`),
+      join(cacheDir, "0".repeat(32), "notes"),
+      join(cacheDir, "0".repeat(32), ".evicting.dead"),
+    ];
+    for (const dir of foreign) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "file"), "keep");
+      await utimes(dir, hourAgo, hourAgo);
+    }
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId: (await makeOrganization()).id,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+      },
+      {
+        cacheDir,
+        cacheMaxBytes: 1,
+        stagingMaxBytes: 1024 ** 3,
+        remoteUrlOf: localRemote(source),
+      },
+    );
+
+    expect(result.kind).toBe("checkout");
+    for (const dir of foreign)
+      expect(await readFile(join(dir, "file"), "utf8")).toBe("keep");
+  });
+
+  test("ignores the host's git configuration: a rewrite in the global config of HOME is never applied", async ({
+    makeOrganization,
+  }) => {
+    const source = await sourceRepo(1);
+    const home = join(scratch, "home");
+    await mkdir(home);
+    await writeFile(
+      join(home, ".gitconfig"),
+      [`[url "file://${source}"]`, "\tinsteadOf = file:///unreadable", ""].join(
+        "\n",
+      ),
+    );
+    // The fixture does rewrite for a git that reads HOME.
+    expect(
+      execFileSync("git", ["ls-remote", "file:///unreadable", "HEAD"], {
+        env: { ...gitFreeEnv(), HOME: home, XDG_CONFIG_HOME: home },
+        encoding: "utf8",
+      }),
+    ).toContain("HEAD");
+    const saved = { HOME: process.env.HOME, XDG: process.env.XDG_CONFIG_HOME };
+    process.env.HOME = home;
+    process.env.XDG_CONFIG_HOME = home;
+    let result: Awaited<ReturnType<typeof materializeRepoCheckout>>;
+    try {
+      result = await materializeRepoCheckout(
+        {
+          organizationId: (await makeOrganization()).id,
+          repo: WIDGETS,
+          settings: NO_ACCESS,
+        },
+        { cacheDir, remoteUrlOf: () => "file:///unreadable" },
+      );
+    } finally {
+      restoreEnv("HOME", saved.HOME);
+      restoreEnv("XDG_CONFIG_HOME", saved.XDG);
+    }
+
+    expect(result).toMatchObject({ kind: "abstain" });
+  });
+
+  test("a pinned commit cached through the App is not served from a remote that no longer has it", async ({
+    makeOrganization,
+  }) => {
+    const organizationId = (await makeOrganization()).id;
+    const { app, installationId } = await makeGithubApp(organizationId);
+    server.use(
+      http.post(
+        `https://api.github.com/app/installations/${installationId}/access_tokens`,
+        () =>
+          HttpResponse.json({
+            token: "ghs_token",
+            expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          }),
+      ),
+      http.get("https://api.github.com/repos/acme/widgets", () =>
+        HttpResponse.json({ id: 4242, private: true }),
+      ),
+    );
+    const privateSource = await sourceRepo(2);
+    const viaApp = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: WIDGETS,
+        settings: { githubAppConfigId: app, repoAllowlist: [WIDGETS] },
+      },
+      { cacheDir, remoteUrlOf: localRemote(privateSource) },
+    );
+    if (viaApp.kind !== "checkout") throw new Error(viaApp.reason);
+    viaApp.release();
+
+    // The name now belongs to another, public repository.
+    const reused = await sourceRepo(0);
+    commit(reused, "another repository");
+    const resumed = await materializeRepoCheckout(
+      {
+        organizationId,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+        commitSha: viaApp.commitSha,
+      },
+      { cacheDir, remoteUrlOf: localRemote(reused) },
+    );
+
+    expect(resumed).toMatchObject({ kind: "abstain" });
+  });
+
+  test("a clone that outgrows the room the cache leaves it stops, and leaves nothing behind", async ({
+    makeOrganization,
+  }) => {
+    const source = await sourceRepo(2);
+    await writeFile(join(source, "big"), "x".repeat(256 * 1024));
+    git(source, "add", "big");
+    git(source, "commit", "--quiet", "-m", "big");
+
+    const result = await materializeRepoCheckout(
+      {
+        organizationId: (await makeOrganization()).id,
+        repo: WIDGETS,
+        settings: NO_ACCESS,
+      },
+      {
+        cacheDir,
+        stagingMaxBytes: 64 * 1024,
+        remoteUrlOf: localRemote(source),
+      },
+    );
+
+    expect(result).toEqual({ kind: "abstain", reason: "clone_failed" });
+    const [repoDir] = await readdir(cacheDir);
+    expect(await readdir(join(cacheDir, repoDir))).toEqual([]);
   });
 
   test("reuses the checkout of a commit and makes a new one when the branch moves", async ({
@@ -308,7 +459,12 @@ describe("materializeRepoCheckout", () => {
     const checkout = async () => {
       const result = await materializeRepoCheckout(
         { organizationId, repo: WIDGETS, settings: NO_ACCESS },
-        { cacheDir, cacheMaxBytes: 1, remoteUrlOf: localRemote(source) },
+        {
+          cacheDir,
+          cacheMaxBytes: 1,
+          stagingMaxBytes: 1024 ** 3,
+          remoteUrlOf: localRemote(source),
+        },
       );
       if (result.kind !== "checkout") throw new Error(result.reason);
       return result;
@@ -423,6 +579,11 @@ describe("materializeRepoCheckout", () => {
 });
 
 // ===== Helpers =====
+
+function restoreEnv(key: string, value: string | undefined) {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
 
 function localRemote(source: string) {
   return () => `file://${source}`;

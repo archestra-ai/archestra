@@ -20,6 +20,7 @@ import AgentSetupItemModel from "@/models/agent-setup-item";
 import { type DreamerPieceId, dreamerPieceId } from "@/models/dreamer-evidence";
 import {
   type DreamerCuratorFeedback,
+  type DreamerDismissedIntent,
   dreamerFeedback,
   sameIntentByPieces,
 } from "@/models/dreamer-feedback";
@@ -49,7 +50,10 @@ import type {
   SubmitProposalArgs,
   SubmitProposalResult,
 } from "./dreamer-curator-ipc";
-import { materializeRepoCheckout } from "./dreamer-repo-checkout";
+import {
+  isolatedGitEnv,
+  materializeRepoCheckout,
+} from "./dreamer-repo-checkout";
 import { DreamerRunError, serialized } from "./dreamer-run-support";
 import { coreThresholds, getDreamerRepoAccess } from "./dreamer-settings";
 
@@ -273,7 +277,10 @@ type InsightPlan = {
 };
 
 type ScopeProgress = {
-  /** `repo:<host/owner/repo>` or `personal:<user id>`. */
+  /**
+   * `repo:<host/owner/repo>|team`, `repo:<host/owner/repo>|people:<user ids>`
+   * (D49: one audience per scope), or `personal:<user id>`.
+   */
   key: string;
   repo: string | null;
   owner: string | null;
@@ -375,7 +382,7 @@ type LivePiece = {
 type DismissedIntent = {
   canonical_repo: string | null;
   kind: DreamerChangeKind;
-  destination: null;
+  destination: Destination | null;
   pieces: DreamerPieceId[];
 };
 
@@ -597,14 +604,18 @@ async function planScopes(params: {
     if (!answer) throw new Error("The corpus was not asked for this scope");
     return answer;
   };
-  const statsOf = new Map<string, CorpusAnswer["stats"]>();
 
   const teamPeople = await teamPeopleOf(run.organizationId);
   const feedback = new FeedbackCache(run.organizationId);
   const plans: Record<string, InsightPlan> = {};
   const scopes = new Map<
     string,
-    { repo: string | null; owner: string | null; insights: InsightEvidence[] }
+    {
+      repo: string | null;
+      owner: string | null;
+      stats: CorpusAnswer["stats"];
+      insights: InsightEvidence[];
+    }
   >();
 
   for (const insight of evidence) {
@@ -642,7 +653,6 @@ async function planScopes(params: {
     let plan: InsightPlan | null = null;
     for (const candidate of candidates) {
       const answer = ask(insight, candidate.scope);
-      statsOf.set(candidate.key, answer.stats);
       const newest = insight.days.at(-1) ?? run.now;
       const weighed = JSON.parse(
         weigh(
@@ -685,19 +695,31 @@ async function planScopes(params: {
         ),
       ) as { eligible: Audience } | { ineligible: string };
       if ("eligible" in verdict) {
+        // D49: one agent per audience, so none reads evidence of people
+        // outside the audience of what it writes: the team's insights
+        // together, each group of people's personal ones on their own.
+        const audience =
+          verdict.eligible === "team"
+            ? "team"
+            : `people:${[...insight.owners].sort().join(",")}`;
+        const key =
+          candidate.workflow === "personal_only"
+            ? candidate.key
+            : `${candidate.key}|${audience}`;
         plan = {
           weight: weighed.weight,
           budget: weighed.budget,
           audience: verdict.eligible,
-          scope: candidate.key,
+          scope: key,
         };
-        const scope = scopes.get(candidate.key) ?? {
+        const scope = scopes.get(key) ?? {
           repo: candidate.repo,
           owner: candidate.owner,
+          stats: answer.stats,
           insights: [],
         };
         scope.insights.push(insight);
-        scopes.set(candidate.key, scope);
+        scopes.set(key, scope);
         break;
       }
       plan ??= {
@@ -720,7 +742,7 @@ async function planScopes(params: {
   for (const [key, scope] of [...scopes.entries()].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
-    const stats = statsOf.get(key) ?? { eligible_pieces: 0, users: 0 };
+    const { stats } = scope;
     const fed = await scopeFeedback({
       feedback,
       repo: scope.repo,
@@ -943,11 +965,12 @@ async function scopeFeedback(params: {
       if (owner !== null && !ownedByOwner(item.pieces)) continue;
       // A dismissed insight stands for every kind of change.
       const kinds = item.changeKind ? [item.changeKind] : [...CHANGE_KINDS];
+      const destination = dismissedDestination(item, sourceRepo);
       for (const kind of kinds) {
         dismissals.push({
           canonical_repo: sourceRepo,
           kind,
-          destination: null,
+          destination,
           pieces: item.pieces.map(dreamerPieceId),
         });
       }
@@ -970,6 +993,39 @@ async function scopeFeedback(params: {
     rejected,
     dismissedInsights: unique(dismissedInsights),
   };
+}
+
+/**
+ * Where a dismissed proposal went, as the sink names a destination (D48: a
+ * draft there citing mostly its pieces stays dismissed). Null for an
+ * insight, or a target the sink would not take as a path: such a dismissal
+ * holds by its Jaccard index alone.
+ */
+function dismissedDestination(
+  item: DreamerDismissedIntent,
+  repo: string | null,
+): Destination | null {
+  const path = item.target;
+  if (item.targetType !== "proposal" || path === null) return null;
+  const owners = unique(item.pieces.map((piece) => piece.userId));
+  if (path.startsWith("~/")) {
+    return owners.length === 1 && validSegments(path.slice(2))
+      ? { kind: "personal", owner: owners[0], path }
+      : null;
+  }
+  const drive = path.split("/")[0].includes(":");
+  return repo !== null && !drive && !path.startsWith("~") && validSegments(path)
+    ? { kind: "repo", repo, path }
+    : null;
+}
+
+/** Non-empty `/`-separated segments, none `.` or `..`, no `\` or NUL. */
+function validSegments(path: string): boolean {
+  return (
+    path === path.trim() &&
+    !/[\\\0]/.test(path) &&
+    path.split("/").every((s) => s !== "" && s !== "." && s !== "..")
+  );
 }
 
 /**
@@ -1828,17 +1884,9 @@ async function grepFound(
   }
 }
 
-/** Local git in a read-only checkout, with none of the host's GIT_* settings. */
-function git(root: string, args: string[]): Promise<string> {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith("GIT_")) env[key] = value;
-  }
-  Object.assign(env, {
-    GIT_NO_LAZY_FETCH: "1",
-    GIT_TERMINAL_PROMPT: "0",
-    LC_ALL: "C",
-  });
+/** Local git in a read-only checkout, with none of the host's git setup. */
+async function git(root: string, args: string[]): Promise<string> {
+  const env = await isolatedGitEnv({});
   return new Promise((resolve, reject) => {
     execFile(
       "git",

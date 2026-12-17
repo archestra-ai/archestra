@@ -548,11 +548,22 @@ export type DreamerPieceRef = {
 };
 
 /**
+ * A piece as a snapshot (a proposal's citation, a label's piece) keeps it:
+ * with the hashes of the prompts its record held, so a retraction of those
+ * prompts finds it after the record is gone or cut anew. Null or absent when
+ * unknown (a CLI's record, or a snapshot from before they were kept): any
+ * retraction of its session takes it.
+ */
+export type DreamerPieceSnapshot = DreamerPieceRef & {
+  promptHashes?: DreamerPromptHash[] | null;
+};
+
+/**
  * One piece a proposal rests on, as it stood when the proposal was written.
  * A proposal's citations are null until snapshotted and `[]` once every
  * piece is retracted.
  */
-export type DreamerCitation = DreamerPieceRef & {
+export type DreamerCitation = DreamerPieceSnapshot & {
   /** The record's repo in canonical form; null when it has none or is unknown. */
   canonicalRepo: string | null;
   day: string;

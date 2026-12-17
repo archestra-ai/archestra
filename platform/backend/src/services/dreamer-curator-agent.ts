@@ -329,6 +329,12 @@ export async function startCuratorRelay(params: {
       fail({ kind: "model_failed", cause: error });
       return errorReply("the model call failed");
     }
+    // The run keeps every turn, and no store takes a NUL: such an answer
+    // ends this scope, not the run.
+    if (holdsNul(turn)) {
+      fail({ kind: "protocol", detail: "the model's turn holds a NUL" });
+      return errorReply("the model's answer holds a NUL character");
+    }
     try {
       await params.turns?.record(slot, hash, turn);
     } catch (error) {
@@ -348,6 +354,10 @@ export async function startCuratorRelay(params: {
     }
     const { hostTool, args, toolCallId } = parsed.data;
     const call = { toolCallId, turn: lastTurn };
+    if (holdsNul(args)) {
+      fail({ kind: "protocol", detail: `${hostTool} arguments hold a NUL` });
+      return errorReply(`${hostTool} arguments hold a NUL character`);
+    }
     try {
       switch (hostTool) {
         case "resolve_target": {
@@ -424,6 +434,17 @@ const MAX_FRAME_BYTES = 64 * 1024 * 1024;
 const MAX_STDOUT_BYTES = 1024 * 1024;
 
 class ProtocolError extends Error {}
+
+/** Whether any string in `value`, a key or a value, holds a NUL. */
+function holdsNul(value: unknown): boolean {
+  if (typeof value === "string") return value.includes("\0");
+  if (Array.isArray(value)) return value.some(holdsNul);
+  if (typeof value === "object" && value !== null)
+    return Object.entries(value).some(
+      ([key, inner]) => key.includes("\0") || holdsNul(inner),
+    );
+  return false;
+}
 
 function failed(failure: CuratorRunFailure): CuratorRunResult {
   const exit =

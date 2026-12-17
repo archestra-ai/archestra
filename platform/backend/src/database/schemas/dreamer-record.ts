@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
   date,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -71,6 +73,12 @@ const dreamerRecordsTable = pgTable(
       table.organizationId,
       table.userId,
       table.sessionId,
+    ),
+    // Every cut of one session, as `dreamerSessionClassSql` names it.
+    index("dreamer_records_session_class_idx").on(
+      table.organizationId,
+      table.userId,
+      sql`regexp_replace(${table.sessionId}, '(-c[0-9]+)+$', '')`,
     ),
   ],
 );

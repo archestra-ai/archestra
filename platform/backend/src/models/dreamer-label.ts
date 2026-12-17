@@ -129,7 +129,7 @@ function itemSnapshot(
           sql`case when ${proposalTeam()} then 'team' else 'personal' end`,
         )}`,
         canonicalRepo: proposal(proposalCanonicalRepo()),
-        pieces: proposal(proposalPieces()),
+        pieces: proposal(proposalPieces({ promptHashes: true })),
       };
     }
     case "insight": {
@@ -151,6 +151,7 @@ function itemSnapshot(
         pieces: pieceRefsOf({
           userId: sql`r.user_id`,
           pieceKey: sql`r.session_id`,
+          promptHashes: sql`to_jsonb(r.prompt_hashes)`,
           from: records,
         }),
       };

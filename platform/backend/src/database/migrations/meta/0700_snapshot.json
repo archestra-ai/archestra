@@ -13124,6 +13124,33 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "dreamer_records_session_class_idx": {
+          "name": "dreamer_records_session_class_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "regexp_replace(\"session_id\", '(-c[0-9]+)+$', '')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -13699,7 +13726,35 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "dreamer_tombstones_session_class_idx": {
+          "name": "dreamer_tombstones_session_class_idx",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "regexp_replace(\"piece_key\", '(-c[0-9]+)+$', '')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "dreamer_tombstones_organization_id_organization_id_fk": {
           "name": "dreamer_tombstones_organization_id_organization_id_fk",

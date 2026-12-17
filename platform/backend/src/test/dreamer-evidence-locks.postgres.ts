@@ -327,6 +327,54 @@ test(
   },
 );
 
+test(
+  "a run started while a retraction is under way starts after it commits",
+  { timeout: 30_000 },
+  async () => {
+    const { organizationId, userId } = await person();
+    const piece = { organizationId, userId, pieceKey: `s-${userId}` };
+    await dreamerEvidence.publish({ piece, record: RECORD });
+
+    // The retraction stops at its tombstone, after its scan of the
+    // organization's unfinished runs found none to scrub.
+    const held = await holdTable("dreamer_tombstones");
+    const finished: string[] = [];
+    let runId: string | undefined;
+    try {
+      const retraction = dreamerEvidence
+        .retract({ ...piece, reason: "deleted" })
+        .then(() => finished.push("retraction"));
+      void retraction.catch(() => {});
+      await waitForLockWaiters(1);
+      const started = DreamerRunModel.create({
+        organizationId,
+        startedByUserId: null,
+        pipelineVersion: "test",
+      }).then((run) => {
+        finished.push("run");
+        return run;
+      });
+      void started.catch(() => {});
+      // A run that started now would read the record before it goes.
+      await waitForLockWaiters(2);
+      await held.release();
+
+      const [, run] = await Promise.all([retraction, started]);
+      runId = run.id;
+    } finally {
+      await held.end();
+    }
+
+    assert.deepEqual(finished, ["retraction", "run"]);
+    if (runId) {
+      await db
+        .delete(schema.dreamerRunsTable)
+        .where(eq(schema.dreamerRunsTable.id, runId));
+    }
+    await db.delete(schema.usersTable).where(eq(schema.usersTable.id, userId));
+  },
+);
+
 after(async () => {
   await db.$client.end();
 });

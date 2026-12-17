@@ -1352,9 +1352,11 @@ describe("the Miner in batches, when its key fails", () => {
       expect(await batchesLeft()).toEqual([
         expect.objectContaining({ batchId: "batch-1" }),
       ]);
+      // The run says why, as the Curator's failures do.
       expect(await runRow(runId)).toMatchObject({
         status: "done",
         sessionsFailed: 3,
+        error: expect.any(String),
       });
     } finally {
       vi.useRealTimers();
@@ -1397,9 +1399,52 @@ describe("the Miner in batches, when its key fails", () => {
       expect(await batchesLeft()).toEqual([
         expect.objectContaining({ batchId: "batch-1" }),
       ]);
+      // The run says why, as the Curator's failures do.
       expect(await runRow(runId)).toMatchObject({
         status: "done",
         sessionsFailed: 3,
+        error: expect.any(String),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a key that works again after more than two hours goes on with the batch it sent", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const world = await setup({
+        makeOrganization,
+        makeUser,
+        makeSecret,
+        makeLlmProviderApiKey,
+      });
+      const openRouter = fakeOpenRouter({
+        script: ["in_progress", "completed"],
+      });
+      const runId = await world.createRun();
+      await stepRescheduled(runId);
+      const read = vi
+        .spyOn(secretManager(), "getSecret")
+        .mockRejectedValue(new Error("Vault is down"));
+      await stepRescheduled(runId);
+      read.mockRestore();
+
+      // No worker came back for longer than the limit; the key works now.
+      later(3 * 60 * 60_000);
+      await stepUntilEnded(runId);
+
+      expect(openRouter.posts).toBe(1);
+      expect(openRouter.deleted).toEqual(["batch-1"]);
+      expect(await runRow(runId)).toMatchObject({
+        status: "done",
+        sessionsSucceeded: 3,
+        error: null,
       });
     } finally {
       vi.useRealTimers();
@@ -1475,7 +1520,7 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
     });
   }
 
-  test("a listed batch that does not say its size is still found by the rest", async ({
+  test("a listed batch that does not say its size is taken once its results show it is ours", async ({
     makeOrganization,
     makeUser,
     makeSecret,
@@ -1492,6 +1537,8 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
       noRequestCounts: true,
     });
     const runId = await world.createRun();
+    await stepRescheduled(runId);
+    openRouter.finish("batch-1");
 
     await stepUntilEnded(runId);
 
@@ -1501,6 +1548,35 @@ describe("the Miner in batches, finding a send with no clear answer", () => {
     expect(await runRow(runId)).toMatchObject({
       status: "done",
       sessionsSucceeded: 3,
+    });
+  });
+
+  test("a running batch that does not say its size is never taken on its model and time alone", async ({
+    makeOrganization,
+    makeUser,
+    makeSecret,
+    makeLlmProviderApiKey,
+  }) => {
+    const world = await setup({
+      makeOrganization,
+      makeUser,
+      makeSecret,
+      makeLlmProviderApiKey,
+    });
+    const openRouter = fakeOpenRouter({
+      post: "lost",
+      rival: { status: "in_progress" },
+      noRequestCounts: true,
+    });
+    const runId = await world.createRun();
+
+    await stepUntilEnded(runId);
+
+    expect(openRouter.posts).toBe(1);
+    expect(openRouter.deleted).toEqual([]);
+    expect(await runRow(runId)).toMatchObject({
+      status: "done",
+      sessionsFailed: 3,
     });
   });
 

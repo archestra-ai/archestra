@@ -163,7 +163,21 @@ class DreamerJob {
             ? error.message
             : unexpectedFailure(error);
         logger.warn({ runId: run.id, error: message }, "Dreamer run failed");
-        await DreamerRunModel.markFailed({ id: run.id, error: message, claim });
+        const failed = await DreamerRunModel.markFailed({
+          id: run.id,
+          error: message,
+          claim,
+        });
+        // The claim went meanwhile: a retraction scrubbed the run (then it
+        // starts again, as above) or another worker took it.
+        if (!failed && restarts < MAX_RESTARTS) continue;
+        if (!failed) {
+          await DreamerRunModel.markFailed({
+            id: run.id,
+            error: "The run kept losing the evidence it read",
+            claim: null,
+          });
+        }
         return this.deleteOrphanBatches({ endedRunId: run.id });
       }
       logger.info({ runId: run.id }, "Dreamer run done");
@@ -303,6 +317,7 @@ class DreamerJob {
         signal,
       });
       state = await this.prepare({ scope, codingSessionIds: sessions });
+      if (step.notice) state.notices = [step.notice];
       await checkpoint(state);
     }
     const curating =
@@ -319,7 +334,13 @@ class DreamerJob {
         signal,
       }));
     }
-    await this.save({ scope, state: curating, notice });
+    await this.save({
+      scope,
+      state: curating,
+      notice:
+        [...(curating.notices ?? []), ...(notice ? [notice] : [])].join("; ") ||
+        null,
+    });
   }
 
   /**
@@ -696,6 +717,7 @@ class DreamerJob {
       sampled: state.sampled,
       totalSessions: state.totalSessions,
       people: state.people,
+      ...(state.notices ? { notices: state.notices } : {}),
       insights: [...insights.values()],
     };
     await checkpoint(next);
@@ -905,6 +927,8 @@ type JobBase = {
   totalSessions: number;
   /** Whose sessions the run took. */
   people: string[];
+  /** What the run's stages could not do, for the finished run to show. */
+  notices?: string[];
 };
 type GrouperStage = JobBase & {
   stage: "grouper";

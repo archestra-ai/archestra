@@ -199,11 +199,17 @@ export function proposalCanonicalRepo(): SQL<string | null> {
   )`;
 }
 
-/** The pieces of the proposals row's live citations, sorted. */
-export function proposalPieces(): SQL<DreamerPieceRef[]> {
+/**
+ * The pieces of the proposals row's live citations, sorted; with
+ * `promptHashes`, as a snapshot keeps them (`DreamerPieceSnapshot`).
+ */
+export function proposalPieces(
+  options: { promptHashes?: boolean } = {},
+): SQL<DreamerPieceRef[]> {
   return pieceRefsOf({
     userId: sql`pc.user_id`,
     pieceKey: sql`pc.piece_key`,
+    promptHashes: options.promptHashes ? sql`pc.prompt_hashes` : undefined,
     from: sql`from (${proposalCitations()}) pc`,
   });
 }
@@ -275,7 +281,8 @@ function teamPeople(organizationId: SQL): SQL<number> {
 }
 
 /**
- * The proposals row's live citations, as rows `(user_id, canonical_repo, piece_key)`:
+ * The proposals row's live citations, as rows `(user_id, canonical_repo,
+ * piece_key, prompt_hashes)`, the last a jsonb array or null:
  * its snapshot less the tombstoned pieces; for a row not snapshotted yet, the
  * records its links reach (what `snapshotCitations` would write), less the
  * tombstoned ones.
@@ -286,7 +293,7 @@ function proposalCitations(): SQL {
   const organizationId = qualified(proposals.organizationId);
   return sql`
     select pce.e ->> 'userId' as user_id, pce.e ->> 'canonicalRepo' as canonical_repo,
-      pce.e ->> 'pieceKey' as piece_key
+      pce.e ->> 'pieceKey' as piece_key, pce.e -> 'promptHashes' as prompt_hashes
     from jsonb_array_elements(
       case when jsonb_typeof(${citations}) = 'array' then ${citations} else '[]'::jsonb end
     ) as pce(e)
@@ -297,7 +304,8 @@ function proposalCitations(): SQL {
         and pct.piece_key = pce.e ->> 'pieceKey'
     )
     union all
-    select plr.user_id, ${canonicalRepoSql(sql`plr.repo`)}, plr.session_id
+    select plr.user_id, ${canonicalRepoSql(sql`plr.repo`)}, plr.session_id,
+      to_jsonb(plr.prompt_hashes)
     from ${schema.dreamerRecordsTable} plr
     where ${citations} is null
       and plr.id in (${proposalRecordIds(qualified(proposals.id))})

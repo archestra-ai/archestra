@@ -4,11 +4,13 @@ import {
   type CanonicalRepo,
   canonicalRepoSql,
 } from "@/services/dreamer-canonical-repo";
+import { dreamerPieceOfSessionSql } from "./dreamer-evidence";
 import {
   type DreamerOwnerFilter,
   type DreamerViewer,
   dreamerVisibility,
 } from "./dreamer-visibility";
+import { idArrayCondition } from "./id-array-condition";
 
 class DreamerRecordModel {
   /** A page of the records the viewer may read, newest session day first. */
@@ -130,11 +132,10 @@ class DreamerRecordModel {
       );
   }
 
-  /** The records a run reads, oldest first: those of the uploaded sessions it took. */
   /**
-   * The records a run reads: those of the sessions it took (a record is of a
-   * session, or of one of its pieces: `<session>-c1`, ...), and `recordIds`
-   * (the entries of the insights it groups into).
+   * The records a run reads, oldest first: those of the uploaded sessions it
+   * took (`dreamerPieceOfSessionSql`), and `recordIds` (the entries of the
+   * insights it groups into).
    */
   static async findForJob(
     organizationId: string,
@@ -145,11 +146,14 @@ class DreamerRecordModel {
     const ofTheSessions = sql`exists (
       select 1 from ${sessions} cs
       where cs.id = any(${sql.param(params.codingSessionIds)}::uuid[])
+        and cs.organization_id = ${table.organizationId}
         and cs.user_id = ${table.userId}
-        and (
-          ${table.sessionId} = cs.session_id
-          or left(${table.sessionId}, length(cs.session_id) + 2) = cs.session_id || '-c'
-        )
+        and ${dreamerPieceOfSessionSql({
+          pieceKey: table.sessionId,
+          sessionId: sql`cs.session_id`,
+          organizationId: table.organizationId,
+          userId: table.userId,
+        })}
     )`;
     const named = sql`${table.id} = any(${sql.param(params.recordIds ?? [])}::uuid[])`;
     return db
@@ -196,7 +200,7 @@ class DreamerRecordModel {
       .where(
         and(
           eq(table.organizationId, organizationId),
-          inArray(table.id, recordIds),
+          idArrayCondition(table.id, recordIds),
           sql`not exists (
             select 1 from ${schema.dreamerTombstonesTable} t
             where t.organization_id = ${table.organizationId}

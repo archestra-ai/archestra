@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::repo::CanonicalRepo;
 use crate::sink::{
-    Checkout, Grounding, RepoPath, TargetRef, grounding_key, meaningful_fact, physical,
+    Checkout, Grounding, RepoPath, TargetRef, follow_links, grounding_key, meaningful_fact,
+    physical,
 };
 
 /// The always-on instruction files coding agents read, wherever they sit in the tree.
@@ -114,10 +115,13 @@ pub fn index(repo: CanonicalRepo, tracked: &[TrackedFile]) -> CheckoutIndex {
             }
         }
     }
+    // A rule file may be an alias: the file it points to is read as the rule file too.
     let rule_files: BTreeSet<RepoPath> = files
         .iter()
+        .chain(symlinks.keys())
         .filter(|p| RULE_FILES.contains(&p.file_name()))
-        .cloned()
+        .map(|p| follow_links(&symlinks, p.clone()))
+        .filter(|p| files.contains(p))
         .collect();
     let skills: BTreeSet<RepoPath> = files
         .iter()
@@ -282,6 +286,22 @@ mod tests {
                 file("/abs/path"),
             ],
         )
+    }
+
+    #[test]
+    fn a_rule_file_alias_makes_its_target_a_rule_file() {
+        let index = index(
+            repo(),
+            &[
+                link("AGENTS.md", "docs/instructions.md"),
+                file("docs/instructions.md"),
+                file("docs/other.md"),
+            ],
+        );
+        assert_eq!(
+            paths(index.checkout.rule_files.clone()),
+            ["docs/instructions.md"]
+        );
     }
 
     #[test]

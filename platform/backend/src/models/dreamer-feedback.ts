@@ -71,7 +71,8 @@ export const dreamerFeedback = {
                 targetType: row.targetType,
                 targetId: row.targetId,
                 changeKind: row.changeKind,
-                pieces: row.pieces,
+                target: row.proposalTarget,
+                pieces: refsOf(row.pieces),
               },
             ]
           : [],
@@ -84,7 +85,7 @@ export const dreamerFeedback = {
           changeKind: row.changeKind,
           target: row.proposalTarget ?? row.insightWhat,
           feedback: row.feedback,
-          pieces: row.pieces ?? [],
+          pieces: refsOf(row.pieces ?? []),
           labeledAt: row.labeledAt,
         })),
     };
@@ -122,6 +123,8 @@ export type DreamerDismissedIntent = {
   targetId: string;
   /** The dismissed proposal's kind; null for an insight or a proposal since deleted. */
   changeKind: DreamerChangeKind | null;
+  /** The dismissed proposal's destination path; null as `changeKind` is. */
+  target: string | null;
   pieces: DreamerPieceRef[];
 };
 
@@ -164,6 +167,14 @@ export function sameIntentByPieces(
 
 const SAME_INTENT_JACCARD = 0.5;
 const REJECTED_EDITS_LIMIT = 20;
+
+/**
+ * The pieces by their person and key alone: the prompt hashes a label keeps
+ * are for retraction (`dreamerEvidence.retract`), not for the Curator.
+ */
+function refsOf(pieces: DreamerPieceRef[]): DreamerPieceRef[] {
+  return pieces.map(({ userId, pieceKey }) => ({ userId, pieceKey }));
+}
 
 function sameRepo(
   column: typeof schema.dreamerLabelsTable.canonicalRepo,

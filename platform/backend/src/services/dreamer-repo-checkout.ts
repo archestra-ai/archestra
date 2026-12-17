@@ -5,6 +5,7 @@ import {
   chmod,
   lstat,
   mkdir,
+  mkdtemp,
   readdir,
   readFile,
   rename,
@@ -12,6 +13,7 @@ import {
   stat,
   utimes,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { getGithubWebOrigin } from "@archestra/shared";
 import config from "@/config";
@@ -78,9 +80,10 @@ const HISTORY_DEPTH = 50;
  * the backend at an internal service or spend the App's access. Without
  * `commitSha`, the default branch's commit is checked out; a run that
  * resumes passes the commit it pinned. Read without a token, a pinned
- * commit is served from the cache only after the remote answers
- * anonymously, so losing the App's access also ends reading what it
- * cloned.
+ * commit is served from the cache only after the remote hands out that
+ * exact commit anonymously, so losing the App's access also ends reading
+ * what it cloned. Git runs with none of the host's configuration or
+ * credentials (`isolatedGitEnv`).
  */
 export async function materializeRepoCheckout(
   params: {
@@ -92,6 +95,8 @@ export async function materializeRepoCheckout(
   options: {
     cacheDir?: string;
     cacheMaxBytes?: number;
+    /** The most a clone may take while it is built; half the cache by default. */
+    stagingMaxBytes?: number;
     /** Tests clone from a local repository instead of the host. */
     remoteUrlOf?: (remote: RepoRemote) => string;
   } = {},
@@ -140,23 +145,20 @@ export async function materializeRepoCheckout(
   }
 
   const url = (options.remoteUrlOf ?? defaultRemoteUrl)(remote);
-  const git = gitRunner(token);
+  const git = gitRunner(token, url);
   const pinned =
     params.commitSha !== undefined && COMMIT_SHA.test(params.commitSha)
       ? params.commitSha
       : null;
   let commitSha: string;
   try {
-    // A token proves access already; without one, the remote must answer.
-    const head =
-      pinned !== null && token !== null
-        ? pinned
-        : parseHeadSha(
-            await git(["ls-remote", "--symref", "--", url, "HEAD"], {
-              timeoutMs: LS_REMOTE_TIMEOUT_MS,
-            }),
-          );
-    commitSha = pinned ?? head;
+    commitSha =
+      pinned ??
+      parseHeadSha(
+        await git(["ls-remote", "--symref", "--", url, "HEAD"], {
+          timeoutMs: LS_REMOTE_TIMEOUT_MS,
+        }),
+      );
   } catch (error) {
     // Anonymous GitHub answers a private or missing repository alike: it
     // asks for credentials.
@@ -169,17 +171,25 @@ export async function materializeRepoCheckout(
     return abstain("clone_failed");
   }
 
+  const maxBytes = options.cacheMaxBytes ?? config.dreamer.repoCacheMaxBytes;
   try {
     return await checkoutAt({
       cacheDir: options.cacheDir ?? config.dreamer.repoCacheDir,
-      maxBytes: options.cacheMaxBytes ?? config.dreamer.repoCacheMaxBytes,
+      maxBytes,
+      stagingMaxBytes: options.stagingMaxBytes ?? Math.floor(maxBytes / 2),
       repo,
       url,
       commitSha,
+      // A token proves access already. Without one, a pinned commit cached
+      // through the App, or under a name since reused, is served only once
+      // the remote hands out that exact commit anonymously.
+      proveAnonymously: pinned !== null && token === null,
       token,
       git,
     });
   } catch (error) {
+    if (error instanceof GitError && error.authRequired)
+      return abstain("private_no_access");
     logger.warn(
       { err: error, organizationId, repo, commitSha },
       "[dreamer] Could not check out the repository",
@@ -198,6 +208,7 @@ const LS_REMOTE_TIMEOUT_MS = 30_000;
 const FETCH_TIMEOUT_MS = 5 * 60_000;
 const LOCAL_GIT_TIMEOUT_MS = 60_000;
 const MAX_STDERR_BYTES = 64 * 1024;
+const GROWTH_CHECK_MS = 2_000;
 const REPO_TOKEN_PERMISSIONS = {
   contents: "read",
   metadata: "read",
@@ -215,7 +226,11 @@ type GithubApp = {
 
 type GitRun = (
   args: string[],
-  options: { timeoutMs: number },
+  options: {
+    timeoutMs: number;
+    /** Checked while git runs: true stops it. */
+    exceeds?: () => Promise<boolean>;
+  },
 ) => Promise<string>;
 
 function abstain(reason: RepoAbstainReason): RepoAbstain {
@@ -343,9 +358,11 @@ function parseHeadSha(lsRemote: string): string {
 async function checkoutAt(params: {
   cacheDir: string;
   maxBytes: number;
+  stagingMaxBytes: number;
   repo: CanonicalRepo;
   url: string;
   commitSha: string;
+  proveAnonymously: boolean;
   token: string | null;
   git: GitRun;
 }): Promise<RepoCheckout> {
@@ -355,20 +372,28 @@ async function checkoutAt(params: {
     createHash("sha256").update(params.repo).digest("hex").slice(0, 32),
   );
   const repoRoot = join(repoDir, commitSha);
-  // Leased before the existence check, so an eviction cannot slip between.
-  const trim = () =>
-    evictOverBudget(params.cacheDir, params.maxBytes).catch((error) =>
+  const trim = (maxBytes: number) =>
+    evictOverBudget(params.cacheDir, maxBytes).catch((error) =>
       logger.warn({ err: error }, "[dreamer] Could not trim the repo cache"),
     );
+  // Leased before the existence check, so an eviction cannot slip between.
   // The last release trims too: a leased checkout may have kept the cache
   // over its bound.
-  const release = leaseCheckout(repoRoot, () => void trim());
+  const release = leaseCheckout(repoRoot, () => void trim(params.maxBytes));
   try {
-    await ensureCheckout({ ...params, repoDir, repoRoot });
+    await ensureCheckout({
+      ...params,
+      repoDir,
+      repoRoot,
+      // A clone's room is made before it starts: the cache and the clone
+      // being built stay within the bound together.
+      beforeClone: () =>
+        trim(Math.max(0, params.maxBytes - params.stagingMaxBytes)),
+    });
     // Recency for the cache's eviction order.
     const now = new Date();
     await utimes(repoRoot, now, now);
-    await trim();
+    await trim(params.maxBytes);
     return { kind: "checkout", repoRoot, commitSha, release };
   } catch (error) {
     release();
@@ -380,18 +405,33 @@ async function ensureCheckout(
   params: Parameters<typeof checkoutAt>[0] & {
     repoDir: string;
     repoRoot: string;
+    beforeClone: () => Promise<void>;
   },
 ): Promise<void> {
   const { commitSha, repoDir, repoRoot } = params;
-  if (await isDirectory(repoRoot)) return;
+  const cached = await isDirectory(repoRoot);
+  if (cached && !params.proveAnonymously) return;
+  if (!cached) await params.beforeClone();
   await mkdir(repoDir, { recursive: true });
-  const staging = join(
-    repoDir,
-    `.${commitSha}.${randomBytes(6).toString("hex")}`,
-  );
+  const staging = join(repoDir, `.${commitSha}.${randomSuffix()}`);
   building.add(staging);
   try {
-    await clone({ ...params, directory: staging });
+    if (cached) {
+      // The commit, to depth one, into an empty store: the remote serves it
+      // anonymously, or the cached tree is not read.
+      await fetchCommit({
+        ...params,
+        directory: staging,
+        depth: 1,
+        maxBytes: params.stagingMaxBytes,
+      });
+      return;
+    }
+    await clone({
+      ...params,
+      directory: staging,
+      maxBytes: params.stagingMaxBytes,
+    });
     // Read-only before the rename: a checkout under its key is never writable.
     await makeReadOnly(staging);
     try {
@@ -405,7 +445,13 @@ async function ensureCheckout(
   }
 }
 
-/** Checkouts some scope of this process is reading, by root. */
+/**
+ * Checkouts some scope of this process is reading, by root. Leases are
+ * process-local, so the cache directory must belong to one process (by
+ * default it is in the process's temp directory):
+ * `ARCHESTRA_DREAMER_REPO_CACHE_DIR` shared between processes would let
+ * one evict a checkout another still reads.
+ */
 const leases = new Map<string, number>();
 /** Clones this process is building, by staging directory. */
 const building = new Set<string>();
@@ -413,10 +459,18 @@ const building = new Set<string>();
 const checkoutBytes = new Map<string, number>();
 /**
  * Older than any clone could take (fetch plus local steps), a staging or
- * evicting directory was left by a process that died, here or in another
- * worker sharing the cache.
+ * evicting directory was left by a process that died, such as this
+ * container's process before a restart.
  */
 const ABANDONED_AFTER_MS = 3 * FETCH_TIMEOUT_MS;
+/** The names the cache gives: repository folders, then what is in them. */
+const REPO_DIR_NAME = /^[0-9a-f]{32}$/;
+const STAGING_NAME = /^\.[0-9a-f]{40}\.[0-9a-f]{12}$/;
+const EVICTING_NAME = /^\.evicting\.[0-9a-f]{12}$/;
+
+function randomSuffix(): string {
+  return randomBytes(6).toString("hex");
+}
 
 function leaseCheckout(root: string, onLastRelease: () => void): () => void {
   leases.set(root, (leases.get(root) ?? 0) + 1);
@@ -437,21 +491,27 @@ function leaseCheckout(root: string, onLastRelease: () => void): () => void {
 /**
  * Removes the least recently used checkouts until the cache fits `maxBytes`,
  * skipping the ones leased. Leased checkouts may keep it above the bound.
+ * Only what the cache named is touched: the folder may hold other things.
  */
 async function evictOverBudget(
   cacheDir: string,
   maxBytes: number,
 ): Promise<void> {
   const cached: { root: string; usedAtMs: number; bytes: number }[] = [];
-  for (const repoEntry of await readdir(cacheDir, { withFileTypes: true })) {
-    if (!repoEntry.isDirectory()) continue;
+  const repoEntries = await readdir(cacheDir, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  for (const repoEntry of repoEntries) {
+    if (!repoEntry.isDirectory() || !REPO_DIR_NAME.test(repoEntry.name))
+      continue;
     const repoDir = join(cacheDir, repoEntry.name);
     for (const entry of await readdir(repoDir, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       const root = join(repoDir, entry.name);
-      // Staging and evicting directories are dot-prefixed; only complete
-      // checkouts are named by sha.
-      if (!COMMIT_SHA.test(entry.name)) {
+      if (STAGING_NAME.test(entry.name) || EVICTING_NAME.test(entry.name)) {
         if (await isAbandoned(root))
           await removeTree(root).catch((error) =>
             logger.warn(
@@ -461,6 +521,7 @@ async function evictOverBudget(
           );
         continue;
       }
+      if (!COMMIT_SHA.test(entry.name)) continue;
       let bytes = checkoutBytes.get(root);
       if (bytes === undefined) {
         bytes = await treeBytes(root);
@@ -497,10 +558,7 @@ async function treeBytes(root: string): Promise<number> {
 async function removeCheckout(root: string): Promise<void> {
   // Renamed first, so a crash mid-removal never leaves a partial checkout
   // under its cache key.
-  const doomed = join(
-    dirname(root),
-    `.evicting.${randomBytes(6).toString("hex")}`,
-  );
+  const doomed = join(dirname(root), `.evicting.${randomSuffix()}`);
   await rename(root, doomed);
   await removeTree(doomed);
 }
@@ -530,7 +588,8 @@ async function removeTree(root: string): Promise<void> {
  * A detached working tree at `commitSha` with the last `HISTORY_DEPTH`
  * commits and all their blobs, so the agent reads history offline. The
  * token travels only in the environment of the fetch, never in the
- * repository's config.
+ * repository's config. A clone that would grow past `maxBytes` stops:
+ * the fetch when its objects do, the checkout before it starts.
  */
 async function clone(params: {
   directory: string;
@@ -538,29 +597,24 @@ async function clone(params: {
   commitSha: string;
   token: string | null;
   git: GitRun;
+  maxBytes: number;
 }): Promise<void> {
-  const { directory, git } = params;
+  const { directory, git, maxBytes } = params;
   const local = { timeoutMs: LOCAL_GIT_TIMEOUT_MS };
-  await git(["init", "--quiet", directory], local);
-  await git(
-    [
-      "-C",
-      directory,
-      "-c",
-      "protocol.version=2",
-      "-c",
-      "gc.auto=0",
-      "-c",
-      "maintenance.auto=false",
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      `--depth=${HISTORY_DEPTH}`,
-      params.url,
-      params.commitSha,
-    ],
-    { timeoutMs: FETCH_TIMEOUT_MS },
+  await fetchCommit({ ...params, depth: HISTORY_DEPTH });
+  const listing = await git(
+    ["-C", directory, "ls-tree", "-r", "-l", "-z", params.commitSha],
+    local,
   );
+  const treeSize = listing
+    .split("\0")
+    .reduce(
+      (sum, line) =>
+        sum + (Number(/^\S+ blob \S+\s+(\d+)\t/.exec(line)?.[1]) || 0),
+      0,
+    );
+  if ((await treeBytes(directory)) + treeSize > maxBytes)
+    throw new Error("The checkout would exceed the cache's room for a clone");
   await git(
     [
       "-C",
@@ -580,6 +634,45 @@ async function clone(params: {
     /extraheader/i.test(gitConfig)
   )
     throw new Error("The clone's git config holds a credential");
+}
+
+/** A new repository in `directory` holding `commitSha` to `depth`, from `url`. */
+async function fetchCommit(params: {
+  directory: string;
+  url: string;
+  commitSha: string;
+  git: GitRun;
+  depth: number;
+  maxBytes?: number;
+}): Promise<void> {
+  const { directory, git, maxBytes } = params;
+  await git(["init", "--quiet", directory], {
+    timeoutMs: LOCAL_GIT_TIMEOUT_MS,
+  });
+  await git(
+    [
+      "-C",
+      directory,
+      "-c",
+      "protocol.version=2",
+      "-c",
+      "gc.auto=0",
+      "-c",
+      "maintenance.auto=false",
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      `--depth=${params.depth}`,
+      params.url,
+      params.commitSha,
+    ],
+    {
+      timeoutMs: FETCH_TIMEOUT_MS,
+      ...(maxBytes === undefined
+        ? {}
+        : { exceeds: async () => (await treeBytes(directory)) > maxBytes }),
+    },
+  );
 }
 
 /** The agent reads the checkout; nothing writes to it once cached. */
@@ -620,47 +713,125 @@ class GitError extends Error {
 }
 
 /**
- * Runs git with the host's GIT_* settings removed and no prompt. With a
- * token, every command sends it as a basic-auth header through git's
- * environment config, which neither the process list nor `.git/config`
- * shows.
+ * The environment of every git the dreamer runs: the host's own git setup
+ * (system and global config, `insteadOf` rewrites, credential helpers, SSH
+ * agents and askpass programs) is out of reach, so git reads only what
+ * `config` lists and contacts only remotes of `protocols`, by default
+ * none. A HOME of its own, empty and read-only, holds nothing for git to
+ * find.
  */
-function gitRunner(token: string | null): GitRun {
+export async function isolatedGitEnv(params: {
+  config?: ReadonlyArray<readonly [key: string, value: string]>;
+  protocols?: readonly string[];
+}): Promise<NodeJS.ProcessEnv> {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env))
-    if (!key.startsWith("GIT_")) env[key] = value;
+    if (!/^(GIT_|SSH_)/.test(key)) env[key] = value;
+  const home = await emptyHome();
+  const config: Array<readonly [string, string]> = [
+    // An empty value clears any helper configured before it.
+    ["credential.helper", ""],
+    ["core.fsmonitor", "false"],
+    ["protocol.allow", "never"],
+    ...(params.protocols ?? []).map(
+      (protocol) => [`protocol.${protocol}.allow`, "always"] as const,
+    ),
+    ...(params.config ?? []),
+  ];
   Object.assign(env, {
+    HOME: home,
+    XDG_CONFIG_HOME: home,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_ATTR_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
     GIT_ASKPASS: "true",
+    GIT_SSH_COMMAND: "false",
+    GIT_NO_LAZY_FETCH: "1",
     LC_ALL: "C",
+    GIT_CONFIG_COUNT: String(config.length),
   });
-  if (token)
-    Object.assign(env, {
-      GIT_CONFIG_COUNT: "1",
-      GIT_CONFIG_KEY_0: "http.extraHeader",
-      GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
-    });
-  return (args, options) =>
-    new Promise((resolve, reject) => {
+  config.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  return env;
+}
+
+let home: Promise<string> | undefined;
+
+function emptyHome(): Promise<string> {
+  home ??= (async () => {
+    const dir = await mkdtemp(join(tmpdir(), "archestra-dreamer-git-home-"));
+    await chmod(dir, 0o500);
+    return dir;
+  })();
+  return home;
+}
+
+/**
+ * Runs git in `isolatedGitEnv`, contacting only `url`'s protocol, with no
+ * prompt. With a token, every command sends it as a basic-auth header
+ * through git's environment config, which neither the process list nor
+ * `.git/config` shows.
+ */
+function gitRunner(token: string | null, url: string): GitRun {
+  const protocol = new URL(url).protocol.replace(/:$/, "");
+  const env = isolatedGitEnv({
+    protocols: [protocol],
+    config: token
+      ? [
+          [
+            "http.extraHeader",
+            `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+          ],
+        ]
+      : [],
+  });
+  return async (args, options) => {
+    const childEnv = await env;
+    return new Promise((resolve, reject) => {
       const child = spawn("git", args, {
-        env,
+        env: childEnv,
         stdio: ["ignore", "pipe", "pipe"],
       });
       const stdout: Buffer[] = [];
       let stderr = "";
+      let exceeded = false;
       const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs);
+      const { exceeds } = options;
+      const watch = exceeds
+        ? setInterval(() => {
+            void exceeds().then(
+              (over) => {
+                if (!over) return;
+                exceeded = true;
+                child.kill("SIGKILL");
+              },
+              () => {},
+            );
+          }, GROWTH_CHECK_MS)
+        : undefined;
+      const stop = () => {
+        clearTimeout(timer);
+        clearInterval(watch);
+      };
       child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => {
         if (stderr.length < MAX_STDERR_BYTES) stderr += chunk.toString("utf8");
       });
       child.once("error", (error) => {
-        clearTimeout(timer);
+        stop();
         reject(error);
       });
       child.once("close", (code, signal) => {
-        clearTimeout(timer);
+        stop();
         if (code === 0) {
           resolve(Buffer.concat(stdout).toString("utf8"));
+          return;
+        }
+        if (exceeded) {
+          reject(new Error("The clone exceeded the cache's room for it"));
           return;
         }
         const detail = (
@@ -676,4 +847,5 @@ function gitRunner(token: string | null): GitRun {
         );
       });
     });
+  };
 }

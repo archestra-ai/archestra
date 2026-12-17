@@ -48,6 +48,8 @@ ALTER TABLE "dreamer_miner_batches" ADD CONSTRAINT "dreamer_miner_batches_llm_ap
 ALTER TABLE "dreamer_tombstones" ADD CONSTRAINT "dreamer_tombstones_organization_id_organization_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organization"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_tombstones" ADD CONSTRAINT "dreamer_tombstones_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "dreamer_miner_batches_org_idx" ON "dreamer_miner_batches" USING btree ("organization_id");--> statement-breakpoint
+CREATE INDEX "dreamer_records_session_class_idx" ON "dreamer_records" USING btree ("organization_id","user_id",regexp_replace("session_id", '(-c[0-9]+)+$', ''));--> statement-breakpoint
+CREATE INDEX "dreamer_tombstones_session_class_idx" ON "dreamer_tombstones" USING btree ("organization_id","user_id",regexp_replace("piece_key", '(-c[0-9]+)+$', ''));--> statement-breakpoint
 ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_grouper_model_id_models_id_fk" FOREIGN KEY ("grouper_model_id") REFERENCES "public"."models"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "dreamer_settings" ADD CONSTRAINT "dreamer_settings_github_app_config_id_credential_definitions_id_fk" FOREIGN KEY ("github_app_config_id") REFERENCES "public"."credential_definitions"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 -- A deleted record tombstones its piece, with the hashes of its prompts, so
@@ -135,7 +137,8 @@ SET "citations" = coalesce((
       ) s
     ),
     'day', r."day"::text,
-    'contentHash', null::text
+    'contentHash', null::text,
+    'promptHashes', to_jsonb(r."prompt_hashes")
   ) ORDER BY r."user_id", r."session_id")
   FROM "dreamer_records" r
   WHERE r."id" IN (
@@ -151,12 +154,13 @@ SET "citations" = coalesce((
 ), '[]'::jsonb)
 WHERE p."citations" IS NULL;--> statement-breakpoint
 -- 5: an insight label keeps the pieces its insight cites, each with its
--- person: {userId, pieceKey}, sorted.
+-- person and the hashes of its prompts (null: unknown):
+-- {userId, pieceKey, promptHashes}, sorted.
 UPDATE "dreamer_labels" l
 SET "pieces" = coalesce((
   SELECT jsonb_agg(d.piece ORDER BY d.piece)
   FROM (
-    SELECT DISTINCT jsonb_build_object('userId', r."user_id", 'pieceKey', r."session_id") AS piece
+    SELECT DISTINCT jsonb_build_object('userId', r."user_id", 'pieceKey', r."session_id", 'promptHashes', to_jsonb(r."prompt_hashes")) AS piece
     FROM "dreamer_insight_entries" ie
     JOIN "dreamer_records" r ON r."id" = ie."record_id"
     WHERE ie."insight_id" = l."target_id"

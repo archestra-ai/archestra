@@ -306,9 +306,11 @@ pub struct CorpusStats {
     pub uploaders: u32,
 }
 
-/// Evidence a person dismissed: drafts for the same repo, kind and (when set) destination
-/// whose citations are at least half dismissed pieces are suppressed, so citing a few of a
-/// dismissed set does not dodge it. The host passes the scope's own.
+/// Evidence a person dismissed (D48): a draft for the same repo and kind is suppressed when its
+/// citations and the dismissed pieces have a Jaccard index of at least 1/2 (D25), wherever it
+/// goes, or, for a dismissal of that very destination, when at least half its citations are
+/// dismissed pieces, so citing a few of a dismissed set does not dodge it. The host passes the
+/// scope's own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DismissedIntent {
     pub canonical_repo: Option<CanonicalRepo>,
@@ -787,10 +789,9 @@ pub fn resolve(
     let dismissed = ctx.dismissals.iter().any(|d| {
         d.canonical_repo == canonical
             && place.role.admits(d.kind)
-            && d.destination
-                .as_ref()
-                .is_none_or(|x| x == &place.destination)
-            && mostly_dismissed(&cited, &d.pieces)
+            && (same_intent(&cited, &d.pieces)
+                || (d.destination.as_ref() == Some(&place.destination)
+                    && mostly_dismissed(&cited, &d.pieces)))
     });
     let input = EligibilityInput {
         repo: repo_evidence,
@@ -950,10 +951,14 @@ fn repo_checkout<'a>(
 /// Follow symlinked aliases, of the file or of a folder above it, to the physical file, so
 /// aliases share one ledger and intent.
 pub(crate) fn physical(checkout: &Checkout, path: RepoPath) -> RepoPath {
+    follow_links(&checkout.symlinks, path)
+}
+
+pub(crate) fn follow_links(symlinks: &BTreeMap<RepoPath, RepoPath>, path: RepoPath) -> RepoPath {
     let mut path = path;
     for _ in 0..MAX_ALIAS_HOPS {
         let linked = std::iter::successors(Some(path.clone()), RepoPath::parent)
-            .find_map(|p| checkout.symlinks.get(&p).map(|target| (p, target)));
+            .find_map(|p| symlinks.get(&p).map(|target| (p, target)));
         let Some((link, target)) = linked else {
             break;
         };
@@ -1064,8 +1069,15 @@ fn frozen_base(place: &Place, ctx: &BatchContext) -> Result<Base, Abstain> {
     }
 }
 
-/// `|cited ∩ dismissed| / |cited| >= 1/2`. It is never below the Jaccard index of the two sets,
-/// so every draft Jaccard >= 1/2 caught is still caught, and a subset of a dismissed set is too.
+/// D25: the Jaccard index of the cited and the dismissed pieces is at least 1/2. The host's
+/// `sameIntentByPieces` is the same rule.
+fn same_intent(cited: &BTreeSet<&PieceKey>, dismissed: &BTreeSet<PieceKey>) -> bool {
+    let inter = dismissed.iter().filter(|k| cited.contains(k)).count();
+    let union = cited.len() + dismissed.len() - inter;
+    union > 0 && 2 * inter >= union
+}
+
+/// `|cited ∩ dismissed| / |cited| >= 1/2`: a subset of a dismissed set, however small.
 fn mostly_dismissed(cited: &BTreeSet<&PieceKey>, dismissed: &BTreeSet<PieceKey>) -> bool {
     let inter = dismissed.iter().filter(|k| cited.contains(k)).count();
     inter > 0 && 2 * inter >= cited.len()
@@ -1333,7 +1345,7 @@ fn verify_grounding(
         fresh.role,
         TargetRole::RepoRuleFile | TargetRole::PersonalRule
     );
-    let added = always_on.then(|| normalize_fact(&edits_text(&draft.edits)));
+    let added = always_on.then(|| normalize_fact(&changed_lines(fresh.base.text(), &draft.edits)));
     let personal = matches!(fresh.destination, Destination::Personal { .. });
     // With no repository to read, a personal draft's facts come from its cited sessions.
     let in_evidence = |value: &str| {
@@ -1357,8 +1369,10 @@ fn verify_grounding(
         }
         let in_base = contains_token(&base, &value);
         let documented = ctx.documented.contains(&value);
-        let known = match g.kind {
-            GroundingKind::Path => path_known(&value, fresh, ctx),
+        // A path or a skill is in the inventory or it is not: a doc that names one may be stale.
+        // With no repository to list, a person's own sessions show the paths they work with.
+        let verified = match g.kind {
+            GroundingKind::Path => path_known(&value, fresh, ctx) || in_evidence(&value),
             GroundingKind::Skill => skill_known(&value, fresh, ctx),
             GroundingKind::Command
             | GroundingKind::Script
@@ -1366,17 +1380,21 @@ fn verify_grounding(
             | GroundingKind::Flag
             | GroundingKind::Table
             | GroundingKind::Route => {
-                ctx.checkout
-                    .as_ref()
-                    .is_some_and(|c| c.facts.contains(&value))
+                documented
+                    || in_base
+                    || ctx
+                        .checkout
+                        .as_ref()
+                        .is_some_and(|c| c.facts.contains(&value))
                     || in_evidence(&value)
             }
         };
-        if !(known || documented || in_base) {
+        if !verified {
             return Err(unverified());
         }
-        novel |=
-            !(documented || in_base) && added.as_deref().is_some_and(|a| contains_token(a, &value));
+        novel |= !(documented || in_base)
+            && !bare_folder(g, &value, ctx)
+            && added.as_deref().is_some_and(|a| contains_token(a, &value));
     }
     match (always_on, novel) {
         (true, false) => Err(Rejected::AlreadyDocumented),
@@ -1384,17 +1402,43 @@ fn verify_grounding(
     }
 }
 
-/// The text the edits add: appends and replacements. Reference files go with a new skill
-/// only, never into a rule file, so they never make a fact novel.
-fn edits_text(edits: &[Edit]) -> String {
+/// The lines the edits leave changed in `base`: an append's text, a replacement with the rest
+/// of the anchor's lines around it, so a fact counts only as the edited file reads (`pnpm test`
+/// put in `pnpm lint:e2e` reads `pnpm test:e2e`).
+/// Reference files go with a new skill only, never into a rule file, so they never make a fact
+/// novel.
+fn changed_lines(base: &str, edits: &[Edit]) -> String {
+    let line_start = |at: usize| base[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = |at: usize| base[at..].find('\n').map_or(base.len(), |i| at + i);
     edits
         .iter()
         .map(|e| match e {
-            Edit::Replace { with, .. } => with.as_str(),
-            Edit::Append { text } => text.as_str(),
+            Edit::Replace { anchor, with } => match base.find(anchor.as_str()) {
+                Some(at) => {
+                    let end = at + anchor.len();
+                    format!(
+                        "{}{with}{}",
+                        &base[line_start(at)..at],
+                        &base[end..line_end(end)]
+                    )
+                }
+                None => with.clone(),
+            },
+            Edit::Append { text } => text.clone(),
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A path that is one bare name of a folder, such as `src` or `docs/`: every repository has
+/// some, and a line that names one states no fact of this one.
+fn bare_folder(g: &Grounding, value: &str, ctx: &BatchContext) -> bool {
+    matches!(g.kind, GroundingKind::Path)
+        && !value.contains('/')
+        && !ctx.checkout.as_ref().is_some_and(|c| {
+            RepoPath::parse(value)
+                .is_some_and(|p| c.files.contains(&p) || c.symlinks.contains_key(&p))
+        })
 }
 
 /// Fewer characters than this match almost any file, so such a value verifies nothing; the
@@ -2409,6 +2453,92 @@ mod tests {
 
     /// A rule file is always-on: a setup line there must say something new as much as a rule.
     #[test]
+    fn a_stale_mention_never_stands_for_a_missing_path() {
+        let ctx = BatchContext {
+            documented: BTreeSet::from(["scripts/legacy.sh".to_owned()]),
+            ..ctx()
+        };
+        let d = ProposalDraft {
+            grounding: ground(GroundingKind::Path, "scripts/legacy.sh"),
+            ..draft(
+                ChangeKind::Setup,
+                repo_file(".gitignore"),
+                append("scripts/legacy.sh.log\n"),
+            )
+        };
+        assert!(matches!(
+            route(&d, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::UnverifiedGrounding { .. })
+        ));
+    }
+
+    #[test]
+    fn a_bare_folder_name_is_no_new_fact() {
+        let mut ctx = ctx();
+        if let Some(c) = ctx.checkout.as_mut() {
+            c.files.insert(rp("src/main.rs"));
+        }
+        let folder = ProposalDraft {
+            grounding: ground(GroundingKind::Path, "src/"),
+            ..draft(
+                ChangeKind::Rule,
+                repo_file("AGENTS.md"),
+                append("Keep the code in `src`.\n"),
+            )
+        };
+        assert_eq!(
+            route(&folder, &mut SinkLedger::default(), &ctx),
+            Err(Rejected::AlreadyDocumented)
+        );
+        let file = ProposalDraft {
+            grounding: ground(GroundingKind::Path, "src/main.rs"),
+            edits: append("Start reading at `src/main.rs`.\n"),
+            ..folder
+        };
+        assert!(route(&file, &mut SinkLedger::default(), &ctx).is_ok());
+    }
+
+    #[test]
+    fn a_fact_counts_as_the_edited_line_reads() {
+        let mut ctx = ctx();
+        ctx.frozen[0] = frozen(
+            "AGENTS.md",
+            "# Agents\n\nRun `pnpm lint:e2e` before a merge.\n",
+        );
+        if let Some(c) = ctx.checkout.as_mut() {
+            c.facts.insert("pnpm test".to_owned());
+        }
+        let rule = |anchor: &str, with: &str| ProposalDraft {
+            grounding: ground(GroundingKind::Command, "pnpm test"),
+            ..draft(
+                ChangeKind::Rule,
+                repo_file("AGENTS.md"),
+                vec![Edit::Replace {
+                    anchor: anchor.into(),
+                    with: with.into(),
+                }],
+            )
+        };
+        // The line reads `pnpm test:e2e`: no `pnpm test` in it.
+        assert_eq!(
+            route(
+                &rule("pnpm lint", "pnpm test"),
+                &mut SinkLedger::default(),
+                &ctx
+            ),
+            Err(Rejected::AlreadyDocumented)
+        );
+        assert!(
+            route(
+                &rule("`pnpm lint:e2e`", "`pnpm test`"),
+                &mut SinkLedger::default(),
+                &ctx
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
     fn whatever_goes_into_a_rule_file_must_be_new() {
         let ctx = ctx();
         let setup = |target: &str| ProposalDraft {
@@ -2427,12 +2557,16 @@ mod tests {
     }
 
     #[test]
-    fn citing_a_few_dismissed_pieces_is_still_dismissed() {
-        let dismissed = |pieces: &[&str]| BatchContext {
+    fn a_dismissal_takes_a_jaccard_half_or_half_the_citations_on_its_own_destination() {
+        let gitignore = Destination::Repo {
+            repo: repo(),
+            path: rp(".gitignore"),
+        };
+        let dismissed = |pieces: &[&str], destination: Option<Destination>| BatchContext {
             dismissals: vec![DismissedIntent {
                 canonical_repo: Some(repo()),
                 kind: ChangeKind::Setup,
-                destination: None,
+                destination,
                 pieces: keyset(pieces),
             }],
             ..ctx()
@@ -2446,17 +2580,64 @@ mod tests {
                 append(".worktrees/\n"),
             )
         };
-        // 2 of 6 dismissed pieces: Jaccard 1/3, but every cited piece was dismissed.
-        let six = dismissed(&["a1", "b1", "x1", "x2", "x3", "x4"]);
-        assert_eq!(
-            abstained(route(&d(&["a1", "b1"]), &mut SinkLedger::default(), &six)),
-            Abstain::Ineligible {
-                reason: IneligibleReason::Dismissed
-            }
+        let suppressed = |r| {
+            abstained(r)
+                == Abstain::Ineligible {
+                    reason: IneligibleReason::Dismissed,
+                }
+        };
+        let six = ["a1", "b1", "x1", "x2", "x3", "x4"];
+        // Every cited piece dismissed, Jaccard 2/6: only a dismissal of this destination holds.
+        assert!(suppressed(route(
+            &d(&["a1", "b1"]),
+            &mut SinkLedger::default(),
+            &dismissed(&six, Some(gitignore.clone()))
+        )));
+        assert!(
+            route(
+                &d(&["a1", "b1"]),
+                &mut SinkLedger::default(),
+                &dismissed(&six, None)
+            )
+            .is_ok()
         );
-        // One dismissed piece of three cited is new evidence.
-        let one = dismissed(&["a1", "x1"]);
-        assert!(route(&d(&["a1", "a2", "b1"]), &mut SinkLedger::default(), &one).is_ok());
+        let elsewhere = Destination::Repo {
+            repo: repo(),
+            path: rp("Makefile"),
+        };
+        assert!(
+            route(
+                &d(&["a1", "b1"]),
+                &mut SinkLedger::default(),
+                &dismissed(&six, Some(elsewhere))
+            )
+            .is_ok()
+        );
+        // Jaccard {a1,a2,b1} vs {a1,a2,x9} = 2/4 holds with no destination named, and for a
+        // dismissal of another destination too.
+        assert!(suppressed(route(
+            &d(&["a1", "a2", "b1"]),
+            &mut SinkLedger::default(),
+            &dismissed(&["a1", "a2", "x9"], None)
+        )));
+        let makefile = Destination::Repo {
+            repo: repo(),
+            path: rp("Makefile"),
+        };
+        assert!(suppressed(route(
+            &d(&["a1", "a2", "b1"]),
+            &mut SinkLedger::default(),
+            &dismissed(&["a1", "a2", "x9"], Some(makefile))
+        )));
+        // One dismissed piece of three cited is new evidence, on that destination too.
+        assert!(
+            route(
+                &d(&["a1", "a2", "b1"]),
+                &mut SinkLedger::default(),
+                &dismissed(&["a1", "x1"], Some(gitignore))
+            )
+            .is_ok()
+        );
     }
 
     #[test]

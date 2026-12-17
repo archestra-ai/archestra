@@ -130,7 +130,12 @@ export async function advanceMinerBatch(params: {
   /** The worker shuts down: the step stops before its next write. */
   signal: AbortSignal;
 }): Promise<
-  | { done: true; settled: Record<string, MinerSessionOutcome | "failed"> }
+  | {
+      done: true;
+      settled: Record<string, MinerSessionOutcome | "failed">;
+      /** Why sessions went unreviewed, for the run to show; null when none did. */
+      notice: string | null;
+    }
   | { done: false; at: Date }
 > {
   const { state } = params;
@@ -140,19 +145,10 @@ export async function advanceMinerBatch(params: {
     saved = true;
     await params.save(addTokens);
   };
-  const key = await keyOf(batch);
-  const failedTooLong =
-    batch.keyFailingSince !== undefined &&
-    Date.now() - Date.parse(batch.keyFailingSince) > KEY_FAILING_FOR_MS;
-  if (key === "unknown" && !failedTooLong) {
-    if (noteKey(batch, "failing")) await save();
-    else await params.heartbeat();
-    return { done: false, at: new Date(Date.now() + MIN_POLL_MS) };
-  }
-  if (key === "gone" || key === "unknown" || failedTooLong) {
-    // The key that sent the batches is gone, reaches another account now,
-    // or has failed too long: nothing more can be sent or read. The rows
-    // stay, for `deleteOrphanMinerBatches` to delete the batches later.
+  // The key that sent the batches is gone, reaches another account now,
+  // or has failed too long: nothing more can be sent or read. The rows
+  // stay, for `deleteOrphanMinerBatches` to delete the batches later.
+  const giveUp = async (why: "gone" | "failing") => {
     for (const slot of batch.slots) {
       switch (slot.status) {
         case "intent":
@@ -166,7 +162,36 @@ export async function advanceMinerBatch(params: {
     }
     batch.deletes = [];
     await save();
-    return { done: true, settled: settledOf(batch) };
+    const result = settledOf(batch);
+    const failed = Object.values(result).filter((o) => o === "failed").length;
+    logger.warn(
+      {
+        organizationId: params.organizationId,
+        runId: params.runId,
+        why,
+        failed,
+      },
+      "[dreamer] The Miner's batches were given up: their key cannot read them",
+    );
+    return {
+      done: true as const,
+      settled: result,
+      notice:
+        failed === 0
+          ? null
+          : `The Miner could not finish ${failed} sessions: the API key that sent its batches ${why === "gone" ? "was removed or now reaches another account" : "was refused for over two hours"}`,
+    };
+  };
+  const key = await keyOf(batch);
+  if (key === "gone") return giveUp("gone");
+  // Only a key that fails now, after the limit, ends the batches: a worker
+  // that was away that long still finds a key that works.
+  if (key === "unknown") {
+    const noted = noteKey(batch, "failing");
+    if (keyFailedTooLong(batch)) return giveUp("failing");
+    if (noted) await save();
+    else await params.heartbeat();
+    return { done: false, at: new Date(Date.now() + MIN_POLL_MS) };
   }
   const step = new Step({
     ...params,
@@ -197,11 +222,13 @@ export async function advanceMinerBatch(params: {
     }
   }
   await step.deleteKept();
-  if (noteKey(batch, step.keyRefused ? "failing" : "works")) await save();
+  const changed = noteKey(batch, step.keyRefused ? "failing" : "works");
+  if (step.keyRefused && keyFailedTooLong(batch)) return giveUp("failing");
+  if (changed) await save();
   if (!saved) await params.heartbeat();
   const waiting = batch.slots.filter((slot) => !isSettled(slot));
   if (waiting.length === 0 && batch.deletes.length === 0) {
-    return { done: true, settled: settledOf(batch) };
+    return { done: true, settled: settledOf(batch), notice: null };
   }
   return { done: false, at: nextStepAt(waiting) };
 }
@@ -564,12 +591,20 @@ class Step {
       // Only a whole list shows a candidate is the one: a part counts as a
       // look that failed.
       if (listed.coverage === "complete") {
-        found = candidatesOf(listed.batches, {
+        const candidates = candidatesOf(listed.batches, {
           models: batch.names,
           requests: slot.customIds.length,
           sentAt: new Date(slot.at),
           taken,
         });
+        // A listing without the size matches any batch of the model sent
+        // since: only finished results, every one ours, show it is this one.
+        const [only] = candidates;
+        const unproven =
+          candidates.length === 1 &&
+          only.request_counts?.total === undefined &&
+          !(await this.provenOurs(only, slot.customIds));
+        found = unproven ? [] : candidates;
       }
     } catch (error) {
       logger.warn(
@@ -600,6 +635,16 @@ class Step {
       failClosed(slot);
     }
     await save();
+  }
+
+  /** Whether `candidate` has finished with results that are all ours. */
+  private async provenOurs(
+    candidate: Batch,
+    customIds: string[],
+  ): Promise<boolean> {
+    if (!TERMINAL.has(candidate.status)) return false;
+    const results = await this.params.client.results(candidate.id);
+    return Array.isArray(results) && ownershipOf(results, customIds) === "ours";
   }
 
   /** Read a sent batch; a finished one has its results applied. */
@@ -1008,6 +1053,13 @@ async function keyOf(
     case "unknown":
       return "unknown";
   }
+}
+
+function keyFailedTooLong(batch: MinerBatch): boolean {
+  return (
+    batch.keyFailingSince !== undefined &&
+    Date.now() - Date.parse(batch.keyFailingSince) > KEY_FAILING_FOR_MS
+  );
 }
 
 /** Note whether the key works; true when that changed (to save). */

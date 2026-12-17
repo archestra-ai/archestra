@@ -1618,6 +1618,7 @@ Admins set the repositories the dreamer's curator may read on the Dreamer settin
   - Values: `process`, `sandbox`. `sandbox` also runs it in [bubblewrap](https://github.com/containers/bubblewrap) with no network and a read-only view of the repository. It needs Linux with `bwrap` installed in the worker image and user namespaces allowed. The images Archestra ships do not include `bwrap`, so `sandbox` needs a custom image that adds it. If `bwrap` cannot start, curation fails rather than run unconfined. Other values stop startup.
 - **`ARCHESTRA_DREAMER_REPO_CACHE_DIR`** - Where the dreamer keeps the read-only repository checkouts its curator reads, one per repository commit.
   - Default: `archestra-dreamer-repos` in the system temp directory. With the Helm chart's read-only root filesystem, that is the `/tmp` emptyDir. Point it at a larger volume if checkouts of big repositories fill it.
+  - Give each backend process its own directory. Processes that share one can remove a checkout while another process is reading it.
 - **`ARCHESTRA_DREAMER_REPO_CACHE_MAX_BYTES`** - The most bytes the cached repository checkouts may hold.
   - Default: `5368709120` (5 GiB). Past it, the least recently used checkouts that no curator run is reading are removed.
 

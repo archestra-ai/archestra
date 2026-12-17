@@ -1,36 +1,44 @@
 import { expect, test } from "./fixtures";
 
+// A browser's page translation re-parents text nodes into <font> wrappers.
+// React still holds the original nodes, so a text node that it later removes
+// or replaces crashes the page. The Connect page changes most of its text
+// when the app signs in: it must do so after a translation too.
+
+const SIGNED_IN = {
+  appSignedIn: true,
+  clients: [
+    {
+      clientId: "claude-code",
+      name: "Claude Code",
+      lastConnectedAt: "2026-01-02T00:00:00.000Z",
+      deviceNames: ["work-laptop"],
+      lastSeenAt: null,
+      parts: [{ part: "tools", label: "MCP gateway", state: "done" }],
+    },
+  ],
+};
+
 for (const viewport of [
   { width: 1440, height: 900 },
   { width: 375, height: 812 },
 ]) {
   for (const translation of ["reparented", "replaced"]) {
-    test(`switches agents after ${translation} translation text at ${viewport.width}px`, async ({
+    test(`shows the app as connected after ${translation} translation text at ${viewport.width}px`, async ({
       page,
+      mswControl,
     }) => {
       await page.setViewportSize(viewport);
-      await page.goto("/connection?clientId=claude-code");
+      await page.goto("/connection");
+      await expect(
+        page.getByText("Your agents and computers show up here"),
+      ).toBeVisible();
 
-      for (const label of ["Cursor", "Claude Code"]) {
-        await page.getByRole("button", { name: label, exact: true }).click();
-        await expect(
-          page.getByRole("complementary", { name: `What ${label} gets` }),
-        ).toBeVisible();
-      }
-
-      for (const [selectionIndex, label] of [
-        "Cursor",
-        "Claude Code",
-        "Cursor",
-      ].entries()) {
-        const card = page.getByRole("complementary", {
-          name: /^What .+ gets$/,
-        });
-        const wrapped = await card.evaluate((element, translation) => {
-          const heading = element.firstElementChild;
-          if (!heading) throw new Error("Agent summary has no heading");
+      const wrapped = await page
+        .locator("main")
+        .evaluate((element, translation) => {
           const walker = document.createTreeWalker(
-            heading,
+            element,
             NodeFilter.SHOW_TEXT,
           );
           const textNodes: Node[] = [];
@@ -38,7 +46,7 @@ for (const viewport of [
             const node = walker.currentNode;
             if (
               node.textContent?.trim() &&
-              !node.parentElement?.closest("font, svg")
+              !node.parentElement?.closest("font, svg, script, style")
             ) {
               textNodes.push(node);
             }
@@ -54,32 +62,29 @@ for (const viewport of [
           }
           return textNodes.length;
         }, translation);
-        if (selectionIndex === 0) expect(wrapped).toBeGreaterThan(0);
+      expect(wrapped).toBeGreaterThan(0);
 
-        await page.getByRole("button", { name: label, exact: true }).click();
+      // The app signs in: the tab that approved it tells this one.
+      await mswControl.use({
+        method: "get",
+        url: "/api/connected-clients",
+        body: SIGNED_IN,
+      });
+      await page.evaluate(() => {
+        const channel = new BroadcastChannel("connect-signal");
+        channel.postMessage({ type: "connected" });
+        channel.close();
+      });
 
-        const selectedCard = page.getByRole("complementary", {
-          name: `What ${label} gets`,
-        });
-        await expect(selectedCard).toBeVisible();
-        await expect(selectedCard.locator(":scope > span")).toHaveText(
-          `What ${label} gets`,
-        );
-        await expect(
-          selectedCard.getByRole("img", { name: `${label} logo` }),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("button", { name: label, exact: true }),
-        ).toHaveAttribute("aria-pressed", "true");
-        await expect(
-          page.getByRole("region", { name: "Connect", exact: true }),
-        ).toBeVisible();
-        await expect(page).toHaveURL(
-          new RegExp(
-            `clientId=${label === "Cursor" ? "cursor" : "claude-code"}`,
-          ),
-        );
-      }
+      await expect(
+        page.getByRole("heading", { name: "The Archestra app is connected" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Your agents" }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("row", { name: /Claude Code/ }),
+      ).toBeVisible();
     });
   }
 }

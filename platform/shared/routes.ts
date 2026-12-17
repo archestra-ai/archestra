@@ -1313,8 +1313,6 @@ export const RouteId = {
   GetConnectionHealth: "getConnectionHealth",
   RenderStartupGuard: "renderStartupGuard",
   GetConnectedClients: "getConnectedClients",
-  DisconnectConnectedClient: "disconnectConnectedClient",
-  GetDisconnectReference: "getDisconnectReference",
 
   // MCP App Routes
   GetApps: "getApps",

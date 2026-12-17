@@ -205,9 +205,9 @@ export const ConfigResponseSchema = z.strictObject({
     /** Internal UI feedback overlay; on only where its Slack channel is set. */
     devFeedbackEnabled: z.boolean(),
     /**
-     * BETA: the Connect page's `archestra` app experience. With it, the
-     * organization's `connectionAppEnabled` setting picks the experience;
-     * without it, the page offers only the per-agent installers.
+     * BETA: the Connect page's `archestra` app. With it, the organization's
+     * `connectionAppEnabled` setting says whether the page offers the app;
+     * without it, the page offers no download.
      */
     connectAppEnabled: z.boolean(),
   }),

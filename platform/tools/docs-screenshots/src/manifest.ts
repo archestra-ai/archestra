@@ -121,7 +121,19 @@ export const SHOTS: Shot[] = [
   },
   {
     asset: "automated_screenshots/platform-connection_connect-with-ai",
-    route: () => "/connection?clientId=codex",
+    route: () => "/connection",
+    viewport: { width: 1440, height: 1040 },
+    // The page as a deployment that serves the app shows it, whatever the
+    // captured instance serves.
+    beforeNavigate: async (page) => {
+      await overrideFeatures(page, { connectAppEnabled: true });
+      await page.route("**/api/archestra-cli/connect-manifest*", (route) =>
+        route.fulfill({ json: CONNECT_APP_MANIFEST }),
+      );
+    },
+    prepare: async (page) => {
+      await page.getByRole("link", { name: /^Get the .+ app$/ }).waitFor();
+    },
   },
   {
     asset: "automated_screenshots/chat_composer",
@@ -402,28 +414,6 @@ export const SHOTS: Shot[] = [
       await page.getByRole("button", { name: /^GitLab/ }).waitFor();
     },
     target: (page) => page.getByRole("dialog"),
-  },
-  {
-    asset:
-      "automated_screenshots/platform-agent-skills-sharing_connection-setup",
-    route: () => "/connection?clientId=claude-code",
-    prepare: async (page) => {
-      // The card's skills column, e.g. "+3 skills".
-      await page
-        .getByText(/^\+\d+ skills?$/)
-        .first()
-        .waitFor();
-    },
-  },
-  {
-    asset:
-      "automated_screenshots/platform-agent-skills-sharing_marketplace-link",
-    // Any Client opens on its prompt; the marketplace step is in Manual setup.
-    route: () => "/connection?clientId=generic&mode=manual",
-    prepare: async (page) => {
-      await page.getByTestId("skills-marketplace-credential-toggle").click();
-    },
-    target: (page) => page.getByTestId("skills-marketplace-static"),
   },
   {
     asset:
@@ -709,28 +699,6 @@ export const SHOTS: Shot[] = [
     prepare: showGuardrailsEnforced,
   },
   {
-    asset: "automated_screenshots/agents-guardrails-clients_supported-clients",
-    route: () => "/connection",
-    viewport: { width: 1440, height: 670 },
-    prepare: async (page) => {
-      const response = await page.request.put("/api/guardrails-deployment", {
-        data: { enabled: true },
-        headers: { Origin: new URL(page.url()).origin },
-      });
-      expect(response.ok()).toBe(true);
-      expect(await response.json()).toMatchObject({
-        enabled: true,
-        active: true,
-      });
-      await page.reload();
-      await expect(
-        page.getByRole("heading", { name: "Pick your agent", exact: true }),
-      ).toBeVisible();
-      await expect(page.getByText("Enforced", { exact: true })).toBeVisible();
-      await page.waitForLoadState("networkidle");
-    },
-  },
-  {
     asset: "automated_screenshots/platform-openappa_batteries",
     route: () => "/openappa/batteries",
   },
@@ -970,6 +938,42 @@ async function overrideFeatures(
     await route.fulfill({ response, json });
   });
 }
+
+/**
+ * What a deployment that serves the `archestra` app tells the Connect page:
+ * the program it serves and the agents the app connects.
+ */
+const CONNECT_APP_MANIFEST = {
+  format: 1,
+  deploymentId: null,
+  appName: "Archestra",
+  programVersion: "0.4.0",
+  programSha256: null,
+  appTargets: ["darwin-arm64", "darwin-x86_64"],
+  minProgramVersion: "0.2.0",
+  mcpToolPrefix: "archestra__",
+  resultFields: ["parts", "signIn"],
+  startFields: ["exclude"],
+  setupRefresh: true,
+  cliGrant: true,
+  platformVersion: "1.6.0",
+  icon: null,
+  apps: [
+    ["claude-code", "Claude Code"],
+    ["codex", "Codex"],
+  ].map(([id, label]) => ({
+    id,
+    label,
+    enabled: true,
+    hasPlan: true,
+    revision: 1,
+    minProgramVersion: null,
+    command: id,
+    detect: [],
+    footprint: [],
+    quitsApp: false,
+  })),
+};
 
 /**
  * Page script: patches the boot data as the document's own script assigns

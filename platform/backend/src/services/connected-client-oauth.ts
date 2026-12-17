@@ -15,6 +15,7 @@ interface OAuthClientIdentity {
 /**
  * Whether an OAuth client (the gateway's `oauth_client` row) belongs to a
  * Connect client listed in {@link OAUTH_AGENTS}; any other id returns false.
+ * @public — exported for testability
  */
 export function isOAuthClientForConnectClient(
   clientId: string,

@@ -1,9 +1,10 @@
 # Browser-approved client setup
 
-The Connect page's terminal command runs a public installer that connects a coding
-agent after the user approves it in the browser. The public `/connect.md` points
-agents to the Connect page, and gives agents without an installer
-(`?client=generic`) their own setup steps. `/llms.txt` links to it.
+The `archestra` app, which a person gets from the Connect page, connects the
+coding agents on their computer after they approve it in the browser. The
+public installer below does the same for one agent from a terminal; the Connect
+page no longer hands out its command. The public `/connect.md` points agents
+to the Connect page. `/llms.txt` links to it.
 The frontend root document also links to `/llms.txt` with `rel="describedby"`.
 
 ## Protocol
@@ -155,10 +156,7 @@ second body shape, and redeems a plan instead of a script.
     `disconnectedAt`; an `applied` result or a fresh plan clears it. The
     connected-clients list shows a client as connected while one of its
     setups is; a client whose every setup is disconnected carries
-    `disconnectedAt` and the machines it was disconnected on. The Connect
-    page's own disconnect (`DELETE /api/connected-clients/:clientId`) still
-    revokes the setups and the OAuth grant, so the next connect needs the
-    approval.
+    `disconnectedAt` and the machines it was disconnected on.
 
 The public routes of the program have no user, so they write no audit rows, as
 the script route does not. The plan and the refresh each write a log line with
@@ -166,9 +164,11 @@ the app, the setup id and the program's version. The batch decision is audited l
 `{ status, clientIds, platform }`. The `ticket` and `revokeToken` logging fields
 are redacted.
 
-### Connect runs: the Connect page follows the connect
+### Connect runs: a page follows the connect
 
-The Connect page's "Connect {App}" makes a connect run
+No page makes a connect run any more: the Connect page has one action, the
+app's download, and the app signs in by itself. The routes stay for programs
+that still name a run. A page's "Connect {App}" made a connect run
 (`routes/client-connection-run`, `services/client-connection-run.ts`), so that it
 can show the connect as it goes:
 
@@ -227,8 +227,7 @@ continues running when the approved installer restarts Desktop.
 This requires an allowed host-terminal tool. Computer use cannot be assumed
 to type commands into a terminal. Cowork's execution
 sandbox cannot configure the host app. Desktop Code can also deny localhost
-network access. The Connect page offers Claude Desktop a downloaded installer,
-with a terminal option for Desktops already on a third-party profile.
+network access.
 Do not infer the host OS from Cowork's sandbox or report sandbox edits as success.
 
 ## State and failure behavior

@@ -9,13 +9,13 @@ export type ConnectManifest =
 
 /**
  * What this deployment tells the `archestra` program: the program version it
- * serves and the apps it can set up from the terminal. The Connect page reads
- * it to decide whether to offer `archestra connect`. Read once per OS; a
- * failed read keeps today's commands, so it shows no toast.
+ * serves and the apps it can set up. The Connect page reads it to decide
+ * whether to offer the app's download. Read once per OS; a failed read
+ * offers none, so it shows no toast.
  *
- * The app experience is in beta: where the deployment's beta flag is off, or
- * the organization turned the app off, the result is `null` without a
- * request, and the page offers only the per-agent installers.
+ * The app is in beta: where the deployment's beta flag is off, or the
+ * organization turned the app off, the result is `null` without a request,
+ * and the page offers no download.
  */
 export function useConnectManifest(params: {
   platform: "macos" | "linux" | "windows";
@@ -48,8 +48,7 @@ const MANIFEST_STALE_MS = 5 * 60_000;
 /**
  * Whether the Connect page offers the `archestra` app: the deployment's beta
  * flag is on and the organization has not turned the app off. Undefined
- * while either is still loading; a failed read of either keeps the
- * installers.
+ * while either is still loading; a failed read of either offers none.
  */
 function useConnectAppOffered(): boolean | undefined {
   const config = useConfig();

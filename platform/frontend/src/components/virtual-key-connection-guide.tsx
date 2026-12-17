@@ -353,12 +353,12 @@ export function VirtualKeyConnectionGuide({
         )}
         {isPassthrough && (
           <p className="text-xs text-muted-foreground">
-            Using Claude Code or Claude Desktop? The{" "}
+            Using Claude Code or Codex CLI? The app on the{" "}
             <Link
               href="/connection"
               className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
             >
-              Connection page
+              Connect page
             </Link>{" "}
             sets this header up for you.
           </p>

@@ -77,7 +77,7 @@ Required RBAC permission: [`organizationSettings:update`](/docs/reference/permis
 | `connectionLlmProxyEnabled` | `boolean` | No |  |
 | `connectionPluginsEnabled` | `boolean` | No |  |
 | `connectionRuntimeHandoffEnabled` | `boolean` | No |  |
-| `connectionAppEnabled` | `boolean` | No | Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true. |
+| `connectionAppEnabled` | `boolean` | No | Beta: the Connect page offers the app, which connects the agents on a computer. False offers no download. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true. |
 | `connectionRuntimeHandoffInstructions` | `string \| null` | No |  |
 | `connectionBaseUrls` | `object[] \| null` | No |  |
 | `connectionBaseUrls[].url` | `string` | Yes |  |

@@ -986,7 +986,7 @@ function isSkillVersionConflict(error: unknown): boolean {
  * The slice of a skill the connection flow needs to list, attribute, and share
  * it. Derived from the API response so the fields can't drift from it.
  */
-export type ConnectSkill = Pick<
+type ConnectSkill = Pick<
   archestraApiTypes.GetSkillsResponses["200"]["data"][number],
   | "id"
   | "name"

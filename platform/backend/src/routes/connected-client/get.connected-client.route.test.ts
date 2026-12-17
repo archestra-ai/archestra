@@ -1,3 +1,4 @@
+import { ARCHESTRA_CLI_OAUTH_CLIENT_ID } from "@archestra/shared";
 import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { vi } from "vitest";
@@ -50,9 +51,58 @@ describe("GET /api/connected-clients", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual([
+    expect(response.json().clients).toEqual([
       expect.objectContaining({ clientId: "claude-code" }),
     ]);
+  });
+
+  test("says whether the app holds a sign-in of the caller, and keeps the app out of the clients", async ({
+    makeOAuthClient,
+    makeUser,
+    makeMember,
+  }) => {
+    await redeem(user.id, "claude-code");
+    await makeOAuthClient({
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      name: "Archestra CLI",
+    });
+    const read = async () =>
+      (
+        await app.inject({ method: "GET", url: "/api/connected-clients" })
+      ).json();
+
+    // Another member's app says nothing about the caller.
+    const other = await makeUser();
+    await makeMember(other.id, organizationId);
+    await OAuthRefreshTokenModel.create({
+      tokenHash: crypto.randomUUID(),
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: other.id,
+      scopes: ["connect"],
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect(await read()).toEqual({
+      appSignedIn: false,
+      clients: [expect.objectContaining({ clientId: "claude-code" })],
+    });
+
+    // A sign-in that expired is one the app no longer holds.
+    const expired = await OAuthRefreshTokenModel.create({
+      tokenHash: crypto.randomUUID(),
+      clientId: ARCHESTRA_CLI_OAUTH_CLIENT_ID,
+      userId: user.id,
+      scopes: ["connect"],
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    expect(await read()).toEqual({
+      appSignedIn: true,
+      clients: [expect.objectContaining({ clientId: "claude-code" })],
+    });
+    await db
+      .update(schema.oauthRefreshTokensTable)
+      .set({ expiresAt: new Date(Date.now() - 60_000) })
+      .where(eq(schema.oauthRefreshTokensTable.id, expired.id));
+    expect((await read()).appSignedIn).toBe(false);
   });
 
   test("merges a client's setup and its gateway sign-in into one entry", async ({
@@ -76,7 +126,7 @@ describe("GET /api/connected-clients", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    const body = response.json();
+    const body = response.json().clients;
     expect(body).toHaveLength(1);
     expect(body[0]).toEqual({
       clientId: "claude-code",
@@ -110,7 +160,7 @@ describe("GET /api/connected-clients", () => {
     });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual([
+    expect(response.json().clients).toEqual([
       expect.objectContaining({ clientId: "codex", name: "Codex" }),
     ]);
   });
@@ -358,7 +408,7 @@ describe("GET /api/connected-clients", () => {
       url: "/api/connected-clients",
     });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual([
+    expect(response.json().clients).toEqual([
       {
         clientId: "claude-code",
         name: "Claude Code",
@@ -433,7 +483,7 @@ describe("GET /api/connected-clients", () => {
       url: "/api/connected-clients",
     });
     expect(response.statusCode).toBe(200);
-    return response.json() as {
+    return response.json().clients as {
       clientId: string;
       lastConnectedAt: string;
       lastSeenAt: string | null;

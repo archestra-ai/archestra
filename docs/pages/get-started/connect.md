@@ -19,9 +19,9 @@ Archestra's here to help!
 
 When we rolled out Archestra at our first customers, we quickly found that connecting it to every agent developers use is hard.
 
-So we built one page for it: **Connect**. It's a self-serve page you send to your engineers, and each of them connects their agent to Archestra in a couple of minutes.
+So we built one page for it: **Connect**. You send it to your engineers. Each of them gets the Archestra app there, installs it once and approves one sign-in in the browser. The app then connects the agents it finds on their computer by itself, and connects the ones they install later too. Today it connects Claude Code and Codex CLI.
 
-![Connect with Codex selected and its setup command](/docs/automated_screenshots/platform-connection_connect-with-ai.webp)
+![The Connect page with the Get the Archestra app button, what the organization has ready, and where connected agents show up](/docs/automated_screenshots/platform-connection_connect-with-ai.webp)
 
 Under the hood, connecting an agent:
 
@@ -30,4 +30,4 @@ Under the hood, connecting an agent:
 - Installs [skills](/docs/agents/skills) from your catalog.
 - Sets its system prompt. This is especially useful when you want to nudge agents to use particular skills or MCP servers.
 
-If you want to castomise the page look, admins do it under **Settings → Connect Page**.
+Admins choose what the app sets up under **Settings → Connect Page**.

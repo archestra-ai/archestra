@@ -58373,204 +58373,32 @@ export type GetConnectedClientsResponses = {
     /**
      * Default Response
      */
-    200: Array<{
-        clientId: string;
-        name: string;
-        lastConnectedAt: string;
-        deviceNames: Array<string>;
-        lastSeenAt: string | null;
-        parts?: Array<{
-            part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
-            label: string;
-            state: 'done' | 'needs_step';
-            detail?: string;
+    200: {
+        appSignedIn: boolean;
+        clients: Array<{
+            clientId: string;
+            name: string;
+            lastConnectedAt: string;
+            deviceNames: Array<string>;
+            lastSeenAt: string | null;
+            parts?: Array<{
+                part: 'tools' | 'proxy' | 'skills' | 'plugins' | 'launch';
+                label: string;
+                state: 'done' | 'needs_step';
+                detail?: string;
+            }>;
+            signIn?: {
+                state: 'done' | 'needed' | 'failed';
+                at?: string;
+                howTo?: string;
+            };
+            reportedAt?: string;
+            disconnectedAt?: string;
         }>;
-        signIn?: {
-            state: 'done' | 'needed' | 'failed';
-            at?: string;
-            howTo?: string;
-        };
-        reportedAt?: string;
-        disconnectedAt?: string;
-    }>;
+    };
 };
 
 export type GetConnectedClientsResponse = GetConnectedClientsResponses[keyof GetConnectedClientsResponses];
-
-export type GetDisconnectReferenceData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/connected-clients/disconnect-reference';
-};
-
-export type GetDisconnectReferenceErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type GetDisconnectReferenceError = GetDisconnectReferenceErrors[keyof GetDisconnectReferenceErrors];
-
-export type GetDisconnectReferenceResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        reference: string;
-        expiresAt: string;
-    };
-};
-
-export type GetDisconnectReferenceResponse = GetDisconnectReferenceResponses[keyof GetDisconnectReferenceResponses];
-
-export type DisconnectConnectedClientData = {
-    body?: never;
-    path: {
-        clientId: string;
-    };
-    query?: never;
-    url: '/api/connected-clients/{clientId}';
-};
-
-export type DisconnectConnectedClientErrors = {
-    /**
-     * Default Response
-     */
-    400: {
-        error: {
-            message: string;
-            type: 'api_validation_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    401: {
-        error: {
-            message: string;
-            type: 'api_authentication_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    403: {
-        error: {
-            message: string;
-            type: 'api_authorization_error';
-            internal_code?: string;
-            details?: {
-                [key: string]: unknown;
-            };
-        };
-    };
-    /**
-     * Default Response
-     */
-    404: {
-        error: {
-            message: string;
-            type: 'api_not_found_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    409: {
-        error: {
-            message: string;
-            type: 'api_conflict_error';
-            internal_code?: string;
-        };
-    };
-    /**
-     * Default Response
-     */
-    500: {
-        error: {
-            message: string;
-            type: 'api_internal_server_error';
-            internal_code?: string;
-        };
-    };
-};
-
-export type DisconnectConnectedClientError = DisconnectConnectedClientErrors[keyof DisconnectConnectedClientErrors];
-
-export type DisconnectConnectedClientResponses = {
-    /**
-     * Default Response
-     */
-    200: {
-        success: boolean;
-    };
-};
-
-export type DisconnectConnectedClientResponse = DisconnectConnectedClientResponses[keyof DisconnectConnectedClientResponses];
 
 export type RenderStartupGuardData = {
     body: {
@@ -137306,7 +137134,7 @@ export type UpdateConnectionSettingsData = {
         connectionPluginsEnabled?: boolean;
         connectionRuntimeHandoffEnabled?: boolean;
         /**
-         * Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.
+         * Beta: the Connect page offers the app, which connects the agents on a computer. False offers no download. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.
          */
         connectionAppEnabled?: boolean;
         connectionRuntimeHandoffInstructions?: string | null;

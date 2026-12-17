@@ -59,7 +59,6 @@ import TeamModel from "@/models/team";
 import UserLimitUsageResetModel from "@/models/user-limit-usage-reset";
 import UserTokenModel from "@/models/user-token";
 import VirtualApiKeyModel from "@/models/virtual-api-key";
-import { findConnectedClientForAudit } from "@/services/connected-client";
 import { type AuditEventName, AuditEventNameSchema } from "@/types/audit-log";
 import type { AuditableRouteConfig } from "@/types/audit-route-config";
 
@@ -222,19 +221,6 @@ export const AUDITABLE_ROUTES: Record<string, AuditableRouteConfig> = {
     resourceType: "desktopDevice",
     action: "desktopDevice.updated",
     fetchById: (id, orgId) => DesktopDeviceModel.findByIdForAudit(id, orgId),
-  },
-  // Disconnecting a client: the resource is the user whose client it was;
-  // the snapshot names the client.
-  "/api/connected-clients/:clientId": {
-    resourceType: "connectedClient",
-    action: "connectedClient.disconnected",
-    resourceIdSource: "currentUser",
-    fetchById: (userId, organizationId, routeParams) =>
-      findConnectedClientForAudit({
-        organizationId,
-        userId,
-        clientId: String(routeParams?.clientId),
-      }),
   },
   "/api/hooks": {
     resourceType: "hook",

@@ -693,7 +693,7 @@ export const UpdateConnectionSettingsSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Beta: the Connect page offers the desktop app and CLI. False offers only the bash and PowerShell installers. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
+      "Beta: the Connect page offers the app, which connects the agents on a computer. False offers no download. Has effect only where ARCHESTRA_CONNECT_APP_ENABLED is true.",
     ),
   connectionRuntimeHandoffInstructions: z
     .string()

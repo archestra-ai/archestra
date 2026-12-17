@@ -16,30 +16,91 @@ import {
   sumMoney,
 } from "@/utils/billable-usage";
 
+/**
+ * The model whose prices a request is charged at when a provider routed it.
+ *
+ * A provider's router model (OpenRouter's `openrouter/auto`, a Fireworks
+ * router, a client's "auto" choice) has no price of its own, so it falls back
+ * to the default estimate. Its reply names the model that actually served the
+ * request: when that model has a price and the requested one does not, the
+ * request is priced as the served model. Otherwise, including every request
+ * whose own model is priced, the requested model stands.
+ */
+export async function servedBillingModel(params: {
+  model: string;
+  /** The model the provider's reply says served the request. */
+  responseModel: string | undefined;
+  provider: SupportedProvider;
+  usage: UsageView;
+}): Promise<string> {
+  const { model, responseModel, provider, usage } = params;
+  // A provider's own billing breakdown already names the models it charged.
+  if (!responseModel || responseModel === model || usage.billingUsage)
+    return model;
+  const rows = await ModelModel.findByProviderAndModelIds(provider, [
+    model,
+    responseModel,
+  ]);
+  const own = ModelModel.getEffectivePricing(
+    rows.get(model) ?? null,
+    model,
+    provider,
+  );
+  const ownUnpriced =
+    own.source === "default" ||
+    (own.pricePerMillionInput === null && own.pricePerMillionOutput === null);
+  if (!ownUnpriced) return model;
+  const served = ModelModel.getEffectivePricing(
+    rows.get(responseModel) ?? null,
+    responseModel,
+    provider,
+  );
+  return served.source !== "default" &&
+    served.pricePerMillionInput !== null &&
+    served.pricePerMillionOutput !== null
+    ? responseModel
+    : model;
+}
+
 /** Resolve a batch of model prices once, then retain the quote with each charge. */
 export async function priceBillingUsage(params: {
   model: string;
   provider: SupportedProvider;
   usage: UsageView;
   mode: PricedBillingUsage["mode"];
+  /**
+   * The model whose prices the request's own component is charged at, when a
+   * router model is priced as the model that served it (see
+   * {@link servedBillingModel}). The component keeps the requested model, so
+   * limits scoped to the router model still count the request.
+   */
+  pricedAs?: string;
 }): Promise<PricedBillingUsage> {
   const { provider, usage, model, mode } = params;
+  const pricedAs =
+    params.pricedAs && params.pricedAs !== model && !usage.billingUsage
+      ? params.pricedAs
+      : undefined;
   if (
     usage.billingQuote?.model === model &&
     usage.billingQuote.provider === provider &&
+    // A caller that does not name a served model reuses the request's quote.
+    (pricedAs === undefined || usage.billingQuote.pricedAs === pricedAs) &&
     usage.billingQuote.priced.mode === mode
   )
     return usage.billingQuote.priced;
   const breakdown = usage.billingUsage ?? primaryBillingUsage(usage, model);
+  const priceModel = (componentModel: string) =>
+    pricedAs && componentModel === model ? pricedAs : componentModel;
   const models = await ModelModel.findByProviderAndModelIds(provider, [
-    ...new Set(breakdown.components.map((item) => item.model)),
+    ...new Set(breakdown.components.map((item) => priceModel(item.model))),
   ]);
   const issues = [...breakdown.issues];
   const components: PricedComponent[] = [];
   for (const component of breakdown.components) {
     const pricing = ModelModel.getEffectivePricing(
-      models.get(component.model) ?? null,
-      component.model,
+      models.get(priceModel(component.model)) ?? null,
+      priceModel(component.model),
       provider,
     );
     const multiplier = CACHE_PRICE_MULTIPLIERS[provider];
@@ -134,6 +195,6 @@ export async function priceBillingUsage(params: {
     cost: sumMoney(components.map((item) => item.cost)),
   };
   // Request-scoped memoization keeps later metrics and settlement on this quote.
-  usage.billingQuote = { model, provider, priced };
+  usage.billingQuote = { model, provider, pricedAs, priced };
   return priced;
 }

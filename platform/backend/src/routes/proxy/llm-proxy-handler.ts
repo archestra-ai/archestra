@@ -2269,6 +2269,7 @@ async function handleStreaming<
       const costs = await calculateInteractionCosts({
         usageAccountingMode: ctx.usageAccountingMode,
         actualModel,
+        responseModel: streamAdapter.state.model || undefined,
         usage,
         providerName,
       });
@@ -3482,6 +3483,7 @@ async function handleNonStreaming<
       const costs = await calculateInteractionCosts({
         usageAccountingMode: ctx.usageAccountingMode,
         actualModel,
+        responseModel: responseModelOf(responseAdapter),
         usage,
         providerName,
       });
@@ -3648,6 +3650,7 @@ async function handleNonStreaming<
   const costs = await calculateInteractionCosts({
     usageAccountingMode: ctx.usageAccountingMode,
     actualModel,
+    responseModel: responseModelOf(responseAdapter),
     usage,
     providerName,
   });
@@ -4221,5 +4224,19 @@ function readEncryptedChatDek(request: FastifyRequest): Buffer | null {
     return parseEncryptedChatDekHeader(value);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The model a provider's reply says served the request, if it names one. A
+ * router model is priced as this model (see `servedBillingModel`); a reply
+ * that cannot say leaves the request priced as the model it asked for.
+ */
+function responseModelOf(adapter: { getModel(): string }): string | undefined {
+  try {
+    const model: unknown = adapter.getModel();
+    return typeof model === "string" && model.trim() ? model : undefined;
+  } catch {
+    return undefined;
   }
 }

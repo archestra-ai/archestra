@@ -1,4 +1,7 @@
-import { priceBillingUsage } from "@/services/billable-usage";
+import {
+  priceBillingUsage,
+  servedBillingModel,
+} from "@/services/billable-usage";
 import { asRecord } from "@/utils/as-record";
 import type {
   BillingAttribution,
@@ -409,6 +412,8 @@ export async function calculateUsageCost(params: {
  */
 export async function calculateInteractionCosts(params: {
   actualModel: string;
+  /** The model the provider's reply names, which a router model resolves to. */
+  responseModel?: string;
   usage: UsageView;
   providerName: SupportedProvider;
   usageAccountingMode?: PricedBillingUsage["mode"];
@@ -419,6 +424,14 @@ export async function calculateInteractionCosts(params: {
   cacheSavings: number | undefined;
   cacheReadSavings: number | undefined;
 }> {
+  // A router model is priced as the model that served it; the receipt keeps
+  // the requested model so limits scoped to it still count the request.
+  const pricedAs = await servedBillingModel({
+    model: params.actualModel,
+    responseModel: params.responseModel,
+    provider: params.providerName,
+    usage: params.usage,
+  });
   const billingUsage =
     params.usageAccountingMode && params.usageAccountingMode !== "off"
       ? await priceBillingUsage({
@@ -426,13 +439,14 @@ export async function calculateInteractionCosts(params: {
           usage: params.usage,
           provider: params.providerName,
           mode: params.usageAccountingMode,
+          pricedAs,
         })
       : undefined;
   const actualCost =
     billingUsage?.mode === "enforce"
       ? Number(billingUsage.cost)
       : await calculateUsageCost({
-          model: params.actualModel,
+          model: pricedAs,
           usage: params.usage,
           provider: params.providerName,
         });
@@ -440,7 +454,7 @@ export async function calculateInteractionCosts(params: {
     billingUsage?.mode === "enforce"
       ? undefined
       : await utils.costOptimization.calculateCacheCost(
-          params.actualModel,
+          pricedAs,
           params.providerName,
           params.usage.cacheReadTokens ?? 0,
           params.usage.cacheWriteTokens ?? 0,

@@ -16,9 +16,7 @@ Guardrails check tool calls for clients routed through the [LLM Proxy](/docs/llm
 
 ## Natively Supported Clients
 
-Clients with a shield badge on **Connect** support Guardrails natively:
-
-![Connect page showing client cards with native Guardrails support](/docs/automated_screenshots/agents-guardrails-clients_supported-clients.webp)
+Guardrails support these clients natively:
 
 - **Archestra Chat**
 - **Claude Code**

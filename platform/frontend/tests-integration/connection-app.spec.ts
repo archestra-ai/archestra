@@ -460,9 +460,12 @@ test("the signed-in page starts with the reader's devices, and one Revoke ends a
   );
   const devices = page.getByRole("region", { name: "Your devices" });
   const row = devices.getByRole("row", { name: /work-laptop/ });
-  await expect(row).toContainText("Online");
-  await expect(row).toContainText("Claude Code");
-  await expect(row).toContainText("0.4.0");
+  await expect(row).toContainText("Now");
+  await expect(devices.getByRole("columnheader")).toHaveText([
+    "Device",
+    "Last active",
+    "Actions",
+  ]);
   // One device is the whole computer: no separate word of an MCP bridge.
   await expect(devices).not.toContainText(/bridge/i);
   await testInfo.attach("devices", {

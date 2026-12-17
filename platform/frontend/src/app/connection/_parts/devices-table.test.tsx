@@ -66,7 +66,7 @@ describe("DevicesTable", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("lists each computer as one device, with its agents and what its app reports", () => {
+  it("lists each computer as one device: its name, its system and when it was last active", () => {
     show([
       device(),
       device({
@@ -80,14 +80,16 @@ describe("DevicesTable", () => {
     ]);
 
     const devices = screen.getByRole("region", { name: "Your devices" });
+    expect(
+      within(devices)
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent),
+    ).toEqual(["Device", "Last active", "Actions"]);
     const laptop = within(devices).getByRole("row", { name: /work-laptop/ });
     expect(laptop).toHaveTextContent("macOS");
-    expect(laptop).toHaveTextContent("Online");
-    expect(laptop).toHaveTextContent("Claude Code, Codex");
-    expect(laptop).toHaveTextContent("0.4.0");
+    expect(laptop).toHaveTextContent("Now");
     const desktop = within(devices).getByRole("row", { name: /home-desktop/ });
     expect(desktop).toHaveTextContent("Linux");
-    expect(desktop).toHaveTextContent("Signed in");
     // No word of an MCP bridge: a device is the whole computer.
     expect(devices).not.toHaveTextContent(/bridge/i);
   });
@@ -108,55 +110,6 @@ describe("DevicesTable", () => {
       within(dialog).getByRole("button", { name: "Revoke" }),
     );
     expect(revoke).toHaveBeenCalledWith("device-1", expect.anything());
-  });
-
-  it("opens a device to list the MCP servers it runs, failed ones with why", async () => {
-    show([
-      device({
-        servers: [
-          {
-            catalogId: "catalog-1",
-            name: "Filesystem",
-            icon: null,
-            iconUrl: null,
-            state: "running",
-            lastError: null,
-            command: "npx server-filesystem",
-            url: null,
-            enabled: true,
-            toolCount: 14,
-          },
-          {
-            catalogId: "catalog-2",
-            name: "Notes",
-            icon: null,
-            iconUrl: null,
-            state: "failed",
-            lastError: "spawn notes-mcp ENOENT",
-            command: "notes-mcp",
-            url: null,
-            enabled: true,
-            toolCount: 0,
-          },
-        ],
-      }),
-    ]);
-
-    const toggle = screen.getByRole("button", {
-      name: "Show the MCP servers of work-laptop",
-    });
-    expect(toggle).toHaveTextContent("1 running · 1 failed");
-    expect(screen.queryByRole("list")).not.toBeInTheDocument();
-
-    await userEvent.click(toggle);
-
-    const servers = within(
-      screen.getByRole("list", { name: "MCP servers of work-laptop" }),
-    ).getAllByRole("listitem");
-    // The failed one first.
-    expect(servers[0]).toHaveTextContent("Notes");
-    expect(servers[0]).toHaveTextContent("Failed");
-    expect(servers[1]).toHaveTextContent("Filesystem");
   });
 
   it("says when the app on a device has an update", () => {

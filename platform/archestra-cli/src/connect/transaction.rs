@@ -265,6 +265,10 @@ impl<'a> Engine<'a> {
             recovered: None,
         };
         session.recovered = session.recover()?;
+        // What an earlier version left of a setup from before receipts, and
+        // that keeps the app from starting, goes before the run reads the
+        // app's files.
+        super::leftover::sweep_locked(self, &session.app, timings.edit_lock_wait);
         Ok(session)
     }
 }

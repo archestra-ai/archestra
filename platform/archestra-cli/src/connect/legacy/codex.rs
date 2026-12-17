@@ -25,9 +25,16 @@
 //! the backup the installer made once, before its first change, and the
 //! `# original:` lines of the direct tool mode blocks. A value goes back
 //! only where one of them shows it; everything else of the setup is
-//! removed. The entries of the gateway, the provider, its selection, the
-//! marketplace and the plugins target what the plan of `archestra connect`
-//! targets, so that a connect takes them over.
+//! removed. An `# original:` line can hold the installer's own value: on
+//! some computers it wrote a block over the lines of its block of before.
+//! Such a line names the installer's model list, or stands beside a line
+//! that does and holds what the block sets. It is not the user's, and the
+//! key is removed: put back, `model_catalog_json` would name a file that
+//! the same disconnect deletes, and Codex would not start.
+//!
+//! The entries of the gateway, the provider, its selection, the marketplace
+//! and the plugins target what the plan of `archestra connect` targets, so
+//! that a connect takes them over.
 //!
 //! The marker comments: `config.toml` is edited key by key. A start
 //! marker and the `# original:` lines go with the first key of their block;
@@ -586,11 +593,7 @@ fn direct(config: &Config, places: &Places, found: &mut Found) {
     let mut index = 0;
     for block in direct_blocks(&config.text) {
         for (at, created_parents) in &block.managed {
-            let prior = block
-                .originals
-                .iter()
-                .find(|(path, _)| path == at)
-                .map(|(_, value)| value);
+            let prior = block.earlier(at, config.get(at).as_ref());
             if let Some(undo) = config.key(at.clone(), prior, *created_parents) {
                 found.push(format!("{STEP}.direct.{index}"), Some(Part::Proxy), undo);
                 index += 1;
@@ -613,6 +616,90 @@ fn direct(config: &Config, places: &Places, found: &mut Found) {
 struct DirectBlock {
     managed: Vec<(Vec<String>, usize)>,
     originals: Vec<(Vec<String>, Value)>,
+}
+
+impl DirectBlock {
+    /// The user's value of `at` from before the installer: the first
+    /// `# original:` line of the key that is not the installer's own.
+    /// `now`: what the key holds. The installer's own lines are those that
+    /// name its model list and, in a block that has one, those that hold
+    /// what the installer sets.
+    fn earlier(&self, at: &[String], now: Option<&Value>) -> Option<&Value> {
+        let over_its_own = self
+            .originals
+            .iter()
+            .any(|(path, value)| names_direct_catalog(path, value));
+        self.originals
+            .iter()
+            .filter(|(path, _)| path == at)
+            .map(|(_, value)| value)
+            .find(|value| {
+                !names_direct_catalog(at, value)
+                    && !(over_its_own && installer_sets(at, value, now))
+            })
+    }
+}
+
+/// `model_catalog_json` with the installer's model list as its value: by
+/// its name, or by a path to it (the installer wrote the whole path at
+/// first, with the separators of its system).
+fn names_direct_catalog(at: &[String], value: &Value) -> bool {
+    at == ["model_catalog_json"]
+        && value
+            .as_str()
+            .and_then(|file| file.rsplit(['/', '\\']).next())
+            == Some(DIRECT_CATALOG)
+}
+
+/// `value` is what the direct tool mode sets `at` to (`updateDirectConfig`
+/// of the guard's helper). An inline `features` table is the user's with
+/// one key changed: there, what the block holds now.
+fn installer_sets(at: &[String], value: &Value, now: Option<&Value>) -> bool {
+    let path: Vec<&str> = at.iter().map(String::as_str).collect();
+    match path.as_slice() {
+        ["web_search"] => value == "disabled",
+        ["features", "code_mode_host"] => value == &Value::Bool(false),
+        _ => Some(value) == now,
+    }
+}
+
+/// What a version of this program from before left of the direct tool mode
+/// when it took the installer's setup over: the keys of the blocks, while
+/// their model list is gone. That version put `model_catalog_json` back to
+/// an `# original:` line of the installer's own, and deleted the file the
+/// line names; Codex then does not start. The entries take the keys out as
+/// a disconnect of the old setup does now. Empty: the installer is still on
+/// this computer (its startup check builds the list again), the list is
+/// there (an installer in WSL can keep it for a `config.toml` that Windows
+/// shares), or `config.toml` has no such block.
+pub(crate) fn leftover(os: Os, env: &Environment) -> Vec<UndoEntry> {
+    let places = Places::new(env);
+    let config_file = places.config();
+    // Most computers end here: no block of the direct tool mode.
+    let Some(text) = fs::read(&config_file)
+        .ok()
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .filter(|text| text.contains(DIRECT_PREFIX))
+    else {
+        return Vec::new();
+    };
+    if places.codex_home.join(DIRECT_CATALOG).exists()
+        || !guard_files(&places.archestra).is_empty()
+        || !profile_blocks(os, env).is_empty()
+    {
+        return Vec::new();
+    }
+    let config = Config {
+        doc: TomlDoc::parse(text.as_bytes()).ok(),
+        text,
+        // The installer's backup went with its setup: the file stays, and
+        // no table of the user's is taken for the installer's.
+        before: Before(Some(TomlDoc::empty())),
+        file: config_file,
+    };
+    let mut found = Found::default();
+    direct(&config, &places, &mut found);
+    found.entries
 }
 
 /// The direct tool mode blocks of `config.toml`, as the guard's helper
